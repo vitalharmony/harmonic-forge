@@ -1,0 +1,9 @@
+[Unit]
+Description=Reap stale temp trees hourly (harmonic-forge#1653)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

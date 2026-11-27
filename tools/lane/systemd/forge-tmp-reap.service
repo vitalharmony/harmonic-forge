@@ -1,0 +1,8 @@
+[Unit]
+Description=Harmonic Forge: remove stale temp trees and log the top inode consumers (harmonic-forge#1653)
+
+[Service]
+Type=oneshot
+# The run log records the caller; INVOCATION_ID cannot tell, every user-session process has one.
+Environment=HF_TMP_REAP_SOURCE=timer
+ExecStart=/usr/bin/python3 %h/harmonic-forge/tools/lane/tmp_sweep.py
