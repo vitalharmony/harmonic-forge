@@ -50,6 +50,7 @@ in the same `contained_tempdir()`. Accepted gaps, not covered:
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -119,6 +120,10 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
     """
     real = real_tmpdir()
     root = tempfile.mkdtemp(prefix=prefix)
+    # harmonic-forge#1653: a LOCK_SH lease for the run's whole life. The temp
+    # reaper (and systemd-tmpfiles) keeps a directory someone has flocked.
+    lease = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(lease, fcntl.LOCK_SH)
     old_env = {name: os.environ.get(name) for name in (*TMP_ENV_VARS, REAL_TMPDIR_ENV)}
     old_cache = tempfile.tempdir
     os.environ[REAL_TMPDIR_ENV] = real
@@ -136,6 +141,7 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
                 os.environ[name] = value
         tempfile.tempdir = old_cache
         shutil.rmtree(root, ignore_errors=True)
+        os.close(lease)
 
 
 @contextlib.contextmanager

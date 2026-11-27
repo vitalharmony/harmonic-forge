@@ -3,7 +3,13 @@ user's stale trees under its four rules, keeps anything with a recent entry,
 another owner, a symlink, another device or a non-session shape, logs each run
 with the top 10 inode consumers under a lock and a 500-line cap, and is
 installed as an hourly user timer. Every path here is a scratch dir: no test
-touches the real temp roots or log."""
+touches the real temp roots or log.
+
+The #1653 pass-1 PATCH: a tree is removed only when one predicate proves it
+stale and unused, in the scan and again under the tree's flock. ctime counts,
+and `os.utime` cannot set ctime back, so the clock moves forward instead:
+each test's `now` is a day and an hour past the real time, every real ctime is
+old against it, and `age()` makes an entry fresh or stale by its mtime alone."""
 from __future__ import annotations
 
 import contextlib
@@ -29,6 +35,7 @@ import tmp_sweep  # noqa: E402
 
 OLD = 3 * 60 * 60
 DAY_OLD = 25 * 60 * 60
+CLOCK_MARGIN = 3600
 SESSION_ID = "6d63593f-1c2b-4f0e-9a1d-0123456789ab"
 OTHER_SESSION_ID = "3a59e923-c77c-434b-84b7-fe299f5efbeb"
 
@@ -62,7 +69,7 @@ class SweepBase(unittest.TestCase):
         self.claude_root = self.base / "claude-tmp"
         self.claude_root.mkdir()
         self.log = self.base / "state" / "tmp-reap" / "tmp-reap.jsonl"
-        self.now = time.time()
+        self.now = time.time() + DAY_OLD + CLOCK_MARGIN  # Every real ctime is older than either cutoff.
         self.uid = os.getuid()
         env = {tmp_sweep.REAL_TMPDIR_ENV: str(self.root),
                tmp_sweep.CLAUDE_TMP_ENV: str(self.claude_root),
@@ -73,7 +80,7 @@ class SweepBase(unittest.TestCase):
         os.environ.pop(tmp_sweep.SOURCE_ENV, None)
 
     def age(self, path: Path, age: int) -> None:
-        """Set every entry under `path`, and `path` itself, to `age` seconds old."""
+        """Set every entry under `path`, and `path` itself, to an mtime `age` seconds before `now`."""
         stamp = (self.now - age, self.now - age)
         for root, dirs, files in os.walk(path, topdown=False):
             for name in (*files, *dirs):
@@ -102,9 +109,15 @@ class SweepBase(unittest.TestCase):
 
     def run_main(self, *argv: str) -> str:
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), patch.object(tmp_sweep, "_clock", return_value=self.now):
             self.assertEqual(tmp_sweep.main(list(argv)), 0)
         return out.getvalue()
+
+    def sweep(self, roots: list[Path] | None = None, now: float | None = None) -> list[tmp_sweep.Match]:
+        """A real (not dry) run's removals; asserts no other run held the lock."""
+        result = tmp_sweep.sweep(roots or [self.root], self.now if now is None else now, self.uid, False)
+        self.assertIsNotNone(result)
+        return result.removed
 
     def log_lines(self) -> list[dict]:
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -114,8 +127,7 @@ class RuleTests(SweepBase):
     def test_stale_mkdtemp_dir_removed(self) -> None:
         stale = self.entry("tmpab_9cdef")
         self.assertEqual(self.matches(), [tmp_sweep.Match("mkdtemp", stale)])
-        self.assertEqual(tmp_sweep.sweep([self.root], self.now, self.uid, False),
-                         [tmp_sweep.Match("mkdtemp", stale)])
+        self.assertEqual(self.sweep(), [tmp_sweep.Match("mkdtemp", stale)])
         self.assertFalse(stale.exists())
 
     def test_mkdtemp_name_table(self) -> None:
@@ -128,7 +140,7 @@ class RuleTests(SweepBase):
         nested = self.entry("tmpnested01", parent=holder)  # not top level
         self.age(holder, OLD)
         self.assertEqual(self.matches(), [])
-        tmp_sweep.sweep([self.root], self.now, self.uid, False)
+        self.sweep()
         for path in (*kept, holder, nested):
             self.assertTrue(path.exists(), path)
 
@@ -136,7 +148,7 @@ class RuleTests(SweepBase):
         stale = self.entry("hf-test-run-abc123")
         fresh = self.entry("hf-test-run-fresh1", age=60)
         self.assertEqual(self.matches(), [tmp_sweep.Match("hf-test-run", stale)])
-        tmp_sweep.sweep([self.root], self.now, self.uid, False)
+        self.sweep()
         self.assertFalse(stale.exists())
         self.assertTrue(fresh.exists())
 
@@ -150,7 +162,7 @@ class RuleTests(SweepBase):
     def test_stale_node_cache_removed(self) -> None:
         stale = self.entry("node-compile-cache")
         self.assertEqual(self.matches(), [tmp_sweep.Match("regenerable-cache", stale)])
-        tmp_sweep.sweep([self.root], self.now, self.uid, False)
+        self.sweep()
         self.assertFalse(stale.exists())
 
     def test_stale_pytest_cache_removed_only_for_this_user(self) -> None:
@@ -158,7 +170,7 @@ class RuleTests(SweepBase):
         stale = self.entry(f"pytest-of-{user}")
         other = self.entry(f"pytest-of-{user}x")
         self.assertEqual(self.matches(), [tmp_sweep.Match("regenerable-cache", stale)])
-        tmp_sweep.sweep([self.root], self.now, self.uid, False)
+        self.sweep()
         self.assertFalse(stale.exists())
         self.assertTrue(other.exists())
 
@@ -168,7 +180,7 @@ class RuleTests(SweepBase):
         roots = [self.root, self.claude_root]
         self.assertEqual(self.matches(roots), [tmp_sweep.Match("claude-session", in_tmp),
                                                tmp_sweep.Match("claude-session", in_cache)])
-        tmp_sweep.sweep(roots, self.now, self.uid, False)
+        self.sweep(roots)
         self.assertFalse(in_tmp.exists())
         self.assertFalse(in_cache.exists())
         self.assertTrue(in_tmp.parent.exists())  # The project dir is never a candidate.
@@ -183,7 +195,7 @@ class RuleTests(SweepBase):
                 self.entry("hf-test-run-x", parent=self.claude_root),
                 self.entry("node-compile-cache", parent=self.claude_root)]
         self.assertEqual(self.matches([self.root, self.claude_root]), [])
-        tmp_sweep.sweep([self.root, self.claude_root], self.now, self.uid, False)
+        self.sweep([self.root, self.claude_root])
         for path in kept:
             self.assertTrue(path.exists(), path)
 
@@ -201,7 +213,7 @@ class RuleTests(SweepBase):
                 self.session(self.root, uid=self.uid + 1)]
         self.age(base, DAY_OLD)
         self.assertEqual(self.matches(), [])
-        tmp_sweep.sweep([self.root], self.now, self.uid, False)
+        self.sweep()
         for path in kept:
             self.assertTrue(path.exists(), path)
 
@@ -230,7 +242,7 @@ class GuardTests(SweepBase):
             os.utime(deep, (self.now - old, self.now - old))
             os.utime(deep / "recent.txt", (self.now - 60, self.now - 60))
         self.assertEqual(self.matches(), [])
-        tmp_sweep.sweep([self.root], self.now, self.uid, False)
+        self.sweep()
         for path in paths:
             self.assertTrue((path / "a" / "b" / "recent.txt").exists(), path)
 
@@ -240,10 +252,45 @@ class GuardTests(SweepBase):
         self.assertEqual(self.matches(), [])
 
     def test_other_users_dir_kept(self) -> None:
-        paths = self.stale_set()
-        self.assertEqual(tmp_sweep.sweep([self.root], self.now, self.uid + 1, False), [])
-        for path in paths:
-            self.assertTrue(path.exists(), path)
+        """P6: the directory's owner varies, not the sweeping uid, at each level:
+        the top-level candidate, `claude-<uid>`, the project, the session, and
+        the predicate's own `fstat` of the candidate."""
+        real_lstat, real_fstat = tmp_sweep._lstat, os.fstat
+        project = self.root / f"claude-{self.uid}" / "-home-u-proj"
+        levels = {"candidate": self.root / "tmpab_9cdef", "claude-uid": project.parent,
+                  "project": project, "session": project / SESSION_ID}
+        for level, foreign in levels.items():
+            with self.subTest(level=level):
+                top, session = self.entry("tmpab_9cdef"), self.session(self.root)
+
+                def fake(path, foreign=str(foreign)):
+                    info = real_lstat(path)
+                    if os.fspath(path) != foreign:
+                        return info
+                    fields = list(info[:10])
+                    fields[4] = info.st_uid + 1
+                    return os.stat_result(fields)
+
+                with patch.object(tmp_sweep, "_lstat", side_effect=fake):
+                    removed = [m.path for m in self.sweep()]
+                kept = top if level == "candidate" else session
+                self.assertNotIn(kept, removed)
+                self.assertTrue(kept.exists(), kept)
+                self.assertEqual(len(removed), 1)  # The other one, at a level not patched.
+                for path in (top, project.parent):
+                    tmp_sweep.shutil.rmtree(path, ignore_errors=True)
+        with self.subTest(level="fstat"):
+            stale = self.entry("tmpab_9cdef")
+
+            def foreign_fstat(fd):
+                info = real_fstat(fd)
+                fields = list(info[:10])
+                fields[4] = info.st_uid + 1
+                return os.stat_result(fields)
+
+            with patch.object(tmp_sweep, "_fstat", side_effect=foreign_fstat):
+                self.assertEqual(self.sweep(), [])
+            self.assertTrue(stale.exists())
 
     def test_symlink_kept(self) -> None:
         """A symlink is never a candidate, at the top level or as a session, and
@@ -260,7 +307,7 @@ class GuardTests(SweepBase):
         self.age(self.root / f"claude-{self.uid}", DAY_OLD)
         self.age(target, DAY_OLD)
         self.assertEqual(self.matches(), [])
-        tmp_sweep.sweep([self.root], self.now, self.uid, False)
+        self.sweep()
         for path in (link, session_link, target / "state.json"):
             self.assertTrue(os.path.lexists(path), path)
 
@@ -284,7 +331,7 @@ class GuardTests(SweepBase):
 
         with patch.object(tmp_sweep, "_lstat", side_effect=fake):
             self.assertEqual(self.matches(), [])
-            self.assertEqual(tmp_sweep.sweep([self.root], self.now, self.uid, False), [])
+            self.assertEqual(self.sweep(), [])
         self.assertTrue((mount / "data.bin").exists())
 
     def test_roots_with_the_same_realpath_swept_once(self) -> None:
@@ -301,36 +348,62 @@ class GuardTests(SweepBase):
         self.assertFalse(session.exists())
         self.assertEqual(len(self.log_lines()[-1]["roots"]), 1)
 
-    def locked_stale(self, name: str) -> Path:
-        """A stale match holding a mode-000 subdir with a file, as a test killed
+    def locked_stale(self, name: str, mode: int = 0o500) -> Path:
+        """A stale match holding a subdir of `mode` with a file, as a test killed
         between its chmod and its restore leaves behind."""
         stale = self.entry(name)
         locked = stale / "locked"
         locked.mkdir()
         (locked / "state.json").write_text("{}")
         self.age(stale, OLD)
-        locked.chmod(0)
+        locked.chmod(mode)
         self.addCleanup(lambda: locked.chmod(0o700) if locked.exists() else None)
         return stale
 
-    def test_mode_000_subdir_is_repaired_and_removed(self) -> None:
-        """#1600 round-1 survivor 1: permissions are repaired before removal."""
+    def test_unwritable_subdir_is_repaired_and_removed(self) -> None:
+        """#1600 round-1 survivor 1: a searchable subdir with no write bit is
+        repaired before removal. (A mode-000 one now keeps its tree: P1.)"""
         stale = self.locked_stale("tmplocked01")
-        self.assertEqual([m.path for m in tmp_sweep.sweep([self.root], self.now, self.uid, False)],
-                         [stale])
+        self.assertEqual([m.path for m in self.sweep()], [stale])
         self.assertFalse(stale.exists())
 
     def test_an_unremovable_dir_is_not_counted(self) -> None:
         """#1600 round-1 survivor 1: when repair is impossible the dir stays, the
-        count is 0, and the CLI prints nothing."""
+        count is 0, and the CLI prints nothing on stdout."""
         stale = self.locked_stale("tmplocked02")
-        with patch.object(Path, "chmod", side_effect=PermissionError(errno.EPERM, "denied")):
-            self.assertEqual(tmp_sweep.sweep([self.root], self.now, self.uid, False), [])
+        with patch.object(tmp_sweep.os, "chmod", side_effect=PermissionError(errno.EPERM, "denied")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.sweep(), [])
             self.assertEqual(self.run_main(), "")
         self.assertTrue(stale.exists())
 
+    def test_unlistable_subdir_keeps_tree(self) -> None:
+        """P1: a subdir `listdir` cannot read (0o300; mode 000 alike) is unknown
+        contents, so the whole tree is kept."""
+        stale = self.locked_stale("tmplocked03", 0o300)
+        self.assertEqual(self.sweep(), [])
+        self.assertTrue((stale / "locked").exists())
+
+    def test_unstattable_child_keeps_tree(self) -> None:
+        """P1: a child whose `lstat` fails with anything but ENOENT keeps the tree."""
+        stale = self.locked_stale("tmplocked04", 0o600)
+        self.assertEqual(self.sweep(), [])
+        self.assertTrue((stale / "locked").exists())
+
+    def test_unexpected_error_keeps_tree(self) -> None:
+        """P1: an `fstat` error, or an error the walk did not foresee, keeps the tree."""
+        stale = self.entry("tmpab_9cdef")
+        with patch.object(tmp_sweep, "_fstat", side_effect=OSError(errno.EIO, "I/O error")):
+            self.assertEqual(self.sweep(), [])
+        real = tmp_sweep._lstat
+        with patch.object(tmp_sweep, "_lstat",
+                          side_effect=lambda p: (_ for _ in ()).throw(RuntimeError("boom"))
+                          if os.fspath(p).endswith("state.json") else real(p)):
+            self.assertEqual(self.sweep(), [])
+        self.assertTrue(stale.exists())
+
     def test_missing_root_is_silent(self) -> None:
-        self.assertEqual(tmp_sweep.sweep([self.root / "absent"], self.now, self.uid, False), [])
+        self.assertEqual(self.sweep([self.root / "absent"]), [])
 
 
 class CliAndLogTests(SweepBase):
@@ -360,7 +433,8 @@ class CliAndLogTests(SweepBase):
         lines = self.log_lines()
         self.assertEqual(len(lines), 2)
         first = lines[0]
-        self.assertEqual(sorted(first), ["removed", "roots", "source", "top", "ts"])
+        self.assertEqual(sorted(first), ["errors", "removed", "roots", "source", "top", "ts"])
+        self.assertEqual(first["errors"], 0)
         self.assertEqual(first["removed"], 1)
         self.assertEqual(lines[1]["removed"], 0)
         self.assertEqual(first["source"], "tick")
@@ -404,6 +478,7 @@ class CliAndLogTests(SweepBase):
         session = self.session(self.root, age=60)  # 1 + tasks + out.txt = 3
         for j in range(30):
             (session / f"s{j}").write_text("x")
+        self.age(session, 60)  # Fresh against the moved clock, so it stays to be counted.
         self.run_main()
         top = self.log_lines()[-1]["top"]
         self.assertEqual(len(top), 10)
@@ -479,6 +554,7 @@ class CliAndLogTests(SweepBase):
             "tempfile._get_default_tempdir = probe\n"
             f"sys.path.insert(0, {str(Path(tmp_sweep.__file__).resolve().parent)!r})\n"
             "import tmp_sweep\n"
+            f"tmp_sweep._clock = lambda: {self.now!r}\n"
             "sys.exit(tmp_sweep.main([]))\n"
         )
         result = subprocess.run([sys.executable, "-I", "-c", code], env=dict(os.environ),
@@ -488,6 +564,269 @@ class CliAndLogTests(SweepBase):
         self.assertEqual(result.stderr, "")
         self.assertFalse(stale.exists())
         self.assertEqual(len(self.log.read_text().splitlines()), tmp_sweep.LOG_MAX_LINES)
+
+
+class EvidenceTests(SweepBase):
+    """#1653 pass-1 PATCH P2-P5: removal needs positive proof, re-proved under the lock."""
+
+    def holder(self, code: str, path: Path) -> subprocess.Popen:
+        """A child process running `code` with `path` in sys.argv[1]; returns once
+        it prints `ready`, so what it holds is in /proc before the sweep."""
+        child = subprocess.Popen([sys.executable, "-I", "-c", code, str(path)],
+                                 stdout=subprocess.PIPE, text=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.assertEqual(child.stdout.readline(), "ready\n")
+        child.stdout.close()
+        return child
+
+    def test_copytree_with_old_mtimes_kept(self) -> None:
+        """P2: a tree copied with its old mtimes (`cp -a`, `copytree`) has a fresh
+        ctime and is kept. The real clock here: ctime is now."""
+        now = time.time() + 60
+        copied = self.root / "tmpcopied01"
+        copied.mkdir()
+        (copied / "state.json").write_text("{}")
+        for each in (copied / "state.json", copied):
+            os.utime(each, (now - OLD, now - OLD))
+        self.assertEqual(self.sweep(now=now), [])
+        self.assertTrue(copied.exists())
+
+    def test_open_fd_under_tree_keeps_it(self) -> None:
+        """P2: another process whose cwd is in an aged tree, which holds a file
+        in one open, or which has one mapped with its fd closed, keeps that tree
+        (matched by identity); the aged control beside them is removed."""
+        held = {"cwd": ("import os,sys,time; os.chdir(sys.argv[1]); print('ready', flush=True); "
+                        "time.sleep(60)"),
+                "fd": ("import sys,time; f = open(sys.argv[1] + '/state.json'); "
+                       "print('ready', flush=True); time.sleep(60)"),
+                # libc's mmap, not mmap.mmap, which dup()s the fd and keeps it open.
+                "maps": ("import ctypes,os,sys,time; libc = ctypes.CDLL(None); "
+                         "libc.mmap.restype = ctypes.c_void_p; "
+                         "libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, "
+                         "ctypes.c_int, ctypes.c_int, ctypes.c_long]; "
+                         "fd = os.open(sys.argv[1] + '/state.json', os.O_RDONLY); "
+                         "addr = libc.mmap(None, 2, 1, 1, fd, 0); os.close(fd); "  # PROT_READ, MAP_SHARED
+                         "assert addr not in (None, ctypes.c_void_p(-1).value); "
+                         "print('ready', flush=True); time.sleep(60)")}
+        trees = {kind: self.entry(f"tmpby{kind:_<6}") for kind in held}
+        control = self.entry("tmpcontrol1")
+        for kind, code in held.items():
+            self.holder(code, trees[kind])
+        self.assertEqual([m.path for m in self.sweep()], [control])
+        for kind, tree in trees.items():
+            self.assertTrue(tree.exists(), kind)
+
+    def test_no_proc_removes_nothing(self) -> None:
+        """P2: with /proc or mountinfo unreadable, the run removes nothing."""
+        stale = self.entry("tmpab_9cdef")
+        with patch.object(tmp_sweep, "PROC", self.base / "noproc"):
+            self.assertIsNone(tmp_sweep.live_state(self.uid))
+            self.assertEqual(self.sweep(), [])
+        with patch.object(tmp_sweep, "read_mounts", return_value=None):
+            self.assertEqual(self.sweep(), [])
+        self.assertTrue(stale.exists())
+        self.assertEqual([m.path for m in self.sweep()], [stale])
+
+    def test_unreadable_process_removes_nothing(self) -> None:
+        """P2: a process of the uid failing with anything but ENOENT, ESRCH or
+        EACCES is unknown, so the run removes nothing; those three skip it."""
+        stale = self.entry("tmpab_9cdef")
+        real = os.listdir
+
+        def failing(code):
+            def fake(path):
+                if os.fspath(path).endswith("/fd") and not os.fspath(path).endswith("self/fd"):
+                    raise OSError(code, os.strerror(code), os.fspath(path))
+                return real(path)
+            return fake
+
+        with patch.object(tmp_sweep.os, "listdir", side_effect=failing(errno.EIO)):
+            self.assertIsNone(tmp_sweep.live_state(self.uid))
+        with patch.object(tmp_sweep.os, "listdir", side_effect=failing(errno.EACCES)):
+            self.assertIsNotNone(tmp_sweep.live_state(self.uid))
+        self.assertTrue(stale.exists())
+
+    def test_mounted_candidate_kept(self) -> None:
+        """P3: devices are compared with the sweep root's, so a candidate that is
+        itself another filesystem (every entry on that one device) is kept."""
+        stale = self.entry("tmpab_9cdef")
+        real_lstat, real_fstat = tmp_sweep._lstat, os.fstat
+
+        def shift(info):
+            fields = list(info[:10])
+            fields[2] = info.st_dev + 1
+            return os.stat_result(fields)
+
+        def fake_lstat(path):
+            info = real_lstat(path)
+            return shift(info) if os.fspath(path).startswith(str(stale)) else info
+
+        with patch.object(tmp_sweep, "_lstat", side_effect=fake_lstat), \
+                patch.object(tmp_sweep, "_fstat", side_effect=lambda fd: shift(real_fstat(fd))):
+            self.assertEqual(self.sweep(), [])
+        self.assertTrue(stale.exists())
+
+    def test_each_root_judged_by_its_own_device(self) -> None:
+        """P3: a candidate is compared with the device of the root it was found
+        under, so a session under a second root on another filesystem (/tmp is
+        tmpfs, ~/.cache btrfs) is still removed."""
+        in_tmp = self.session(self.root)
+        in_cache = self.session(self.claude_root, sid=OTHER_SESSION_ID)
+        real_lstat, real_fstat, real_stat = tmp_sweep._lstat, os.fstat, os.stat
+        cache = str(self.claude_root)
+
+        def shift(info):
+            fields = list(info[:10])
+            fields[2] = info.st_dev + 1
+            return os.stat_result(fields)
+
+        def fake_lstat(path):
+            info = real_lstat(path)
+            return shift(info) if os.fspath(path).startswith(cache) else info
+
+        def fake_fstat(fd):
+            info = real_fstat(fd)
+            return shift(info) if os.readlink(f"/proc/self/fd/{fd}").startswith(cache) else info
+
+        def fake_stat(path, *args, **kwargs):
+            info = real_stat(path, *args, **kwargs)
+            return shift(info) if os.fspath(path) == cache else info
+
+        with patch.object(tmp_sweep, "_lstat", side_effect=fake_lstat), \
+                patch.object(tmp_sweep, "_fstat", side_effect=fake_fstat), \
+                patch.object(tmp_sweep.os, "stat", side_effect=fake_stat):
+            removed = self.sweep([self.root, self.claude_root])
+        self.assertCountEqual([m.path for m in removed], [in_tmp, in_cache])
+
+    def test_mount_under_candidate_kept(self) -> None:
+        """P3: a mount point at or under the candidate (a same-device bind mount
+        included, which no st_dev compare sees) keeps it."""
+        stale = self.entry("tmpab_9cdef")
+        (stale / "mnt").mkdir()
+        self.age(stale, OLD)
+        for point in (stale, stale / "mnt"):
+            with self.subTest(point=point.name), \
+                    patch.object(tmp_sweep, "read_mounts", return_value=frozenset({"/", str(point)})):
+                self.assertEqual(self.sweep(), [])
+        self.assertTrue(stale.exists())
+
+    def test_mountinfo_escapes_decoded(self) -> None:
+        """P3: mountinfo writes a space as \\040; the decoded point is what matches."""
+        fake = self.base / "proc"
+        (fake / "self").mkdir(parents=True)
+        (fake / "self" / "mountinfo").write_text(
+            "36 35 98:0 / /mnt/a\\040b rw - ext3 /dev/x rw\n22 1 0:21 / / rw - tmpfs t rw\n")
+        with patch.object(tmp_sweep, "PROC", fake):
+            self.assertEqual(tmp_sweep.read_mounts(), frozenset({"/mnt/a b", "/"}))
+
+    def test_tree_freshened_after_scan_kept(self) -> None:
+        """P4: the verdict is re-proved under the lock, so a write between the
+        scan and the removal keeps the tree."""
+        stale = self.entry("tmpab_9cdef")
+        real = tmp_sweep._candidates
+
+        def scan_then_write(*args):
+            found = real(*args)
+            os.utime(stale / "state.json", (self.now - 60, self.now - 60))
+            return found
+
+        with patch.object(tmp_sweep, "_candidates", side_effect=scan_then_write):
+            self.assertEqual(self.sweep(), [])
+        self.assertTrue(stale.exists())
+
+    def test_flocked_tree_kept(self) -> None:
+        """P4: a candidate another holder has flocked is in use, and kept. The
+        holder is this test process, which the /proc veto never counts."""
+        stale = self.entry("tmpab_9cdef")
+        fd = os.open(stale, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        self.assertEqual(self.sweep(), [])
+        self.assertTrue(stale.exists())
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        self.assertEqual([m.path for m in self.sweep()], [stale])
+
+    def test_overlapping_runs_count_once(self) -> None:
+        """P4: while one run holds the whole-run lock on any root, another
+        removes, prints and logs nothing; the run holding it does the counting."""
+        stale = self.entry("tmpab_9cdef")
+        for held in (self.root, self.claude_root):
+            with self.subTest(held=held.name):
+                fd = os.open(held, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    self.assertIsNone(tmp_sweep.sweep([self.root, self.claude_root],
+                                                      self.now, self.uid, False))
+                    self.assertEqual(self.run_main(), "")
+                finally:
+                    os.close(fd)
+                self.assertFalse(self.log.exists())
+                self.assertTrue(stale.exists())
+        self.assertEqual(self.run_main(), "tmp-sweep: removed 1\n")
+        self.assertEqual([line["removed"] for line in self.log_lines()], [1])
+
+    def test_removed_by_another_process_not_counted(self) -> None:
+        """P4: only a removal this process performed counts."""
+        stale = self.entry("tmpab_9cdef")
+        real = tmp_sweep.shutil.rmtree
+
+        def raced(path, **kwargs):
+            real(path)  # Another remover gets there first.
+            return real(path, **kwargs)
+
+        with patch.object(tmp_sweep.shutil, "rmtree", side_effect=raced):
+            self.assertEqual(self.sweep(), [])
+        self.assertFalse(stale.exists())
+
+    def test_foreign_owned_empty_subdir_does_not_block_removal(self) -> None:
+        """P5: a dir the uid does not own is not chmodded, and a failed chmod
+        does not abort a removal rmtree can still do."""
+        stale = self.entry("tmpab_9cdef")
+        foreign = stale / "foreign"
+        foreign.mkdir()
+        self.age(stale, OLD)
+        real_lstat, real_chmod = tmp_sweep._lstat, os.chmod
+
+        def fake_lstat(path):
+            info = real_lstat(path)
+            if os.fspath(path) != str(foreign):
+                return info
+            fields = list(info[:10])
+            fields[4] = info.st_uid + 1
+            return os.stat_result(fields)
+
+        def fake_chmod(path, mode, *args, **kwargs):
+            if os.fspath(path) == str(foreign):
+                raise PermissionError(errno.EPERM, "not the owner", str(path))
+            return real_chmod(path, mode, *args, **kwargs)
+
+        with patch.object(tmp_sweep, "_lstat", side_effect=fake_lstat), \
+                patch.object(tmp_sweep.os, "chmod", side_effect=fake_chmod):
+            self.assertEqual([m.path for m in self.sweep()], [stale])
+        self.assertFalse(stale.exists())
+
+    def test_removal_error_is_logged(self) -> None:
+        """P5: removal errors reach the log line's `errors` and one stderr line."""
+        stale = self.locked_stale_for_errors()
+        err = io.StringIO()
+        with patch.object(tmp_sweep.os, "chmod", side_effect=PermissionError(errno.EPERM, "denied")), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), "")
+        self.assertIn("removal error(s)", err.getvalue())
+        self.assertGreaterEqual(self.log_lines()[-1]["errors"], 1)
+        self.assertEqual(self.log_lines()[-1]["removed"], 0)
+        self.assertTrue(stale.exists())
+
+    def locked_stale_for_errors(self) -> Path:
+        stale = self.entry("tmpab_9cdef")
+        locked = stale / "locked"
+        locked.mkdir()
+        (locked / "state.json").write_text("{}")
+        self.age(stale, OLD)
+        locked.chmod(0o500)
+        self.addCleanup(lambda: locked.chmod(0o700) if locked.exists() else None)
+        return stale
 
 
 class InstallTests(unittest.TestCase):
@@ -552,6 +891,30 @@ class RunTestsIsolation(unittest.TestCase):
             self.assertEqual(run_tests._run(Path(tmp)), 2)
             for name in (tmp_sweep.REAP_LOG_ENV, tmp_sweep.CLAUDE_TMP_ENV):
                 self.assertTrue(os.environ[name].startswith(tmp + os.sep), name)
+
+
+class ContainedLeaseTests(SweepBase):
+    def test_contained_tempdir_holds_lease(self) -> None:
+        """P4: `contained_tempdir` holds LOCK_SH on its root for its whole life,
+        so rule 2 never removes a live run's root, even when no /proc scan sees
+        the holder (this test process never counts for the veto)."""
+        sys.path.insert(0, str(_TOOLS))
+        try:
+            import run_tests
+        finally:
+            sys.path.remove(str(_TOOLS))
+        with patch.object(tempfile, "tempdir", str(self.root)), \
+                run_tests.contained_tempdir() as root:
+            probe = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(probe)
+            self.age(root, OLD)
+            self.assertEqual(self.sweep(), [])
+            self.assertTrue(root.exists())
+        self.assertFalse(root.exists())
 
 
 if __name__ == "__main__":
