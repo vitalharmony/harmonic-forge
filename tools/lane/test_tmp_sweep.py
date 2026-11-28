@@ -9,7 +9,12 @@ The #1653 pass-1 PATCH: a tree is removed only when one predicate proves it
 stale and unused, in the scan and again under the tree's flock. ctime counts,
 and `os.utime` cannot set ctime back, so the clock moves forward instead:
 each test's `now` is a day and an hour past the real time, every real ctime is
-old against it, and `age()` makes an entry fresh or stale by its mtime alone."""
+old against it, and `age()` makes an entry fresh or stale by its mtime alone.
+
+The #1653 REFORGE (operator ruling D3): no /proc process scan. A tree goes only
+on a positive signal: rule 2's lease released (the candidate flock succeeds), or
+an age the operator or the vendor accepted. `pytest-of-<user>` is never a
+candidate, and an unreadable mountinfo is a blind run, reported as such."""
 from __future__ import annotations
 
 import contextlib
@@ -18,6 +23,7 @@ import fcntl
 import io
 import json
 import os
+import pwd
 import subprocess
 import sys
 import tempfile
@@ -165,14 +171,16 @@ class RuleTests(SweepBase):
         self.sweep()
         self.assertFalse(stale.exists())
 
-    def test_stale_pytest_cache_removed_only_for_this_user(self) -> None:
-        user = tmp_sweep._user_name(self.uid)
-        stale = self.entry(f"pytest-of-{user}")
-        other = self.entry(f"pytest-of-{user}x")
-        self.assertEqual(self.matches(), [tmp_sweep.Match("regenerable-cache", stale)])
-        self.sweep()
-        self.assertFalse(stale.exists())
-        self.assertTrue(other.exists())
+    def test_pytest_basetemp_never_candidate(self) -> None:
+        """REFORGE: pytest keeps its own retention, and a live run's basetemp
+        has no lease the sweep can read, so `pytest-of-<user>` is never a
+        candidate, however old; the aged node cache beside it is."""
+        user = pwd.getpwuid(self.uid).pw_name
+        basetemp = self.entry(f"pytest-of-{user}", age=DAY_OLD)
+        node = self.entry("node-compile-cache", age=DAY_OLD)
+        self.assertEqual(self.matches(), [tmp_sweep.Match("regenerable-cache", node)])
+        self.assertEqual([m.path for m in self.sweep()], [node])
+        self.assertTrue((basetemp / "state.json").exists())
 
     def test_stale_claude_session_removed_under_both_roots(self) -> None:
         in_tmp = self.session(self.root)
@@ -433,7 +441,8 @@ class CliAndLogTests(SweepBase):
         lines = self.log_lines()
         self.assertEqual(len(lines), 2)
         first = lines[0]
-        self.assertEqual(sorted(first), ["errors", "removed", "roots", "source", "top", "ts"])
+        self.assertEqual(sorted(first), ["blind", "errors", "removed", "roots", "source", "top", "ts"])
+        self.assertIsNone(first["blind"])
         self.assertEqual(first["errors"], 0)
         self.assertEqual(first["removed"], 1)
         self.assertEqual(lines[1]["removed"], 0)
@@ -592,60 +601,70 @@ class EvidenceTests(SweepBase):
         self.assertEqual(self.sweep(now=now), [])
         self.assertTrue(copied.exists())
 
-    def test_open_fd_under_tree_keeps_it(self) -> None:
-        """P2: another process whose cwd is in an aged tree, which holds a file
-        in one open, or which has one mapped with its fd closed, keeps that tree
-        (matched by identity); the aged control beside them is removed."""
-        held = {"cwd": ("import os,sys,time; os.chdir(sys.argv[1]); print('ready', flush=True); "
-                        "time.sleep(60)"),
-                "fd": ("import sys,time; f = open(sys.argv[1] + '/state.json'); "
-                       "print('ready', flush=True); time.sleep(60)"),
-                # libc's mmap, not mmap.mmap, which dup()s the fd and keeps it open.
-                "maps": ("import ctypes,os,sys,time; libc = ctypes.CDLL(None); "
-                         "libc.mmap.restype = ctypes.c_void_p; "
-                         "libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, "
-                         "ctypes.c_int, ctypes.c_int, ctypes.c_long]; "
-                         "fd = os.open(sys.argv[1] + '/state.json', os.O_RDONLY); "
-                         "addr = libc.mmap(None, 2, 1, 1, fd, 0); os.close(fd); "  # PROT_READ, MAP_SHARED
-                         "assert addr not in (None, ctypes.c_void_p(-1).value); "
-                         "print('ready', flush=True); time.sleep(60)")}
-        trees = {kind: self.entry(f"tmpby{kind:_<6}") for kind in held}
-        control = self.entry("tmpcontrol1")
-        for kind, code in held.items():
-            self.holder(code, trees[kind])
+    def lease_holder(self) -> tuple[subprocess.Popen, Path]:
+        """A child process inside `contained_tempdir` under the sweep root, as a
+        live `mise run check` is; returns it and its leased run root."""
+        code = ("import sys,time; sys.path.insert(0, sys.argv[1]); import run_tests\n"
+                "with run_tests.contained_tempdir() as root:\n"
+                "    print(root, flush=True); time.sleep(60)\n")
+        child = subprocess.Popen([sys.executable, "-I", "-c", code, str(_TOOLS)],
+                                 stdout=subprocess.PIPE, text=True,
+                                 env={**os.environ, "TMPDIR": str(self.root)})
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        root = Path(child.stdout.readline().strip())
+        child.stdout.close()
+        self.assertEqual(root.parent, self.root)
+        self.assertTrue(root.name.startswith(tmp_sweep.HF_TEST_RUN_PREFIX), root)
+        return child, root
+
+    def test_leased_test_run_root_kept(self) -> None:
+        """K-R1: a live run's root, aged past the floor, is kept because its
+        lease is held: the candidate flock fails. The holder is another
+        process; no process scan sees it. The aged unleased root beside it goes."""
+        _child, leased = self.lease_holder()
+        (leased / "state.json").write_text("{}")
+        self.age(leased, DAY_OLD)
+        control = self.entry("hf-test-run-control", age=DAY_OLD)
         self.assertEqual([m.path for m in self.sweep()], [control])
-        for kind, tree in trees.items():
-            self.assertTrue(tree.exists(), kind)
+        self.assertTrue((leased / "state.json").exists())
 
-    def test_no_proc_removes_nothing(self) -> None:
-        """P2: with /proc or mountinfo unreadable, the run removes nothing."""
+    def test_root_removed_after_holder_sigkilled(self) -> None:
+        """K-R2: the kernel drops the lease on any death, SIGKILL included, so
+        the orphaned root, once aged, is removed."""
+        child, leased = self.lease_holder()
+        (leased / "state.json").write_text("{}")
+        child.kill()
+        child.wait()
+        self.age(leased, DAY_OLD)
+        self.assertEqual(self.sweep(), [tmp_sweep.Match("hf-test-run", leased)])
+        self.assertFalse(leased.exists())
+
+    def test_sweep_needs_no_process_scan(self) -> None:
+        """K-R4: removal reads no process: with PROC holding only
+        self/mountinfo, a stale hf-test-run root is still removed."""
+        stale = self.entry("hf-test-run-abc123")
+        fake = self.base / "proc"
+        (fake / "self").mkdir(parents=True)
+        (fake / "self" / "mountinfo").write_text(Path("/proc/self/mountinfo").read_text())
+        with patch.object(tmp_sweep, "PROC", fake):
+            self.assertEqual(self.sweep(), [tmp_sweep.Match("hf-test-run", stale)])
+        self.assertFalse(stale.exists())
+
+    def test_blind_run_reported_distinctly(self) -> None:
+        """K-R5: an unreadable mountinfo removes nothing, logs a `blind` reason
+        and prints one stderr line, unlike a run with nothing stale."""
         stale = self.entry("tmpab_9cdef")
-        with patch.object(tmp_sweep, "PROC", self.base / "noproc"):
-            self.assertIsNone(tmp_sweep.live_state(self.uid))
-            self.assertEqual(self.sweep(), [])
-        with patch.object(tmp_sweep, "read_mounts", return_value=None):
-            self.assertEqual(self.sweep(), [])
+        err = io.StringIO()
+        with patch.object(tmp_sweep, "PROC", self.base / "noproc"), contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), "")
         self.assertTrue(stale.exists())
-        self.assertEqual([m.path for m in self.sweep()], [stale])
-
-    def test_unreadable_process_removes_nothing(self) -> None:
-        """P2: a process of the uid failing with anything but ENOENT, ESRCH or
-        EACCES is unknown, so the run removes nothing; those three skip it."""
-        stale = self.entry("tmpab_9cdef")
-        real = os.listdir
-
-        def failing(code):
-            def fake(path):
-                if os.fspath(path).endswith("/fd") and not os.fspath(path).endswith("self/fd"):
-                    raise OSError(code, os.strerror(code), os.fspath(path))
-                return real(path)
-            return fake
-
-        with patch.object(tmp_sweep.os, "listdir", side_effect=failing(errno.EIO)):
-            self.assertIsNone(tmp_sweep.live_state(self.uid))
-        with patch.object(tmp_sweep.os, "listdir", side_effect=failing(errno.EACCES)):
-            self.assertIsNotNone(tmp_sweep.live_state(self.uid))
-        self.assertTrue(stale.exists())
+        self.assertEqual(err.getvalue(),
+                         f"tmp-sweep: blind, removed nothing: {tmp_sweep.BLIND_MOUNTINFO}\n")
+        blind = self.log_lines()[-1]
+        self.assertEqual((blind["removed"], blind["blind"]), (0, tmp_sweep.BLIND_MOUNTINFO))
+        self.assertEqual(self.run_main(), "tmp-sweep: removed 1\n")
+        self.assertIsNone(self.log_lines()[-1]["blind"])
 
     def test_mounted_candidate_kept(self) -> None:
         """P3: devices are compared with the sweep root's, so a candidate that is
@@ -720,6 +739,24 @@ class EvidenceTests(SweepBase):
         with patch.object(tmp_sweep, "PROC", fake):
             self.assertEqual(tmp_sweep.read_mounts(), frozenset({"/mnt/a b", "/"}))
 
+    def test_symlinked_root_bind_mount_kept(self) -> None:
+        """K-R6: a root reached through a symlink: mountinfo names the real
+        path, so the mount check matches the candidate's realpath form too. A
+        same-device bind mount under the candidate keeps it; without it, it goes."""
+        real_root = self.base / "real-root"
+        real_root.mkdir()
+        link_root = self.base / "link-root"
+        link_root.symlink_to(real_root, target_is_directory=True)
+        stale = self.entry("tmpab_9cdef", parent=link_root)
+        (stale / "mnt").mkdir()
+        self.age(stale, OLD)
+        point = str(real_root / "tmpab_9cdef" / "mnt")
+        with patch.object(tmp_sweep, "read_mounts", return_value=frozenset({"/", point})):
+            self.assertEqual(self.sweep([link_root]), [])
+        self.assertTrue((stale / "mnt").exists())
+        with patch.object(tmp_sweep, "read_mounts", return_value=frozenset({"/"})):
+            self.assertEqual([m.path for m in self.sweep([link_root])], [stale])
+
     def test_tree_freshened_after_scan_kept(self) -> None:
         """P4: the verdict is re-proved under the lock, so a write between the
         scan and the removal keeps the tree."""
@@ -736,8 +773,7 @@ class EvidenceTests(SweepBase):
         self.assertTrue(stale.exists())
 
     def test_flocked_tree_kept(self) -> None:
-        """P4: a candidate another holder has flocked is in use, and kept. The
-        holder is this test process, which the /proc veto never counts."""
+        """P4: a candidate another holder has flocked is in use, and kept."""
         stale = self.entry("tmpab_9cdef")
         fd = os.open(stale, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
@@ -841,6 +877,11 @@ class InstallTests(unittest.TestCase):
         for line in ("OnCalendar=hourly\n", "Persistent=true\n", "WantedBy=timers.target"):
             self.assertIn(line, timer)
 
+    def test_reap_service_is_bounded(self) -> None:
+        """K-R7: a hung run is killed, not left holding every root's flock."""
+        service = (self.UNITS / "forge-tmp-reap.service").read_text()
+        self.assertRegex(service, r"(?m)^TimeoutStartSec=[1-9][0-9]*min$")
+
     def test_install_timers_installs_tmp_reap(self) -> None:
         """AC4, in a sandboxed HOME with a recording `systemctl`: the pair is
         installed, enabled, and matched by the list-timers grep."""
@@ -896,8 +937,7 @@ class RunTestsIsolation(unittest.TestCase):
 class ContainedLeaseTests(SweepBase):
     def test_contained_tempdir_holds_lease(self) -> None:
         """P4: `contained_tempdir` holds LOCK_SH on its root for its whole life,
-        so rule 2 never removes a live run's root, even when no /proc scan sees
-        the holder (this test process never counts for the veto)."""
+        so rule 2 never removes a live run's root."""
         sys.path.insert(0, str(_TOOLS))
         try:
             import run_tests

@@ -6,3 +6,5 @@ Type=oneshot
 # The run log records the caller; INVOCATION_ID cannot tell, every user-session process has one.
 Environment=HF_TMP_REAP_SOURCE=timer
 ExecStart=/usr/bin/python3 %h/harmonic-forge/tools/lane/tmp_sweep.py
+# A run that hangs (a stuck filesystem under a root) is killed; the kernel drops its flocks.
+TimeoutStartSec=30min

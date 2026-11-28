@@ -4,25 +4,33 @@
 Two roots: the real temp dir and `~/.cache/claude-tmp` (the launcher sibling's
 `CLAUDE_CODE_TMPDIR`), de-duplicated by realpath. Four rules, each a directory per
 `os.lstat` (never a symlink), owned by the current user, and removed only when
-`provably_removable` positively proves it stale and unused (harmonic-forge#1653
-pass-1 PATCH). That one predicate is False on every error, unknown or missing
-signal. It runs in the scan and again under the candidate's own flock right
-before removal: everything on the root's device, no mount point at or under it,
-nothing in it held by a process of the user (cwd, root, exe, fd or mapping, by
-identity), every entry listable and stat-able, and no entry's max(mtime, ctime)
-within the rule's threshold. A run holds a flock on every root's dir fd; a
-locked candidate is in use (the tmpfiles.d convention). Residuals: another
-user's or a non-dumpable process is outside the /proc veto; removal is path-based
-after the locked recheck (good faith); a holder of a root's flock delays the
-sweep for as long as it holds it.
+`provably_removable` positively proves it stale (harmonic-forge#1653). That one
+predicate is False on every error, unknown or missing signal. It runs in the
+scan and again under the candidate's own flock right before removal: everything
+on the root's device, no mount point at or under it, every entry listable and
+stat-able, and no entry's max(mtime, ctime) within the rule's threshold.
+
+The REFORGE (harmonic-forge#1653, operator ruling D3): a tree goes only on a
+positive signal, the producer's released lease or a loss the operator or the
+vendor accepted. Liveness is never inferred by watching other processes: there
+is no /proc process scan. A candidate another holder has flocked is in use and
+kept (the tmpfiles.d convention); that is rule 2's lease. A run holds a flock on
+every root's dir fd. An unreadable mountinfo makes the run blind: it removes
+nothing, logs `blind` and prints one stderr line. Residuals: a long-lived
+process whose `mkdtemp` tree goes unwritten past 2 h loses it (D4); removal is
+path-based after the locked recheck (good faith); a holder of a root's flock
+delays the sweep for as long as it holds it.
 
 1. `mkdtemp`: a top-level `tmp` + 8 of `[a-z0-9_]`, 2 h.
-2. `hf-test-run`: a top-level `hf-test-run-*` (tools/run_tests.py's run root), 2 h.
+2. `hf-test-run`: a top-level `hf-test-run-*` (tools/run_tests.py's run root), 2 h
+   and unflocked: `contained_tempdir` holds LOCK_SH on it for the run's whole
+   life, and the kernel drops that lease on any exit, SIGKILL included.
 3. `claude-session`: `claude-<uid>/<project>/<session>` under either root, where the
    project name starts with `-` and the session name is a UUID, 24 h. Nothing else
    under `claude-<uid>` (`bundled-skills`, `bash-edit-diff`, `mypy-cache`) is a candidate.
    Known residual: a session idle over 24 h loses its scratchpad and task output.
-4. `regenerable-cache`: a top-level `pytest-of-<user>` or `node-compile-cache`, 2 h.
+4. `regenerable-cache`: a top-level `node-compile-cache`, 2 h (Node recreates it).
+   `pytest-of-<user>` is never a candidate: pytest keeps its own retention.
 
 Each run that is not `--dry-run` appends one JSON line under a lock to `REAP_LOG`,
 kept to its last `LOG_MAX_LINES`, naming the top 10 inode consumers. Stdlib only,
@@ -31,12 +39,10 @@ only when N > 0; `--dry-run` lists each match with its rule and removes nothing.
 from __future__ import annotations
 
 import argparse
-import errno
 import fcntl
 import heapq
 import json
 import os
-import pwd
 import re
 import shutil
 import stat
@@ -67,6 +73,8 @@ LOG_MAX_LINES = 500
 TOP_N = 10
 #: Read at call time, so a test can point it at a dir that does not exist.
 PROC = Path("/proc")
+#: The run log's `blind` value when the mount table cannot be read.
+BLIND_MOUNTINFO = "mountinfo unreadable or unparseable"
 
 
 class Match(NamedTuple):
@@ -131,20 +139,7 @@ def _fresh_after(info: os.stat_result, cutoff: float) -> bool:
     return max(info.st_mtime, info.st_ctime) > cutoff
 
 
-class Live(NamedTuple):
-    """One read of what is in use. `ids`: the (st_dev, st_ino) of every cwd,
-    root, exe and open fd of the uid's other processes. `inodes`: every inode
-    those processes have mapped (/proc/<pid>/maps, matched on inode alone).
-    `mounts`: every mount point. Identity, not path strings, so another mount
-    namespace's spelling or a ` (deleted)` suffix cannot hide a holder."""
-    ids: frozenset[tuple[int, int]]
-    inodes: frozenset[int]
-    mounts: frozenset[str]
-
-
 _OCTAL = re.compile(r"\\([0-7]{3})")
-#: A process that exited, or is non-dumpable, is skipped; any other error is unknown.
-_SKIP_ERRNOS = (errno.ENOENT, errno.ESRCH, errno.EACCES)
 
 
 def read_mounts() -> frozenset[str] | None:
@@ -163,112 +158,29 @@ def read_mounts() -> frozenset[str] | None:
     return frozenset(mounts)
 
 
-class _Unknown(Exception):
-    """A process the uid owns could not be read for a reason other than exiting."""
-
-
-def _skip(exc: OSError) -> None:
-    if exc.errno not in _SKIP_ERRNOS:
-        raise _Unknown from exc
-
-
-def _identity(path: Path, ids: set[tuple[int, int]]) -> None:
-    try:
-        info = os.stat(path)  # Follows the /proc magic link to the object itself.
-    except OSError as exc:
-        _skip(exc)
-        return
-    ids.add((info.st_dev, info.st_ino))
-
-
-def _process(base: Path, own: bool, ids: set[tuple[int, int]], inodes: set[int]) -> None:
-    """One process's cwd always; its root, exe, fds and maps unless it is this sweep."""
-    _identity(base / "cwd", ids)
-    if own:
-        return
-    _identity(base / "root", ids)
-    _identity(base / "exe", ids)
-    try:
-        names = os.listdir(base / "fd")
-    except OSError as exc:
-        _skip(exc)
-        names = []
-    for name in names:
-        _identity(base / "fd" / name, ids)
-    try:
-        maps = (base / "maps").read_text(encoding="utf-8", errors="surrogateescape")
-    except OSError as exc:
-        _skip(exc)
-        maps = ""
-    for line in maps.splitlines():
-        fields = line.split()
-        if len(fields) < 5 or not fields[4].isdigit():
-            raise _Unknown(line)
-        if fields[4] != "0":
-            inodes.add(int(fields[4]))
-
-
-def live_state(uid: int) -> Live | None:
-    """What the uid's processes hold, and the mount points. None, so the run
-    removes nothing, when /proc, /proc/self/fd or mountinfo cannot be read, or
-    when a process the uid owns fails with anything but ENOENT, ESRCH or EACCES.
-    The sweep's own process contributes its cwd only: its own candidate and
-    lock fds would otherwise veto themselves."""
-    mounts = read_mounts()
-    if mounts is None:
-        return None
-    try:
-        pids = [name for name in os.listdir(PROC) if name.isdigit()]
-        os.listdir(PROC / "self" / "fd")
-    except OSError:
-        return None
-    me = str(os.getpid())
-    ids: set[tuple[int, int]] = set()
-    inodes: set[int] = set()
-    for pid in pids:
-        base = PROC / pid
-        try:
-            if os.stat(base).st_uid != uid:
-                continue
-        except OSError as exc:
-            if exc.errno in _SKIP_ERRNOS:
-                continue
-            return None
-        try:
-            _process(base, pid == me, ids, inodes)
-        except _Unknown:
-            return None
-    return Live(frozenset(ids), frozenset(inodes), mounts)
-
-
-def _held(info: os.stat_result, live: Live) -> bool:
-    return (info.st_dev, info.st_ino) in live.ids or info.st_ino in live.inodes
-
-
 def _mount_at_or_under(mounts: frozenset[str], path: Path) -> bool:
     forms = {os.path.abspath(path), os.path.realpath(path)}
     return any(m == form or m.startswith(form + "/") for m in mounts for form in forms)
 
 
 def provably_removable(path: Path, fd: int, uid: int, root_dev: int, cutoff: float,
-                       live: Live | None) -> bool:
+                       mounts: frozenset[str] | None) -> bool:
     """The one judge, called in the scan and again under the candidate's lock.
-    True only when every check positively says stale and unused; every error,
-    unknown or missing signal returns False (keep). In order: a /proc and
-    mountinfo read exists; the candidate is the uid's, on the device of the root
-    it was found under; no mount point is at or under it; and it and every
-    entry under it is listable, stat-able, on that device, held by no process
-    (cwd, root, exe, fd or mapping), with max(mtime, ctime) at or before
-    `cutoff`. Never follows a symlink."""
+    True only when every check positively says stale; every error, unknown or
+    missing signal returns False (keep). In order: a mountinfo read exists; the
+    candidate is the uid's, on the device of the root it was found under; no
+    mount point is at or under it; and it and every entry under it is listable,
+    stat-able, on that device, with max(mtime, ctime) at or before `cutoff`.
+    Never follows a symlink. Whether a holder has it flocked is the caller's."""
     try:
-        if live is None:
+        if mounts is None:
             return False
         info = _fstat(fd)
         if info.st_uid != uid or info.st_dev != root_dev:
             return False
-        if _mount_at_or_under(live.mounts, path):
+        if _mount_at_or_under(mounts, path):
             return False
-        if _held(info, live) or _fresh_after(info, cutoff):
+        if _fresh_after(info, cutoff):
             return False
         stack = [str(path)]
         while stack:
@@ -287,7 +199,7 @@ def provably_removable(path: Path, fd: int, uid: int, root_dev: int, cutoff: flo
                     return False
                 if child_info.st_dev != root_dev:
                     return False  # Never leave the root's filesystem, nor remove into another.
-                if _held(child_info, live) or _fresh_after(child_info, cutoff):
+                if _fresh_after(child_info, cutoff):
                     return False
                 if stat.S_ISDIR(child_info.st_mode):
                     stack.append(child)
@@ -332,20 +244,13 @@ def count_entries(path: Path) -> int:
     return total
 
 
-def _user_name(uid: int) -> str:
-    try:
-        return pwd.getpwuid(uid).pw_name
-    except KeyError:
-        return os.environ.get("USER", "")
-
-
-def top_level_rule(name: str, user: str) -> tuple[str, int] | None:
+def top_level_rule(name: str) -> tuple[str, int] | None:
     """Rules 1, 2 and 4: a top-level name's rule and threshold, or None."""
     if NAME.fullmatch(name):
         return "mkdtemp", STALE_SECONDS
     if name.startswith(HF_TEST_RUN_PREFIX):
         return "hf-test-run", STALE_SECONDS
-    if name == "node-compile-cache" or (user and name == f"pytest-of-{user}"):
+    if name == "node-compile-cache":
         return "regenerable-cache", STALE_SECONDS
     return None
 
@@ -373,24 +278,24 @@ class Candidate(NamedTuple):
     cutoff: float
 
 
-def _judged(path: Path, uid: int, root_dev: int, cutoff: float, live: Live | None) -> bool:
+def _judged(path: Path, uid: int, root_dev: int, cutoff: float,
+            mounts: frozenset[str] | None) -> bool:
     fd = _open_dir(path)
     if fd is None:
         return False
     try:
-        return provably_removable(path, fd, uid, root_dev, cutoff, live)
+        return provably_removable(path, fd, uid, root_dev, cutoff, mounts)
     finally:
         os.close(fd)
 
 
-def _candidates(roots: list[Path], now: float, uid: int) -> list[Candidate]:
+def _candidates(roots: list[Path], now: float, uid: int,
+                mounts: frozenset[str] | None) -> list[Candidate]:
     """Every tree the predicate passes now. Rules 1, 2 and 4 apply under
     `roots[0]` only; rule 3 under every root. A root whose stat fails is skipped."""
     found: list[Candidate] = []
-    live = live_state(uid)
-    if not roots or live is None:
+    if not roots or mounts is None:
         return found
-    user = _user_name(uid)
     for index, root in enumerate(roots):
         try:
             root_dev = os.stat(root).st_dev
@@ -399,21 +304,21 @@ def _candidates(roots: list[Path], now: float, uid: int) -> list[Candidate]:
         shaped: list[tuple[str, int, Path]] = []
         if index == 0:
             for name in _listdir(root):
-                rule = top_level_rule(name, user)
+                rule = top_level_rule(name)
                 if rule is not None:
                     shaped.append((rule[0], rule[1], root / name))
         shaped.extend(("claude-session", SESSION_STALE_SECONDS, path)
                       for path in session_dirs(root, uid))
         for rule_name, seconds, path in shaped:
             cutoff = now - seconds
-            if _owned_dir(path, uid) is not None and _judged(path, uid, root_dev, cutoff, live):
+            if _owned_dir(path, uid) is not None and _judged(path, uid, root_dev, cutoff, mounts):
                 found.append(Candidate(Match(rule_name, path), root_dev, cutoff))
     return found
 
 
 def stale_matches(roots: list[Path], now: float, uid: int) -> list[Match]:
     """Every tree this sweep may remove, as the scan judges it."""
-    return [candidate.match for candidate in _candidates(roots, now, uid)]
+    return [candidate.match for candidate in _candidates(roots, now, uid, read_mounts())]
 
 
 def remove_tree(directory: Path, uid: int) -> tuple[bool, list[str]]:
@@ -443,6 +348,8 @@ def remove_tree(directory: Path, uid: int) -> tuple[bool, list[str]]:
 class SweepResult(NamedTuple):
     removed: list[Match]
     errors: list[str]
+    #: Why this run could not see (it then removed nothing), else None.
+    blind: str | None = None
 
 
 def _try_lock(fd: int) -> bool:
@@ -454,7 +361,8 @@ def _try_lock(fd: int) -> bool:
 
 
 def _remove_locked(candidate: Candidate, uid: int, errors: list[str]) -> bool:
-    """Open, flock (another holder keeps it), re-prove under the lock, then remove."""
+    """Open, flock (another holder keeps it: rule 2's lease), re-prove under
+    the lock, then remove."""
     path = candidate.match.path
     fd = _open_dir(path)
     if fd is None:
@@ -462,8 +370,8 @@ def _remove_locked(candidate: Candidate, uid: int, errors: list[str]) -> bool:
     try:
         if not _try_lock(fd):
             return False  # The tmpfiles.d convention: a locked dir is in use.
-        live = live_state(uid)
-        if not provably_removable(path, fd, uid, candidate.root_dev, candidate.cutoff, live):
+        if not provably_removable(path, fd, uid, candidate.root_dev, candidate.cutoff,
+                                  read_mounts()):
             return False
         removed, failures = remove_tree(path, uid)
         errors.extend(failures)
@@ -477,7 +385,8 @@ def sweep(roots: list[Path], now: float, uid: int, dry_run: bool) -> SweepResult
     root's own dir fd, taken in realpath order (no lock file, so a full temp dir
     still sweeps; every root, because a Codex lane's TMPDIR differs while both
     sweep the Claude temp root), each match removed and counted only when this
-    process removed it. None when another holder has any root locked."""
+    process removed it. None when another holder has any root locked. An
+    unreadable mountinfo removes nothing and names the reason in `blind`."""
     if dry_run:
         return SweepResult(stale_matches(roots, now, uid), [])
     if not roots:
@@ -492,9 +401,12 @@ def sweep(roots: list[Path], now: float, uid: int, dry_run: bool) -> SweepResult
             locks.append(lock)
             if not _try_lock(lock):
                 return None
+        mounts = read_mounts()
+        if mounts is None:
+            return SweepResult([], [], BLIND_MOUNTINFO)
         removed: list[Match] = []
         errors: list[str] = []
-        for candidate in _candidates(roots, now, uid):
+        for candidate in _candidates(roots, now, uid, mounts):
             if _remove_locked(candidate, uid, errors):
                 removed.append(candidate.match)
         return SweepResult(removed, errors)
@@ -531,12 +443,14 @@ def top_consumers(roots: list[Path], uid: int, count: Callable[[Path], int] = co
     return [[path, inodes] for path, inodes in heapq.nlargest(TOP_N, counted, key=lambda item: item[1])]
 
 
-def log_record(roots: list[Path], removed: int, uid: int, errors: int = 0) -> dict:
+def log_record(roots: list[Path], removed: int, uid: int, errors: int = 0,
+               blind: str | None = None) -> dict:
     return {"ts": datetime.now(timezone.utc).isoformat(),
             "source": "timer" if os.environ.get(SOURCE_ENV) == "timer" else "tick",
             "roots": [root_usage(root) for root in roots],
             "removed": removed,
             "errors": errors,
+            "blind": blind,
             "top": top_consumers(roots, uid)}
 
 
@@ -583,11 +497,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if result.removed:
         print(f"tmp-sweep: removed {len(result.removed)}")
+    if result.blind:
+        print(f"tmp-sweep: blind, removed nothing: {result.blind}", file=sys.stderr)
     if result.errors:
         print(f"tmp-sweep: {len(result.errors)} removal error(s), first: {result.errors[0]}",
               file=sys.stderr)
     try:
-        append_log(log_record(roots, len(result.removed), uid, len(result.errors)), reap_log())
+        append_log(log_record(roots, len(result.removed), uid, len(result.errors), result.blind),
+                   reap_log())
     except Exception as exc:  # noqa: BLE001 - a log error never fails the sweep.
         print(f"tmp-sweep: log not written: {exc}", file=sys.stderr)
     return 0
