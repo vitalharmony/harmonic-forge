@@ -223,18 +223,20 @@ class Real(unittest.TestCase):
                                       read=lambda: IDLE, sleep=stop_after_first, clock=lambda: clock[0]))
         self.assertEqual(admitted, [])
 
-    def test_a_wrong_shaped_record_is_removed_and_the_command_runs(self):
+    def test_a_wrong_shaped_record_is_skipped_and_the_command_runs(self):
         holders = self.state / "holders"
         holders.mkdir(parents=True)
         for name, body in (("a", "[]"), ("b", "null"), ("c", '{"cores": "5", "gb": 1, "admitted_at": 1}')):
             (holders / f"{name}.json").write_text(body)
-        # A record whose lock is held would otherwise read as live, however wrong its shape.
+        # A record whose lock is held is live: skipped and kept, however wrong its shape.
         locked = open(holders / "c.lock", "a+")
         self.addCleanup(locked.close)
         hs.fcntl.flock(locked, hs.fcntl.LOCK_EX)
         out = self._run("run", "--kind", "kill", "--label", "t", "--", "sh", "-c", "exit 3")
         self.assertEqual(out.returncode, 3, out.stderr)
-        self.assertEqual(self._holders(), [])
+        self.assertNotIn("unmanaged", out.stderr)
+        self.assertEqual([p.name for p in self._holders()], ["c.json"])
+        self.assertTrue((self.state / "holders" / "c.lock").exists())
 
     def test_a_config_of_the_wrong_type_warns_and_runs(self):
         config = dict(CONFIG, kinds={"default": {"cores": "5", "gb": 1}})
@@ -731,22 +733,7 @@ class TicketCleanup(unittest.TestCase):
         self.assertEqual(seen["replacement"], seen["ticket"])
         # exists() first: _try_flock's a+ open would recreate a missing path.
         self.assertTrue(seen["replacement"].exists())
-        self.assertFalse(hs._try_flock(seen["replacement"]))
-
-    def test_tc1c_an_unprobeable_dead_ticket_ahead_never_wedges_admission(self):
-        """two-pass PATCH: a probe error is not a held lock, or the queue hangs forever."""
-        dead = self.state / "tickets" / f"{1:020d}-1-normal.ticket"
-        dead.touch()
-        real_open = open
-
-        def probe_denied(file, *args, **kwargs):
-            if isinstance(file, (str, os.PathLike)) and Path(file) == dead:
-                raise PermissionError(13, "injected", str(file))
-            return real_open(file, *args, **kwargs)
-
-        with mock.patch("builtins.open", probe_denied):
-            self.admit()  # its sleep fails the test: admission within zero polls
-        self.assertFalse(dead.exists())
+        self.assertEqual(hs._probe(seen["replacement"]), "live")
 
     def test_tc1b_a_failed_unlink_still_closes_the_ticket_handle(self):
         real_new_ticket, real_unlink, seen = hs._new_ticket, Path.unlink, {}
@@ -772,7 +759,121 @@ class TicketCleanup(unittest.TestCase):
                       sleep=lambda _s: self.fail("admission waited"), clock=lambda: 20_000.0)
         self.assertTrue(seen["handle"].closed)
         # The leftover path holds no lock, so the next scan reaps it as dead.
-        self.assertTrue(hs._try_flock(seen["ticket"]))
+        self.assertEqual(hs._probe(seen["ticket"]), "dead")
+
+
+class ThreeValuedProbe(unittest.TestCase):
+    """harmonic-forge#1673: a probe that cannot tell is never read as dead or as held."""
+
+    setUp = TicketCleanup.setUp
+    admit = TicketCleanup.admit
+
+    def deny_open(self, denied):
+        """os.open raises PermissionError for the paths `denied(path, flags)` names."""
+        real_open = os.open
+
+        def fake(path, flags, *args, **kwargs):
+            if denied(Path(path), flags):
+                raise PermissionError(13, "injected", str(path))
+            return real_open(path, flags, *args, **kwargs)
+
+        return mock.patch.object(hs.os, "open", fake)
+
+    def held(self, path):
+        handle = open(path, "a+")
+        self.addCleanup(handle.close)
+        hs.fcntl.flock(handle, hs.fcntl.LOCK_EX)
+        return handle
+
+    def holder_files(self, name="h1", body=None):
+        directory = self.state / "holders"
+        directory.mkdir(parents=True, exist_ok=True)
+        record = directory / f"{name}.json"
+        record.write_text(json.dumps({"id": name, "pid": 1, "kind": "kill", "label": "t", "lane": "",
+                                      "cores": 1, "gb": 1, "admitted_at": 1.0}) if body is None else body)
+        return record, record.with_suffix(".lock")
+
+    def test_tc1_an_unopenable_ticket_ahead_is_kept_and_never_waited_on(self):
+        dead = self.state / "tickets" / f"{1:020d}-1-normal.ticket"
+        dead.touch()
+        with self.deny_open(lambda path, _flags: path == dead):
+            self.admit()  # its sleep fails the test: admission within one poll
+        self.assertTrue(dead.exists())
+
+    def test_tc1_hard_case_our_own_unknown_ticket_waits_one_poll_then_admits(self):
+        ns, seen, slept = int(20_000.0 * 1e9), {}, []
+        other = self.state / "tickets" / f"{ns + 1000:020d}-1-normal.ticket"
+        other.touch()
+        self.held(other)
+        own = self.state / "tickets" / f"{ns:020d}-{os.getpid()}-normal.ticket"
+
+        def sleep(_seconds):
+            slept.append(_seconds)
+            seen["own_kept"] = own.exists()
+            if len(slept) > 1:
+                self.fail("admission waited more than one poll")
+
+        def denied(path, flags):  # only the probe's read-only open, only before the first sleep
+            return path == own and not flags & os.O_CREAT and not slept
+
+        with self.deny_open(denied), \
+                mock.patch.object(hs, "decide", return_value=(True, "test")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            _holder, handle = hs._admit("kill", "t", self.state, CONFIG, read=lambda: IDLE,
+                                        sleep=sleep, clock=lambda: 20_000.0)
+        handle.close()
+        self.assertEqual(len(slept), 1)
+        self.assertTrue(seen["own_kept"])
+        self.assertTrue(other.exists())
+
+    def test_tc2_a_missing_path_is_dead_and_is_not_created(self):
+        missing = self.state / "tickets" / "missing.ticket"
+        self.assertEqual(hs._probe(missing), "dead")
+        self.assertFalse(missing.exists())
+
+    def test_tc3_a_live_holder_whose_record_cannot_be_read_is_kept(self):
+        record, lock = self.holder_files()
+        self.held(lock)
+        real_read_text = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            if path == record:
+                raise OSError(24, "injected EMFILE", str(path))
+            return real_read_text(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", read_text):
+            self.assertEqual(hs.live_holders(self.state), [])
+        self.assertTrue(record.exists())
+
+    def test_tc4_a_malformed_record_is_kept_while_held_and_removed_once_dead(self):
+        record, lock = self.holder_files(body="[]")
+        handle = self.held(lock)
+        self.assertEqual(hs.live_holders(self.state), [])
+        self.assertTrue(record.exists())
+        self.assertTrue(lock.exists())
+        handle.close()
+        self.assertEqual(hs.live_holders(self.state), [])
+        self.assertFalse(record.exists())
+        self.assertFalse(lock.exists())
+
+    def test_tc5_a_dead_ticket_and_a_dead_holder_are_removed(self):
+        dead = self.state / "tickets" / f"{1:020d}-1-normal.ticket"
+        dead.touch()
+        self.assertEqual(hs._tickets(self.state), [])
+        self.assertFalse(dead.exists())
+        record, lock = self.holder_files()
+        lock.touch()
+        self.assertEqual(hs.live_holders(self.state), [])
+        self.assertFalse(record.exists())
+        self.assertFalse(lock.exists())
+
+    def test_tc7_a_holder_whose_lock_cannot_be_opened_is_kept_and_not_counted(self):
+        record, lock = self.holder_files()
+        lock.touch()
+        with self.deny_open(lambda path, _flags: path == lock):
+            self.assertEqual(hs.live_holders(self.state), [])
+        self.assertTrue(record.exists())
+        self.assertTrue(lock.exists())
 
 
 if __name__ == "__main__":
