@@ -118,6 +118,18 @@ class StaleScan(Fixture):
         self.assertIn("hrse2-x-impl (feat/x @ abcdef123): no PR", text)
         self.assertIn(f"`main` of {REPO} moved to fffffffff", text)
 
+    def test_1e_the_message_names_lane1_rebase_not_a_default_rework(self):
+        """harmonic-forge#1677: the closing advice routes a clean rebase to R-0390's
+        lane1-rebase, and keeps a rework for exit 2/3 only."""
+        found = [{"dir": "hrse2-x-impl", "branch": "feat/x", "head": "abcdef123", "label": "no PR"}]
+        text = sw.message(REPO, "f" * 40, found, 0)
+        for needle in ("lane1-rebase", "--check", "R-0390",
+                       "tooling-exception branch is Lane 1's own"):
+            self.assertIn(needle, text)
+        self.assertNotIn("post a rebase rework where one is owed", text)
+        self.assertNotIn("~/harmonic-forge", text)
+        self.assertEqual(text.count("rework"), 2)
+
     def test_1d_a_git_error_on_the_head_check_is_an_error_not_behind(self):
         """Pass 2, survivor 4: rev-parse exits 128 for a broken repo, 1 for a missing
         commit; only 1 means behind."""

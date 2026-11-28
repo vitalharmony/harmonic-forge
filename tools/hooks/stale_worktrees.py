@@ -43,6 +43,8 @@ from hook_identity import slot_env  # noqa: E402
 ROOT_ENV = "STALE_WORKTREE_ROOT"
 DEFAULT_ROOT = Path.home() / "Harmonic_Projects" / ".worktrees"
 STALE_SCAN_BUDGET_S = 15.0
+#: harmonic-forge#1677: R-0390's clean-rebase tool, resolved from this checkout.
+LANE1_REBASE = Path(__file__).resolve().parents[2] / "tools" / "lane" / "lane1_rebase.py"
 
 
 def _left(deadline: float) -> float:
@@ -252,9 +254,13 @@ def message(repo: str, main_sha: str, found: list[dict], timed_out: int) -> str 
     lines += [f"- {f['dir']} ({f['branch']} @ {f['head']}): {f['label']}" for f in found]
     if timed_out:
         lines.append(f"{timed_out} worktree(s) were not checked before the time limit.")
-    lines.append("Any queued post that cites one of these SHAs will be refused. Dry-run every "
-                 "queued post before posting any of them, and post a rebase rework where one "
-                 "is owed.")
+    lines.append("Any queued post that cites one of these SHAs will be refused; dry-run every "
+                 "queued post before posting any of them. A clean rebase is Lane 1's own action "
+                 f"(R-0390): run `python3 {LANE1_REBASE} --check <repo-dir> <issue> <branch>`, "
+                 "then `mise run lane1-rebase -- <repo-dir> <issue> <branch>`; post a rebase "
+                 "rework only when that `lane1-rebase` run exits 2 or 3. On exit 1, 4 or 5 act "
+                 "on the named reason; a tooling-exception branch is Lane 1's own: rebase it in "
+                 "its own worktree, no rework.")
     return "\n".join(lines)
 
 
