@@ -192,6 +192,15 @@ class PreToolUse(Base):
             self.assertEqual(hold.pretooluse_decide(self.update(1, "completed"))[0], "allow")
         run.assert_not_called()
 
+    def test_zero_padded_key_names_a_park_line_the_parser_accepts(self):
+        """Preclose pass 1 survivor: `D011` is named as `PARK D11`, which the
+        PARK parser accepts; `PARK D011` would be refused for its leading zero."""
+        self.entry(1, "D011 — drafting")
+        verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("`PARK D11`", reason)
+        self.assertNotIn("PARK D011", reason)
+
     def test_close_requires_closed_subject_before_completion(self):
         self.entry(1, "F1112 — merged 5a1b2c3, deployed · waiting on YOU: close")
         with self.closed(True):
