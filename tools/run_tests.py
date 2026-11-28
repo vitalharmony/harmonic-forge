@@ -42,9 +42,11 @@ in the same `contained_tempdir()`. Accepted gaps, not covered:
 - `tools/hooks/test_user_prompt_tasklist.py`'s empty-env test, whose whole
   point is a subprocess env holding only PATH (it runs `bash -c` and
   writes no temp file);
-- non-goal: a run killed by SIGKILL can still leave its per-run root behind.
-  The system's 2-day `/tmp` aging (`/etc/tmpfiles.d/tmp.conf`) is the
-  backstop; no new mechanism.
+- non-goal: a run killed by SIGKILL can still leave its per-run root behind;
+  harmonic-forge#1653's reaper ages those out.
+SIGTERM and SIGHUP are covered (harmonic-forge#1654): inside
+`contained_tempdir()` the `run_signals` handler removes the root itself and
+exits `128 + signum`.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import run_signals  # harmonic-forge#1654: SIGTERM/SIGHUP remove the per-run root
 import untracked_snapshot  # harmonic-forge#1518: the untracked-file check, kept out of this over-cap file
 
 ROOT = Path(__file__).resolve().parent
@@ -137,7 +140,8 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
     Creates one root under the current temp dir, points `TMPDIR`/`TMP`/`TEMP`
     and `tempfile.tempdir` at it, and on exit restores all of them and removes
     the root. Enter it before any test module is imported: several modules
-    cache `tempfile.gettempdir()` at import time.
+    cache `tempfile.gettempdir()` at import time. On SIGTERM or SIGHUP the
+    outermost one's handler removes the root and exits (harmonic-forge#1654).
     """
     real = real_tmpdir()
     config_free = _config_free_xdg()
@@ -155,17 +159,20 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
     for name in TMP_ENV_VARS:
         os.environ[name] = root
     tempfile.tempdir = root
+    saved: dict = {}
     try:
+        saved = run_signals.install(root)
         yield Path(root)
     finally:
+        shutil.rmtree(root, ignore_errors=True)  # first: a signal from here on finds nothing left
         for name, value in old_env.items():
             if value is None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
         tempfile.tempdir = old_cache
-        shutil.rmtree(root, ignore_errors=True)
         os.close(lease)
+        run_signals.restore(saved)  # only what this frame installed
 
 
 @contextlib.contextmanager

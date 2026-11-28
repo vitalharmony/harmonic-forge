@@ -38,6 +38,14 @@ not proof against a session that can write files.
    <mechanism-prefix> --worktree` until it kills (it runs against the
    uncommitted tree and writes no receipt, so it proves nothing to the
    gate), then commit, then one `run` at the final head.
+   Kill checks run only through `mise run kill-check`, which builds and
+   removes its own scratch trees; never apply a kill patch to a copy built by
+   hand. Any other working copy a pass builds goes under
+   `<scratchpad>/wc-<KEY>/` and is removed after that pass's `--complete`: a
+   `git worktree add` copy with `git -C <repo> worktree remove --force <path>`
+   (or `rm -rf` then `git -C <repo> worktree prune`, since `rm` alone leaves a
+   prunable registration), a plain copy with `rm -rf`
+   (harmonic-forge#1654).
 
 2. **Plan the panel**, run from the repo under review (the receipt is written
    to a user-level store, `~/.claude/state/preclose/`, shared across
