@@ -686,6 +686,9 @@ class ResolvedRebaseTests(ScratchRepo):
         pinned = patch.object(preclose_passes, "MAIN_REF", "base")
         pinned.start()
         self.addCleanup(pinned.stop)
+        qualified = patch.object(preclose_passes, "MAIN_REF_QUALIFIED", "refs/heads/base")
+        qualified.start()
+        self.addCleanup(qualified.stop)
         git("checkout", "-q", "base", cwd=self.repo)
         self.commit("shared.txt", "".join(SHARED))
         git("checkout", "-q", "main", cwd=self.repo)
@@ -785,6 +788,48 @@ class ResolvedRebaseTests(ScratchRepo):
             message = self.refused(twin, declared)
             self.assertIn("conflicted set ['shared.txt']", message)
             self.assertIn(str(sorted(declared)), message)
+
+    def add_to_base(self, relpath: str) -> None:
+        """A second file holding SHARED on `base`, before any pass."""
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit(relpath, "".join(SHARED))
+        git("checkout", "-q", "main", cwd=self.repo)
+        git("merge", "-q", "--ff-only", "base", cwd=self.repo)
+
+    def test_tc3_a_declared_set_missing_a_conflicted_path_is_refused(self) -> None:
+        """AC3's missing-path half (pass 1 survivor 4): the declared set is a
+        strict subset of the conflicts. second.txt is resolved to the replay's
+        own conflicted blob, so tree confinement passes and only the
+        set-equality check can refuse."""
+        self.add_to_base("second.txt")
+        # One commit changing both, so the rebase stops once.
+        (self.repo / "second.txt").write_text(_lines("branch 6"))
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        (self.repo / "second.txt").write_text(_lines("main 6"))
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1][
+            "change_identity"]
+        replay = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only",
+                                 "--no-messages", "-z", "--merge-base", ident["merge_base_sha"],
+                                 "base", ident["head_sha"]], cwd=self.repo, capture_output=True)
+        self.assertEqual(replay.returncode, 1)
+        fields = [f for f in replay.stdout.split(b"\0") if f]
+        self.assertEqual(sorted(fields[1:]), [b"second.txt", b"shared.txt"])
+        replay_blob = subprocess.check_output(
+            ["git", "cat-file", "blob", f"{fields[0].decode()}:second.txt"], cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "second.txt").write_bytes(replay_blob)
+            git("add", "shared.txt", "second.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"])
+        self.assertIn("conflicted set ['second.txt', 'shared.txt']", message)
+        self.assertIn("--resolved-path set ['shared.txt']", message)
 
     def test_tc4_an_unconflicted_hand_edit_is_refused(self) -> None:
         def resolve() -> None:
@@ -903,6 +948,71 @@ class ResolvedRebaseTests(ScratchRepo):
         # The refusal must not reveal the expected hash: copying it from the
         # message would satisfy D92 without the diff artifact ever existing.
         self.assertNotIn(self.resolution_sha(twin), message)
+
+    def test_a_tag_shadowing_the_main_ref_is_refused(self) -> None:
+        """Pass 1 survivor 1: a local tag named like MAIN_REF (here `base`) at
+        an unreviewed commit X is what git resolves the short name to, so the
+        replay base would be X and X is its own ancestor. The pin resolves
+        MAIN_REF_QUALIFIED and refuses the ambiguous short name."""
+        self.two_passes()
+        self.move_main()
+        git("checkout", "-q", "--detach", "refs/heads/base", cwd=self.repo)
+        self.commit("evil.txt", "unreviewed\n")
+        evil = self.head()
+        git("tag", "base", evil, cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+        twin = self.rebase_resolving(onto=evil)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"])
+        self.assertIn("the ref name base is ambiguous: refs/tags/base", message)
+
+    def test_a_cr_in_a_conflicted_path_is_not_read_as_lf(self) -> None:
+        """Pass 1 survivor 3: text-mode git output turned the CR in a path
+        into LF, so a declared LF twin matched and the receipt hashed an empty
+        diff. Paths are read as bytes: the LF twin is refused and the real CR
+        path is recorded with its real resolution."""
+        import hashlib
+        name = "cr\r.txt"
+        self.add_to_base(name)
+        # Committed under a plain subject: a CR in a subject is range-diff's
+        # concern, not this one's (it splits the summary line and refuses).
+        (self.repo / name).write_text(_lines("branch 6"))
+        self.run_pass(("scripts/a0.py", "a0\n"))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit(name, _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / name).write_text(_lines("main 6 branch 6"))
+            git("add", "-A", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        empty = hashlib.sha256(b"").hexdigest()
+        message = self.refused(twin, ["cr\n.txt"], sha256=empty)
+        self.assertIn("conflicted set ['cr\\r.txt']", message)
+        sha = self.resolution_sha(twin, paths=(name,))
+        self.assertNotEqual(sha, empty)
+        self.cli_post_verdict(twin, resolved=[name], sha256=sha)
+        resolved = self.receipt()["post_verdict_check"]["resolved_rebase"]
+        self.assertEqual((resolved["paths"], resolved["resolution_diff_sha256"]), ([name], sha))
+
+    def test_resolution_flags_on_an_accepted_base_are_refused_by_name(self) -> None:
+        """Pass 1 survivor 2: at the exact pass-2 head accepts_entry accepts,
+        so a declared resolution would be silently dropped. It is a usage
+        error naming both flags, and nothing is recorded."""
+        pass_two = self.two_passes()
+        self.commit("scripts/c.py")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as usage:
+            self.cli_post_verdict(pass_two, resolved=["nonexistent.txt"], sha256="0" * 64)
+        self.assertEqual(usage.exception.code, 2)
+        self.assertIn("--resolved-path and --resolution-sha256 apply only to a hand-resolved "
+                      "rebase", err.getvalue())
+        self.assertNotIn("post_verdict_check", self.receipt())
+        # Without the flags the same base is still recorded.
+        self.cli_post_verdict(pass_two)
+        self.assertNotIn("resolved_rebase", self.receipt()["post_verdict_check"])
 
     def test_d92_resolved_path_needs_its_sha256_and_post_verdict(self) -> None:
         twin = self.scenario()

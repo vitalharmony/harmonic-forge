@@ -2026,7 +2026,16 @@ def post_verdict(args: argparse.Namespace) -> int:
     # its own base against --main), never by patch-id.
     pass_two_head = preclose_passes.reviewed_head(prior)
     resolved = None
-    if not preclose_passes.accepts_entry(passes[-1], base_sha, None, args.main):
+    if preclose_passes.accepts_entry(passes[-1], base_sha, None, args.main):
+        # harmonic-forge#1662: a declared resolution is never dropped. This
+        # base needs none, so the flags are a usage error, not ignored.
+        if getattr(args, "resolved_path", None) or getattr(args, "resolution_sha256", None):
+            print(f"preclose-check: error: --resolved-path and --resolution-sha256 apply only to "
+                  f"a hand-resolved rebase; --base {base_sha[:12]} is the pass-2 head or a clean "
+                  "replay of it, so it has no resolution. Drop both flags. Nothing recorded "
+                  "(harmonic-forge#1662).", file=sys.stderr)
+            raise SystemExit(2)
+    else:
         if not getattr(args, "resolved_path", None):
             raise SystemExit(f"preclose-check: --base {base_sha[:12]} is neither the pass-2 head "
                              f"{str(pass_two_head)[:12]} nor a clean replay of it against "

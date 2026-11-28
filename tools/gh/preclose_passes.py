@@ -134,6 +134,9 @@ def patch_id(diff_text: str | None) -> str | None:
 
 #: The ref ``change_identity`` takes its merge base against by default.
 MAIN_REF = "origin/main"
+#: ``MAIN_REF`` fully qualified: ``resolved_rebase``'s main pin resolves this,
+#: never the short name a local tag or branch can shadow (harmonic-forge#1662).
+MAIN_REF_QUALIFIED = "refs/remotes/origin/main"
 #: (b)'s only exemption: these JSON keys, in these files (by basename), and
 #: nothing else -- never a nested ``"version"`` (harmonic-forge#1077 AC4).
 VERSION_EXEMPT = {
@@ -163,6 +166,34 @@ def _git_out(repo_dir, *args: str) -> str:
     if result.returncode:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout.strip()
+
+
+def _git_paths(repo_dir, *args: str) -> str:
+    """Stdout of a git call that prints paths and must succeed, read as bytes
+    and decoded without newline translation: text mode would turn a CR in a
+    path into LF, so a declared path could match a different real one
+    (harmonic-forge#1662). Decoded as ``sys.argv`` is, so they compare."""
+    result = run_git(repo_dir, *args, text=False)
+    if result.returncode:
+        raise RuntimeError(f"git {' '.join(args)} failed: {os.fsdecode(result.stderr).strip()}")
+    return os.fsdecode(result.stdout)
+
+
+def _main_pin(repo_dir) -> str:
+    """The commit ``MAIN_REF_QUALIFIED`` names. Raises when the short
+    ``MAIN_REF`` is ambiguous (a tag, branch or other ref of that name, which
+    git would resolve first), since ``--main`` and the merge base read the
+    short name (harmonic-forge#1662)."""
+    others = [ref for ref in (f"refs/{MAIN_REF}", f"refs/tags/{MAIN_REF}",
+                              f"refs/heads/{MAIN_REF}", f"refs/remotes/{MAIN_REF}")
+              if ref != MAIN_REF_QUALIFIED
+              and run_git(repo_dir, "show-ref", "--verify", "--quiet", ref).returncode == 0]
+    chosen = run_git(repo_dir, "rev-parse", "--symbolic-full-name", MAIN_REF)
+    if others or chosen.returncode or chosen.stdout.strip() != MAIN_REF_QUALIFIED:
+        raise RuntimeError(f"the ref name {MAIN_REF} is ambiguous: "
+                           f"{', '.join(others) or chosen.stdout.strip() or 'unresolved'} "
+                           f"shadows or replaces {MAIN_REF_QUALIFIED}")
+    return _git_out(repo_dir, "rev-parse", "--verify", f"{MAIN_REF_QUALIFIED}^{{commit}}")
 
 
 def merge_base(repo_dir, main_ref: str, head_sha: str) -> str:
@@ -268,7 +299,7 @@ def accepts(recorded: dict | None, cur_head: str, cur_base: str | None = None,
         if replay.returncode not in (0, 1):
             return False
         # -z: NUL-separated; field 1 is the tree, the rest exactly the conflicted paths.
-        fields = [f for f in replay.stdout.split("\0") if f]
+        fields = [f for f in os.fsdecode(replay.stdout).split("\0") if f]
         if not fields:
             return False
         replay_tree, conflicted = fields[0], fields[1:]
@@ -354,9 +385,13 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         paths = {str(p).removeprefix("./") for p in (declared or [])}
         if not paths or "" in paths:
             return "--resolved-path names no path."
+        try:
+            main_sha = _main_pin(repo_dir)
+        except RuntimeError as error:
+            return f"{error}; refusing to pin the replay base."
         new_base = merge_base(repo_dir, main_ref, base)
         # Pinned to the real main, whatever --main is (precedent: _carry_forward).
-        if run_git(repo_dir, "merge-base", "--is-ancestor", new_base, MAIN_REF).returncode != 0:
+        if run_git(repo_dir, "merge-base", "--is-ancestor", new_base, main_sha).returncode != 0:
             return (f"the replay base {new_base[:12]} (merge-base of {main_ref} and --base) is "
                     f"not on {MAIN_REF}.")
         merges = run_git(repo_dir, "rev-list", "--merges", f"{new_base}..{base}")
@@ -368,21 +403,21 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         if run_git(repo_dir, "merge-base", "--is-ancestor", base, head).returncode != 0:
             return f"--base {base[:12]} is not an ancestor of --head {head[:12]}."
         replay = run_git(repo_dir, "merge-tree", "--write-tree", "--name-only", "--no-messages",
-                         "-z", "--merge-base", rec_base, new_base, rec_head)
+                         "-z", "--merge-base", rec_base, new_base, rec_head, text=False)
         if replay.returncode == 0:
             return ("the replay of the pass head onto the rebased base is clean, so there is no "
                     "conflict to resolve: a different tree is an unconflicted hand edit.")
         if replay.returncode != 1:
             return f"git merge-tree failed (exit {replay.returncode})."
-        fields = [f for f in replay.stdout.split("\0") if f]
+        fields = [f for f in os.fsdecode(replay.stdout).split("\0") if f]
         if not fields:
             return "git merge-tree printed no tree."
         replay_tree, conflicted = fields[0], set(fields[1:])
         if conflicted != paths:
             return (f"the declared --resolved-path set {sorted(paths)} is not the replay's "
                     f"conflicted set {sorted(conflicted)}.")
-        raw = _git_out(repo_dir, "diff-tree", "-r", "-z", "--no-renames", replay_tree,
-                       f"{base}^{{tree}}")
+        raw = _git_paths(repo_dir, "diff-tree", "-r", "-z", "--no-renames", replay_tree,
+                         f"{base}^{{tree}}")
         records = [f for f in raw.split("\0") if f] if raw else []
         if len(records) % 2:
             return "git diff-tree output did not parse."
@@ -393,8 +428,8 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
             if not _resolved_modes_ok(meta):
                 return (f"the resolution of {path} is not a regular text file of unchanged mode "
                         "(a gitlink, symlink or mode change).")
-        numstat = _git_out(repo_dir, "--literal-pathspecs", "diff", "--numstat", "-z",
-                           "--no-renames", replay_tree, base, "--", *sorted(paths))
+        numstat = _git_paths(repo_dir, "--literal-pathspecs", "diff", "--numstat", "-z",
+                             "--no-renames", replay_tree, base, "--", *sorted(paths))
         for record in (f for f in numstat.split("\0") if f):
             if record.startswith("-\t"):
                 return f"the resolution of {record.split(chr(9), 2)[-1]} is binary."
