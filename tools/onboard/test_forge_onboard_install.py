@@ -600,6 +600,17 @@ class OriginSha(InstallBase):
         self.assertNotEqual(moved[0], proved)
         self.assertEqual(self.heads(), [proved, proved])
 
+    def test_preflight_uses_the_shared_resolver(self):  # harmonic-forge#1650 AC5 (T6)
+        older = self.origin_main()
+        self.advance_origin()
+        with mock.patch.object(foi.fo, "resolve_remote_main", return_value=(older, "")) as resolver:
+            code, out, err = self.run_main()
+        self.assertEqual(code, 0, out + err)
+        resolver.assert_called_once()
+        self.assertEqual(resolver.call_args.kwargs["fetch"], True)
+        self.assertEqual(self.heads(), [older, older])
+        self.assertIn(f"detached at {older[:12]} (origin/main)", out)
+
     def test_dry_run_names_the_sha_and_never_fetches(self):
         real, calls = foi._git, []
 
