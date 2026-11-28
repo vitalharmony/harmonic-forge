@@ -45,6 +45,9 @@ DEFAULT_ROOT = Path.home() / "Harmonic_Projects" / ".worktrees"
 STALE_SCAN_BUDGET_S = 15.0
 #: harmonic-forge#1677: R-0390's clean-rebase tool, resolved from this checkout.
 LANE1_REBASE = Path(__file__).resolve().parents[2] / "tools" / "lane" / "lane1_rebase.py"
+#: harmonic-forge#1677 pass 1: the only place "rework" appears, per lane1_rebase.py:15-64.
+REWORK_CLAUSE = ("Post a rebase rework only when that run exits 2 (a conflict: name the "
+                 "conflicting paths) or 3 (the local branch cannot be moved: name the two SHAs).")
 
 
 def _left(deadline: float) -> float:
@@ -255,12 +258,13 @@ def message(repo: str, main_sha: str, found: list[dict], timed_out: int) -> str 
     if timed_out:
         lines.append(f"{timed_out} worktree(s) were not checked before the time limit.")
     lines.append("Any queued post that cites one of these SHAs will be refused; dry-run every "
-                 "queued post before posting any of them. A clean rebase is Lane 1's own action "
-                 f"(R-0390): run `python3 {LANE1_REBASE} --check <repo-dir> <issue> <branch>`, "
-                 "then `mise run lane1-rebase -- <repo-dir> <issue> <branch>`; post a rebase "
-                 "rework only when that `lane1-rebase` run exits 2 or 3. On exit 1, 4 or 5 act "
-                 "on the named reason; a tooling-exception branch is Lane 1's own: rebase it in "
-                 "its own worktree, no rework.")
+                 "queued post before posting any of them. A clean rebase of a Lane 2 branch is "
+                 f"Lane 1's own action (R-0390): run `python3 {LANE1_REBASE} --check <repo-dir> "
+                 f"<issue> <branch>`, then `python3 {LANE1_REBASE} <repo-dir> <issue> <branch>`. "
+                 + REWORK_CLAUSE + " On any other non-zero exit (1, 4, 5 or 6) act on the named "
+                 "reason. `lane1-rebase` accepts Lane 2 branches only and exits 4 on a "
+                 "tooling-exception issue, so such a branch is rebased by whichever lane "
+                 "implements it.")
     return "\n".join(lines)
 
 

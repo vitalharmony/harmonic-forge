@@ -124,11 +124,23 @@ class StaleScan(Fixture):
         found = [{"dir": "hrse2-x-impl", "branch": "feat/x", "head": "abcdef123", "label": "no PR"}]
         text = sw.message(REPO, "f" * 40, found, 0)
         for needle in ("lane1-rebase", "--check", "R-0390",
-                       "tooling-exception branch is Lane 1's own"):
+                       f"then `python3 {sw.LANE1_REBASE} <repo-dir> <issue> <branch>`"):
             self.assertIn(needle, text)
         self.assertNotIn("post a rebase rework where one is owed", text)
         self.assertNotIn("~/harmonic-forge", text)
-        self.assertEqual(text.count("rework"), 2)
+        # pass 1 survivor 1: no mise task, which resolves only from harmonic-forge.
+        self.assertNotIn("mise run", text)
+        # pass 1 survivors 2-3: "rework" once, bound to exits 2 and 3 (lane1_rebase.py:15-64).
+        self.assertIn("Post a rebase rework only when that run exits 2 (a conflict: name the "
+                      "conflicting paths) or 3 (the local branch cannot be moved: name the two "
+                      "SHAs).", text)
+        self.assertEqual(text.count("rework"), 1)
+        # pass 1 survivor 4: every other non-zero exit, 6 included, acts on its reason.
+        self.assertIn("On any other non-zero exit (1, 4, 5 or 6) act on the named reason.", text)
+        # pass 1 survivor 5: no blanket lane ownership of a tooling-exception branch (R-0228).
+        self.assertNotIn("Lane 1's own: rebase it", text)
+        self.assertIn("exits 4 on a tooling-exception issue, so such a branch is rebased by "
+                      "whichever lane implements it.", text)
 
     def test_1d_a_git_error_on_the_head_check_is_an_error_not_behind(self):
         """Pass 2, survivor 4: rev-parse exits 128 for a broken repo, 1 for a missing
