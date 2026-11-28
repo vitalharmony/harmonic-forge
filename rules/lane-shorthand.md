@@ -421,13 +421,11 @@ placement. Applies to a repo whose `main` has `frontend/ui-version.toml`.
 
 <!-- R-0420 -->
 The hook writes a pending grant (`ui_grant.py`) only for an operator-typed
-first line passing R-0117 in Lane 1. A plan grant has no expiry: the next
-`l1_post.py` handoff on the key or Lane 1's belt (`ui_grant.py sweep`) posts
-it once the issue exists, and it drops when the number is a PR or another
-author's issue, or the issue is closed, transferred or deleted, or on the
-operator's `UI <KEY> drop` line. A plan line for a number not yet filed
-attaches to whatever issue the home account files there; the merge digest
-bounds it. A merge grant stays pending 7 days; `ui_grant.py record` posts
+first line passing R-0117 in Lane 1. A plan grant never expires: the next
+handoff on the key or Lane 1's belt posts it once the issue exists; it drops
+on a PR or another author's issue at that number, a closed or moved issue, or
+`UI <KEY> drop`. An unfiled number's grant lands on whatever issue is filed
+there. A merge grant stays pending 7 days; `ui_grant.py record` posts
 it. Every vitalharmony handoff carries `**UI change:**` (`none`, or
 what is replaced and what goes away); a declared change needs the plan
 record. The gate is the PR's required `ui-approval` status, written from

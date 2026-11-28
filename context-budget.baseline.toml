@@ -276,3 +276,15 @@ Cumulative since the last baseline: 8774 (entry above) plus harmonic-forge#1382 
 foundation line now says forge carries its own `0.y` release milestones plus `Later`, replacing the
 "no release milestones" claim the cutover retires (AC5).
 """
+
+[[increase]]
+date = "2026-11-27"
+files = [".claude/rules/lane-shorthand.md", "CLAUDE.md"]
+bytes = 9101
+why = """
+Cumulative since the last baseline: 8798 (entry above) plus harmonic-forge#1453 (303): R-0420's
+UI plan grant lifetime (no expiry; posted by the next handoff or Lane 1's belt; the drop cases and
+the operator's `UI <KEY> drop` line) and the operator's D21 residual, which AC5 and the ruling put
+in the rule itself; the 7-day clause moves to the merge grant. Trimmed to the shortest wording
+that still states each case.
+"""
