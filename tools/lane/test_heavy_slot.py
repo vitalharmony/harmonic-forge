@@ -584,7 +584,7 @@ def _git(*args, cwd):
 
 
 class Priority(unittest.TestCase):
-    """harmonic-forge#1634: waiters rank by repo class, then arrival, with aging."""
+    """harmonic-forge#1634: waiters rank by repo class, then arrival, high first, D13."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -702,13 +702,32 @@ class Priority(unittest.TestCase):
                 b = self.ticket(1050.0, 2, klass)
                 self.assertEqual(hs._queue(self.state, 1100.0, CONFIG), [a, b])
 
-    def test_tc4_an_aged_normal_ticket_ranks_ahead_of_a_newer_high_one(self):
-        aging = CONFIG["limits"]["aging_seconds"]
-        self.assertEqual(aging, 1200)
+    def test_d13_an_aged_normal_ticket_never_outranks_a_high_one(self):
+        """harmonic-forge#1679, operator D13: no age lets a normal ticket pass a live high one."""
         early = self.ticket(1000.0, 1, "normal")
         late = self.ticket(1500.0, 2, "high")
-        self.assertEqual(hs._queue(self.state, 1000.0 + aging - 1, CONFIG), [late, early])
-        self.assertEqual(hs._queue(self.state, 1000.0 + aging + 1, CONFIG), [early, late])
+        for now in (1199.0, 2201.0, 100_000.0):
+            with self.subTest(now=now):
+                self.assertEqual(hs._queue(self.state, now, CONFIG), [late, early])
+
+    def test_d13_the_live_incident_admits_no_normal_job(self):
+        """harmonic-forge#1679's timeline: our normal ticket is named first (like
+        1654), another normal one at 468 and a high one at 1310. An idle machine
+        still admits no normal job while the high ticket is live."""
+        self.ticket(468.0, 1678, "normal")
+        self.ticket(1310.0, 2933, "high")
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+            if now[0] > 3000.0:
+                raise TimeoutError
+
+        with mock.patch.dict(os.environ, {"HEAVY_SLOT_PRIORITY": "normal"}), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(TimeoutError):
+            hs._admit("check", "harmonic-forge-1654-impl", self.state, CONFIG, read=lambda: IDLE,
+                      sleep=sleep, clock=lambda: now[0])
+        self.assertEqual(list((self.state / "holders").glob("*.json")), [])
 
     def test_tc5_a_high_head_below_the_memory_floor_is_not_admitted(self):
         starved = hs.Reading(8, 0.5, 1.0, 1.0, 0.0)
@@ -729,7 +748,7 @@ class Priority(unittest.TestCase):
         out = subprocess.run([sys.executable, str(TOOL), "status"], env=env, text=True,
                              capture_output=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertRegex(out.stdout, r"wait normal/normal 3\ds")
+        self.assertRegex(out.stdout, r"wait normal 3\ds")
 
     def test_tc8_the_overdue_start_goes_to_the_ranked_head_only(self):
         """Both waiters are past max_wait_seconds; only the ranked head starts."""
@@ -741,9 +760,7 @@ class Priority(unittest.TestCase):
 
         def sleep(seconds):
             now[0] += seconds
-            # Past the overdue bound, short of aging: ours stays normal throughout.
-            if now[0] > 10_000.0 + (CONFIG["limits"]["max_wait_seconds"]
-                                    + CONFIG["limits"]["aging_seconds"]) / 2:
+            if now[0] > 10_000.0 + 2 * CONFIG["limits"]["max_wait_seconds"]:
                 raise TimeoutError
 
         with mock.patch.dict(os.environ, {"HEAVY_SLOT_PRIORITY": "normal"}), \
@@ -766,15 +783,15 @@ class Priority(unittest.TestCase):
 
     def test_k1_all_normal_tickets_rank_in_name_order(self):
         import random
-        rng, aging = random.Random(1634), CONFIG["limits"]["aging_seconds"]
+        rng = random.Random(1634)
         for trial in range(40):
             with self.subTest(trial=trial):
                 for path in (self.state / "tickets").glob("*"):
                     path.unlink()
                 for _ in range(rng.randint(1, 8)):
-                    arrived = round(rng.uniform(1000.0, 1000.0 + 2 * aging), 3)
+                    arrived = round(rng.uniform(0.0, 2400.0), 3)
                     self.ticket(arrived, rng.randint(1, 99_999), rng.choice(["normal", None]))
-                now = rng.uniform(1000.0, 1000.0 + 3 * aging)
+                now = rng.uniform(0.0, 2400.0)
                 queue = hs._queue(self.state, now, CONFIG)
                 self.assertEqual([p.name for p in queue], sorted(p.name for p in queue))
 
@@ -806,7 +823,6 @@ class Priority(unittest.TestCase):
         for name, expected in cases.items():
             with self.subTest(name=name[:30]):
                 self.assertEqual(rank.parse_ticket(name), expected)
-        self.assertEqual(rank.effective_class("normal", None, 1e12, 0), "normal")
 
     def test_k4_a_failing_ranking_falls_back_to_name_order(self):
         later_high = self.ticket(20_000.5, 1, "high")  # later in name order than ours
@@ -848,14 +864,6 @@ class Priority(unittest.TestCase):
         handle.close()
         self.assertEqual(holder["label"], "head")
         self.assertEqual(sleeps, [])
-
-    def test_k5_aging_seconds_accepts_only_a_finite_non_negative_number(self):
-        for value in ("x", float("nan"), float("inf"), -1, True, None, [1]):
-            with self.subTest(value=value):
-                self.assertEqual(rank.aging_seconds({"limits": {"aging_seconds": value}}), 1200)
-        self.assertEqual(rank.aging_seconds({"limits": {}}), 1200)
-        self.assertEqual(rank.aging_seconds({"limits": {"aging_seconds": 0}}), 0)
-        self.assertEqual(rank.aging_seconds({"limits": {"aging_seconds": 30.5}}), 30.5)
 
     def test_d56_two_admissions_in_one_process_at_one_clock_reading_are_both_managed(self):
         """The same pid, class and nanosecond must not share a ticket: the second

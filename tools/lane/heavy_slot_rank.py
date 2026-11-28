@@ -1,7 +1,7 @@
 """Which waiting heavy job starts first (harmonic-forge#1634).
 
 `heavy_slot.py` admits the head of its queue. This module decides who the head
-is: the highest effective class, then the ticket name, which is arrival order.
+is: the highest class, then the ticket name, which is arrival order.
 
 **The class comes from the repo, not the session.** A job taken in the forge's
 own repository (its checkout, or any worktree of it) is `normal`; a job taken in
@@ -11,10 +11,9 @@ from, so no repo name is written here and a newly onboarded client repo is
 `high` with no configuration. `HEAVY_SLOT_PRIORITY=high|normal`, set by the
 operator only, overrides it.
 
-**Aging, so nothing starves.** A `normal` ticket that has waited
-`aging_seconds` ranks as `high`, by its original arrival. The operator set the
-bound above `max_wait_seconds` (D32), so a later `high` job's overdue start comes
-before an earlier `normal` job ages.
+**High first, whatever the age** (harmonic-forge#1679, operator D13). A ticket
+ranks by its own class alone, so a `normal` ticket never ranks ahead of a live
+`high` one, however long it has waited.
 
 Every failure is `high`: an unreadable working directory, git missing or slow,
 a non-git directory.
@@ -24,13 +23,12 @@ a non-git directory.
 one and nothing reads one. Within a class the order is the name order, the same
 order origin/main and every old-code reader use, so mixed versions never wait on
 each other. A name whose third part is not a known class (an old-format
-`<ns>-<pid>.ticket`, or any other shape) is `normal`, and a name whose arrival
-does not parse never ages, so neither can jump the queue. Only `_admit` creates
+`<ns>-<pid>.ticket`, or any other shape) is `normal`, so it cannot jump the
+queue. Only `_admit` creates
 live tickets, and it always writes a 20-digit prefix.
 """
 from __future__ import annotations
 
-import math
 import os
 import subprocess
 from collections.abc import Mapping
@@ -38,7 +36,6 @@ from pathlib import Path
 
 PRIORITY_RANK = {"normal": 0, "high": 1}
 ENV = "HEAVY_SLOT_PRIORITY"
-DEFAULT_AGING_SECONDS = 1200
 GIT_TIMEOUT_SECONDS = 2.0
 #: Variables that would make `git -C <dir>` answer for another repo or stop
 #: discovery early (as tools/onboard/manifest_git.py strips the first three;
@@ -102,26 +99,7 @@ def parse_ticket(name: str) -> tuple[str, float | None]:
     return klass, arrived
 
 
-def effective_class(klass: str, arrived: float | None, now: float, aging_seconds: float) -> str:
-    if klass == "normal" and arrived is not None and now - arrived >= aging_seconds:
-        return "high"
-    return klass
-
-
-def rank_key(path: Path, now: float, aging_seconds: float) -> tuple[int, str]:
-    """Highest effective class first, then the name: arrival order, as on main."""
-    klass, arrived = parse_ticket(path.name)
-    effective = effective_class(klass, arrived, now, aging_seconds)
-    return (-PRIORITY_RANK[effective], path.name)
-
-
-def aging_seconds(config: Mapping) -> float:
-    """The configured bound when it is a finite, non-negative number (not a
-    bool); anything else, TOML's `inf`/`nan` or a string included, is the default."""
-    limits = config.get("limits", {})
-    value = limits.get("aging_seconds", DEFAULT_AGING_SECONDS) if isinstance(limits, Mapping) else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return DEFAULT_AGING_SECONDS
-    if isinstance(value, float) and not math.isfinite(value):
-        return DEFAULT_AGING_SECONDS
-    return value if value >= 0 else DEFAULT_AGING_SECONDS
+def rank_key(path: Path) -> tuple[int, str]:
+    """The ticket's own class first, then the name: arrival order, as on main."""
+    klass, _arrived = parse_ticket(path.name)
+    return (-PRIORITY_RANK[klass], path.name)
