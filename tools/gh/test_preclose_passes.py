@@ -900,7 +900,9 @@ class ResolvedRebaseTests(ScratchRepo):
         twin = self.scenario()
         message = self.refused(twin, ["shared.txt"], sha256="0" * 64)
         self.assertIn("is not the sha256 of the resolution diff", message)
-        self.assertIn(self.resolution_sha(twin), message)
+        # The refusal must not reveal the expected hash: copying it from the
+        # message would satisfy D92 without the diff artifact ever existing.
+        self.assertNotIn(self.resolution_sha(twin), message)
 
     def test_d92_resolved_path_needs_its_sha256_and_post_verdict(self) -> None:
         twin = self.scenario()

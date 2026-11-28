@@ -281,11 +281,17 @@ A third pass never runs:
   first NUL-separated field is the replay tree, the rest the conflicted
   paths) and `git --literal-pathspecs diff <replay tree> <base> -- <paths>`
   — and pass that diff's output to the brief as an `--artifact` file beside
-  `base..head`. Then record with one `--resolved-path <path>` per conflicted
-  path plus `--resolution-sha256 <sha256sum of the artifact>` (operator D92:
-  a mismatch refuses), and post the printed `resolution_diff_sha256` with
-  the FORCE request. The script accepts the base only when the conflicted
-  set equals the declared paths, the base's tree differs from the replay
+  `base..head`.
+
+  Then record with `preclose_check.py --repo <owner/repo> --issue <N>
+  --post-verdict --base <base> --envelope <path> --findings <file>
+  --own-model <model>` plus one `--resolved-path <path>` per conflicted
+  path and `--resolution-sha256 <sha256sum of the artifact>` (operator D92:
+  a mismatch refuses, without printing the expected hash), and post the
+  printed `resolution_diff_sha256` with the FORCE request; D92's equality
+  check makes it the artifact's hash, so one hash is posted. The script
+  accepts the base only when the conflicted set equals the declared paths,
+  the base's tree differs from the replay
   only there (regular text files, no mode change), range-diff pairs every
   pass-2 commit one-to-one, the rebased range has no merge, its base is on
   `origin/main` whatever `--main` is, and the base is an ancestor of the

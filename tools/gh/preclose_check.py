@@ -2044,8 +2044,9 @@ def post_verdict(args: argparse.Namespace) -> int:
         if given != resolved["resolution_diff_sha256"]:
             raise SystemExit(
                 f"preclose-check: --resolution-sha256 {given or '(none)'} is not the sha256 of the "
-                f"resolution diff, {resolved['resolution_diff_sha256']}. Put that diff in the "
-                "refuter's brief and pass its sha256 (harmonic-forge#1662, D92). Nothing recorded.")
+                "resolution diff. Rebuild that diff with the preclose-check skill's hand-resolved "
+                "rebase procedure, put it in the refuter's brief and pass the sha256sum of that "
+                "file (harmonic-forge#1662, D92). Nothing recorded.")
     # Two-dot: exactly base's descendants. Three-dot would widen to the whole
     # branch whenever a rebase moved the merge base.
     patch = local_patch_id(base_sha, head_sha, dots="..")
