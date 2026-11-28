@@ -376,7 +376,9 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
     post receipts, `(repo, issue, model)`, from the SAME bounded pass:
     `(turn_posts, truncated, receipts)`. The default shape is unchanged. There
     is one receipt per post, oldest first: two posts to one issue are two
-    receipts, each with its own call's model (harmonic-forge#1647).
+    receipts, each with its own call's model (harmonic-forge#1647). Receipts
+    are read from errored calls too (`gh issue comment N …; exit 1` posts and
+    then errors); `turn_posts` still drops them (harmonic-forge#1647 A2).
 
     `drop_background=True` (harmonic-forge#1151) also drops a Bash call run
     with `run_in_background`: its tool_result acknowledges the launch, so a
@@ -437,7 +439,9 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                         result_records.setdefault(tool_use_id, entry)
                         if block.get("is_error"):
                             errored.add(block.get("tool_use_id"))
-                        elif with_receipts:
+                        if with_receipts:
+                            # harmonic-forge#1647 A2: an errored call's output
+                            # is read too; `cmd; exit 1` posts and errors.
                             results[tool_use_id] = _result_text(block)
                             # met before its call in this backward walk;
                             # admitted after the walk.
@@ -478,8 +482,12 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
             and (not require_result or call[2] in answered)]
     if not with_receipts:
         return kept, truncated
+    # harmonic-forge#1647 A2: receipts come from errored calls too. An exit
+    # status is not proof that nothing posted; the receipt URL is.
     receipts: list[tuple[str, int, str | None]] = []
-    for command, model, tool_id in kept:
+    for command, model, tool_id in calls:
+        if require_result and tool_id not in answered:
+            continue
         for repo, issue in _receipt_urls(command, results.get(tool_id, "")):
             receipts.append((repo, issue, model))
     return kept, truncated, receipts
@@ -531,14 +539,17 @@ def run(payload: dict, env: dict | None = None, lookup=None, fallback_model=None
         return session_models[0]
 
     reads = 0
+    unchecked: list[str] = []
     for (repo, issue), call_models in by_issue.items():
-        if reads >= _MAX_TIER_READS:
-            break
         low = [model for model in map(resolve, call_models)
                if not model_tier_gate.claude_model_is_high(model)]
         if not low:
             continue  # no board read needed: a high model satisfies any Tier
         label = low[0] or "an unresolved model"
+        if reads >= _MAX_TIER_READS:
+            # harmonic-forge#1647 A1: past the cap, name it; never go silent.
+            unchecked.append(f"{repo}#{issue} ({label})")
+            continue
         reads += 1
         tier, error = lookup(repo, issue)
         if tier is model_tier_gate.LOOKUP_FAILED:
@@ -551,6 +562,11 @@ def run(payload: dict, env: dict | None = None, lookup=None, fallback_model=None
                 f"Posted on {repo}#{issue} (Tier {tier}) from {label}; this needs "
                 f"redoing on a high-tier model."
             )
+    if unchecked:
+        messages.append(
+            f"Tier not checked for posts from a model that is not high-tier (read cap of "
+            f"{_MAX_TIER_READS} reached): {', '.join(unchecked)}; check whether any is deep."
+        )
     return _report(messages)
 
 

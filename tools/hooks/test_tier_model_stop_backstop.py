@@ -899,5 +899,105 @@ class EveryReceiptChecked(unittest.TestCase):
         self.assert_reported_once(out, 207)
 
 
+class PassOneSurvivors(unittest.TestCase):
+    """harmonic-forge#1647 pass-1 survivors (operator D20): the read cap names
+    what it could not check, an errored call's receipt is still checked, and
+    resolve()'s session-model and unresolved paths are pinned."""
+
+    LOW = "claude-haiku-4-5"
+    HIGH = "claude-opus-5-5"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def run_entries(self, entries, tiers=None, session=None):
+        path = self.root / "t.jsonl"
+        path.write_text("".join(json.dumps(e) + "\n" for e in [prompt("x")] + entries))
+        calls = []
+
+        def lookup(repo, number):
+            calls.append((repo, number))
+            return (tiers or {}).get(number, "deep"), None
+
+        with patch.object(b.session_model, "current_model", return_value=session):
+            out = b.run({"transcript_path": str(path), "cwd": str(self.root)},
+                        env={"LANE": "1"}, lookup=lookup)
+        return out, calls
+
+    @staticmethod
+    def post(uid, issue, model, is_error=False, command=None):
+        command = command or f"gh issue comment {issue} --body x"
+        content = receipt(FORGE, issue, comment=issue)
+        if is_error:  # the live errored-Bash shape: "Exit code N\n<stdout>"
+            content = "Exit code 1\n" + content
+        return [tool_use(uid, command, model=model),
+                tool_result(uid, is_error=is_error, content=content)]
+
+    # A1 (survivor 1): the read cap fails closed, naming every unread issue.
+    def test_tc6_issues_past_the_cap_are_named(self):
+        entries = []
+        for n in range(101, 108):
+            entries += self.post(f"p{n}", n, self.LOW)
+        out, calls = self.run_entries(entries)
+        self.assertEqual(calls, [(FORGE, n) for n in range(101, 107)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Tier not checked for posts from a model that is not high-tier "
+                      f"(read cap of 6 reached): {FORGE}#107 ({self.LOW}); "
+                      f"check whether any is deep.", out["systemMessage"])
+
+    def test_tc6b_deep_issue_after_six_light_reads_is_not_silent(self):
+        entries = []
+        for n in range(101, 107):
+            entries += self.post(f"p{n}", n, self.LOW)
+        entries += self.post("p999", 999, self.LOW)
+        out, calls = self.run_entries(entries, tiers={n: "light" for n in range(101, 107)})
+        self.assertNotIn((FORGE, 999), calls)
+        self.assertIsNotNone(out)
+        self.assertIn(f"{FORGE}#999 ({self.LOW})", out["systemMessage"])
+
+    # A2 (survivor 2): a post whose call exited non-zero is still receipted.
+    def test_tc7_errored_post_with_receipt_is_checked(self):
+        out, calls = self.run_entries(self.post(
+            "a", 999, self.LOW, is_error=True, command="gh issue comment 999 --body x; exit 1"))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+
+    def test_tc7_errored_non_post_printing_a_url_is_silent(self):
+        out, calls = self.run_entries(self.post(
+            "a", 999, self.LOW, is_error=True, command="gh issue view 999 --comments"))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_tc7_errored_call_stays_out_of_turn_posts(self):
+        path = self.root / "t.jsonl"
+        entries = [prompt("x")] + self.post("a", 999, self.LOW, is_error=True,
+                                            command="gh issue comment 999 --body x; exit 1")
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        kept, _truncated, receipts = b.scan_turn(str(path), with_receipts=True)
+        self.assertEqual(kept, [])
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    # A3 (survivor 3): no call model and no fallback -> the session model.
+    def test_tc8a_session_model_low_is_reported(self):
+        out, calls = self.run_entries(self.post("a", 999, None), session=self.LOW)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+
+    def test_tc8b_session_model_high_is_silent(self):
+        out, calls = self.run_entries(self.post("a", 999, None), session=self.HIGH)
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_tc8c_unresolved_model_is_reported(self):
+        out, calls = self.run_entries(self.post("a", 999, None), session=None)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from an unresolved model;",
+                      out["systemMessage"])
+
+
 if __name__ == "__main__":
     unittest.main()
