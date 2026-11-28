@@ -369,6 +369,23 @@ def _batch_items(repo: str, issues: list[int], board_owner: str,
     return out
 
 
+def _order_ranks(start: float, step: float, count: int) -> list[float]:
+    """The ranks start, start+step, ... for `count` issues. Raises ValueError
+    when one is not finite, or when two collide once converted the way the
+    write sends them (`_fmt`), e.g. a huge start with a tiny step
+    (harmonic-forge#1681 pass 1, survivor 2)."""
+    ranks = [start + i * step for i in range(count)]
+    for i, rank in enumerate(ranks):
+        if not math.isfinite(rank):
+            raise ValueError(f"--start {_fmt(start)} --step {_fmt(step)} gives issue {i + 1} "
+                             f"a rank that is not a finite number ({rank!r})")
+    sent = [float(_fmt(rank)) for rank in ranks]
+    if len(set(sent)) != len(sent):
+        raise ValueError(f"--start {_fmt(start)} --step {_fmt(step)} gives two issues the same "
+                         "rank at float precision; use a smaller --start or a larger --step")
+    return ranks
+
+
 def cmd_order(args: argparse.Namespace) -> int:
     try:
         issues = _parse_issues(args.issues)
@@ -383,13 +400,20 @@ def cmd_order(args: argparse.Namespace) -> int:
     if args.step <= 0:
         print(f"[board-fields] --step must be positive, got {_fmt(args.step)}", file=sys.stderr)
         return 2
+    try:
+        ranks = _order_ranks(args.start, args.step, len(issues))
+    except ValueError as exc:
+        print(f"[board-fields] {exc}; nothing was written", file=sys.stderr)
+        return 2
     repo = args.repo.strip()
     owner, number = gh_issue.resolve_board_for_repo(repo)
     if _cross_owner_refusal(repo, owner, number):
         return 2
+    # The `=` form keeps a value such as -1e-07 one token argparse cannot read
+    # as an option (harmonic-forge#1681 pass 1, survivor 3); shlex.join quotes it.
     rerun = shlex.join(["python3", str(Path(__file__).resolve()), "order", "--repo", repo,
                         "--issues", ",".join(str(i) for i in issues),
-                        "--start", _fmt(args.start), "--step", _fmt(args.step)])
+                        f"--start={_fmt(args.start)}", f"--step={_fmt(args.step)}"])
     ctx = gh_issue._fetch_project_context(owner, number)
     if ctx is None:
         print(f"[board-fields] cannot read project {owner}#{number}", file=sys.stderr)
@@ -416,7 +440,7 @@ def cmd_order(args: argparse.Namespace) -> int:
                   f"--url https://github.com/{repo}/issues/{issue}", file=sys.stderr)
         print("[board-fields] nothing was written", file=sys.stderr)
         return 2
-    targets = {issue: args.start + i * args.step for i, issue in enumerate(issues)}
+    targets = dict(zip(issues, ranks))
     if args.dry_run:
         # Operator ruling D23 (harmonic-forge#1681): every read and refusal above
         # has run; print the plan and stop before the first item-edit.
@@ -482,7 +506,7 @@ def _finite_float(text: str) -> float:
     return value
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     set_parser = sub.add_parser("set", help="set board fields on an existing issue")
@@ -504,7 +528,11 @@ def main(argv: list[str] | None = None) -> int:
                               help="rank gap between issues (default 100)")
     order_parser.add_argument("--dry-run", action="store_true",
                               help="read and check everything, print the planned writes, write nothing")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return cmd_order(args) if args.command == "order" else cmd_set(args)
 
 

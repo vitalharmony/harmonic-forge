@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shlex
 import sys
 import unittest
 from pathlib import Path
@@ -113,12 +114,20 @@ class _SetHarness(unittest.TestCase):
     def run_set(self, argv, gh=None, board=("vitalharmony", "1"), reread=None):
         gh = gh or FakeGh()
         stored = {}
+        self.reads = []
+        # The item the fake board holds is the one find_item was asked for:
+        # the repo and issue on the command line, on the resolved board.
+        written_repo = argv[argv.index("--repo") + 1] if "--repo" in argv else None
+        written_issue = int(argv[argv.index("--issue") + 1]) if "--issue" in argv else None
 
         def fake_read(repo, issue, number, field, run, ttl, owner):
+            self.reads.append((field, repo, int(issue), str(number)))
             self.assertEqual(ttl, 0)
             self.assertEqual(owner, board[0], "the re-read must name the resolved board owner")
             if reread:
                 return reread(field)
+            if (repo, int(issue), str(number)) != (written_repo, written_issue, board[1]):
+                return None  # another issue's item: the write never reached it
             if field == "Sequence":
                 value = gh.numbers.get("ITEM")
                 return None if value is None else board_fields._fmt(value)
@@ -231,6 +240,17 @@ class SetSequenceTests(_SetHarness):
         self.assertIn("verified Sequence = 1200", text)
         self.assertEqual(gh.edited_field_ids(), ["F_SEQ"])
         self.assertEqual(gh.number_writes(), [("ITEM", "1200")])
+
+    def test_the_sequence_reread_names_the_written_repo_and_issue(self) -> None:
+        """Pass 1 survivor 1. Kill check 12 re-reads `args.issue + 1`: the
+        fake board then holds nothing for that issue, and this pin fails."""
+        code, gh, text = self.run_set(["--repo", "vitalharmony/hrse", "--issue", "5",
+                                       "--sequence", "1200"])
+        self.assertEqual(code, 0, text)
+        lookup = next(c for c in gh.calls if c[:3] == ["gh", "api", "graphql"]
+                      and c[4] == f"query={board_fields._ITEM_QUERY}")
+        self.assertIn("number=5", lookup)
+        self.assertEqual(self.reads, [("Sequence", "vitalharmony/hrse", 5, "1")])
 
     def test_a_fractional_rank_is_written_as_given(self) -> None:
         code, gh, text = self.run_set(["--repo", "vitalharmony/hrse", "--issue", "5",
@@ -410,9 +430,59 @@ class OrderTests(unittest.TestCase):
         code, gh, text = self.run_order(["--repo", "vitalharmony/hrse", "--issues", "12,13,14"], gh=gh)
         self.assertEqual(code, 1)
         self.assertIn("not verified: #13.", text)
-        self.assertIn("order --repo vitalharmony/hrse --issues 12,13,14 --start 100 --step 100", text)
+        self.assertIn("order --repo vitalharmony/hrse --issues 12,13,14 --start=100 --step=100", text)
         self.assertIn("#12 verified Sequence = 100", text)
         self.assertIn("#14 verified Sequence = 300", text)
+
+    def test_the_rerun_command_parses_back_for_a_negative_exponent_start(self) -> None:
+        """Pass 1 survivor 3. Kill check 14 prints `--start <value>` as two tokens:
+        `-1e-07` then reads as an option and the parse below fails."""
+        gh = FakeGh(board={12: None, 13: None}, edit_fail_items=("IT_13",))
+        code, gh, text = self.run_order(["--repo", "vitalharmony/hrse", "--issues", "12,13",
+                                         "--start=-1e-7", "--step", "100"], gh=gh)
+        self.assertEqual(code, 1, text)
+        line = next(l.strip() for l in text.splitlines() if " order --repo " in l)
+        argv = shlex.split(line)
+        self.assertEqual(argv[:2], ["python3", str(Path(board_fields.__file__).resolve())])
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                args = board_fields.build_parser().parse_args(argv[2:])
+        except SystemExit:
+            self.fail(f"the printed rerun command does not parse: {line}\n{err.getvalue()}")
+        self.assertEqual((args.command, args.repo, args.issues, args.start, args.step, args.dry_run),
+                         ("order", "vitalharmony/hrse", "12,13", -1e-7, 100.0, False))
+
+    def test_a_non_finite_rank_refuses_before_any_read(self) -> None:
+        """Pass 1 survivor 2: 1e308 + 1e308 is inf. Kill check 13 drops the rank check."""
+        for extra in ([], ["--dry-run"]):
+            with self.subTest(extra=extra):
+                code, gh, text = self.run_order(["--repo", "vitalharmony/hrse", "--issues", "12,13",
+                                                 "--start", "1e308", "--step", "1e308", *extra])
+                self.assertEqual(code, 2, text)
+                self.assertIn("not a finite number", text)
+                self.assertEqual(gh.calls, [])
+                self.assertNotIn("dry run:", text)
+
+    def test_colliding_ranks_refuse_before_any_read(self) -> None:
+        """Pass 1 survivor 2: at 2**53 a step of 1 is lost to float precision,
+        and 1e20 + 1e-3 is 1e20. Kill check 13 drops the rank check."""
+        for start, step in (("9007199254740992", "1"), ("1e20", "0.001")):
+            for extra in ([], ["--dry-run"]):
+                with self.subTest(start=start, step=step, extra=extra):
+                    code, gh, text = self.run_order(["--repo", "vitalharmony/hrse", "--issues", "12,13",
+                                                     "--start", start, "--step", step, *extra])
+                    self.assertEqual(code, 2, text)
+                    self.assertIn("the same rank", text)
+                    self.assertEqual(gh.calls, [])
+                    self.assertNotIn("dry run:", text)
+
+    def test_distinct_finite_ranks_near_the_limit_are_allowed(self) -> None:
+        code, gh, text = self.run_order(["--repo", "vitalharmony/hrse", "--issues", "12,13",
+                                         "--start", "9007199254740992", "--step", "2", "--dry-run"],
+                                        gh=FakeGh(board={12: None, 13: None}))
+        self.assertEqual(code, 0, text)
+        self.assertIn("#13: unset -> 9007199254740994", text)
 
     def test_a_failed_reread_exits_one_naming_every_written_issue(self) -> None:
         gh = FakeGh(board={12: None, 13: 200}, batch_fail_on=2)
