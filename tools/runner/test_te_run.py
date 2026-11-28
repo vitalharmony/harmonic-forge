@@ -1733,7 +1733,9 @@ class CheckSteps(unittest.TestCase):
                 if line.endswith(("# worktree-busy lock (harmonic-forge#1560)",
                                   "# worktree-busy integrity (harmonic-forge#1560)")):  # te_run runs in a clone
                     continue
-                if line.startswith("python3 tools/lane/heavy_slot.py run"):  # harmonic-forge#1271: te_run is out of its scope
+                # harmonic-forge#1271: te_run is out of its scope. harmonic-forge#1682: only
+                # the deployed-path form, so a return to the relative path fails here.
+                if line.startswith('python3 "') and 'tools/lane/heavy_slot.py" run ' in line:
                     line = line.split(" -- ", 1)[1]
                 out += lines(line.split()[-1]) if line.startswith("mise run ") else [line]
             return out

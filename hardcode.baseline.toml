@@ -34,6 +34,12 @@ count = 1
 
 [[finding]]
 rule = "forge-root"
+path = "tools/gh/_scratch.py"
+text = "root = Path(os.environ.get(\"HARMONIC_FORGE_ROOT\") or Path.home() / \"harmonic-forge\")"
+count = 1
+
+[[finding]]
+rule = "forge-root"
 path = "tools/gh/l1_post.py"
 text = "\"could not import belt_candidates from ~/harmonic-forge/tools/gh \""
 count = 1
@@ -1248,6 +1254,12 @@ count = 1
 rule = "project-name"
 path = "tools/gh/kill_check.py"
 text = "if repo == \"vitalharmony/harmonic-forge\":"
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/gh/_scratch.py"
+text = "root = Path(os.environ.get(\"HARMONIC_FORGE_ROOT\") or Path.home() / \"harmonic-forge\")"
 count = 1
 
 [[finding]]

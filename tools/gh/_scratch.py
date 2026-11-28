@@ -168,13 +168,22 @@ def _lock(base: Path, label: str) -> Iterator[None]:
 
 
 def _heavy_slot(prefix: str, label: str):
-    """Load-aware admission for this run; absent or broken, the run proceeds as before."""
+    """Load-aware admission for this run; absent or broken, the run proceeds as before.
+
+    harmonic-forge#1682: always the deployed copy, never this checkout's, so every
+    waiter on the one machine-wide queue ranks with the same code. `sys.path` is
+    restored afterward (including the entry `heavy_slot` adds for itself), so a
+    later import in this process never loads the deployed copy of another module."""
+    saved = list(sys.path)
     try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lane"))
+        root = Path(os.environ.get("HARMONIC_FORGE_ROOT") or Path.home() / "harmonic-forge")
+        sys.path.insert(0, str(root / "tools" / "lane"))
         import heavy_slot  # noqa: PLC0415 -- tools/lane, optional by design
     except Exception as exc:  # noqa: BLE001 -- a broken tool runs unmanaged, it never stops the run
         print(f"heavy-slot: WARNING: not loaded, running unmanaged: {exc!r}", file=sys.stderr)
         return contextlib.nullcontext()
+    finally:
+        sys.path[:] = saved
     return heavy_slot.slot("check" if prefix.startswith("l1-post") else "kill", label)
 
 

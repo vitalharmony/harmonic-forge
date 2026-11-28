@@ -62,6 +62,25 @@ class ScratchSlot(unittest.TestCase):
             _scratch._heavy_slot("kill-check-", "t")
             sys.modules["heavy_slot"].slot.assert_called_with("kill", "t")
 
+    def test_the_deployed_copy_is_loaded_not_this_checkouts(self):
+        """harmonic-forge#1682 AC2: `_scratch` imports `heavy_slot` from the deployed
+        root, and leaves `sys.path` as it found it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            lane = Path(tmp) / "tools" / "lane"
+            lane.mkdir(parents=True)
+            # Like the real tool, the stub adds its own directory to sys.path.
+            (lane / "heavy_slot.py").write_text(
+                "import contextlib, sys\nfrom pathlib import Path\n"
+                "sys.path.insert(0, str(Path(__file__).resolve().parent))\ncalls = []\n"
+                "def slot(kind, label):\n    calls.append((kind, label))\n    return contextlib.nullcontext()\n")
+            before = list(sys.path)
+            with mock.patch.dict(os.environ, {"HARMONIC_FORGE_ROOT": tmp}), mock.patch.dict(sys.modules):
+                sys.modules.pop("heavy_slot", None)
+                _scratch._heavy_slot("l1-post-", "t")
+                calls = getattr(sys.modules.get("heavy_slot"), "calls", None)
+            self.assertEqual(calls, [("check", "t")])
+            self.assertEqual(sys.path, before)
+
 
 if __name__ == "__main__":
     unittest.main()

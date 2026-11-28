@@ -75,9 +75,43 @@ class Admission(unittest.TestCase):
 
     def test_forge_tasks_go_through_admission(self):
         tasks = tomllib.loads((TOOL.parent.parent.parent / "mise.toml").read_text())["tasks"]
-        self.assertIn("heavy_slot.py run --kind check", tasks["check"]["run"])
+        # harmonic-forge#1682: the deployed copy, never the worktree's.
+        deployed = 'python3 "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/lane/heavy_slot.py" run'
+        self.assertIn(f"{deployed} --kind check", tasks["check"]["run"])
         begin = tasks["lane3-begin"]["run"]
-        self.assertLess(begin.index("heavy_slot.py run --kind gate"), begin.index("check_lane3_ready.py"))
+        self.assertLess(begin.index(f"{deployed} --kind gate"), begin.index("check_lane3_ready.py"))
+        for task in ("check", "lane3-begin"):
+            for line in tasks[task]["run"].splitlines():
+                self.assertFalse(line.strip().startswith("python3 tools/lane/heavy_slot.py"), (task, line))
+
+    def test_the_check_wrapper_runs_the_deployed_copy_not_the_cwds(self):
+        """harmonic-forge#1682 AC1: the incident. Each worktree ran its own admission
+        code against the one machine-wide queue."""
+        line = next(l.strip() for l in tomllib.loads((TOOL.parent.parent.parent / "mise.toml").read_text())
+                    ["tasks"]["check"]["run"].splitlines() if "heavy_slot.py" in l and "--kind check" in l)
+        line = line.split(" -- ", 1)[0] + " -- true"
+        stub = ("import os, sys\nfrom pathlib import Path\n"
+                "Path(os.environ['MARKERS'], {name!r}).write_text('ran')\n"
+                "argv = sys.argv[sys.argv.index('--') + 1:]\nos.execvp(argv[0], argv)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            markers = tmp / "markers"
+            markers.mkdir()
+            cwd = tmp / "worktree"
+            for directory, name in ((tmp / "root", "root"), (cwd, "cwd"), (tmp / "home" / "harmonic-forge", "home")):
+                (directory / "tools" / "lane").mkdir(parents=True)
+                (directory / "tools" / "lane" / "heavy_slot.py").write_text(stub.format(name=name))
+            env = {k: v for k, v in os.environ.items() if k != "HARMONIC_FORGE_ROOT"}
+            env["MARKERS"] = str(markers)
+            cases = (("set", {**env, "HARMONIC_FORGE_ROOT": str(tmp / "root")}, "root"),
+                     ("unset", {**env, "HOME": str(tmp / "home")}, "home"))
+            for case, case_env, expected in cases:
+                with self.subTest(root=case):
+                    for marker in markers.iterdir():
+                        marker.unlink()
+                    subprocess.run(["bash", "-c", line], cwd=cwd, env=case_env, check=True,
+                                   capture_output=True, timeout=30)
+                    self.assertEqual(sorted(p.name for p in markers.iterdir()), [expected])
 
     def test_the_measured_reservations_apply_on_eight_cores(self):
         self.assertEqual(hs.reservation("check", CONFIG), (5, 6))
@@ -629,6 +663,21 @@ class Priority(unittest.TestCase):
         self.assertEqual(holder["label"], "head")
         self.assertNotIn("unmanaged", err.getvalue())
         self.assertIn("admitted kill managed", err.getvalue())
+
+    def test_the_head_is_admitted_on_its_first_poll(self):
+        """harmonic-forge#1682 AC4: guards head admission. It does not reproduce the
+        version split (the wrapper test does); it passes on main as well."""
+        self.ticket(20_000.5, 1, "normal")  # same class, later arrival: behind ours
+        self.ticket(20_001.0, 2, "normal")
+        sleeps: list = []
+        env = {"HEAVY_SLOT_DIR": str(self.state), "HEAVY_SLOT_PRIORITY": "normal"}
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            holder, handle = hs._admit("kill", "head", self.state, CONFIG, read=lambda: IDLE,
+                                       sleep=lambda s: (sleeps.append(s), self.fail("the head waited")),
+                                       clock=lambda: 20_000.0)
+        handle.close()
+        self.assertEqual(holder["label"], "head")
+        self.assertEqual(sleeps, [])
 
     def test_k5_aging_seconds_accepts_only_a_finite_non_negative_number(self):
         for value in ("x", float("nan"), float("inf"), -1, True, None, [1]):
