@@ -171,15 +171,17 @@ def _probe(path: Path) -> str:
     """"live" when someone holds `path`'s flock, "dead" when nobody does or it is
     gone, "unknown" when the probe could not tell. An unknown result is never read
     as dead or as held. The open is read-only, so it needs no write access and
-    never creates a missing path."""
+    never creates a missing path; it is non-blocking, so a FIFO cannot hang it. The
+    probe lock is shared, which an exclusive holder still blocks and which a
+    read-only descriptor may take where NFS refuses an exclusive one."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
     except FileNotFoundError:
         return "dead"
     except OSError:
         return "unknown"
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         fcntl.flock(fd, fcntl.LOCK_UN)
         return "dead"
     except BlockingIOError:

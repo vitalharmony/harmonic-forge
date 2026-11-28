@@ -844,6 +844,7 @@ class ThreeValuedProbe(unittest.TestCase):
         with mock.patch.object(Path, "read_text", read_text):
             self.assertEqual(hs.live_holders(self.state), [])
         self.assertTrue(record.exists())
+        self.assertTrue(lock.exists())
 
     def test_tc4_a_malformed_record_is_kept_while_held_and_removed_once_dead(self):
         record, lock = self.holder_files(body="[]")
@@ -874,6 +875,38 @@ class ThreeValuedProbe(unittest.TestCase):
             self.assertEqual(hs.live_holders(self.state), [])
         self.assertTrue(record.exists())
         self.assertTrue(lock.exists())
+
+    def test_tc8_a_fifo_ticket_or_holder_lock_is_probed_promptly(self):
+        ticket = self.state / "tickets" / f"{1:020d}-1-normal.ticket"
+        ticket.parent.mkdir(parents=True, exist_ok=True)
+        os.mkfifo(ticket)
+        _record, lock = self.holder_files()
+        os.mkfifo(lock)
+        for scan, fifo in ((hs._tickets, ticket), (hs.live_holders, lock)):
+            thread = threading.Thread(target=scan, args=(self.state,), daemon=True)
+            thread.start()
+            thread.join(timeout=5)
+            hung = thread.is_alive()
+            if hung:  # a blocked read-only open returns once a writer opens the FIFO
+                with contextlib.suppress(OSError):
+                    os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+                thread.join(timeout=5)
+            self.assertFalse(hung, f"{scan.__name__} hung on a FIFO")
+
+    def test_tc9_the_shared_probe_reads_a_held_lock_as_live_where_exclusive_is_refused(self):
+        held, free = self.state / "held.lock", self.state / "free.lock"
+        free.touch()
+        self.held(held)
+        real_flock = hs.fcntl.flock
+
+        def flock(fd, operation):  # NFS: an exclusive flock on a read-only descriptor is EBADF
+            if operation & hs.fcntl.LOCK_EX:
+                raise OSError(9, "injected EBADF")
+            return real_flock(fd, operation)
+
+        with mock.patch.object(hs.fcntl, "flock", flock):
+            self.assertEqual(hs._probe(held), "live")
+            self.assertEqual(hs._probe(free), "dead")
 
 
 if __name__ == "__main__":
