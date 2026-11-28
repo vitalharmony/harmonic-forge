@@ -161,7 +161,7 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
     tempfile.tempdir = root
     saved: dict = {}
     try:
-        saved = run_signals.install(root)
+        run_signals.install(root, saved)  # filled as it goes: a partial install is undone
         yield Path(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)  # first: a signal from here on finds nothing left

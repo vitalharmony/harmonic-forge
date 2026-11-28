@@ -423,6 +423,22 @@ class SignalHandlerRestoreTests(unittest.TestCase):
         thread.join()
         self.assertEqual(errors, [])
 
+    def test_partial_install_is_undone(self) -> None:
+        """A SIGINT between the two installs must not leave a stale `_stop` behind."""
+        real = signal.signal
+
+        def interrupted(signum, handler):
+            if signum == signal.SIGHUP and _ours(handler):
+                raise KeyboardInterrupt  # lands after SIGTERM's handler is in, before SIGHUP's
+            return real(signum, handler)
+
+        with mock.patch.object(signal, "signal", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                with run_tests.contained_tempdir():
+                    self.fail("the body must not run after an interrupted install")
+        for signum in run_signals.SIGNALS:
+            self.assertIs(signal.getsignal(signum), signal.SIG_DFL, signum)
+
     def test_nested_run_leaves_outer_handler(self) -> None:
         """Reforge (d): a nested contained run neither replaces nor restores the outer handler."""
         work = Path(tempfile.mkdtemp(prefix="hf-1654-nested-"))

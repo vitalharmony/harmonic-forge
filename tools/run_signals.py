@@ -31,10 +31,17 @@ SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 _OURS = "_hf_run_stop"  # marks a handler installed by install()
 
 
-def install(root: str) -> dict:
-    """Install `_stop` for `root`; return the handlers it replaced (empty when nested)."""
+def install(root: str, saved: dict) -> None:
+    """Install `_stop` for `root`, recording in `saved` each handler it replaces.
+
+    `saved` is the caller's dict, filled one signal at a time before each
+    replacement, so the caller's `finally` undoes a partial install (a SIGINT
+    or an error between the two `signal.signal` calls) instead of leaving a
+    stale `_stop` for a deleted root that a later run would take for an outer
+    owner. Nothing is recorded when nested or off the main thread.
+    """
     if threading.current_thread() is not threading.main_thread():
-        return {}  # signal.signal works only on the main thread
+        return  # signal.signal works only on the main thread
     owner = os.getpid()
 
     def _stop(signum, _frame) -> None:
@@ -53,14 +60,12 @@ def install(root: str) -> dict:
         os._exit(128 + signum)
 
     setattr(_stop, _OURS, True)
-    saved = {}
     for signum in SIGNALS:
         current = signal.getsignal(signum)
         if current is signal.SIG_IGN or getattr(current, _OURS, False):
             continue  # inherited as ignored, or an outer contained run owns it
-        saved[signum] = current
+        saved[signum] = current  # recorded first: restoring an unreplaced handler is harmless
         signal.signal(signum, _stop)
-    return saved
 
 
 def restore(saved: dict) -> None:
