@@ -449,6 +449,42 @@ class OrderTests(unittest.TestCase):
         self.assertIn("Cross-owner boards are not supported", text)
         self.assertEqual(gh.calls, [])
 
+    def test_a_dry_run_prints_the_plan_and_makes_no_item_edit(self) -> None:
+        """D23. Kill check 10 makes --dry-run write anyway."""
+        gh = FakeGh(board={12: 100, 13: 250, 14: None})
+        code, gh, text = self.run_order(["--repo", "vitalharmony/hrse", "--issues", "12,13,14",
+                                         "--dry-run"], gh=gh)
+        self.assertEqual(code, 0, text)
+        self.assertEqual([c for c in gh.calls if c[:3] == ["gh", "project", "item-edit"]], [])
+        self.assertEqual(gh.batch_calls, 1, "the same batched read, no re-read")
+        for line in ("#12: 100 -> 100 (skip: unchanged)", "#13: 250 -> 200", "#14: unset -> 300",
+                     "dry run: 2 write(s) planned; nothing was written"):
+            self.assertIn(line, text)
+        self.assertNotIn("verified", text)
+
+    def test_a_refusal_under_dry_run_still_exits_nonzero(self) -> None:
+        """D23: every refusal check runs under --dry-run, with its own exit code."""
+        cases = (
+            ("missing item", "12,13", FakeGh(board={12: None}), 2),
+            ("duplicate", "12,#12", FakeGh(board={12: None}), 2),
+            ("over the cap", ",".join(str(n) for n in range(1, 42)), FakeGh(board={}), 2),
+            ("TEXT Sequence", "12", FakeGh(board={12: None}, sequence=_sequence("TEXT")), 2),
+            ("failed batched read", "12", FakeGh(board={12: None}, batch_fail_on=1), 1),
+        )
+        for name, issues, gh, expected in cases:
+            with self.subTest(name):
+                code, gh, text = self.run_order(["--repo", "vitalharmony/hrse", "--issues", issues,
+                                                 "--dry-run"], gh=gh)
+                self.assertEqual(code, expected, text)
+                self.assertEqual([c for c in gh.calls if c[:3] == ["gh", "project", "item-edit"]], [])
+                self.assertNotIn("dry run:", text)
+
+    def test_a_cross_owner_board_is_refused_under_dry_run(self) -> None:
+        code, gh, _ = self.run_order(["--repo", "kenekted/kenekted-platform", "--issues", "12",
+                                      "--dry-run"], board=("harmonicarchitect", "1"))
+        self.assertEqual(code, 2)
+        self.assertEqual(gh.calls, [])
+
     def test_issue_numbers_reach_the_query_only_as_typed_variables(self) -> None:
         """AC5's injection half: the document is fixed by the list's length."""
         code, gh, _ = self.run_order(["--repo", "vitalharmony/hrse", "--issues", "#14, 12"],

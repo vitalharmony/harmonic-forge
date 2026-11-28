@@ -89,13 +89,13 @@ replay_tool = "board_fields"
   match = ["set"]
   class = "shared-state"
   gap = "writes board fields with no dry run"
-  cite = ["tools/gh/board_fields.py:254", "tools/gh/board_fields.py:260"]
+  cite = ["tools/gh/board_fields.py:257", "tools/gh/board_fields.py:263"]
   [[tool.mode]]
   name = "order"
   match = ["order"]
   class = "shared-state"
-  gap = "writes board fields with no dry run"
-  cite = ["tools/gh/board_fields.py:422"]
+  gap = "writes board fields; its --dry-run prints the plan but is not a registered precheck"
+  cite = ["tools/gh/board_fields.py:439", "tools/gh/board_fields.py:420"]
 
 [[tool]]
 path = "tools/gh/check_lane3_ready.py"

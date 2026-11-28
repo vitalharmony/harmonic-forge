@@ -6,7 +6,7 @@ required, so it cannot set one on an existing issue. `l1_post.py` refuses a
 handoff missing any of Tier, Theme or Venture and names this command as the fix.
 
     board_fields.py set --repo R --issue N [--tier T] [--theme X] [--venture Y] [--sequence S]
-    board_fields.py order --repo R --issues N1,N2,... [--start 100] [--step 100]
+    board_fields.py order --repo R --issues N1,N2,... [--start 100] [--step 100] [--dry-run]
 
 Sequence is the board's NUMBER field, a stable sparse rank (hrse#809;
 harmonic-forge#1681). `set --sequence` writes one rank. `order` writes the
@@ -15,6 +15,9 @@ ranks start, start+step, ... to the listed issues in list order (at most
 reading every item and current rank in one batched query before any write,
 skipping an issue already at its target (`unchanged`), and verifying every
 write in one batched re-read. Sequence's type is read live before any write.
+`order --dry-run` makes the same reads and refusals, prints each planned
+write as `#N: <current> -> <target>` (an unchanged one marked skip), and
+writes nothing.
 
 Writes only the fields it is given, never Status: it deliberately does not
 call `gh_issue.add_to_board`, which resets Status to Todo (`gh_issue.py:486`)
@@ -414,6 +417,20 @@ def cmd_order(args: argparse.Namespace) -> int:
         print("[board-fields] nothing was written", file=sys.stderr)
         return 2
     targets = {issue: args.start + i * args.step for i, issue in enumerate(issues)}
+    if args.dry_run:
+        # Operator ruling D23 (harmonic-forge#1681): every read and refusal above
+        # has run; print the plan and stop before the first item-edit.
+        planned = 0
+        for issue in issues:
+            current = before[issue][1]
+            shown = "unset" if current is None else _fmt(current)
+            if _number_matches(current, targets[issue]):
+                print(f"[board-fields] #{issue}: {shown} -> {_fmt(targets[issue])} (skip: unchanged)")
+            else:
+                planned += 1
+                print(f"[board-fields] #{issue}: {shown} -> {_fmt(targets[issue])}")
+        print(f"[board-fields] dry run: {planned} write(s) planned; nothing was written")
+        return 0
     unchanged, written, failed = set(), [], []
     for issue in issues:
         item_id, current = before[issue]
@@ -485,6 +502,8 @@ def main(argv: list[str] | None = None) -> int:
                               help="rank of the first issue (default 100)")
     order_parser.add_argument("--step", type=_finite_float, default=100.0,
                               help="rank gap between issues (default 100)")
+    order_parser.add_argument("--dry-run", action="store_true",
+                              help="read and check everything, print the planned writes, write nothing")
     args = parser.parse_args(argv)
     return cmd_order(args) if args.command == "order" else cmd_set(args)
 
