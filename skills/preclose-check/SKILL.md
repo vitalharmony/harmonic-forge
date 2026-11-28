@@ -163,9 +163,12 @@ not proof against a session that can write files.
    branch is part of this **one** pass, not a second round. Record the pass
    with `--envelope <envelope path>` when the branch ran, or `--not-triggered`
    (`--own-model <your session's model>` is required on every `--complete`)
-   when it did not. The script runs `cross_family_provenance.py` itself: there
-   is no flag to type a label. It refuses a label that contradicts the gate,
-   and it refuses a second `--complete` on the same diff. A call that could not
+   when it did not, or `--envelope` when a call ran though the gate did not
+   trigger (harmonic-forge#1641: it records `cross_family_required: false` and
+   `cross_family_unrequired: true`). The script runs `cross_family_provenance.py`
+   itself: there is no flag to type a label. It refuses a label that
+   contradicts the gate, except a cross-family call run on a not-triggered
+   gate, which it records as run though not required, and it refuses a second `--complete` on the same diff. A call that could not
    run records its `in-family fallback` label, never relabelled.
    Run `--complete` and `--post-verdict` from the issue's implementation
    worktree: both refuse a head with no diff against the base, and
@@ -178,6 +181,10 @@ not proof against a session that can write files.
        --own-model <your session's model> --threat-model <good-faith|hostile-author> \
        (--panel-tokens <sum> --panel-ms <ms> | --cost-unavailable "<reason>")
    ```
+
+   A cross-family call that ran though the gate did not trigger takes the
+   `--envelope` form (run though not required); `--not-triggered` alone
+   refuses its `source=cross-family` findings.
 
    **Record what the pass cost (harmonic-forge#889).** Every `--complete` is
    measured, and the pass is refused without it:
