@@ -118,6 +118,74 @@ class BoardFieldsCallers(_Lane):
             board_fields.board_runner("vitalharmony")(["gh", "api", "graphql", "-F", "owner=otherorg"])
         self.assert_all_projects()
 
+    # harmonic-forge#1681 AC5: `set --sequence` and `order`, every call through
+    # subprocess.run alone, answered by what the command is.
+    def board_answer(self, cmd):
+        if cmd[1:3] == ["project", "view"]:
+            return json.dumps({"id": "PVT_1"})
+        if cmd[1:3] == ["project", "field-list"]:
+            return json.dumps({"fields": []})
+        if cmd[1:3] == ["project", "item-edit"]:
+            self.written[cmd[cmd.index("--id") + 1]] = float(cmd[cmd.index("--number") + 1])
+            return "{}"
+        doc = cmd[4]
+        if doc == f"query={board_fields._SEQUENCE_FIELD_QUERY}":
+            return json.dumps({"data": {"repositoryOwner": {"projectV2": {"field": {
+                "id": "F_SEQ", "name": "Sequence", "dataType": "NUMBER"}}}}})
+        on_board = {"id": "IT", "project": {"number": 1, "owner": {"login": "vitalharmony"}},
+                    "value": {"number": 5.0}}
+        if "i0: issue(" in doc:
+            pairs = [a.split("=", 1) for a in cmd if a[:1] == "n" and "=" in a]
+
+            def node(issue):
+                item = f"IT_{issue}"
+                value = {"number": self.written[item]} if item in self.written else {}
+                return {**on_board, "id": item, "value": value}
+            return json.dumps({"data": {"repository": {
+                f"i{k[1:]}": {"projectItems": {"nodes": [node(v)]}} for k, v in pairs}}})
+        return json.dumps({"data": {"repository": {"issue": {"projectItems": {"nodes": [on_board]}}}}})
+
+    def fake_board_run(self, cmd, *args, **kwargs):
+        self.calls.append((list(cmd), kwargs.get("env")))
+        return subprocess.CompletedProcess(cmd, 0, stdout=self.board_answer(cmd), stderr="")
+
+    def run_main(self, argv):
+        self.written = {}
+        with mock.patch("subprocess.run", side_effect=self.fake_board_run), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            return board_fields.main(argv)
+
+    def test_set_sequence(self):
+        code = self.run_main(["set", "--repo", "vitalharmony/hrse", "--issue", "7", "--sequence", "5"])
+        self.assertEqual(code, 0)
+        self.assertIn(["--number", "5"], [c[i:i + 2] for c, _ in self.calls for i in range(len(c))])
+        self.assert_all_projects()
+
+    def test_order(self):
+        code = self.run_main(["order", "--repo", "vitalharmony/hrse", "--issues", "7,8"])
+        self.assertEqual(code, 0)
+        self.assertEqual(sum(c[1:3] == ["project", "item-edit"] for c, _ in self.calls), 2)
+        self.assert_all_projects()
+
+    def test_argv_values_reach_commands_only_as_typed_tokens(self):
+        """Every argv value is re-rendered: the issue list as `nK=<int>`, the
+        ranks as `--number <number>`, the repo as its owner/name split."""
+        self.run_main(["order", "--repo", "vitalharmony/hrse", "--issues", " #8 , 7",
+                       "--start", "4100.0", "--step", "5e1"])
+        args = [a for c, _ in self.calls for a in c]
+        self.assertTrue(self.calls)
+        for raw in (" #8 , 7", "#8", "4100.0", "5e1"):
+            self.assertFalse([a for a in args if raw in a], raw)
+        self.assertIn("n0=8", args)
+        self.assertIn("n1=7", args)
+        numbers = [c[c.index("--number") + 1] for c, _ in self.calls if "--number" in c]
+        self.assertEqual(numbers, ["4100", "4150"])
+        for cmd, _env in self.calls:
+            if cmd[1:3] == ["api", "graphql"]:
+                variables = [cmd[i + 1] for i in range(5, len(cmd), 2)]
+                self.assertTrue(all(v in ("owner=vitalharmony", "repo=hrse", "number=1")
+                                    or v.split("=", 1)[1].isdigit() for v in variables), cmd)
+
 
 class ItemListCacheCallers(_Lane):
     def test_full_board_fetch(self):

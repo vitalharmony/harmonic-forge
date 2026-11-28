@@ -291,9 +291,9 @@ eval HF_CALLER_CWD='"$MISE_ORIGINAL_CWD"' python3 tools/gh/gh_issue.py --repo '"
 """
 
 [tasks.board-fields]
-description = "Set Tier, Theme or Venture on an issue already on its board (tools/gh/board_fields.py, harmonic-forge#989). Writes only the named fields, never Status, and re-reads each one. The fix l1-post names when it refuses a handoff missing a board field. The script owns the flag surface, so pass its arguments after `--`."
+description = "Set Tier, Theme, Venture or Sequence on an issue already on its board, or write sparse Sequence ranks to a list of issues with `order` (tools/gh/board_fields.py, harmonic-forge#989, harmonic-forge#1681). Writes only the named fields, never Status, and re-reads each one. The fix l1-post names when it refuses a handoff missing a board field. The script owns the flag surface, so pass its arguments after `--`."
 usage = '''
-arg "args" var=#true help="tools/gh/board_fields.py arguments verbatim, e.g. set --repo vitalharmony/hrse --issue 123 --tier standard --theme <Theme> --venture <Venture>"
+arg "args" var=#true help="tools/gh/board_fields.py arguments verbatim, e.g. set --repo vitalharmony/hrse --issue 123 --tier standard --theme <Theme> --venture <Venture> --sequence 1200, or order --repo vitalharmony/hrse --issues 12,13,14 --start 100 --step 100"
 '''
 run = """
 # eval, not a bare expansion: a Theme or Venture option can contain spaces,

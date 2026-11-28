@@ -89,7 +89,13 @@ replay_tool = "board_fields"
   match = ["set"]
   class = "shared-state"
   gap = "writes board fields with no dry run"
-  cite = ["tools/gh/board_fields.py:144"]
+  cite = ["tools/gh/board_fields.py:254", "tools/gh/board_fields.py:260"]
+  [[tool.mode]]
+  name = "order"
+  match = ["order"]
+  class = "shared-state"
+  gap = "writes board fields with no dry run"
+  cite = ["tools/gh/board_fields.py:422"]
 
 [[tool]]
 path = "tools/gh/check_lane3_ready.py"

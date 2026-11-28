@@ -256,6 +256,14 @@ class NormalTraffic(unittest.TestCase):
             argv = ["api", "graphql", "-f", f"query={doc}", "-F", "owner=o", "-F", "number=3",
                     "-F", "cursor=c"]
             self.assertEqual(gh_argv.decide(argv, BASE_ENV).action, "allow")
+        # harmonic-forge#1681: board_fields' Sequence type read and its batched item read.
+        import board_fields  # noqa: PLC0415
+        for argv in (["api", "graphql", "-f", f"query={board_fields._SEQUENCE_FIELD_QUERY}",
+                      "-F", "owner=o", "-F", "number=3"],
+                     ["api", "graphql", "-f", f"query={board_fields._batch_query(2)}",
+                      "-F", "owner=o", "-F", "repo=r", "-F", "n0=5", "-F", "n1=6"]):
+            with self.subTest(argv=argv[3][:40]):
+                self.assertEqual(gh_argv.decide(argv, BASE_ENV).action, "allow")
 
 
 class ParserUnits(unittest.TestCase):
