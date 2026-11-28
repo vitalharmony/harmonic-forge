@@ -1588,6 +1588,28 @@ class RemoteMainShaTests(Base):
         self.assertFalse([c for c in calls if c[:1] == ["checkout"]], calls)
         self.assertEqual(self.head(self.lane2), before)
 
+    def test_t8_an_unsafe_only_candidate_never_resolves_and_dry_run_says_not_advanced(self) -> None:
+        """The first safety pass (K8): with the only hook-stale worktree holding a
+        live gate, nothing is advanceable, so origin is never resolved, and a dry
+        run reports the first pass's verdict, never "would advance"."""
+        self.make_up(stale_hooks=True)
+        self.make_clone()
+        self.git("worktree", "add", "-q", "--detach", str(self.lane2), "origin/main", cwd=self.clone)
+        before = self.head(self.lane2)
+        self.advance_up()
+        marker = Path(self.git("rev-parse", "--absolute-git-dir", cwd=self.lane2)) / "LANE3_ACTIVE"
+        marker.write_text(f"owner_pid={os.getpid()}\n", encoding="utf-8")
+        with mock.patch.object(fo, "resolve_remote_main",
+                               side_effect=AssertionError("resolved")) as resolver:
+            checks = self.worktree_checks(
+                fo.advance_stale_worktrees(self.project(self.clone), dry_run=True))
+        resolver.assert_not_called()
+        self.assertEqual(list(checks), ["worktree thing-lane2"], checks)
+        self.assertEqual(checks["worktree thing-lane2"].status, fo.FAIL, checks)
+        self.assertEqual(checks["worktree thing-lane2"].detail,
+                         f"stale, NOT advanced: LANE3_ACTIVE held by live pid {os.getpid()}")
+        self.assertEqual(self.head(self.lane2), before)
+
     def test_t5_origin_with_no_main_creates_nothing(self) -> None:  # AC4
         self.make_up()
         self.make_clone()
