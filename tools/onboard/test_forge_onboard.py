@@ -1561,6 +1561,33 @@ class RemoteMainShaTests(Base):
         self.assertFalse(self.lane3.exists())
         self.assertEqual(self.head(self.lane2), before)
 
+    def test_t7_a_gate_that_starts_during_the_resolve_is_never_checked_out_under(self) -> None:
+        """Preclose pass 1 survivor (hrse#1757 class): the resolve's ls-remote and
+        fetch run between the first safety pass and the checkout, so a Lane 3
+        gate that starts during them must still stop the write."""
+        self.make_up(stale_hooks=True)
+        self.make_clone()
+        self.git("worktree", "add", "-q", "--detach", str(self.lane2), "origin/main", cwd=self.clone)
+        before = self.head(self.lane2)
+        self.advance_up()
+        marker = Path(self.git("rev-parse", "--absolute-git-dir", cwd=self.lane2)) / "LANE3_ACTIVE"
+        real_git, calls = fo._git, []
+
+        def gate_starts_during_fetch(args, cwd):
+            calls.append(args)
+            if args[:1] == ["fetch"]:
+                marker.write_text(f"owner_pid={os.getpid()}\n", encoding="utf-8")
+            return real_git(args, cwd)
+
+        with mock.patch.object(fo, "_git", side_effect=gate_starts_during_fetch):
+            checks = self.worktree_checks(fo.advance_stale_worktrees(self.project(self.clone)))
+        self.assertIn(["fetch", "-q", "origin", "main"], calls)  # the resolve did run
+        self.assertEqual(checks["worktree thing-lane2"].status, fo.FAIL, checks)
+        self.assertEqual(checks["worktree thing-lane2"].detail,
+                         f"stale, NOT advanced: LANE3_ACTIVE held by live pid {os.getpid()}")
+        self.assertFalse([c for c in calls if c[:1] == ["checkout"]], calls)
+        self.assertEqual(self.head(self.lane2), before)
+
     def test_t5_origin_with_no_main_creates_nothing(self) -> None:  # AC4
         self.make_up()
         self.make_clone()

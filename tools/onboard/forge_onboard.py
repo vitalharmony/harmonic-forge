@@ -1154,23 +1154,41 @@ def advance_stale_worktrees(project: Project, dry_run: bool = False,
     The target is the SHA `resolve()` names (harmonic-forge#1650), never the
     name `origin/main`, which resolves through the local tracking ref. `apply()`
     passes its own cached resolver; a direct caller gets a fresh one.
+
+    Order (harmonic-forge#1650 preclose): the first safety pass only decides
+    whether anything is advanceable, so a run with nothing to advance makes no
+    network call. Resolving (ls-remote, fetch) comes next, and the safety check
+    runs AGAIN immediately before each checkout, with no network call between
+    that check and the write: a Lane 3 gate that started during the fetch is
+    seen (hrse#1757 class).
     """
     if resolve is None:
         resolve = remote_main_resolver(project.checkout, fetch=not dry_run)
     done: list[Check] = []
     declared = {path.name: path for path in project.worktrees}
+    candidates: list[tuple[str, Path]] = []
     for name in stale_worktree_hook_gaps(project):
         path = declared[name]
         safe, why = _worktree_is_safe_to_advance(path)
         if not safe:
             done.append(Check(f"worktree {name}", FAIL, f"stale, NOT advanced: {why}"))
             continue
-        sha, reason = resolve()
+        candidates.append((name, path))
+    if not candidates:
+        return done
+    sha, reason = resolve()
+    for name, path in candidates:
         if sha is None:
             done.append(Check(f"worktree {name}", FAIL, f"not advanced: {reason}"))
             continue
         if dry_run:
             done.append(Check(f"worktree {name}", OK, f"would advance to {sha[:12]}"))
+            continue
+        # The check the write relies on: after the resolve, before the
+        # checkout, nothing between them touches the network.
+        safe, why = _worktree_is_safe_to_advance(path)
+        if not safe:
+            done.append(Check(f"worktree {name}", FAIL, f"stale, NOT advanced: {why}"))
             continue
         proc = _git(["checkout", "-q", "--detach", sha], path)
         done.append(Check(f"worktree {name}", OK if proc.returncode == 0 else FAIL,
