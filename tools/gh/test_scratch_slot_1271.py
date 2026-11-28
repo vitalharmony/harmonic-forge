@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -50,36 +51,103 @@ class ScratchSlot(unittest.TestCase):
             pass
         self.assertEqual(order, [])
 
+    def _root(self, tmp: Path, *, lane: bool = True, rank: bool = True, name: str = "deployed") -> Path:
+        """A fake forge root (`tools/hooks` makes it one) whose stub `heavy_slot` records
+        each `slot` call and which `heavy_slot_rank` it imported, as the real tool does."""
+        root = tmp / name
+        (root / "tools" / "hooks").mkdir(parents=True)
+        directory = root / "tools" / "lane"
+        directory.mkdir(parents=True)
+        if lane:
+            (directory / "heavy_slot.py").write_text(
+                "import contextlib, sys\nfrom pathlib import Path\n"
+                "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+                "import heavy_slot_rank as rank\ncalls = []\n"
+                "def slot(kind, label):\n    calls.append((kind, label))\n    return contextlib.nullcontext()\n")
+        if rank:
+            (directory / "heavy_slot_rank.py").write_text("")
+        return root
+
+    def _env(self, tmp: Path, **extra: str):
+        """No real root reachable: HOME and XDG_CONFIG_HOME are fakes."""
+        env = {k: v for k, v in os.environ.items() if k not in ("HARMONIC_FORGE_ROOT", "XDG_CONFIG_HOME")}
+        env.update({"HOME": str(tmp / "home"), "XDG_CONFIG_HOME": str(tmp / "xdg")}, **extra)
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def _load(self):
+        """`_deployed_heavy_slot()`, its stderr, and whether sys.path and the
+        `heavy_slot_rank` cache came back unchanged."""
+        before, rank = list(sys.path), sys.modules.get("heavy_slot_rank")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            module = _scratch._deployed_heavy_slot()
+        return module, err.getvalue(), sys.path == before and sys.modules.get("heavy_slot_rank") is rank
+
     def test_a_missing_tool_runs_unmanaged(self):
-        with mock.patch.dict(sys.modules, {"heavy_slot": None}):
-            with _scratch._heavy_slot("l1-post-", "t"):
-                pass
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, self._env(Path(tmp)), contextlib.redirect_stderr(err):
+            self.assertIsInstance(_scratch._heavy_slot("l1-post-", "t"), contextlib.nullcontext)
+        self.assertIn("running unmanaged", err.getvalue())
 
     def test_the_kind_follows_the_prefix(self):
-        with mock.patch.dict(sys.modules, {"heavy_slot": mock.Mock()}):
+        module = mock.Mock()
+        with mock.patch.object(_scratch, "_deployed_heavy_slot", return_value=module):
             _scratch._heavy_slot("l1-post-", "t")
-            sys.modules["heavy_slot"].slot.assert_called_with("check", "t")
+            module.slot.assert_called_with("check", "t")
             _scratch._heavy_slot("kill-check-", "t")
-            sys.modules["heavy_slot"].slot.assert_called_with("kill", "t")
+            module.slot.assert_called_with("kill", "t")
 
     def test_the_deployed_copy_is_loaded_not_this_checkouts(self):
-        """harmonic-forge#1682 AC2: `_scratch` imports `heavy_slot` from the deployed
-        root, and leaves `sys.path` as it found it."""
+        """harmonic-forge#1682 AC2: `_scratch` loads `heavy_slot` and its ranking from
+        the deployed root, and leaves `sys.path` as it found it."""
         with tempfile.TemporaryDirectory() as tmp:
-            lane = Path(tmp) / "tools" / "lane"
-            lane.mkdir(parents=True)
-            # Like the real tool, the stub adds its own directory to sys.path.
-            (lane / "heavy_slot.py").write_text(
-                "import contextlib, sys\nfrom pathlib import Path\n"
-                "sys.path.insert(0, str(Path(__file__).resolve().parent))\ncalls = []\n"
-                "def slot(kind, label):\n    calls.append((kind, label))\n    return contextlib.nullcontext()\n")
-            before = list(sys.path)
-            with mock.patch.dict(os.environ, {"HARMONIC_FORGE_ROOT": tmp}), mock.patch.dict(sys.modules):
-                sys.modules.pop("heavy_slot", None)
-                _scratch._heavy_slot("l1-post-", "t")
-                calls = getattr(sys.modules.get("heavy_slot"), "calls", None)
-            self.assertEqual(calls, [("check", "t")])
-            self.assertEqual(sys.path, before)
+            root = self._root(Path(tmp))
+            with self._env(Path(tmp), HARMONIC_FORGE_ROOT=str(root)):
+                module, err, restored = self._load()
+                self.assertIsNotNone(module, err)
+                with _scratch._heavy_slot("l1-post-", "t"):
+                    pass
+            lane = root.resolve() / "tools" / "lane"
+            self.assertEqual(Path(module.__file__), lane / "heavy_slot.py")
+            self.assertEqual(Path(module.rank.__file__), lane / "heavy_slot_rank.py")
+            self.assertTrue(restored)
+
+    def test_instance_toml_forge_root_names_the_deployed_root(self):
+        """harmonic-forge#1682 pass-1 S2: with no HARMONIC_FORGE_ROOT, instance.toml
+        `forge_root` (harmonic-forge#1526) names the root, not ~/harmonic-forge."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            declared = self._root(tmp, name="declared")
+            self._root(tmp / "home", name="harmonic-forge")  # the default, which must lose
+            (tmp / "xdg" / "harmonic-forge").mkdir(parents=True)
+            (tmp / "xdg" / "harmonic-forge" / "instance.toml").write_text(f'forge_root = "{declared}"\n')
+            for case, home in (("default present", tmp / "home"), ("no ~/harmonic-forge", tmp / "empty-home")):
+                with self.subTest(case=case), self._env(tmp, HOME=str(home)):
+                    module, err, _restored = self._load()
+                    self.assertIsNotNone(module, err)
+                    self.assertEqual(Path(module.__file__), declared.resolve() / "tools" / "lane" / "heavy_slot.py")
+
+    def test_a_checkout_on_sys_path_never_stands_in_for_a_missing_deployed_copy(self):
+        """harmonic-forge#1682 pass-1 S3: the deployed copy loads by file path. With it
+        missing (either file) and a checkout's `tools/lane` on `sys.path`, the run is
+        unmanaged with a warning, and the checkout's copy never loads."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            checkout = self._root(tmp, name="checkout") / "tools" / "lane"
+            for case, kwargs in (("no heavy_slot.py", {"lane": False}), ("no heavy_slot_rank.py", {"rank": False})):
+                with self.subTest(case=case):
+                    root = self._root(tmp / case.replace(" ", "-"), **kwargs)
+                    with self._env(tmp, HARMONIC_FORGE_ROOT=str(root)), mock.patch.object(
+                            sys, "path", [str(checkout), *sys.path]), mock.patch.dict(sys.modules):
+                        for name in ("heavy_slot", "heavy_slot_rank"):
+                            sys.modules.pop(name, None)
+                        module, err, _restored = self._load()
+                        loaded = [m for m in list(sys.modules.values())
+                                  if str(getattr(m, "__file__", "") or "").startswith(str(checkout))]
+                    self.assertIsNone(module)
+                    self.assertIn("heavy-slot: WARNING: deployed", err)
+                    self.assertIn("running unmanaged", err)
+                    self.assertEqual(loaded, [])
 
 
 if __name__ == "__main__":

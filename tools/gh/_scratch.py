@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import importlib.util
 import json
 import os
 import shutil
@@ -167,23 +168,69 @@ def _lock(base: Path, label: str) -> Iterator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def _heavy_slot(prefix: str, label: str):
-    """Load-aware admission for this run; absent or broken, the run proceeds as before.
-
-    harmonic-forge#1682: always the deployed copy, never this checkout's, so every
-    waiter on the one machine-wide queue ranks with the same code. `sys.path` is
-    restored afterward (including the entry `heavy_slot` adds for itself), so a
-    later import in this process never loads the deployed copy of another module."""
-    saved = list(sys.path)
+def _load(name: str, path: Path):
+    """The module at `path`, by file path only: never a `sys.path` search."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses resolve their module through sys.modules
     try:
-        root = Path(os.environ.get("HARMONIC_FORGE_ROOT") or Path.home() / "harmonic-forge")
-        sys.path.insert(0, str(root / "tools" / "lane"))
-        import heavy_slot  # noqa: PLC0415 -- tools/lane, optional by design
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def _deployed_heavy_slot():
+    """The deployed `heavy_slot` module, or None after one named warning.
+
+    harmonic-forge#1682: the deployed root is `instance.resolve_forge_root`'s
+    (HARMONIC_FORGE_ROOT, then instance.toml `forge_root`, then ~/harmonic-forge),
+    the resolver the lane launcher uses (harmonic-forge#1526), with ~/harmonic-forge
+    in place of a launcher checkout so this checkout is never the answer. The
+    resolver requires its launcher checkout to exist even when the root comes
+    from the environment or instance.toml, so a missing ~/harmonic-forge is
+    passed as `/`, which has no `tools/hooks/` and so is never a root. Both
+    `heavy_slot.py` and `heavy_slot_rank.py` load by file path from that root's
+    `tools/lane`, so nothing on `sys.path` (a checkout's `tools/lane` included)
+    can stand in for a missing deployed copy. `sys.path` and any
+    `heavy_slot_rank` already imported are restored afterward."""
+    try:
+        instance = _load("_scratch_instance", Path(__file__).resolve().parents[1] / "settings" / "instance.py")
+        default = Path.home() / "harmonic-forge"
+        lane = instance.resolve_forge_root(default if default.exists() else Path("/"))[0] / "tools" / "lane"
+    except Exception as exc:  # noqa: BLE001 -- an unresolved root runs unmanaged, it never stops the run
+        print(f"heavy-slot: WARNING: forge root unresolved, running unmanaged: {exc}", file=sys.stderr)
+        return None
+    missing = [name for name in ("heavy_slot.py", "heavy_slot_rank.py") if not (lane / name).is_file()]
+    if missing:
+        print(f"heavy-slot: WARNING: deployed {', '.join(missing)} not found in {lane}, running unmanaged",
+              file=sys.stderr)
+        return None
+    saved_path, saved_rank = list(sys.path), sys.modules.get("heavy_slot_rank")
+    try:
+        # heavy_slot.py's own `import heavy_slot_rank` finds this one in sys.modules.
+        _load("heavy_slot_rank", lane / "heavy_slot_rank.py")
+        return _load("_scratch_deployed_heavy_slot", lane / "heavy_slot.py")
     except Exception as exc:  # noqa: BLE001 -- a broken tool runs unmanaged, it never stops the run
-        print(f"heavy-slot: WARNING: not loaded, running unmanaged: {exc!r}", file=sys.stderr)
-        return contextlib.nullcontext()
+        print(f"heavy-slot: WARNING: deployed copy in {lane} not loaded, running unmanaged: {exc!r}",
+              file=sys.stderr)
+        return None
     finally:
-        sys.path[:] = saved
+        sys.path[:] = saved_path
+        if saved_rank is None:
+            sys.modules.pop("heavy_slot_rank", None)
+        else:
+            sys.modules["heavy_slot_rank"] = saved_rank
+
+
+def _heavy_slot(prefix: str, label: str):
+    """Load-aware admission for this run; absent or broken, the run proceeds as before."""
+    heavy_slot = _deployed_heavy_slot()
+    if heavy_slot is None:
+        return contextlib.nullcontext()
     return heavy_slot.slot("check" if prefix.startswith("l1-post") else "kill", label)
 
 

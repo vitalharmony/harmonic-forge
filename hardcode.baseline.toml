@@ -35,7 +35,7 @@ count = 1
 [[finding]]
 rule = "forge-root"
 path = "tools/gh/_scratch.py"
-text = "root = Path(os.environ.get(\"HARMONIC_FORGE_ROOT\") or Path.home() / \"harmonic-forge\")"
+text = "default = Path.home() / \"harmonic-forge\""
 count = 1
 
 [[finding]]
@@ -880,6 +880,12 @@ count = 1
 
 [[finding]]
 rule = "import-unresolved"
+path = "tools/gh/_scratch.py"
+text = "spec = importlib.util.spec_from_file_location(name, path)"
+count = 1
+
+[[finding]]
+rule = "import-unresolved"
 path = "tools/gh/l1_tools_env.sh"
 text = "if ! prov_err=\"$( ( cd \"$path\" && eval \"${L1_TOOLS_PROVISION_CMD:-mise run worktree-provision}\" ) 2>&1 )\"; then"
 count = 1
@@ -1259,7 +1265,7 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "tools/gh/_scratch.py"
-text = "root = Path(os.environ.get(\"HARMONIC_FORGE_ROOT\") or Path.home() / \"harmonic-forge\")"
+text = "default = Path.home() / \"harmonic-forge\""
 count = 1
 
 [[finding]]
