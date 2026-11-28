@@ -1324,16 +1324,35 @@ class UnrequiredCrossFamilyTests(ScratchRepo):
         self.assertNotIn("cross_family_unrequired", after)
         self.assertTrue(after["pass_history"][0]["cross_family_unrequired"])
 
+    #: The only receipt fields allowed to differ between two recordings of
+    #: one pass: wall-clock stamps (harmonic-forge#1641 pass 1).
+    VOLATILE = frozenset({"completed_at"})
+
+    def _without_volatile(self, value: object) -> object:
+        if isinstance(value, dict):
+            return {key: self._without_volatile(item) for key, item in value.items()
+                    if key not in self.VOLATILE}
+        if isinstance(value, list):
+            return [self._without_volatile(item) for item in value]
+        return value
+
     def test_tc2_both_flags_record_the_same_receipt_as_envelope_alone(self) -> None:
-        # Its own instance and scratch repo; `expected` is TC1's receipt.
-        stored = self._record(True)
-        expected = {"cross_family_required": False, "cross_family_unrequired": True,
-                    "provenance": CROSS, "surviving_findings": 2}
-        self.assertEqual({key: stored.get(key) for key in self.KEYS}, expected)
-        entry = stored["pass_history"][-1]
-        self.assertEqual({key: entry.get(key) for key in self.ENTRY_KEYS},
-                         {"cross_family_ran": True, "cross_family_fallback": False,
-                          "cross_family_unrequired": True})
+        # One planned head, recorded twice from the same planned receipt: once
+        # with --envelope alone, once with both flags. The full receipts are
+        # compared, minus the named volatile fields (pass 1, survivor 2).
+        self.commit("scripts/tool.py")
+        self.plan()
+        planned = {path: path.read_text() for path in preclose.receipt_dir().glob("*.json")}
+        self._run([ANCHORED, self.XF], self._ok_envelope(), False)
+        alone = self._stored()
+        for path in preclose.receipt_dir().glob("*.json"):
+            path.unlink()
+        for path, text in planned.items():
+            path.write_text(text)
+        self._run([ANCHORED, self.XF], self._ok_envelope(), True)
+        both = self._stored()
+        self.assertTrue(both["cross_family_unrequired"])
+        self.assertEqual(self._without_volatile(both), self._without_volatile(alone))
 
     def test_tc2b_not_triggered_alone_with_a_cross_family_finding_names_envelope(self) -> None:
         self.commit("scripts/tool.py")

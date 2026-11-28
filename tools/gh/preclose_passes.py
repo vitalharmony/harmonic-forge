@@ -590,6 +590,9 @@ def pass_cost_view(entry: dict) -> dict:
             "ms": ms if panel == "measured" else None,
             "unavailable": entry.get("cost_unavailable") if panel == "unavailable" else None,
             "codex": codex,
+            # A call run on a not-triggered gate (harmonic-forge#1641): it ran
+            # and spent its time, but the gate never triggered it.
+            "unrequired": codex in ("ran", "fallback") and bool(entry.get("cross_family_unrequired")),
             "codex_ms": entry.get("cross_family_ms") if codex in ("ran", "fallback") else None}
 
 

@@ -279,7 +279,10 @@ def render_by_arm(table: list[dict]) -> str:
         # A fallback triggered the check too: it is in the trigger rate's
         # denominator and numerator (#890 preclose pass 1, denominator).
         known = [v for v in views if v["codex"] in ("ran", "not-run", "fallback")]
-        fallbacks = sum(1 for v in views if v["codex"] == "fallback")
+        # A call run though not required (harmonic-forge#1641) was not
+        # triggered: it stays in the denominator, out of the numerator.
+        triggered = [v for v in known if v["codex"] in ("ran", "fallback") and not v["unrequired"]]
+        fallbacks = sum(1 for v in triggered if v["codex"] == "fallback")
         # Finding counts only over passes that recorded them (#889 onward), so
         # raised and survivors per pass share one denominator.
         counted = [e for e in entries if e.get("raised") is not None]
@@ -288,7 +291,7 @@ def render_by_arm(table: list[dict]) -> str:
         surviving = sum(int(e.get("surviving") or 0) for e in counted)
         n, per = len(issues), (lambda count: f"{count / len(issues):.2f}" if issues else "n/a")
         rate = f"{dismissed / raised:.0%}" if raised else "n/a"
-        codex = (f"{sum(1 for v in known if v['codex'] in ('ran', 'fallback'))}/{len(known)}"
+        codex = (f"{len(triggered)}/{len(known)}"
                  + (f", {fallbacks} fell back" if fallbacks else ""))
         post = [r["post_verdict_surviving"] for r in issues if r.get("post_verdict_surviving") is not None]
         lines.append(

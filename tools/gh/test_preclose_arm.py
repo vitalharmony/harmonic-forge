@@ -216,6 +216,18 @@ class TC6CodexAndTotalCost(unittest.TestCase):
         self.assertEqual(manual[13], "300 panel tokens; 1,630 ms")
         self.assertIn("Codex tokens are not measured", text)
 
+    def test_a_call_run_though_not_required_is_not_counted_as_triggered(self) -> None:
+        # harmonic-forge#1641 pass 1: a call recorded on a not-triggered gate
+        # ran and spent its time, but the gate never triggered it: 0/1.
+        with tempfile.TemporaryDirectory() as tmp:
+            receipts = Path(tmp)
+            _write(receipts, 1, [_pass("a", "manual", cross_family_ran=True, cross_family_ms=700,
+                                       cross_family_fallback=False, cross_family_unrequired=True)])
+            text = report.report(receipts, None, receipts / "no-archive", by_arm=True)
+        manual = _row(text, "manual")
+        self.assertEqual(manual[11], "0/1")
+        self.assertEqual(manual[12], "700")
+
 
 class TC7EnrollmentIsDeclared(ArmCase):
     def test_not_enrolling_records_pre_experiment_for_life(self) -> None:
