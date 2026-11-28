@@ -177,6 +177,21 @@ class PreToolUse(Base):
         self.assertEqual(verdict, "deny")
         self.assertIn("harmonicarchitect", reason)
 
+    def test_other_account_unreadable_deny_names_the_closed_rename(self):
+        """harmonic-forge#1678: the deny names the closed-subject rename, guarded,
+        and PARK; the rename and the completion after it are allowed."""
+        self.entry(1, "D11 — drafting")
+        verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertEqual(verdict, "deny")
+        for text in ("harmonicarchitect", "D11 — closed", "never infer", "PARK D11"):
+            self.assertIn(text, reason)
+        rename = self.update(1, None, subject="D11 — closed (not an issue)")
+        self.assertEqual(hold.pretooluse_decide(rename), ("allow", ""))
+        self.entry(1, "D11 — closed (not an issue)")
+        with mock.patch.object(hold.subprocess, "run") as run:
+            self.assertEqual(hold.pretooluse_decide(self.update(1, "completed"))[0], "allow")
+        run.assert_not_called()
+
     def test_close_requires_closed_subject_before_completion(self):
         self.entry(1, "F1112 — merged 5a1b2c3, deployed · waiting on YOU: close")
         with self.closed(True):
