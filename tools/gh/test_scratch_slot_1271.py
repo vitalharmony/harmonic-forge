@@ -127,6 +127,29 @@ class ScratchSlot(unittest.TestCase):
                     self.assertIsNotNone(module, err)
                     self.assertEqual(Path(module.__file__), declared.resolve() / "tools" / "lane" / "heavy_slot.py")
 
+    def test_a_cached_checkout_copy_never_stands_in_for_the_deployed_one(self):
+        """harmonic-forge#1682 pass-1 S3: a checkout's `heavy_slot` and `heavy_slot_rank`
+        already imported in this process do not replace the deployed copy, which
+        loads by file path; the cached `heavy_slot_rank` is put back afterward."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            root = self._root(tmp)
+            checkout = self._root(tmp, name="checkout") / "tools" / "lane"
+            with self._env(tmp, HARMONIC_FORGE_ROOT=str(root)), mock.patch.object(
+                    sys, "path", [str(checkout), *sys.path]), mock.patch.dict(sys.modules):
+                for name in ("heavy_slot", "heavy_slot_rank"):
+                    sys.modules.pop(name, None)
+                import heavy_slot  # noqa: PLC0415 -- the checkout's copy, cached on purpose
+                cached_rank = sys.modules["heavy_slot_rank"]
+                module, err, restored = self._load()
+                self.assertIs(sys.modules["heavy_slot_rank"], cached_rank)
+            self.assertIsNotNone(module, err)
+            self.assertNotEqual(Path(heavy_slot.__file__).parent, Path(module.__file__).parent)
+            lane = root.resolve() / "tools" / "lane"
+            self.assertEqual(Path(module.__file__), lane / "heavy_slot.py")
+            self.assertEqual(Path(module.rank.__file__), lane / "heavy_slot_rank.py")
+            self.assertTrue(restored)
+
     def test_a_checkout_on_sys_path_never_stands_in_for_a_missing_deployed_copy(self):
         """harmonic-forge#1682 pass-1 S3: the deployed copy loads by file path. With it
         missing (either file) and a checkout's `tools/lane` on `sys.path`, the run is
