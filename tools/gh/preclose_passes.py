@@ -44,8 +44,10 @@ says so naming #1077.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import subprocess
 
 MAX_PASSES = 2
@@ -147,9 +149,11 @@ LEGACY_RECEIPT = (
 
 
 def run_git(repo_dir: str | os.PathLike | None, *args: str,
-            timeout: float = 60) -> subprocess.CompletedProcess:
-    """Every git call this module makes. Module-level so a test can replace it."""
-    return subprocess.run(["git", *args], cwd=repo_dir, capture_output=True, text=True,
+            timeout: float = 60, text: bool = True) -> subprocess.CompletedProcess:
+    """Every git call this module makes. Module-level so a test can replace it.
+    ``text=False`` returns raw bytes, for a hash that must match ``sha256sum``
+    of the same command's output (harmonic-forge#1662)."""
+    return subprocess.run(["git", *args], cwd=repo_dir, capture_output=True, text=text,
                           timeout=timeout, check=False)
 
 
@@ -302,6 +306,122 @@ def accepts_entry(entry: dict | None, cur_head: str, repo_dir=None,
         return accepts(ident, cur_head, None, repo_dir, main_ref)
     except Exception:  # noqa: BLE001
         return False
+
+
+#: harmonic-forge#1662: a declared path's blob modes on either side of the
+#: resolution. A gitlink, symlink or mode change is refused.
+_RESOLVED_MODES = {"100644", "100755"}
+#: One `git range-diff -s` line that pairs two commits (`=` or `!`). `<`/`>`
+#: (a dropped or added commit) never match.
+_RANGE_PAIR = re.compile(r"^\s*\d+:\s+([0-9a-f]+) ([=!]) \s*\d+:\s+([0-9a-f]+) ")
+
+
+def _resolved_modes_ok(meta: str) -> bool:
+    """A diff-tree raw record for a declared path: both sides a regular blob of
+    the same mode, or a plain add/delete of one."""
+    old_mode, new_mode, _old, _new, status = meta.lstrip(":").split()
+    if status == "M":
+        return old_mode == new_mode and old_mode in _RESOLVED_MODES
+    if status == "A":
+        return old_mode == "000000" and new_mode in _RESOLVED_MODES
+    if status == "D":
+        return new_mode == "000000" and old_mode in _RESOLVED_MODES
+    return False
+
+
+def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
+                    main_ref: str = MAIN_REF) -> dict | str:
+    """harmonic-forge#1662: accept ``base`` as a hand-resolved rebase of the
+    pass ``entry`` reviewed, when ``accepts_entry`` has refused it.
+
+    Accepted only when replaying the reviewed commit onto ``base``'s own base
+    conflicts on exactly the ``declared`` paths, ``base``'s tree differs from
+    that replay only there (regular text blobs, no mode change), range-diff
+    pairs every reviewed commit one-to-one with a rebased one, the rebased
+    range has no merge, its base is on the real ``MAIN_REF`` whatever
+    ``main_ref`` is, and ``base`` is an ancestor of ``head``. Returns the
+    resolution record, else a refusal string. Fails closed on any git error.
+    ``accepts``/``accepts_entry`` are untouched: the merge hook still refuses
+    this base."""
+    try:
+        ident = entry_identity(entry)
+        if ident is None:
+            return ("--resolved-path needs a pass that recorded a change identity; this pass "
+                    "predates harmonic-forge#1077.")
+        rec_head, rec_base = ident.get("head_sha"), ident.get("merge_base_sha")
+        if not rec_head or not rec_base:
+            return "the pass's change identity has no head or merge base."
+        paths = {str(p).removeprefix("./") for p in (declared or [])}
+        if not paths or "" in paths:
+            return "--resolved-path names no path."
+        new_base = merge_base(repo_dir, main_ref, base)
+        # Pinned to the real main, whatever --main is (precedent: _carry_forward).
+        if run_git(repo_dir, "merge-base", "--is-ancestor", new_base, MAIN_REF).returncode != 0:
+            return (f"the replay base {new_base[:12]} (merge-base of {main_ref} and --base) is "
+                    f"not on {MAIN_REF}.")
+        merges = run_git(repo_dir, "rev-list", "--merges", f"{new_base}..{base}")
+        if merges.returncode != 0:
+            return f"git rev-list --merges {new_base[:12]}..{base[:12]} failed."
+        if merges.stdout.strip():
+            return (f"the rebased range {new_base[:12]}..{base[:12]} contains a merge commit "
+                    f"({merges.stdout.split()[0][:12]}).")
+        if run_git(repo_dir, "merge-base", "--is-ancestor", base, head).returncode != 0:
+            return f"--base {base[:12]} is not an ancestor of --head {head[:12]}."
+        replay = run_git(repo_dir, "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                         "-z", "--merge-base", rec_base, new_base, rec_head)
+        if replay.returncode == 0:
+            return ("the replay of the pass head onto the rebased base is clean, so there is no "
+                    "conflict to resolve: a different tree is an unconflicted hand edit.")
+        if replay.returncode != 1:
+            return f"git merge-tree failed (exit {replay.returncode})."
+        fields = [f for f in replay.stdout.split("\0") if f]
+        if not fields:
+            return "git merge-tree printed no tree."
+        replay_tree, conflicted = fields[0], set(fields[1:])
+        if conflicted != paths:
+            return (f"the declared --resolved-path set {sorted(paths)} is not the replay's "
+                    f"conflicted set {sorted(conflicted)}.")
+        raw = _git_out(repo_dir, "diff-tree", "-r", "-z", "--no-renames", replay_tree,
+                       f"{base}^{{tree}}")
+        records = [f for f in raw.split("\0") if f] if raw else []
+        if len(records) % 2:
+            return "git diff-tree output did not parse."
+        for meta, path in zip(records[0::2], records[1::2]):
+            if path not in paths:
+                return (f"--base differs from the replay outside the declared paths: {path} "
+                        "(an unconflicted hand edit).")
+            if not _resolved_modes_ok(meta):
+                return (f"the resolution of {path} is not a regular text file of unchanged mode "
+                        "(a gitlink, symlink or mode change).")
+        numstat = _git_out(repo_dir, "--literal-pathspecs", "diff", "--numstat", "-z",
+                           "--no-renames", replay_tree, base, "--", *sorted(paths))
+        for record in (f for f in numstat.split("\0") if f):
+            if record.startswith("-\t"):
+                return f"the resolution of {record.split(chr(9), 2)[-1]} is binary."
+        pairs = run_git(repo_dir, "range-diff", "--no-color", "-s", f"{rec_base}..{rec_head}",
+                        f"{new_base}..{base}")
+        if pairs.returncode != 0:
+            return "git range-diff failed."
+        summary = []
+        for line in pairs.stdout.splitlines():
+            matched = _RANGE_PAIR.match(line)
+            if not matched:
+                return f"range-diff does not pair every commit one-to-one: {line.strip()!r}."
+            summary.append(" ".join(matched.groups()))
+        expected = int(_git_out(repo_dir, "rev-list", "--count", f"{rec_base}..{rec_head}"))
+        if len(summary) != expected:
+            return (f"range-diff paired {len(summary)} commit(s); the reviewed range has "
+                    f"{expected}.")
+        diff = run_git(repo_dir, "--literal-pathspecs", "diff", replay_tree, base, "--",
+                       *sorted(paths), text=False)
+        if diff.returncode != 0:
+            return "git diff of the resolution failed."
+        return {"pass_sha": (entry or {}).get("sha"), "replay_base": new_base,
+                "replay_tree": replay_tree, "paths": sorted(paths),
+                "resolution_diff_sha256": hashlib.sha256(diff.stdout).hexdigest(),
+                "range_diff": summary}
+    except Exception as error:  # noqa: BLE001 -- fail closed, see the docstring
+        return f"the resolved-rebase check could not run ({error})."
 
 
 def legacy_message(entry: dict | None, cur_head: str) -> str | None:
@@ -773,7 +893,8 @@ def reviewed_identity(receipt: dict | None) -> dict | None:
 def post_verdict_fields(receipt: dict | None, base_sha: str, head_sha: str,
                         current_patch_id: str | None, provenance: str, surviving: int,
                         cross_family_ms: int | None = None, shadow: dict | None = None,
-                        pass_sha: str | None = None, call_id: str | None = None) -> dict:
+                        pass_sha: str | None = None, call_id: str | None = None,
+                        resolved: dict | None = None) -> dict:
     """The receipt with the check added and every pass left exactly as it was.
     The check is one cross-family refuter, so its only cost figure is that
     call's wall-clock (harmonic-forge#889); Codex reports no tokens."""
@@ -799,4 +920,6 @@ def post_verdict_fields(receipt: dict | None, base_sha: str, head_sha: str,
                       "cross_family_tokens": "unavailable"})
     if shadow is not None:  # harmonic-forge#1189 AC2
         check["stop_rule_shadow"] = shadow
+    if resolved is not None:  # harmonic-forge#1662: the hand-resolved rebase it was taken across
+        check["resolved_rebase"] = resolved
     return {**carried(receipt), "post_verdict_check": check}

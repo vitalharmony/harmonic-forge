@@ -270,7 +270,25 @@ A third pass never runs:
   single cross-family refuter, run per `rules/cross-family-review.md`, reads
   only the patch (`<pass-2 head>...<final head>`), and
   `preclose_check.py --repo <owner/repo> --issue <N> --post-verdict --base <pass-2 head>
-  --envelope <path> --findings <file> --own-model <model>` records it. It is not a pass and never counts toward the
+  --envelope <path> --findings <file> --own-model <model>` records it.
+  **A hand-resolved rebase of the pass-2 head** (harmonic-forge#1662), which
+  that command refuses as not a clean replay: **before** building the
+  cross-family brief, run two read-only commands from the worktree —
+  `git merge-tree --write-tree --name-only --no-messages -z --merge-base
+  <rec_base> <new_base> <pass-2 head>` (`<rec_base>` is the pass's recorded
+  `merge_base_sha`, `<new_base>` is `git merge-base origin/main <base>`; the
+  first NUL-separated field is the replay tree, the rest the conflicted
+  paths) and `git --literal-pathspecs diff <replay tree> <base> -- <paths>`
+  — and pass that diff's output to the brief as an `--artifact` file beside
+  `base..head`. Then record with one `--resolved-path <path>` per conflicted
+  path plus `--resolution-sha256 <sha256sum of the artifact>` (operator D92:
+  a mismatch refuses), and post the printed `resolution_diff_sha256` with
+  the FORCE request. The script accepts the base only when the conflicted
+  set equals the declared paths, the base's tree differs from the replay
+  only there (regular text files, no mode change), range-diff pairs every
+  pass-2 commit one-to-one, the rebased range has no merge, its base is on
+  `origin/main` whatever `--main` is, and the base is an ancestor of the
+  head; the merge hook's acceptance is unchanged. It is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names
   it. A surviving finding from it goes to the operator with the `--force`
   request. "Reforge" means a new approach, and the pass count restarts —
