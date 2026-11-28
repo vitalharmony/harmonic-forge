@@ -271,6 +271,7 @@ A third pass never runs:
   only the patch (`<pass-2 head>...<final head>`), and
   `preclose_check.py --repo <owner/repo> --issue <N> --post-verdict --base <pass-2 head>
   --envelope <path> --findings <file> --own-model <model>` records it.
+
   **A hand-resolved rebase of the pass-2 head** (harmonic-forge#1662), which
   that command refuses as not a clean replay: **before** building the
   cross-family brief, run two read-only commands from the worktree —
@@ -288,7 +289,9 @@ A third pass never runs:
   only there (regular text files, no mode change), range-diff pairs every
   pass-2 commit one-to-one, the rebased range has no merge, its base is on
   `origin/main` whatever `--main` is, and the base is an ancestor of the
-  head; the merge hook's acceptance is unchanged. It is not a pass and never counts toward the
+  head; the merge hook's acceptance is unchanged.
+
+  The post-verdict check is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names
   it. A surviving finding from it goes to the operator with the `--force`
   request. "Reforge" means a new approach, and the pass count restarts —
