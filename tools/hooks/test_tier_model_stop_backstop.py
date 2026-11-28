@@ -831,5 +831,73 @@ class AnchorModelTests(unittest.TestCase):
         self.assertIsNone(self.model())
 
 
+class EveryReceiptChecked(unittest.TestCase):
+    """harmonic-forge#1647: every post's model is checked, so a later lower-tier
+    post to an issue is not hidden by an earlier one, and the read cap counts
+    Tier reads made."""
+
+    LOW = "claude-haiku-4-5"
+    HIGH = "claude-opus-5-5"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.uid = 0
+
+    def post(self, issue, model):
+        self.uid += 1
+        uid = f"p{self.uid}"
+        return [tool_use(uid, f"gh issue comment {issue} --body x", model=model),
+                tool_result(uid, content=receipt(FORGE, issue, comment=self.uid))]
+
+    def run_posts(self, *posts):
+        entries = [prompt("x")]
+        for issue, model in posts:
+            entries += self.post(issue, model)
+        path = self.root / "t.jsonl"
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        calls = []
+
+        def lookup(repo, number):
+            calls.append((repo, number))
+            return "deep", None
+
+        out = b.run({"transcript_path": str(path), "cwd": str(self.root)},
+                    env={"LANE": "1"}, lookup=lookup)
+        return out, calls
+
+    def assert_reported_once(self, out, issue):
+        self.assertIsNotNone(out)
+        message = out["systemMessage"]
+        self.assertEqual(message.count(f"{FORGE}#{issue} "), 1)
+        self.assertIn(f"Posted on {FORGE}#{issue} (Tier deep) from {self.LOW};", message)
+
+    def test_tc1_high_then_low_is_reported(self):
+        out, calls = self.run_posts((999, self.HIGH), (999, self.LOW))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assert_reported_once(out, 999)
+
+    def test_tc1_low_then_high_is_reported(self):
+        out, calls = self.run_posts((999, self.LOW), (999, self.HIGH))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assert_reported_once(out, 999)
+
+    def test_tc2_all_high_issue_makes_no_read(self):
+        out, calls = self.run_posts((999, self.HIGH), (999, self.HIGH))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_tc3_cap_counts_distinct_issues_read(self):
+        posts = [(101, self.LOW), (101, self.LOW)] + [(n, self.LOW) for n in range(102, 108)]
+        _out, calls = self.run_posts(*posts)
+        self.assertEqual(calls, [(FORGE, n) for n in range(101, 107)])
+
+    def test_tc3b_all_high_issues_do_not_spend_the_cap(self):
+        posts = [(n, self.HIGH) for n in range(201, 207)] + [(207, self.LOW)]
+        out, calls = self.run_posts(*posts)
+        self.assertEqual(calls, [(FORGE, 207)])
+        self.assert_reported_once(out, 207)
+
+
 if __name__ == "__main__":
     unittest.main()

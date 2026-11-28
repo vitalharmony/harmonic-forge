@@ -374,7 +374,9 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
 
     `with_receipts=True` (harmonic-forge#843 reforge) also returns this turn's
     post receipts, `(repo, issue, model)`, from the SAME bounded pass:
-    `(turn_posts, truncated, receipts)`. The default shape is unchanged.
+    `(turn_posts, truncated, receipts)`. The default shape is unchanged. There
+    is one receipt per post, oldest first: two posts to one issue are two
+    receipts, each with its own call's model (harmonic-forge#1647).
 
     `drop_background=True` (harmonic-forge#1151) also drops a Bash call run
     with `run_in_background`: its tool_result acknowledges the launch, so a
@@ -479,8 +481,7 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
     receipts: list[tuple[str, int, str | None]] = []
     for command, model, tool_id in kept:
         for repo, issue in _receipt_urls(command, results.get(tool_id, "")):
-            if not any(r[:2] == (repo, issue) for r in receipts):
-                receipts.append((repo, issue, model))
+            receipts.append((repo, issue, model))
     return kept, truncated, receipts
 
 
@@ -513,12 +514,32 @@ def run(payload: dict, env: dict | None = None, lookup=None, fallback_model=None
             tier, error = lookup_tier(repo, number, boards)
             return (None, None) if tier is NO_BOARD else (tier, error)
 
-    for repo, issue, call_model in posted[:_MAX_TIER_READS]:
-        model = call_model or fallback_model or session_model.current_model(
-            transcript_path, cwd, payload.get("session_id"))
-        if model_tier_gate.claude_model_is_high(model):
+    # harmonic-forge#1647: every post's model is checked, grouped by issue in
+    # first-post order. An issue is skipped only when every one of its models is
+    # high; the cap counts Tier reads made, so an all-high issue costs none.
+    by_issue: dict[tuple[str, int], list[str | None]] = {}
+    for repo, issue, call_model in posted:
+        by_issue.setdefault((repo, issue), []).append(call_model)
+    session_models: list[str | None] = []
+
+    def resolve(call_model):
+        if call_model or fallback_model:
+            return call_model or fallback_model
+        if not session_models:  # resolved at most once per run
+            session_models.append(session_model.current_model(
+                transcript_path, cwd, payload.get("session_id")))
+        return session_models[0]
+
+    reads = 0
+    for (repo, issue), call_models in by_issue.items():
+        if reads >= _MAX_TIER_READS:
+            break
+        low = [model for model in map(resolve, call_models)
+               if not model_tier_gate.claude_model_is_high(model)]
+        if not low:
             continue  # no board read needed: a high model satisfies any Tier
-        label = model or "an unresolved model"
+        label = low[0] or "an unresolved model"
+        reads += 1
         tier, error = lookup(repo, issue)
         if tier is model_tier_gate.LOOKUP_FAILED:
             messages.append(
