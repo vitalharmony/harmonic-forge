@@ -32,10 +32,30 @@ re-checks it, so a wrong one here only produces a record that never matches.
 `expand_lane_shorthand.py` writes the pending entry with R-0117 provenance,
 as it does FORCE (`force_grant.py`, whose shape this copies). Local state is
 only that pending entry, one per mode, so each mode is independent; `record`
-posts it, refetches it, and moves it to `recorded`. An expired pending entry
-is dropped with a note and never blocks the other mode. A recorded plan entry
-also carries `reowe` (harmonic-forge#1680): `pending` until the handoff re-owe
-has run, so a failed re-owe exits 1 and the next `record` retries it.
+posts it, refetches it, and moves it to `recorded`. Neither mode's pending
+entry blocks the other. A recorded plan entry also carries `reowe`
+(harmonic-forge#1680): `pending` until the handoff re-owe has run, so a failed
+re-owe exits 1 and the next `record` retries it.
+
+Lifetimes (harmonic-forge#1453). A pending **plan** entry has no expiry. It is
+recorded by `settle_plan`: from `l1_post.py`, just before a handoff on its key
+posts, or from Lane 1's belt tick (`sweep`, `SWEEP_CAP` keys per tick). One
+named-issue read (`read_target`) decides: an open issue opened by the home
+repo's account is recorded; a PR at that number, another author's issue, a
+closed, deleted or transferred issue drops the entry and posts nothing; a 404
+("not filed yet") or any other failed read keeps it pending. The operator's
+`UI <KEY> drop` line (`drop_pending`) removes pending entries, never a recorded
+one. A pending **merge** entry keeps its `MERGE_TTL_DAYS` expiry: its digest
+binding already limits it.
+
+Stated residual (operator ruling D21, 2026-11-28): a plan line typed for a
+number not yet filed binds only to repo and number, and every lane files as
+the home account, so it is recorded onto whatever issue that account files at
+that number, an unrelated one included. The merge-time `ui-approval` digest
+check bounds what that record can approve. Operator ruling D22: either Lane 1
+session's belt posts plan records on any home repo's issue (hrse from the
+forge session too); the claim and the thread check in `settle_plan` keep two
+sessions on one store from double-posting, and a crashed run from re-posting.
 
 Like FORCE, this trusts the operator-typed line and the session. The grant file and the
 public comment are an audit trail, not proof against a session that writes this directory.
@@ -43,6 +63,7 @@ public comment are an audit trail, not proof against a session that writes this 
 Run:
     python3 tools/gh/ui_grant.py record --key H2615
     python3 tools/gh/ui_grant.py status --key H2615
+    python3 tools/gh/ui_grant.py sweep            # Lane 1's belt tick
 """
 from __future__ import annotations
 
@@ -66,7 +87,12 @@ import handoff_owed  # noqa: E402  (harmonic-forge#1680: re-owes an awaiting-ui-
 #: `None` means `~/.claude/state/ui-grant` at call time: a test patching it or `HOME` never reaches it.
 UI_STATE_DIR: Path | None = None
 STATE_RELPATH = Path(".claude") / "state" / "ui-grant"
-TTL_DAYS = 7
+#: A pending merge entry's lifetime; a plan entry has none (harmonic-forge#1453).
+MERGE_TTL_DAYS = 7
+#: Pending plan entries one `sweep` settles, oldest first.
+SWEEP_CAP = 10
+#: A `posting` claim older than this belongs to a pass that died.
+CLAIM_STALE_SECONDS = 600
 HOOK_VERSION = "2"
 MODES = ("plan", "merge")
 #: Where a project declares its corpus; absent on `main` means not opted in.
@@ -133,13 +159,14 @@ def _gh_lines(args: list[str], runner, caller: str | None = None) -> list[dict]:
         raise RecordRefused(f"`gh api {args[0]}` returned unreadable output ({exc})") from exc
 
 
-def issue_comments(repo: str, issue: int, runner=subprocess.run) -> list[dict]:
+def issue_comments(repo: str, issue: int, runner=None) -> list[dict]:
     """Every comment on an issue or PR, all pages: `{login, body, html_url}`."""
+    runner = runner or subprocess.run
     return _gh_lines([f"repos/{repo}/issues/{issue}/comments?per_page=100", "--jq",
                       ".[] | {login: .user.login, body: .body, html_url: .html_url} | tojson"], runner)
 
 
-def fetch_ui_change(repo: str, issue: int, runner=subprocess.run) -> str | None:
+def fetch_ui_change(repo: str, issue: int, runner=None) -> str | None:
     """The issue's newest `**UI change:**` line, or None (best effort)."""
     try:
         return ui_change_line(c.get("body") for c in issue_comments(repo, issue, runner))
@@ -217,6 +244,7 @@ def read_grant(key: str) -> dict | None:
 
 
 def _expired(entry: dict, now: datetime) -> bool:
+    """A merge entry's expiry; never consulted for a plan entry (harmonic-forge#1453)."""
     expiry = imc_waiver._parse_time(entry.get("expires_at"))
     return expiry is None or now >= expiry
 
@@ -232,7 +260,8 @@ def write_pending(key: str, repo: str, issue: int, mode: str, digest: str | None
     entry = {
         "mode": mode, "digest": digest if mode == "merge" else None, "reason": reason,
         "granted_at": imc_waiver._iso(moment),
-        "expires_at": imc_waiver._iso(moment + timedelta(days=TTL_DAYS)),
+        "expires_at": (imc_waiver._iso(moment + timedelta(days=MERGE_TTL_DAYS))
+                       if mode == "merge" else None),
         "session_id": session_id or "", "line": line, "status": "pending",
         "hook_version": HOOK_VERSION,
     }
@@ -246,6 +275,23 @@ def write_pending(key: str, repo: str, issue: int, mode: str, digest: str | None
                  mode: entry}
         imc_waiver.write_json_atomic(grant_path(key), grant)
     return entry, replaced
+
+
+def drop_pending(key: str) -> list[str]:
+    """The operator's `UI <KEY> drop` (harmonic-forge#1453): remove both modes'
+    pending entries, never a recorded one. Returns the modes removed."""
+    removed = []
+    with grant_lock(key):
+        current = read_grant(key)
+        if current is None:
+            return []
+        for mode in MODES:
+            if current.get(mode):
+                current[mode] = None
+                removed.append(mode)
+        if removed:
+            imc_waiver.write_json_atomic(grant_path(key), current)
+    return removed
 
 
 # --- which PR a merge record goes on (reforge step 5) ---------------------------
@@ -334,6 +380,67 @@ def find_merge_pr(key: str, key_repo: str, number: int, prefix: str,
                         + ", ".join(f"{r}#{n}" for r, n, _, _ in candidates))
 
 
+# --- the plan grant's target (harmonic-forge#1453) ------------------------------
+
+#: `read_target` verdicts that drop a pending plan entry, and what each line says.
+DROP_VERDICTS = {
+    "pr": "the number is a PR; a plan grant goes on an issue",
+    "transferred": "the issue was transferred",
+    "author": "the issue was opened by another account",
+    "closed": "the issue is closed",
+    "deleted": "the issue was deleted",
+}
+
+
+def read_target(repo: str, issue: int, runner=None) -> tuple[str, str]:
+    """`(verdict, detail)` from one named-issue REST read, under the repo's own
+    account and a 30-second timeout (`imc_waiver.issue_state`'s conventions).
+    `open` records; a `DROP_VERDICTS` key drops; `missing` (a clean 404: not
+    filed yet) and `unreadable` (anything else) keep the entry pending."""
+    import manifest_scope  # noqa: PLC0415 - tools/onboard, on the path imc_waiver set
+    runner = runner or subprocess.run
+    try:
+        from hook_identity import slot_env  # noqa: PLC0415
+        env = slot_env(repo)
+    except Exception:  # noqa: BLE001 - inherit the session's own gh identity
+        env = None
+    try:
+        found = runner(["gh", "api", f"repos/{repo}/issues/{issue}", "--jq",
+                        "{state, login: .user.login, is_pr: (.pull_request != null), "
+                        "repository_url} | tojson"],
+                       capture_output=True, text=True, check=False, timeout=30,
+                       **({"env": env} if env else {}))
+    except Exception as exc:  # noqa: BLE001
+        return "unreadable", f"the issue read failed ({type(exc).__name__}: {exc})"
+    detail = f"{getattr(found, 'stderr', '') or ''} {getattr(found, 'stdout', '') or ''}".strip()
+    if getattr(found, "returncode", 1) != 0:
+        if "HTTP 410" in detail:
+            return "deleted", "HTTP 410"
+        if "HTTP 404" in detail:
+            return "missing", "not filed yet (HTTP 404)"
+        return "unreadable", f"the issue read failed: {detail[:200]}"
+    try:
+        data = json.loads((found.stdout or "").strip())
+    except ValueError:
+        return "unreadable", f"the issue read returned unreadable output: {detail[:200]}"
+    if not isinstance(data, dict):
+        return "unreadable", "the issue read returned no object"
+    if data.get("is_pr"):
+        return "pr", DROP_VERDICTS["pr"]
+    where = str(data.get("repository_url") or "")
+    if not where.lower().endswith(f"/repos/{repo.lower()}"):
+        return "transferred", f"the issue now lives at {where or 'an unknown repo'}"
+    project = manifest_scope.home_project(repo)
+    if project is None or not manifest_scope.same_login(data.get("login"), project.account):
+        return "author", f"the issue was opened by {data.get('login')!r}, not the operator's account"
+    state = str(data.get("state") or "").lower()
+    if state == "closed":
+        return "closed", DROP_VERDICTS["closed"]
+    if state == "open":
+        return "open", "open"
+    return "unreadable", f"the issue read returned state {state!r}"
+
+
 # --- record ---------------------------------------------------------------------
 
 def _finish(key: str, mode: str, entry: dict, moment: datetime, url: str, extra: dict) -> None:
@@ -407,10 +514,136 @@ def _reowe(key: str, repo: str, issue: int, comment_url: str, runner) -> list[st
     return lines
 
 
-def record(key: str, *, now: datetime | None = None, runner=subprocess.run) -> list[str]:
-    """Post each pending entry for the key and refetch it; returns one line per
-    entry (recorded, dropped as expired, or refused). Raises SystemExit only
-    for a session that may not record at all."""
+def _record_for(comments, key: str, granted_at: str) -> dict | None:
+    """The posted plan record for exactly this entry: `find_record`'s author,
+    heading and marker checks, narrowed to the marker's `granted_at`."""
+    want = f" granted_at={granted_at} "
+    return find_record([c for c in comments or [] if want in (c.get("body") or "")], key, "plan")
+
+
+def _drop_plan(key: str, granted_at: str) -> bool:
+    """Clear the plan entry only if it is still the one read (harmonic-forge#1453 change 4)."""
+    with grant_lock(key):
+        current = read_grant(key) or {}
+        if (current.get("plan") or {}).get("granted_at") != granted_at:
+            return False
+        current["plan"] = None
+        imc_waiver.write_json_atomic(grant_path(key), current)
+    return True
+
+
+def _claim(key: str, granted_at: str, moment: datetime) -> str:
+    """`claimed`, `busy` (a fresh claim by another pass), `recorded` (another pass
+    finished it) or `replaced`, all under the lock (harmonic-forge#1453 change 3b)."""
+    with grant_lock(key):
+        current = read_grant(key) or {}
+        entry = current.get("plan") or {}
+        if entry.get("granted_at") != granted_at:
+            done = any(r.get("mode") == "plan" and r.get("granted_at") == granted_at
+                       for r in current.get("recorded") or [])
+            return "recorded" if done else "replaced"
+        claimed = imc_waiver._parse_time(entry.get("claimed_at"))
+        if (entry.get("status") == "posting" and claimed is not None
+                and (moment - claimed).total_seconds() < CLAIM_STALE_SECONDS):
+            return "busy"
+        current["plan"] = {**entry, "status": "posting", "claimed_at": imc_waiver._iso(moment),
+                           "claimed_by": os.environ.get("CLAUDE_CODE_SESSION_ID")
+                           or f"pid {os.getpid()}"}
+        imc_waiver.write_json_atomic(grant_path(key), current)
+    return "claimed"
+
+
+def _release(key: str, granted_at: str) -> None:
+    with grant_lock(key):
+        current = read_grant(key) or {}
+        entry = current.get("plan") or {}
+        if entry.get("granted_at") == granted_at and entry.get("status") == "posting":
+            current["plan"] = {k: v for k, v in entry.items() if k not in ("claimed_at", "claimed_by")}
+            current["plan"]["status"] = "pending"
+            imc_waiver.write_json_atomic(grant_path(key), current)
+
+
+def settle_plan(key: str, *, now: datetime | None = None, runner=None) -> tuple[str, str]:
+    """Record, drop or keep the key's pending plan entry (harmonic-forge#1453).
+    Returns `(outcome, line)`, outcome one of `recorded`, `dropped`, `pending`,
+    `refused`, `none`. Never raises SystemExit: a helper's exit becomes
+    `pending` with its text, so `l1_post` and the sweep decide what it means."""
+    try:
+        return _settle_plan(key.strip().upper(), now or imc_waiver._now(), runner or subprocess.run)
+    except SystemExit as exc:
+        return "pending", f"ui-grant: {key.upper()} plan: pending, will post ({exc})"
+    except Exception as exc:  # noqa: BLE001
+        return "pending", (f"ui-grant: {key.upper()} plan: pending, will post (settling failed: "
+                           f"{type(exc).__name__}: {exc})")
+
+
+def _settle_plan(key: str, moment: datetime, runner) -> tuple[str, str]:
+    def line(text: str) -> str:
+        return f"ui-grant: {key} plan: {text}"
+
+    lane = os.environ.get("LANE", "")
+    if lane != "1":
+        return "refused", line(f"REFUSED, nothing posted: LANE is {lane!r}; a UI grant is "
+                               "recorded only in a LANE=1 session")
+    target = imc_waiver.key_target(key)
+    if target is None:
+        return "refused", line("REFUSED, nothing posted: not a repo-prefixed issue key")
+    repo, issue = target
+    if not imc_waiver.is_home_repo(repo):
+        return "refused", line(f"REFUSED, nothing posted: {repo} is not a home repo in projects.toml")
+    grant = read_grant(key)
+    entry = (grant or {}).get("plan")
+    if not entry:
+        return "none", line("no pending plan grant")
+    stored = (str(grant.get("repo") or "").lower(), int(grant.get("issue") or 0))
+    if stored != (repo.lower(), issue):  # harmonic-forge#1453 change 5
+        return "refused", line(f"REFUSED, nothing posted: the grant file names "
+                               f"{grant.get('repo')}#{grant.get('issue')}, but {key} is {repo}#{issue}")
+    granted_at = str(entry.get("granted_at"))
+    verdict, detail = read_target(repo, issue, runner)
+    if verdict in DROP_VERDICTS:
+        if _drop_plan(key, granted_at):
+            return "dropped", line(f"DROPPED ({detail}); nothing posted")
+        return "pending", line("pending, will post (the entry changed during the read; next pass)")
+    if verdict != "open":
+        return "pending", line(f"pending, will post ({detail})")
+    thread = issue_comments(repo, issue, runner)
+    found = _record_for(thread, key, granted_at)
+    if found is None:
+        claim = _claim(key, granted_at, moment)
+        if claim == "recorded":
+            return "recorded", line(f"recorded on {repo}#{issue} by another pass")
+        if claim == "replaced":
+            return "pending", line("pending, will post (replaced by a newer grant; next pass)")
+        if claim == "busy":
+            return "pending", line("pending, will post (claimed by another pass)")
+        ui_change = ui_change_line(c.get("body") for c in thread) or ""
+        try:
+            url = imc_waiver.post_and_confirm(repo, issue, comment_body(grant, "plan", ui_change),
+                                              runner)
+        except SystemExit as exc:
+            _release(key, granted_at)
+            return "pending", line(f"pending, will post (the post failed: {exc})")
+    else:
+        url = found.get("html_url") or "(already posted)"
+    try:
+        # harmonic-forge#1680: the re-owe marker lands in the same atomic write
+        # that consumes the pending entry, so a failed or interrupted re-owe is
+        # retried by the next `record --key`.
+        _finish(key, "plan", entry, moment, url, {"reowe": REOWE_PENDING})
+    except SystemExit:  # harmonic-forge#1453 change 3c: gone or replaced during the post
+        if _record_for(issue_comments(repo, issue, runner), key, granted_at) is None:
+            return "pending", line("pending, will post (the entry changed and no record was found)")
+        return "recorded", line(f"recorded on {repo}#{issue} -- {url}")
+    reowe = _reowe(key, repo, issue, url, runner)
+    return "recorded", "\n".join([line(f"recorded on {repo}#{issue} -- {url}"), *reowe])
+
+
+def record(key: str, *, now: datetime | None = None, runner=None) -> list[str]:
+    """Settle the plan entry and post the merge entry for the key; returns one
+    line per entry (recorded, dropped, pending or refused). Raises SystemExit
+    only for a session that may not record at all."""
+    runner = runner or subprocess.run
     key = key.strip().upper()
     lane = os.environ.get("LANE", "")
     if lane != "1":
@@ -431,40 +664,85 @@ def record(key: str, *, now: datetime | None = None, runner=subprocess.run) -> l
     for comment_url in retries:
         lines.append(f"ui-grant: {key} plan: retrying the handoff re-owe for the grant at {comment_url}")
         lines.extend(_reowe(key, repo, issue, comment_url, runner))
-    ui_change = None
-    for mode in MODES:
-        entry = grant.get(mode)
-        if not entry:
+    if grant.get("plan"):
+        lines.append(settle_plan(key, now=moment, runner=runner)[1])
+    entry = grant.get("merge")
+    if not entry:
+        return lines
+    if _expired(entry, moment):
+        with grant_lock(key):
+            current = read_grant(key) or {}
+            if (current.get("merge") or {}).get("granted_at") == entry.get("granted_at"):
+                current["merge"] = None
+                imc_waiver.write_json_atomic(grant_path(key), current)
+        lines.append(f"ui-grant: {key} merge: DROPPED, expired at {entry.get('expires_at')}; "
+                     "the operator types a new UI line")
+        return lines
+    ui_change = fetch_ui_change(repo, issue, runner) or ""
+    try:
+        pr_repo, pr, digest, sha = find_merge_pr(key, repo, issue, str(entry["digest"]), runner)
+    except RecordRefused as exc:
+        lines.append(f"ui-grant: {key} merge: REFUSED, nothing posted: {exc}")
+        return lines
+    body = comment_body(grant, "merge", ui_change, digest=digest, pr=f"{pr_repo}#{pr}", head_sha=sha)
+    url = imc_waiver.post_and_confirm(pr_repo, pr, body, runner)
+    _finish(key, "merge", entry, moment, url, {"pr": f"{pr_repo}#{pr}", "full_digest": digest,
+                                               "head_sha": sha})
+    lines.append(f"ui-grant: {key} merge: recorded on {pr_repo}#{pr} for digest {digest} -- {url}")
+    return lines
+
+
+# --- the belt's sweep (harmonic-forge#1453) ----------------------------------------
+
+#: harmonic-forge#1453 change 5: the real store, named once for the test guard below.
+REAL_STATE_DIR = Path.home() / STATE_RELPATH
+
+
+def _refuses_real_store() -> bool:
+    """A test process never settles the operator's real store (`imc_waiver`'s guard)."""
+    under_test = "unittest" in sys.modules or os.environ.get("HARMONIC_FORGE_TESTING") == "1"
+    if not under_test:
+        return False
+    try:
+        return state_dir().resolve() == REAL_STATE_DIR.resolve()
+    except OSError:
+        return True
+
+
+#: `settle_plan` pending reasons the sweep keeps quiet about: nothing is wrong.
+_QUIET_PENDING = ("not filed yet", "claimed by another pass", "next pass")
+
+
+def sweep(*, now: datetime | None = None, runner=None) -> list[str]:
+    """Settle up to `SWEEP_CAP` pending plan entries, oldest first. Returns the
+    lines worth printing: nothing when idle or when every entry is merely not
+    filed yet (R-0395). One key's failure never stops the next."""
+    if os.environ.get("LANE", "") != "1" or _refuses_real_store():
+        return []
+    pending = []
+    for path in state_dir().glob("*.json"):
+        if path.name.count(".") != 1:
             continue
-        if _expired(entry, moment):
-            with grant_lock(key):
-                current = read_grant(key) or {}
-                if (current.get(mode) or {}).get("granted_at") == entry.get("granted_at"):
-                    current[mode] = None
-                    imc_waiver.write_json_atomic(grant_path(key), current)
-            lines.append(f"ui-grant: {key} {mode}: DROPPED, expired at {entry.get('expires_at')}; "
-                         "the operator types a new UI line")
-            continue
-        ui_change = ui_change if ui_change is not None else (fetch_ui_change(repo, issue, runner) or "")
-        if mode == "plan":
-            url = imc_waiver.post_and_confirm(repo, issue, comment_body(grant, mode, ui_change), runner)
-            # The re-owe marker lands in the same atomic write that consumes the
-            # pending entry, so a crash or failure after this point leaves a
-            # retry for the next `record` (preclose pass 1, survivor 1).
-            _finish(key, mode, entry, moment, url, {"reowe": REOWE_PENDING})
-            lines.append(f"ui-grant: {key} plan: recorded on {repo}#{issue} -- {url}")
-            lines.extend(_reowe(key, repo, issue, url, runner))
-            continue
+        grant = imc_waiver.read_json(path)
+        entry = (grant or {}).get("plan") if isinstance(grant, dict) else None
+        if entry:
+            pending.append((str(entry.get("granted_at") or ""), path.name[:-len(".json")].upper()))
+    pending.sort()
+    lines = []
+    for _, key in pending[:SWEEP_CAP]:
         try:
-            pr_repo, pr, digest, sha = find_merge_pr(key, repo, issue, str(entry["digest"]), runner)
-        except RecordRefused as exc:
-            lines.append(f"ui-grant: {key} merge: REFUSED, nothing posted: {exc}")
+            outcome, text = settle_plan(key, now=now, runner=runner)
+        except Exception as exc:  # noqa: BLE001 - harmonic-forge#1453 change 2
+            lines.append(f"ui-grant: {key} plan: pending, will post (settling failed: "
+                         f"{type(exc).__name__}: {exc})")
             continue
-        body = comment_body(grant, mode, ui_change, digest=digest, pr=f"{pr_repo}#{pr}", head_sha=sha)
-        url = imc_waiver.post_and_confirm(pr_repo, pr, body, runner)
-        _finish(key, mode, entry, moment, url, {"pr": f"{pr_repo}#{pr}", "full_digest": digest,
-                                                "head_sha": sha})
-        lines.append(f"ui-grant: {key} merge: recorded on {pr_repo}#{pr} for digest {digest} -- {url}")
+        if outcome == "pending" and any(q in text for q in _QUIET_PENDING):
+            continue
+        if outcome != "none":
+            lines.append(text)
+    if len(pending) > SWEEP_CAP:
+        lines.append(f"ui-grant: sweep: {len(pending) - SWEEP_CAP} pending plan entries deferred "
+                     f"to the next tick (cap {SWEEP_CAP})")
     return lines
 
 
@@ -476,8 +754,11 @@ def _status_line(key: str) -> str:
     for mode in MODES:
         entry = grant.get(mode)
         if entry:
-            bound = f" at {str(entry.get('digest'))[:12]}" if mode == "merge" else ""
-            parts.append(f"{mode} pending{bound}, expires {entry.get('expires_at')}")
+            if mode == "merge":
+                parts.append(f"merge pending at {str(entry.get('digest'))[:12]}, "
+                             f"expires {entry.get('expires_at')}")
+            else:
+                parts.append("plan pending (no expiry), will post")
     for done in grant.get("recorded") or []:
         retry = " (handoff re-owe pending; run record)" if done.get("reowe") == REOWE_PENDING else ""
         parts.append(f"{done.get('mode')} recorded {done.get('comment_url')}{retry}")
@@ -490,7 +771,12 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("record", "status"):
         sub.add_parser(name).add_argument("--key", required=True)
+    sub.add_parser("sweep", help="Lane 1's belt tick: settle pending plan grants (harmonic-forge#1453)")
     args = parser.parse_args(argv)
+    if args.command == "sweep":
+        for line in sweep(runner=subprocess.run):
+            print(line)
+        return 0
     key = args.key.strip().upper()
     if args.command == "status":
         print(_status_line(key))

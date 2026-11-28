@@ -1108,6 +1108,9 @@ def _authorize_scan(prompt, session_id, now) -> str:
 #: bound to that digest prefix. Anything else gets its own refusal.
 _UI_RE = re.compile(r"^UI[ \t]+([A-Za-z]\d{1,6})((?:[ \t]+[^ \t:]+)*?)[ \t]*:[ \t]*(.*)$")
 _UI_ANY_RE = re.compile(r"^[ \t>]*ui[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
+#: `UI <KEY> drop[: <reason>]` (harmonic-forge#1453): the operator removes a key's
+#: pending grants. Matched before `_UI_RE`, so it never reaches the digest parse.
+_UI_DROP_RE = re.compile(r"^UI[ \t]+([A-Za-z]\d{1,6})[ \t]+drop(?:[ \t]*:[ \t]*(.*))?$")
 
 
 def _ui_module():
@@ -1133,6 +1136,9 @@ def _authorize_ui(prompt, session_id, lane, now) -> str:
     if not any(_UI_ANY_RE.match(line) for line in lines):
         return ""
     first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    drop = _UI_DROP_RE.match(lines[first]) if first is not None else None
+    if drop is not None:
+        return _drop_ui(prompt, first, drop.group(1).upper(), lane)
     match = _UI_RE.match(lines[first]) if first is not None else None
     if match is None:
         return ("UI REFUSED: UI is honored only as the prompt's first line, typed unindented "
@@ -1173,13 +1179,35 @@ def _authorize_ui(prompt, session_id, lane, now) -> str:
     if replaced:
         was = f" at {str(replaced.get('digest'))[:12]}" if mode == "merge" else ""
         note = f" It replaces the earlier {replaced.get('status')} {mode} grant{was}."
-    where = (f"on {repo}#{number}, letting a handoff declare a UI change (approves no merge)"
-             if mode == "plan" else
-             "on the one open PR naming the key whose head digest starts with it; the PR's "
-             "required `ui-approval` status then passes for that digest")
-    return (f"UI: pending {mode} grant written for {key}{bound}, to be recorded {where}; "
-            f"pending until {entry['expires_at']}.{note} Next: `python3 tools/gh/ui_grant.py "
-            f"record --key {key}` posts its public record (harmonic-forge#1274).")
+    if mode == "plan":
+        return (f"UI: pending plan grant written for {key}, to be recorded on {repo}#{number}, "
+                f"letting a handoff declare a UI change (approves no merge); pending, will post: "
+                f"no expiry. It is recorded by the next `l1_post.py` handoff on {key} or Lane 1's "
+                f"belt sweep (`ui_grant.py sweep`); `UI {key} drop` removes it "
+                f"(harmonic-forge#1453).{note}")
+    return (f"UI: pending merge grant written for {key}{bound}, to be recorded on the one open "
+            "PR naming the key whose head digest starts with it; the PR's required "
+            f"`ui-approval` status then passes for that digest; pending until "
+            f"{entry['expires_at']}.{note} Next: `python3 tools/gh/ui_grant.py record --key "
+            f"{key}` posts its public record (harmonic-forge#1274).")
+
+
+def _drop_ui(prompt: str, first: int, key: str, lane) -> str:
+    """`UI <KEY> drop`: the same checks, in the same order, as a grant line."""
+    if first not in dict(directive_lines(prompt)):
+        return "UI REFUSED: a UI line inside a fenced block or blockquote is quotation. Nothing dropped."
+    provenance = _provenance_refusal(prompt, first)
+    if provenance is not None:
+        return f"UI REFUSED for {key}: {provenance}. Nothing dropped."
+    if lane != "1":
+        return f"UI REFUSED for {key}: LANE is {lane!r}, and UI is handled only in a LANE=1 session."
+    if _imc_module().key_target(key) is None:
+        return f"UI REFUSED for {key}: no repo maps to its prefix. Nothing dropped."
+    removed = _ui_module().drop_pending(key)
+    if not removed:
+        return f"UI DROP: {key} had no pending UI grant; nothing changed. A recorded grant stays."
+    return (f"UI DROP: removed {key}'s pending {' and '.join(removed)} grant"
+            f"{'s' if len(removed) > 1 else ''}; a recorded grant stays (harmonic-forge#1453).")
 
 
 #: harmonic-forge#1188 AC7/AC8: the fixed operator->lane trigger vocabulary

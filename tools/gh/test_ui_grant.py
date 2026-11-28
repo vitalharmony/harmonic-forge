@@ -66,11 +66,17 @@ class FakeGitHub:
     """`gh api` for the record path: opt-in reads, open PRs, statuses, comments,
     and the post/refetch pair `imc_waiver.post_and_confirm` makes."""
 
-    def __init__(self, prs=None, statuses=None, opted=(HRSE,), fail_refetch=False, contents_error=False):
+    def __init__(self, prs=None, statuses=None, opted=(HRSE,), fail_refetch=False, contents_error=False,
+                 target=None, target_error=None, fail_post=False):
         self.prs = prs or []  # [{number, title, ref, sha}] on hrse
         self.statuses = statuses or {}  # sha -> [{login, description}]
         self.opted, self.fail_refetch, self.contents_error = opted, fail_refetch, contents_error
         self.posts: list[tuple[str, str]] = []
+        # harmonic-forge#1453: the plan grant's one issue read. `target` overrides
+        # fields of an open issue the operator's account opened; `target_error`
+        # is the stderr of a failed read.
+        self.target, self.target_error, self.fail_post = target or {}, target_error, fail_post
+        self.target_reads = 0
 
     def __call__(self, argv, **kw):
         path = next((a for a in argv[2:] if a.startswith("repos/")), "")
@@ -78,6 +84,8 @@ class FakeGitHub:
         self.calls = getattr(self, "calls", [])
         self.calls.append((path, (kw.get("env") or {}).get("GH_SHIM_CALLER")))
         if "--method" in argv:
+            if self.fail_post:
+                return _done("", 1, "gh: Server Error (HTTP 502)")
             body = Path(argv[argv.index("-F") + 1].split("@", 1)[1]).read_text()
             self.posts.append((path, body))
             return _done(f"https://github.com/{path.split('/issues/')[0][6:]}/issues/"
@@ -94,8 +102,20 @@ class FakeGitHub:
         if "/statuses?" in path:
             return _done(_lines(self.statuses.get(path.split("/")[4], [])))
         if path.endswith("/comments?per_page=100"):
+            # The thread: the issue's UI-change comment, then every comment posted on it.
+            on = path[:-len("?per_page=100")]
+            posted = [{"login": "vitalharmony", "body": body, "html_url": f"posted-{n}"}
+                      for n, (where, body) in enumerate(self.posts, 1) if where == on]
             return _done(_lines([{"login": "vitalharmony", "body": "**UI change:** the dark logo is "
-                                  "replaced; the old mark goes away", "html_url": "u"}]))
+                                  "replaced; the old mark goes away", "html_url": "u"}, *posted]))
+        if re.fullmatch(r"repos/[^/]+/[^/]+/issues/\d+", path):
+            self.target_reads += 1
+            if self.target_error:
+                return _done("", 1, self.target_error)
+            repo = "/".join(path.split("/")[1:3])
+            return _done(json.dumps({"state": "open", "login": "vitalharmony", "is_pr": False,
+                                     "repository_url": f"https://api.github.com/repos/{repo}",
+                                     **self.target}) + "\n")
         raise AssertionError(f"unexpected gh call {argv}")
 
 
@@ -146,9 +166,10 @@ class RecordPlan(_Store):
         self.assertIsNotNone(G.find_record([{"login": "vitalharmony", "body": body}], KEY, "plan"))
 
     def test_a_failed_refetch_leaves_it_pending(self):
+        """AC4 (harmonic-forge#1453): no exit; the entry stays retryable."""
         self.pending("plan")
-        with self.assertRaises(SystemExit):
-            G.record(KEY, now=NOW, runner=FakeGitHub(fail_refetch=True))
+        lines = G.record(KEY, now=NOW, runner=FakeGitHub(fail_refetch=True))
+        self.assertIn("plan: pending, will post (the post failed", lines[0])
         self.assertEqual(G.read_grant(KEY)["plan"]["status"], "pending")
 
     def test_record_needs_lane_one(self):
@@ -170,23 +191,36 @@ class RecordPlan(_Store):
                 self.pending("plan", now=NOW + timedelta(minutes=1))
             return real(argv, **kw)
 
-        with self.assertRaisesRegex(SystemExit, "replaced during the post"):
-            G.record(KEY, now=NOW, runner=typed_mid_post)
+        # harmonic-forge#1453 change 3c: no exit; the older grant's record is on
+        # the thread, so it reports recorded, and the newer one stays pending.
+        lines = G.record(KEY, now=NOW, runner=typed_mid_post)
+        self.assertIn("plan: recorded on vitalharmony/hrse#2615", lines[0])
         grant = G.read_grant(KEY)
         self.assertEqual(grant["plan"]["status"], "pending")
         self.assertEqual(grant["plan"]["granted_at"], G.imc_waiver._iso(NOW + timedelta(minutes=1)))
         self.assertFalse(grant.get("recorded"))
 
-    def test_an_expired_plan_never_blocks_a_merge_record(self):
-        """Pass-2 survivor 1: modes are independent; an expired entry is dropped."""
-        self.pending("plan", now=NOW - timedelta(days=G.TTL_DAYS + 1))
-        self.pending("merge")
-        gh = FakeGitHub(prs=[{"number": 2620, "title": "Logo (hrse#2615)", "ref": "fix/2615-logo",
-                              "sha": "c" * 40}], statuses={"c" * 40: [actions_status()]})
-        lines = G.record(KEY, now=NOW, runner=gh)
-        self.assertIn("plan: DROPPED, expired", lines[0])
-        self.assertIn("merge: recorded on vitalharmony/hrse#2620", lines[1])
-        self.assertIsNone(G.read_grant(KEY)["plan"])
+    def test_a_plan_that_cannot_record_never_blocks_a_merge_record(self):
+        """Pass-2 survivor 1, kept through harmonic-forge#1453 change 7: modes are
+        independent. A plan whose issue reads 404 or fails stays pending, and the
+        merge entry in the same `record` call is still recorded."""
+        pr = {"number": 2620, "title": "Logo (hrse#2615)", "ref": "fix/2615-logo", "sha": "c" * 40}
+        for error in ("gh: Not Found (HTTP 404)", "gh: Server Error (HTTP 502)"):
+            with self.subTest(error=error):
+                self.pending("plan")
+                self.pending("merge")
+                gh = FakeGitHub(prs=[pr], statuses={"c" * 40: [actions_status()]}, target_error=error)
+                lines = G.record(KEY, now=NOW, runner=gh)
+                self.assertIn("plan: pending, will post", lines[0])
+                self.assertIn("merge: recorded on vitalharmony/hrse#2620", lines[1])
+                self.assertEqual(G.read_grant(KEY)["plan"]["status"], "pending")
+
+    def test_an_expired_merge_entry_still_drops(self):
+        """harmonic-forge#1453 AC4: merge keeps its 7-day pending TTL."""
+        self.pending("merge", now=NOW - timedelta(days=G.MERGE_TTL_DAYS + 1))
+        lines = G.record(KEY, now=NOW, runner=FakeGitHub())
+        self.assertIn("merge: DROPPED, expired", lines[0])
+        self.assertIsNone(G.read_grant(KEY)["merge"])
 
 
 class RecordPlanReOwes(_Store):
@@ -500,6 +534,219 @@ class BrandHandoff(unittest.TestCase):
         self.assertIsNone(self.check(self.body(ui_change=None), repo="kenekted/kenekted-platform"))
 
 
+class SettlePlan(_Store):
+    """harmonic-forge#1453: a pending plan entry has no expiry and is recorded,
+    dropped or kept by one issue read (`read_target`, `settle_plan`)."""
+
+    def test_t1_a_plan_typed_eight_days_ago_is_recorded(self):
+        """AC2/AC4: no TTL on a plan grant. Kill check K1."""
+        self.pending("plan", now=NOW - timedelta(days=8))
+        self.assertIsNone(G.read_grant(KEY)["plan"]["expires_at"])
+        gh = FakeGitHub()
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=gh)
+        self.assertEqual(outcome, "recorded", line)
+        self.assertEqual(len(gh.posts), 1)
+
+    def test_t3_each_drop_verdict_drops_and_never_posts(self):
+        """Kill checks K4 (PR) and K5 (author)."""
+        cases = {
+            "pr": ({"is_pr": True}, None, "the number is a PR"),
+            "author": ({"login": "kytxii"}, None, "opened by 'kytxii'"),
+            "closed": ({"state": "closed"}, None, "the issue is closed"),
+            "transferred": ({"repository_url": "https://api.github.com/repos/vitalharmony/other"},
+                            None, "now lives at"),
+            "deleted": ({}, "gh: Gone (HTTP 410)", "HTTP 410"),
+        }
+        for name, (target, error, why) in cases.items():
+            with self.subTest(case=name):
+                self.pending("plan")
+                gh = FakeGitHub(target=target, target_error=error)
+                outcome, line = G.settle_plan(KEY, now=NOW, runner=gh)
+                self.assertEqual(outcome, "dropped", line)
+                self.assertIn(why, line)
+                self.assertEqual(gh.posts, [])
+                self.assertIsNone(G.read_grant(KEY)["plan"])
+
+    def test_t3_a_404_keeps_the_entry_pending(self):
+        """AC1: not filed yet. Kill check K6."""
+        self.pending("plan")
+        gh = FakeGitHub(target_error="gh: Not Found (HTTP 404)")
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=gh)
+        self.assertEqual(outcome, "pending")
+        self.assertIn("not filed yet", line)
+        self.assertEqual(G.read_grant(KEY)["plan"]["status"], "pending")
+        self.assertEqual(gh.posts, [])
+
+    def test_t3_any_other_read_failure_keeps_and_reports(self):
+        self.pending("plan")
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=FakeGitHub(target_error="gh: boom (HTTP 502)"))
+        self.assertEqual(outcome, "pending")
+        self.assertIn("HTTP 502", line)
+        self.assertIsNotNone(G.read_grant(KEY)["plan"])
+
+    def test_t4_a_failed_post_leaves_a_retryable_entry(self):
+        """AC4."""
+        self.pending("plan")
+        outcome, _ = G.settle_plan(KEY, now=NOW, runner=FakeGitHub(fail_post=True))
+        self.assertEqual(outcome, "pending")
+        entry = G.read_grant(KEY)["plan"]
+        self.assertEqual(entry["status"], "pending")
+        self.assertNotIn("claimed_at", entry)
+        outcome, _ = G.settle_plan(KEY, now=NOW, runner=FakeGitHub())
+        self.assertEqual(outcome, "recorded")
+
+    def test_t4_post_landed_refetch_failed_then_a_rerun_posts_nothing(self):
+        """Change 3a: idempotent re-entry. Kill check K8."""
+        self.pending("plan")
+        gh = FakeGitHub(fail_refetch=True)
+        self.assertEqual(G.settle_plan(KEY, now=NOW, runner=gh)[0], "pending")
+        self.assertEqual(len(gh.posts), 1)
+        gh.fail_refetch = False
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=gh)
+        self.assertEqual(outcome, "recorded", line)
+        self.assertEqual(len(gh.posts), 1)
+        self.assertEqual(G.read_grant(KEY)["recorded"][0]["comment_url"], "posted-1")
+
+    def test_t5_a_fresh_claim_by_another_pass_posts_nothing(self):
+        """Change 3b. Kill check K9."""
+        self.pending("plan")
+        grant = G.read_grant(KEY)
+        grant["plan"].update(status="posting", claimed_at=G.imc_waiver._iso(NOW - timedelta(seconds=30)))
+        G.imc_waiver.write_json_atomic(G.grant_path(KEY), grant)
+        gh = FakeGitHub()
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=gh)
+        self.assertEqual(outcome, "pending")
+        self.assertIn("claimed by another pass", line)
+        self.assertEqual(gh.posts, [])
+
+    def test_t5_a_stale_claim_is_taken_over(self):
+        self.pending("plan")
+        grant = G.read_grant(KEY)
+        grant["plan"].update(status="posting", claimed_at=G.imc_waiver._iso(NOW - timedelta(hours=1)))
+        G.imc_waiver.write_json_atomic(G.grant_path(KEY), grant)
+        gh = FakeGitHub()
+        self.assertEqual(G.settle_plan(KEY, now=NOW, runner=gh)[0], "recorded")
+        self.assertEqual(len(gh.posts), 1)
+
+    def test_t6_another_pass_finishing_first_is_recorded_not_an_exit(self):
+        """Change 3c: `_finish` finds the entry gone. Kill check K10."""
+        self.pending("plan")
+        gh = FakeGitHub()
+        real = gh.__call__
+
+        def other_pass_finishes(argv, **kw):
+            result = real(argv, **kw)
+            if "--method" in argv:
+                with G.grant_lock(KEY):
+                    current = G.read_grant(KEY)
+                    current["recorded"] = [{**current["plan"], "status": "recorded"}]
+                    current["plan"] = None
+                    G.imc_waiver.write_json_atomic(G.grant_path(KEY), current)
+            return result
+
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=other_pass_finishes)
+        self.assertEqual(outcome, "recorded", line)
+
+    def test_t7_a_drop_keeps_a_newer_entry_written_during_the_read(self):
+        """Change 4. Kill check K11."""
+        self.pending("plan")
+        gh = FakeGitHub(target={"state": "closed"})
+        real = gh.__call__
+
+        def typed_during_read(argv, **kw):
+            if re.fullmatch(r"repos/[^/]+/[^/]+/issues/\d+", argv[2]):
+                self.pending("plan", now=NOW + timedelta(minutes=1))
+            return real(argv, **kw)
+
+        outcome, _ = G.settle_plan(KEY, now=NOW, runner=typed_during_read)
+        self.assertEqual(outcome, "pending")
+        self.assertEqual(G.read_grant(KEY)["plan"]["granted_at"],
+                         G.imc_waiver._iso(NOW + timedelta(minutes=1)))
+
+    def test_t8_a_grant_file_naming_another_target_is_refused(self):
+        """Change 5. Kill check K12."""
+        self.pending("plan", issue=2999)
+        gh = FakeGitHub()
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=gh)
+        self.assertEqual(outcome, "refused")
+        self.assertIn("names vitalharmony/hrse#2999", line)
+        self.assertEqual((gh.posts, gh.target_reads), ([], 0))
+
+    def test_t8_outside_lane_one_is_refused(self):
+        self.pending("plan")
+        with mock.patch.dict(os.environ, {"LANE": "2"}):
+            outcome, _ = G.settle_plan(KEY, now=NOW, runner=FakeGitHub())
+        self.assertEqual(outcome, "refused")
+
+    def test_t12_status_says_no_expiry(self):
+        """AC3."""
+        self.pending("plan")
+        self.assertIn("plan pending (no expiry), will post", G._status_line(KEY))
+
+    def test_drop_pending_never_removes_a_recorded_grant(self):
+        self.pending("plan")
+        G.settle_plan(KEY, now=NOW, runner=FakeGitHub())
+        self.pending("merge")
+        self.assertEqual(G.drop_pending(KEY), ["merge"])
+        grant = G.read_grant(KEY)
+        self.assertEqual((grant["plan"], grant["merge"], len(grant["recorded"])), (None, None, 1))
+
+
+class Sweep(_Store):
+    """harmonic-forge#1453: Lane 1's belt tick settles pending plan entries."""
+
+    def keys(self, count):
+        for n in range(count):
+            self.pending("plan", key=f"H{3000 + n}", issue=3000 + n, now=NOW - timedelta(minutes=count - n))
+
+    def test_t9_cap_oldest_first_and_the_deferred_line(self):
+        self.keys(G.SWEEP_CAP + 2)
+        gh = FakeGitHub()
+        with mock.patch.object(G, "_refuses_real_store", return_value=False):
+            lines = G.sweep(now=NOW, runner=gh)
+        self.assertEqual(len(gh.posts), G.SWEEP_CAP)
+        self.assertIn("issues/3000/", gh.posts[0][0])
+        self.assertEqual(lines[-1], "ui-grant: sweep: 2 pending plan entries deferred to the next "
+                                    f"tick (cap {G.SWEEP_CAP})")
+        self.assertIsNotNone(G.read_grant(f"H{3000 + G.SWEEP_CAP + 1}")["plan"])
+
+    def test_t9_silent_when_idle_and_on_not_filed_yet(self):
+        with mock.patch.object(G, "_refuses_real_store", return_value=False):
+            self.assertEqual(G.sweep(now=NOW, runner=FakeGitHub()), [])
+            self.keys(2)
+            self.assertEqual(G.sweep(now=NOW, runner=FakeGitHub(
+                target_error="gh: Not Found (HTTP 404)")), [])
+
+    def test_t9_one_key_raising_does_not_stop_the_next(self):
+        """Change 2. Kill check K13."""
+        self.keys(2)
+        real = G.settle_plan
+
+        def first_raises(key, **kw):
+            if key == "H3000":
+                raise RuntimeError("boom")
+            return real(key, **kw)
+
+        gh = FakeGitHub()
+        with mock.patch.object(G, "_refuses_real_store", return_value=False), \
+                mock.patch.object(G, "settle_plan", first_raises):
+            lines = G.sweep(now=NOW, runner=gh)
+        self.assertIn("H3000 plan: pending, will post (settling failed: RuntimeError: boom)", lines[0])
+        self.assertIn("H3001 plan: recorded", lines[1])
+
+    def test_t9_a_test_never_settles_the_real_store(self):
+        self.keys(1)
+        with mock.patch.object(G, "REAL_STATE_DIR", G.state_dir()):
+            self.assertEqual(G.sweep(now=NOW, runner=FakeGitHub()), [])
+        self.assertIsNotNone(G.read_grant("H3000")["plan"])
+
+    def test_t9_outside_lane_one_does_nothing(self):
+        self.keys(1)
+        with mock.patch.dict(os.environ, {"LANE": "3"}), \
+                mock.patch.object(G, "_refuses_real_store", return_value=False):
+            self.assertEqual(G.sweep(now=NOW, runner=FakeGitHub()), [])
+
+
 def _harness():
     import test_l1_post_dry_run as dry  # noqa: PLC0415
     return dry
@@ -528,6 +775,71 @@ class MainWiring(_harness().Harness):
         code, _, _ = self.run_handoff("## Handoff: F1115\n\n**Scope:** x\n**Next:** Lane 2\n")
         self.assertIsNotNone(code)
         self.assertIn("no filled `**UI change:**` lead line", code)
+
+    #: harmonic-forge#1453: a handoff declaring a UI change on F1115 (the harness's issue).
+    DECLARED = ("## Handoff: F1115\n\n**Scope:** x\n**Next:** Lane 2\n"
+                "**UI change:** the dark logo is replaced; the old mark goes away\n")
+
+    def pending_world(self):
+        """A temp grant store holding a plan entry for F1115 typed 8 days ago, LANE=1,
+        and a fake GitHub behind every ui_grant read and post."""
+        dry = _harness()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        stack.enter_context(mock.patch.object(G, "UI_STATE_DIR", Path(tmp.name)))
+        stack.enter_context(mock.patch.dict(os.environ, {"LANE": "1"}))
+        G.write_pending("F1115", dry.REPO, int(dry.ISSUE), "plan", None, "logo", "s1",
+                        "UI F1115: logo", NOW - timedelta(days=8))
+        gh, real = FakeGitHub(), subprocess.run
+
+        def only_gh(argv, *args, **kw):  # subprocess is one module: git keeps the real run
+            return gh(argv, **kw) if argv[:2] == ["gh", "api"] else real(argv, *args, **kw)
+
+        stack.enter_context(mock.patch.object(G.subprocess, "run", only_gh))
+        return gh
+
+    def run_declared(self, *extra):
+        dry = _harness()
+        with contextlib.ExitStack() as stack:
+            for name in self.QUIET:
+                stack.enter_context(mock.patch.object(dry.L, name))
+            stack.enter_context(mock.patch.object(dry.L, "issue_labels", return_value=set()))
+            argv = ("--repo", dry.REPO, "--issue", dry.ISSUE, "--kind", "handoff", "--sha", dry.SHA_A,
+                    "--branch", "main", "--file", self.body(self.DECLARED), "--plan-first", "false")
+            return self.run_main(*argv, *extra)
+
+    def test_t2_a_dry_run_with_a_pending_plan_posts_nothing(self):
+        """Change 1: the dry run passes on the read-only target check and writes
+        nothing. Kill check K3."""
+        gh = self.pending_world()
+        code, out, err = self.run_declared("--dry-run")
+        self.assertIsNone(code, err)
+        self.assertIn("UI plan grant for F1115 is pending", out)
+        self.assertEqual(gh.posts, [])
+        self.assertEqual(G.read_grant("F1115")["plan"]["status"], "pending")
+
+    def test_t1_t2_the_real_post_records_the_pending_plan_then_posts(self):
+        """AC1/AC2/AC4: a plan typed 8 days before the handoff satisfies the
+        check; the real post records it before posting. Kill checks K1, K2."""
+        gh = self.pending_world()
+        self.assertIsNone(self.run_declared("--dry-run")[0])
+        self.assertEqual(gh.posts, [])
+        code, _, err = self.run_declared()
+        self.assertIsNone(code, err)
+        self.assertEqual([p for p, _ in gh.posts], ["repos/vitalharmony/harmonic-forge/issues/1115/comments"])
+        self.assertTrue(gh.posts[0][1].startswith("## UI plan grant — F1115"))
+        self.posted.assert_called_once()
+        self.assertIsNone(G.read_grant("F1115")["plan"])
+
+    def test_the_real_post_refuses_when_the_record_does_not_land(self):
+        gh = self.pending_world()
+        self.assertIsNone(self.run_declared("--dry-run")[0])
+        gh.fail_post = True
+        code, _, _ = self.run_declared()
+        self.assertIn("was not recorded, so the handoff is not posted", code)
+        self.posted.assert_not_called()
 
     def test_main_accepts_the_same_handoff_declaring_none(self):
         code, _, err = self.run_handoff("## Handoff: F1115\n\n**Scope:** x\n**Next:** Lane 2\n"

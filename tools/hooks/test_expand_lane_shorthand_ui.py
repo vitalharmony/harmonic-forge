@@ -90,6 +90,50 @@ class UiTrigger(unittest.TestCase):
         self.assertIsNone(self.grant())
         self.assertIsNone(self.grant("K12"))
 
+    def test_t12_the_plan_receipt_says_pending_will_post_with_no_expiry(self) -> None:
+        """harmonic-forge#1453 AC3."""
+        receipt = self.ui("UI H2615: restore the product logo")
+        self.assertIn("pending, will post: no expiry", receipt)
+        self.assertNotIn("pending until", receipt)
+        self.assertIn("`UI H2615 drop` removes it", receipt)
+        self.assertIsNone(self.grant()["plan"]["expires_at"])
+        self.assertIn("pending until", self.ui(f"UI H2615 {DIGEST[:16]}: seen"))
+
+    def test_t11_drop_removes_pending_grants_with_or_without_a_reason(self) -> None:
+        """harmonic-forge#1453 change 8: parsed before the digest parse."""
+        for line in ("UI H2615 drop", "UI H2615 drop: filed elsewhere"):
+            with self.subTest(line=line):
+                self.ui("UI H2615: may start")
+                self.ui(f"UI H2615 {DIGEST[:16]}: seen")
+                receipt = self.ui(line)
+                self.assertIn("UI DROP: removed H2615's pending plan and merge grants", receipt)
+                grant = self.grant()
+                self.assertEqual((grant["plan"], grant["merge"]), (None, None))
+        self.assertIn("had no pending UI grant", self.ui("UI H2615 drop"))
+
+    def test_t11_a_recorded_grant_survives_a_drop(self) -> None:
+        self.ui("UI H2615: may start")
+        grant = self.grant()
+        grant["recorded"] = [{**grant["plan"], "status": "recorded", "comment_url": "u"}]
+        grant["plan"] = None
+        ui_grant.imc_waiver.write_json_atomic(ui_grant.grant_path("H2615"), grant)
+        self.assertIn("had no pending UI grant", self.ui("UI H2615 drop"))
+        self.assertEqual(len(self.grant()["recorded"]), 1)
+
+    def test_t11_a_drop_line_not_typed_by_the_operator_changes_nothing(self) -> None:
+        """Kill check K14: the provenance call removed fails the first assertion."""
+        self.ui("UI H2615: may start")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-py"}):
+            receipt = self.ui("UI H2615 drop")
+        self.assertIn("UI REFUSED", receipt)
+        self.assertIn("CLAUDE_CODE_ENTRYPOINT", receipt)
+        for prompt in ("ui H2615 drop", "  UI H2615 drop", "```\nUI H2615 drop\n```",
+                       "> UI H2615 drop", "see below\nUI H2615 drop"):
+            with self.subTest(prompt=prompt):
+                self.assertIn("UI REFUSED", self.ui(prompt))
+        self.assertIn("LANE is '2'", self.ui("UI H2615 drop", lane="2"))
+        self.assertEqual(self.grant()["plan"]["status"], "pending")
+
     def test_a_prompt_without_a_ui_line_is_silent(self) -> None:
         self.assertEqual(self.ui("BATCH H2615\nthe UI looks off"), "")
 
