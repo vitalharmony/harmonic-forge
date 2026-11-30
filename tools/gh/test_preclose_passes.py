@@ -755,6 +755,15 @@ class ResolvedRebaseTests(ScratchRepo):
         self.assertNotIn("post_verdict_check", self.receipt())
         return str(refusal.exception)
 
+    def recorded(self, twin: str, resolved: list, sha256: str) -> dict:
+        """A positive control: a refusal fails the test as an assertion, naming it."""
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.cli_post_verdict(twin, resolved=resolved, sha256=sha256)
+        except SystemExit as refusal:
+            self.fail(f"refused: {refusal}")
+        return self.receipt()["post_verdict_check"]["resolved_rebase"]
+
     def test_tc1_declared_path_is_recorded_and_force_proceeds(self) -> None:
         pass_two = self.two_passes()
         self.move_main()
@@ -956,9 +965,7 @@ class ResolvedRebaseTests(ScratchRepo):
         twin = self.rebase_resolving(resolve=resolve)
         self.commit("scripts/c.py")
         sha = self.resolution_sha(twin, paths=("new.txt",))
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.cli_post_verdict(twin, resolved=["new.txt"], sha256=sha)
-        self.assertEqual(self.receipt()["post_verdict_check"]["resolved_rebase"]["paths"], ["new.txt"])
+        self.assertEqual(self.recorded(twin, ["new.txt"], sha)["paths"], ["new.txt"])
 
     def test_tc18_the_unresolved_replay_committed_verbatim_is_refused(self) -> None:
         """An empty resolution diff (base == the replay with its markers) is refused."""
@@ -981,6 +988,119 @@ class ResolvedRebaseTests(ScratchRepo):
         twin = self.rebase_resolving(resolve=resolve)
         self.commit("scripts/c.py")
         self.assertIn("identical to the unresolved replay", self.refused(twin, ["shared.txt"]))
+
+    def test_tc19_an_add_add_of_identical_blobs_in_two_modes_is_refused(self) -> None:
+        """Post-verdict survivor 1: the branch adds mode.txt 100755 and main adds
+        the same blob 100644. merge-ort reports `CONFLICT (contents)` with stages
+        {2,3}, writes no markers and picks a mode, so a resolution that keeps it
+        while resolving shared.txt would hide the mode decision."""
+        self._bulk()
+        (self.repo / "mode.txt").write_text("same\n")
+        (self.repo / "mode.txt").chmod(0o755)
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        (self.repo / "mode.txt").write_text("same\n")
+        (self.repo / "mode.txt").chmod(0o644)
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "mode.txt").chmod(0o644)  # the replay's (ours) mode
+            git("add", "shared.txt", "mode.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        declared = ["mode.txt", "shared.txt"]
+        sha = self.resolution_sha(twin, paths=tuple(declared))
+        message = self.refused(twin, declared, sha256=sha)
+        self.assertIn("conflict on mode.txt has stage modes", message)
+        self.assertIn("mode decision is hidden", message)
+
+    def test_tc19_a_one_sided_mode_change_with_a_text_conflict_is_recorded(self) -> None:
+        """Positive control: base 100644, branch 100755 plus a line edit, main a
+        line edit. Stages carry two modes but merge-ort's mode merge is clean
+        (the base has one of them), so the mode guard must not refuse."""
+        (self.repo / "shared.txt").chmod(0o755)
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        self.move_main()
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "shared.txt").chmod(0o755)  # the replay keeps the branch's mode
+            git("add", "shared.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        self.assertEqual(self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))["paths"],
+                         ["shared.txt"])
+
+    def _custom_driver_twin(self, attribute: str | None, default: str | None) -> str:
+        """Post-verdict survivor 2: a driver (`false`) that exits non-zero and
+        leaves ours unmarked, configured in this scratch repo only, before the
+        rebase so the rebase and the replay both use it."""
+        self.two_passes()
+        self.move_main()
+        git("config", "merge.keep.driver", "false", cwd=self.repo)
+        if attribute:
+            info = self.repo / ".git" / "info"
+            info.mkdir(exist_ok=True)
+            (info / "attributes").write_text(f"shared.txt merge={attribute}\n")
+        if default:
+            git("config", "merge.default", default, cwd=self.repo)
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        return twin
+
+    def test_tc20_a_custom_merge_driver_attribute_is_refused(self) -> None:
+        twin = self._custom_driver_twin(attribute="keep", default=None)
+        message = self.refused(twin, ["shared.txt"])
+        self.assertIn("conflict on shared.txt uses a non-default merge driver (merge=keep)", message)
+
+    def test_tc20_a_merge_default_driver_is_refused(self) -> None:
+        twin = self._custom_driver_twin(attribute=None, default="keep")
+        message = self.refused(twin, ["shared.txt"])
+        self.assertIn("non-default merge driver (merge.default=keep)", message)
+
+    def test_tc21_a_clean_submodule_fast_forward_beside_a_text_conflict_is_recorded(self) -> None:
+        """Post-verdict survivor 3 (positive control): both sides move a
+        submodule and the branch's commit descends from main's, so merge-ort
+        fast-forwards it cleanly and emits `Fast forwarding submodule`, an
+        informational message. The text conflict in shared.txt must still
+        record."""
+        sub_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(sub_tmp.cleanup)
+        sub, subsha = Path(sub_tmp.name), []
+        git("init", "-q", "-b", "main", cwd=sub)
+        for n in range(3):
+            (sub / "s").write_text(f"{n}\n")
+            git("add", "s", cwd=sub)
+            git("-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", f"s{n}", cwd=sub)
+            subsha.append(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sub,
+                                                  text=True).strip())
+        git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub",
+            cwd=self.repo)
+        git("checkout", "-q", subsha[0], cwd=self.repo / "sub")
+        self.commit("seed.txt", "seed\n")  # stages the submodule at s0
+        git("branch", "-f", "base", "main", cwd=self.repo)
+        self._bulk()
+        git("checkout", "-q", subsha[2], cwd=self.repo / "sub")
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        git("checkout", "-q", subsha[1], cwd=self.repo / "sub")
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+        git("checkout", "-q", subsha[2], cwd=self.repo / "sub")
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]["change_identity"]
+        probe = subprocess.run(["git", "merge-tree", "--write-tree", "-z", "--merge-base",
+                                ident["merge_base_sha"], "base", ident["head_sha"]],
+                               cwd=self.repo, capture_output=True)
+        self.assertIn(b"\0Fast forwarding submodule\0", probe.stdout)
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        self.assertEqual(self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))["paths"],
+                         ["shared.txt"])
 
     def test_tc5_an_inserted_commit_is_refused(self) -> None:
         self.two_passes()

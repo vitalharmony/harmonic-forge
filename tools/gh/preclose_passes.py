@@ -368,7 +368,53 @@ def _resolved_modes_ok(meta: str) -> bool:
 #: (modify/delete, rename/delete, file/directory, binary, submodule, ...) leaves
 #: an unmarked side in the replay tree, so a resolution diff against it would
 #: hide a decision. Fail closed.
-_MARKER_CONFLICT_TYPES = {"Auto-merging", "CONFLICT (contents)"}
+_MARKER_CONFLICT_TYPES = {"CONFLICT (contents)"}
+#: harmonic-forge#1662 post-verdict: merge-ort's informational (non-conflict)
+#: message types, exactly the INFO_* entries of `type_short_descriptions` in
+#: git v2.56.1 merge-ort.c ("relied upon by external tools ... DO NOT change
+#: any of these strings"). Each reports a clean merge decision, so it never
+#: refuses; every CONFLICT/ERROR type, and any string not listed, still does.
+_CLEAN_NOTICE_TYPES = {
+    "Auto-merging",                                                         # INFO_AUTO_MERGING
+    "Path updated due to directory rename",                                 # INFO_DIR_RENAME_APPLIED
+    "Directory rename skipped since directory was renamed on both sides",   # INFO_DIR_RENAME_SKIPPED_DUE_TO_RERENAME
+    "Fast forwarding submodule",                                            # INFO_SUBMODULE_FAST_FORWARDING
+}
+
+
+def _stage_modes_clean(entries) -> bool:
+    """merge-ort's mode merge (handle_content_merge, git v2.56.1): with ours
+    (stage 2) and theirs (stage 3) modes differing, the mode is clean only when
+    the base (stage 1) has one of them. An add/add (no stage 1) of distinct
+    modes is a mode conflict git settles by picking ours, without markers."""
+    modes = dict(entries)
+    return modes.get(2) == modes.get(3) or modes.get(1) in (modes.get(2), modes.get(3))
+
+
+def _merge_drivers_builtin(repo_dir, paths) -> str | None:
+    """None when every path in ``paths`` merges with git's built-in text
+    driver, else a refusal. merge-ll.c's find_ll_merge_driver (git v2.56.1)
+    returns the built-in text driver without a lookup only for a `merge`
+    attribute that is set, or unspecified with no `merge.default`; any other
+    value (a name, which a user `merge.<name>.driver` may shadow even for
+    "text", or unset/binary) can write a conflict with no markers. Read with
+    `git check-attr` in the replay's repo, which merge-tree's own attribute
+    lookup (worktree, info, global; no index) is a subset of."""
+    default = run_git(repo_dir, "config", "--get", "merge.default")
+    if default.returncode not in (0, 1):
+        return "git config --get merge.default failed."
+    raw = _git_paths(repo_dir, "check-attr", "-z", "merge", "--", *sorted(paths))
+    fields = raw.split("\0")[:-1] if raw else []
+    if len(fields) != 3 * len(paths):
+        return "git check-attr merge output did not parse."
+    for path, _attr, value in zip(fields[0::3], fields[1::3], fields[2::3]):
+        if value == "set" or (value == "unspecified" and default.returncode == 1):
+            continue
+        shown = f"merge.default={default.stdout.strip()}" if value == "unspecified" else f"merge={value}"
+        return (f"the replay's conflict on {path} uses a non-default merge driver ({shown}), "
+                "which can report a conflict without writing markers: this needs a new pass "
+                "or the operator's call.")
+    return None
 
 
 def _parse_merge_tree(out: bytes):
@@ -452,6 +498,8 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         replay_tree, stages, messages = parsed
         conflicted = set(stages)
         for conflict_type, message_paths in messages:
+            if conflict_type in _CLEAN_NOTICE_TYPES:
+                continue
             if conflict_type not in _MARKER_CONFLICT_TYPES:
                 return (f"the replay has a {conflict_type} conflict on {sorted(message_paths)}, which "
                         "git does not write as conflict markers, so the replay tree is not an "
@@ -461,6 +509,13 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
             if stage_set not in ({1, 2, 3}, {2, 3}) or any(m not in _RESOLVED_MODES for _s, m in entries):
                 return (f"the replay's conflict on {path} has stages {sorted(stage_set)} with modes "
                         f"{sorted({m for _s, m in entries})}: not a two-sided text conflict.")
+            if not _stage_modes_clean(entries):
+                return (f"the replay's conflict on {path} has stage modes {sorted(entries)}: git "
+                        "picks a mode without markers, so the mode decision is hidden: this needs "
+                        "a new pass or the operator's call.")
+        driver_refusal = _merge_drivers_builtin(repo_dir, conflicted) if conflicted else None
+        if driver_refusal:
+            return driver_refusal
         if conflicted != paths:
             return (f"the declared --resolved-path set {sorted(paths)} is not the replay's "
                     f"conflicted set {sorted(conflicted)}.")

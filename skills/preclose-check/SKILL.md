@@ -299,7 +299,12 @@ A third pass never runs:
   with markers qualifies: every conflict must be a `CONFLICT (contents)` on
   regular files with stages {1,2,3} (or {2,3} for add/add), so modify/delete,
   rename/delete, file/directory, binary and symlink conflicts refuse, and so
-  does a resolution identical to the replay (an empty diff).
+  does a resolution identical to the replay (an empty diff). Also refused: an
+  add/add of two modes (git picks one without markers) and a conflicted path
+  whose `merge` attribute is not set or unspecified, or unspecified under a
+  `merge.default` (a custom driver may write no markers). merge-ort's
+  informational messages (`Auto-merging`, `Fast forwarding submodule`, and
+  the two directory-rename notices) never refuse.
 
   The post-verdict check is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names
