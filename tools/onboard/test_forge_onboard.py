@@ -16,6 +16,7 @@ import os
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1078,12 +1079,65 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
                    .resolve().parents[1] / "gate")
         saved = list(sys.path)
         self.addCleanup(lambda: sys.path.__setitem__(slice(None), saved))
-        getattr(fo._lane3_marker_module, "cache_clear", lambda: None)()
+        uncached = mock.patch.object(fo, "_LANE3_MARKER", None)
+        uncached.start()
+        self.addCleanup(uncached.stop)
         before = sys.path.count(gate)
         for name in ("loadone", "loadtwo"):
             path, _ = self._live_marker(name)
             self.assertFalse(fo._worktree_is_safe_to_advance(path)[0])
         self.assertLessEqual(sys.path.count(gate) - before, 1)
+
+    def test_concurrent_first_calls_load_lane3_marker_once(self):
+        """Pass-1 survivor: `functools.cache` let two racing first calls each
+        execute the module. The loader waits at a two-party barrier, which an
+        unlocked load passes (both threads inside it at once) and a locked
+        one cannot (the second thread waits on the lock until it times out)."""
+        barrier = threading.Barrier(2, timeout=1.0)
+        loads = []
+        sentinel = object()
+
+        def load():
+            loads.append(threading.get_ident())
+            try:
+                barrier.wait()
+            except threading.BrokenBarrierError:
+                pass
+            return sentinel
+
+        got = []
+        with mock.patch.object(fo, "_LANE3_MARKER", None), \
+                mock.patch.object(fo, "_load_lane3_marker", load):
+            threads = [threading.Thread(target=lambda: got.append(fo._lane3_marker_module()))
+                       for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=5)
+        self.assertEqual(len(loads), 1, "lane3_marker executed once per racing caller")
+        self.assertEqual(got, [sentinel, sentinel])
+
+    def test_a_marker_whose_stat_fails_otherwise_refuses(self):
+        """Pass-1 survivor: only a vanished marker (ENOENT) is absent. Any
+        other stat failure leaves the age unknown, so the guard refuses, as
+        it does for a live owner, and names the error."""
+        path, marker = self._live_marker("eaccesgate")
+        real_stat = Path.stat
+        calls = []
+
+        def stat(self_path, *args, **kwargs):
+            if self_path == marker:
+                calls.append(self_path)
+                if len(calls) == 2:
+                    raise PermissionError(errno.EACCES, os.strerror(errno.EACCES),
+                                          str(self_path))
+            return real_stat(self_path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", stat):
+            ok, why = fo._worktree_is_safe_to_advance(path)
+        self.assertEqual(len(calls), 2, "the age check never stat'ed the marker")
+        self.assertFalse(ok, why)
+        self.assertIn("EACCES", why)
 
     def test_reconciliation_uses_declared_path_and_ignores_disabled_lane3(self):
         lanes = self.root / "lanes"

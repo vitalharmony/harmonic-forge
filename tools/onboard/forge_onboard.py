@@ -32,12 +32,13 @@ second, competing reconciler that #324 then has to delete.
 from __future__ import annotations
 
 import argparse
-import functools
+import errno
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -640,18 +641,33 @@ def _lane_hookset_module():
     return module
 
 
-@functools.cache
-def _lane3_marker_module():
+def _load_lane3_marker():
     """`tools/lane/lane3_marker.py`, loaded by path as `_lane_hookset_module`
-    loads its module, and at most once per process (harmonic-forge#1692):
-    each load runs `lane3_marker.py`'s `sys.path.insert` of `tools/gate`, and
-    the worktree guard calls this once per worktree."""
+    loads its module. Call `_lane3_marker_module`, never this."""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "lane3_marker", _THIS_CHECKOUT / "tools" / "lane" / "lane3_marker.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+_LANE3_MARKER = None
+_LANE3_MARKER_LOCK = threading.Lock()
+
+
+def _lane3_marker_module():
+    """`lane3_marker`, loaded at most once per process (harmonic-forge#1692):
+    each load runs `lane3_marker.py`'s `sys.path.insert` of `tools/gate`, and
+    the worktree guard calls this once per worktree. The lock and the check
+    under it hold that for concurrent first calls too, which
+    `functools.cache` does not (it can run the function in each caller)."""
+    global _LANE3_MARKER
+    if _LANE3_MARKER is None:
+        with _LANE3_MARKER_LOCK:
+            if _LANE3_MARKER is None:
+                _LANE3_MARKER = _load_lane3_marker()
+    return _LANE3_MARKER
 
 
 def _lane_set() -> tuple[dict, str | None]:
@@ -1016,10 +1032,14 @@ def _worktree_is_safe_to_advance(path: Path,
         if marker.is_file():
             try:
                 age = (time.time() if now is None else now) - marker.stat().st_mtime
-            except OSError:
-                age = None  # gone since is_file(): absent, as refusal() treats it
-            if age is None:
+            except FileNotFoundError:
+                # gone since is_file(): absent, as refusal() treats it
                 return True, "clean, detached, no live gate"
+            except OSError as exc:
+                # Any other failure leaves the age unknown: refuse, as a live
+                # owner does, rather than read an unaged marker as stale.
+                code = errno.errorcode.get(exc.errno, str(exc.errno))
+                return False, f"LANE3_ACTIVE age unreadable ({code}: {exc.strerror})"
             if age > _lane3_marker_module().MARKER_MAX_AGE_SECONDS:
                 return True, "clean, detached, LANE3_ACTIVE stale (older than 12h)"
             owner = None
