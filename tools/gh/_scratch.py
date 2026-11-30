@@ -187,7 +187,13 @@ def _deployed_root() -> Path:
     """The deployed forge root (harmonic-forge#1682 sticky-wicket PATCH): HARMONIC_FORGE_ROOT,
     then instance.toml `forge_root`, then ~/harmonic-forge, read with the stdlib only. When
     the candidate root has `tools/settings/instance.py`, that copy (never this checkout's)
-    validates it, as `mise.toml`'s admission lines do. Raises ValueError on a relative root."""
+    validates it, as `mise.toml`'s admission lines do.
+
+    Raises ValueError, naming the value, on a relative root from either source and
+    on a root that is the checkout under review (post-verdict survivors): this file's
+    own checkout, compared by real path before any of its files run. The one
+    exception is a main worktree (its `.git` a directory): that checkout is the
+    deployed copy itself, so the code running is already the deployed code."""
     import tomllib
     default = Path.home() / "harmonic-forge"
     candidate = os.environ.get("HARMONIC_FORGE_ROOT", "")
@@ -195,11 +201,14 @@ def _deployed_root() -> Path:
     # The instance.toml directory shares the default root's name (instance.py's CONFIG layout).
     toml = (Path(xdg) if xdg.startswith("/") else Path.home() / ".config") / default.name / "instance.toml"
     declared = "" if candidate or not toml.is_file() else tomllib.loads(toml.read_text()).get("forge_root", "")
-    if not candidate and isinstance(declared, str) and declared.startswith(("/", "~/")):
-        candidate = os.path.expanduser(declared)
-    candidate = candidate or str(default)
+    if declared != "" and not (isinstance(declared, str) and declared.startswith(("/", "~/"))):
+        raise ValueError(f"{toml} forge_root {declared!r} is not an absolute path")
+    candidate = candidate or os.path.expanduser(declared) or str(default)
     if not candidate.startswith("/"):
         raise ValueError(f"forge root {candidate!r} is not absolute")
+    checkout = Path(__file__).resolve().parents[2]
+    if os.path.realpath(candidate) == str(checkout) and not (checkout / ".git").is_dir():
+        raise ValueError(f"forge root {candidate!r} is the checkout under review ({checkout})")
     root = Path(candidate)
     validator = root / "tools" / "settings" / "instance.py"
     if validator.is_file():

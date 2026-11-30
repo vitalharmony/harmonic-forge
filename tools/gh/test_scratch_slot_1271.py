@@ -157,6 +157,61 @@ class ScratchSlot(unittest.TestCase):
                     self.assertEqual(Path(module.__file__), expected.resolve() / "tools" / "lane" / "heavy_slot.py")
                     self.assertFalse(marker.exists())
 
+    def test_the_checkout_under_review_is_never_the_deployed_root(self):
+        """harmonic-forge#1682 post-verdict survivors 1 and 3: a root that is `_scratch`'s own
+        checkout (a linked worktree, `.git` a file), named directly, through a symlink, or by
+        instance.toml, is refused by name before any of its files run, and the run is
+        unmanaged. A main worktree (`.git` a directory) is the deployed copy itself and loads."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            marker = tmp / "checkout-touched"
+            checkout = self._root(tmp, name="checkout")
+            (checkout / ".git").write_text("gitdir: /nonexistent\n")
+            (checkout / "tools" / "settings").mkdir(parents=True)
+            (checkout / "tools" / "gh").mkdir(parents=True)
+            (checkout / "tools" / "settings" / "instance.py").write_text(
+                f"from pathlib import Path\nPath({str(marker)!r}).write_text('x')\n")
+            (tmp / "link").symlink_to(checkout)
+            self._root(tmp / "home", name="harmonic-forge")
+            (tmp / "xdg" / "harmonic-forge").mkdir(parents=True)
+            (tmp / "xdg" / "harmonic-forge" / "instance.toml").write_text(f'forge_root = "{checkout}"\n')
+            cases = (("HARMONIC_FORGE_ROOT", {"HARMONIC_FORGE_ROOT": str(checkout)}),
+                     ("HARMONIC_FORGE_ROOT through a symlink", {"HARMONIC_FORGE_ROOT": str(tmp / "link")}),
+                     ("instance.toml forge_root", {}))
+            for case, extra in cases:
+                with self.subTest(case=case), self._env(tmp, **extra), mock.patch.object(
+                        _scratch, "__file__", str(checkout / "tools" / "gh" / "_scratch.py")):
+                    module, err, _restored = self._load()
+                    self.assertIsNone(module)
+                    self.assertIn("is the checkout under review", err)
+                    self.assertIn("running unmanaged", err)
+                    self.assertFalse(marker.exists())
+            main = self._root(tmp, name="main")
+            (main / ".git").mkdir()
+            with self._env(tmp, HARMONIC_FORGE_ROOT=str(main)), mock.patch.object(
+                    _scratch, "__file__", str(main / "tools" / "gh" / "_scratch.py")):
+                module, err, _restored = self._load()
+            self.assertIsNotNone(module, err)
+            self.assertEqual(Path(module.__file__), main.resolve() / "tools" / "lane" / "heavy_slot.py")
+
+    def test_a_relative_instance_toml_forge_root_is_refused_by_name(self):
+        """harmonic-forge#1682 post-verdict survivor 2: a relative (or non-string) instance.toml
+        `forge_root` is refused by name and the run is unmanaged; ~/harmonic-forge, which
+        exists, is never silently used in its place."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            self._root(tmp / "home", name="harmonic-forge")
+            self._root(tmp, name="declared")
+            (tmp / "xdg" / "harmonic-forge").mkdir(parents=True)
+            for case, value in (("relative", '"declared"'), ("not a string", "7")):
+                (tmp / "xdg" / "harmonic-forge" / "instance.toml").write_text(f"forge_root = {value}\n")
+                with self.subTest(case=case), self._env(tmp):
+                    module, err, _restored = self._load()
+                    self.assertIsNone(module)
+                    self.assertIn("instance.toml forge_root", err)
+                    self.assertIn("is not an absolute path", err)
+                    self.assertIn("running unmanaged", err)
+
     def test_a_cached_checkout_copy_never_stands_in_for_the_deployed_one(self):
         """harmonic-forge#1682 pass-1 S3: a checkout's `heavy_slot` and `heavy_slot_rank`
         already imported in this process do not replace the deployed copy, which

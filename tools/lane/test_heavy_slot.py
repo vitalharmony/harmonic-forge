@@ -76,7 +76,7 @@ class _WrapperFixture:
             p.unlink()
         return sorted(names, key=lambda n: n == "cmd")
 
-    def run(self, task: str, extra: dict) -> subprocess.CompletedProcess:
+    def run(self, task: str, extra: dict, cwd: Path | None = None) -> subprocess.CompletedProcess:
         resolve, run = _wrapper(task)
         if task == "check":
             run = run.replace("mise run ci-check", '"$CMD"')
@@ -85,7 +85,7 @@ class _WrapperFixture:
         env = {k: v for k, v in os.environ.items() if k not in ("HARMONIC_FORGE_ROOT", "XDG_CONFIG_HOME")}
         env.update({"HOME": str(self.tmp / "home"), "MARKERS": str(self.marker_dir), "CMD": str(self.cmd),
                     "HEAVY_SLOT_DIR": str(self.tmp / "queue")}, **extra)
-        return subprocess.run(["bash", "-c", f"set -e\n{resolve}\n{run}"], cwd=self.cwd, env=env,
+        return subprocess.run(["bash", "-c", f"set -e\n{resolve}\n{run}"], cwd=cwd or self.cwd, env=env,
                               capture_output=True, text=True, timeout=30)
 
 
@@ -189,6 +189,76 @@ class Admission(unittest.TestCase):
                         run = fx.run(task, extra)
                         self.assertEqual(run.returncode, 0, run.stderr)
                         self.assertEqual(fx.markers(), [expected, "cmd"])
+
+    def test_the_checkout_under_review_is_never_the_deployed_root(self):
+        """harmonic-forge#1682 post-verdict survivors 1 and 3: the cwd is a real linked
+        worktree (`git rev-parse --show-toplevel`), or a plain directory (the `pwd`
+        fallback). A root that is that checkout, named directly, through a symlink, or by
+        instance.toml, is refused by name for both tasks; neither its instance.py nor its
+        heavy_slot.py runs, and the command runs unmanaged. A main worktree (`.git` a
+        directory) is the deployed copy itself and is admitted by its own heavy_slot.py."""
+        poison = ("import os\nfrom pathlib import Path\n"
+                  "Path(os.environ['MARKERS'], 'checkout-touched').write_text('x')\nraise SystemExit(99)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            git = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                   "-c", "core.hooksPath=/dev/null")
+            subprocess.run([*git, "init", "-q", str(tmp / "main")], check=True, env=git_env)
+            subprocess.run([*git, "-C", str(tmp / "main"), "commit", "-q", "--allow-empty", "-m", "i"],
+                           check=True, env=git_env)
+            subprocess.run([*git, "-C", str(tmp / "main"), "worktree", "add", "-q", str(tmp / "worktree")],
+                           check=True, env=git_env)
+            fx = _WrapperFixture(tmp)
+            plain = tmp / "plain"
+            for checkout in (fx.cwd, plain):
+                (checkout / "tools" / "settings").mkdir(parents=True, exist_ok=True)
+                (checkout / "tools" / "lane").mkdir(parents=True, exist_ok=True)
+                (checkout / "tools" / "hooks").mkdir(parents=True, exist_ok=True)
+                (checkout / "tools" / "settings" / "instance.py").write_text(poison)
+                (checkout / "tools" / "lane" / "heavy_slot.py").write_text(poison)
+            (tmp / "link").symlink_to(fx.cwd)
+            (tmp / "xdg-checkout" / "harmonic-forge").mkdir(parents=True)
+            (tmp / "xdg-checkout" / "harmonic-forge" / "instance.toml").write_text(f'forge_root = "{fx.cwd}"\n')
+            (tmp / "main" / "tools" / "lane").mkdir(parents=True)
+            (tmp / "main" / "tools" / "hooks").mkdir(parents=True)
+            (tmp / "main" / "tools" / "lane" / "heavy_slot.py").write_text(_WrapperFixture.STUB.format(name="main"))
+            ceiling = {"GIT_CEILING_DIRECTORIES": str(tmp)}
+            cases = (("HARMONIC_FORGE_ROOT", {"HARMONIC_FORGE_ROOT": str(fx.cwd)}, fx.cwd),
+                     ("through a symlink", {"HARMONIC_FORGE_ROOT": str(tmp / "link")}, fx.cwd),
+                     ("instance.toml forge_root", {"XDG_CONFIG_HOME": str(tmp / "xdg-checkout")}, fx.cwd),
+                     ("not a git checkout (pwd)", {"HARMONIC_FORGE_ROOT": str(plain), **ceiling}, plain))
+            for task in ("check", "lane3-begin"):
+                for case, extra, cwd in cases:
+                    with self.subTest(task=task, root=case):
+                        run = fx.run(task, {**extra, "CMD_RC": "7"}, cwd=cwd)
+                        self.assertEqual(run.returncode, 7, run.stderr)
+                        self.assertEqual(fx.markers(), ["cmd"])
+                        self.assertEqual(run.stderr.count(
+                            "heavy-slot: WARNING: deployed heavy_slot.py not found (forge root refused: "), 1, run.stderr)
+                        self.assertIn("is the checkout under review", run.stderr)
+                with self.subTest(task=task, root="main worktree"):
+                    run = fx.run(task, {"HARMONIC_FORGE_ROOT": str(tmp / "main")}, cwd=tmp / "main")
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(fx.markers(), ["main", "cmd"])
+                    self.assertNotIn("WARNING", run.stderr)
+
+    def test_a_relative_instance_toml_forge_root_is_refused_by_name(self):
+        """harmonic-forge#1682 post-verdict survivor 2: a relative (or non-string)
+        instance.toml `forge_root` is refused by name for both tasks and the command runs
+        unmanaged; ~/harmonic-forge, which exists, is never silently used in its place."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _WrapperFixture(Path(tmp))
+            toml = fx.xdg / "harmonic-forge" / "instance.toml"
+            for value in ('"declared"', "7"):
+                toml.write_text(f"forge_root = {value}\n")
+                for task in ("check", "lane3-begin"):
+                    with self.subTest(task=task, forge_root=value):
+                        run = fx.run(task, {"XDG_CONFIG_HOME": str(fx.xdg), "CMD_RC": "7"})
+                        self.assertEqual(run.returncode, 7, run.stderr)
+                        self.assertEqual(fx.markers(), ["cmd"])
+                        self.assertIn(f"forge root refused: {toml} forge_root ", run.stderr)
+                        self.assertIn("is not an absolute path", run.stderr)
 
     def _missing(self, task):
         """harmonic-forge#1682 pass-1 S1: a missing deployed copy runs the command
