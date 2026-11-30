@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import importlib.util
 import json
 import os
 import shutil
@@ -167,13 +168,94 @@ def _lock(base: Path, label: str) -> Iterator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+def _load(name: str, path: Path):
+    """The module at `path`, by file path only: never a `sys.path` search."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses resolve their module through sys.modules
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def _deployed_root() -> Path:
+    """The deployed forge root (harmonic-forge#1682 sticky-wicket PATCH): HARMONIC_FORGE_ROOT,
+    then instance.toml `forge_root`, then ~/harmonic-forge, read with the stdlib only. When
+    the candidate root has `tools/settings/instance.py`, that copy (never this checkout's)
+    validates it, as `mise.toml`'s admission lines do.
+
+    Raises ValueError, naming the value, on a relative root from either source and
+    on a root that is the checkout under review (post-verdict survivors): this file's
+    own checkout, compared by real path before any of its files run. The one
+    exception is a main worktree (its `.git` a directory): that checkout is the
+    deployed copy itself, so the code running is already the deployed code."""
+    import tomllib
+    default = Path.home() / "harmonic-forge"
+    candidate = os.environ.get("HARMONIC_FORGE_ROOT", "")
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    # The instance.toml directory shares the default root's name (instance.py's CONFIG layout).
+    toml = (Path(xdg) if xdg.startswith("/") else Path.home() / ".config") / default.name / "instance.toml"
+    declared = "" if candidate or not toml.is_file() else tomllib.loads(toml.read_text()).get("forge_root", "")
+    if declared != "" and not (isinstance(declared, str) and declared.startswith(("/", "~/"))):
+        raise ValueError(f"{toml} forge_root {declared!r} is not an absolute path")
+    candidate = candidate or os.path.expanduser(declared) or str(default)
+    if not candidate.startswith("/"):
+        raise ValueError(f"forge root {candidate!r} is not absolute")
+    checkout = Path(__file__).resolve().parents[2]
+    if os.path.realpath(candidate) == str(checkout) and not (checkout / ".git").is_dir():
+        raise ValueError(f"forge root {candidate!r} is the checkout under review ({checkout})")
+    root = Path(candidate)
+    validator = root / "tools" / "settings" / "instance.py"
+    if validator.is_file():
+        root = _load("_scratch_instance", validator).resolve_forge_root(root, os.environ)[0]
+    return root
+
+
+def _deployed_heavy_slot():
+    """The deployed `heavy_slot` module, or None after one named warning.
+
+    harmonic-forge#1682: the deployed root is `_deployed_root()`'s, so no file
+    from this checkout runs on the admission path. Both
+    `heavy_slot.py` and `heavy_slot_rank.py` load by file path from that root's
+    `tools/lane`, so nothing on `sys.path` (a checkout's `tools/lane` included)
+    can stand in for a missing deployed copy. `sys.path` and any
+    `heavy_slot_rank` already imported are restored afterward."""
+    try:
+        lane = _deployed_root() / "tools" / "lane"
+    except Exception as exc:  # noqa: BLE001 -- an unresolved root runs unmanaged, it never stops the run
+        print(f"heavy-slot: WARNING: forge root unresolved, running unmanaged: {exc}", file=sys.stderr)
+        return None
+    missing = [name for name in ("heavy_slot.py", "heavy_slot_rank.py") if not (lane / name).is_file()]
+    if missing:
+        print(f"heavy-slot: WARNING: deployed {', '.join(missing)} not found in {lane}, running unmanaged",
+              file=sys.stderr)
+        return None
+    saved_path, saved_rank = list(sys.path), sys.modules.get("heavy_slot_rank")
+    try:
+        # heavy_slot.py's own `import heavy_slot_rank` finds this one in sys.modules.
+        _load("heavy_slot_rank", lane / "heavy_slot_rank.py")
+        return _load("_scratch_deployed_heavy_slot", lane / "heavy_slot.py")
+    except Exception as exc:  # noqa: BLE001 -- a broken tool runs unmanaged, it never stops the run
+        print(f"heavy-slot: WARNING: deployed copy in {lane} not loaded, running unmanaged: {exc!r}",
+              file=sys.stderr)
+        return None
+    finally:
+        sys.path[:] = saved_path
+        if saved_rank is None:
+            sys.modules.pop("heavy_slot_rank", None)
+        else:
+            sys.modules["heavy_slot_rank"] = saved_rank
+
+
 def _heavy_slot(prefix: str, label: str):
     """Load-aware admission for this run; absent or broken, the run proceeds as before."""
-    try:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lane"))
-        import heavy_slot  # noqa: PLC0415 -- tools/lane, optional by design
-    except Exception as exc:  # noqa: BLE001 -- a broken tool runs unmanaged, it never stops the run
-        print(f"heavy-slot: WARNING: not loaded, running unmanaged: {exc!r}", file=sys.stderr)
+    heavy_slot = _deployed_heavy_slot()
+    if heavy_slot is None:
         return contextlib.nullcontext()
     return heavy_slot.slot("check" if prefix.startswith("l1-post") else "kill", label)
 

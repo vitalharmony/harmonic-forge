@@ -1733,8 +1733,15 @@ class CheckSteps(unittest.TestCase):
                 if line.endswith(("# worktree-busy lock (harmonic-forge#1560)",
                                   "# worktree-busy integrity (harmonic-forge#1560)")):  # te_run runs in a clone
                     continue
-                if line.startswith("python3 tools/lane/heavy_slot.py run"):  # harmonic-forge#1271: te_run is out of its scope
-                    line = line.split(" -- ", 1)[1]
+                # harmonic-forge#1271: te_run is out of its scope. harmonic-forge#1682: only
+                # the deployed-copy form (resolver line, then a run of "$hs" that falls back
+                # to the bare command), so a return to the relative path fails here.
+                if line.startswith("hs=$(") and line.endswith("# deployed heavy_slot.py (harmonic-forge#1682)"):
+                    continue
+                if line.startswith('if [ -f "$hs" ]; then python3 "$hs" run '):
+                    wrapped = line.split(" -- ", 1)[1].split("; else ", 1)[0]
+                    self.assertTrue(line.endswith(f"; {wrapped}; fi"), line)
+                    line = wrapped
                 out += lines(line.split()[-1]) if line.startswith("mise run ") else [line]
             return out
         ours = [l.strip() for _n, script in te_run.CHECK_STEPS for l in script.splitlines()]

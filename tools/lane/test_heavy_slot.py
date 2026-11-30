@@ -32,6 +32,63 @@ def decide(reading=IDLE, holders=(), waited=0.0, need=(4, 6)):
     return hs.decide(need, reading, list(holders), 10_000.0, CONFIG, waited)[0]
 
 
+def _wrapper(task: str) -> tuple[str, str]:
+    """The task's two heavy-slot lines (harmonic-forge#1682): the root resolver, then the run."""
+    run = tomllib.loads((TOOL.parent.parent.parent / "mise.toml").read_text())["tasks"][task]["run"]
+    lines = [l.strip() for l in run.splitlines()]
+    resolve = next(l for l in lines if l.startswith("hs=$("))
+    return resolve, next(l for l in lines if l.startswith('if [ -f "$hs" ]'))
+
+
+class _WrapperFixture:
+    """A fake worktree (cwd) with its own stub heavy_slot.py, fake forge roots, a fake
+    HOME and a fake instance.toml. Every stub writes a marker and execs the command
+    after `--`, which writes `cmd` and exits CMD_RC. Nothing touches the real queue."""
+    STUB = ("import os, sys\nfrom pathlib import Path\n"
+            "Path(os.environ['MARKERS'], {name!r}).write_text('ran')\n"
+            "argv = sys.argv[sys.argv.index('--') + 1:]\nos.execvp(argv[0], argv)\n")
+
+    def __init__(self, tmp: Path):
+        self.tmp = tmp
+        self.marker_dir = tmp / "markers"
+        self.marker_dir.mkdir()
+        self.cwd = tmp / "worktree"
+        (self.cwd / "tools" / "settings").mkdir(parents=True)
+        (self.cwd / "tools" / "settings" / "instance.py").write_text(
+            (TOOL.parent.parent / "settings" / "instance.py").read_text())
+        for directory, name in ((tmp / "root", "root"), (self.cwd, "cwd"),
+                                (tmp / "home" / "harmonic-forge", "home"), (tmp / "declared", "declared")):
+            (directory / "tools" / "lane").mkdir(parents=True)
+            (directory / "tools" / "hooks").mkdir(parents=True)
+            (directory / "tools" / "lane" / "heavy_slot.py").write_text(self.STUB.format(name=name))
+        (tmp / "bare" / "tools" / "hooks").mkdir(parents=True)
+        (tmp / "empty-home").mkdir()
+        self.xdg = tmp / "xdg"
+        (self.xdg / "harmonic-forge").mkdir(parents=True)
+        (self.xdg / "harmonic-forge" / "instance.toml").write_text(f'forge_root = "{tmp / "declared"}"\n')
+        self.cmd = tmp / "cmd.sh"
+        self.cmd.write_text('#!/bin/sh\n: > "$MARKERS/cmd"\nexit "${CMD_RC:-0}"\n')
+        self.cmd.chmod(0o755)
+
+    def markers(self) -> list[str]:
+        names = sorted(p.name for p in self.marker_dir.iterdir())
+        for p in self.marker_dir.iterdir():
+            p.unlink()
+        return sorted(names, key=lambda n: n == "cmd")
+
+    def run(self, task: str, extra: dict, cwd: Path | None = None) -> subprocess.CompletedProcess:
+        resolve, run = _wrapper(task)
+        if task == "check":
+            run = run.replace("mise run ci-check", '"$CMD"')
+        else:
+            run = run.replace("-- true ||", '-- "$CMD" ||').replace("; true; fi", '; "$CMD"; fi')
+        env = {k: v for k, v in os.environ.items() if k not in ("HARMONIC_FORGE_ROOT", "XDG_CONFIG_HOME")}
+        env.update({"HOME": str(self.tmp / "home"), "MARKERS": str(self.marker_dir), "CMD": str(self.cmd),
+                    "HEAVY_SLOT_DIR": str(self.tmp / "queue")}, **extra)
+        return subprocess.run(["bash", "-c", f"set -e\n{resolve}\n{run}"], cwd=cwd or self.cwd, env=env,
+                              capture_output=True, text=True, timeout=30)
+
+
 class Admission(unittest.TestCase):
     def test_an_idle_machine_admits(self):
         self.assertTrue(decide())
@@ -75,9 +132,154 @@ class Admission(unittest.TestCase):
 
     def test_forge_tasks_go_through_admission(self):
         tasks = tomllib.loads((TOOL.parent.parent.parent / "mise.toml").read_text())["tasks"]
-        self.assertIn("heavy_slot.py run --kind check", tasks["check"]["run"])
+        # harmonic-forge#1682: the deployed copy, never the worktree's; resolved by
+        # instance.resolve_forge_root, and run only when it exists.
+        # Sticky-wicket PATCH: the root is read inline; only the candidate root's own
+        # instance.py validates it, never a cwd-relative `tools/settings`.
+        self.assertEqual(_wrapper("check")[0], _wrapper("lane3-begin")[0])
+        for task, kind in (("check", "check"), ("lane3-begin", "gate")):
+            resolve, run = _wrapper(task)
+            self.assertIn('s = r / "tools" / "settings"; d = (s / "instance.py").is_file()', resolve)
+            self.assertNotIn('"tools/settings"', resolve)
+            self.assertTrue(run.startswith(f'if [ -f "$hs" ]; then python3 "$hs" run --kind {kind} '), run)
+            for line in tasks[task]["run"].splitlines():
+                self.assertFalse(line.strip().startswith("python3 tools/lane/heavy_slot.py"), (task, line))
         begin = tasks["lane3-begin"]["run"]
-        self.assertLess(begin.index("heavy_slot.py run --kind gate"), begin.index("check_lane3_ready.py"))
+        self.assertLess(begin.index('python3 "$hs" run --kind gate'), begin.index("check_lane3_ready.py"))
+
+    def test_the_check_wrapper_runs_the_deployed_copy_not_the_cwds(self):
+        """harmonic-forge#1682 AC1: the incident. Each worktree ran its own admission
+        code against the one machine-wide queue. The root is HARMONIC_FORGE_ROOT, then
+        instance.toml `forge_root` (pass-1 S2), then ~/harmonic-forge."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _WrapperFixture(Path(tmp))
+            cases = (("set", {"HARMONIC_FORGE_ROOT": str(fx.tmp / "root")}, "root"),
+                     ("unset", {}, "home"),
+                     ("instance.toml forge_root", {"XDG_CONFIG_HOME": str(fx.xdg)}, "declared"),
+                     ("instance.toml forge_root, no ~/harmonic-forge",
+                      {"XDG_CONFIG_HOME": str(fx.xdg), "HOME": str(fx.tmp / "empty-home")}, "declared"))
+            for case, extra, expected in cases:
+                with self.subTest(root=case):
+                    run = fx.run("check", extra)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(fx.markers(), [expected, "cmd"])
+                    self.assertNotIn("WARNING", run.stderr)
+
+    def test_no_checkout_file_runs_on_the_admission_path(self):
+        """harmonic-forge#1682 sticky-wicket PATCH (pass-2 survivor): the checkout's
+        instance.py and heavy_slot.py each leave a marker and exit 99 if they run. Under
+        every root source, for both tasks, the deployed stub runs and neither marker
+        exists; a deployed root with its own instance.py is validated by that copy."""
+        poison = ("import os\nfrom pathlib import Path\n"
+                  "Path(os.environ['MARKERS'], 'checkout-touched').write_text('x')\nraise SystemExit(99)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _WrapperFixture(Path(tmp))
+            (fx.cwd / "tools" / "settings" / "instance.py").write_text(poison)
+            (fx.cwd / "tools" / "lane" / "heavy_slot.py").write_text(poison)
+            real = (TOOL.parent.parent / "settings" / "instance.py").read_text()
+            (fx.tmp / "root" / "tools" / "settings").mkdir(parents=True)
+            (fx.tmp / "root" / "tools" / "settings" / "instance.py").write_text(real)
+            cases = (("HARMONIC_FORGE_ROOT, validated by its own instance.py",
+                      {"HARMONIC_FORGE_ROOT": str(fx.tmp / "root")}, "root"),
+                     ("instance.toml forge_root", {"XDG_CONFIG_HOME": str(fx.xdg)}, "declared"),
+                     ("HOME default", {}, "home"))
+            for task in ("check", "lane3-begin"):
+                for case, extra, expected in cases:
+                    with self.subTest(task=task, root=case):
+                        run = fx.run(task, extra)
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        self.assertEqual(fx.markers(), [expected, "cmd"])
+
+    def test_the_checkout_under_review_is_never_the_deployed_root(self):
+        """harmonic-forge#1682 post-verdict survivors 1 and 3: the cwd is a real linked
+        worktree (`git rev-parse --show-toplevel`), or a plain directory (the `pwd`
+        fallback). A root that is that checkout, named directly, through a symlink, or by
+        instance.toml, is refused by name for both tasks; neither its instance.py nor its
+        heavy_slot.py runs, and the command runs unmanaged. A main worktree (`.git` a
+        directory) is the deployed copy itself and is admitted by its own heavy_slot.py."""
+        poison = ("import os\nfrom pathlib import Path\n"
+                  "Path(os.environ['MARKERS'], 'checkout-touched').write_text('x')\nraise SystemExit(99)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            git = ("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                   "-c", "core.hooksPath=/dev/null")
+            subprocess.run([*git, "init", "-q", str(tmp / "main")], check=True, env=git_env)
+            subprocess.run([*git, "-C", str(tmp / "main"), "commit", "-q", "--allow-empty", "-m", "i"],
+                           check=True, env=git_env)
+            subprocess.run([*git, "-C", str(tmp / "main"), "worktree", "add", "-q", str(tmp / "worktree")],
+                           check=True, env=git_env)
+            fx = _WrapperFixture(tmp)
+            plain = tmp / "plain"
+            for checkout in (fx.cwd, plain):
+                (checkout / "tools" / "settings").mkdir(parents=True, exist_ok=True)
+                (checkout / "tools" / "lane").mkdir(parents=True, exist_ok=True)
+                (checkout / "tools" / "hooks").mkdir(parents=True, exist_ok=True)
+                (checkout / "tools" / "settings" / "instance.py").write_text(poison)
+                (checkout / "tools" / "lane" / "heavy_slot.py").write_text(poison)
+            (tmp / "link").symlink_to(fx.cwd)
+            (tmp / "xdg-checkout" / "harmonic-forge").mkdir(parents=True)
+            (tmp / "xdg-checkout" / "harmonic-forge" / "instance.toml").write_text(f'forge_root = "{fx.cwd}"\n')
+            (tmp / "main" / "tools" / "lane").mkdir(parents=True)
+            (tmp / "main" / "tools" / "hooks").mkdir(parents=True)
+            (tmp / "main" / "tools" / "lane" / "heavy_slot.py").write_text(_WrapperFixture.STUB.format(name="main"))
+            ceiling = {"GIT_CEILING_DIRECTORIES": str(tmp)}
+            cases = (("HARMONIC_FORGE_ROOT", {"HARMONIC_FORGE_ROOT": str(fx.cwd)}, fx.cwd),
+                     ("through a symlink", {"HARMONIC_FORGE_ROOT": str(tmp / "link")}, fx.cwd),
+                     ("instance.toml forge_root", {"XDG_CONFIG_HOME": str(tmp / "xdg-checkout")}, fx.cwd),
+                     ("not a git checkout (pwd)", {"HARMONIC_FORGE_ROOT": str(plain), **ceiling}, plain))
+            for task in ("check", "lane3-begin"):
+                for case, extra, cwd in cases:
+                    with self.subTest(task=task, root=case):
+                        run = fx.run(task, {**extra, "CMD_RC": "7"}, cwd=cwd)
+                        self.assertEqual(run.returncode, 7, run.stderr)
+                        self.assertEqual(fx.markers(), ["cmd"])
+                        self.assertEqual(run.stderr.count(
+                            "heavy-slot: WARNING: deployed heavy_slot.py not found (forge root refused: "), 1, run.stderr)
+                        self.assertIn("is the checkout under review", run.stderr)
+                with self.subTest(task=task, root="main worktree"):
+                    run = fx.run(task, {"HARMONIC_FORGE_ROOT": str(tmp / "main")}, cwd=tmp / "main")
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(fx.markers(), ["main", "cmd"])
+                    self.assertNotIn("WARNING", run.stderr)
+
+    def test_a_relative_instance_toml_forge_root_is_refused_by_name(self):
+        """harmonic-forge#1682 post-verdict survivor 2: a relative (or non-string)
+        instance.toml `forge_root` is refused by name for both tasks and the command runs
+        unmanaged; ~/harmonic-forge, which exists, is never silently used in its place."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _WrapperFixture(Path(tmp))
+            toml = fx.xdg / "harmonic-forge" / "instance.toml"
+            for value in ('"declared"', "7"):
+                toml.write_text(f"forge_root = {value}\n")
+                for task in ("check", "lane3-begin"):
+                    with self.subTest(task=task, forge_root=value):
+                        run = fx.run(task, {"XDG_CONFIG_HOME": str(fx.xdg), "CMD_RC": "7"})
+                        self.assertEqual(run.returncode, 7, run.stderr)
+                        self.assertEqual(fx.markers(), ["cmd"])
+                        self.assertIn(f"forge root refused: {toml} forge_root ", run.stderr)
+                        self.assertIn("is not an absolute path", run.stderr)
+
+    def _missing(self, task):
+        """harmonic-forge#1682 pass-1 S1: a missing deployed copy runs the command
+        unmanaged with one named warning and keeps its exit code."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _WrapperFixture(Path(tmp))
+            cases = (("no heavy_slot.py at the root", {"HARMONIC_FORGE_ROOT": str(fx.tmp / "bare")}),
+                     ("no root at all", {"HOME": str(fx.tmp / "empty-home")}))
+            for case, extra in cases:
+                with self.subTest(case=case):
+                    run = fx.run(task, {**extra, "CMD_RC": "7"})
+                    self.assertEqual(run.returncode, 7, run.stderr)
+                    self.assertEqual(fx.markers(), ["cmd"])
+                    self.assertEqual(run.stderr.count("heavy-slot: WARNING: deployed heavy_slot.py not found"), 1,
+                                     run.stderr)
+
+    def test_a_missing_deployed_copy_runs_check_unmanaged_with_a_warning(self):
+        self._missing("check")
+
+    def test_a_missing_deployed_copy_runs_lane3_begin_unmanaged_with_a_warning(self):
+        self._missing("lane3-begin")
 
     def test_the_measured_reservations_apply_on_eight_cores(self):
         self.assertEqual(hs.reservation("check", CONFIG), (5, 6))
@@ -631,6 +833,21 @@ class Priority(unittest.TestCase):
         self.assertEqual(holder["label"], "head")
         self.assertNotIn("unmanaged", err.getvalue())
         self.assertIn("admitted kill managed", err.getvalue())
+
+    def test_the_head_is_admitted_on_its_first_poll(self):
+        """harmonic-forge#1682 AC4: guards head admission. It does not reproduce the
+        version split (the wrapper test does); it passes on main as well."""
+        self.ticket(20_000.5, 1, "normal")  # same class, later arrival: behind ours
+        self.ticket(20_001.0, 2, "normal")
+        sleeps: list = []
+        env = {"HEAVY_SLOT_DIR": str(self.state), "HEAVY_SLOT_PRIORITY": "normal"}
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            holder, handle = hs._admit("kill", "head", self.state, CONFIG, read=lambda: IDLE,
+                                       sleep=lambda s: (sleeps.append(s), self.fail("the head waited")),
+                                       clock=lambda: 20_000.0)
+        handle.close()
+        self.assertEqual(holder["label"], "head")
+        self.assertEqual(sleeps, [])
 
     def test_k5_aging_seconds_accepts_only_a_finite_non_negative_number(self):
         for value in ("x", float("nan"), float("inf"), -1, True, None, [1]):

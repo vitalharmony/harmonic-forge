@@ -85,7 +85,16 @@ wroot=$(git rev-parse --show-toplevel); lock=$(python3 tools/worktree/busy_lock.
 # commit every step tested. ci-check runs inline (not as a dependency) so it
 # falls inside that window.
 head=$(git rev-parse HEAD)
-python3 tools/lane/heavy_slot.py run --kind check --label "$(basename "$PWD")" -- mise run ci-check
+# harmonic-forge#1682: admission runs the deployed heavy_slot.py (HARMONIC_FORGE_ROOT, then
+# instance.toml forge_root, then ~/harmonic-forge), never this worktree's. The root is read inline
+# with the stdlib, and only the candidate root's own instance.py validates it: no file from this
+# checkout runs on the admission path (sticky-wicket PATCH). A missing deployed copy runs the
+# command unmanaged with a warning, keeping its exit code. Post-verdict: a relative root from
+# either source, or a root that is this checkout (real paths, against `git rev-parse
+# --show-toplevel`, else `pwd`) unless it is a main worktree (`.git` a directory, the deployed
+# copy itself), is refused by name and runs unmanaged the same way, as `_scratch` does.
+hs=$(python3 -I -E -c 'import os, pathlib, sys, tomllib; c = os.environ.get("HARMONIC_FORGE_ROOT", ""); x = os.environ.get("XDG_CONFIG_HOME", ""); f = (pathlib.Path(x) if x.startswith("/") else pathlib.Path.home() / ".config") / "harmonic-forge" / "instance.toml"; v = "" if c or not f.is_file() else tomllib.load(open(f, "rb")).get("forge_root", ""); w = "" if v == "" or isinstance(v, str) and v.startswith(("/", "~/")) else f"{f} forge_root {v!r} is not an absolute path"; c = c or ("" if w else os.path.expanduser(v)) or str(pathlib.Path.home() / "harmonic-forge"); w = w or ("" if c.startswith("/") else f"forge root {c!r} is not absolute"); t = os.path.realpath(sys.argv[1]); w = w or ("" if os.path.realpath(c) != t or os.path.isdir(os.path.join(t, ".git")) else f"forge root {c!r} is the checkout under review ({t})"); w and sys.exit(print("forge root refused: " + w)); r = pathlib.Path(c); s = r / "tools" / "settings"; d = (s / "instance.py").is_file(); d and sys.path.insert(0, str(s)); r = __import__("instance").resolve_forge_root(r, os.environ)[0] if d else r; print(r / "tools/lane/heavy_slot.py")' "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" 2>/dev/null) || hs=  # deployed heavy_slot.py (harmonic-forge#1682)
+if [ -f "$hs" ]; then python3 "$hs" run --kind check --label "$(basename "$PWD")" -- mise run ci-check; else echo "heavy-slot: WARNING: deployed heavy_slot.py not found (${hs:-forge root unresolved}), running unmanaged" >&2; mise run ci-check; fi
 # harmonic-forge#645: machine-local -- reads $HOME/.local/bin, which a CI
 # runner does not have.
 python3 tools/lane/check_installed_lane_sources.py --bin-dir "$HOME/.local/bin" --skip-if-absent
@@ -423,7 +432,9 @@ set -e
 # `-- --help`, which exits 0 having checked nothing (preclose survivor).
 # harmonic-forge#1271: wait for capacity once, before the marker, so a killed wait leaves no
 # marker behind it. It holds nothing afterward; the gate's wrapped commands each pass admission.
-python3 tools/lane/heavy_slot.py run --kind gate --label "lane3:$(pwd)" -- true || true
+# harmonic-forge#1682: the deployed copy, resolved as in `check`; missing, it warns and runs unmanaged.
+hs=$(python3 -I -E -c 'import os, pathlib, sys, tomllib; c = os.environ.get("HARMONIC_FORGE_ROOT", ""); x = os.environ.get("XDG_CONFIG_HOME", ""); f = (pathlib.Path(x) if x.startswith("/") else pathlib.Path.home() / ".config") / "harmonic-forge" / "instance.toml"; v = "" if c or not f.is_file() else tomllib.load(open(f, "rb")).get("forge_root", ""); w = "" if v == "" or isinstance(v, str) and v.startswith(("/", "~/")) else f"{f} forge_root {v!r} is not an absolute path"; c = c or ("" if w else os.path.expanduser(v)) or str(pathlib.Path.home() / "harmonic-forge"); w = w or ("" if c.startswith("/") else f"forge root {c!r} is not absolute"); t = os.path.realpath(sys.argv[1]); w = w or ("" if os.path.realpath(c) != t or os.path.isdir(os.path.join(t, ".git")) else f"forge root {c!r} is the checkout under review ({t})"); w and sys.exit(print("forge root refused: " + w)); r = pathlib.Path(c); s = r / "tools" / "settings"; d = (s / "instance.py").is_file(); d and sys.path.insert(0, str(s)); r = __import__("instance").resolve_forge_root(r, os.environ)[0] if d else r; print(r / "tools/lane/heavy_slot.py")' "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" 2>/dev/null) || hs=  # deployed heavy_slot.py (harmonic-forge#1682)
+if [ -f "$hs" ]; then python3 "$hs" run --kind gate --label "lane3:$(pwd)" -- true || true; else echo "heavy-slot: WARNING: deployed heavy_slot.py not found (${hs:-forge root unresolved}), running unmanaged" >&2; true; fi
 eval python3 tools/gh/check_lane3_ready.py --mark-active $usage_args
 '''
 
