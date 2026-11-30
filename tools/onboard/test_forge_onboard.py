@@ -1581,7 +1581,7 @@ class RemoteMainShaTests(Base):
 
         with mock.patch.object(fo, "_git", side_effect=gate_starts_during_fetch):
             checks = self.worktree_checks(fo.advance_stale_worktrees(self.project(self.clone)))
-        self.assertIn(["fetch", "-q", "origin", "main"], calls)  # the resolve did run
+        self.assertIn(["fetch", "-q", "origin", "refs/heads/main"], calls)  # the resolve did run
         self.assertEqual(checks["worktree thing-lane2"].status, fo.FAIL, checks)
         self.assertEqual(checks["worktree thing-lane2"].detail,
                          f"stale, NOT advanced: LANE3_ACTIVE held by live pid {os.getpid()}")
@@ -1609,6 +1609,21 @@ class RemoteMainShaTests(Base):
         self.assertEqual(checks["worktree thing-lane2"].detail,
                          f"stale, NOT advanced: LANE3_ACTIVE held by live pid {os.getpid()}")
         self.assertEqual(self.head(self.lane2), before)
+
+    def test_t9_a_tag_named_main_on_origin_never_stands_in_for_the_branch(self) -> None:  # K10
+        """Preclose pass 2 survivor: origin carries a tag `main` at an older
+        commit and `refs/heads/main` at B. A bare `fetch origin main` fetches the
+        tag, so B never arrives; the resolver must fetch the branch by full name."""
+        self.make_up()
+        old = self.git("rev-parse", "HEAD", cwd=self.up)
+        self.git("tag", "main", old, cwd=self.up)
+        self.make_clone()
+        fresh = self.advance_up()
+        self.assertNotEqual(fresh, old)
+        self.assertEqual(fo.resolve_remote_main(self.clone, fetch=True), (fresh, ""))
+        checks = self.worktree_checks(self.apply())
+        self.assertEqual([c.status for c in checks.values()], [fo.OK, fo.OK], checks)
+        self.assertEqual([self.head(self.lane2), self.head(self.lane3)], [fresh, fresh])
 
     def test_t5_origin_with_no_main_creates_nothing(self) -> None:  # AC4
         self.make_up()

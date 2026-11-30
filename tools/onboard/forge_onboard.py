@@ -1061,7 +1061,11 @@ def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | Non
     sha = exact[0]
     if not fetch:
         return sha, ""
-    proc = git(["fetch", "-q", "origin", "main"], repo)
+    # The full ref name, never bare `main`: a bare name resolves against
+    # origin's refs in DWIM order, so a tag `main` there is fetched in place
+    # of the branch and the ls-remote SHA never arrives (harmonic-forge#1650
+    # preclose pass 2). No destination: nothing local is written but FETCH_HEAD.
+    proc = git(["fetch", "-q", "origin", "refs/heads/main"], repo)
     if proc.returncode != 0:
         return None, f"git fetch origin main failed: {_why(proc)}"
     proc = git(["cat-file", "-e", f"{sha}^{{commit}}"], repo)
