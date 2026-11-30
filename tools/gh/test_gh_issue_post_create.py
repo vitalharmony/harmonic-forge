@@ -144,16 +144,16 @@ class AC2EveryFieldIsAttempted(unittest.TestCase):
         return code, err, [c.args[3:5] for c in sel.call_args_list], tier
 
     def test_a_failed_status_write_still_attempts_tier_theme_venture(self):
-        code, err, fields, tier = self._board(lambda *a: a[3] not in ("Status", "Theme"))
+        code, err, fields, tier = self._board(lambda *a, **k: a[3] not in ("Status", "Theme"))
         self.assertEqual(code, 1, err)
-        tier.assert_called_once_with("IT_1", "PVT_1", [], "fast")
+        tier.assert_called_once_with("IT_1", "PVT_1", [], "fast", owner="o")
         self.assertEqual(fields, [("Status", gh_issue.STATUS_OPTION_NAME),
                                   ("Theme", "Tooling"), ("Venture", "Platform")])
         self.assertIn(f"- Status={gh_issue.STATUS_OPTION_NAME}: not written", err)
         self.assertIn("- Theme=Tooling: not written", err)
 
     def test_a_raising_status_write_still_attempts_the_rest(self):
-        def select(*a):
+        def select(*a, **k):
             if a[3] == "Status":
                 raise OSError("could not start gh")
             return True
@@ -216,7 +216,7 @@ class Round1Survivors(unittest.TestCase):
     BLOCKED = ["--repo", FORGE, "--milestone", "0.3", "--handoff-exception", "blocked-on-prerequisite",
                "--handoff-exception-reason", "waits", "--blocked-by", "o/b#1"]
 
-    def _board(self, select=lambda *a: True, ctx=None, fields=()):
+    def _board(self, select=lambda *a, **k: True, ctx=None, fields=()):
         ctx = ctx or {"return_value": {"project_id": "PVT_1", "fields": list(fields)}}
         with patch("gh_issue._run_board", return_value=base._completed('{"id": "IT_1"}')), \
              patch("gh_issue._fetch_project_context", **ctx), \
@@ -225,7 +225,7 @@ class Round1Survivors(unittest.TestCase):
         return code, err, [c.args[3] for c in sel.call_args_list]
 
     def test_1_a_raising_path_write_or_context_fetch_after_the_add_is_named(self):
-        def select(*a):
+        def select(*a, **k):
             if a[3] == "Path":
                 raise OSError("could not start gh")
             return True
@@ -251,7 +251,7 @@ class Round1Survivors(unittest.TestCase):
         self.assertNotIn("printed above", err)
 
     def test_3_a_rejected_path_write_exits_one(self):
-        code, err, _ = self._board(lambda *a: a[3] != "Path")
+        code, err, _ = self._board(lambda *a, **k: a[3] != "Path")
         self.assertEqual(code, 1, err)
         self.assertIn("- Path=2: not written; the board has no Path field", err)
 

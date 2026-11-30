@@ -192,7 +192,7 @@ class TestMissingTierFieldFailsLoudly(unittest.TestCase):
         fields = [{"name": "Status", "id": "F_status",
                    "options": [{"name": "Todo", "id": "O_todo"}]}]
         with patch("gh_issue._run") as run:
-            self.assertFalse(gh_issue._set_tier("IT_1", "PVT_1", fields, "fast"))
+            self.assertFalse(gh_issue._set_tier("IT_1", "PVT_1", fields, "fast", owner="vitalharmony"))
         run.assert_not_called()
 
     def test_no_estimate_write_path_remains(self):
@@ -743,7 +743,7 @@ class TestTierWriteFailureIsLoud(unittest.TestCase):
         fields = json.loads(FIELDS_JSON)["fields"]
         with patch("gh_issue._run", return_value=_completed("", returncode=1)), \
              patch("sys.stderr") as err:
-            ok = gh_issue._set_tier("IT_1", "PVT_project", fields, "fast")
+            ok = gh_issue._set_tier("IT_1", "PVT_project", fields, "fast", owner="vitalharmony")
         self.assertFalse(ok)
         printed = "".join(str(c) for c in err.write.call_args_list)
         self.assertIn("gh project item-edit", printed)
@@ -975,14 +975,15 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
     def test_set_tier_delegates_to_set_single_select(self):
         fields = json.loads(FIELDS_JSON)["fields"]
         with patch("gh_issue._set_single_select", return_value=True) as shared:
-            ok = gh_issue._set_tier("IT_1", "PVT_1", fields, "fast")
+            ok = gh_issue._set_tier("IT_1", "PVT_1", fields, "fast", owner="vitalharmony")
         self.assertTrue(ok)
-        shared.assert_called_once_with("IT_1", "PVT_1", fields, "Tier", "fast")
+        shared.assert_called_once_with("IT_1", "PVT_1", fields, "Tier", "fast",
+                                       owner="vitalharmony")
 
     def test_case_insensitive_match_still_works_through_the_shared_path(self):
         fields = json.loads(FIELDS_JSON)["fields"]
         with patch("gh_issue._run", return_value=_completed("")) as m:
-            ok = gh_issue._set_tier("IT_1", "PVT_1", fields, "FAST")
+            ok = gh_issue._set_tier("IT_1", "PVT_1", fields, "FAST", owner="vitalharmony")
         self.assertTrue(ok)
         self.assertIn("OPT_fast", m.call_args[0][0])
 
@@ -992,7 +993,7 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
         not just fail silently."""
         fields = json.loads(FIELDS_JSON)["fields"]
         with patch("gh_issue._run") as run, patch("sys.stderr") as err:
-            ok = gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Nonexistent")
+            ok = gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Nonexistent", owner="vitalharmony")
         self.assertFalse(ok)
         run.assert_not_called()
         printed = "".join(str(c) for c in err.write.call_args_list)
@@ -1003,17 +1004,17 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
     def test_missing_field_returns_false_without_calling_run(self):
         fields = [{"name": "Status", "id": "F_status", "options": []}]
         with patch("gh_issue._run") as run:
-            ok = gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Career")
+            ok = gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Career", owner="vitalharmony")
         self.assertFalse(ok)
         run.assert_not_called()
 
     def test_theme_and_venture_both_write_correctly(self):
         fields = json.loads(FIELDS_JSON)["fields"]
         with patch("gh_issue._run", return_value=_completed("")) as m:
-            self.assertTrue(gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Cy"))
+            self.assertTrue(gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Cy", owner="vitalharmony"))
         self.assertIn("OPT_cy", m.call_args[0][0])
         with patch("gh_issue._run", return_value=_completed("")) as m:
-            self.assertTrue(gh_issue._set_single_select("IT_1", "PVT_1", fields, "Venture", "Platform"))
+            self.assertTrue(gh_issue._set_single_select("IT_1", "PVT_1", fields, "Venture", "Platform", owner="vitalharmony"))
         self.assertIn("OPT_platform", m.call_args[0][0])
 
 
@@ -1031,7 +1032,7 @@ class TestThemeVentureWriteFailureIsLoud(unittest.TestCase):
         Tier/Theme/Venture, so a blanket True/False return would also flip
         the Status call these tests don't intend to exercise. Status always
         succeeds here; only the named field(s) fail."""
-        def effect(item_id, project_id, fields, field_name, value):
+        def effect(item_id, project_id, fields, field_name, value, *, owner):
             return field_name not in fail_fields
         return effect
 

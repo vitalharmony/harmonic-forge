@@ -28,6 +28,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | Tool | Mode | Class | Precheck, guard or gap |
 |---|---|---|---|
 | `board_fields.py` | set | shared-state | gap: writes board fields with no dry run |
+| `board_fields.py` | order | shared-state | gap: writes board fields; its --dry-run prints the plan but is not a registered precheck |
 | `check_lane3_ready.py` | --mark-active | shared-state | precheck: `default` |
 | `force_grant.py` | record | external-publish | guard (operator grant): FORCE line, any mode incl. `ci-outage <sha>`: refuses with no operator-typed grant (tools/gh/force_grant.py:170-172) |
 | `gh-as` | --init <account> | shared-state | gap: interactive operator login into the account's config dir |

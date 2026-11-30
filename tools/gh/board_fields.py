@@ -1,26 +1,44 @@
 #!/usr/bin/env python3
-"""Set Tier, Theme or Venture on an issue already on its board (harmonic-forge#989).
+"""Set Tier, Theme, Venture or Sequence on an issue already on its board (harmonic-forge#989).
 
 `gh_issue.py` writes these fields only at filing, and its `--title` is
 required, so it cannot set one on an existing issue. `l1_post.py` refuses a
-handoff missing any of the three and names this command as the fix.
+handoff missing any of Tier, Theme or Venture and names this command as the fix.
 
-    board_fields.py set --repo R --issue N [--tier T] [--theme X] [--venture Y]
+    board_fields.py set --repo R --issue N [--tier T] [--theme X] [--venture Y] [--sequence S]
+    board_fields.py order --repo R --issues N1,N2,... [--start 100] [--step 100] [--dry-run]
+
+Sequence is the board's NUMBER field, a stable sparse rank (hrse#809;
+harmonic-forge#1681). `set --sequence` writes one rank. `order` writes the
+ranks start, start+step, ... to the listed issues in list order (at most
+`MAX_ORDER_ISSUES` per call; continue a longer ordering with `--start`),
+reading every item and current rank in one batched query before any write,
+skipping an issue already at its target (`unchanged`), and verifying every
+write in one batched re-read. Sequence's type is read live before any write.
+`order --dry-run` makes the same reads and refusals, prints each planned
+write as `#N: <current> -> <target>` (an unchanged one marked skip), and
+writes nothing.
 
 Writes only the fields it is given, never Status: it deliberately does not
 call `gh_issue.add_to_board`, which resets Status to Todo (`gh_issue.py:486`)
 and would move an in-progress card. Every written field is re-read fresh and
-compared, so a write never fails silently (harmonic-forge#263).
+compared, so a write never fails silently (harmonic-forge#263). Every board
+command is built here from typed values and routed by `gh_issue._run_board`,
+so the token is chosen by `projects_token.projects_env`, never by argv text.
 
 Exit codes: 0 every field written and verified; 1 a query, write or re-read
 failed or disagreed; 2 a refusal (bad option, not on the board, cross-owner
-board, nothing to set).
+board, nothing to set, a Sequence that is missing or not a number field, a
+bad `order` list).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -31,6 +49,17 @@ import item_list_cache  # noqa: E402
 
 #: CLI flag -> board field name, in the order they are written and reported.
 FIELD_FLAGS = (("tier", "Tier"), ("theme", "Theme"), ("venture", "Venture"))
+
+#: The NUMBER field `--sequence` and `order` write (harmonic-forge#1681). Kept
+#: out of `FIELD_FLAGS`, whose fields are single-selects with live options.
+SEQUENCE = "Sequence"
+
+#: The most issues one `order` call writes, so a call stays under 50 network calls.
+MAX_ORDER_ISSUES = 40
+
+#: Sequence's id and type on board `$owner`#`$number`. `field-list` gives no
+#: dataType, so it cannot tell a NUMBER field from a TEXT one.
+_SEQUENCE_FIELD_QUERY = 'query($owner:String!,$number:Int!){ repositoryOwner(login:$owner){ ... on ProjectV2Owner { projectV2(number:$number){ field(name:"Sequence"){ ... on ProjectV2Field { id name dataType } } } } } }'
 
 #: The item lookup, matching owner login plus board number. `_find_existing_item`
 #: is not reused: it matches the number but not the owner, and returns None on a
@@ -53,6 +82,10 @@ query($owner: String!, $repo: String!, $number: Int!) {
 
 class ItemQueryError(Exception):
     """The item lookup itself failed. Never the same as "not on the board"."""
+
+
+class SequenceRefusal(Exception):
+    """The board has no Sequence field, or it is not a NUMBER field."""
 
 
 def board_runner(owner: str):
@@ -107,21 +140,86 @@ def _option_error(fields: list[dict], name: str, value: str) -> str | None:
     return None
 
 
-def cmd_set(args: argparse.Namespace) -> int:
-    wanted = [(name, getattr(args, flag)) for flag, name in FIELD_FLAGS
-              if getattr(args, flag) is not None]
-    if not wanted:
-        print("[board-fields] nothing to set: pass at least one of --tier, --theme, --venture",
-              file=sys.stderr)
-        return 2
-    repo = args.repo.strip()
-    owner, number = gh_issue.resolve_board_for_repo(repo)
+def _sequence_field(owner: str, number: str) -> str:
+    """Sequence's field id on board `owner`#`number`. Raises SequenceRefusal
+    when the board has none or it is not a NUMBER field, ItemQueryError when
+    the read itself fails. `owner` and `number` come from
+    `resolve_board_for_repo`, never argv."""
+    result = gh_issue._run_board(
+        ["gh", "api", "graphql", "-f", f"query={_SEQUENCE_FIELD_QUERY}",
+         "-F", f"owner={owner}", "-F", f"number={int(number)}"],
+        check=False, owner=owner,
+    )
+    if result.returncode != 0:
+        raise ItemQueryError((result.stderr or "").strip() or "gh api graphql failed")
+    try:
+        payload = json.loads(result.stdout)
+        if payload.get("errors"):
+            raise ItemQueryError(json.dumps(payload["errors"]))
+        project = payload["data"]["repositoryOwner"]["projectV2"]
+        field = project["field"] if project else None
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ItemQueryError(f"unexpected response shape: {exc}") from exc
+    if not field or not field.get("id"):
+        raise SequenceRefusal(f"board {owner}#{number} defines no {SEQUENCE!r} field")
+    if field.get("dataType") != "NUMBER":
+        raise SequenceRefusal(f"{SEQUENCE} on board {owner}#{number} is {field.get('dataType')!r}, "
+                              "not a NUMBER field")
+    return str(field["id"])
+
+
+def _fmt(value: float) -> str:
+    """A rank as gh and a reader see it: an integral float prints as an int."""
+    value = float(value)
+    return str(int(value)) if value.is_integer() else repr(value)
+
+
+def _set_number(item_id: str, project_id: str, field_id: str, value: float, *,
+                owner: str) -> bool:
+    """Write one number field value. Every id is read from GitHub and the value
+    is a float, so the command is this function's own; `_run_board` picks the
+    token from `owner`, the board's owner, which is required because `item-edit`
+    names only a project id (sticky-wicket PATCH, harmonic-forge#1681)."""
+    cmd = ["gh", "project", "item-edit", "--project-id", project_id, "--id", item_id,
+           "--field-id", field_id, "--number", _fmt(value)]
+    result = gh_issue._run_board(cmd, check=False, owner=owner)
+    if result.returncode != 0:
+        print(f"[board-fields] Setting {SEQUENCE} failed:\n{result.stderr}\n"
+              f"[board-fields] Repair by re-running:\n  {shlex.join(cmd)}", file=sys.stderr)
+        return False
+    return True
+
+
+def _number_matches(actual, expected: float) -> bool:
+    if actual is None or isinstance(actual, bool):
+        return False
+    try:
+        return float(actual) == float(expected)
+    except (TypeError, ValueError):
+        return False
+
+
+def _cross_owner_refusal(repo: str, owner: str, number: str) -> bool:
     if owner.lower() != repo.split("/", 1)[0].lower():
         # Operator ruling, 2026-10-13: "refuse kenekted". Resolving an item on a
         # user-owned board from an org repo needs the #820 cross-owner resolver.
         print(f"[board-fields] {repo}'s board is {owner}#{number}, owned by a different account "
               "than the repo. Cross-owner boards are not supported yet (harmonic-forge#989); "
               "set the fields in the board UI.", file=sys.stderr)
+        return True
+    return False
+
+
+def cmd_set(args: argparse.Namespace) -> int:
+    wanted = [(name, getattr(args, flag)) for flag, name in FIELD_FLAGS
+              if getattr(args, flag) is not None]
+    if not wanted and args.sequence is None:
+        print("[board-fields] nothing to set: pass at least one of --tier, --theme, --venture, "
+              "--sequence", file=sys.stderr)
+        return 2
+    repo = args.repo.strip()
+    owner, number = gh_issue.resolve_board_for_repo(repo)
+    if _cross_owner_refusal(repo, owner, number):
         return 2
     try:
         item_id = find_item(repo, args.issue, owner, number)
@@ -145,13 +243,30 @@ def cmd_set(args: argparse.Namespace) -> int:
         for error in errors:
             print(f"[board-fields] {error}", file=sys.stderr)
         return 2
+    sequence_id = None
+    if args.sequence is not None:
+        try:
+            sequence_id = _sequence_field(owner, number)
+        except SequenceRefusal as exc:
+            print(f"[board-fields] {exc}; nothing was written", file=sys.stderr)
+            return 2
+        except ItemQueryError as exc:
+            print(f"[board-fields] cannot read {SEQUENCE}'s type on {owner}#{number}: {exc}",
+                  file=sys.stderr)
+            return 1
     ok = True
     written = []
     for name, value in wanted:
-        if gh_issue._set_single_select(item_id, ctx["project_id"], ctx["fields"], name, value):
+        if gh_issue._set_single_select(item_id, ctx["project_id"], ctx["fields"], name, value,
+                                       owner=owner):
             written.append((name, value))
         else:
             ok = False
+    sequence_written = False
+    if sequence_id is not None:
+        sequence_written = _set_number(item_id, ctx["project_id"], sequence_id, args.sequence,
+                                       owner=owner)
+        ok = ok and sequence_written
     for name, value in written:
         try:
             actual = item_list_cache.fetch_issue_field(
@@ -167,6 +282,20 @@ def cmd_set(args: argparse.Namespace) -> int:
             ok = False
         else:
             print(f"[board-fields] verified {name} = {actual}")
+    if sequence_written:
+        try:
+            actual = item_list_cache.fetch_issue_field(
+                repo, args.issue, number, field=SEQUENCE, run=board_runner(owner),
+                ttl=0, owner=owner)
+        except item_list_cache.GhItemListError as exc:
+            print(f"[board-fields] cannot re-read {SEQUENCE}: {exc}", file=sys.stderr)
+            return 1
+        if not _number_matches(actual, args.sequence):
+            print(f"[board-fields] {SEQUENCE} re-read as {actual!r}, expected "
+                  f"{_fmt(args.sequence)!r}", file=sys.stderr)
+            ok = False
+        else:
+            print(f"[board-fields] verified {SEQUENCE} = {_fmt(args.sequence)}")
     return 0 if ok else 1
 
 
@@ -174,7 +303,215 @@ def _matches(actual: str | None, expected: str) -> bool:
     return isinstance(actual, str) and actual.strip().lower() == expected.strip().lower()
 
 
-def main(argv: list[str] | None = None) -> int:
+_ISSUE_TOKEN = re.compile(r"#?[0-9]+", re.ASCII)
+
+
+def _parse_issues(text: str) -> list[int]:
+    """`--issues` as positive ints. Surrounding whitespace and one leading `#`
+    are tolerated, nothing else. Raises ValueError naming the problem."""
+    issues = []
+    for token in text.split(","):
+        token = token.strip()
+        if not _ISSUE_TOKEN.fullmatch(token) or int(token.lstrip("#")) <= 0:
+            raise ValueError(f"{token!r} is not a positive issue number")
+        issues.append(int(token.lstrip("#")))
+    seen = set()
+    for issue in issues:
+        if issue in seen:
+            raise ValueError(f"#{issue} is listed more than once")
+        seen.add(issue)
+    return issues
+
+
+def _batch_query(count: int) -> str:
+    """One aliased query reading `count` issues' board items and Sequence values.
+    The document varies only by `count`; every issue number is a typed `$nK` variable."""
+    params = "".join(f", $n{k}: Int!" for k in range(count))
+    aliases = "\n".join(
+        f"    i{k}: issue(number: $n{k}) {{ projectItems(first: 20) {{ nodes {{ id "
+        "project { number owner { ... on User { login } ... on Organization { login } } } "
+        'value: fieldValueByName(name: "Sequence") { ... on ProjectV2ItemFieldNumberValue { number } } '
+        "} } }"
+        for k in range(count))
+    return (f"query($owner: String!, $repo: String!{params}) {{\n"
+            f"  repository(owner: $owner, name: $repo) {{\n{aliases}\n  }}\n}}")
+
+
+def _batch_items(repo: str, issues: list[int], board_owner: str,
+                 board_number: str) -> dict[int, tuple[str | None, float | None]]:
+    """Each issue's (item id on the board, current Sequence), in one call. The
+    item id is None for an issue not on the board. Raises ItemQueryError."""
+    repo_owner, repo_name = repo.split("/", 1)
+    query = _batch_query(len(issues))
+    cmd = ["gh", "api", "graphql", "-f", f"query={query}",
+           "-F", f"owner={repo_owner}", "-F", f"repo={repo_name}"]
+    for k, issue in enumerate(issues):
+        cmd += ["-F", f"n{k}={int(issue)}"]
+    result = gh_issue._run_board(cmd, check=False, owner=board_owner)
+    if result.returncode != 0:
+        raise ItemQueryError((result.stderr or "").strip() or "gh api graphql failed")
+    out: dict[int, tuple[str | None, float | None]] = {}
+    try:
+        payload = json.loads(result.stdout)
+        if payload.get("errors"):
+            raise ItemQueryError(json.dumps(payload["errors"]))
+        repository = payload["data"]["repository"]
+        for k, issue in enumerate(issues):
+            issue_node = repository[f"i{k}"]
+            if issue_node is None:
+                raise ItemQueryError(f"{repo}#{issue} does not exist")
+            found: tuple[str | None, float | None] = (None, None)
+            for node in issue_node["projectItems"]["nodes"] or []:
+                project = (node or {}).get("project") or {}
+                owner = str((project.get("owner") or {}).get("login", ""))
+                if str(project.get("number")) == str(board_number) and owner.lower() == board_owner.lower():
+                    number = ((node.get("value") or {}).get("number"))
+                    found = (node.get("id"), float(number) if number is not None else None)
+                    break
+            out[issue] = found
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise ItemQueryError(f"unexpected response shape: {exc}") from exc
+    return out
+
+
+def _order_ranks(start: float, step: float, count: int) -> list[float]:
+    """The ranks start, start+step, ... for `count` issues. Raises ValueError
+    when one is not finite, or when two collide once converted the way the
+    write sends them (`_fmt`), e.g. a huge start with a tiny step
+    (harmonic-forge#1681 pass 1, survivor 2)."""
+    ranks = [start + i * step for i in range(count)]
+    for i, rank in enumerate(ranks):
+        if not math.isfinite(rank):
+            raise ValueError(f"--start {_fmt(start)} --step {_fmt(step)} gives issue {i + 1} "
+                             f"a rank that is not a finite number ({rank!r})")
+    sent = [float(_fmt(rank)) for rank in ranks]
+    if len(set(sent)) != len(sent):
+        raise ValueError(f"--start {_fmt(start)} --step {_fmt(step)} gives two issues the same "
+                         "rank at float precision; use a smaller --start or a larger --step")
+    return ranks
+
+
+def cmd_order(args: argparse.Namespace) -> int:
+    try:
+        issues = _parse_issues(args.issues)
+    except ValueError as exc:
+        print(f"[board-fields] --issues: {exc}; nothing was written", file=sys.stderr)
+        return 2
+    if len(issues) > MAX_ORDER_ISSUES:
+        print(f"[board-fields] --issues lists {len(issues)} issues; one call orders at most "
+              f"{MAX_ORDER_ISSUES}. Order the rest in a second call whose --start continues the "
+              "ranks.", file=sys.stderr)
+        return 2
+    if args.step <= 0:
+        print(f"[board-fields] --step must be positive, got {_fmt(args.step)}", file=sys.stderr)
+        return 2
+    try:
+        ranks = _order_ranks(args.start, args.step, len(issues))
+    except ValueError as exc:
+        print(f"[board-fields] {exc}; nothing was written", file=sys.stderr)
+        return 2
+    repo = args.repo.strip()
+    owner, number = gh_issue.resolve_board_for_repo(repo)
+    if _cross_owner_refusal(repo, owner, number):
+        return 2
+    # The `=` form keeps a value such as -1e-07 one token argparse cannot read
+    # as an option (harmonic-forge#1681 pass 1, survivor 3); shlex.join quotes it.
+    rerun = shlex.join(["python3", str(Path(__file__).resolve()), "order", "--repo", repo,
+                        "--issues", ",".join(str(i) for i in issues),
+                        f"--start={_fmt(args.start)}", f"--step={_fmt(args.step)}"])
+    ctx = gh_issue._fetch_project_context(owner, number)
+    if ctx is None:
+        print(f"[board-fields] cannot read project {owner}#{number}", file=sys.stderr)
+        return 1
+    try:
+        field_id = _sequence_field(owner, number)
+    except SequenceRefusal as exc:
+        print(f"[board-fields] {exc}; nothing was written", file=sys.stderr)
+        return 2
+    except ItemQueryError as exc:
+        print(f"[board-fields] cannot read {SEQUENCE}'s type on {owner}#{number}: {exc}",
+              file=sys.stderr)
+        return 1
+    try:
+        before = _batch_items(repo, issues, owner, number)
+    except ItemQueryError as exc:
+        print(f"[board-fields] cannot read the listed issues' board items: {exc}", file=sys.stderr)
+        return 1
+    missing = [issue for issue in issues if before[issue][0] is None]
+    if missing:
+        for issue in missing:
+            print(f"[board-fields] {repo}#{issue} is not on board {owner}#{number}. Add it first:\n"
+                  f"  gh project item-add {number} --owner {owner} "
+                  f"--url https://github.com/{repo}/issues/{issue}", file=sys.stderr)
+        print("[board-fields] nothing was written", file=sys.stderr)
+        return 2
+    targets = dict(zip(issues, ranks))
+    if args.dry_run:
+        # Operator ruling D23 (harmonic-forge#1681): every read and refusal above
+        # has run; print the plan and stop before the first item-edit.
+        planned = 0
+        for issue in issues:
+            current = before[issue][1]
+            shown = "unset" if current is None else _fmt(current)
+            if _number_matches(current, targets[issue]):
+                print(f"[board-fields] #{issue}: {shown} -> {_fmt(targets[issue])} (skip: unchanged)")
+            else:
+                planned += 1
+                print(f"[board-fields] #{issue}: {shown} -> {_fmt(targets[issue])}")
+        print(f"[board-fields] dry run: {planned} write(s) planned; nothing was written")
+        return 0
+    unchanged, written, failed = set(), [], []
+    for issue in issues:
+        item_id, current = before[issue]
+        if _number_matches(current, targets[issue]):
+            unchanged.add(issue)
+        elif _set_number(item_id, ctx["project_id"], field_id, targets[issue], owner=owner):
+            written.append(issue)
+        else:
+            failed.append(issue)
+    after: dict = {}
+    if written:
+        try:
+            after = _batch_items(repo, written, owner, number)
+        except ItemQueryError as exc:
+            print(f"[board-fields] cannot re-read {SEQUENCE}: {exc}", file=sys.stderr)
+            failed += written
+            written = []
+    unverified = list(failed)
+    for issue in issues:
+        target = _fmt(targets[issue])
+        if issue in unchanged:
+            print(f"[board-fields] #{issue} unchanged {SEQUENCE} = {target}")
+        elif issue in written:
+            actual = after.get(issue, (None, None))[1]
+            if _number_matches(actual, targets[issue]):
+                print(f"[board-fields] #{issue} verified {SEQUENCE} = {target}")
+            else:
+                shown = None if actual is None else _fmt(actual)
+                print(f"[board-fields] #{issue} {SEQUENCE} re-read as {shown!r}, expected {target!r}",
+                      file=sys.stderr)
+                unverified.append(issue)
+        else:
+            print(f"[board-fields] #{issue} {SEQUENCE} not verified (write or re-read failed), "
+                  f"expected {target!r}", file=sys.stderr)
+    if unverified:
+        print(f"[board-fields] not verified: {', '.join(f'#{i}' for i in issues if i in unverified)}."
+              f" Re-run the order (unchanged ranks are skipped):\n  {rerun}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _finite_float(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a finite number")
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     set_parser = sub.add_parser("set", help="set board fields on an existing issue")
@@ -183,8 +520,25 @@ def main(argv: list[str] | None = None) -> int:
     set_parser.add_argument("--tier", help="Tier: fast | standard | deep")
     set_parser.add_argument("--theme", help="Theme; options are read live from the board")
     set_parser.add_argument("--venture", help="Venture; options are read live from the board")
-    args = parser.parse_args(argv)
-    return cmd_set(args)
+    set_parser.add_argument("--sequence", type=_finite_float,
+                            help="Sequence: a number (a sparse rank, e.g. 1200)")
+    order_parser = sub.add_parser(
+        "order", help="write sparse Sequence ranks to a list of issues, in list order")
+    order_parser.add_argument("--repo", required=True, help="owner/name")
+    order_parser.add_argument("--issues", required=True,
+                              help=f"comma-separated issue numbers, at most {MAX_ORDER_ISSUES}")
+    order_parser.add_argument("--start", type=_finite_float, default=100.0,
+                              help="rank of the first issue (default 100)")
+    order_parser.add_argument("--step", type=_finite_float, default=100.0,
+                              help="rank gap between issues (default 100)")
+    order_parser.add_argument("--dry-run", action="store_true",
+                              help="read and check everything, print the planned writes, write nothing")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return cmd_order(args) if args.command == "order" else cmd_set(args)
 
 
 if __name__ == "__main__":

@@ -691,7 +691,7 @@ def _fetch_project_context(project_owner: str, project_number: str) -> dict | No
 
 
 def _set_single_select(item_id: str, project_id: str, fields: list[dict],
-                        field_name: str, value: str) -> bool:
+                        field_name: str, value: str, *, owner: str) -> bool:
     """Set a project item's single-select field by name, matching the
     option case-insensitively (harmonic-forge#308). Shared by Status/Tier/
     Theme/Venture (harmonic-forge#329 folded the once-separate
@@ -703,6 +703,11 @@ def _set_single_select(item_id: str, project_id: str, fields: list[dict],
     single-select's options wipes every existing assignment, so a
     hardcoded enum here would drift from the real board and a "fix" to
     realign it would be destructive.
+
+    `owner` is the board's owner and is required (harmonic-forge#1681
+    sticky-wicket PATCH): `item-edit` names only a project id, so without it
+    `projects_env` would hand the vitalharmony projects token to another
+    account's board write.
     """
     value_norm = value.strip().lower()
     field = next((f for f in fields if f.get("name") == field_name), None)
@@ -729,7 +734,7 @@ def _set_single_select(item_id: str, project_id: str, fields: list[dict],
         "--field-id", field["id"],
         "--single-select-option-id", option["id"],
     ]
-    edit_result = _run_board(cmd, check=False)
+    edit_result = _run_board(cmd, check=False, owner=owner)
     if edit_result.returncode != 0:
         # harmonic-forge#263 AC3: name the exact repair command. Every id
         # is already resolved at this point, so the failing invocation is
@@ -745,7 +750,8 @@ def _set_single_select(item_id: str, project_id: str, fields: list[dict],
     return True
 
 
-def _set_tier(item_id: str, project_id: str, fields: list[dict], tier: str) -> bool:
+def _set_tier(item_id: str, project_id: str, fields: list[dict], tier: str, *,
+              owner: str) -> bool:
     """Set the project item's Tier field (harmonic-forge#257).
 
     The legacy numeric `Estimate` fallback is gone. It existed so the rename
@@ -753,7 +759,7 @@ def _set_tier(item_id: str, project_id: str, fields: list[dict], tier: str) -> b
     migrated and the field itself was deleted in hrse#966, so the fallback
     could only ever have written to a field that no longer exists.
     """
-    return _set_single_select(item_id, project_id, fields, "Tier", tier)
+    return _set_single_select(item_id, project_id, fields, "Tier", tier, owner=owner)
 
 
 def set_tier(item_id: str, project_owner: str, project_number: str, tier: str) -> bool:
@@ -763,7 +769,7 @@ def set_tier(item_id: str, project_owner: str, project_number: str, tier: str) -
     ctx = _fetch_project_context(project_owner, project_number)
     if ctx is None:
         return False
-    return _set_tier(item_id, ctx["project_id"], ctx["fields"], tier)
+    return _set_tier(item_id, ctx["project_id"], ctx["fields"], tier, owner=project_owner)
 
 
 #: harmonic-forge#468: the targeted lookup that replaced a 5000-item scan.
@@ -996,7 +1002,8 @@ def add_to_board(issue_url: str, project_owner: str, project_number: str, tier: 
     for name, value in fields.items():
         call = ((_set_tier, item_id, ctx["project_id"], ctx["fields"], value) if name == "Tier"
                 else (_set_single_select, item_id, ctx["project_id"], ctx["fields"], name, value))
-        done = _contained(local, f"{name}={value}", "set it on the board by hand", *call)
+        done = _contained(local, f"{name}={value}", "set it on the board by hand", *call,
+                          owner=project_owner)
         if done and name == "Path":
             _ROUTE_STATE["written"] = True
         elif done is False:
