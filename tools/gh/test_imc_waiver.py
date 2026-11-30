@@ -402,6 +402,26 @@ class EndTests(unittest.TestCase):
         self.end()
         self.assertFalse((self.state / f"{KEY}.waiver.json").exists())
 
+    def test_an_unrequired_cross_family_run_is_not_under_the_waiver(self) -> None:
+        """harmonic-forge#1641 sticky-wicket PATCH (a): a call run on a
+        not-triggered gate is not the forced call, so `_under_waiver` and
+        `imc_stop` never count it, even after the grant."""
+        granted = imc_waiver._iso(self.now)
+        run = {"completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}
+        unrequired = {**run, "cross_family_unrequired": True}
+        self.assertTrue(imc_waiver._under_waiver(run, self.now))
+        self.assertFalse(imc_waiver._under_waiver(unrequired, self.now))
+        # Control: the same two passes with the forced call are the IMC stop.
+        self.preclose = sticky_receipt()
+        self.assertIsNotNone(imc_waiver.imc_stop("o/r", 1, granted))
+        self.preclose = {"status": "complete", "pass_history": [
+            {"sha": "a", "surviving": 2, **unrequired},
+            {"sha": "b", "surviving": 1, **unrequired}]}
+        self.assertIsNone(imc_waiver.imc_stop("o/r", 1, granted))
+        with self.assertRaises(SystemExit) as refused:
+            self.end()
+        self.assertIn("not at an IMC stop", str(refused.exception))
+
     def test_end_refuses_a_cap_whose_last_pass_is_clean(self) -> None:
         """harmonic-forge#1310 AC3."""
         self.preclose = {"status": "complete", "pass_history": [

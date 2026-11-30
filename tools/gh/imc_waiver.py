@@ -361,10 +361,13 @@ def end_comment_body(key: str, repo: str, issue: int, receipt: dict) -> str:
 
 def _under_waiver(entry: dict, granted: datetime | None) -> bool:
     """A pass that completed after the waiver was granted and ran the forced
-    cross-family call. Passes from before the waiver never count (pass 1)."""
+    cross-family call. Passes from before the waiver never count (pass 1).
+    A call run on a not-triggered gate (harmonic-forge#1641) is not the forced
+    call, so it never counts either."""
     done = _parse_time(entry.get("completed_at"))
     return (granted is not None and done is not None and done >= granted
-            and bool(entry.get("cross_family_ran")))
+            and bool(entry.get("cross_family_ran"))
+            and not entry.get("cross_family_unrequired"))
 
 
 def imc_stop(repo: str, issue: int, granted_at: str | None = None) -> str | None:

@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import functools
+import hashlib
 import json
 import os
 import re
@@ -552,6 +553,26 @@ def require_recorded_envelope(path: str) -> None:
             break
     if not envelopes or not valid:
         raise SystemExit("preclose-check: cross-family envelope is missing or unparsable")
+
+
+def envelope_digest(path: str) -> str:
+    """The sha256 of the envelope file's bytes (harmonic-forge#1641)."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError as exc:
+        raise SystemExit(f"preclose-check: cross-family envelope is unreadable: {exc}")
+
+
+def refuse_reused_envelope(prior: dict | None, digest: str) -> None:
+    """Refuse an envelope whose digest an earlier pass already recorded
+    (harmonic-forge#1641 sticky-wicket PATCH (b)). Every recorded pass counts,
+    across epochs: one call's envelope belongs to one pass."""
+    for number, entry in enumerate(preclose_passes.history(prior), start=1):
+        if entry.get("cross_family_envelope_sha256") == digest:
+            raise SystemExit(
+                f"preclose-check: this cross-family envelope (sha256 {digest[:12]}) was already "
+                f"recorded on pass {number} at {str(entry.get('sha'))[:12]}; a pass needs its own "
+                "cross-family call. Nothing recorded.")
 
 
 def _codex_verify_trace(native: object) -> bool:
@@ -1252,6 +1273,12 @@ def complete(args: argparse.Namespace) -> int:
     # is checked against the call record then too, not only when required.
     if args.envelope and (required or has_cross_family or unrequired):
         require_recorded_envelope(args.envelope)
+    # harmonic-forge#1641 sticky-wicket PATCH (b): an envelope already recorded
+    # on an earlier pass is not this pass's call. Required or not, refused
+    # here, before the grant is reserved.
+    envelope_sha = envelope_digest(args.envelope) if args.envelope else None
+    if envelope_sha:
+        refuse_reused_envelope(prior, envelope_sha)
     provenance = compute_provenance(args.envelope, args.not_triggered and not args.envelope,
                                     getattr(args, "own_model", None))
     check_provenance(required, provenance, unrequired=unrequired)
@@ -1281,6 +1308,8 @@ def complete(args: argparse.Namespace) -> int:
     if unrequired:
         # On the pass entry too: top-level keys do not survive carried().
         cost["cross_family_unrequired"] = True
+    if envelope_sha:
+        cost["cross_family_envelope_sha256"] = envelope_sha
     size =prior.get("refuters", 0) if prior else 0
     # The tier rides on the pass entry, the single carrier every reader uses
     # (#889 sticky-wicket PATCH): --tier, else the planned receipt's, else the
