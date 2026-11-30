@@ -117,6 +117,7 @@ import orphan_report  # noqa: E402  (hrse#2218: report-only, never changes a pos
 import _prod_run  # noqa: E402
 import _scenario_trace  # noqa: E402
 import _consumers_field  # noqa: E402  (harmonic-forge#1502)
+import _external_field  # noqa: E402  (harmonic-forge#1693)
 import _scratch, _dry_run_failures  # noqa: E402  (harmonic-forge#949, harmonic-forge#1544)
 import _manifest_compare  # noqa: E402  (harmonic-forge#1539)
 import _carry_forward  # noqa: E402  (harmonic-forge#1036)
@@ -129,7 +130,7 @@ import ci_outage  # noqa: E402  (harmonic-forge#1565)
 HANDOFF_HEADINGS = [
     "Issue", "Lane 3 Gate Variant", "Affected Files", "Root Cause / Entry Point",
     "Scenario Trace", "Design Alternatives Considered", "Load-Bearing Assumptions",
-    "Consumers and Equivalents", "Live Probe", "Delegated Judgment Calls", "Pre-Flight Preconditions",
+    "Consumers and Equivalents", "External Equivalents", "Live Probe", "Delegated Judgment Calls", "Pre-Flight Preconditions",
     "Implementation Spec",
     "Test Cases (for Lane 3)", "Read-Before-Edit Instruction", "Ambiguity Gate",
 ]
@@ -771,6 +772,14 @@ def validate_handoff(body: str, requires_preflight: bool) -> None:
     # question about what was run, which is not in the text (harmonic-forge#838
     # AC4: a regex fails both ways), so that stays pitch-inspection's check 6.
     refusal = _consumers_field.consumers_refusal(section_content(body, "Consumers and Equivalents"))
+    if refusal:
+        fail(refusal)
+    # harmonic-forge#1693: `External Equivalents` must carry one of two labeled
+    # forms (`Candidate: <name> — <verdict> — <why>` lines plus `Search:`, or
+    # `Not a build: <why>`). Only the FORM is checked here, after the consumers
+    # check so every earlier refusal keeps its cause. Whether the search ran and
+    # no `adopt` candidate was passed over is pitch-inspection's check 6.
+    refusal = _external_field.external_refusal(section_content(body, "External Equivalents"))
     if refusal:
         fail(refusal)
     # harmonic-forge#994: `Live Probe` is structure-only for the same reason,

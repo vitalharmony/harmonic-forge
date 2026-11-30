@@ -415,6 +415,8 @@ class RepoTargetTests(unittest.TestCase):
         body = "**Scope:** repo targeting test.\n**Next:** n/a.\n\n" + "\n".join(
             (f"### {heading}\nNo index entry applies.\nSearch: `git grep -n value`"
              if heading == "Consumers and Equivalents"
+             else f"### {heading}\nNot a build: fixture."  # harmonic-forge#1693
+             if heading == "External Equivalents"
              else f"### {heading}\nA documented value, per `git grep -n value` (l1_post.py:94), verified-live.")
             for heading in post.HANDOFF_HEADINGS
         )

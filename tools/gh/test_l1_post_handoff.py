@@ -24,18 +24,66 @@ class HandoffTests(unittest.TestCase):
 
     def _body(self, consumers: str) -> str:
         return "\n".join(
-            f"### {heading}\n{consumers if heading == 'Consumers and Equivalents' else 'A documented value, per `git grep -n value` (l1_post.py:94), verified-live.'}"
+            f"### {heading}\n{consumers if heading == 'Consumers and Equivalents' else self.EXTERNAL if heading == 'External Equivalents' else 'A documented value, per `git grep -n value` (l1_post.py:94), verified-live.'}"
             for heading in post.HANDOFF_HEADINGS
         )
 
     FILLER = "A documented value, per `git grep -n value` (l1_post.py:94), verified-live."
     CONSUMERS = "No index entry applies: none of these readers is indexed.\nSearch: `git grep -n value`"
+    EXTERNAL = "Not a build: fixture."  # harmonic-forge#1693
 
     def _with_trace(self, trace: str | None) -> str:
         """Every heading real, `Scenario Trace` set to `trace` (None drops it)."""
         return "\n".join(
-            f"### {h}\n{trace if h == 'Scenario Trace' else self.CONSUMERS if h == 'Consumers and Equivalents' else self.FILLER}"
+            f"### {h}\n{trace if h == 'Scenario Trace' else self.CONSUMERS if h == 'Consumers and Equivalents' else self.EXTERNAL if h == 'External Equivalents' else self.FILLER}"
             for h in post.HANDOFF_HEADINGS if h != "Scenario Trace" or trace is not None)
+
+    def _with_external(self, external: str | None) -> str:
+        """Every heading real, `External Equivalents` set to `external` (None drops it)."""
+        return "\n".join(
+            f"### {h}\n{external if h == 'External Equivalents' else self.CONSUMERS if h == 'Consumers and Equivalents' else self.FILLER}"
+            for h in post.HANDOFF_HEADINGS if h != "External Equivalents" or external is not None)
+
+    def _external_refused(self, external: str | None) -> str:
+        with self.assertRaises(SystemExit) as caught:
+            post.validate_handoff(self._with_external(external), requires_preflight=False)
+        return str(caught.exception)
+
+    # harmonic-forge#1693 AC2 / TC4 / TC6
+    def test_external_equivalents_sits_immediately_after_consumers(self) -> None:
+        headings = post.HANDOFF_HEADINGS
+        self.assertIn("External Equivalents", headings)
+        self.assertEqual(headings.index("External Equivalents"),
+                         headings.index("Consumers and Equivalents") + 1)
+
+    def test_external_equivalents_is_a_required_heading(self) -> None:
+        """TC4 hard case: valid in every other section, the heading absent."""
+        self.assertIn("handoff missing required headings: External Equivalents",
+                      self._external_refused(None))
+
+    # AC3 wiring, through validate_handoff (each asserts the field by name, so a
+    # body refused earlier for another cause cannot pass: kill check 7)
+    def test_external_free_prose_is_refused_naming_both_forms(self) -> None:
+        msg = self._external_refused("We looked around and found nothing suitable.")
+        self.assertIn("External Equivalents", msg)
+        self.assertIn("Candidate:", msg)
+        self.assertIn("Not a build:", msg)
+
+    def test_external_bad_verdict_is_refused_through_the_validator(self) -> None:
+        msg = self._external_refused("Candidate: pkg — maybe — unsure\nSearch: PyPI")
+        self.assertIn("External Equivalents", msg)
+        self.assertIn("maybe", msg)
+
+    def test_external_candidates_without_search_are_refused_through_the_validator(self) -> None:
+        msg = self._external_refused("Candidate: pkg — reject — too big")
+        self.assertIn("External Equivalents", msg)
+        self.assertIn("Search:", msg)
+
+    def test_external_valid_forms_are_accepted_through_the_validator(self) -> None:
+        post.validate_handoff(self._with_external("Candidate: pkg — adopt — fits\nSearch: PyPI, npm"),
+                              requires_preflight=False)
+        post.validate_handoff(self._with_external("Not a build: edits an existing owner."),
+                              requires_preflight=False)
 
     def test_scenario_trace_is_a_required_heading_after_root_cause(self) -> None:
         """harmonic-forge#920 AC1: absent, and the post is refused."""
@@ -257,7 +305,7 @@ class HandoffTests(unittest.TestCase):
         post.validate_handoff(body, requires_preflight=False)
     def test_template_with_real_content_is_accepted(self) -> None:
         body = "\n".join(
-            f"### {heading}\n{self.CONSUMERS if heading == 'Consumers and Equivalents' else self.FILLER}" for heading in post.HANDOFF_HEADINGS
+            f"### {heading}\n{self.CONSUMERS if heading == 'Consumers and Equivalents' else self.EXTERNAL if heading == 'External Equivalents' else self.FILLER}" for heading in post.HANDOFF_HEADINGS
         )
         post.validate_handoff(body, requires_preflight=False)
 

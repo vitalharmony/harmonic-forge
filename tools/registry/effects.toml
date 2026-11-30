@@ -1005,6 +1005,8 @@ path = "tools/gh/_etag_cache.py"
 [[library]]
 path = "tools/gh/_exempt_conflict.py"
 [[library]]
+path = "tools/gh/_external_field.py"
+[[library]]
 path = "tools/gh/_lane3_env.py"
 [[library]]
 path = "tools/gh/_manifest_compare.py"
