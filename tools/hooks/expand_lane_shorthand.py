@@ -1059,7 +1059,7 @@ def _authorize_park(prompt, session_id, lane, now) -> str:
         # looks the grant up by that key, so `H02621` would mint a grant nothing can use.
         # One rule with the hold's refusal text (harmonic-forge#1678): `parkable`.
         return (f"PARK REFUSED for {key}: write the issue number without leading zeros, "
-                "in ASCII digits, as the task-list entry does. No grant written.")
+                "as the task-list entry does. No grant written.")
     if not session_id:
         return (f"PARK REFUSED for {key}: the prompt carries no session id to bind the grant "
                 "to. No grant written.")

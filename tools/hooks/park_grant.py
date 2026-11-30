@@ -53,11 +53,11 @@ def parkable(key: str) -> bool:
     """Whether a `PARK <key>` line can mint a grant the hold will find for an
     entry keyed `key` (harmonic-forge#1678). The PARK parser and the hold's
     refusal text share this one rule: the grant is looked up by the entry's key
-    exactly, so a key with a leading zero, more than six digits, non-ASCII
-    digits or an unknown prefix has no PARK line that releases it."""
+    exactly, so a key with a leading zero, more than six digits or an unknown
+    prefix has no PARK line that releases it. Digits are `_KEY_RE`'s (and the
+    writer's) `\\d`, so a key the hold and `write` accept stays parkable
+    (reforge pass 1: an ASCII-only rule removed the only release for an H/F key)."""
     if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
-        return False
-    if not key.isascii():
         return False
     if key[1] == "0":
         return False
@@ -79,6 +79,12 @@ def _refuses_real_store() -> bool:
         return Path(state_dir()).resolve() == Path(REAL_PARK_DIR).resolve()
     except OSError:
         return True
+
+
+def session_ok(session: str) -> bool:
+    """Whether `write` accepts `session` as a grant's session id (harmonic-forge#1678
+    reforge pass 1): the hold names PARK only for a session a grant can bind to."""
+    return bool(session and _SESSION_RE.match(session))
 
 
 def _valid(session: str, key: str) -> bool:

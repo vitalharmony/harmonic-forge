@@ -767,7 +767,36 @@ class ParkEscape(Base):
                     self.assertEqual(hold.pretooluse_decide(self.update(1, "completed")),
                                      ("allow", ""))
                 run.assert_not_called()
-        self.assertEqual(named, ["D11"])
+        self.assertEqual(named, ["D11", "D\u0661\u0661"])
+
+    def test_a_unicode_digit_vitalharmony_key_is_still_parkable(self):
+        """Reforge pass 1 survivor 1: an H/F key has no '— closed' escape, so
+        PARK is its only release; main released `H１２`, and so must this."""
+        key = "H\uff11\uff12"
+        self.assertTrue(self.park_grant.parkable(key))
+        receipt = self.shorthand.authorize_park(f"PARK {key}", SESSION, "1")
+        self.assertTrue(receipt.startswith("PARK: "), receipt)
+        self.assertTrue(self.park_grant.usable(SESSION, key))
+
+    def test_park_is_not_named_for_a_session_the_writer_rejects(self):
+        """Reforge pass 1 survivor 2: a session id `write` refuses cannot get a
+        grant, so the deny names no PARK for it."""
+        self.entry(1, "D11 — drafting")
+        with mock.patch.object(self.park_grant, "_SESSION_RE", re.compile(r"^$")):
+            verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("D11 — closed", reason)
+        self.assertNotIn("PARK", reason)
+
+    def test_a_failing_markers_read_keeps_the_deny_text_and_names_no_park(self):
+        """Reforge pass 1 survivor 3: a markers read that raises (deep nesting)
+        never escapes pretooluse_decide; the escape text stays, PARK does not."""
+        self.entry(1, "D11 — drafting")
+        with mock.patch.object(owed, "markers", side_effect=RecursionError("deep")):
+            verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("D11 — closed", reason)
+        self.assertNotIn("PARK", reason)
 
     def test_rename_deny_names_no_park(self):
         """Operator D52: a PARK grant releases only a completion or deletion,
@@ -816,7 +845,8 @@ class ParkEscape(Base):
                 self.assertEqual(writes, self.park_grant.parkable(key), receipt)
                 if writes:
                     accepted.append(key)
-        self.assertEqual(accepted, ["H2621", "F1", "K123456", "D11"])
+        self.assertEqual(accepted, ["H2621", "F1", "K123456", "D11", "D\u0661\u0661",
+                                    "H\uff11\uff12"])
 
 
 class Park(Base):
