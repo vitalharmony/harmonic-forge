@@ -1064,7 +1064,11 @@ def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | Non
     # The full ref name, never bare `main`: a bare name resolves against
     # origin's refs in DWIM order, so a tag `main` there is fetched in place
     # of the branch and the ls-remote SHA never arrives (harmonic-forge#1650
-    # preclose pass 2). No destination: nothing local is written but FETCH_HEAD.
+    # preclose pass 2). No destination is given, but git still writes
+    # FETCH_HEAD and, under the default fetch refspec, opportunistically
+    # updates refs/remotes/origin/main; this function reads neither, only the
+    # ls-remote SHA. Accepted residual: origin's branch deleted between the
+    # ls-remote and this fetch is not re-checked against the advertised ref.
     proc = git(["fetch", "-q", "origin", "refs/heads/main"], repo)
     if proc.returncode != 0:
         return None, f"git fetch origin main failed: {_why(proc)}"
