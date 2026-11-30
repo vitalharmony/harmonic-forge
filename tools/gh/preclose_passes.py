@@ -378,17 +378,11 @@ _MARKER_CONFLICT_TYPES = {"CONFLICT (contents)"}
 _ALLOWED_NOTICE_TYPES = {"Auto-merging"}
 
 
-def _no_merge_driver(repo_dir, paths) -> str | None:
-    """None when no path in ``paths`` carries any `merge` attribute and the
-    repo configures neither `merge.default` nor any `merge.<name>.driver`,
-    else a refusal (harmonic-forge#1662 D58). `git check-attr` prints the same
-    `unspecified` for no attribute and for a literal `merge=unspecified`, and
-    `set` for both `merge` and `merge=set`; with no `merge.*.driver`
-    configured every one of those merges with the built-in text driver and
-    writes markers (probed on git 2.56.1), so the configuration is what is
-    refused, not the spelling. A `merge` attribute of any other value
-    (including `text`, `binary` and unset) refuses: D58 accepts only the
-    attribute-free shape."""
+def _merge_config_refusal(repo_dir) -> str | None:
+    """A refusal when the repo configures `merge.default` or any
+    `merge.<name>.driver`, else None (harmonic-forge#1662 D58, D72). Run BEFORE
+    `git merge-tree`: a configured driver is a shell command that the replay
+    itself would execute (post-verdict survivor, D72)."""
     default = run_git(repo_dir, "config", "--get", "merge.default")
     if default.returncode not in (0, 1):
         return "git config --get merge.default failed."
@@ -402,6 +396,23 @@ def _no_merge_driver(repo_dir, paths) -> str | None:
         return ("the repo configures a custom merge driver "
                 f"({drivers.stdout.split()[0]}): a conflict may be written without markers, so "
                 "this needs a new pass or the operator's call.")
+    return None
+
+
+def _no_merge_driver(repo_dir, paths) -> str | None:
+    """None when no path in ``paths`` carries any `merge` attribute and the
+    repo configures neither `merge.default` nor any `merge.<name>.driver`,
+    else a refusal (harmonic-forge#1662 D58). `git check-attr` prints the same
+    `unspecified` for no attribute and for a literal `merge=unspecified`, and
+    `set` for both `merge` and `merge=set`; with no `merge.*.driver`
+    configured every one of those merges with the built-in text driver and
+    writes markers (probed on git 2.56.1), so the configuration is what is
+    refused, not the spelling. A `merge` attribute of any other value
+    (including `text`, `binary` and unset) refuses: D58 accepts only the
+    attribute-free shape."""
+    config_refusal = _merge_config_refusal(repo_dir)
+    if config_refusal:
+        return config_refusal
     raw = _git_paths(repo_dir, "check-attr", "-z", "merge", "--", *sorted(paths))
     fields = raw.split("\0")[:-1] if raw else []
     if len(fields) != 3 * len(paths):
@@ -482,8 +493,19 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
                     f"({merges.stdout.split()[0][:12]}).")
         if run_git(repo_dir, "merge-base", "--is-ancestor", base, head).returncode != 0:
             return f"--base {base[:12]} is not an ancestor of --head {head[:12]}."
+        # D72: refuse a configured driver before the replay can execute it.
+        config_refusal = _merge_config_refusal(repo_dir)
+        if config_refusal:
+            return config_refusal
         replay = run_git(repo_dir, "merge-tree", "--write-tree", "-z", "--merge-base", rec_base,
                          new_base, rec_head, text=False)
+        # D72: any diagnostic (an invalid marker-size, a driver warning) means
+        # the replay is not the plain marker-written baseline D58 accepts.
+        if replay.stderr and replay.stderr.strip():
+            return ("git merge-tree printed a diagnostic during the replay ("
+                    f"{replay.stderr.decode(errors='replace').strip()[:200]}): only a "
+                    "diagnostic-free replay is accepted, so this needs a new pass or the "
+                    "operator's call.")
         if replay.returncode == 0:
             return ("the replay of the pass head onto the rebased base is clean, so there is no "
                     "conflict to resolve: a different tree is an unconflicted hand edit.")
@@ -518,8 +540,10 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         if conflicted != paths:
             return (f"the declared --resolved-path set {sorted(paths)} is not the replay's "
                     f"conflicted set {sorted(conflicted)}.")
-        raw = _git_paths(repo_dir, "diff-tree", "-r", "-z", "--no-renames", replay_tree,
-                         f"{base}^{{tree}}")
+        # D72: --ignore-submodules=none, so a submodule configured as ignored
+        # cannot hide an undeclared gitlink change.
+        raw = _git_paths(repo_dir, "diff-tree", "-r", "-z", "--no-renames",
+                         "--ignore-submodules=none", replay_tree, f"{base}^{{tree}}")
         records = [f for f in raw.split("\0") if f] if raw else []
         if len(records) % 2:
             return "git diff-tree output did not parse."
@@ -535,6 +559,14 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         for record in (f for f in numstat.split("\0") if f):
             if record.startswith("-\t"):
                 return f"the resolution of {record.split(chr(9), 2)[-1]} is binary."
+        # D72: a `diff` attribute can make git classify a binary file as text,
+        # so the resolved blobs are also read for a NUL byte directly.
+        for path in sorted(paths):
+            blob = run_git(repo_dir, "cat-file", "blob", f"{base}:{path}", text=False)
+            if blob.returncode != 0:
+                return f"git cat-file of the resolution of {path} failed."
+            if b"\0" in blob.stdout:
+                return f"the resolution of {path} is binary (it contains a NUL byte)."
         pairs = run_git(repo_dir, "range-diff", "--no-color", "-s", f"{rec_base}..{rec_head}",
                         f"{new_base}..{base}")
         if pairs.returncode != 0:

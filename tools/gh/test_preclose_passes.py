@@ -1136,6 +1136,68 @@ class ResolvedRebaseTests(ScratchRepo):
         message = self.refused(twin, declared, sha256=self.resolution_sha(twin, paths=tuple(declared)))
         self.assertIn("resolution of other.txt is identical to the unresolved replay", message)
 
+    # D72 (post-verdict after D58, hostile-author survivors).
+    def test_d72_a_configured_driver_is_refused_before_the_replay_runs_it(self) -> None:
+        """A merge.default driver configured after the hand rebase is a shell
+        command `git merge-tree` would execute; resolved_rebase refuses before
+        its own replay runs. `accepts_entry` (the merge hook's clean-replay
+        check, harmonic-forge#1077) runs merge-tree earlier on main too; it is
+        stubbed here so the test isolates this function's call, and that
+        pre-existing exposure is a recorded residual."""
+        self.two_passes()
+        self.move_main()
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        ran = self.repo / ".git" / "driver-ran"
+        git("config", "merge.keep.driver", f"touch '{ran}'; false", cwd=self.repo)
+        git("config", "merge.default", "keep", cwd=self.repo)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            message = self.refused(twin, ["shared.txt"], sha256="0" * 64)
+        self.assertIn("configures merge.default=keep", message)
+        self.assertFalse(ran.exists(), "the configured driver ran before the refusal")
+
+    def test_d72_a_replay_diagnostic_on_stderr_is_refused(self) -> None:
+        self.two_passes()
+        self.move_main()
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("shared.txt conflict-marker-size=notanumber\n")
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("printed a diagnostic during the replay", message)
+
+    def test_d72_diff_tree_never_honors_submodule_ignore(self) -> None:
+        calls = []
+        real = preclose_passes._git_paths
+
+        def spy(repo_dir, *args):
+            calls.append(args)
+            return real(repo_dir, *args)
+        twin = self.scenario()
+        with patch.object(preclose_passes, "_git_paths", side_effect=spy):
+            self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
+        diff_trees = [a for a in calls if a[:1] == ("diff-tree",)]
+        self.assertTrue(diff_trees)
+        self.assertTrue(all("--ignore-submodules=none" in a for a in diff_trees), diff_trees)
+
+    def test_d72_a_nul_resolution_forced_to_text_is_refused(self) -> None:
+        """A `diff` attribute makes git count the resolution as text; the NUL
+        read refuses it anyway."""
+        self.two_passes()
+        self.move_main()
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("shared.txt diff\n")
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_bytes(_lines("main 6 branch 6").encode() + b"\0tail\n")
+            git("add", "shared.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("contains a NUL byte", message)
+
     def test_tc22_a_merge_text_attribute_is_refused(self) -> None:
         """D58 (post-verdict survivor 2 narrowed): any merge attribute other than
         none refuses, the built-in `text` included."""
