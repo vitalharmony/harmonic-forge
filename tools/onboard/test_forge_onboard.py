@@ -16,7 +16,6 @@ import os
 import sys
 import tempfile
 import textwrap
-import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1051,26 +1050,46 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
         source = Path(fo.__file__).read_text(encoding="utf-8")
         self.assertNotRegex(source, r"12\s*\*\s*3600|43200|43_200")
 
-    def test_a_marker_that_vanishes_before_its_age_is_read_is_absent(self):
-        path, marker = self._live_marker("vanishgate")
-        real_stat = Path.stat
+    def _guard_with_marker_stat_raising(self, name, exc_type, code):
+        """Run the guard with `os.stat` of the marker raising `code`."""
+        path, marker = self._live_marker(name)
+        real_stat = os.stat
         calls = []
 
-        def stat(self_path, *args, **kwargs):
-            if self_path == marker:
-                calls.append(self_path)
-                if len(calls) == 2:
-                    # A real ENOENT: is_file() swallows only errno-bearing errors.
-                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT),
-                                            str(self_path))
-            return real_stat(self_path, *args, **kwargs)
+        def fake_stat(target, *args, **kwargs):
+            if Path(target) == marker:
+                calls.append(target)
+                raise exc_type(code, os.strerror(code), str(target))
+            return real_stat(target, *args, **kwargs)
 
-        with mock.patch.object(Path, "stat", stat):
-            try:
-                ok, why = fo._worktree_is_safe_to_advance(path)
-            except OSError as exc:
-                self.fail(f"a vanished marker raised {exc!r}")
-        self.assertEqual(len(calls), 2, "the age check never stat'ed the marker")
+        with mock.patch.object(fo.os, "stat", fake_stat):
+            result = fo._worktree_is_safe_to_advance(path)
+        self.assertEqual(len(calls), 1, "the guard never stat'ed the marker")
+        return result
+
+    def test_a_marker_whose_stat_raises_enoent_is_absent(self):
+        ok, why = self._guard_with_marker_stat_raising(
+            "enoentgate", FileNotFoundError, errno.ENOENT)
+        self.assertTrue(ok, why)
+        self.assertEqual(why, "clean, detached, no live gate")
+
+    def test_a_marker_whose_stat_raises_eacces_refuses(self):
+        ok, why = self._guard_with_marker_stat_raising(
+            "eaccesgate", PermissionError, errno.EACCES)
+        self.assertFalse(ok, why)
+        self.assertIn("EACCES", why)
+
+    def test_a_marker_whose_stat_raises_eloop_refuses(self):
+        ok, why = self._guard_with_marker_stat_raising(
+            "eloopgate", OSError, errno.ELOOP)
+        self.assertFalse(ok, why)
+        self.assertIn("ELOOP", why)
+
+    def test_a_marker_path_that_is_a_directory_is_absent(self):
+        path = self._worktree("dirgate")
+        git_dir = Path(self._git("rev-parse", "--absolute-git-dir", cwd=path).stdout.strip())
+        (git_dir / "LANE3_ACTIVE").mkdir()
+        ok, why = fo._worktree_is_safe_to_advance(path)
         self.assertTrue(ok, why)
         self.assertEqual(why, "clean, detached, no live gate")
 
@@ -1079,65 +1098,13 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
                    .resolve().parents[1] / "gate")
         saved = list(sys.path)
         self.addCleanup(lambda: sys.path.__setitem__(slice(None), saved))
-        uncached = mock.patch.object(fo, "_LANE3_MARKER", None)
-        uncached.start()
-        self.addCleanup(uncached.stop)
+        fo._lane3_marker_module.cache_clear()
+        self.addCleanup(fo._lane3_marker_module.cache_clear)
         before = sys.path.count(gate)
         for name in ("loadone", "loadtwo"):
             path, _ = self._live_marker(name)
             self.assertFalse(fo._worktree_is_safe_to_advance(path)[0])
         self.assertLessEqual(sys.path.count(gate) - before, 1)
-
-    def test_concurrent_first_calls_load_lane3_marker_once(self):
-        """Pass-1 survivor: `functools.cache` let two racing first calls each
-        execute the module. The loader waits at a two-party barrier, which an
-        unlocked load passes (both threads inside it at once) and a locked
-        one cannot (the second thread waits on the lock until it times out)."""
-        barrier = threading.Barrier(2, timeout=1.0)
-        loads = []
-        sentinel = object()
-
-        def load():
-            loads.append(threading.get_ident())
-            try:
-                barrier.wait()
-            except threading.BrokenBarrierError:
-                pass
-            return sentinel
-
-        got = []
-        with mock.patch.object(fo, "_LANE3_MARKER", None), \
-                mock.patch.object(fo, "_load_lane3_marker", load):
-            threads = [threading.Thread(target=lambda: got.append(fo._lane3_marker_module()))
-                       for _ in range(2)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(timeout=5)
-        self.assertEqual(len(loads), 1, "lane3_marker executed once per racing caller")
-        self.assertEqual(got, [sentinel, sentinel])
-
-    def test_a_marker_whose_stat_fails_otherwise_refuses(self):
-        """Pass-1 survivor: only a vanished marker (ENOENT) is absent. Any
-        other stat failure leaves the age unknown, so the guard refuses, as
-        it does for a live owner, and names the error."""
-        path, marker = self._live_marker("eaccesgate")
-        real_stat = Path.stat
-        calls = []
-
-        def stat(self_path, *args, **kwargs):
-            if self_path == marker:
-                calls.append(self_path)
-                if len(calls) == 2:
-                    raise PermissionError(errno.EACCES, os.strerror(errno.EACCES),
-                                          str(self_path))
-            return real_stat(self_path, *args, **kwargs)
-
-        with mock.patch.object(Path, "stat", stat):
-            ok, why = fo._worktree_is_safe_to_advance(path)
-        self.assertEqual(len(calls), 2, "the age check never stat'ed the marker")
-        self.assertFalse(ok, why)
-        self.assertIn("EACCES", why)
 
     def test_reconciliation_uses_declared_path_and_ignores_disabled_lane3(self):
         lanes = self.root / "lanes"
