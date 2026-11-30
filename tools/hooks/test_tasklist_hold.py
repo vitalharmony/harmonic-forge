@@ -178,13 +178,15 @@ class PreToolUse(Base):
         self.assertIn("harmonicarchitect", reason)
 
     def test_other_account_unreadable_deny_names_the_closed_rename(self):
-        """harmonic-forge#1678: the deny names the closed-subject rename, guarded,
-        and PARK; the rename and the completion after it are allowed."""
+        """harmonic-forge#1678 (reforge, D74): the deny names the closed-subject
+        rename, guarded, and never PARK; the rename and the completion after it
+        are allowed."""
         self.entry(1, "D11 — drafting")
         verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
         self.assertEqual(verdict, "deny")
-        for text in ("harmonicarchitect", "D11 — closed", "never infer", "PARK D11"):
+        for text in ("harmonicarchitect", "D11 — closed", "never infer"):
             self.assertIn(text, reason)
+        self.assertNotIn("PARK", reason)
         rename = self.update(1, None, subject="D11 — closed (not an issue)")
         self.assertEqual(hold.pretooluse_decide(rename), ("allow", ""))
         self.entry(1, "D11 — closed (not an issue)")
@@ -717,136 +719,6 @@ class OtherLanePostTests(Base):
                 mock.patch("sys.stderr", err):
             self.assertIsNone(owed.key_for("vitalharmony/hrse", 2384))
         self.assertIn("key resolve failed", err.getvalue())
-
-
-class ParkEscape(Base):
-    """harmonic-forge#1678 sticky-wicket PATCH: a deny text that names a way
-    out is walked through. Whenever the cross-account refusal names `PARK X`,
-    the real PARK parser is run on that line and the completion is retried;
-    when it names none, no PARK line could have released the entry."""
-
-    KEYS = ("D11", "D011", "D0", "D1234567", "D\u0661\u0661")
-
-    def setUp(self):
-        super().setUp()
-        import expand_lane_shorthand  # noqa: PLC0415
-        import park_grant  # noqa: PLC0415
-        self.shorthand = expand_lane_shorthand
-        self.park_grant = park_grant
-        patcher = mock.patch.object(park_grant, "PARK_STATE_DIR", self.tmp / "park")
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        env = mock.patch.dict(os.environ)
-        env.start()
-        self.addCleanup(env.stop)
-        os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
-
-    def reset(self):
-        for path in self.tasks.glob("*.json"):
-            path.unlink()
-
-    def test_every_named_park_line_releases_the_entry(self):
-        named = []
-        for key in self.KEYS:
-            with self.subTest(key=key):
-                self.reset()
-                self.entry(1, f"{key} — drafting")
-                verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
-                self.assertEqual(verdict, "deny")
-                self.assertIn(f"{key} — closed", reason)
-                lines = re.findall(r"`PARK ([^`]+)`", reason)
-                if not lines:
-                    self.assertNotIn("PARK", reason)
-                    self.assertFalse(self.park_grant.parkable(key))
-                    continue
-                named.append(key)
-                self.assertEqual(lines, [key])
-                receipt = self.shorthand.authorize_park(f"PARK {lines[0]}", SESSION, "1")
-                self.assertTrue(receipt.startswith("PARK: "), receipt)
-                with mock.patch.object(hold.subprocess, "run") as run:
-                    self.assertEqual(hold.pretooluse_decide(self.update(1, "completed")),
-                                     ("allow", ""))
-                run.assert_not_called()
-        self.assertEqual(named, ["D11", "D\u0661\u0661"])
-
-    def test_a_unicode_digit_vitalharmony_key_is_still_parkable(self):
-        """Reforge pass 1 survivor 1: an H/F key has no '— closed' escape, so
-        PARK is its only release; main released `H１２`, and so must this."""
-        key = "H\uff11\uff12"
-        self.assertTrue(self.park_grant.parkable(key))
-        receipt = self.shorthand.authorize_park(f"PARK {key}", SESSION, "1")
-        self.assertTrue(receipt.startswith("PARK: "), receipt)
-        self.assertTrue(self.park_grant.usable(SESSION, key))
-
-    def test_park_is_not_named_for_a_session_the_writer_rejects(self):
-        """Reforge pass 1 survivor 2: a session id `write` refuses cannot get a
-        grant, so the deny names no PARK for it."""
-        self.entry(1, "D11 — drafting")
-        with mock.patch.object(self.park_grant, "_SESSION_RE", re.compile(r"^$")):
-            verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
-        self.assertEqual(verdict, "deny")
-        self.assertIn("D11 — closed", reason)
-        self.assertNotIn("PARK", reason)
-
-    def test_a_failing_markers_read_keeps_the_deny_text_and_names_no_park(self):
-        """Reforge pass 1 survivor 3: a markers read that raises (deep nesting)
-        never escapes pretooluse_decide; the escape text stays, PARK does not."""
-        self.entry(1, "D11 — drafting")
-        with mock.patch.object(owed, "markers", side_effect=RecursionError("deep")):
-            verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
-        self.assertEqual(verdict, "deny")
-        self.assertIn("D11 — closed", reason)
-        self.assertNotIn("PARK", reason)
-
-    def test_rename_deny_names_no_park(self):
-        """Operator D52: a PARK grant releases only a completion or deletion,
-        so the deny for a rename away from the key never names one."""
-        self.entry(1, "D11 — drafting")
-        verdict, reason = hold.pretooluse_decide(
-            self.update(1, None, subject="drafting, no key"))
-        self.assertEqual(verdict, "deny")
-        self.assertIn("D11 — closed", reason)
-        self.assertNotIn("PARK", reason)
-
-    def test_owed_update_deny_names_no_park(self):
-        """Operator D52: while an entry update is owed for the key, a PARK
-        grant is kept and the removal still denied, so none is named."""
-        self.entry(1, "D11 — drafting")
-        self.assertTrue(owed.record("D11", "handoff", session=SESSION))
-        verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
-        self.assertEqual(verdict, "deny")
-        self.assertIn("D11 — closed", reason)
-        self.assertNotIn("PARK", reason)
-        owed.clear(SESSION, "D11")
-        verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
-        self.assertIn("`PARK D11`", reason)
-
-    def test_closed_rename_releases_every_key_shape(self):
-        for key in self.KEYS:
-            with self.subTest(key=key):
-                self.reset()
-                self.entry(1, f"{key} — drafting")
-                rename = self.update(1, None, subject=f"{key} — closed (not an issue)")
-                self.assertEqual(hold.pretooluse_decide(rename), ("allow", ""))
-                self.entry(1, f"{key} — closed (not an issue)")
-                with mock.patch.object(hold.subprocess, "run") as run:
-                    self.assertEqual(hold.pretooluse_decide(self.update(1, "completed")),
-                                     ("allow", ""))
-                run.assert_not_called()
-
-    def test_parser_and_parkable_accept_the_same_keys(self):
-        keys = ("H2621", "F1", "K123456", "D11", "D011", "D0", "H02621", "Z12",
-                "D1234567", "D\u0661\u0661", "H\uff11\uff12")
-        accepted = []
-        for key in keys:
-            with self.subTest(key=key):
-                receipt = self.shorthand.authorize_park(f"PARK {key}", SESSION, "1")
-                writes = receipt.startswith("PARK: ")
-                self.assertEqual(writes, self.park_grant.parkable(key), receipt)
-                if writes:
-                    accepted.append(key)
-        self.assertEqual(accepted, ["H2621", "F1", "K123456", "D11", "D\u0661\u0661",
-                                    "H\uff11\uff12"])
 
 
 class Park(Base):

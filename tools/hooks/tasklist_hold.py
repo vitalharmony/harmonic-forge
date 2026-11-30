@@ -209,30 +209,15 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
         reason = (f"{key}'s state could not be read ({exc}), so its last task-list "
                   f"entry stays. Update it to \"{SHAPE}\" instead.")
         if key[0] in OTHER_ACCOUNT:
-            # harmonic-forge#1678: name the existing way out (the closed-subject
-            # allow above), guarded so a real open issue is never closed by inference.
-            # PARK is named only for a key a PARK line can release: the grant is
-            # looked up by this exact key, and `park_grant.parkable` is the parser's
-            # own rule (sticky-wicket PATCH after preclose pass 2). It is named
-            # only where `_park_decide` would release it: a completion or
-            # deletion, with no entry update owed for the key (operator D52).
-            # Reforge pass 1: PARK is also named only for a session id a grant can
-            # bind to, and a failed markers read names no PARK rather than raising
-            # out of this deny (the escape text is kept either way).
-            import park_grant  # noqa: PLC0415
-            try:
-                releasable = (applied.get("status") in ("completed", "deleted")
-                              and not any(m.get("key") == key for m in owed.markers(session)))
-            except Exception:  # noqa: BLE001 -- the deny stands; only PARK is withheld
-                releasable = False
-            way_out = (f", or the operator's `PARK {key}` lets it leave"
-                       if releasable and park_grant.parkable(key)
-                       and park_grant.session_ok(session) else "")
+            # harmonic-forge#1678 (reforge, operator D74): name the existing way out,
+            # the closed-subject allow above, guarded so a real open issue is never
+            # closed by inference. Static text only: this deny never predicts what
+            # another hook (the PARK parser) will decide about a prompt not yet typed.
             reason += (f" {key}'s state cannot be read here, so rename it to \"{key} — closed\" "
                        "only when the subject was never an issue (an operator decision ID "
                        "shares the `D<N>` shape) or the operator has said "
                        f"{key} is closed, then complete it; never infer the close. Otherwise "
-                       f"keep the entry updated{way_out}.")
+                       "keep the entry updated.")
         return "deny", reason
     if closed and _closed_subject(key, stored):
         return "allow", ""
