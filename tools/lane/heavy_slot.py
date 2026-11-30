@@ -167,52 +167,66 @@ def ancestors(pid: int) -> list[int]:
 # --- state ------------------------------------------------------------------------
 
 
-def _try_flock(path: Path) -> bool:
-    """True when nobody holds `path`: its holder is gone."""
+def _probe(path: Path) -> str:
+    """"live" when someone holds `path`'s flock, "dead" when nobody does or it is
+    gone, "unknown" when the probe could not tell. An unknown result is never read
+    as dead or as held. The open is read-only, so it needs no write access and
+    never creates a missing path; it is non-blocking, so a FIFO cannot hang it. The
+    probe lock is shared, which an exclusive holder still blocks and which a
+    read-only descriptor may take where NFS refuses an exclusive one."""
     try:
-        with open(path, "a+") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(handle, fcntl.LOCK_UN)
-        return True
-    except BlockingIOError:
-        return False
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return "dead"
     except OSError:
-        return True
+        return "unknown"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return "dead"
+    except BlockingIOError:
+        return "live"
+    except OSError:
+        return "unknown"
+    finally:
+        os.close(fd)
 
 
 def live_holders(state: Path) -> list[dict]:
-    """Every live holder, removing the dead. A holder lives by its flock."""
+    """Every live holder, removing the dead. A holder lives by its flock, probed first."""
     out = []
     directory = state / "holders"
     directory.mkdir(parents=True, exist_ok=True)
     for path in sorted(directory.glob("*.json")):
+        probe = _probe(path.with_suffix(".lock"))
+        if probe == "dead":
+            path.unlink(missing_ok=True)
+            path.with_suffix(".lock").unlink(missing_ok=True)
+            continue
+        if probe == "unknown":
+            continue
         try:
             holder = json.loads(path.read_text())
         except (OSError, ValueError):
-            path.unlink(missing_ok=True)
             continue
         if not (isinstance(holder, dict)
                 and all(isinstance(holder.get(k), (int, float)) for k in ("cores", "gb", "admitted_at"))):
-            path.unlink(missing_ok=True)
-            path.with_suffix(".lock").unlink(missing_ok=True)
-            continue
-        if _try_flock(path.with_suffix(".lock")):
-            path.unlink(missing_ok=True)
-            path.with_suffix(".lock").unlink(missing_ok=True)
             continue
         out.append(holder)
     return out
 
 
 def _tickets(state: Path) -> list[Path]:
-    """Live tickets in arrival order. A dead waiter's ticket is removed, not waited on."""
+    """Live tickets in arrival order. A dead waiter's ticket is removed, not waited on;
+    an unknown one is neither removed nor waited on."""
     directory = state / "tickets"
     directory.mkdir(parents=True, exist_ok=True)
     live = []
     for path in sorted(directory.glob("*.ticket")):
-        if _try_flock(path):
+        probe = _probe(path)
+        if probe == "dead":
             path.unlink(missing_ok=True)
-        else:
+        elif probe == "live":
             live.append(path)
     return live
 
