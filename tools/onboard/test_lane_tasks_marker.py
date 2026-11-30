@@ -104,6 +104,84 @@ class FloorLane3BeginStampsOwner(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertFalse(self.marker.exists())
 
+    def stub_bin(self, name: str, script: str) -> str:
+        """A PATH whose `name` runs `script` ahead of the real one."""
+        bindir = self.home / "stub bin"
+        bindir.mkdir(exist_ok=True)
+        path = bindir / name
+        path.write_text("#!/bin/sh\n" + script, encoding="utf-8")
+        path.chmod(0o755)
+        return f"{bindir}{os.pathsep}{os.environ['PATH']}"
+
+    def run_with_path(self, path: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        env = {"PATH": path, "HOME": str(self.home), "HARMONIC_FORGE_ROOT": str(self.forge)}
+        return subprocess.run(["bash", "-c", floor_body("lane3-begin")], env=env,
+                              cwd=cwd or self.repo, capture_output=True, text=True, timeout=60)
+
+    def temp_files(self, git_dir: Path) -> list[str]:
+        return sorted(p.name for p in git_dir.iterdir() if p.name.startswith(".LANE3_ACTIVE."))
+
+    def test_p1_a_failed_rename_keeps_the_previous_marker_and_no_temp_file(self) -> None:
+        """pass-1 survivor 1: never a truncated marker. The new content lands
+        only by rename, so a failed rename (or the shell killed at that point)
+        leaves the previous marker, or none, and the temp file is removed."""
+        stub_forge(self.forge, "4242")
+        previous = "owner_pid=777\nstarted_at=2026-01-01T00:00:00+00:00\nworktree=/x\n"
+        scripts = {"fails": "exit 1\n", "killed": "kill -TERM $PPID\nsleep 5\nexit 1\n"}
+        for label, script in scripts.items():
+            for prior in (previous, None):
+                with self.subTest(label=label, prior=prior is not None):
+                    if prior is None:
+                        self.marker.unlink(missing_ok=True)
+                    else:
+                        self.marker.write_text(prior)
+                    proc = self.run_with_path(self.stub_bin("mv", script))
+                    self.assertNotEqual(proc.returncode, 0)
+                    if prior is None:
+                        self.assertFalse(self.marker.exists())
+                    else:
+                        self.assertEqual(self.marker.read_text(), prior)
+                    self.assertEqual(self.temp_files(self.marker.parent), [])
+
+    def test_p1_a_successful_write_leaves_no_temp_file(self) -> None:
+        stub_forge(self.forge, "4242")
+        self.marker.write_text("owner_pid=777\n")
+        proc = run_floor_lane3_begin(self.repo, self.forge, self.home)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.marker.read_text().startswith("owner_pid=4242\n"))
+        self.assertEqual(self.temp_files(self.marker.parent), [])
+
+    def test_p1_a_control_character_in_the_worktree_path_refuses(self) -> None:
+        """pass-1 survivor 2: a newline or carriage return in the path would
+        inject a second `owner_pid=` line; the floor refuses, writing nothing."""
+        stub_forge(self.forge, "4242")
+        for name in ("repo\nowner_pid=0", "repo\rowner_pid=0", "trailing newline\n"):
+            with self.subTest(name=name):
+                repo = self.home / name
+                subprocess.run(["git", "init", "-q", str(repo)], check=True)
+                proc = self.run_with_path(os.environ["PATH"], cwd=repo)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("contains a control character", proc.stderr)
+                self.assertFalse((repo / ".git" / "LANE3_ACTIVE").exists())
+                self.assertEqual(self.temp_files(repo / ".git"), [])
+
+    def test_p1_a_failing_date_refuses_with_no_marker(self) -> None:
+        """pass-1 survivor 3: `date` failing stops the task under `set -e`
+        even when it printed something; nothing is written."""
+        stub_forge(self.forge, "4242")
+        proc = self.run_with_path(self.stub_bin("date", "echo 2026-01-01T00:00:00+00:00\nexit 1\n"))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("marked Lane 3-active", proc.stdout)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.temp_files(self.marker.parent), [])
+
+    def test_p1_an_empty_date_refuses_with_no_marker(self) -> None:
+        stub_forge(self.forge, "4242")
+        proc = self.run_with_path(self.stub_bin("date", "exit 0\n"))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("could not read the start time", proc.stderr)
+        self.assertFalse(self.marker.exists())
+
     def test_ac6_lane3_end_is_unchanged(self) -> None:
         self.assertEqual(floor_body("lane3-end"),
                          'set -e\ngit_dir="$(git rev-parse --absolute-git-dir)"\n'

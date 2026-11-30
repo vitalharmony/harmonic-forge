@@ -198,12 +198,34 @@ if [ -z "$owner_pid" ] || [ "$owner_pid" = "0" ]; then
   exit 1
 fi
 git_dir="$(git rev-parse --absolute-git-dir)"
+# Each value is its own assignment so `set -e` stops on a failed command, and
+# an empty one refuses. A control character (newline, carriage return) in the
+# worktree path refuses: it would inject a second `owner_pid=` line. PWD is
+# checked too, because a substitution drops a path's trailing newlines.
+started_at="$(date -Iseconds)"
+worktree="$(pwd)"
+if [ -z "$started_at" ] || [ -z "$worktree" ]; then
+  echo "lane3-begin: could not read the start time or worktree path; refusing to write the marker" >&2
+  exit 1
+fi
+case "$worktree$PWD" in
+  *[[:cntrl:]]*)
+    echo "lane3-begin: the worktree path contains a control character; refusing to write the marker" >&2
+    exit 1
+    ;;
+esac
+# Atomic like check_lane3_ready.mark_active: a temp file in the git dir renamed
+# onto the marker, so a reader never sees a truncated marker, and the temp file
+# is removed if anything fails before the rename.
+tmp="$(mktemp "$git_dir/.LANE3_ACTIVE.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
 {{
   echo "owner_pid=$owner_pid"
-  echo "started_at=$(date -Iseconds)"
-  echo "worktree=$(pwd)"
-}} > "$git_dir/LANE3_ACTIVE"
-echo "lane3-begin: $(pwd) marked Lane 3-active"
+  echo "started_at=$started_at"
+  echo "worktree=$worktree"
+}} > "$tmp"
+mv -f "$tmp" "$git_dir/LANE3_ACTIVE"
+echo "lane3-begin: $worktree marked Lane 3-active"
 \'\'\'
 ''',
     "lane3-end": '''[tasks.lane3-end]
