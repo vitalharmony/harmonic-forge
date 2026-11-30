@@ -769,6 +769,29 @@ class ParkEscape(Base):
                 run.assert_not_called()
         self.assertEqual(named, ["D11"])
 
+    def test_rename_deny_names_no_park(self):
+        """Operator D52: a PARK grant releases only a completion or deletion,
+        so the deny for a rename away from the key never names one."""
+        self.entry(1, "D11 — drafting")
+        verdict, reason = hold.pretooluse_decide(
+            self.update(1, None, subject="drafting, no key"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("D11 — closed", reason)
+        self.assertNotIn("PARK", reason)
+
+    def test_owed_update_deny_names_no_park(self):
+        """Operator D52: while an entry update is owed for the key, a PARK
+        grant is kept and the removal still denied, so none is named."""
+        self.entry(1, "D11 — drafting")
+        self.assertTrue(owed.record("D11", "handoff", session=SESSION))
+        verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("D11 — closed", reason)
+        self.assertNotIn("PARK", reason)
+        owed.clear(SESSION, "D11")
+        verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertIn("`PARK D11`", reason)
+
     def test_closed_rename_releases_every_key_shape(self):
         for key in self.KEYS:
             with self.subTest(key=key):
