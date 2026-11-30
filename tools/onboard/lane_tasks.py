@@ -184,11 +184,25 @@ fi
 git --no-pager log -1 --format="gate-checkout: now at %h %s"
 \'\'\'
 ''',
-    "lane3-begin": '''[tasks.lane3-begin]
+    "lane3-begin": f'''[tasks.lane3-begin]
 description = "Lane 3: mark this worktree as actively filling Lane 3, unlocking gate-checkout for the next 12 hours (harmonic-forge#138). Run once per Lane 3 session, from the worktree you're gating in, before using it."
 run = \'\'\'
+set -e
+# harmonic-forge#1689: the marker names this session's owner pid, resolved by
+# the same function the marker's readers use, or forge_onboard's advance guard
+# (hrse#1757) reads it as ownerless and advances a worktree mid-gate. No owner
+# refuses rather than writing a marker that disables the guard.
+{ROOT_PRELUDE}owner_pid="$(python3 {PLATFORM}/tools/lane/lane3_marker.py --print-owner)"
+if [ -z "$owner_pid" ] || [ "$owner_pid" = "0" ]; then
+  echo "lane3-begin: could not resolve this session's owner pid; refusing to write a marker that would disable the advance guard" >&2
+  exit 1
+fi
 git_dir="$(git rev-parse --absolute-git-dir)"
-touch "$git_dir/LANE3_ACTIVE"
+{{
+  echo "owner_pid=$owner_pid"
+  echo "started_at=$(date -Iseconds)"
+  echo "worktree=$(pwd)"
+}} > "$git_dir/LANE3_ACTIVE"
 echo "lane3-begin: $(pwd) marked Lane 3-active"
 \'\'\'
 ''',

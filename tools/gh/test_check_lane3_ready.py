@@ -198,6 +198,81 @@ class MarkActiveTests(unittest.TestCase):
             self.assertTrue(marker.exists(), "lane3-begin -- --help deleted a live marker")
 
 
+class MarkActiveOwnerTests(unittest.TestCase):
+    """harmonic-forge#1689: the marker names its owner, so forge_onboard's
+    advance guard (hrse#1757) can see a live gate."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.git_dir = Path(self.tmp.name)
+        self.marker = self.git_dir / "LANE3_ACTIVE"
+        patch = mock.patch.object(c, "_marker", return_value=self.marker)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _fields(self) -> dict[str, str]:
+        return dict(line.split("=", 1) for line in self.marker.read_text().splitlines())
+
+    def test_ac1_marker_names_owner_start_and_worktree(self):
+        c.mark_active(owner=4242)
+        text = self.marker.read_text()
+        self.assertTrue(text.endswith("\n"))
+        fields = self._fields()
+        self.assertEqual(list(fields), ["owner_pid", "started_at", "worktree"])
+        self.assertEqual(fields["owner_pid"], "4242")
+        from datetime import datetime  # noqa: PLC0415
+        self.assertIsNotNone(datetime.fromisoformat(fields["started_at"]).tzinfo)
+        self.assertEqual(fields["worktree"], str(Path.cwd().resolve()))
+        self.assertEqual([p.name for p in self.git_dir.iterdir()], ["LANE3_ACTIVE"])
+
+    def test_ac1_default_owner_is_lane3_marker_session_owner(self):
+        sys.path.insert(0, str(Path(c.__file__).resolve().parents[1] / "lane"))
+        import lane3_marker  # noqa: PLC0415
+        with mock.patch.object(lane3_marker, "session_owner", return_value=31337) as owner:
+            c.mark_active()
+        owner.assert_called_once_with()
+        self.assertEqual(self._fields()["owner_pid"], "31337")
+
+    def test_ac2_no_owner_refuses_and_writes_nothing(self):
+        for missing in (None, 0):
+            with self.subTest(owner=missing), \
+                 mock.patch.object(c, "_session_owner", return_value=missing), \
+                 mock.patch("sys.stderr", new_callable=__import__("io").StringIO) as err:
+                with self.assertRaises(SystemExit) as raised:
+                    c.mark_active()
+                self.assertNotEqual(raised.exception.code, 0)
+                self.assertIn("could not resolve this session's owner pid", err.getvalue())
+                self.assertEqual(list(self.git_dir.iterdir()), [])
+
+    def test_ac2_readiness_refusal_writes_nothing(self):
+        # harmonic-forge#1117 preserved: mark_active itself (not a mock) is
+        # never reached when the readiness check refuses.
+        import _preflight  # noqa: PLC0415
+        with mock.patch.object(_preflight, "require", return_value=None), \
+             mock.patch.object(c, "_session_owner", return_value=4242), \
+             mock.patch.object(c, "current_repo", return_value="vitalharmony/hrse"), \
+             mock.patch.object(c, "issue_for_branch", return_value=1), \
+             mock.patch.object(c, "current_branch", return_value="fix/1-x"), \
+             mock.patch.object(c, "fetch_comments",
+                               return_value=[_comment(1, "sweep", "2026-08-15T10:00:00Z")]), \
+             mock.patch.object(c, "current_head_sha", return_value=DEFAULT_SHA):
+            with self.assertRaises(SystemExit):
+                c.main(["--mark-active"])
+        self.assertEqual(list(self.git_dir.iterdir()), [])
+
+    def test_ac1_failed_rename_leaves_no_temp_file(self):
+        with mock.patch.object(c.os, "replace", side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                c.mark_active(owner=4242)
+        self.assertEqual(list(self.git_dir.iterdir()), [])
+
+    def test_ac1_rename_replaces_an_existing_marker(self):
+        self.marker.write_text("stale\n")
+        c.mark_active(owner=4242)
+        self.assertEqual(self._fields()["owner_pid"], "4242")
+
+
 class MainReadinessTests(unittest.TestCase):
     """End-to-end main() against mocked branch/repo/comments -- the actual
     refusal logic this check exists to add."""

@@ -1009,6 +1009,53 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
         ok, why = fo._worktree_is_safe_to_advance(path)
         self.assertTrue(ok, why)
 
+    def _write_marker_with(self, writer: str, path: Path, owner: int) -> Path:
+        """harmonic-forge#1689: a marker written by a real writer, the owner pid
+        passed in rather than read from the test runner's process tree."""
+        git_dir = Path(self._git("rev-parse", "--absolute-git-dir", cwd=path).stdout.strip())
+        marker = git_dir / "LANE3_ACTIVE"
+        if writer == "check_lane3_ready":
+            import importlib.util  # noqa: PLC0415
+            spec = importlib.util.spec_from_file_location(
+                "check_lane3_ready_1689", HERE.parent / "gh" / "check_lane3_ready.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            with mock.patch.object(module, "_marker", return_value=marker), \
+                 mock.patch("sys.stderr", new_callable=io.StringIO):
+                module.mark_active(owner=owner)
+        else:
+            import test_lane_tasks_marker as floor  # noqa: PLC0415
+            forge = self.root / f"forge-{owner}"
+            floor.stub_forge(forge, str(owner))
+            proc = floor.run_floor_lane3_begin(path, forge, self.root)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(marker.is_file())
+        return marker
+
+    def test_ac4_both_writers_markers_engage_the_advance_guard(self):
+        live, dead = os.getpid(), 999999999
+        for writer in ("check_lane3_ready", "floor"):
+            with self.subTest(writer=writer, owner="live"):
+                path = self._worktree(f"{writer}-live")
+                self._write_marker_with(writer, path, live)
+                ok, why = fo._worktree_is_safe_to_advance(path)
+                self.assertFalse(ok)
+                self.assertIn(f"LANE3_ACTIVE held by live pid {live}", why)
+            with self.subTest(writer=writer, owner="dead"):  # control, not a kill
+                path = self._worktree(f"{writer}-dead")
+                self._write_marker_with(writer, path, dead)
+                ok, why = fo._worktree_is_safe_to_advance(path)
+                self.assertTrue(ok, why)
+
+    def test_ac5_marker_owner_reads_both_writers(self):
+        sys.path.insert(0, str(HERE.parent / "lane"))
+        import lane3_marker  # noqa: PLC0415
+        for writer, owner in (("check_lane3_ready", 4242), ("floor", 5151)):
+            with self.subTest(writer=writer):
+                path = self._worktree(f"{writer}-roundtrip")
+                marker = self._write_marker_with(writer, path, owner)
+                self.assertEqual(lane3_marker.marker_owner(marker), owner)
+
     def test_a_malformed_marker_does_not_block(self):
         path = self._worktree("badmarker")
         git_dir = Path(self._git("rev-parse", "--absolute-git-dir", cwd=path).stdout.strip())
