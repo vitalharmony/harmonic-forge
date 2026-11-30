@@ -41,6 +41,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1034,16 +1035,16 @@ def _why(proc: subprocess.CompletedProcess) -> str:
 def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | None, str]:
     """`(sha, "")`, or `(None, reason)`; never raises (harmonic-forge#1650).
 
-    origin's `refs/heads/main` as `git ls-remote` reports it (exact ref name,
-    one line, a full SHA). With `fetch`, it is then fetched, `cat-file -e`
-    proves the commit is here, and FETCH_HEAD must be that commit or a
-    descendant of it. The local `refs/remotes/origin/main` is never read: it
-    can be stale (exit 0 at the wrong commit) or absent (a single-branch
-    clone), the NC2 rule `tools/lane/_lane_refresh.sh` follows
-    (harmonic-forge#322). If origin's main is fast-forwarded between
-    ls-remote and fetch, the ls-remote commit is still on it and is the one
-    returned; if it is force-pushed past that commit, the resolve fails
-    rather than returning a commit origin no longer contains.
+    Without `fetch`: origin's `refs/heads/main` as `git ls-remote` reports it
+    (exact ref name, one line, a full SHA). With `fetch`: the same ls-remote
+    runs first (its failures name a missing branch), then origin's
+    `refs/heads/main` is fetched into a per-call temporary ref, and the SHA
+    returned is that ref's, its commit proven present with `cat-file -e`;
+    the temporary ref is always deleted. That is origin's main as this fetch
+    read it, with its objects here. The local `refs/remotes/origin/main` and
+    FETCH_HEAD are never read: the first can be stale or absent (a
+    single-branch clone, harmonic-forge#322), and both are shared with any
+    other fetch in the checkout.
 
     `git` is the runner, looked up at call time (`_git` by default); the
     installer passes its own module's name so a test patching it still
@@ -1063,35 +1064,31 @@ def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | Non
     sha = exact[0]
     if not fetch:
         return sha, ""
-    # The full ref name, never bare `main`: a bare name resolves against
-    # origin's refs in DWIM order, so a tag `main` there is fetched in place
-    # of the branch and the ls-remote SHA never arrives (harmonic-forge#1650
-    # preclose pass 2). No destination is given, but git still writes
-    # FETCH_HEAD and, under the default fetch refspec, opportunistically
-    # updates refs/remotes/origin/main; this function never reads the latter,
-    # and reads FETCH_HEAD only to confirm the ls-remote SHA below. A branch
-    # deleted or force-pushed between the ls-remote and this fetch fails: the
-    # fetch errors, or FETCH_HEAD no longer contains the ls-remote SHA.
-    proc = git(["fetch", "-q", "origin", "refs/heads/main"], repo)
-    if proc.returncode != 0:
-        return None, f"git fetch origin main failed: {_why(proc)}"
-    proc = git(["cat-file", "-e", f"{sha}^{{commit}}"], repo)
-    if proc.returncode != 0:
-        return None, f"origin/main {sha} is not here after git fetch origin main ({_why(proc)})"
-    # `cat-file -e` proves only that the commit is here, which it already is
-    # in any clone that fetched it before. FETCH_HEAD is what THIS fetch
-    # delivered (harmonic-forge#1650 reforge pass 1): a fast-forward since the
-    # ls-remote keeps the ls-remote SHA as its ancestor, still on origin's
-    # main, and that SHA is returned; a force-push that dropped it fails, and
-    # a rerun resolves the new head.
-    proc = git(["rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}"], repo)
-    fetched = proc.stdout.strip() if proc.returncode == 0 else ""
-    if fetched != sha and (not fetched or git(["merge-base", "--is-ancestor", sha, fetched],
-                                              repo).returncode != 0):
-        return None, (f"origin/main moved between git ls-remote ({sha}) and git fetch origin main "
-                      f"({fetched or 'no FETCH_HEAD'}), and the fetched head does not contain it; "
-                      "rerun to resolve its new head")
-    return sha, ""
+    # Reforge epoch 2 (harmonic-forge#1650 sticky-wicket REFORGE): the SHA
+    # returned is the one THIS fetch wrote, into a ref no other process
+    # writes, never the ls-remote SHA checked afterwards against shared state
+    # (a local object, FETCH_HEAD). The source is the full ref name, never
+    # bare `main`, which resolves in DWIM order and fetches a tag `main` in
+    # place of the branch. If origin's main moved since the ls-remote, the
+    # fetched commit is its current tip and is the one returned; that is not
+    # an error. A move after this fetch is outside what a client can see.
+    temp_ref = f"refs/forge-onboard/resolve/{uuid.uuid4().hex}"
+    try:
+        proc = git(["fetch", "-q", "--no-tags", "origin", f"+refs/heads/main:{temp_ref}"], repo)
+        if proc.returncode != 0:
+            return None, f"git fetch origin main failed: {_why(proc)}"
+        proc = git(["rev-parse", "--verify", "-q", f"{temp_ref}^{{commit}}"], repo)
+        fetched = proc.stdout.strip() if proc.returncode == 0 else ""
+        if not _SHA.match(fetched):
+            return None, (f"origin/main {sha} is not here after git fetch origin main "
+                          f"({_why(proc) if proc.returncode else 'no fetched ref'})")
+        proc = git(["cat-file", "-e", f"{fetched}^{{commit}}"], repo)
+        if proc.returncode != 0:
+            return None, (f"origin/main {fetched} is not here after git fetch origin main "
+                          f"({_why(proc)})")
+        return fetched, ""
+    finally:
+        git(["update-ref", "-d", temp_ref], repo)
 
 
 def remote_main_resolver(repo: Path, *, fetch: bool):

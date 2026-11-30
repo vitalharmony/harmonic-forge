@@ -1561,29 +1561,35 @@ class RemoteMainShaTests(Base):
         self.assertFalse(self.lane3.exists())
         self.assertEqual(self.head(self.lane2), before)
 
-    def test_t10_a_force_push_between_ls_remote_and_fetch_fails_the_resolve(self) -> None:
-        """Reforge pass 1 survivor (harmonic-forge#1650): the clone already holds
-        B, ls-remote reports B, then origin's main is force-pushed back to A
-        before the fetch. `cat-file -e B` passes (B is local), so only the
-        FETCH_HEAD comparison catches that B is no longer origin's main."""
+    def _t10_pair(self, root: Path):
+        """An upstream with commits a then b on main, and a clone holding b."""
+        def g(*args, cwd):
+            return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],
+                                  cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        up = root / "up"
+        up.mkdir()
+        g("init", "-q", "-b", "main", cwd=up)
+        (up / "f").write_text("1")
+        g("add", "-A", cwd=up)
+        g("commit", "-qm", "a", cwd=up)
+        a = g("rev-parse", "HEAD", cwd=up)
+        (up / "f").write_text("2")
+        g("commit", "-qam", "b", cwd=up)
+        b = g("rev-parse", "HEAD", cwd=up)
+        g("clone", "-q", str(up), str(root / "clone"), cwd=root)
+        return g, up, root / "clone", a, b
+
+    def _temp_refs(self, g, clone) -> str:
+        return g("for-each-ref", "refs/forge-onboard/", cwd=clone)
+
+    def test_t10_a_force_push_between_ls_remote_and_fetch_returns_the_fetched_tip(self) -> None:
+        """Reforge epoch 2 (harmonic-forge#1650): the clone already holds b,
+        ls-remote reports b, then origin's main is force-pushed back to a
+        before the fetch. The SHA returned is the one the fetch read (a), never
+        the ls-remote SHA checked against local objects; no temporary ref is
+        left behind."""
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-
-            def g(*args, cwd):
-                return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],
-                                      cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
-
-            up = root / "up"
-            up.mkdir()
-            g("init", "-q", "-b", "main", cwd=up)
-            (up / "f").write_text("1")
-            g("add", "-A", cwd=up)
-            g("commit", "-qm", "a", cwd=up)
-            a = g("rev-parse", "HEAD", cwd=up)
-            (up / "f").write_text("2")
-            g("commit", "-qam", "b", cwd=up)
-            b = g("rev-parse", "HEAD", cwd=up)
-            g("clone", "-q", str(up), str(root / "clone"), cwd=root)  # the clone holds b
+            g, up, clone, a, b = self._t10_pair(Path(tmp))
             real_git = fo._git
 
             def force_push_during_fetch(args, cwd):
@@ -1592,12 +1598,46 @@ class RemoteMainShaTests(Base):
                 return real_git(args, cwd)
 
             with mock.patch.object(fo, "_git", side_effect=force_push_during_fetch):
-                sha, reason = fo.resolve_remote_main(root / "clone", fetch=True)
+                self.assertEqual(fo.resolve_remote_main(clone, fetch=True), (a, ""))
+            self.assertEqual(self._temp_refs(g, clone), "")
+
+    def test_t11_fetch_head_overwritten_after_the_fetch_does_not_change_the_result(self) -> None:
+        """The pass-2 survivor: another fetch overwriting FETCH_HEAD after the
+        resolver's fetch, with a ref holding the commit origin dropped, never
+        reaches the result, because FETCH_HEAD is never read."""
+        with tempfile.TemporaryDirectory() as tmp:
+            g, up, clone, a, b = self._t10_pair(Path(tmp))
+            g("branch", "keep-b", b, cwd=up)
+            g("reset", "-q", "--hard", a, cwd=up)  # origin's main drops b
+            real_git = fo._git
+
+            def concurrent_fetch(args, cwd):
+                result = real_git(args, cwd)
+                if args[:1] == ["fetch"]:
+                    g("fetch", "-q", "origin", "refs/heads/keep-b", cwd=clone)  # FETCH_HEAD = b
+                return result
+
+            with mock.patch.object(fo, "_git", side_effect=concurrent_fetch):
+                self.assertEqual(fo.resolve_remote_main(clone, fetch=True), (a, ""))
+            self.assertEqual(g("rev-parse", "FETCH_HEAD", cwd=clone), b)
+            self.assertEqual(self._temp_refs(g, clone), "")
+
+    def test_t12_a_failed_fetch_removes_the_temporary_ref(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            g, up, clone, a, b = self._t10_pair(Path(tmp))
+            real_git = fo._git
+
+            def fetch_writes_then_fails(args, cwd):
+                result = real_git(args, cwd)
+                if args[:1] == ["fetch"]:
+                    return subprocess.CompletedProcess(args, 1, "", "simulated network drop")
+                return result
+
+            with mock.patch.object(fo, "_git", side_effect=fetch_writes_then_fails):
+                sha, reason = fo.resolve_remote_main(clone, fetch=True)
             self.assertIsNone(sha)
-            self.assertIn(f"origin/main moved between git ls-remote ({b})", reason)
-            self.assertIn(f"git fetch origin main ({a})", reason)
-            # Without the race the same clone resolves origin's current main.
-            self.assertEqual(fo.resolve_remote_main(root / "clone", fetch=True), (a, ""))
+            self.assertIn("git fetch origin main failed: simulated network drop", reason)
+            self.assertEqual(self._temp_refs(g, clone), "")
 
     def test_t7_a_gate_that_starts_during_the_resolve_is_never_checked_out_under(self) -> None:
         """Preclose pass 1 survivor (hrse#1757 class): the resolve's ls-remote and
@@ -1619,7 +1659,7 @@ class RemoteMainShaTests(Base):
 
         with mock.patch.object(fo, "_git", side_effect=gate_starts_during_fetch):
             checks = self.worktree_checks(fo.advance_stale_worktrees(self.project(self.clone)))
-        self.assertIn(["fetch", "-q", "origin", "refs/heads/main"], calls)  # the resolve did run
+        self.assertTrue([c for c in calls if c[:1] == ["fetch"]], calls)  # the resolve did run
         self.assertEqual(checks["worktree thing-lane2"].status, fo.FAIL, checks)
         self.assertEqual(checks["worktree thing-lane2"].detail,
                          f"stale, NOT advanced: LANE3_ACTIVE held by live pid {os.getpid()}")
