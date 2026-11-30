@@ -13,7 +13,6 @@ does for `MARKER_DIR` — reassigning `Path.home()` would not reach it.
 """
 from __future__ import annotations
 
-import calendar
 import json
 import subprocess
 import sys
@@ -30,7 +29,6 @@ import enforce_handoff_owed as hook  # noqa: E402
 import handoff_owed  # noqa: E402
 
 REPO = "vitalharmony/harmonic-forge"
-_REAL_READ_ISSUE = handoff_owed.read_issue
 GH_ISSUE = Path(__file__).resolve().parent.parent / "gh" / "gh_issue.py"
 
 
@@ -42,12 +40,6 @@ class _TempStore(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self._tmp.cleanup)
-        # harmonic-forge#1691: decide() reads each owed issue; no test reaches
-        # the network. An unreadable issue keeps the record, as before #1691.
-        reader = mock.patch.object(handoff_owed, "read_issue",
-                                   return_value=(None, "stubbed: no network in tests"))
-        reader.start()
-        self.addCleanup(reader.stop)
 
     def block_reason(self, session: str) -> str:
         verdict, reason = hook.decide({"session_id": session})
@@ -499,128 +491,35 @@ FOOTER = ("<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc1234; body-sh
 HANDOFF = "## Handoff\n\nbody\n\n" + FOOTER
 
 
-def _issue(state="open", created="2026-11-29T10:00:00Z", comments=()):
-    return {"state": state, "created_at": created, "comments": list(comments)}
+class F1691HookReadsNothing(_TempStore):
+    """harmonic-forge#1691 (reforge, D62): the Stop hook makes no network read
+    and drops nothing on its own; route 3 names the sanctioned clear (AC4)."""
 
-
-class F1691SelfCheck(_TempStore):
-    """harmonic-forge#1691 AC1/AC2/AC4: the hook drops a record its issue
-    contradicts, keeps one it cannot check, and names the sanctioned clear."""
-
-    RECORDED = calendar.timegm(time.strptime("2026-11-29T10:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
-
-    def _owe(self, issue: int = 2615, session: str = "s1") -> None:
-        handoff_owed.record(REPO, issue, "u", key=session, now=self.RECORDED)
-
-    def _decide(self, reader, session: str = "s1"):
-        with mock.patch("sys.stderr") as err:
-            verdict = hook.decide({"session_id": session}, read=reader)
-        note = "".join(c.args[0] for c in err.write.call_args_list)
-        return verdict, note
-
-    def test_a_closed_issue_is_dropped_with_a_note(self):
-        self._owe()
-        (verdict, _), note = self._decide(lambda r, i, t: (_issue(state="closed"), ""))
-        self.assertEqual(verdict, "allow")
-        self.assertIn(f"{REPO}#2615", note)
-        self.assertIn("closed", note)
-        self.assertEqual(handoff_owed.outstanding("s1"), [])
-
-    def test_an_issue_with_a_posted_handoff_is_dropped(self):
-        self._owe()
-        (verdict, _), note = self._decide(
-            lambda r, i, t: (_issue(comments=["hi", HANDOFF]), ""))
-        self.assertEqual(verdict, "allow")
-        self.assertIn("posted handoff", note)
-
-    def test_an_issue_created_long_before_the_record_is_dropped(self):
-        self._owe()
-        (verdict, _), note = self._decide(
-            lambda r, i, t: (_issue(created="2026-11-29T09:40:00Z"), ""))
-        self.assertEqual(verdict, "allow")
-        self.assertIn("20 min before the record", note)
-
-    def test_a_fresh_genuine_record_still_blocks(self):
-        """Created 5 s before its record: what every real filing looks like."""
-        self._owe()
-        (verdict, reason), note = self._decide(
-            lambda r, i, t: (_issue(created="2026-11-29T09:59:55Z",
-                                    comments=["a quoted <!-- l1-post v1; kind=handoff; --> x\nmore"]), ""))
+    def test_the_hook_never_reads_the_issue(self):
+        handoff_owed.record(REPO, 2615, "u", key="s1")
+        with mock.patch.object(handoff_owed, "read_issue",
+                               side_effect=AssertionError("the hook read the network")) as reader, \
+             mock.patch.object(handoff_owed.subprocess, "run",
+                               side_effect=AssertionError("the hook ran gh")) as run:
+            verdict, reason = hook.decide({"session_id": "s1"})
         self.assertEqual(verdict, "block")
         self.assertIn("#2615", reason)
-        self.assertEqual(note, "")
+        reader.assert_not_called()
+        run.assert_not_called()
         self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
-
-    def test_a_read_failure_keeps_the_record(self):
-        """AC2: a shim refusal (exit 3) never drops a record."""
-        self._owe()
-        (verdict, _), _note = self._decide(
-            lambda r, i, t: (None, "`gh api` exited 3 (gh-shim: refused, REST core budget low)"))
-        self.assertEqual(verdict, "block")
-        self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
-
-    def test_an_empty_read_or_a_raising_reader_keeps_the_record(self):
-        def boom(r, i, t):
-            raise RuntimeError("offline")
-        for reader in (lambda r, i, t: ({}, ""), lambda r, i, t: (None, ""), boom):
-            with self.subTest(reader=reader):
-                self._owe()
-                (verdict, _), _note = self._decide(reader)
-                self.assertEqual(verdict, "block")
-
-    def test_at_most_three_issues_are_read_per_stop(self):
-        for issue in (1, 2, 3, 4):
-            self._owe(issue)
-        calls = []
-
-        def reader(r, i, t):
-            calls.append(i)
-            return None, "unreadable"
-        (verdict, reason), _note = self._decide(reader)
-        self.assertEqual(verdict, "block")
-        self.assertEqual(len(calls), 3)
-        self.assertIn("#4", reason)
-
-    def test_one_total_deadline_bounds_every_read(self):
-        """AC2: a slow reader stops being called once the total deadline is spent."""
-        for issue in (1, 2, 3):
-            self._owe(issue)
-        timeouts = []
-
-        def slow(r, i, t):
-            timeouts.append(t)
-            time.sleep(0.3)
-            return None, "slow"
-        with mock.patch.object(handoff_owed, "READ_DEADLINE_SECONDS", 0.5):
-            start = time.monotonic()
-            (verdict, _), _note = self._decide(slow)
-            elapsed = time.monotonic() - start
-        self.assertEqual(verdict, "block")
-        self.assertEqual(len(timeouts), 2)
-        self.assertLess(elapsed, 0.85)
-        self.assertTrue(all(t <= 0.5 for t in timeouts))
 
     def test_route_three_names_the_sanctioned_clear(self):
         """AC4: never 'cleared by hand' from the store directory."""
-        self._owe()
+        handoff_owed.record(REPO, 2615, "u", key="s1")
         reason = self.block_reason("s1")
         self.assertIn("handoff_owed.py clear --key", reason)
         self.assertIn("--reason stale", reason)
         self.assertIn("--reason unreadable --operator-said", reason)
         self.assertNotIn("cleared by hand", reason)
 
-    def test_the_default_reader_is_the_shim_reader(self):
-        """`decide()` with no reader reads through `handoff_owed.read_issue`."""
-        self._owe()
-        with mock.patch.object(handoff_owed, "read_issue",
-                               return_value=(_issue(state="closed"), "")) as reader:
-            with mock.patch("sys.stderr"):
-                self.assertEqual(hook.decide({"session_id": "s1"})[0], "allow")
-        reader.assert_called_once()
-
 
 class F1691ReadIssue(unittest.TestCase):
-    """The reader's two gh reads, with subprocess stubbed (AC2)."""
+    """The `clear` command's two gh reads, with subprocess stubbed."""
 
     def _run(self, *results):
         it = iter(results)
@@ -654,80 +553,7 @@ class F1691ReadIssue(unittest.TestCase):
         with self._run(subprocess.TimeoutExpired("gh", 1)):
             self.assertIsNone(handoff_owed.read_issue("vitalharmony/hrse", 1, 7)[0])
 
-
-def _load_shim():
-    import importlib.machinery
-    import importlib.util
-    path = Path(__file__).resolve().parent.parent / "gh" / "gh_shim"
-    loader = importlib.machinery.SourceFileLoader("gh_shim_f1691", str(path))
-    spec = importlib.util.spec_from_file_location("gh_shim_f1691", path, loader=loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-class F1691PassOneSurvivors(_TempStore):
-    """harmonic-forge#1691 preclose pass 1: one test per survivor."""
-
-    RECORDED = F1691SelfCheck.RECORDED
-
-    def setUp(self) -> None:
-        super().setUp()
-        # These tests drive the real reader with `subprocess.run` stubbed, or
-        # pass a reader; none reaches the network.
-        real = mock.patch.object(handoff_owed, "read_issue", _REAL_READ_ISSUE)
-        real.start()
-        self.addCleanup(real.stop)
-
-    def _owe(self, issue=2615, session="s1", now=None):
-        handoff_owed.record(REPO, issue, "u", key=session,
-                            now=self.RECORDED if now is None else now)
-
-    def _decide(self, reader, session="s1", end=None):
-        with mock.patch("sys.stderr"):
-            return hook.decide({"session_id": session}, read=reader, end=end)
-
-    # Survivor 1: the hook's reads carry the marker the shim exempts, exactly.
-    def test_s1_the_hook_reads_are_the_shapes_the_shim_exempts(self):
-        shim = _load_shim()
-        argvs = []
-
-        def run(argv, **kwargs):
-            argvs.append((argv[1:], kwargs["env"].get("GH_SHIM_CALLER")))
-            body = ({"state": "open", "created_at": "2026-11-29T10:00:00Z"}
-                    if len(argvs) == 1 else [[{"body": "a"}]])
-            return mock.Mock(returncode=0, stdout=json.dumps(body), stderr="")
-        with mock.patch.object(handoff_owed.subprocess, "run", side_effect=run):
-            handoff_owed.read_issue(REPO, 2615, 7)
-        self.assertEqual(len(argvs), 2)
-        for argv, caller in argvs:
-            self.assertEqual(caller, "handoff_owed")
-            with mock.patch.dict("os.environ", {"GH_SHIM_CALLER": caller}):
-                self.assertTrue(shim._is_handoff_owed_read(argv), argv)
-
-    # Survivor 2: a stale record in one session never discharges another's genuine one.
-    def test_s2_only_the_stale_session_record_is_dropped(self):
-        created = calendar.timegm(time.strptime("2026-11-29T09:40:00Z", "%Y-%m-%dT%H:%M:%SZ"))
-        self._owe(session="a")                       # 20 min after creation: stale
-        self._owe(session="b", now=created + 5)      # 5 s after creation: genuine
-        reader = lambda r, i, t: (_issue(created="2026-11-29T09:40:00Z"), "")  # noqa: E731
-        self.assertEqual(self._decide(reader, "a")[0], "allow")
-        self.assertEqual(handoff_owed.outstanding("a"), [])
-        self.assertEqual(len(handoff_owed.outstanding("b")), 1)
-        self.assertEqual(self._decide(reader, "b")[0], "block")
-
-    # Survivor 3: an indented or incomplete footer is not a posted handoff.
-    def test_s3_a_lenient_footer_lookalike_never_drops_a_record(self):
-        self._owe()
-        for body in ("x\n   " + FOOTER, "x\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc",
-                     "x\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc -->"):
-            with self.subTest(body=body):
-                verdict, _ = self._decide(lambda r, i, t: (_issue(comments=[body]), ""))
-                self.assertEqual(verdict, "block")
-                self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
-        self.assertEqual(self._decide(lambda r, i, t: (_issue(comments=[HANDOFF]), ""))[0], "allow")
-
-    # Survivor 4: metadata alone decides without the comments fetch; a malformed page fails.
+    # Pass-1 survivor 4: metadata alone decides without the comments fetch; a malformed page fails.
     def _reads(self, *stdouts):
         calls = []
 
@@ -757,46 +583,6 @@ class F1691PassOneSurvivors(_TempStore):
                 self.assertIsNone(data)
                 self.assertIn("comment pages", why)
 
-    # Survivor 5: the cap rotates, so a fourth issue is eventually read.
-    def test_s5_a_fourth_issue_is_read_on_the_next_stop(self):
-        for issue in (1, 2, 3, 4):
-            self._owe(issue)
-        calls = []
-
-        def reader(r, i, t):
-            calls.append(i)
-            return (_issue(state="closed"), "") if i == 4 else (None, "unreadable")
-        self.assertEqual(self._decide(reader)[0], "block")
-        self.assertEqual(calls, [1, 2, 3])
-        calls.clear()
-        self._decide(reader)
-        self.assertEqual(calls[0], 4)
-        self.assertNotIn(4, [e["issue"] for e in handoff_owed.outstanding("s1")])
-
-    # Survivor 6: one deadline from the hook's start bounds every step after it.
-    def test_s6_a_spent_deadline_reads_and_scans_nothing(self):
-        self._owe()
-        reader = mock.Mock(return_value=(_issue(state="closed"), ""))
-        with mock.patch.object(handoff_owed, "discharge_stale") as scan:
-            verdict, _ = self._decide(reader, end=time.monotonic() - 1)
-        self.assertEqual(verdict, "block")
-        reader.assert_not_called()
-        scan.assert_not_called()
-
-    def test_s6_no_store_scan_after_a_read_spends_the_budget(self):
-        self._owe()
-
-        def slow(r, i, t):
-            time.sleep(0.25)
-            return _issue(state="closed"), ""
-        with mock.patch.object(handoff_owed, "discharge_stale") as scan:
-            verdict, _ = self._decide(slow, end=time.monotonic() + 0.1)
-        self.assertEqual(verdict, "block")
-        scan.assert_not_called()
-        self.assertEqual(handoff_owed.discharge_stale(REPO, 2615, _issue(state="closed"),
-                                                      end=time.monotonic() - 1), (0, False))
-        self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
-
     def test_s6_the_identity_lookup_counts_against_the_read_deadline(self):
         def slow_env(repo):
             time.sleep(0.25)
@@ -808,22 +594,10 @@ class F1691PassOneSurvivors(_TempStore):
         self.assertIn("deadline", why)
         run.assert_not_called()
 
-    def test_s6_main_starts_the_budget_before_reading_stdin(self):
-        self._owe()
 
-        class SlowStdin:
-            def read(self, *a):
-                time.sleep(0.3)
-                return json.dumps({"session_id": "s1"})
-        with mock.patch.object(handoff_owed, "READ_DEADLINE_SECONDS", 0.2), \
-             mock.patch.object(hook.sys, "stdin", SlowStdin()), \
-             mock.patch.object(handoff_owed, "read_issue",
-                               return_value=(_issue(state="closed"), "")) as reader, \
-             mock.patch("sys.stdout"):
-            hook.main()
-        reader.assert_not_called()
+class F1691StoreGuard(_TempStore):
+    """Pass-1 survivor 7: the guard checks the resolved destination and the clear log."""
 
-    # Survivor 7: the guard checks the resolved destination and the clear log.
     def test_s7_an_absolute_session_key_never_writes_the_real_store(self):
         real = Path(self._tmp.name) / "real_owed"
         real.mkdir()
@@ -834,10 +608,12 @@ class F1691PassOneSurvivors(_TempStore):
 
     def test_s7_a_sibling_redirect_never_appends_to_the_production_log(self):
         root = Path(self._tmp.name)
+        issue = lambda r, i, t: (  # noqa: E731
+            {"state": "open", "created_at": "2026-11-29T10:00:00Z", "comments": []}, "")
         with mock.patch.object(handoff_owed, "REAL_OWED_DIR", root / "handoff_owed_real"), \
              mock.patch.object(handoff_owed, "OWED_DIR", root / "handoff_owed_sibling"):
             self.assertFalse(handoff_owed._log({"verdict": "x"}))
-            handoff_owed.clear(f"{REPO}#1", "stale", read=lambda r, i, t: (_issue(), ""))
+            handoff_owed.clear(f"{REPO}#1", "stale", read=issue)
         self.assertFalse((root / "handoff_owed.log").exists())
 
 

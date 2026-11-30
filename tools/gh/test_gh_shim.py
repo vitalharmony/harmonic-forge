@@ -172,46 +172,6 @@ class Refusal(unittest.TestCase):
         fake_patterns.scan_reason.assert_not_called()
         fake_execv.assert_called_once()
 
-    # harmonic-forge#1691 pass-1 survivor 1: the owed-handoff hook's reads.
-    _HOOK_READS = (["api", "repos/vitalharmony/hrse/issues/2615"],
-                   ["api", "--paginate", "--slurp",
-                    "repos/vitalharmony/hrse/issues/2615/comments?per_page=100"])
-
-    def _override_spent(self, argv, caller):
-        env = {k: v for k, v in _pinned_env().items() if k != "GH_SHIM_CALLER"}
-        if caller is not None:
-            env["GH_SHIM_CALLER"] = caller
-        shim = _load_shim()
-        fake_patterns = mock.Mock()
-        fake_patterns.scan_reason.return_value = None
-        fake_patterns.consume_override.return_value = False
-        fake_patterns.budget.return_value = (4000, 1.0)
-        with mock.patch.dict(os.environ, env, clear=True), \
-             mock.patch.object(sys, "argv", ["gh", *argv]), \
-             mock.patch.object(shim, "_resolve_real_gh", return_value="/usr/bin/gh"), \
-             mock.patch.dict(sys.modules, {"gh_scan_patterns": fake_patterns}), \
-             mock.patch("os.execv") as fake_execv:
-            shim.main()
-        fake_execv.assert_called_once()
-        self.scan_checked = fake_patterns.scan_reason.called
-        return fake_patterns.consume_override.called
-
-    def test_the_owed_handoff_hook_reads_never_spend_the_override(self):
-        for argv in self._HOOK_READS:
-            self.assertFalse(self._override_spent(argv, "handoff_owed"), argv)
-            self.assertTrue(self.scan_checked, "the scan check still applies")
-
-    def test_the_exemption_is_exactly_those_reads_under_that_marker(self):
-        lookalikes = (["api", "repos/vitalharmony/hrse/issues/2615", "-X", "PATCH"],
-                      ["api", "repos/vitalharmony/hrse/issues"],
-                      ["api", "--paginate", "--slurp", "repos/vitalharmony/hrse/issues/2615/comments"],
-                      ["api", "repos/vitalharmony/hrse/issues/2615/comments?per_page=100"])
-        for argv in lookalikes:
-            self.assertTrue(self._override_spent(argv, "handoff_owed"), argv)
-        for caller in (None, "l1_post", ""):
-            for argv in self._HOOK_READS:
-                self.assertTrue(self._override_spent(argv, caller), (caller, argv))
-
     def test_a_lookalike_api_user_call_is_not_exempt(self):
         """Only the exact probe is exempt: other `api user` shapes still pay."""
         code, execv = self._run_main_with(["api", "user", "--jq", ".email"],

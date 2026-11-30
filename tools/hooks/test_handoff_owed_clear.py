@@ -100,6 +100,64 @@ class AC3CheckedClear(_Store):
         self.assertEqual(self.owed(), 0)
 
 
+class StalenessMovedToClear(_Store):
+    """The reforge (D62) moved the staleness rules from the Stop hook onto
+    `clear`: the tolerance, a failed or raising read, the exact footer, and
+    the accepted clock-skew residual (P2-1) shown to whoever clears."""
+
+    def test_an_issue_created_beyond_the_tolerance_clears(self):
+        code, message = handoff_owed.clear(KEY, "stale", read=_issue(created="2026-11-29T09:40:00Z"))
+        self.assertEqual(code, 0, message)
+        self.assertIn("20 min before the record", message)
+        self.assertEqual(self.owed(), 0)
+
+    def test_a_raising_or_empty_reader_clears_nothing(self):
+        def boom(repo, issue, timeout):
+            raise RuntimeError("offline")
+        for reader in (boom, lambda r, i, t: ({}, ""), lambda r, i, t: (None, "")):
+            with self.subTest(reader=reader):
+                code, message = handoff_owed.clear(KEY, "stale", read=reader)
+                self.assertEqual(code, 1)
+                self.assertIn("could not be read", message)
+                self.assertEqual(self.owed(), 2)
+
+    def test_a_footer_lookalike_is_not_a_posted_handoff(self):
+        footer = HANDOFF.splitlines()[-1]
+        for body in ("x\n   " + footer, "x\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc",
+                     "x\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc -->"):
+            with self.subTest(body=body):
+                code, message = handoff_owed.clear(KEY, "stale", read=_issue(comments=[body]))
+                self.assertEqual(code, 1)
+                self.assertIn("not stale", message)
+                self.assertEqual(self.owed(), 2)
+
+    def test_the_message_shows_both_timestamps(self):
+        code, message = handoff_owed.clear(KEY, "stale", read=_issue())
+        self.assertEqual(code, 1)
+        self.assertIn("created_at 2026-11-29T09:59:55Z", message)
+        self.assertIn("recorded_at 2026-11-29T10:00:00Z", message)
+
+
+class ClearLogOrdering(_Store):
+    """P2-8: `cleared` is logged only after the removal succeeded, and an
+    argparse rejection is logged like any other refusal."""
+
+    def test_a_failed_removal_never_logs_cleared(self):
+        with mock.patch.object(handoff_owed, "discharge", return_value=-1):
+            code, _message = handoff_owed.clear(KEY, "stale", read=_issue(state="closed"))
+        self.assertEqual(code, 1)
+        verdicts = [line["verdict"] for line in self.log()]
+        self.assertNotIn("cleared", verdicts)
+        self.assertEqual(verdicts, ["clear-failed"])
+
+    def test_an_argparse_rejection_is_logged(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            handoff_owed.main(["clear", "--key", KEY, "--reason", "bogus"])
+        [line] = self.log()
+        self.assertEqual(line["verdict"], "refused")
+        self.assertIn("usage:", line["detail"])
+
+
 class AC3bUnreadableClear(_Store):
     SAID = "\"drop the 2615 record, the read 404s\""
 
@@ -155,6 +213,11 @@ class AC5RealStoreGuard(unittest.TestCase):
         with mock.patch.object(handoff_owed, "prune") as prune:
             handoff_owed.record(REPO, 2615, "u", key="operator")
         prune.assert_not_called()
+        self.assertTrue(self.old.exists())
+
+    def test_prune_without_the_redirect_removes_nothing(self):
+        """P2-7: `prune` refuses the real store like every other writer."""
+        handoff_owed.prune()
         self.assertTrue(self.old.exists())
 
     def test_discharge_and_clear_without_the_redirect_change_nothing(self):

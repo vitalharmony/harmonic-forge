@@ -73,7 +73,6 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -95,60 +94,8 @@ def _describe(entry: dict) -> str:
     return f"  - {head}\n      {command}"
 
 
-def _still_owed(key: str, repo: str, issue: int) -> bool:
-    return any(e.get("repo") == repo and e.get("issue") == issue for e in outstanding(key))
-
-
-def _drop_stale(owed: list[dict], read, key: str, end: float) -> list[dict]:
-    """harmonic-forge#1691 AC1/AC2: drop each of this session's records its
-    issue shows is stale, with a one-line stderr note; return the rest.
-
-    At most `MAX_STALE_CHECKS` issues, least recently checked first (pass-1
-    survivor 5), all before the monotonic `end` computed when the hook began
-    (survivor 6). Only records stale on their own `recorded_at` are removed,
-    in any session (survivor 2). An unchecked, unreadable or still-standing
-    record is kept, so the block stands as before."""
-    order = sorted(range(len(owed)),
-                   key=lambda i: (str(owed[i].get("checked_at") or ""), i))
-    dropped: set[int] = set()
-    checked: list[tuple] = []
-    for i in order[:handoff_owed.MAX_STALE_CHECKS]:
-        if time.monotonic() >= end:
-            break
-        entry = owed[i]
-        repo = str(entry.get("repo"))
-        try:
-            issue = int(entry.get("issue"))
-        except (TypeError, ValueError):
-            continue
-        checked.append((repo, issue))
-        try:
-            verdict, detail, data = handoff_owed.read_and_judge(
-                repo, issue, entry.get("recorded_at"), read=read,
-                timeout=end - time.monotonic())
-            if verdict != "stale" or time.monotonic() >= end:
-                continue
-            handoff_owed.discharge_stale(repo, issue, data, end=end, first=key)
-            if _still_owed(key, repo, issue):
-                continue
-        except Exception:  # noqa: BLE001 - a failed check keeps the record
-            continue
-        dropped.add(i)
-        print(f"handoff-owed: dropped stale record {repo}#{issue}: {detail}", file=sys.stderr)
-    if checked and time.monotonic() < end:
-        try:
-            handoff_owed.mark_checked(key, checked)
-        except Exception:  # noqa: BLE001 - rotation is best effort; the block is unchanged
-            pass
-    return [e for i, e in enumerate(owed) if i not in dropped]
-
-
-def decide(payload: dict, read=None, end: float | None = None) -> tuple[str, str]:
-    """`("allow", "")` or `("block", reason)`. `read` is the issue reader
-    (`handoff_owed.read_issue`, through the gh shim, when None); tests stub it.
-    `end` is the monotonic deadline for the whole hook, set before any work."""
-    if end is None:
-        end = time.monotonic() + handoff_owed.READ_DEADLINE_SECONDS
+def decide(payload: dict) -> tuple[str, str]:
+    """`("allow", "")` or `("block", reason)`."""
     key = payload.get("session_id") or ""
     if not key:
         # No key means no way to attribute an obligation to this turn.
@@ -165,10 +112,6 @@ def decide(payload: dict, read=None, end: float | None = None) -> tuple[str, str
     # the turn, and stop_hook_active still guarantees the session can end.
     transcript = payload.get("transcript_path") or ""
     if transcript and asks_a_question(last_assistant_text(Path(transcript))):
-        return "allow", ""
-    # harmonic-forge#1691: only a turn about to be blocked pays for the reads.
-    owed = _drop_stale(owed, read, key, end)
-    if not owed:
         return "allow", ""
     plural = "issue" if len(owed) == 1 else "issues"
     listing = "\n".join(_describe(e) for e in owed)
@@ -211,8 +154,6 @@ def decide(payload: dict, read=None, end: float | None = None) -> tuple[str, str
 
 
 def main() -> int:
-    # harmonic-forge#1691 survivor 6: the budget starts before anything can block.
-    end = time.monotonic() + handoff_owed.READ_DEADLINE_SECONDS
     try:
         payload = json.load(sys.stdin)
     except Exception:
@@ -221,7 +162,7 @@ def main() -> int:
     if not isinstance(payload, dict) or payload.get("stop_hook_active"):
         return 0
     try:
-        verdict, reason = decide(payload, end=end)
+        verdict, reason = decide(payload)
     except Exception:
         return 0
     if verdict == "block":

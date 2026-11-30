@@ -55,11 +55,12 @@ that the directory stays readable by a human debugging it.
 A test process that lost its `OWED_DIR` redirect once wrote a fake record
 into the operator's real store, and the Stop hook then blocked every turn on
 an issue no session filed, with no sanctioned way out. Three parts close it:
-`record()` and `discharge()` refuse a test process pointed at the real store
-(before any write or `prune()`); `is_stale()` names a record the issue
-itself contradicts (closed, handoff already posted, or created well before
-the record), which the Stop hook drops before blocking; and `clear` is the
-operator's sanctioned command, logged append-only to `handoff_owed.log`.
+`record()`, `discharge()` and `prune()` refuse a test process pointed at the
+real store; `is_stale()` names a record the issue itself contradicts (closed,
+handoff already posted, or created well before the record); and `clear` is
+the sanctioned command that checks it, logged append-only to
+`handoff_owed.log`. The Stop hook makes no network read and drops nothing
+itself (the reforge, operator D62): it names `clear` in its route 3.
 A read that fails never makes a record stale: only `clear --reason
 unreadable`, carrying the operator's quoted words, clears one then.
 
@@ -95,10 +96,9 @@ TESTING_ENV = "HARMONIC_FORGE_TESTING"
 #: (`gh_issue.py`'s record call; F1692 measured 0 s), so an issue created more
 #: than this before its record is one no filing in this store produced.
 STALE_TOLERANCE_SECONDS = 15 * 60
-#: AC2: the Stop hook's 10 s timeout covers every read together.
+#: The `clear` command's budget for its reads (harmonic-forge#1691 reforge: the
+#: Stop hook makes no network reads; only a deliberate `clear` reads the issue).
 READ_DEADLINE_SECONDS = 7.0
-#: AC2: issues checked per Stop.
-MAX_STALE_CHECKS = 3
 #: AC3b: the clear reasons `main()` accepts.
 CLEAR_REASONS = ("stale", "unreadable")
 
@@ -196,7 +196,10 @@ def _write(path: Path, entries: list[dict]) -> bool:
 
 
 def prune(now: float | None = None) -> None:
-    """Drop session files older than `PRUNE_AFTER_DAYS`. Never raises."""
+    """Drop session files older than `PRUNE_AFTER_DAYS`. Never raises.
+    A test process pointed at the real store prunes nothing (P2-7)."""
+    if _refuses_real_store():
+        return
     cutoff = (now if now is not None else time.time()) - PRUNE_AFTER_DAYS * 86400
     try:
         entries = list(OWED_DIR.iterdir())
@@ -363,9 +366,6 @@ def clear_unreadable_command(key: str = "<owner/repo#N>") -> str:
             f"--operator-said \"<the operator's words>\"")
 
 
-#: The shim's marker for this hook's reads: exactly their argv never spend the
-#: operator's one-shot scan override (gh_shim `_is_handoff_owed_read`).
-SHIM_CALLER = "handoff_owed"
 
 
 def _gh_env(repo: str) -> dict:
@@ -374,9 +374,7 @@ def _gh_env(repo: str) -> dict:
         env = hook_identity.slot_env(repo)  # harmonic-forge#804
     except Exception:  # noqa: BLE001 - inherit, as a failed slot lookup does elsewhere
         env = None
-    env = dict(os.environ if env is None else env)
-    env["GH_SHIM_CALLER"] = SHIM_CALLER
-    return env
+    return dict(os.environ if env is None else env)
 
 
 def _gh_json(argv: list[str], repo: str, end: float):
@@ -530,60 +528,6 @@ def is_stale(repo: str, issue: int, recorded_at, read=None,
     return detail if verdict == "stale" else None
 
 
-def discharge_stale(repo: str, issue: int, data: dict, end: float | None = None,
-                    first: str | None = None) -> tuple[int, bool]:
-    """Remove each `repo#issue` record that `data` (one read) shows stale on
-    its OWN `recorded_at`, never another session's genuine one (pass-1
-    survivor 2). `first`'s file is visited first. Stops at the monotonic
-    `end`, leaving the rest in place. `(removed, complete)`."""
-    if _refuses_real_store():
-        return 0, False
-    try:
-        files = sorted(f for f in OWED_DIR.iterdir() if f.is_file())
-    except FileNotFoundError:
-        return 0, True
-    except OSError:
-        return 0, False
-    if first is not None and _path(first) in files:
-        files.remove(_path(first))
-        files.insert(0, _path(first))
-    removed, complete = 0, True
-    for path in files:
-        if end is not None and time.monotonic() >= end:
-            return removed, False
-        entries = _read(path)
-        kept = [e for e in entries
-                if not (e.get("repo") == repo and e.get("issue") == issue
-                        and judge(data, e.get("recorded_at"))[0] == "stale")]
-        if len(kept) != len(entries):
-            if not _write(path, kept):
-                complete = False
-                continue
-            removed += len(entries) - len(kept)
-    return removed, complete
-
-
-def mark_checked(key: str, checked: list[tuple], now: float | None = None) -> bool:
-    """Stamp `checked_at` on this session's records just read, so the next
-    Stop reads the least recently checked first (pass-1 survivor 5)."""
-    path = _path(key)
-    if _refuses_real_store():
-        return False
-    entries = _read(path)
-    if not entries:
-        return True
-    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ",
-                          time.gmtime(now if now is not None else time.time()))
-    wanted = {(str(r), i) for r, i in checked if isinstance(i, int)}
-    hit = False
-    for entry in entries:
-        issue = entry.get("issue")
-        if isinstance(issue, int) and (str(entry.get("repo")), issue) in wanted:
-            entry["checked_at"] = stamp
-            hit = True
-    return _write(path, entries) if hit else True
-
-
 def _log_path() -> Path:
     """`~/.cache/harmonic-forge/handoff_owed.log`, beside the store, so a test
     that redirects `OWED_DIR` redirects the log with it."""
@@ -666,7 +610,11 @@ def clear(key: str, reason: str, operator_said: str | None = None,
         return refuse(f"no owed-handoff record for {repo}#{issue} in any session file")
     # The earliest record: the one the tolerance is least likely to call stale.
     recorded_at = min((str(e.get("recorded_at") or "") for e in records), default="")
-    verdict, detail = staleness(repo, issue, recorded_at, read=read)
+    verdict, detail, data = read_and_judge(repo, issue, recorded_at, read=read)
+    if data is not None:
+        # P2-1 (accepted clock-skew residual): show both stamps to whoever clears.
+        detail = (f"{detail} (issue created_at {data.get('created_at')}, "
+                  f"record recorded_at {recorded_at})")
     if reason == "stale" and verdict != "stale":
         if verdict == "unreadable":
             return refuse(f"the issue could not be read ({detail}); nothing is cleared on a failed "
@@ -678,19 +626,31 @@ def clear(key: str, reason: str, operator_said: str | None = None,
                       f"checked form: {clear_command(f'{repo}#{issue}')}")
     extra = ({"detail": detail} if reason == "stale"
              else {"read_error": detail, "operator_said": said})
-    if not _log({**entry, **extra, "verdict": "cleared"}):
-        return 1, f"refused: the clear log {_log_path()} could not be written, so nothing was cleared"
     spellings = {str(e.get("repo")) for e in records}
     failed = [s for s in sorted(spellings) if discharge(s, issue) < 0]
     if failed:
-        _log({**entry, "verdict": "clear-failed",
+        _log({**entry, **extra, "verdict": "clear-failed",
               "detail": "a session file could not be rewritten"})
         return 1, f"the record for {repo}#{issue} could not be cleared from every session file"
-    return 0, f"cleared {repo}#{issue}: {detail if reason == 'stale' else 'operator-authorized, read failed'}"
+    # P2-8: `cleared` is logged only after every removal succeeded.
+    done = f"cleared {repo}#{issue}: {detail if reason == 'stale' else 'operator-authorized, read failed'}"
+    if not _log({**entry, **extra, "verdict": "cleared"}):
+        return 0, f"{done} (warning: the clear log {_log_path()} could not be written)"
+    return 0, done
+
+
+class _LoggingParser(argparse.ArgumentParser):
+    """P2-8: an argparse rejection is logged like any other refusal."""
+
+    def error(self, message):  # noqa: D401 -- argparse's own hook
+        _log({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "session": session_id(), "verdict": "refused",
+              "detail": f"usage: {message}"})
+        super().error(message)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = _LoggingParser(
         prog="handoff_owed.py",
         description="The owed-handoff store's sanctioned clear (harmonic-forge#1691).")
     sub = parser.add_subparsers(dest="command", required=True)
