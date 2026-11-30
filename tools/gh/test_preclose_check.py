@@ -143,7 +143,10 @@ class ScratchRepo(unittest.TestCase):
         if not not_triggered:
             envelope = self.findings_file([])[:-len("findings.json")] + "envelope.txt"
             status = "process-error" if envelope_label == FALLBACK else "ok"
-            body = {"status": status, "label": envelope_label or ""}
+            # harmonic-forge#1641: every completion is its own cross-family
+            # call, so its envelope's bytes differ (a reused one is refused).
+            self._calls = getattr(self, "_calls", 0) + 1
+            body = {"status": status, "label": envelope_label or "", "call": self._calls}
             if status == "ok":
                 body["report"] = {"assumptions": [{"verdict": "confirmed"}]}
                 body.update({"family": "codex", "posture": "verify", "exit_code": 0,
@@ -801,11 +804,17 @@ class CrossFamilyReceiptTests(ScratchRepo):
             self.complete([], not_triggered=True)
         self.assertIn("required", str(caught.exception))
 
-    def test_not_triggered_refuses_a_cross_family_label(self) -> None:
+    def test_not_triggered_gate_records_a_cross_family_envelope_as_unrequired(self) -> None:
+        # harmonic-forge#1641 AC1: a call run on a not-triggered gate records,
+        # and is marked run though not required, never as a satisfied trigger.
         self.commit("scripts/tool.py")
         self.plan()
-        with self.assertRaises(SystemExit):
-            self.complete([ANCHORED])
+        out = self.complete([ANCHORED])
+        stored = json.loads(next(preclose.receipt_dir().glob("*.json")).read_text())
+        self.assertFalse(stored["cross_family_required"])
+        self.assertTrue(stored["cross_family_unrequired"])
+        self.assertEqual(stored["provenance"], CROSS)
+        self.assertIn("not triggered (run though not required)", out)
 
     def test_receipt_lookup_is_case_insensitive_to_the_repo_slug(self) -> None:
         """Preclose finding: `receipt_path()` keyed the filesystem name on the
@@ -1195,8 +1204,10 @@ class FindingSourceTests(ScratchRepo):
     def test_panel_survivor_still_keeps_the_gate_untriggered(self) -> None:
         self.commit("scripts/tool.py")
         self.plan()
-        with self.assertRaises(SystemExit):
-            self.complete([ANCHORED, self.XF])   # cross-family label on an untriggered gate
+        self.complete([ANCHORED, self.XF])   # cross-family label on an untriggered gate
+        stored = self._stored()
+        self.assertFalse(stored["cross_family_required"])
+        self.assertTrue(stored["cross_family_unrequired"])
 
     def _refuses(self, findings: list, needle: str, **kwargs) -> None:
         self.commit("scripts/tool.py")
@@ -1250,6 +1261,297 @@ class FindingSourceTests(ScratchRepo):
                 self._post_verdict(finding)
             # Got past require_sources to the next check (no receipt/head here).
             self.assertNotIn("source", str(later.exception))
+
+
+class UnrequiredCrossFamilyTests(ScratchRepo):
+    """harmonic-forge#1641: a cross-family call run on a not-triggered gate
+    records as run though not required."""
+
+    XF = FindingSourceTests.XF
+    KEYS = ("cross_family_required", "cross_family_unrequired", "provenance", "surviving_findings")
+    #: Recorded on the pass entry (the cost), not at the top level.
+    ENTRY_KEYS = ("cross_family_ran", "cross_family_fallback", "cross_family_unrequired")
+
+    def _stored(self) -> dict:
+        return json.loads(next(preclose.receipt_dir().glob("*.json")).read_text())
+
+    def _envelope(self, body: dict) -> str:
+        path = str(Path(self.findings_file([])).with_name("envelope.txt"))
+        Path(path).write_text(json.dumps(body))
+        return path
+
+    def _ok_envelope(self) -> str:
+        return self._envelope({
+            "status": "ok", "label": CROSS, "report": {"assumptions": [{"verdict": "confirmed"}]},
+            "family": "codex", "posture": "verify", "exit_code": 0, "caller_family": "claude",
+            "target_family": "codex",
+            "native": [{"type": "thread.started"}, {"type": "item.completed", "item": {"type": "agent_message"}}]})
+
+    def _fallback_envelope(self) -> str:
+        return self._envelope({"status": "process-error", "label": FALLBACK, "exit_code": 1})
+
+    def _run(self, findings: list, envelope: str | None, not_triggered: bool) -> str:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            preclose.complete(_Args(repo="vitalharmony/hrse", issue=1208, base="base", head="HEAD",
+                                    findings=self.findings_file(findings), envelope=envelope,
+                                    not_triggered=not_triggered, cross_family=False, force=False,
+                                    threat_model="good-faith"))
+        return buffer.getvalue()
+
+    def _refuses(self, findings: list, envelope: str | None, not_triggered: bool) -> str:
+        with self.assertRaises(SystemExit) as caught:
+            self._run(findings, envelope, not_triggered)
+        self.assertFalse(any(json.loads(p.read_text()).get("status") == "complete"
+                             for p in preclose.receipt_dir().glob("*.json")))
+        return str(caught.exception)
+
+    def _record(self, not_triggered: bool) -> dict:
+        self.commit("scripts/tool.py")
+        self.plan()
+        self._run([ANCHORED, self.XF], self._ok_envelope(), not_triggered)
+        return self._stored()
+
+    def test_tc1_envelope_alone_records_run_though_not_required(self) -> None:
+        stored = self._record(False)
+        self.assertFalse(stored["cross_family_required"])
+        self.assertTrue(stored["cross_family_unrequired"])
+        self.assertTrue(stored["pass_history"][-1]["cross_family_ran"])
+        self.assertTrue(stored["provenance"].startswith("Red-team provenance: cross-family ("))
+        self.assertEqual(stored["surviving_findings"], 2)
+        self.assertTrue(stored["pass_history"][-1]["cross_family_unrequired"])
+        # The mark rides on the pass entry, so a following --plan keeps it.
+        self.commit("scripts/other.py")
+        self.plan()
+        after = self._stored()
+        self.assertNotIn("cross_family_unrequired", after)
+        self.assertTrue(after["pass_history"][0]["cross_family_unrequired"])
+
+    #: The only receipt fields allowed to differ between two recordings of
+    #: one pass: wall-clock stamps (harmonic-forge#1641 pass 1).
+    VOLATILE = frozenset({"completed_at"})
+
+    def _without_volatile(self, value: object) -> object:
+        if isinstance(value, dict):
+            return {key: self._without_volatile(item) for key, item in value.items()
+                    if key not in self.VOLATILE}
+        if isinstance(value, list):
+            return [self._without_volatile(item) for item in value]
+        return value
+
+    def test_tc2_both_flags_record_the_same_receipt_as_envelope_alone(self) -> None:
+        # One planned head, recorded twice from the same planned receipt: once
+        # with --envelope alone, once with both flags. The full receipts are
+        # compared, minus the named volatile fields (pass 1, survivor 2).
+        self.commit("scripts/tool.py")
+        self.plan()
+        planned = {path: path.read_text() for path in preclose.receipt_dir().glob("*.json")}
+        self._run([ANCHORED, self.XF], self._ok_envelope(), False)
+        alone = self._stored()
+        for path in preclose.receipt_dir().glob("*.json"):
+            path.unlink()
+        for path, text in planned.items():
+            path.write_text(text)
+        self._run([ANCHORED, self.XF], self._ok_envelope(), True)
+        both = self._stored()
+        self.assertTrue(both["cross_family_unrequired"])
+        self.assertEqual(self._without_volatile(both), self._without_volatile(alone))
+
+    def test_tc2b_not_triggered_alone_with_a_cross_family_finding_names_envelope(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        text = self._refuses([ANCHORED, self.XF], None, True)
+        for needle in ("need --envelope", "add --envelope", "run though not required"):
+            self.assertIn(needle, text)
+
+    def test_tc2c_required_gate_message_does_not_claim_not_triggered(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        text = self._refuses([self.XF], None, True)
+        self.assertIn("add --envelope", text)
+        self.assertNotIn("not triggered", text)
+
+    def test_tc3_required_receipt_has_no_unrequired_key(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        self._run([], self._ok_envelope(), False)
+        stored = self._stored()
+        self.assertTrue(stored["cross_family_required"])
+        self.assertNotIn("cross_family_unrequired", stored)
+        self.assertNotIn("cross_family_unrequired", stored["pass_history"][-1])
+
+    def test_tc3_both_flags_on_a_required_gate_still_refuse_exactly_one(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        self.assertIn("exactly one", self._refuses([], self._ok_envelope(), True))
+
+    def test_tc4_bad_envelopes_refuse_on_a_not_required_gate(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        missing = str(Path(self.findings_file([])).with_name("no-such-envelope.txt"))
+        unreadable = str(Path(self.findings_file([])).parent)   # a directory cannot be read
+        forged = self._envelope({"status": "ok", "label": CROSS})
+        cases = {
+            "missing": ([ANCHORED, self.XF], missing),
+            "unreadable": ([ANCHORED, self.XF], unreadable),
+            "forged with a cross-family finding": ([ANCHORED, self.XF], forged),
+            "forged with no cross-family finding": ([ANCHORED], forged),
+            "fallback with a cross-family finding": ([ANCHORED, self.XF], self._fallback_envelope()),
+        }
+        for name, (findings, envelope) in cases.items():
+            with self.subTest(name):
+                self._refuses(findings, envelope, False)
+
+    def test_tc4_fallback_with_a_cross_family_finding_names_the_call_that_ran(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        text = self._refuses([ANCHORED, self.XF], self._fallback_envelope(), False)
+        self.assertIn("cross-family call ran", text)
+
+    def test_tc4_forged_envelope_with_panel_findings_only_names_the_envelope(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        text = self._refuses([ANCHORED], self._envelope({"status": "ok", "label": CROSS}), False)
+        self.assertIn("envelope is missing or unparsable", text)
+
+    def test_tc4_fallback_envelope_with_panel_findings_records_the_fallback(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        self._run([ANCHORED], self._fallback_envelope(), False)
+        stored = self._stored()
+        self.assertFalse(stored["cross_family_required"])
+        self.assertTrue(stored["cross_family_unrequired"])
+        self.assertTrue(stored["pass_history"][-1]["cross_family_fallback"])
+        self.assertTrue(stored["pass_history"][-1]["cross_family_unrequired"])
+        self.assertTrue(stored["provenance"].startswith("Red-team provenance: in-family fallback ("))
+
+    def test_check_provenance_unrequired_needs_a_classified_label(self) -> None:
+        preclose.check_provenance(False, CROSS, unrequired=True)
+        preclose.check_provenance(False, FALLBACK, unrequired=True)
+        with self.assertRaises(SystemExit):
+            preclose.check_provenance(False, NOT_TRIGGERED, unrequired=True)
+        with self.assertRaises(SystemExit):
+            preclose.check_provenance(False, CROSS)
+
+    # harmonic-forge#1641 sticky-wicket PATCH (b): one call's envelope belongs
+    # to one pass. A second pass reusing it is refused on both gate paths.
+    def _second_pass_with(self, findings: list, envelope: str, not_triggered: bool) -> str:
+        self._heads = getattr(self, "_heads", 0) + 1
+        self.commit(f"scripts/other{self._heads}.py")
+        self.plan()
+        return self._refuses(findings, envelope, not_triggered)
+
+    def test_reused_envelope_is_refused_on_the_not_triggered_path(self) -> None:
+        stored = self._record(False)
+        envelope = self._ok_envelope()
+        self.assertEqual(stored["pass_history"][-1]["cross_family_envelope_sha256"],
+                         preclose.envelope_digest(envelope))
+        for both in (False, True):
+            with self.subTest(both_flags=both):
+                text = self._second_pass_with([ANCHORED, self.XF], envelope, both)
+                self.assertIn("already recorded on pass 1", text)
+
+    def test_reused_envelope_is_refused_on_the_required_path(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        envelope = self._ok_envelope()
+        self._run([], envelope, False)
+        first = self._stored()
+        self.assertTrue(first["cross_family_required"])
+        self.assertIn("cross_family_envelope_sha256", first["pass_history"][-1])
+        text = self._second_pass_with([], envelope, False)
+        self.assertIn("already recorded on pass 1", text)
+        # The refusal is the reuse, not the gate: a fresh envelope records.
+        self._run([], self._envelope({**json.loads(Path(envelope).read_text()), "call": 2}), False)
+        self.assertTrue(self._stored()["cross_family_required"])
+        self.assertEqual(len(self._stored()["pass_history"]), 2)
+
+    def test_a_fresh_envelope_on_the_second_pass_records(self) -> None:
+        self._record(False)
+        self.commit("scripts/other.py")
+        self.plan()
+        fresh = self._envelope({**json.loads(Path(self._ok_envelope()).read_text()), "call": 2})
+        self._run([ANCHORED, self.XF], fresh, False)
+        passes = self._stored()["pass_history"]
+        self.assertEqual(len(passes), 2)
+        self.assertNotEqual(passes[0]["cross_family_envelope_sha256"],
+                            passes[1]["cross_family_envelope_sha256"])
+
+    def test_gate_hint_names_the_unrequired_form(self) -> None:
+        self.commit("scripts/tool.py")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            preclose.gate(_Args(repo="vitalharmony/hrse", issue=1208,
+                                findings=self.findings_file([ANCHORED]),
+                                cross_family=False, base="base", head="HEAD"))
+        self.assertIn("record it with --envelope <path> instead (run though not required)",
+                      buffer.getvalue())
+
+
+class CrossFamilyRanReaderTests(unittest.TestCase):
+    """harmonic-forge#1641 sticky-wicket PATCH: both surviving findings (pass-1
+    S1, pass-2 S2) were a reader of `cross_family_ran` that did not also read
+    `cross_family_unrequired`, so counted a call run on a not-triggered gate as
+    the required one. Every non-test function naming `cross_family_ran` must
+    also name `cross_family_unrequired`, or be allowlisted here with a reason."""
+
+    #: (repo-relative path, function) -> why it may name only cross_family_ran.
+    ALLOWLIST = {
+        ("tools/gh/preclose_check.py", "emit_pass"):
+            "telemetry attribute name only; its value comes from pass_cost_view, which reads "
+            "the unrequired mark, and no reader consumes the event (sticky-wicket verdict, item 2)",
+    }
+
+    @staticmethod
+    def _names(node) -> set:
+        import ast  # noqa: PLC0415
+        return {sub.value for sub in ast.walk(node)
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str)}
+
+    def _sites(self) -> dict:
+        import ast  # noqa: PLC0415
+        repo = ROOT.parent.parent
+        listed = subprocess.run(("git", "-C", str(repo), "ls-files", "*.py"), check=True,
+                                capture_output=True, text=True).stdout.split()
+        sites = {}
+        for rel in listed:
+            if Path(rel).name.startswith("test_") or not (repo / rel).is_file():
+                continue
+            text = (repo / rel).read_text(encoding="utf-8", errors="replace")
+            if "cross_family_ran" not in text:
+                continue
+            tree = ast.parse(text)
+            functions = [node for node in ast.walk(tree)
+                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            for function in functions:
+                if "cross_family_ran" not in self._names(function):
+                    continue
+                # The innermost function naming it is the reader.
+                if any(other is not function and "cross_family_ran" in self._names(other)
+                       for other in ast.walk(function)
+                       if isinstance(other, (ast.FunctionDef, ast.AsyncFunctionDef))):
+                    continue
+                sites[(rel, function.name)] = "cross_family_unrequired" in self._names(function)
+            module_level = [node for node in tree.body
+                            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                                     ast.ClassDef))
+                            and "cross_family_ran" in self._names(node)]
+            if module_level:
+                sites[(rel, "<module>")] = False
+        return sites
+
+    def test_every_reader_also_reads_the_unrequired_mark(self) -> None:
+        sites = self._sites()
+        self.assertIn(("tools/gh/imc_waiver.py", "_under_waiver"), sites)
+        self.assertIn(("tools/gh/preclose_passes.py", "pass_cost_view"), sites)
+        missing = sorted(site for site, reads in sites.items()
+                         if not reads and site not in self.ALLOWLIST)
+        self.assertEqual(missing, [], "a reader of cross_family_ran must also read "
+                         "cross_family_unrequired, or be allowlisted with a reason")
+
+    def test_the_allowlist_names_only_live_sites(self) -> None:
+        sites = self._sites()
+        self.assertEqual(sorted(set(self.ALLOWLIST) - set(sites)), [])
 
 
 class OwnModelCallSiteTests(unittest.TestCase):

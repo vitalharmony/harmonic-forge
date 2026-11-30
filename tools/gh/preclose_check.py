@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import functools
+import hashlib
 import json
 import os
 import re
@@ -447,13 +448,16 @@ def cross_family_gate(surviving: int, reasons: list[str], requested: bool) -> tu
     return False, f"{surviving} finding(s) survived the filter — rework first, not a second family"
 
 
-def check_provenance(required: bool, label: str) -> None:
+def check_provenance(required: bool, label: str, unrequired: bool = False) -> None:
     """The pasted provenance label must agree with the gate (AC5/AC6).
 
     A required branch accepts `cross-family` or the loud `in-family fallback`
     (the call could not run; rules/cross-family-review.md R-0360). A
-    not-required one accepts only the not-triggered label. Anything else is a
-    same-family pass being recorded as something it was not.
+    not-required one accepts only the not-triggered label -- unless
+    `unrequired` says a cross-family call ran anyway (harmonic-forge#1641),
+    when it accepts only a `cross-family` or `in-family fallback` label: the
+    envelope must classify. Anything else is a same-family pass being
+    recorded as something it was not.
     """
     label = label.strip()
     if required and not label.startswith(PROVENANCE_TRIGGERED):
@@ -463,7 +467,12 @@ def check_provenance(required: bool, label: str) -> None:
             "Take the branch per rules/cross-family-review.md and paste the label "
             "cross_family_provenance.py prints for its envelope. If the call could not run, that "
             "label is the in-family fallback one -- never relabel it.")
-    if not required and not label.startswith(PROVENANCE_NOT_TRIGGERED):
+    if not required and unrequired and not label.startswith(PROVENANCE_TRIGGERED):
+        raise SystemExit(
+            "preclose-check: a cross-family call recorded on a not-triggered gate (run though not "
+            "required) needs an envelope whose label is a cross-family or in-family-fallback one, "
+            f"got:\n  {label!r}")
+    if not required and not unrequired and not label.startswith(PROVENANCE_NOT_TRIGGERED):
         raise SystemExit(
             "preclose-check: the cross-family branch did not trigger, so the provenance label must "
             f"be the not-triggered one (cross_family_provenance.py --not-triggered), got:\n  {label!r}")
@@ -476,8 +485,12 @@ def compute_provenance(envelope: str | None, not_triggered: bool,
     harmonic-forge#848 AC8: `own_model` is the CALLING session's model, so a
     fallback or not-triggered label names the family that actually did the
     work rather than the tool's `claude-opus-5` default.
+
+    harmonic-forge#1641: both flags together are decided by `complete`, once
+    the gate is known; it calls here with `not_triggered=False` whenever an
+    envelope is given.
     """
-    if not_triggered == bool(envelope):
+    if not not_triggered and not envelope:
         raise SystemExit("preclose-check: pass exactly one of --envelope <path> or --not-triggered.")
     argv = ["python3", str(PROVENANCE_TOOL), "--envelope", envelope or "/dev/null"]
     if own_model:
@@ -493,13 +506,14 @@ def compute_provenance(envelope: str | None, not_triggered: bool,
 
 
 def require_recorded_envelope(path: str) -> None:
-    """A required branch may use fallback only with a real failure record."""
+    """A recorded envelope must match a real call record, a fallback included
+    (required, or run though not required: harmonic-forge#1641)."""
     try:
         text = Path(path).read_text(encoding="utf-8").strip()
     except OSError as exc:
-        raise SystemExit(f"preclose-check: required cross-family envelope is unreadable: {exc}")
+        raise SystemExit(f"preclose-check: cross-family envelope is unreadable: {exc}")
     if not text:
-        raise SystemExit("preclose-check: required cross-family envelope is empty")
+        raise SystemExit("preclose-check: cross-family envelope is empty")
     decoder = json.JSONDecoder()
     envelopes = []
     index = 0
@@ -511,9 +525,9 @@ def require_recorded_envelope(path: str) -> None:
         try:
             value, index = decoder.raw_decode(text, index)
         except ValueError:
-            raise SystemExit("preclose-check: required cross-family envelope is missing or unparsable")
+            raise SystemExit("preclose-check: cross-family envelope is missing or unparsable")
         if not isinstance(value, dict):
-            raise SystemExit("preclose-check: required cross-family envelope is missing or unparsable")
+            raise SystemExit("preclose-check: cross-family envelope is missing or unparsable")
         envelopes.append(value)
     valid = True
     for item in envelopes:
@@ -538,7 +552,27 @@ def require_recorded_envelope(path: str) -> None:
             valid = False
             break
     if not envelopes or not valid:
-        raise SystemExit("preclose-check: required cross-family envelope is missing or unparsable")
+        raise SystemExit("preclose-check: cross-family envelope is missing or unparsable")
+
+
+def envelope_digest(path: str) -> str:
+    """The sha256 of the envelope file's bytes (harmonic-forge#1641)."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError as exc:
+        raise SystemExit(f"preclose-check: cross-family envelope is unreadable: {exc}")
+
+
+def refuse_reused_envelope(prior: dict | None, digest: str) -> None:
+    """Refuse an envelope whose digest an earlier pass already recorded
+    (harmonic-forge#1641 sticky-wicket PATCH (b)). Every recorded pass counts,
+    across epochs: one call's envelope belongs to one pass."""
+    for number, entry in enumerate(preclose_passes.history(prior), start=1):
+        if entry.get("cross_family_envelope_sha256") == digest:
+            raise SystemExit(
+                f"preclose-check: this cross-family envelope (sha256 {digest[:12]}) was already "
+                f"recorded on pass {number} at {str(entry.get('sha'))[:12]}; a pass needs its own "
+                "cross-family call. Nothing recorded.")
 
 
 def _codex_verify_trace(native: object) -> bool:
@@ -689,6 +723,7 @@ def gate(args: argparse.Namespace) -> int:
     else:
         print("Record the not-triggered label: cross_family_provenance.py --not-triggered")
         print("(rules/cross-family-review.md, Provenance).")
+        print("If a cross-family call ran anyway, record it with --envelope <path> instead (run though not required).")
     print()
     print("Then record the pass with the same --findings. The label is computed from the")
     print("envelope, never typed:")
@@ -1206,30 +1241,47 @@ def complete(args: argparse.Namespace) -> int:
     require_wellformed_anchors(findings)
     require_sources(findings)
     require_mechanisms(findings)
-    if not args.envelope and any(isinstance(finding, dict)
-                                 and finding.get("source") == "cross-family"
-                                 for finding in findings):
-        raise SystemExit("preclose-check: findings marked source=cross-family need --envelope "
-                         "(the recorded cross-family call they came from); nothing recorded.")
-    # harmonic-forge#1419 sticky-wicket PATCH: every step that can refuse runs
-    # before the grant is reserved, on the one load above; none of them writes.
-    if args.not_triggered == bool(args.envelope):
-        raise SystemExit("preclose-check: pass exactly one of --envelope <path> or --not-triggered.")
     mechanisms = [preclose_passes.normalize_mechanism(finding["mechanism"])
                   for finding in surviving_findings(findings)]
+    # harmonic-forge#1641: the gate is decided before the flag refusals, which
+    # depend on it. It writes nothing.
     required, why, _panel, reasons = gate_decision(args, findings)
     # harmonic-forge#1419: the gate read panel survivors; the pass outcome
     # (count, mechanisms, shadow, hostile block, cluster) reads every source.
     surviving = len(surviving_findings(findings))
+    has_cross_family = any(isinstance(finding, dict) and finding.get("source") == "cross-family"
+                           for finding in findings)
+    # harmonic-forge#1419 sticky-wicket PATCH: every step that can refuse runs
+    # before the grant is reserved, on the one load above; none of them writes.
+    if not args.not_triggered and not args.envelope:
+        raise SystemExit("preclose-check: pass exactly one of --envelope <path> or --not-triggered.")
+    if args.not_triggered and args.envelope and required:
+        raise SystemExit("preclose-check: pass exactly one of --envelope <path> or --not-triggered "
+                         "(the gate is required, so --not-triggered does not apply).")
+    if args.not_triggered and not args.envelope and has_cross_family:
+        raise SystemExit(
+            "preclose-check: findings marked source=cross-family need --envelope (the recorded "
+            "cross-family call they came from); add --envelope <path>; nothing recorded."
+            + ("" if required else " -- the gate is not triggered, so it records as run though "
+               "not required"))
+    # harmonic-forge#1641: a cross-family call run on a not-triggered gate
+    # (--envelope alone, or with --not-triggered) records as run though not
+    # required; cross_family_required stays false.
+    unrequired = bool(args.envelope) and not required
     # harmonic-forge#1419 reforge pass 2 (sticky-wicket PATCH #1): a cross-family
     # finding makes the envelope a trust input whatever the gate decided, so it
     # is checked against the call record then too, not only when required.
-    has_cross_family = any(isinstance(finding, dict) and finding.get("source") == "cross-family"
-                           for finding in findings)
-    if args.envelope and (required or has_cross_family):
+    if args.envelope and (required or has_cross_family or unrequired):
         require_recorded_envelope(args.envelope)
-    provenance = compute_provenance(args.envelope, args.not_triggered, getattr(args, "own_model", None))
-    check_provenance(required, provenance)
+    # harmonic-forge#1641 sticky-wicket PATCH (b): an envelope already recorded
+    # on an earlier pass is not this pass's call. Required or not, refused
+    # here, before the grant is reserved.
+    envelope_sha = envelope_digest(args.envelope) if args.envelope else None
+    if envelope_sha:
+        refuse_reused_envelope(prior, envelope_sha)
+    provenance = compute_provenance(args.envelope, args.not_triggered and not args.envelope,
+                                    getattr(args, "own_model", None))
+    check_provenance(required, provenance, unrequired=unrequired)
     if provenance.startswith(PROVENANCE_TRIGGERED[1]):
         imc_refusal(repo, args.issue, "the in-family fallback label: a cross-family call that "
                     "could not run is an IMC stop, never a pass")
@@ -1253,6 +1305,11 @@ def complete(args: argparse.Namespace) -> int:
     if ran:
         cost["cross_family_tokens"] = "unavailable"
         cost["cross_family_fallback"] = not provenance.startswith(PROVENANCE_TRIGGERED[0])
+    if unrequired:
+        # On the pass entry too: top-level keys do not survive carried().
+        cost["cross_family_unrequired"] = True
+    if envelope_sha:
+        cost["cross_family_envelope_sha256"] = envelope_sha
     size =prior.get("refuters", 0) if prior else 0
     # The tier rides on the pass entry, the single carrier every reader uses
     # (#889 sticky-wicket PATCH): --tier, else the planned receipt's, else the
@@ -1295,6 +1352,7 @@ def complete(args: argparse.Namespace) -> int:
         "cross_family_required": required,
         "cross_family_reason": why,
         "provenance": provenance,
+        **({"cross_family_unrequired": True} if unrequired else {}),
     }
     # The commit step: reserve the grant, then write. Only I/O follows.
     grant = (reserve_force_grant(repo, args.issue, head_sha, "reforge" if reforge else "plain")
@@ -1317,7 +1375,9 @@ def complete(args: argparse.Namespace) -> int:
           f"{len(preclose_passes.current(preclose_passes.history(read_receipt(path))))} of at most "
           f"{preclose_passes.MAX_PASSES} for {repo}#{args.issue} at {head_sha[:12]}")
     print(f"  receipt: {path}")
-    print(f"  cross-family: {'required' if required else 'not triggered'} — {why}")
+    gate_text = ("required" if required else
+                 "not triggered (run though not required)" if unrequired else "not triggered")
+    print(f"  cross-family: {gate_text} — {why}")
     print(f"  {provenance}")
     print(f"  mechanisms: {', '.join(sorted(set(mechanisms))) or '(none)'}")
     print(f"  cost: {cost_line(cost)}")
