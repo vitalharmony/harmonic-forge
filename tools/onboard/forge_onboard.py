@@ -1035,13 +1035,15 @@ def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | Non
     """`(sha, "")`, or `(None, reason)`; never raises (harmonic-forge#1650).
 
     origin's `refs/heads/main` as `git ls-remote` reports it (exact ref name,
-    one line, a full SHA). With `fetch`, it is then fetched and `cat-file -e`
-    proves the commit is here. The local `refs/remotes/origin/main` is never
-    read: it can be stale (exit 0 at the wrong commit) or absent (a
-    single-branch clone), the NC2 rule `tools/lane/_lane_refresh.sh` follows
-    (harmonic-forge#322). If origin is force-pushed between ls-remote and
-    fetch, `cat-file -e` fails; if it is fast-forwarded, the old commit
-    still arrives as an ancestor and is the one returned.
+    one line, a full SHA). With `fetch`, it is then fetched, `cat-file -e`
+    proves the commit is here, and FETCH_HEAD must be that commit or a
+    descendant of it. The local `refs/remotes/origin/main` is never read: it
+    can be stale (exit 0 at the wrong commit) or absent (a single-branch
+    clone), the NC2 rule `tools/lane/_lane_refresh.sh` follows
+    (harmonic-forge#322). If origin's main is fast-forwarded between
+    ls-remote and fetch, the ls-remote commit is still on it and is the one
+    returned; if it is force-pushed past that commit, the resolve fails
+    rather than returning a commit origin no longer contains.
 
     `git` is the runner, looked up at call time (`_git` by default); the
     installer passes its own module's name so a test patching it still
@@ -1066,15 +1068,29 @@ def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | Non
     # of the branch and the ls-remote SHA never arrives (harmonic-forge#1650
     # preclose pass 2). No destination is given, but git still writes
     # FETCH_HEAD and, under the default fetch refspec, opportunistically
-    # updates refs/remotes/origin/main; this function reads neither, only the
-    # ls-remote SHA. Accepted residual: origin's branch deleted between the
-    # ls-remote and this fetch is not re-checked against the advertised ref.
+    # updates refs/remotes/origin/main; this function never reads the latter,
+    # and reads FETCH_HEAD only to confirm the ls-remote SHA below. A branch
+    # deleted or force-pushed between the ls-remote and this fetch fails: the
+    # fetch errors, or FETCH_HEAD no longer contains the ls-remote SHA.
     proc = git(["fetch", "-q", "origin", "refs/heads/main"], repo)
     if proc.returncode != 0:
         return None, f"git fetch origin main failed: {_why(proc)}"
     proc = git(["cat-file", "-e", f"{sha}^{{commit}}"], repo)
     if proc.returncode != 0:
         return None, f"origin/main {sha} is not here after git fetch origin main ({_why(proc)})"
+    # `cat-file -e` proves only that the commit is here, which it already is
+    # in any clone that fetched it before. FETCH_HEAD is what THIS fetch
+    # delivered (harmonic-forge#1650 reforge pass 1): a fast-forward since the
+    # ls-remote keeps the ls-remote SHA as its ancestor, still on origin's
+    # main, and that SHA is returned; a force-push that dropped it fails, and
+    # a rerun resolves the new head.
+    proc = git(["rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}"], repo)
+    fetched = proc.stdout.strip() if proc.returncode == 0 else ""
+    if fetched != sha and (not fetched or git(["merge-base", "--is-ancestor", sha, fetched],
+                                              repo).returncode != 0):
+        return None, (f"origin/main moved between git ls-remote ({sha}) and git fetch origin main "
+                      f"({fetched or 'no FETCH_HEAD'}), and the fetched head does not contain it; "
+                      "rerun to resolve its new head")
     return sha, ""
 
 

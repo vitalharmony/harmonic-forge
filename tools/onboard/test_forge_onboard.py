@@ -1561,6 +1561,44 @@ class RemoteMainShaTests(Base):
         self.assertFalse(self.lane3.exists())
         self.assertEqual(self.head(self.lane2), before)
 
+    def test_t10_a_force_push_between_ls_remote_and_fetch_fails_the_resolve(self) -> None:
+        """Reforge pass 1 survivor (harmonic-forge#1650): the clone already holds
+        B, ls-remote reports B, then origin's main is force-pushed back to A
+        before the fetch. `cat-file -e B` passes (B is local), so only the
+        FETCH_HEAD comparison catches that B is no longer origin's main."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def g(*args, cwd):
+                return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],
+                                      cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+            up = root / "up"
+            up.mkdir()
+            g("init", "-q", "-b", "main", cwd=up)
+            (up / "f").write_text("1")
+            g("add", "-A", cwd=up)
+            g("commit", "-qm", "a", cwd=up)
+            a = g("rev-parse", "HEAD", cwd=up)
+            (up / "f").write_text("2")
+            g("commit", "-qam", "b", cwd=up)
+            b = g("rev-parse", "HEAD", cwd=up)
+            g("clone", "-q", str(up), str(root / "clone"), cwd=root)  # the clone holds b
+            real_git = fo._git
+
+            def force_push_during_fetch(args, cwd):
+                if args[:1] == ["fetch"]:
+                    g("reset", "-q", "--hard", a, cwd=up)
+                return real_git(args, cwd)
+
+            with mock.patch.object(fo, "_git", side_effect=force_push_during_fetch):
+                sha, reason = fo.resolve_remote_main(root / "clone", fetch=True)
+            self.assertIsNone(sha)
+            self.assertIn(f"origin/main moved between git ls-remote ({b})", reason)
+            self.assertIn(f"git fetch origin main ({a})", reason)
+            # Without the race the same clone resolves origin's current main.
+            self.assertEqual(fo.resolve_remote_main(root / "clone", fetch=True), (a, ""))
+
     def test_t7_a_gate_that_starts_during_the_resolve_is_never_checked_out_under(self) -> None:
         """Preclose pass 1 survivor (hrse#1757 class): the resolve's ls-remote and
         fetch run between the first safety pass and the checkout, so a Lane 3
