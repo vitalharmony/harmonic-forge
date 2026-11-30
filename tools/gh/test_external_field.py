@@ -110,9 +110,10 @@ class FormTests(unittest.TestCase):
                            "component,\nservice, library-shaped module or UI system}")
         self.assertIn("needs a reason", msg)
 
-    def test_a_value_carrying_a_template_span_refuses(self) -> None:
-        self.assertIn("Search:", self.refused("Candidate: pkg — reject — no\nSearch: PyPI and {more}"))
-        self.assertIn("needs a reason", self.refused("Not a build: edits {owner}."))
+    def test_a_brace_mid_value_is_prose_and_passes(self) -> None:
+        # only a value OPENING with `{` is the template's placeholder (sticky-wicket PATCH)
+        self.assertIsNone(self.check("Candidate: pkg — reject — no\nSearch: PyPI for {config} loaders"))
+        self.assertIsNone(self.check("Not a build: edits {owner}."))
 
     def test_punctuation_only_values_refuse(self) -> None:
         self.assertIn("Search:", self.refused("Candidate: pkg — reject — no\nSearch: ."))
@@ -134,20 +135,9 @@ class FormTests(unittest.TestCase):
         self.assertIn("names no candidate", self.refused(f"Candidate: `` — reject — nothing fits\n{SEARCH}"))
         self.assertIn("names no candidate", self.refused(f"Candidate: {{name}} — reject — no\n{SEARCH}"))
 
-    # preclose pass 1 survivor 4: HTML comments are not content
-    def test_a_search_hidden_in_a_comment_does_not_count(self) -> None:
-        self.assertIn("Search:", self.refused("Candidate: pkg — adopt — fits\n<!--\nSearch: PyPI\n-->"))
-        self.assertIn("Search:", self.refused("Candidate: pkg — adopt — fits <!-- Search: x -->"))
-
-    def test_a_reason_hidden_in_a_comment_does_not_count(self) -> None:
-        self.assertIn("neither accepted form",
-                      self.refused("<!--\nNot a build: edits an existing owner.\n-->"))
-        self.assertIn("neither accepted form", self.refused("<!-- Not a build: a fix."))
-
-    def test_a_commented_out_second_form_is_ignored(self) -> None:
-        self.assertIsNone(self.check("Not a build: edits an existing owner.\n<!--\n"
-                                     f"Candidate: pkg — adopt — fits\n{SEARCH}\n-->"))
-        self.assertIsNone(self.check(f"<!-- Not a build: x -->Candidate: pkg — adopt — fits\n{SEARCH}"))
+    # pinned residual, shared with Consumers and Equivalents (#838/#920): no comment parsing
+    def test_a_label_inside_an_html_comment_counts(self) -> None:
+        self.assertIsNone(self.check("<!--\nNot a build: edits an existing owner.\n-->"))
 
     # line reading, as _consumers_field._lines does it
     def test_crlf_lines_are_read(self) -> None:

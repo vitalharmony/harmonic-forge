@@ -525,8 +525,8 @@ The advisory roles are read-only advice, never implementation authority.
 - `product-strategy` — high-judgment product/architecture decisions,
   build-vs-adopt choices, positioning, or genuinely ambiguous scope.
   A Lane 1 handoff's External Equivalents field (harmonic-forge#1693) is
-  this trigger's enforcement: anything that builds names its adopt
-  candidates and the search that found them.
+  this trigger's enforcement: it makes the build-vs-adopt choice explicit;
+  `l1_post.py` checks its form, and pitch-inspection re-reads it when it runs.
 <!-- /R-0107 -->
 <!-- R-0108 -->
 - `sticky-wicket` — when R-0236's round count reaches two on one issue

@@ -928,7 +928,7 @@ id = "R-0107"
 file = "rules/universal-lane1.md"
 anchor = "advisory-triggers"
 statement = "Use product-strategy for high-judgment product/architecture decisions, build-vs-adopt choices, positioning, or genuinely ambiguous scope."
-text_sha = "5c636da81e5e6267"
+text_sha = "bee28bfb9062ab0d"
 hooks = []
 
 [[rule]]

@@ -21,11 +21,15 @@ the reason is the rest, separators and all. So `pkg — maybe — reject — x` 
 `maybe` and refuses (harmonic-forge#1693 preclose pass 1).
 
 A name, reason or Search value is unfilled, and refuses, when it is empty, has no
-letter or digit, or carries a `{` (a template span, closed or wrapped onto the next
-line). That is broader than `l1_post.is_substantive`, which refuses only a value that
-is wholly one `{…}` span; this field's values are short prose where a brace is the
-template's own. `<!-- … -->` comments are dropped from the section before any line is
-read, so a hidden label neither fills the field nor adds a second form.
+letter or digit, or begins with `{` (the template's own placeholder, closed or wrapped
+onto the next line). A brace later in the value is prose and passes, so
+`Search: PyPI for {config} loaders` is filled.
+
+Residual, shared with `Consumers and Equivalents` (harmonic-forge#838 and #920
+sticky-wicket rulings, recorded in `_lines`'s docstring: no fence or comment parsing):
+a label inside an `<!-- … -->` comment counts as a line like any other, and the
+section itself is split by `l1_post`'s shared `heading_content`. This field adds no
+Markdown lexing of its own.
 """
 from __future__ import annotations
 
@@ -38,7 +42,6 @@ _VERDICTS = ("adopt", "adopt-and-extend", "reject")
 _ANY_CANDIDATE = re.compile(r"^candidate:\s*(.*)$", re.IGNORECASE)
 _NOT_A_BUILD = re.compile(r"^not a build:\s*(.*)$", re.IGNORECASE)
 _SEARCH = re.compile(r"^search:\s*(.*)$", re.IGNORECASE)
-_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 _ALNUM = re.compile(r"[^\W_]")
 
 FORMS = ("one or more `Candidate: <name> — <adopt | adopt-and-extend | reject> — <why>` "
@@ -51,8 +54,8 @@ def _value(text: str) -> str:
 
 
 def _unfilled(value: str) -> bool:
-    """Empty, punctuation or formatting only, or a `{…}` template span."""
-    return "{" in value or not _ALNUM.search(value)
+    """Empty, punctuation or formatting only, or opening with a `{…}` template span."""
+    return not _ALNUM.search(value) or value.lstrip().startswith("{")
 
 
 def _bad_candidate(rest: str) -> str | None:
@@ -73,7 +76,7 @@ def _bad_candidate(rest: str) -> str | None:
 
 def external_refusal(section: str) -> str | None:
     """A refusal message for the field's form, or None when it passes."""
-    lines = _lines(_COMMENT.sub("", section))
+    lines = _lines(section)
     candidates = [m.group(1) for line in lines if (m := _ANY_CANDIDATE.match(line))]
     reasons = [_value(m.group(1)) for line in lines if (m := _NOT_A_BUILD.match(line))]
     if candidates and reasons:
