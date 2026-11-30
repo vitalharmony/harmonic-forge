@@ -70,6 +70,18 @@ def board_owner(cmd: list[str]) -> str | None:
     return None
 
 
+#: harmonic-forge#1688: the `gh project` subcommands that only read. Every other
+#: `gh project` subcommand is a write and needs a known board owner (fail closed:
+#: a new write subcommand is withheld by default, never granted).
+_BOARD_READS = frozenset({"view", "list", "item-list", "field-list"})
+
+
+def _is_board_write(cmd: list[str]) -> bool:
+    """True for a `gh project` command whose subcommand is not a known read;
+    a `gh project` with no subcommand counts as a write."""
+    return list(cmd[:2]) == ["gh", "project"] and (len(cmd) < 3 or cmd[2] not in _BOARD_READS)
+
+
 def projects_env(cmd: list[str], base: dict[str, str] | None = None,
                  owner: str | None = None) -> dict[str, str]:
     """The environment for one board command: in a lane, and only for a board
@@ -91,8 +103,9 @@ def projects_env(cmd: list[str], base: dict[str, str] | None = None,
     # Account guards, both required: the base's slot must be the process's own
     # GH_CONFIG_DIR, an allowlisted vitalharmony slot directly under the
     # process's accounts root (gh-as harmonicarchitect sets that account's
-    # slot), and a command naming its owner must name vitalharmony. `item-edit`
-    # names only a project id, so for it the slot is the guard.
+    # slot), and a command naming its owner must name vitalharmony. A `gh
+    # project` write that names no owner (`item-edit` names only a project id)
+    # is withheld below unless the caller passes `owner` (harmonic-forge#1688).
     slot_dir = _resolved(env.get("GH_CONFIG_DIR"))
     if (slot_dir is None or slot_dir != _resolved(os.environ.get("GH_CONFIG_DIR"))
             or slot_dir.name not in GRANTABLE_SLOTS or slot_dir.parent != _resolved(home)
@@ -102,6 +115,8 @@ def projects_env(cmd: list[str], base: dict[str, str] | None = None,
     # names the issue's repo owner, which need not own the board (pass 2).
     owner = owner if owner is not None else board_owner(cmd)
     if owner is not None and owner != PROJECTS_OWNER:
+        return withhold_projects_token(env)
+    if owner is None and _is_board_write(cmd):
         return withhold_projects_token(env)
     token = slot_token(PROJECTS_SLOT, home)
     if token:

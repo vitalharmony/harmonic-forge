@@ -41,11 +41,40 @@ class ProjectsEnvTests(unittest.TestCase):
     ITEM_EDIT = ["gh", "project", "item-edit", "--project-id", "PVT_1", "--id", "I_1"]
 
     def test_a_lane_vitalharmony_board_call_carries_the_projects_token(self):
-        for cmd in (self.VH_GRAPHQL, self.VH_PROJECT, self.ITEM_EDIT):
+        for cmd, owner in ((self.VH_GRAPHQL, None), (self.VH_PROJECT, None),
+                           (self.ITEM_EDIT, "vitalharmony")):
             with self.subTest(cmd[1:3]):
-                env = pt.projects_env(cmd, self.env())
+                env = pt.projects_env(cmd, self.env(), owner=owner)
                 self.assertEqual(env["GH_TOKEN"], "projtok")
                 self.assertNotIn("GITHUB_TOKEN", env)
+
+    # harmonic-forge#1688 AC1/AC2/AC4: a `gh project` write needs a known owner.
+    def test_an_ownerless_item_edit_is_withheld(self):
+        env = pt.projects_env(self.ITEM_EDIT, self.env())
+        self.assertEqual(env["GH_TOKEN"], "lanetok")
+        self.assertNotIn("GITHUB_TOKEN", env)
+
+    def test_an_item_edit_with_the_vitalharmony_owner_is_granted(self):
+        self.assertEqual(pt.projects_env(self.ITEM_EDIT, self.env(), owner="vitalharmony")["GH_TOKEN"],
+                         "projtok")
+        self.assertEqual(pt.projects_env(self.ITEM_EDIT + ["--owner", "vitalharmony"],
+                                         self.env())["GH_TOKEN"], "projtok")
+        self.assertEqual(pt.projects_env(self.ITEM_EDIT, self.env(), owner="harmonicarchitect")["GH_TOKEN"],
+                         "lanetok")
+
+    def test_every_ownerless_non_read_subcommand_is_withheld(self):
+        for sub in ("item-delete", "item-archive", "item-add", "field-create", "copy",
+                    "made-up-write"):
+            with self.subTest(sub):
+                cmd = ["gh", "project", sub, "--project-id", "PVT_1"]
+                self.assertEqual(pt.projects_env(cmd, self.env())["GH_TOKEN"], "lanetok")
+        self.assertEqual(pt.projects_env(["gh", "project"], self.env())["GH_TOKEN"], "lanetok")
+
+    def test_an_ownerless_read_is_unchanged(self):
+        for sub in ("item-list", "field-list", "view", "list"):
+            with self.subTest(sub):
+                cmd = ["gh", "project", sub, "1"]
+                self.assertEqual(pt.projects_env(cmd, self.env())["GH_TOKEN"], "projtok")
 
     def test_another_accounts_board_keeps_the_callers_token(self):
         cases = {
@@ -219,6 +248,52 @@ class ProjectsEnvTests(unittest.TestCase):
         self.assertEqual(pt.board_owner(["gh", "project", "view", "1", "--owner=b"]), "b")
         self.assertEqual(pt.board_owner(["gh", "api", "graphql", "-f", "owner=c"]), "c")
         self.assertIsNone(pt.board_owner(self.ITEM_EDIT))
+
+
+class OwnerPassingCallers(unittest.TestCase):
+    """harmonic-forge#1688 AC3: every in-tree `gh project` write passes or names
+    its board owner, so AC1 never withholds a genuine write."""
+
+    def _ok(self):
+        return mock.Mock(returncode=0, stdout="{}", stderr="")
+
+    def test_set_single_select_passes_its_owner(self):
+        import gh_issue  # noqa: PLC0415
+        fields = [{"name": "Theme", "id": "F_t", "options": [{"name": "Career", "id": "O_c"}]}]
+        with mock.patch.object(gh_issue, "_run_board", return_value=self._ok()) as run:
+            gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Career", owner="vitalharmony")
+        self.assertEqual(run.call_args.args[0][:3], ["gh", "project", "item-edit"])
+        self.assertEqual(run.call_args.kwargs.get("owner"), "vitalharmony")
+
+    def test_set_number_passes_its_owner(self):
+        import board_fields  # noqa: PLC0415
+        with mock.patch.object(board_fields.gh_issue, "_run_board", return_value=self._ok()) as run:
+            board_fields._set_number("IT_1", "PVT_1", "F_s", 3.0, owner="vitalharmony")
+        self.assertEqual(run.call_args.args[0][:3], ["gh", "project", "item-edit"])
+        self.assertEqual(run.call_args.kwargs.get("owner"), "vitalharmony")
+
+    def test_item_add_names_its_owner(self):
+        import gh_issue  # noqa: PLC0415
+        calls = []
+
+        def run(cmd, check=False, owner=None):
+            calls.append((cmd, owner))
+            return mock.Mock(returncode=1, stdout="", stderr="stop here")
+        with mock.patch.object(gh_issue, "_run_board", side_effect=run), \
+             mock.patch("sys.stderr"):
+            gh_issue.add_to_board("https://github.com/vitalharmony/x/issues/1", "vitalharmony", "3", None)
+        adds = [c for c, _o in calls if c[:3] == ["gh", "project", "item-add"]]
+        self.assertTrue(adds)
+        self.assertEqual(pt.board_owner(adds[0]), "vitalharmony")
+
+    def test_l1_post_project_calls_are_owner_naming_reads(self):
+        src = (Path(__file__).resolve().parent / "l1_post.py").read_text(encoding="utf-8")
+        import re  # noqa: PLC0415
+        subs = re.findall(r'run\("gh", "project", "([a-z-]+)"[^)]*?"--owner"', src, re.S)
+        every = re.findall(r'run\("gh", "project", "([a-z-]+)"', src)
+        self.assertTrue(every)
+        self.assertEqual(sorted(subs), sorted(every))
+        self.assertTrue(set(every) <= pt._BOARD_READS)
 
 
 class NoLaneTokenCallerContracts(unittest.TestCase):
