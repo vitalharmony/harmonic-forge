@@ -328,82 +328,6 @@ def _bare_gh_post_numbers(command: str) -> set[int]:
     return numbers
 
 
-_API_ISSUE_PATH_RE = re.compile(r"(?:^|/)repos/([^/\s]+/[^/\s]+)/issues/(\d{1,10})(?!\d)")
-# The repo a segment names nothing for: the cwd's. Never a real owner/name.
-_CWD_REPO = "\0cwd"
-
-
-def _gh_method(tokens: list[str]) -> str:
-    """The `gh api` method a tokenized segment names, `""` when none. Tokens
-    are already unquoted, so `-X "GET"` reads as GET (post-verdict survivor 2)."""
-    for index, token in enumerate(tokens):
-        if token in ("-X", "--method") and index + 1 < len(tokens):
-            return tokens[index + 1].upper()
-        if token.startswith("--method="):
-            return token.split("=", 1)[1].upper()
-        if token.startswith("-X") and len(token) > 2:
-            return token[2:].upper()
-    return ""
-
-
-def _gh_read_targets(command: str) -> set[tuple[str, int]]:
-    """`(repo, issue)` pairs a `gh` READ segment of `command` names: `gh issue
-    view N` (or any `gh issue` subcommand but `comment`), or a `gh api` call on
-    `repos/O/R/issues/N…` that is an explicit GET or sends no fields. `repo` is
-    the segment's `--repo`/`-R`, the API path's or URL's repo, else `_CWD_REPO`.
-
-    Post-verdict survivors 1 and 2 (harmonic-forge#1647): segments are the
-    quote-aware `command_segments`, and the scan stops at the first `exit`
-    segment, since nothing after it is known to run. Stopping early keeps a
-    receipt rather than dropping one, so it fails toward a report. An
-    unparseable command names no reads, for the same reason."""
-    try:
-        segments = command_segments(command)
-    except ValueError:
-        return set()
-    reads: set[tuple[str, int]] = set()
-    for raw in segments:
-        tokens = strip_invocation_prefix(raw)
-        if not tokens:
-            continue
-        if os.path.basename(tokens[0]) == "exit":
-            break
-        if os.path.basename(tokens[0]) != "gh" or len(tokens) < 3:
-            continue
-        repo = _flag(tokens, "--repo", "-R")
-        if tokens[1] == "issue" and tokens[2] != "comment" and len(tokens) > 3:
-            url = _ISSUE_URL_RE.search(tokens[3])
-            issue = _as_int(tokens[3])
-            if issue is not None:
-                reads.add(((repo or (url.group(1) if url else _CWD_REPO)).lower(), issue))
-        elif tokens[1] == "api":
-            method = _gh_method(tokens)
-            has_fields = any(t in _GH_FIELD_FLAGS or t.startswith("--field=")
-                             or t.startswith("--raw-field=") for t in tokens)
-            if method not in ("", "GET") or (not method and has_fields):
-                continue
-            for token in tokens[2:]:
-                match = _API_ISSUE_PATH_RE.search(token)
-                if match and len(match.group(2)) <= 10:
-                    path_repo = match.group(1)
-                    if "{owner}" in path_repo or "{repo}" in path_repo:
-                        path_repo = _CWD_REPO
-                    reads.add((path_repo.lower(), int(match.group(2))))
-    return reads
-
-
-def _read_explains(repo: str, issue: int, reads: set[tuple[str, int]],
-                   post_repos: dict[int, set[str]]) -> bool:
-    """True when a read in the same command names this receipt's issue in this
-    receipt's repo. A read with no repo of its own (the cwd's) matches only
-    when a post to that issue also named no repo, so both resolve to the cwd
-    (post-verdict survivor 1: a same-number read of another repo never
-    suppresses a receipt)."""
-    if (repo, issue) in reads:
-        return True
-    return (_CWD_REPO, issue) in reads and _CWD_REPO in post_repos.get(issue, set())
-
-
 def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[str, int]]:
     """`(repo, issue)` this one Bash result proves it posted to (NC1).
 
@@ -411,33 +335,22 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
     `l2_post`, the `url` of its one JSON result). A bare `gh` post's receipt is
     a printed comment URL whose issue number the posting segment names.
 
-    `errored=True` (harmonic-forge#1647 pass-2 survivor 1): with no exit status
-    to say the post ran, a bare `gh` receipt counts only when no other `gh`
-    segment of the command reads that same issue, since a read's URL is
-    indistinguishable from a post's. Named posters' receipt lines are kept."""
+    `errored` is accepted and ignored (harmonic-forge#1647, operator D69): an
+    errored call's bare receipt counts exactly as an exit-0 call's does. A read
+    in the same command that prints that issue's comment URL can therefore be
+    reported as a post; the backstop fails toward a report, never a miss.
+    Deciding from shell text which segments ran (`exit`, `&&`, subshells, `cd`)
+    leaked in every round, so it is not attempted."""
     if not _POSTER_IN_COMMAND_RE.search(command) or _TEST_RUN_RE.search(command):
         return []
     found: list[tuple[str, int]] = []
     bare_numbers = _bare_gh_post_numbers(command)
-    reads: set[tuple[str, int]] = _gh_read_targets(command) if errored else set()
-    post_repos: dict[int, set[str]] = {}
-    if reads:
-        for post_repo, post_issue in posted_targets(command, lambda: _CWD_REPO):
-            post_repos.setdefault(post_issue, set()).add(
-                post_repo if post_repo == _CWD_REPO else post_repo.lower())
     l2_post = "l2_post" in command or "l2-post" in command
 
     def add(repo: str, number: str) -> None:
         pair = (repo.lower(), int(number))
         if pair not in found:
             found.append(pair)
-
-    def add_bare(repo: str, number: str) -> None:
-        if int(number) not in bare_numbers:
-            return
-        if reads and _read_explains(repo.lower(), int(number), reads, post_repos):
-            return
-        add(repo, number)
 
     for line in text.splitlines():
         if _RECEIPT_LINE_RE.match(line):
@@ -459,7 +372,8 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
                     add(repo, number)
             continue
         for repo, number in _RECEIPT_URL_RE.findall(line):
-            add_bare(repo, number)
+            if int(number) in bare_numbers:
+                add(repo, number)
     return found
 
 
@@ -525,12 +439,19 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                 break
             if isinstance(entry.get("uuid"), str):
                 by_uuid.setdefault(entry["uuid"], entry)
-            content = (entry.get("message") or {}).get("content")
+            # harmonic-forge#1647 D69: a record that parses but has the wrong
+            # shape (a list message or input, an unhashable id) is skipped,
+            # never allowed to abort the scan (post-verdict survivor 7).
+            message = entry.get("message")
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
             if not isinstance(content, list) or entry.get("isSidechain"):
                 continue
             if entry.get("type") == "user":
                 for block in content:
-                    if isinstance(block, dict) and block.get("type") == "tool_result":
+                    if isinstance(block, dict) and block.get("type") == "tool_result" \
+                            and isinstance(block.get("tool_use_id"), str):
                         answered.add(block.get("tool_use_id"))
                         tool_use_id = block.get("tool_use_id") or ""
                         # harmonic-forge#1642: the newest record per id, the
@@ -546,12 +467,13 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                             # admitted after the walk.
                             script_results.setdefault(tool_use_id, (entry, block))
             elif entry.get("type") == "assistant":
-                model = (entry.get("message") or {}).get("model")
+                model = message.get("model")
                 for block in content:
                     if isinstance(block, dict) and block.get("type") == "tool_use" \
-                            and block.get("name") == "Bash":
-                        command = (block.get("input") or {}).get("command")
-                        if drop_background and (block.get("input") or {}).get("run_in_background"):
+                            and block.get("name") == "Bash" and isinstance(block.get("input"), dict) \
+                            and isinstance(block.get("id") or "", str):
+                        command = block["input"].get("command")
+                        if drop_background and block["input"].get("run_in_background"):
                             continue
                         if isinstance(command, str):
                             tool_use_id = block.get("id") or ""

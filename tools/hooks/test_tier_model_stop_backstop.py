@@ -1023,22 +1023,23 @@ class PassTwoSurvivors(unittest.TestCase):
                       out["systemMessage"])
 
     # Survivor 1: an errored call's same-issue READ URL is not a post receipt.
-    def test_tc7b_errored_read_then_failed_post_is_silent(self):
+    def test_tc7b_errored_read_then_failed_post_is_reported_d69(self):
         command = (f"gh api repos/{FORGE}/issues/999/comments --jq '.[-1].html_url'; "
                    f"gh issue comment 999 --body-file /nonexistent")
         out, calls = self.run_entries(self.errored(
             "a", command, receipt(FORGE, 999, comment=5) + "\nopen /nonexistent: no such file"))
-        self.assertIsNone(out)
-        self.assertEqual(calls, [])
+        # D69: an errored call's bare receipt always counts; fails toward a report.
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
 
-    def test_tc7b_errored_explicit_get_with_fields_is_silent(self):
+    def test_tc7b_errored_explicit_get_with_fields_is_reported_d69(self):
         # path first, so the field flag alone makes the segment read as a POST
         command = (f"gh api repos/{FORGE}/issues/999/comments -X GET -f per_page=100 "
                    f"--jq '.[].html_url'; exit 1")
         self.assertEqual(b._bare_gh_post_numbers(command), {999})
         out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
-        self.assertIsNone(out)
-        self.assertEqual(calls, [])
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
 
     def test_tc7b_errored_named_poster_receipt_still_counts(self):
         command = f"python3 tools/gh/post_comment.py --repo {FORGE} --issue 999 --file x; exit 1"
@@ -1131,30 +1132,14 @@ class PostVerdictSurvivors(unittest.TestCase):
         out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
         self.assertEqual(calls, [(FORGE, 999)])
 
-    def test_pv1_same_cwd_read_before_exit_still_suppresses(self):
-        """The narrowing keeps pass-2's case: both segments resolve to the cwd."""
+    def test_pv1_same_cwd_read_no_longer_suppresses_d69(self):
+        """D69: no read suppresses a bare receipt, a same-cwd one included."""
         command = "gh issue view 999 --comments; gh issue comment 999 --body-file /nope"
         out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
-        self.assertIsNone(out)
-        self.assertEqual(calls, [])
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
 
     # Survivor 2: a shell-quoted GET is still an explicit GET.
-    def test_pv2_quoted_get_with_fields_is_a_read(self):
-        command = (f"gh api repos/{FORGE}/issues/999/comments -X \"GET\" -f per_page=100 "
-                   f"--jq '.[].html_url'; exit 1")
-        self.assertEqual(b._gh_read_targets(command), {(FORGE, 999)})
-        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
-        self.assertIsNone(out)
-        self.assertEqual(calls, [])
-
-    def test_pv2_method_forms(self):
-        for flag in ("-X GET", "-XGET", "--method GET", "--method=GET", "-X 'get'"):
-            command = f"gh api repos/{FORGE}/issues/7/comments {flag} -f per_page=1"
-            self.assertEqual(b._gh_read_targets(command), {(FORGE, 7)}, flag)
-        self.assertEqual(b._gh_read_targets(
-            f"gh api repos/{FORGE}/issues/7/comments -X POST -f body=x"), set())
-
-    # Survivor 3: a huge JSON integer after a valid l2_post receipt keeps the receipt.
     def test_pv3_huge_integer_line_after_l2_post_receipt_keeps_it(self):
         command = f"python3 tools/gh/l2_post.py post --repo {FORGE} --issue 999 --kind done"
         text = json.dumps({"url": receipt(FORGE, 999, comment=5)}) + "\n" \
@@ -1192,6 +1177,32 @@ class PostVerdictSurvivors(unittest.TestCase):
             out, calls = self.run_entries(entries)
         self.assertEqual(calls, [(FORGE, 999)])
 
+
+    # D69 (post-verdict 2 survivors 1-4): shell control flow is never parsed;
+    # the post's receipt counts whatever the read segments around it do.
+    def test_d69_shell_flow_never_hides_a_post(self):
+        for command in ("gh issue comment 999 --body x; builtin exit 1; gh issue view 999",
+                        "gh issue comment 999 --body x; false && gh issue view 999; exit 1",
+                        "gh issue comment 999 --body x; cd ../hrse; gh issue view 999; exit 1",
+                        "(exit 0); gh issue view 999; gh issue comment 999 --body x; exit 1"):
+            out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+            self.assertEqual(calls, [(FORGE, 999)], command)
+            self.assertIsNotNone(out, command)
+
+    # D69 survivor 6: a non-ASCII digit token never drops the call's receipt.
+    def test_d69_unicode_digit_read_keeps_the_receipt(self):
+        command = "gh issue comment 999 --body x; gh issue view \u00b2; exit 1"
+        self.assertEqual(b._receipt_urls(command, receipt(FORGE, 999, comment=5), errored=True),
+                         [(FORGE, 999)])
+
+    # D69 survivor 7: a parsed record of the wrong shape is skipped, never fatal.
+    def test_d69_malformed_record_shapes_do_not_abort_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        for bad in ('{"type":"assistant","message":["bad"]}',
+                    '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":["bad"]}]}}',
+                    '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":[]}]}}'):
+            _kept, _truncated, receipts = self.scan_raw(entries, [bad])
+            self.assertEqual(receipts, [(FORGE, 999, self.LOW)], bad)
 
 if __name__ == "__main__":
     unittest.main()
