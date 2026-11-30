@@ -8,6 +8,7 @@ checkouts or settings — harmonic-forge#500's tests did and turned CI red on
 """
 from __future__ import annotations
 
+import errno
 import io
 import json
 import subprocess
@@ -1013,6 +1014,97 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
         git_dir = Path(self._git("rev-parse", "--absolute-git-dir", cwd=path).stdout.strip())
         (git_dir / "LANE3_ACTIVE").write_text("garbage\n")
         self.assertTrue(fo._worktree_is_safe_to_advance(path)[0])
+
+    # harmonic-forge#1692: the guard ages the marker by mtime against
+    # lane3_marker's limit, as lane3_marker.refusal does.
+
+    def _live_marker(self, name):
+        path = self._worktree(name)
+        git_dir = Path(self._git("rev-parse", "--absolute-git-dir", cwd=path).stdout.strip())
+        marker = git_dir / "LANE3_ACTIVE"
+        marker.write_text(f"owner_pid={os.getpid()}\n")
+        return path, marker
+
+    #: Far from the wall clock, so a guard that ignores `now` reads a
+    #: marker this old as stale whatever the injected `now` says.
+    _T = 1_000_000_000.0
+
+    def test_a_live_owner_marker_older_than_the_limit_does_not_block(self):
+        path, marker = self._live_marker("oldgate")
+        os.utime(marker, (self._T, self._T))
+        limit = fo._lane3_marker_module().MARKER_MAX_AGE_SECONDS
+        ok, why = fo._worktree_is_safe_to_advance(path, now=self._T + limit + 1)
+        self.assertTrue(ok, why)
+        self.assertIn("stale", why)
+
+    def test_a_live_owner_marker_exactly_at_the_limit_still_refuses(self):
+        path, marker = self._live_marker("boundarygate")
+        os.utime(marker, (self._T, self._T))
+        limit = fo._lane3_marker_module().MARKER_MAX_AGE_SECONDS
+        ok, why = fo._worktree_is_safe_to_advance(path, now=self._T + limit)
+        self.assertFalse(ok, why)
+        self.assertIn(f"live pid {os.getpid()}", why)
+
+    def test_the_limit_is_lane3_markers_not_a_local_copy(self):
+        self.assertEqual(fo._lane3_marker_module().MARKER_MAX_AGE_SECONDS, 12 * 3600)
+        source = Path(fo.__file__).read_text(encoding="utf-8")
+        self.assertNotRegex(source, r"12\s*\*\s*3600|43200|43_200")
+
+    def _guard_with_marker_stat_raising(self, name, exc_type, code):
+        """Run the guard with `os.stat` of the marker raising `code`."""
+        path, marker = self._live_marker(name)
+        real_stat = os.stat
+        calls = []
+
+        def fake_stat(target, *args, **kwargs):
+            if Path(target) == marker:
+                calls.append(target)
+                raise exc_type(code, os.strerror(code), str(target))
+            return real_stat(target, *args, **kwargs)
+
+        with mock.patch.object(fo.os, "stat", fake_stat):
+            result = fo._worktree_is_safe_to_advance(path)
+        self.assertEqual(len(calls), 1, "the guard never stat'ed the marker")
+        return result
+
+    def test_a_marker_whose_stat_raises_enoent_is_absent(self):
+        ok, why = self._guard_with_marker_stat_raising(
+            "enoentgate", FileNotFoundError, errno.ENOENT)
+        self.assertTrue(ok, why)
+        self.assertEqual(why, "clean, detached, no live gate")
+
+    def test_a_marker_whose_stat_raises_eacces_refuses(self):
+        ok, why = self._guard_with_marker_stat_raising(
+            "eaccesgate", PermissionError, errno.EACCES)
+        self.assertFalse(ok, why)
+        self.assertIn("EACCES", why)
+
+    def test_a_marker_whose_stat_raises_eloop_refuses(self):
+        ok, why = self._guard_with_marker_stat_raising(
+            "eloopgate", OSError, errno.ELOOP)
+        self.assertFalse(ok, why)
+        self.assertIn("ELOOP", why)
+
+    def test_a_marker_path_that_is_a_directory_is_absent(self):
+        path = self._worktree("dirgate")
+        git_dir = Path(self._git("rev-parse", "--absolute-git-dir", cwd=path).stdout.strip())
+        (git_dir / "LANE3_ACTIVE").mkdir()
+        ok, why = fo._worktree_is_safe_to_advance(path)
+        self.assertTrue(ok, why)
+        self.assertEqual(why, "clean, detached, no live gate")
+
+    def test_lane3_marker_loads_once_however_many_worktrees(self):
+        gate = str((fo._THIS_CHECKOUT / "tools" / "lane" / "lane3_marker.py")
+                   .resolve().parents[1] / "gate")
+        saved = list(sys.path)
+        self.addCleanup(lambda: sys.path.__setitem__(slice(None), saved))
+        fo._lane3_marker_module.cache_clear()
+        self.addCleanup(fo._lane3_marker_module.cache_clear)
+        before = sys.path.count(gate)
+        for name in ("loadone", "loadtwo"):
+            path, _ = self._live_marker(name)
+            self.assertFalse(fo._worktree_is_safe_to_advance(path)[0])
+        self.assertLessEqual(sys.path.count(gate) - before, 1)
 
     def test_reconciliation_uses_declared_path_and_ignores_disabled_lane3(self):
         lanes = self.root / "lanes"

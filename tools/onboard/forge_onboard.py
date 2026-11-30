@@ -32,11 +32,15 @@ second, competing reconciler that #324 then has to delete.
 from __future__ import annotations
 
 import argparse
+import errno
+import functools
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -638,6 +642,20 @@ def _lane_hookset_module():
     return module
 
 
+@functools.cache
+def _lane3_marker_module():
+    """`tools/lane/lane3_marker.py`, loaded by path as `_lane_hookset_module`
+    loads its module, at most once per process (harmonic-forge#1692): each
+    load runs `lane3_marker.py`'s `sys.path.insert` of `tools/gate`, and the
+    worktree guard calls this once per worktree."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "lane3_marker", _THIS_CHECKOUT / "tools" / "lane" / "lane3_marker.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _lane_set() -> tuple[dict, str | None]:
     """(set, error). The set is validated and rendered as the launcher's
     `build` does, from the one launch view (`instance.launch_view` over
@@ -965,7 +983,8 @@ def _run(cmd: list[str]) -> tuple[int, str]:
     return result.returncode, (result.stderr or result.stdout).strip()
 
 
-def _worktree_is_safe_to_advance(path: Path) -> tuple[bool, str]:
+def _worktree_is_safe_to_advance(path: Path,
+                                 now: float | None = None) -> tuple[bool, str]:
     """Clean, detached, and not holding a live Lane 3 gate.
 
     Every one of these three is a lesson rather than a precaution:
@@ -979,7 +998,11 @@ def _worktree_is_safe_to_advance(path: Path) -> tuple[bool, str]:
         is exactly the incident that issue was filed for, and the Lane 1 session
         that caused it was doing precisely this: advancing lane worktrees after
         a merge. A dead owner is a stale marker and does not block; a LIVE one
-        does, absolutely.
+        does, absolutely. A marker older than `lane3_marker`'s
+        `MARKER_MAX_AGE_SECONDS` does not block either (harmonic-forge#1692):
+        `lane3-end` never ran, and a live `/proc/<pid>` that old is a session
+        that walked away or a reused pid, as `lane3_marker.refusal` holds.
+        `now` (default `time.time()`) is injectable for tests.
     """
     status = _run(["git", "-C", str(path), "status", "--porcelain"])
     if status[0] != 0:
@@ -992,7 +1015,19 @@ def _worktree_is_safe_to_advance(path: Path) -> tuple[bool, str]:
     git_dir = _run(["git", "-C", str(path), "rev-parse", "--absolute-git-dir"])
     if git_dir[0] == 0:
         marker = Path(git_dir[1].strip()) / "LANE3_ACTIVE"
-        if marker.is_file():
+        try:
+            st = os.stat(marker)
+        except FileNotFoundError:
+            return True, "clean, detached, no live gate"
+        except OSError as exc:
+            # Any other failure leaves the marker unknown: refuse, as a live
+            # owner does, rather than read it as absent or stale.
+            code = errno.errorcode.get(exc.errno, str(exc.errno))
+            return False, f"LANE3_ACTIVE unreadable ({code}: {exc.strerror})"
+        if stat.S_ISREG(st.st_mode):
+            age = (time.time() if now is None else now) - st.st_mtime
+            if age > _lane3_marker_module().MARKER_MAX_AGE_SECONDS:
+                return True, "clean, detached, LANE3_ACTIVE stale (older than 12h)"
             owner = None
             for line in marker.read_text(encoding="utf-8", errors="replace").splitlines():
                 if line.startswith("owner_pid="):
