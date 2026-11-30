@@ -1039,7 +1039,8 @@ def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | Non
     (exact ref name, one line, a full SHA). With `fetch`: the same ls-remote
     runs first (its failures name a missing branch), then origin's
     `refs/heads/main` is fetched into a per-call temporary ref, and the SHA
-    returned is that ref's, its commit proven present with `cat-file -e`;
+    returned is that ref's, peeled with `rev-parse --verify <ref>^{commit}`
+    (which proves the commit is here);
     the temporary ref is always deleted. That is origin's main as this fetch
     read it, with its objects here. The local `refs/remotes/origin/main` and
     FETCH_HEAD are never read: the first can be stale or absent (a
@@ -1082,10 +1083,8 @@ def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | Non
         if not _SHA.match(fetched):
             return None, (f"origin/main {sha} is not here after git fetch origin main "
                           f"({_why(proc) if proc.returncode else 'no fetched ref'})")
-        proc = git(["cat-file", "-e", f"{fetched}^{{commit}}"], repo)
-        if proc.returncode != 0:
-            return None, (f"origin/main {fetched} is not here after git fetch origin main "
-                          f"({_why(proc)})")
+        # `rev-parse --verify <ref>^{commit}` peels to a commit object that is
+        # here, so no separate presence check is needed.
         return fetched, ""
     finally:
         git(["update-ref", "-d", temp_ref], repo)
