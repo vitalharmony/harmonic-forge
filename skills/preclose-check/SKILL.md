@@ -295,7 +295,11 @@ A third pass never runs:
   only there (regular text files, no mode change), range-diff pairs every
   pass-2 commit one-to-one, the rebased range has no merge, its base is on
   `origin/main` whatever `--main` is, and the base is an ancestor of the
-  head; the merge hook's acceptance is unchanged.
+  head; the merge hook's acceptance is unchanged. Only a conflict git writes
+  with markers qualifies: every conflict must be a `CONFLICT (contents)` on
+  regular files with stages {1,2,3} (or {2,3} for add/add), so modify/delete,
+  rename/delete, file/directory, binary and symlink conflicts refuse, and so
+  does a resolution identical to the replay (an empty diff).
 
   The post-verdict check is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names

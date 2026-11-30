@@ -360,6 +360,43 @@ def _resolved_modes_ok(meta: str) -> bool:
     return False
 
 
+#: harmonic-forge#1662 sticky-wicket PATCH: the only merge-ort message types whose
+#: conflicts git writes as conflict markers. An add/add text conflict reports
+#: `CONFLICT (contents)` (git 2.56, probed), so its allowance is the {2,3}
+#: stage set below, not a type. A symlink conflict also reports
+#: `CONFLICT (contents)` and is refused by its 120000 mode. Any other type
+#: (modify/delete, rename/delete, file/directory, binary, submodule, ...) leaves
+#: an unmarked side in the replay tree, so a resolution diff against it would
+#: hide a decision. Fail closed.
+_MARKER_CONFLICT_TYPES = {"Auto-merging", "CONFLICT (contents)"}
+
+
+def _parse_merge_tree(out: bytes):
+    """``git merge-tree --write-tree -z`` output (no --name-only, messages on):
+    (tree, {path: [(stage, mode), ...]}, [(type, paths), ...]), else a refusal."""
+    tokens = out.split(b"\0")
+    if not tokens or not tokens[0]:
+        return "git merge-tree printed no tree."
+    tree, i, stages = os.fsdecode(tokens[0]), 1, {}
+    while i < len(tokens) and tokens[i]:
+        head, sep, raw_path = tokens[i].partition(b"\t")
+        fields = head.split(b" ")
+        if not sep or len(fields) != 3:
+            return "git merge-tree conflict records did not parse."
+        stages.setdefault(os.fsdecode(raw_path), []).append((int(fields[2]), fields[0].decode()))
+        i += 1
+    i += 1  # the empty separator before the informational messages
+    messages = []
+    while i < len(tokens) and tokens[i]:
+        count = int(tokens[i])
+        if i + count + 2 >= len(tokens):
+            return "git merge-tree messages did not parse."
+        paths = [os.fsdecode(p) for p in tokens[i + 1:i + 1 + count]]
+        messages.append((tokens[i + 1 + count].decode(errors="replace"), paths))
+        i += count + 3
+    return tree, stages, messages
+
+
 def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
                     main_ref: str = MAIN_REF) -> dict | str:
     """harmonic-forge#1662: accept ``base`` as a hand-resolved rebase of the
@@ -402,17 +439,28 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
                     f"({merges.stdout.split()[0][:12]}).")
         if run_git(repo_dir, "merge-base", "--is-ancestor", base, head).returncode != 0:
             return f"--base {base[:12]} is not an ancestor of --head {head[:12]}."
-        replay = run_git(repo_dir, "merge-tree", "--write-tree", "--name-only", "--no-messages",
-                         "-z", "--merge-base", rec_base, new_base, rec_head, text=False)
+        replay = run_git(repo_dir, "merge-tree", "--write-tree", "-z", "--merge-base", rec_base,
+                         new_base, rec_head, text=False)
         if replay.returncode == 0:
             return ("the replay of the pass head onto the rebased base is clean, so there is no "
                     "conflict to resolve: a different tree is an unconflicted hand edit.")
         if replay.returncode != 1:
             return f"git merge-tree failed (exit {replay.returncode})."
-        fields = [f for f in os.fsdecode(replay.stdout).split("\0") if f]
-        if not fields:
-            return "git merge-tree printed no tree."
-        replay_tree, conflicted = fields[0], set(fields[1:])
+        parsed = _parse_merge_tree(replay.stdout)
+        if isinstance(parsed, str):
+            return parsed
+        replay_tree, stages, messages = parsed
+        conflicted = set(stages)
+        for conflict_type, message_paths in messages:
+            if conflict_type not in _MARKER_CONFLICT_TYPES:
+                return (f"the replay has a {conflict_type} conflict on {sorted(message_paths)}, which "
+                        "git does not write as conflict markers, so the replay tree is not an "
+                        "unresolved baseline: this needs a new pass or the operator's call.")
+        for path, entries in sorted(stages.items()):
+            stage_set = {stage for stage, _mode in entries}
+            if stage_set not in ({1, 2, 3}, {2, 3}) or any(m not in _RESOLVED_MODES for _s, m in entries):
+                return (f"the replay's conflict on {path} has stages {sorted(stage_set)} with modes "
+                        f"{sorted({m for _s, m in entries})}: not a two-sided text conflict.")
         if conflicted != paths:
             return (f"the declared --resolved-path set {sorted(paths)} is not the replay's "
                     f"conflicted set {sorted(conflicted)}.")
@@ -451,6 +499,8 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
                        *sorted(paths), text=False)
         if diff.returncode != 0:
             return "git diff of the resolution failed."
+        if not diff.stdout:
+            return "the resolution is identical to the unresolved replay."
         return {"pass_sha": (entry or {}).get("sha"), "replay_base": new_base,
                 "replay_tree": replay_tree, "paths": sorted(paths),
                 "resolution_diff_sha256": hashlib.sha256(diff.stdout).hexdigest(),

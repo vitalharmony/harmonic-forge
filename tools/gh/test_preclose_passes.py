@@ -839,6 +839,149 @@ class ResolvedRebaseTests(ScratchRepo):
         twin = self.scenario(resolve=resolve)
         self.assertIn("outside the declared paths: extra.txt", self.refused(twin, ["shared.txt"]))
 
+    def _delete_shared_pass(self) -> None:
+        git("rm", "-q", "shared.txt", cwd=self.repo)
+        git("commit", "-qm", "delete shared.txt", cwd=self.repo)
+        self.plan(tier="fast")
+        self.complete(findings=SURVIVOR, not_triggered=True)
+
+    def _keep_shared(self) -> None:
+        git("add", "shared.txt", cwd=self.repo)
+
+    def test_tc14_main_deleted_branch_modified_kept_is_refused(self) -> None:
+        """Sticky-wicket PATCH (pass-2 survivor): modify/delete leaves the branch's
+        side unmarked in the replay tree, so keeping it gives an empty or
+        misleading resolution diff. Refused by conflict type."""
+        self.two_passes()
+        git("checkout", "-q", "base", cwd=self.repo)
+        git("rm", "-q", "shared.txt", cwd=self.repo)
+        git("commit", "-qm", "main deletes shared.txt", cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=self._keep_shared)
+        self.commit("scripts/c.py")
+        self.assertIn("CONFLICT (modify/delete)", self.refused(twin, ["shared.txt"]))
+
+    def test_tc15_branch_deleted_main_modified_kept_is_refused(self) -> None:
+        self._delete_shared_pass()
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        self.move_main()
+        twin = self.rebase_resolving(resolve=self._keep_shared)
+        self.commit("scripts/c.py")
+        self.assertIn("CONFLICT (modify/delete)", self.refused(twin, ["shared.txt"]))
+
+    def test_tc15_a_symlink_contents_conflict_is_refused_by_mode(self) -> None:
+        """git reports a symlink conflict as `CONFLICT (contents)` with stages
+        {1,2,3} but writes no markers: only the mode check refuses it."""
+        (self.repo / "link").symlink_to("t1")
+        git("add", "link", cwd=self.repo)
+        git("commit", "-qm", "link on main", cwd=self.repo)
+        git("checkout", "-q", "base", cwd=self.repo)
+        git("merge", "-q", "--ff-only", "main", cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+        (self.repo / "link").unlink()
+        (self.repo / "link").symlink_to("tx")
+        git("add", "link", cwd=self.repo)
+        git("commit", "-qm", "branch retargets link", cwd=self.repo)
+        self.plan(tier="fast")
+        self.complete(findings=SURVIVOR, not_triggered=True)
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        (self.repo / "link").unlink()
+        (self.repo / "link").symlink_to("tm")
+        git("add", "link", cwd=self.repo)
+        git("commit", "-qm", "main retargets link", cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def keep() -> None:
+            git("add", "-A", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=keep)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["link"], sha256="0" * 64)
+        self.assertIn("modes ['120000']", message)
+
+    def test_tc16_rename_delete_kept_is_refused(self) -> None:
+        """The branch renames shared.txt while main deletes it: git writes no
+        markers for rename/delete, so the conflict type refuses."""
+        git("mv", "shared.txt", "moved.txt", cwd=self.repo)
+        git("commit", "-qm", "rename shared.txt", cwd=self.repo)
+        self.plan(tier="fast")
+        self.complete(findings=SURVIVOR, not_triggered=True)
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        git("rm", "-q", "shared.txt", cwd=self.repo)
+        git("commit", "-qm", "main deletes shared.txt", cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def keep() -> None:
+            git("add", "-A", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=keep)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["moved.txt"], sha256="0" * 64)
+        self.assertIn("CONFLICT (rename/delete)", message)
+
+    def test_tc16_file_directory_is_refused(self) -> None:
+        """The branch adds a file where main adds a directory: file/directory
+        has no markers, so the conflict type refuses."""
+        self.run_pass(("node", "branch file\n"))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("node/x.txt", "main dir\n")
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def keep() -> None:
+            git("add", "-A", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=keep)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["node"], sha256="0" * 64)
+        self.assertIn("file/directory", message)
+
+    def _bulk(self) -> None:
+        """A large unchanged companion in the next commit, so range-diff still
+        pairs it after the conflicted part is rewritten by the resolution."""
+        (self.repo / "scripts").mkdir(exist_ok=True)
+        (self.repo / "scripts" / "bulk.py").write_text("".join(f"x{n} = {n}\n" for n in range(80)))
+
+    def test_tc17_an_add_add_text_conflict_resolved_by_hand_is_recorded(self) -> None:
+        """Positive control: add/add is written with markers, so it is allowed."""
+        self._bulk()
+        self.run_pass(("new.txt", "branch\n"))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("new.txt", "main\n")
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "new.txt").write_text("main\nbranch\n")
+            git("add", "new.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        sha = self.resolution_sha(twin, paths=("new.txt",))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.cli_post_verdict(twin, resolved=["new.txt"], sha256=sha)
+        self.assertEqual(self.receipt()["post_verdict_check"]["resolved_rebase"]["paths"], ["new.txt"])
+
+    def test_tc18_the_unresolved_replay_committed_verbatim_is_refused(self) -> None:
+        """An empty resolution diff (base == the replay with its markers) is refused."""
+        self._bulk()
+        self.two_passes()
+        self.move_main()
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]["change_identity"]
+        # The checker replays onto the base's SHA, so the marker labels are SHAs, not `base`.
+        onto = subprocess.check_output(["git", "rev-parse", "base"], cwd=self.repo, text=True).strip()
+        replay = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                                 "-z", "--merge-base", ident["merge_base_sha"], onto,
+                                 ident["head_sha"]], cwd=self.repo, capture_output=True)
+        blob = subprocess.check_output(
+            ["git", "cat-file", "blob", f"{replay.stdout.split(b'\0')[0].decode()}:shared.txt"],
+            cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_bytes(blob)
+            git("add", "shared.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        self.assertIn("identical to the unresolved replay", self.refused(twin, ["shared.txt"]))
+
     def test_tc5_an_inserted_commit_is_refused(self) -> None:
         self.two_passes()
         self.move_main()
