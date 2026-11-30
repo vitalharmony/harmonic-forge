@@ -950,8 +950,9 @@ class ResolvedRebaseTests(ScratchRepo):
         (self.repo / "scripts").mkdir(exist_ok=True)
         (self.repo / "scripts" / "bulk.py").write_text("".join(f"x{n} = {n}\n" for n in range(80)))
 
-    def test_tc17_an_add_add_text_conflict_resolved_by_hand_is_recorded(self) -> None:
-        """Positive control: add/add is written with markers, so it is allowed."""
+    def test_tc17_an_add_add_text_conflict_resolved_by_hand_is_refused(self) -> None:
+        """D58: only a three-way content conflict is accepted, so an add/add
+        (stages {2,3}), though written with markers, refuses."""
         self._bulk()
         self.run_pass(("new.txt", "branch\n"))
         self.run_pass(("scripts/b0.py", "b0\n"))
@@ -965,7 +966,7 @@ class ResolvedRebaseTests(ScratchRepo):
         twin = self.rebase_resolving(resolve=resolve)
         self.commit("scripts/c.py")
         sha = self.resolution_sha(twin, paths=("new.txt",))
-        self.assertEqual(self.recorded(twin, ["new.txt"], sha)["paths"], ["new.txt"])
+        self.assertIn("conflict on new.txt has stages [2, 3]", self.refused(twin, ["new.txt"], sha256=sha))
 
     def test_tc18_the_unresolved_replay_committed_verbatim_is_refused(self) -> None:
         """An empty resolution diff (base == the replay with its markers) is refused."""
@@ -1014,13 +1015,12 @@ class ResolvedRebaseTests(ScratchRepo):
         declared = ["mode.txt", "shared.txt"]
         sha = self.resolution_sha(twin, paths=tuple(declared))
         message = self.refused(twin, declared, sha256=sha)
-        self.assertIn("conflict on mode.txt has stage modes", message)
-        self.assertIn("mode decision is hidden", message)
+        self.assertIn("conflict on mode.txt has stages [2, 3] with modes ['100644', '100755']", message)
 
-    def test_tc19_a_one_sided_mode_change_with_a_text_conflict_is_recorded(self) -> None:
-        """Positive control: base 100644, branch 100755 plus a line edit, main a
-        line edit. Stages carry two modes but merge-ort's mode merge is clean
-        (the base has one of them), so the mode guard must not refuse."""
+    def test_tc19_a_one_sided_mode_change_with_a_text_conflict_is_refused(self) -> None:
+        """D58: base 100644, branch 100755 plus a line edit, main a line edit.
+        merge-ort's mode merge is clean, but only one regular mode across all
+        three stages is accepted, so it refuses."""
         (self.repo / "shared.txt").chmod(0o755)
         self.run_pass(("shared.txt", _lines("branch 6")))
         self.run_pass(("scripts/b0.py", "b0\n"))
@@ -1032,8 +1032,9 @@ class ResolvedRebaseTests(ScratchRepo):
             git("add", "shared.txt", cwd=self.repo)
         twin = self.rebase_resolving(resolve=resolve)
         self.commit("scripts/c.py")
-        self.assertEqual(self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))["paths"],
-                         ["shared.txt"])
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("conflict on shared.txt has stages [1, 2, 3] with modes ['100644', '100755']",
+                      message)
 
     def _custom_driver_twin(self, attribute: str | None, default: str | None) -> str:
         """Post-verdict survivor 2: a driver (`false`) that exits non-zero and
@@ -1055,19 +1056,17 @@ class ResolvedRebaseTests(ScratchRepo):
     def test_tc20_a_custom_merge_driver_attribute_is_refused(self) -> None:
         twin = self._custom_driver_twin(attribute="keep", default=None)
         message = self.refused(twin, ["shared.txt"])
-        self.assertIn("conflict on shared.txt uses a non-default merge driver (merge=keep)", message)
+        self.assertIn("configures a custom merge driver (merge.keep.driver)", message)
 
     def test_tc20_a_merge_default_driver_is_refused(self) -> None:
         twin = self._custom_driver_twin(attribute=None, default="keep")
         message = self.refused(twin, ["shared.txt"])
-        self.assertIn("non-default merge driver (merge.default=keep)", message)
+        self.assertIn("configures merge.default=keep", message)
 
-    def test_tc21_a_clean_submodule_fast_forward_beside_a_text_conflict_is_recorded(self) -> None:
-        """Post-verdict survivor 3 (positive control): both sides move a
-        submodule and the branch's commit descends from main's, so merge-ort
-        fast-forwards it cleanly and emits `Fast forwarding submodule`, an
-        informational message. The text conflict in shared.txt must still
-        record."""
+    def test_tc21_a_submodule_fast_forward_notice_beside_a_text_conflict_is_refused(self) -> None:
+        """D58: both sides move a submodule and merge-ort fast-forwards it,
+        emitting `Fast forwarding submodule`. Only `Auto-merging` and
+        `CONFLICT (contents)` are accepted, so the notice refuses."""
         sub_tmp = tempfile.TemporaryDirectory()
         self.addCleanup(sub_tmp.cleanup)
         sub, subsha = Path(sub_tmp.name), []
@@ -1099,8 +1098,56 @@ class ResolvedRebaseTests(ScratchRepo):
         self.assertIn(b"\0Fast forwarding submodule\0", probe.stdout)
         twin = self.rebase_resolving()
         self.commit("scripts/c.py")
-        self.assertEqual(self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))["paths"],
-                         ["shared.txt"])
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("Fast forwarding submodule message", message)
+
+    def test_tc23_one_declared_path_left_with_the_replay_markers_is_refused(self) -> None:
+        """D58 (post-verdict survivor 3): shared.txt and other.txt both conflict;
+        shared.txt is resolved, other.txt keeps the replay's markers byte for
+        byte. The aggregate resolution diff is non-empty, so only a per-path
+        check refuses it."""
+        self.commit("other.txt", _lines("seed"))
+        git("branch", "-f", "base", "main", cwd=self.repo)
+        self._bulk()
+        # One commit carries both conflicts (the commit helper stages everything).
+        (self.repo / "other.txt").write_text(_lines("branch 6"))
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("other.txt", _lines("main 6"))
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]["change_identity"]
+        onto = subprocess.check_output(["git", "rev-parse", "base"], cwd=self.repo, text=True).strip()
+        replay = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                                 "-z", "--merge-base", ident["merge_base_sha"], onto,
+                                 ident["head_sha"]], cwd=self.repo, capture_output=True)
+        blob = subprocess.check_output(
+            ["git", "cat-file", "blob", f"{replay.stdout.split(b'\0')[0].decode()}:other.txt"],
+            cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "other.txt").write_bytes(blob)
+            git("add", "shared.txt", "other.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        declared = ["other.txt", "shared.txt"]
+        message = self.refused(twin, declared, sha256=self.resolution_sha(twin, paths=tuple(declared)))
+        self.assertIn("resolution of other.txt is identical to the unresolved replay", message)
+
+    def test_tc22_a_merge_text_attribute_is_refused(self) -> None:
+        """D58 (post-verdict survivor 2 narrowed): any merge attribute other than
+        none refuses, the built-in `text` included."""
+        self.two_passes()
+        self.move_main()
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("shared.txt merge=text\n")
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("carries a merge attribute (merge=text)", message)
 
     def test_tc5_an_inserted_commit_is_refused(self) -> None:
         self.two_passes()

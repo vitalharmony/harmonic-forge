@@ -369,51 +369,48 @@ def _resolved_modes_ok(meta: str) -> bool:
 #: an unmarked side in the replay tree, so a resolution diff against it would
 #: hide a decision. Fail closed.
 _MARKER_CONFLICT_TYPES = {"CONFLICT (contents)"}
-#: harmonic-forge#1662 post-verdict: merge-ort's informational (non-conflict)
-#: message types, exactly the INFO_* entries of `type_short_descriptions` in
-#: git v2.56.1 merge-ort.c ("relied upon by external tools ... DO NOT change
-#: any of these strings"). Each reports a clean merge decision, so it never
-#: refuses; every CONFLICT/ERROR type, and any string not listed, still does.
-_CLEAN_NOTICE_TYPES = {
-    "Auto-merging",                                                         # INFO_AUTO_MERGING
-    "Path updated due to directory rename",                                 # INFO_DIR_RENAME_APPLIED
-    "Directory rename skipped since directory was renamed on both sides",   # INFO_DIR_RENAME_SKIPPED_DUE_TO_RERENAME
-    "Fast forwarding submodule",                                            # INFO_SUBMODULE_FAST_FORWARDING
-}
+#: harmonic-forge#1662 D58 (narrowed to F1529's shape): the one merge-ort
+#: informational message allowed beside `CONFLICT (contents)`. git prints
+#: `Auto-merging <path>` before every content merge, conflicted or clean. Every
+#: other message, a directory-rename or submodule notice included, refuses: a
+#: notice records a merge decision the replay may make differently from the
+#: hand rebase (its merge.directoryRenames, for one, is not pinned).
+_ALLOWED_NOTICE_TYPES = {"Auto-merging"}
 
 
-def _stage_modes_clean(entries) -> bool:
-    """merge-ort's mode merge (handle_content_merge, git v2.56.1): with ours
-    (stage 2) and theirs (stage 3) modes differing, the mode is clean only when
-    the base (stage 1) has one of them. An add/add (no stage 1) of distinct
-    modes is a mode conflict git settles by picking ours, without markers."""
-    modes = dict(entries)
-    return modes.get(2) == modes.get(3) or modes.get(1) in (modes.get(2), modes.get(3))
-
-
-def _merge_drivers_builtin(repo_dir, paths) -> str | None:
-    """None when every path in ``paths`` merges with git's built-in text
-    driver, else a refusal. merge-ll.c's find_ll_merge_driver (git v2.56.1)
-    returns the built-in text driver without a lookup only for a `merge`
-    attribute that is set, or unspecified with no `merge.default`; any other
-    value (a name, which a user `merge.<name>.driver` may shadow even for
-    "text", or unset/binary) can write a conflict with no markers. Read with
-    `git check-attr` in the replay's repo, which merge-tree's own attribute
-    lookup (worktree, info, global; no index) is a subset of."""
+def _no_merge_driver(repo_dir, paths) -> str | None:
+    """None when no path in ``paths`` carries any `merge` attribute and the
+    repo configures neither `merge.default` nor any `merge.<name>.driver`,
+    else a refusal (harmonic-forge#1662 D58). `git check-attr` prints the same
+    `unspecified` for no attribute and for a literal `merge=unspecified`, and
+    `set` for both `merge` and `merge=set`; with no `merge.*.driver`
+    configured every one of those merges with the built-in text driver and
+    writes markers (probed on git 2.56.1), so the configuration is what is
+    refused, not the spelling. A `merge` attribute of any other value
+    (including `text`, `binary` and unset) refuses: D58 accepts only the
+    attribute-free shape."""
     default = run_git(repo_dir, "config", "--get", "merge.default")
     if default.returncode not in (0, 1):
         return "git config --get merge.default failed."
+    if default.returncode == 0:
+        return (f"the repo configures merge.default={default.stdout.strip()}: a conflict may be "
+                "written without markers, so this needs a new pass or the operator's call.")
+    drivers = run_git(repo_dir, "config", "--get-regexp", r"^merge\..*\.driver$")
+    if drivers.returncode not in (0, 1):
+        return "git config --get-regexp merge.*.driver failed."
+    if drivers.returncode == 0:
+        return ("the repo configures a custom merge driver "
+                f"({drivers.stdout.split()[0]}): a conflict may be written without markers, so "
+                "this needs a new pass or the operator's call.")
     raw = _git_paths(repo_dir, "check-attr", "-z", "merge", "--", *sorted(paths))
     fields = raw.split("\0")[:-1] if raw else []
     if len(fields) != 3 * len(paths):
         return "git check-attr merge output did not parse."
     for path, _attr, value in zip(fields[0::3], fields[1::3], fields[2::3]):
-        if value == "set" or (value == "unspecified" and default.returncode == 1):
-            continue
-        shown = f"merge.default={default.stdout.strip()}" if value == "unspecified" else f"merge={value}"
-        return (f"the replay's conflict on {path} uses a non-default merge driver ({shown}), "
-                "which can report a conflict without writing markers: this needs a new pass "
-                "or the operator's call.")
+        if value != "unspecified":
+            return (f"the replay's conflict on {path} carries a merge attribute (merge={value}): "
+                    "only attribute-free conflicts are accepted, so this needs a new pass or "
+                    "the operator's call.")
     return None
 
 
@@ -498,22 +495,24 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         replay_tree, stages, messages = parsed
         conflicted = set(stages)
         for conflict_type, message_paths in messages:
-            if conflict_type in _CLEAN_NOTICE_TYPES:
+            if conflict_type in _ALLOWED_NOTICE_TYPES:
                 continue
             if conflict_type not in _MARKER_CONFLICT_TYPES:
-                return (f"the replay has a {conflict_type} conflict on {sorted(message_paths)}, which "
-                        "git does not write as conflict markers, so the replay tree is not an "
-                        "unresolved baseline: this needs a new pass or the operator's call.")
+                return (f"the replay has a {conflict_type} message on {sorted(message_paths)}; only "
+                        "content conflicts on regular files are accepted (D58), so the replay "
+                        "tree is not an unresolved baseline: this needs a new pass or the "
+                        "operator's call.")
         for path, entries in sorted(stages.items()):
             stage_set = {stage for stage, _mode in entries}
-            if stage_set not in ({1, 2, 3}, {2, 3}) or any(m not in _RESOLVED_MODES for _s, m in entries):
+            modes = {m for _s, m in entries}
+            # D58: a three-way content conflict on one regular mode, nothing
+            # else; an add/add ({2,3}) or any mode difference refuses.
+            if stage_set != {1, 2, 3} or len(entries) != 3 or len(modes) != 1 \
+                    or not modes <= _RESOLVED_MODES:
                 return (f"the replay's conflict on {path} has stages {sorted(stage_set)} with modes "
-                        f"{sorted({m for _s, m in entries})}: not a two-sided text conflict.")
-            if not _stage_modes_clean(entries):
-                return (f"the replay's conflict on {path} has stage modes {sorted(entries)}: git "
-                        "picks a mode without markers, so the mode decision is hidden: this needs "
-                        "a new pass or the operator's call.")
-        driver_refusal = _merge_drivers_builtin(repo_dir, conflicted) if conflicted else None
+                        f"{sorted(modes)}: only a three-way content conflict on one regular file "
+                        "mode is accepted (D58).")
+        driver_refusal = _no_merge_driver(repo_dir, conflicted) if conflicted else None
         if driver_refusal:
             return driver_refusal
         if conflicted != paths:
@@ -550,6 +549,16 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         if len(summary) != expected:
             return (f"range-diff paired {len(summary)} commit(s); the reviewed range has "
                     f"{expected}.")
+        # D58: every declared path is resolved, not just one; an aggregate
+        # non-empty diff would accept a path still carrying the replay's markers.
+        for path in sorted(paths):
+            one = run_git(repo_dir, "--literal-pathspecs", "diff", "--quiet", replay_tree, base,
+                          "--", path)
+            if one.returncode == 0:
+                return (f"the resolution of {path} is identical to the unresolved replay "
+                        "(its conflict markers were kept).")
+            if one.returncode != 1:
+                return f"git diff --quiet of {path} failed."
         diff = run_git(repo_dir, "--literal-pathspecs", "diff", replay_tree, base, "--",
                        *sorted(paths), text=False)
         if diff.returncode != 0:
