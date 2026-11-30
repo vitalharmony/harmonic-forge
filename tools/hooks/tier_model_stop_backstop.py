@@ -328,27 +328,80 @@ def _bare_gh_post_numbers(command: str) -> set[int]:
     return numbers
 
 
-_SEGMENT_SPLIT_RE = re.compile(r"[;&|\n]")
-_GH_RE = re.compile(r"(?:^|\s)gh\s")
-_GH_ISSUE_REF_RE = re.compile(
-    r"issues/(\d{1,10})(?!\d)|gh\s+issue\s+\S+\s+(\d{1,10})(?!\d)")
-_EXPLICIT_GET_RE = re.compile(r"(?:--method[\s=]|-X\s*)GET\b")
+_API_ISSUE_PATH_RE = re.compile(r"(?:^|/)repos/([^/\s]+/[^/\s]+)/issues/(\d{1,10})(?!\d)")
+# The repo a segment names nothing for: the cwd's. Never a real owner/name.
+_CWD_REPO = "\0cwd"
 
 
-def _gh_read_numbers(command: str) -> set[int]:
-    """Issue numbers a non-posting `gh` segment of `command` names: a read
-    (`gh issue view N`, `gh api …/issues/N/comments --jq …`, or any `gh api`
-    with an explicit GET). harmonic-forge#1647 pass-2 survivor 1."""
-    numbers: set[int] = set()
-    for segment in _SEGMENT_SPLIT_RE.split(command):
-        if not _GH_RE.search(segment):
+def _gh_method(tokens: list[str]) -> str:
+    """The `gh api` method a tokenized segment names, `""` when none. Tokens
+    are already unquoted, so `-X "GET"` reads as GET (post-verdict survivor 2)."""
+    for index, token in enumerate(tokens):
+        if token in ("-X", "--method") and index + 1 < len(tokens):
+            return tokens[index + 1].upper()
+        if token.startswith("--method="):
+            return token.split("=", 1)[1].upper()
+        if token.startswith("-X") and len(token) > 2:
+            return token[2:].upper()
+    return ""
+
+
+def _gh_read_targets(command: str) -> set[tuple[str, int]]:
+    """`(repo, issue)` pairs a `gh` READ segment of `command` names: `gh issue
+    view N` (or any `gh issue` subcommand but `comment`), or a `gh api` call on
+    `repos/O/R/issues/N…` that is an explicit GET or sends no fields. `repo` is
+    the segment's `--repo`/`-R`, the API path's or URL's repo, else `_CWD_REPO`.
+
+    Post-verdict survivors 1 and 2 (harmonic-forge#1647): segments are the
+    quote-aware `command_segments`, and the scan stops at the first `exit`
+    segment, since nothing after it is known to run. Stopping early keeps a
+    receipt rather than dropping one, so it fails toward a report. An
+    unparseable command names no reads, for the same reason."""
+    try:
+        segments = command_segments(command)
+    except ValueError:
+        return set()
+    reads: set[tuple[str, int]] = set()
+    for raw in segments:
+        tokens = strip_invocation_prefix(raw)
+        if not tokens:
             continue
-        named = {int(n) for groups in _GH_ISSUE_REF_RE.findall(segment) for n in groups if n}
-        if _EXPLICIT_GET_RE.search(segment):
-            numbers |= named
-        else:
-            numbers |= named - _bare_gh_post_numbers(segment)
-    return numbers
+        if os.path.basename(tokens[0]) == "exit":
+            break
+        if os.path.basename(tokens[0]) != "gh" or len(tokens) < 3:
+            continue
+        repo = _flag(tokens, "--repo", "-R")
+        if tokens[1] == "issue" and tokens[2] != "comment" and len(tokens) > 3:
+            url = _ISSUE_URL_RE.search(tokens[3])
+            issue = _as_int(tokens[3])
+            if issue is not None:
+                reads.add(((repo or (url.group(1) if url else _CWD_REPO)).lower(), issue))
+        elif tokens[1] == "api":
+            method = _gh_method(tokens)
+            has_fields = any(t in _GH_FIELD_FLAGS or t.startswith("--field=")
+                             or t.startswith("--raw-field=") for t in tokens)
+            if method not in ("", "GET") or (not method and has_fields):
+                continue
+            for token in tokens[2:]:
+                match = _API_ISSUE_PATH_RE.search(token)
+                if match and len(match.group(2)) <= 10:
+                    path_repo = match.group(1)
+                    if "{owner}" in path_repo or "{repo}" in path_repo:
+                        path_repo = _CWD_REPO
+                    reads.add((path_repo.lower(), int(match.group(2))))
+    return reads
+
+
+def _read_explains(repo: str, issue: int, reads: set[tuple[str, int]],
+                   post_repos: dict[int, set[str]]) -> bool:
+    """True when a read in the same command names this receipt's issue in this
+    receipt's repo. A read with no repo of its own (the cwd's) matches only
+    when a post to that issue also named no repo, so both resolve to the cwd
+    (post-verdict survivor 1: a same-number read of another repo never
+    suppresses a receipt)."""
+    if (repo, issue) in reads:
+        return True
+    return (_CWD_REPO, issue) in reads and _CWD_REPO in post_repos.get(issue, set())
 
 
 def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[str, int]]:
@@ -366,14 +419,25 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
         return []
     found: list[tuple[str, int]] = []
     bare_numbers = _bare_gh_post_numbers(command)
-    if errored:
-        bare_numbers -= _gh_read_numbers(command)
+    reads: set[tuple[str, int]] = _gh_read_targets(command) if errored else set()
+    post_repos: dict[int, set[str]] = {}
+    if reads:
+        for post_repo, post_issue in posted_targets(command, lambda: _CWD_REPO):
+            post_repos.setdefault(post_issue, set()).add(
+                post_repo if post_repo == _CWD_REPO else post_repo.lower())
     l2_post = "l2_post" in command or "l2-post" in command
 
     def add(repo: str, number: str) -> None:
         pair = (repo.lower(), int(number))
         if pair not in found:
             found.append(pair)
+
+    def add_bare(repo: str, number: str) -> None:
+        if int(number) not in bare_numbers:
+            return
+        if reads and _read_explains(repo.lower(), int(number), reads, post_repos):
+            return
+        add(repo, number)
 
     for line in text.splitlines():
         if _RECEIPT_LINE_RE.match(line):
@@ -385,15 +449,17 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
             # comment; a chained `gh api .../comments` read prints `html_url`.
             try:
                 data = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
+                # ValueError covers JSONDecodeError and int()'s 4,300-digit
+                # limit; one bad line never drops this call's other lines
+                # (post-verdict survivors 3 and 4).
                 data = None
             if isinstance(data, dict) and isinstance(data.get("url"), str):
                 for repo, number in _RECEIPT_URL_RE.findall(data["url"]):
                     add(repo, number)
             continue
         for repo, number in _RECEIPT_URL_RE.findall(line):
-            if int(number) in bare_numbers:
-                add(repo, number)
+            add_bare(repo, number)
     return found
 
 
@@ -448,7 +514,9 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                                               max_bytes=_SCAN_MAX_BYTES):
             try:
                 entry = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
+                # a 4,301-digit integer or deep nesting in one record never
+                # aborts the scan (post-verdict survivors 3 and 4)
                 continue
             if not isinstance(entry, dict):
                 continue
@@ -521,8 +589,10 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
             continue
         try:
             urls = _receipt_urls(command, results.get(tool_id, ""), errored=tool_id in errored)
-        except ValueError:
-            continue  # one unparseable call never drops the others (pass-2 survivor 4)
+        except (ValueError, RecursionError):
+            # one unparseable call never drops the others (pass-2 survivor 4;
+            # RecursionError: post-verdict survivor 4)
+            continue
         for repo, issue in urls:
             receipts.append((repo, issue, model))
     return kept, truncated, receipts

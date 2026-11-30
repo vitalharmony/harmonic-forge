@@ -1095,5 +1095,103 @@ class PassTwoSurvivors(unittest.TestCase):
         self.assertIsNotNone(out)
 
 
+class PostVerdictSurvivors(unittest.TestCase):
+    """harmonic-forge#1647 post-verdict survivors 1-4 (operator D55)."""
+
+    LOW = PassOneSurvivors.LOW
+    setUp = PassOneSurvivors.setUp
+    run_entries = PassOneSurvivors.run_entries
+    errored = PassTwoSurvivors.errored
+    HUGE = PassTwoSurvivors.HUGE
+
+    def scan_raw(self, entries, extra_lines):
+        path = self.root / "raw.jsonl"
+        lines = [json.dumps(e) for e in [prompt("x")] + entries[:1]] + extra_lines \
+            + [json.dumps(e) for e in entries[1:]]
+        path.write_text("\n".join(lines) + "\n")
+        return b.scan_turn(str(path), with_receipts=True)
+
+    # Survivor 1: a read that never runs (after `exit`) does not explain a receipt.
+    def test_pv1_read_after_exit_does_not_suppress_the_post(self):
+        command = "gh issue comment 999 --body x; exit 1; gh issue view 999"
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    # Survivor 1: a same-number read of ANOTHER repo does not explain a receipt.
+    def test_pv1_read_of_another_repo_does_not_suppress_the_post(self):
+        command = "gh issue comment 999 --body x; gh issue view 999 -R other/repo"
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    def test_pv1_api_read_of_another_repo_does_not_suppress_the_post(self):
+        command = ("gh issue comment 999 --body x; "
+                   "gh api repos/other/repo/issues/999/comments --jq '.[].html_url'")
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertEqual(calls, [(FORGE, 999)])
+
+    def test_pv1_same_cwd_read_before_exit_still_suppresses(self):
+        """The narrowing keeps pass-2's case: both segments resolve to the cwd."""
+        command = "gh issue view 999 --comments; gh issue comment 999 --body-file /nope"
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    # Survivor 2: a shell-quoted GET is still an explicit GET.
+    def test_pv2_quoted_get_with_fields_is_a_read(self):
+        command = (f"gh api repos/{FORGE}/issues/999/comments -X \"GET\" -f per_page=100 "
+                   f"--jq '.[].html_url'; exit 1")
+        self.assertEqual(b._gh_read_targets(command), {(FORGE, 999)})
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_pv2_method_forms(self):
+        for flag in ("-X GET", "-XGET", "--method GET", "--method=GET", "-X 'get'"):
+            command = f"gh api repos/{FORGE}/issues/7/comments {flag} -f per_page=1"
+            self.assertEqual(b._gh_read_targets(command), {(FORGE, 7)}, flag)
+        self.assertEqual(b._gh_read_targets(
+            f"gh api repos/{FORGE}/issues/7/comments -X POST -f body=x"), set())
+
+    # Survivor 3: a huge JSON integer after a valid l2_post receipt keeps the receipt.
+    def test_pv3_huge_integer_line_after_l2_post_receipt_keeps_it(self):
+        command = f"python3 tools/gh/l2_post.py post --repo {FORGE} --issue 999 --kind done"
+        text = json.dumps({"url": receipt(FORGE, 999, comment=5)}) + "\n" \
+            + '{"n": ' + self.HUGE + "}"
+        self.assertEqual(b._receipt_urls(command, text), [(FORGE, 999)])
+
+    def test_pv3_huge_integer_record_does_not_abort_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        _kept, _truncated, receipts = self.scan_raw(entries, ['{"n": ' + self.HUGE + "}"])
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    # Survivor 4: deep nesting is caught per line and per call, never aborts the scan.
+    def test_pv4_deep_nesting_in_receipt_keeps_the_receipt(self):
+        command = f"python3 tools/gh/l2_post.py post --repo {FORGE} --issue 999 --kind done"
+        text = json.dumps({"url": receipt(FORGE, 999, comment=5)}) + "\n" \
+            + '{"a":' * 200000 + "1" + "}" * 200000  # valid JSON, too deep to parse
+        self.assertEqual(b._receipt_urls(command, text), [(FORGE, 999)])
+
+    def test_pv4_deep_nesting_record_does_not_abort_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        _kept, _truncated, receipts = self.scan_raw(entries, ["[" * 200000 + "]" * 200000])
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    def test_pv4_recursion_in_one_call_does_not_drop_the_others(self):
+        real = b._receipt_urls
+
+        def deep(command, text, errored=False):
+            if "BOOM" in command:
+                raise RecursionError("deep")
+            return real(command, text, errored=errored)
+
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        entries += self.errored("b", "gh issue comment 1 --body BOOM", "x")
+        with patch.object(b, "_receipt_urls", side_effect=deep):
+            out, calls = self.run_entries(entries)
+        self.assertEqual(calls, [(FORGE, 999)])
+
+
 if __name__ == "__main__":
     unittest.main()
