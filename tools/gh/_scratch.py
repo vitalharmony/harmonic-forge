@@ -183,24 +183,41 @@ def _load(name: str, path: Path):
     return module
 
 
+def _deployed_root() -> Path:
+    """The deployed forge root (harmonic-forge#1682 sticky-wicket PATCH): HARMONIC_FORGE_ROOT,
+    then instance.toml `forge_root`, then ~/harmonic-forge, read with the stdlib only. When
+    the candidate root has `tools/settings/instance.py`, that copy (never this checkout's)
+    validates it, as `mise.toml`'s admission lines do. Raises ValueError on a relative root."""
+    import tomllib
+    default = Path.home() / "harmonic-forge"
+    candidate = os.environ.get("HARMONIC_FORGE_ROOT", "")
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    # The instance.toml directory shares the default root's name (instance.py's CONFIG layout).
+    toml = (Path(xdg) if xdg.startswith("/") else Path.home() / ".config") / default.name / "instance.toml"
+    declared = "" if candidate or not toml.is_file() else tomllib.loads(toml.read_text()).get("forge_root", "")
+    if not candidate and isinstance(declared, str) and declared.startswith(("/", "~/")):
+        candidate = os.path.expanduser(declared)
+    candidate = candidate or str(default)
+    if not candidate.startswith("/"):
+        raise ValueError(f"forge root {candidate!r} is not absolute")
+    root = Path(candidate)
+    validator = root / "tools" / "settings" / "instance.py"
+    if validator.is_file():
+        root = _load("_scratch_instance", validator).resolve_forge_root(root, os.environ)[0]
+    return root
+
+
 def _deployed_heavy_slot():
     """The deployed `heavy_slot` module, or None after one named warning.
 
-    harmonic-forge#1682: the deployed root is `instance.resolve_forge_root`'s
-    (HARMONIC_FORGE_ROOT, then instance.toml `forge_root`, then ~/harmonic-forge),
-    the resolver the lane launcher uses (harmonic-forge#1526), with ~/harmonic-forge
-    in place of a launcher checkout so this checkout is never the answer. The
-    resolver requires its launcher checkout to exist even when the root comes
-    from the environment or instance.toml, so a missing ~/harmonic-forge is
-    passed as `/`, which has no `tools/hooks/` and so is never a root. Both
+    harmonic-forge#1682: the deployed root is `_deployed_root()`'s, so no file
+    from this checkout runs on the admission path. Both
     `heavy_slot.py` and `heavy_slot_rank.py` load by file path from that root's
     `tools/lane`, so nothing on `sys.path` (a checkout's `tools/lane` included)
     can stand in for a missing deployed copy. `sys.path` and any
     `heavy_slot_rank` already imported are restored afterward."""
     try:
-        instance = _load("_scratch_instance", Path(__file__).resolve().parents[1] / "settings" / "instance.py")
-        default = Path.home() / "harmonic-forge"
-        lane = instance.resolve_forge_root(default if default.exists() else Path("/"))[0] / "tools" / "lane"
+        lane = _deployed_root() / "tools" / "lane"
     except Exception as exc:  # noqa: BLE001 -- an unresolved root runs unmanaged, it never stops the run
         print(f"heavy-slot: WARNING: forge root unresolved, running unmanaged: {exc}", file=sys.stderr)
         return None

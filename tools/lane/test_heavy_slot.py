@@ -134,9 +134,13 @@ class Admission(unittest.TestCase):
         tasks = tomllib.loads((TOOL.parent.parent.parent / "mise.toml").read_text())["tasks"]
         # harmonic-forge#1682: the deployed copy, never the worktree's; resolved by
         # instance.resolve_forge_root, and run only when it exists.
+        # Sticky-wicket PATCH: the root is read inline; only the candidate root's own
+        # instance.py validates it, never a cwd-relative `tools/settings`.
+        self.assertEqual(_wrapper("check")[0], _wrapper("lane3-begin")[0])
         for task, kind in (("check", "check"), ("lane3-begin", "gate")):
             resolve, run = _wrapper(task)
-            self.assertIn("d = pathlib.Path.home() / \"harmonic-forge\"; print(instance.resolve_forge_root(d if", resolve)
+            self.assertIn('s = r / "tools" / "settings"; d = (s / "instance.py").is_file()', resolve)
+            self.assertNotIn('"tools/settings"', resolve)
             self.assertTrue(run.startswith(f'if [ -f "$hs" ]; then python3 "$hs" run --kind {kind} '), run)
             for line in tasks[task]["run"].splitlines():
                 self.assertFalse(line.strip().startswith("python3 tools/lane/heavy_slot.py"), (task, line))
@@ -160,6 +164,31 @@ class Admission(unittest.TestCase):
                     self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertEqual(fx.markers(), [expected, "cmd"])
                     self.assertNotIn("WARNING", run.stderr)
+
+    def test_no_checkout_file_runs_on_the_admission_path(self):
+        """harmonic-forge#1682 sticky-wicket PATCH (pass-2 survivor): the checkout's
+        instance.py and heavy_slot.py each leave a marker and exit 99 if they run. Under
+        every root source, for both tasks, the deployed stub runs and neither marker
+        exists; a deployed root with its own instance.py is validated by that copy."""
+        poison = ("import os\nfrom pathlib import Path\n"
+                  "Path(os.environ['MARKERS'], 'checkout-touched').write_text('x')\nraise SystemExit(99)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _WrapperFixture(Path(tmp))
+            (fx.cwd / "tools" / "settings" / "instance.py").write_text(poison)
+            (fx.cwd / "tools" / "lane" / "heavy_slot.py").write_text(poison)
+            real = (TOOL.parent.parent / "settings" / "instance.py").read_text()
+            (fx.tmp / "root" / "tools" / "settings").mkdir(parents=True)
+            (fx.tmp / "root" / "tools" / "settings" / "instance.py").write_text(real)
+            cases = (("HARMONIC_FORGE_ROOT, validated by its own instance.py",
+                      {"HARMONIC_FORGE_ROOT": str(fx.tmp / "root")}, "root"),
+                     ("instance.toml forge_root", {"XDG_CONFIG_HOME": str(fx.xdg)}, "declared"),
+                     ("HOME default", {}, "home"))
+            for task in ("check", "lane3-begin"):
+                for case, extra, expected in cases:
+                    with self.subTest(task=task, root=case):
+                        run = fx.run(task, extra)
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        self.assertEqual(fx.markers(), [expected, "cmd"])
 
     def _missing(self, task):
         """harmonic-forge#1682 pass-1 S1: a missing deployed copy runs the command

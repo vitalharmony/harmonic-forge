@@ -86,10 +86,11 @@ wroot=$(git rev-parse --show-toplevel); lock=$(python3 tools/worktree/busy_lock.
 # falls inside that window.
 head=$(git rev-parse HEAD)
 # harmonic-forge#1682: admission runs the deployed heavy_slot.py (HARMONIC_FORGE_ROOT, then
-# instance.toml forge_root, then ~/harmonic-forge: instance.resolve_forge_root, which needs its
-# launcher checkout to exist, so a missing ~/harmonic-forge is passed as `/`, never a root), never this
-# worktree's. A missing deployed copy runs the command unmanaged with a warning, keeping its exit code.
-hs=$(python3 -I -c 'import pathlib, sys; sys.path.insert(0, "tools/settings"); import instance; d = pathlib.Path.home() / "harmonic-forge"; print(instance.resolve_forge_root(d if d.exists() else pathlib.Path("/"))[0] / "tools/lane/heavy_slot.py")' 2>/dev/null) || hs=  # deployed heavy_slot.py (harmonic-forge#1682)
+# instance.toml forge_root, then ~/harmonic-forge), never this worktree's. The root is read inline
+# with the stdlib, and only the candidate root's own instance.py validates it: no file from this
+# checkout runs on the admission path (sticky-wicket PATCH). A missing deployed copy runs the
+# command unmanaged with a warning, keeping its exit code.
+hs=$(python3 -I -E -c 'import os, pathlib, sys, tomllib; c = os.environ.get("HARMONIC_FORGE_ROOT", ""); x = os.environ.get("XDG_CONFIG_HOME", ""); f = (pathlib.Path(x) if x.startswith("/") else pathlib.Path.home() / ".config") / "harmonic-forge" / "instance.toml"; v = "" if c or not f.is_file() else tomllib.load(open(f, "rb")).get("forge_root", ""); c = c or (os.path.expanduser(v) if isinstance(v, str) and v.startswith(("/", "~/")) else "") or str(pathlib.Path.home() / "harmonic-forge"); c.startswith("/") or sys.exit(1); r = pathlib.Path(c); s = r / "tools" / "settings"; d = (s / "instance.py").is_file(); d and sys.path.insert(0, str(s)); r = __import__("instance").resolve_forge_root(r, os.environ)[0] if d else r; print(r / "tools/lane/heavy_slot.py")' 2>/dev/null) || hs=  # deployed heavy_slot.py (harmonic-forge#1682)
 if [ -f "$hs" ]; then python3 "$hs" run --kind check --label "$(basename "$PWD")" -- mise run ci-check; else echo "heavy-slot: WARNING: deployed heavy_slot.py not found (${hs:-forge root unresolved}), running unmanaged" >&2; mise run ci-check; fi
 # harmonic-forge#645: machine-local -- reads $HOME/.local/bin, which a CI
 # runner does not have.
@@ -429,7 +430,7 @@ set -e
 # harmonic-forge#1271: wait for capacity once, before the marker, so a killed wait leaves no
 # marker behind it. It holds nothing afterward; the gate's wrapped commands each pass admission.
 # harmonic-forge#1682: the deployed copy, resolved as in `check`; missing, it warns and runs unmanaged.
-hs=$(python3 -I -c 'import pathlib, sys; sys.path.insert(0, "tools/settings"); import instance; d = pathlib.Path.home() / "harmonic-forge"; print(instance.resolve_forge_root(d if d.exists() else pathlib.Path("/"))[0] / "tools/lane/heavy_slot.py")' 2>/dev/null) || hs=  # deployed heavy_slot.py (harmonic-forge#1682)
+hs=$(python3 -I -E -c 'import os, pathlib, sys, tomllib; c = os.environ.get("HARMONIC_FORGE_ROOT", ""); x = os.environ.get("XDG_CONFIG_HOME", ""); f = (pathlib.Path(x) if x.startswith("/") else pathlib.Path.home() / ".config") / "harmonic-forge" / "instance.toml"; v = "" if c or not f.is_file() else tomllib.load(open(f, "rb")).get("forge_root", ""); c = c or (os.path.expanduser(v) if isinstance(v, str) and v.startswith(("/", "~/")) else "") or str(pathlib.Path.home() / "harmonic-forge"); c.startswith("/") or sys.exit(1); r = pathlib.Path(c); s = r / "tools" / "settings"; d = (s / "instance.py").is_file(); d and sys.path.insert(0, str(s)); r = __import__("instance").resolve_forge_root(r, os.environ)[0] if d else r; print(r / "tools/lane/heavy_slot.py")' 2>/dev/null) || hs=  # deployed heavy_slot.py (harmonic-forge#1682)
 if [ -f "$hs" ]; then python3 "$hs" run --kind gate --label "lane3:$(pwd)" -- true || true; else echo "heavy-slot: WARNING: deployed heavy_slot.py not found (${hs:-forge root unresolved}), running unmanaged" >&2; true; fi
 eval python3 tools/gh/check_lane3_ready.py --mark-active $usage_args
 '''

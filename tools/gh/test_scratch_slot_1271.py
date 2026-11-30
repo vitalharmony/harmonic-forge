@@ -127,6 +127,36 @@ class ScratchSlot(unittest.TestCase):
                     self.assertIsNotNone(module, err)
                     self.assertEqual(Path(module.__file__), declared.resolve() / "tools" / "lane" / "heavy_slot.py")
 
+    def test_no_checkout_file_runs_on_the_scratch_admission_path(self):
+        """harmonic-forge#1682 sticky-wicket PATCH (pass-2 survivor): with `_scratch.__file__`
+        inside a checkout whose instance.py leaves a marker and exits 99, every root
+        source loads the deployed copy and the checkout's instance.py never runs; a
+        root returned by the checkout's `resolve_forge_root` is never used."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            marker = tmp / "checkout-touched"
+            checkout = tmp / "checkout"
+            (checkout / "tools" / "settings").mkdir(parents=True)
+            (checkout / "tools" / "gh").mkdir(parents=True)
+            (checkout / "tools" / "settings" / "instance.py").write_text(
+                f"from pathlib import Path\nPath({str(marker)!r}).write_text('x')\n"
+                f"def resolve_forge_root(*a, **k):\n    return Path({str(checkout)!r}), 'x'\nraise SystemExit(99)\n")
+            root = self._root(tmp, name="root")
+            declared = self._root(tmp, name="declared")
+            self._root(tmp / "home", name="harmonic-forge")
+            (tmp / "xdg" / "harmonic-forge").mkdir(parents=True)
+            (tmp / "xdg" / "harmonic-forge" / "instance.toml").write_text(f'forge_root = "{declared}"\n')
+            cases = (("HARMONIC_FORGE_ROOT", {"HARMONIC_FORGE_ROOT": str(root)}, root),
+                     ("instance.toml forge_root", {}, declared),
+                     ("HOME default", {"XDG_CONFIG_HOME": str(tmp / "no-xdg")}, tmp / "home" / "harmonic-forge"))
+            for case, extra, expected in cases:
+                with self.subTest(case=case), self._env(tmp, **extra), mock.patch.object(
+                        _scratch, "__file__", str(checkout / "tools" / "gh" / "_scratch.py")):
+                    module, err, _restored = self._load()
+                    self.assertIsNotNone(module, err)
+                    self.assertEqual(Path(module.__file__), expected.resolve() / "tools" / "lane" / "heavy_slot.py")
+                    self.assertFalse(marker.exists())
+
     def test_a_cached_checkout_copy_never_stands_in_for_the_deployed_one(self):
         """harmonic-forge#1682 pass-1 S3: a checkout's `heavy_slot` and `heavy_slot_rank`
         already imported in this process do not replace the deployed copy, which
