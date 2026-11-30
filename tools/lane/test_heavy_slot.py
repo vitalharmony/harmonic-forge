@@ -880,10 +880,18 @@ class ThreeValuedProbe(unittest.TestCase):
         ticket = self.state / "tickets" / f"{1:020d}-1-normal.ticket"
         ticket.parent.mkdir(parents=True, exist_ok=True)
         os.mkfifo(ticket)
-        _record, lock = self.holder_files()
+        record, lock = self.holder_files()
         os.mkfifo(lock)
         for scan, fifo in ((hs._tickets, ticket), (hs.live_holders, lock)):
-            thread = threading.Thread(target=scan, args=(self.state,), daemon=True)
+            outcome = {}
+
+            def run(scan=scan, outcome=outcome):
+                try:
+                    outcome["result"] = scan(self.state)
+                except BaseException as exc:  # recorded, asserted below
+                    outcome["error"] = exc
+
+            thread = threading.Thread(target=run, daemon=True)
             thread.start()
             thread.join(timeout=5)
             hung = thread.is_alive()
@@ -892,6 +900,12 @@ class ThreeValuedProbe(unittest.TestCase):
                     os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
                 thread.join(timeout=5)
             self.assertFalse(hung, f"{scan.__name__} hung on a FIFO")
+            # A FIFO has no holder: the probe reads it as dead, so the scan
+            # returns nothing and removes it (and, for a holder, its record).
+            self.assertNotIn("error", outcome, f"{scan.__name__} raised on a FIFO")
+            self.assertEqual(outcome.get("result"), [], scan.__name__)
+            self.assertFalse(fifo.exists(), f"{scan.__name__} kept a dead FIFO")
+        self.assertFalse(record.exists(), "live_holders kept a dead FIFO holder's record")
 
     def test_tc9_the_shared_probe_reads_a_held_lock_as_live_where_exclusive_is_refused(self):
         held, free = self.state / "held.lock", self.state / "free.lock"
