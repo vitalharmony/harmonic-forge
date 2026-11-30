@@ -64,6 +64,23 @@ SANCTIONED_CALLERS = frozenset({"item_list_cache", "batch_preflight", "l1_post",
 #: `api [-i] [-H "If-None-Match: <etag>"] repos/<owner>/<repo>/(issues|pulls)?<query>`.
 _BOUNDED_SCAN_PATH = re.compile(r"^repos/([^/\s]+)/([^/\s]+)/(issues|pulls)\?[^\s]*$")
 
+#: harmonic-forge#1691: the owed-handoff Stop hook's two automatic reads of one
+#: named issue. Under its `handoff_owed` marker, exactly these argv never spend
+#: the operator's one-shot override; the scan check and budget floor still apply.
+_HANDOFF_OWED_ISSUE = r"repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[1-9][0-9]*"
+_HANDOFF_OWED_READS = (
+    re.compile(rf"^api\x00{_HANDOFF_OWED_ISSUE}$"),
+    re.compile(rf"^api\x00--paginate\x00--slurp\x00{_HANDOFF_OWED_ISSUE}/comments\?per_page=100$"),
+)
+
+
+def _is_handoff_owed_read(argv: list[str]) -> bool:
+    """True for exactly the owed-handoff hook's reads, under its own marker."""
+    if os.environ.get("GH_SHIM_CALLER", "") != "handoff_owed":
+        return False
+    joined = "\x00".join(argv)
+    return any(pattern.fullmatch(joined) for pattern in _HANDOFF_OWED_READS)
+
 
 def _bounded_scan_refusal(argv: list[str]) -> str | None:
     """None when `argv` is bounded_scan.py's own GET shape under a live SCAN grant
@@ -309,7 +326,9 @@ def main() -> None:
         # call through, whatever it is" (harmonic-forge#650 preclose-check
         # finding: an override that only bypassed the scan check was still
         # spent and lost when the budget floor then refused the same call).
-        if gh_scan_patterns.consume_override():
+        # harmonic-forge#1691: the owed-handoff hook's automatic reads never
+        # spend it; they fall through to the scan and budget checks below.
+        if not _is_handoff_owed_read(argv) and gh_scan_patterns.consume_override():
             _exec_real_gh(real_gh, argv)
             return  # pragma: no cover -- execv never returns for real; the
             # return exists so tests that mock it out see the intended

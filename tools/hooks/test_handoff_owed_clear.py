@@ -21,11 +21,12 @@ import handoff_owed  # noqa: E402
 REPO = "vitalharmony/hrse"
 KEY = "vitalharmony/hrse#2615"
 RECORDED = calendar.timegm(time.strptime("2026-11-29T10:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
-HANDOFF = "## Handoff\n\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc -->"
+HANDOFF = ("## Handoff\n\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc1234; "
+           "body-sha256=" + "0" * 64 + "; checks=body-validation,tier-set -->")
 
 
 def _issue(state="open", created="2026-11-29T09:59:55Z", comments=()):
-    return lambda repo, issue, timeout: (
+    return lambda repo, issue, timeout, **_kw: (
         {"state": state, "created_at": created, "comments": list(comments)}, "")
 
 

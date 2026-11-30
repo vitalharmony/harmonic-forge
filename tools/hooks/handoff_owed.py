@@ -130,10 +130,41 @@ def _refuses_real_store() -> bool:
     (`tasklist_owed._refuses_real_store`'s rule, harmonic-forge#1691 AC5). Both
     globals are read at call time, so a test that patches them is seen; an
     unresolvable path refuses rather than writes."""
-    if not ("unittest" in sys.modules or os.environ.get(TESTING_ENV) == "1"):
+    if not _testing():
         return False
     try:
         return Path(OWED_DIR).resolve() == Path(REAL_OWED_DIR).resolve()
+    except OSError:
+        return True
+
+
+def _testing() -> bool:
+    return "unittest" in sys.modules or os.environ.get(TESTING_ENV) == "1"
+
+
+def _refuses_dest(path: Path) -> bool:
+    """Whether a test process would write `path`, resolved after any session
+    key was joined, inside the real store (pass-1 survivor 7: an absolute key
+    escapes a redirected `OWED_DIR`). Unresolvable refuses."""
+    if not _testing():
+        return False
+    try:
+        real = Path(REAL_OWED_DIR).resolve()
+        dest = Path(path).resolve()
+    except OSError:
+        return True
+    return dest == real or real in dest.parents
+
+
+def _refuses_log(path: Path) -> bool:
+    """Whether a test process would append to the production clear log, by any
+    route: an unredirected store, or a sibling redirect sharing its parent."""
+    if not _testing():
+        return False
+    if _refuses_real_store():
+        return True
+    try:
+        return Path(path).resolve() == (Path(REAL_OWED_DIR).parent / "handoff_owed.log").resolve()
     except OSError:
         return True
 
@@ -151,6 +182,8 @@ def _read(path: Path) -> list[dict]:
 
 
 def _write(path: Path, entries: list[dict]) -> bool:
+    if _refuses_dest(path):  # harmonic-forge#1691: the resolved destination
+        return False
     try:
         OWED_DIR.mkdir(parents=True, exist_ok=True)
         if entries:
@@ -234,10 +267,12 @@ def record(repo: str, issue: int, url: str = "", key: str | None = None,
     on a board-field write, and a record written afterwards would have been
     the one thing the incident proves does not happen.
     """
-    if _refuses_real_store():  # harmonic-forge#1691 AC5: before any write or prune()
-        return False
     key = session_id() if key is None else key
     path = _path(key)
+    # harmonic-forge#1691 AC5: before any write or prune(), on the store and on
+    # the resolved destination alike.
+    if _refuses_real_store() or _refuses_dest(path):
+        return False
     entries = [e for e in _read(path)
                if not (e.get("repo") == repo and e.get("issue") == issue)]
     entries.append({
@@ -328,23 +363,33 @@ def clear_unreadable_command(key: str = "<owner/repo#N>") -> str:
             f"--operator-said \"<the operator's words>\"")
 
 
-def _gh_env(repo: str) -> dict | None:
+#: The shim's marker for this hook's reads: exactly their argv never spend the
+#: operator's one-shot scan override (gh_shim `_is_handoff_owed_read`).
+SHIM_CALLER = "handoff_owed"
+
+
+def _gh_env(repo: str) -> dict:
     try:
         import hook_identity  # noqa: PLC0415
-        return hook_identity.slot_env(repo)  # harmonic-forge#804
+        env = hook_identity.slot_env(repo)  # harmonic-forge#804
     except Exception:  # noqa: BLE001 - inherit, as a failed slot lookup does elsewhere
-        return None
+        env = None
+    env = dict(os.environ if env is None else env)
+    env["GH_SHIM_CALLER"] = SHIM_CALLER
+    return env
 
 
 def _gh_json(argv: list[str], repo: str, end: float):
     """One `gh` read through the shim, bounded by the monotonic `end`.
-    `(data, "")` or `(None, why)` -- a shim refusal (exit 3) included."""
+    `(data, "")` or `(None, why)` -- a shim refusal (exit 3) included.
+    The identity lookup runs first, so the subprocess gets only what is left."""
+    env = _gh_env(repo)
     remaining = end - time.monotonic()
     if remaining <= 0:
         return None, "the read deadline passed"
     try:
         result = subprocess.run(["gh", *argv], capture_output=True, text=True,
-                                timeout=remaining, check=False, env=_gh_env(repo))
+                                timeout=remaining, check=False, env=env)
     except subprocess.TimeoutExpired:
         return None, f"`gh {argv[1]}` timed out"
     except OSError as exc:
@@ -359,25 +404,56 @@ def _gh_json(argv: list[str], repo: str, end: float):
         return None, f"`gh {argv[1]}` returned unparseable output"
 
 
-def read_issue(repo: str, issue: int, timeout: float = READ_DEADLINE_SECONDS):
+def read_issue(repo: str, issue: int, timeout: float = READ_DEADLINE_SECONDS,
+               recorded_at=None):
     """The issue's state, `created_at` and comment bodies, read through the gh
     shim (AC1/AC2). `({"state", "created_at", "comments"}, "")`, or
-    `(None, why)` on any failure, refusal, timeout or empty read."""
+    `(None, why)` on any failure, refusal, timeout or malformed read.
+
+    When the metadata alone makes the record at `recorded_at` stale (closed,
+    or created beyond the tolerance before it), the comments are not fetched
+    and `comments` is None: a record judged on them is then never stale."""
     end = time.monotonic() + timeout
     data, why = _gh_json(["api", f"repos/{repo}/issues/{issue}"], repo, end)
     if data is None:
         return None, why
-    if not isinstance(data, dict) or not data.get("state") or not data.get("created_at"):
-        return None, "the issue read was empty"
+    if not _valid_metadata(data):
+        return None, "the issue read was empty or malformed"
+    meta = {"state": data["state"], "created_at": data["created_at"], "comments": None}
+    if judge(meta, recorded_at)[0] == "stale":
+        return meta, ""
     pages, why = _gh_json(["api", "--paginate", "--slurp",
                            f"repos/{repo}/issues/{issue}/comments?per_page=100"], repo, end)
     if pages is None:
         return None, why
+    bodies = _comment_bodies(pages)
+    if bodies is None:
+        return None, "the comments read was not a list of comment pages"
+    return {**meta, "comments": bodies}, ""
+
+
+def _comment_bodies(pages) -> list[str] | None:
+    """Every body from `--paginate --slurp` output, or None when any page or
+    comment is malformed: a partial read is a failed read (pass-1 survivor 4)."""
     if not isinstance(pages, list):
-        return None, "the comments read was not a list of pages"
-    bodies = [str(c.get("body") or "") for page in pages if isinstance(page, list)
-              for c in page if isinstance(c, dict)]
-    return {"state": data["state"], "created_at": data["created_at"], "comments": bodies}, ""
+        return None
+    bodies: list[str] = []
+    for page in pages:
+        if not isinstance(page, list):
+            return None
+        for comment in page:
+            if not isinstance(comment, dict) or "body" not in comment:
+                return None
+            body = comment["body"]
+            if body is not None and not isinstance(body, str):
+                return None
+            bodies.append(body or "")
+    return bodies
+
+
+def _valid_metadata(data) -> bool:
+    return (isinstance(data, dict) and str(data.get("state") or "").lower() in ("open", "closed")
+            and _epoch(data.get("created_at")) is not None)
 
 
 def _epoch(stamp) -> float | None:
@@ -387,36 +463,64 @@ def _epoch(stamp) -> float | None:
         return None
 
 
+#: The exact footer `l1_post.py --kind handoff` writes (its `footer = ...`):
+#: unindented, every field in order, a full body digest. Stricter than
+#: `pitch_receipt.is_posted_handoff`, whose lenient prefix match is right for
+#: gating an amendment and wrong for discharging an obligation (survivor 3).
+_POSTED_HANDOFF_FOOTER = re.compile(
+    r"<!-- l1-post v1; kind=handoff; plan-first=(?:true|false); sha=[0-9A-Za-z]+; "
+    r"body-sha256=[0-9a-f]{64}; checks=[^\n]*? -->")
+
+
 def _is_posted_handoff(body: str) -> bool:
-    gh_dir = str(Path(__file__).resolve().parent.parent / "gh")
-    if gh_dir not in sys.path:
-        sys.path.insert(0, gh_dir)
-    import pitch_receipt  # noqa: PLC0415
-    return pitch_receipt.is_posted_handoff(body)
+    """True only when the comment's last non-empty line is, exactly, that footer."""
+    lines = [line for line in (body or "").splitlines() if line.strip()]
+    return bool(lines) and _POSTED_HANDOFF_FOOTER.fullmatch(lines[-1].rstrip()) is not None
 
 
-def staleness(repo: str, issue: int, recorded_at, read=None,
-              timeout: float = READ_DEADLINE_SECONDS) -> tuple[str, str]:
-    """`("stale", reason)`, `("fresh", why not)` or `("unreadable", read failure)`.
-    A read that fails or comes back empty is never stale (AC2)."""
-    read = read or read_issue
-    try:
-        data, why = read(repo, issue, timeout)
-    except Exception as exc:  # noqa: BLE001 - a broken reader keeps the record
-        return "unreadable", f"the read raised {type(exc).__name__}"
-    if not isinstance(data, dict) or not data.get("state") or not data.get("created_at"):
-        return "unreadable", why or "the read was empty"
+def judge(data, recorded_at) -> tuple[str, str]:
+    """One record's verdict on one read, by its own `recorded_at`:
+    `("stale", reason)`, `("fresh", why not)` or `("unreadable", why)`."""
+    if not _valid_metadata(data):
+        return "unreadable", "the read was empty"
     if str(data["state"]).lower() == "closed":
         return "stale", "the issue is closed"
-    if any(_is_posted_handoff(body) for body in data.get("comments") or []):
-        return "stale", "the issue already carries a posted handoff"
     created, recorded = _epoch(data["created_at"]), _epoch(recorded_at)
     if created is not None and recorded is not None \
             and recorded - created > STALE_TOLERANCE_SECONDS:
         return "stale", (f"the issue was created {int((recorded - created) // 60)} min "
                          f"before the record (tolerance {STALE_TOLERANCE_SECONDS // 60} min)")
+    comments = data.get("comments")
+    if not isinstance(comments, list) or not all(isinstance(b, str) for b in comments):
+        return "unreadable", "the comments were not read"
+    if any(_is_posted_handoff(body) for body in comments):
+        return "stale", "the issue already carries a posted handoff"
     return "fresh", ("the issue is open, has no posted handoff, and was created within "
                      f"{STALE_TOLERANCE_SECONDS // 60} min of the record")
+
+
+def read_and_judge(repo: str, issue: int, recorded_at, read=None,
+                   timeout: float = READ_DEADLINE_SECONDS):
+    """`(verdict, detail, data)`: one read, judged for the record at `recorded_at`.
+    `data` is None unless the read succeeded. A failed read is never stale (AC2)."""
+    try:
+        if read is None:  # looked up at call time, so a patched reader is seen
+            data, why = read_issue(repo, issue, timeout, recorded_at=recorded_at)
+        else:
+            data, why = read(repo, issue, timeout)
+    except Exception as exc:  # noqa: BLE001 - a broken reader keeps the record
+        return "unreadable", f"the read raised {type(exc).__name__}", None
+    if not _valid_metadata(data):
+        return "unreadable", why or "the read was empty", None
+    verdict, detail = judge(data, recorded_at)
+    return verdict, detail, data
+
+
+def staleness(repo: str, issue: int, recorded_at, read=None,
+              timeout: float = READ_DEADLINE_SECONDS) -> tuple[str, str]:
+    """`("stale", reason)`, `("fresh", why not)` or `("unreadable", read failure)`."""
+    verdict, detail, _data = read_and_judge(repo, issue, recorded_at, read=read, timeout=timeout)
+    return verdict, detail
 
 
 def is_stale(repo: str, issue: int, recorded_at, read=None,
@@ -424,6 +528,60 @@ def is_stale(repo: str, issue: int, recorded_at, read=None,
     """AC1: the reason this record is stale, or None (fresh, or unreadable)."""
     verdict, detail = staleness(repo, issue, recorded_at, read=read, timeout=timeout)
     return detail if verdict == "stale" else None
+
+
+def discharge_stale(repo: str, issue: int, data: dict, end: float | None = None,
+                    first: str | None = None) -> tuple[int, bool]:
+    """Remove each `repo#issue` record that `data` (one read) shows stale on
+    its OWN `recorded_at`, never another session's genuine one (pass-1
+    survivor 2). `first`'s file is visited first. Stops at the monotonic
+    `end`, leaving the rest in place. `(removed, complete)`."""
+    if _refuses_real_store():
+        return 0, False
+    try:
+        files = sorted(f for f in OWED_DIR.iterdir() if f.is_file())
+    except FileNotFoundError:
+        return 0, True
+    except OSError:
+        return 0, False
+    if first is not None and _path(first) in files:
+        files.remove(_path(first))
+        files.insert(0, _path(first))
+    removed, complete = 0, True
+    for path in files:
+        if end is not None and time.monotonic() >= end:
+            return removed, False
+        entries = _read(path)
+        kept = [e for e in entries
+                if not (e.get("repo") == repo and e.get("issue") == issue
+                        and judge(data, e.get("recorded_at"))[0] == "stale")]
+        if len(kept) != len(entries):
+            if not _write(path, kept):
+                complete = False
+                continue
+            removed += len(entries) - len(kept)
+    return removed, complete
+
+
+def mark_checked(key: str, checked: list[tuple], now: float | None = None) -> bool:
+    """Stamp `checked_at` on this session's records just read, so the next
+    Stop reads the least recently checked first (pass-1 survivor 5)."""
+    path = _path(key)
+    if _refuses_real_store():
+        return False
+    entries = _read(path)
+    if not entries:
+        return True
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                          time.gmtime(now if now is not None else time.time()))
+    wanted = {(str(r), i) for r, i in checked if isinstance(i, int)}
+    hit = False
+    for entry in entries:
+        issue = entry.get("issue")
+        if isinstance(issue, int) and (str(entry.get("repo")), issue) in wanted:
+            entry["checked_at"] = stamp
+            hit = True
+    return _write(path, entries) if hit else True
 
 
 def _log_path() -> Path:
@@ -434,10 +592,10 @@ def _log_path() -> Path:
 
 def _log(line: dict) -> bool:
     """Append one JSON line to the clear log (AC3). False when it was not written."""
-    if _refuses_real_store():
+    path = _log_path()
+    if _refuses_log(path):  # harmonic-forge#1691: never the production log under test
         return False
     try:
-        path = _log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(line, sort_keys=True) + "\n")
