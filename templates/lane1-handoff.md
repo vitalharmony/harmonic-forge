@@ -134,6 +134,24 @@ behavior, consult its contract entry (`docs/CONTRACTS.md`, harmonic-forge#1501)
 and search consumers; reuse or extend the owner; record any semantic
 difference in Consumers and Equivalents.
 
+### External Equivalents
+{does the world already do this? every package, OSS product or hosted
+service that already provides the behavior, each with its verdict}
+Then one of two labeled forms, each label on a line of its own
+(harmonic-forge#1693; `l1_post.py` refuses a field with neither, or both):
+Candidate: {<name> — <adopt | adopt-and-extend | reject> — <why>, one line per candidate}
+Search: {what was searched: package registries, OSS products in the category, hosted services}
+— or —
+Not a build: {why: a fix or edit inside an existing owner; no new component,
+service, library-shaped module or UI system}
+Consumers and Equivalents asks whether our own code already does this; this
+field asks whether anyone else's does. Search the package registries (PyPI,
+npm, pub.dev, crates.io as the stack calls for), the OSS products in the
+category and the hosted services before designing a build. An `adopt`
+candidate passed over is a pitch-inspection finding, and a build-vs-adopt
+choice routes to `product-strategy` (R-0107). `l1_post.py` checks only the
+form; the separator is `—` or `--`.
+
 ### Live Probe
 {none | for each external call this handoff adds or changes (a network
 fetch, an LLM or CLI call, an API or Drive write, a subprocess to an

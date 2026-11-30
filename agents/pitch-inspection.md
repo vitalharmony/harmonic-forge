@@ -1,6 +1,6 @@
 ---
 name: pitch-inspection
-description: Use BEFORE posting a Lane 1 handoff to GitHub, when any of these four checkable conditions holds — (1) the handoff's Design-alternatives field is anything other than "none" (Lane 1 chose between plausible designs); (2) the handoff's Load-bearing-assumptions field contains any assumption marked "asserted" rather than "verified-live"; (3) the implementation's own operation mutates git state or live data (not merely the deliverable's normal function); (4) the issue carries the `tooling-exception` label, whatever the other fields say (harmonic-forge#838; `l1_post.py` refuses the handoff until `tools/gh/pitch_receipt.py record` stores your verdict). Also usable on explicit operator request. Reviews the DRAFT handoff plus the live codebase with fresh context and answers one question: will this design survive contact with Lane 2, or does it contain a structural flaw that will generate a #233-style thrashing class? Do NOT use on routine handoffs (single obvious design, no unverified assumptions, no self-mutating automation) — that is Lane 1's existing job, and a second read there is pure overhead. ONE pass only: if Lane 1 disagrees with the verdict after one revision, escalate to the human operator — never re-invoke for a second round on the same handoff.
+description: Use BEFORE posting a Lane 1 handoff to GitHub, when any of these five checkable conditions holds — (1) the handoff's Design-alternatives field is anything other than "none" (Lane 1 chose between plausible designs); (2) the handoff's Load-bearing-assumptions field contains any assumption marked "asserted" rather than "verified-live"; (3) the implementation's own operation mutates git state or live data (not merely the deliverable's normal function); (4) the issue carries the `tooling-exception` label, whatever the other fields say (harmonic-forge#838; `l1_post.py` refuses the handoff until `tools/gh/pitch_receipt.py record` stores your verdict); (5) the handoff's External Equivalents field is form 1 with no `adopt` verdict (harmonic-forge#1693). Also usable on explicit operator request. Reviews the DRAFT handoff plus the live codebase with fresh context and answers one question: will this design survive contact with Lane 2, or does it contain a structural flaw that will generate a #233-style thrashing class? Do NOT use on routine handoffs (single obvious design, no unverified assumptions, no self-mutating automation) — that is Lane 1's existing job, and a second read there is pure overhead. ONE pass only: if Lane 1 disagrees with the verdict after one revision, escalate to the human operator — never re-invoke for a second round on the same handoff.
 model: opus
 tools: Read, Grep, Glob, WebSearch, WebFetch, Bash
 hooks:
@@ -150,6 +150,15 @@ the call gets no retry budget of its own and does not extend it.
      (`Contract: <id>` lines that resolve, or `No index entry applies` plus
      `Search:`, harmonic-forge#1502), because whether a search ran is not in
      the text (harmonic-forge#838 sticky-wicket PATCH).
+   - **The handoff's own External Equivalents section** (harmonic-forge#1693).
+     When it is form 1 (`Candidate:` lines plus `Search:`), re-run one named
+     search and confirm no `adopt` candidate was passed over: a candidate the
+     search turns up that fits and is missing, or one marked `reject` or
+     `adopt-and-extend` whose stated reason does not hold, is a finding. When
+     it is `Not a build`, compare it against the Affected Files: a new
+     module, service, component or UI system contradicts it, which is a
+     finding, and then run one search for an adoptable package, OSS product
+     or hosted service yourself. `l1_post.py` checks only the field's form.
    - **The handoff's own Live Probe section** (harmonic-forge#994). Re-run
      one named probe: its output must match what the handoff states. If the
      Affected Files add or change an external call (a network fetch, an LLM
