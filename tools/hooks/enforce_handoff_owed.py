@@ -73,11 +73,13 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from handoff_owed import discharge_command, outstanding  # noqa: E402
+import handoff_owed  # noqa: E402
+from handoff_owed import clear_command, discharge_command, outstanding  # noqa: E402
 from turn_question import asks_a_question, last_assistant_text  # noqa: E402
 
 
@@ -93,8 +95,39 @@ def _describe(entry: dict) -> str:
     return f"  - {head}\n      {command}"
 
 
-def decide(payload: dict) -> tuple[str, str]:
-    """`("allow", "")` or `("block", reason)`."""
+def _drop_stale(owed: list[dict], read) -> list[dict]:
+    """harmonic-forge#1691 AC1/AC2: drop each record its issue shows is stale,
+    with a one-line stderr note; return the rest. At most `MAX_STALE_CHECKS`
+    issues under one total `READ_DEADLINE_SECONDS`; an unchecked, unreadable
+    or undischargeable record is kept, so the block stands as before."""
+    deadline = handoff_owed.READ_DEADLINE_SECONDS
+    start = time.monotonic()
+    kept: list[dict] = []
+    checked = 0
+    for entry in owed:
+        remaining = deadline - (time.monotonic() - start)
+        if checked >= handoff_owed.MAX_STALE_CHECKS or remaining <= 0:
+            kept.append(entry)
+            continue
+        checked += 1
+        repo = str(entry.get("repo"))
+        try:
+            issue = int(entry.get("issue"))
+            reason = handoff_owed.is_stale(repo, issue, entry.get("recorded_at"),
+                                           read=read, timeout=remaining)
+        except Exception:  # noqa: BLE001 - a failed check keeps the record
+            reason = None
+        if reason and handoff_owed.discharge(repo, issue) >= 0:
+            print(f"handoff-owed: dropped stale record {repo}#{issue}: {reason}",
+                  file=sys.stderr)
+            continue
+        kept.append(entry)
+    return kept
+
+
+def decide(payload: dict, read=None) -> tuple[str, str]:
+    """`("allow", "")` or `("block", reason)`. `read` is the issue reader
+    (`handoff_owed.read_issue`, through the gh shim, when None); tests stub it."""
     key = payload.get("session_id") or ""
     if not key:
         # No key means no way to attribute an obligation to this turn.
@@ -111,6 +144,10 @@ def decide(payload: dict) -> tuple[str, str]:
     # the turn, and stop_hook_active still guarantees the session can end.
     transcript = payload.get("transcript_path") or ""
     if transcript and asks_a_question(last_assistant_text(Path(transcript))):
+        return "allow", ""
+    # harmonic-forge#1691: only a turn about to be blocked pays for the reads.
+    owed = _drop_stale(owed, read or handoff_owed.read_issue)
+    if not owed:
         return "allow", ""
     plural = "issue" if len(owed) == 1 else "issues"
     listing = "\n".join(_describe(e) for e in owed)
@@ -141,9 +178,13 @@ def decide(payload: dict) -> tuple[str, str]:
         f"adding `--blocked-by OWNER/REPO#N` for blocked-on-prerequisite "
         f"(harmonic-forge#1381). The reason is posted to the issue, not kept "
         f"locally.\n"
-        f"  3. If the issue was NOT actually created, the record is stale — "
-        f"say so and it can be cleared by hand from "
-        f"`~/.cache/harmonic-forge/handoff_owed/`.\n\n"
+        f"  3. If no session owes it (the issue is closed, already has a "
+        f"handoff, or predates the record), the record is stale; clear it "
+        f"with the checked command, which refuses a genuine record:\n"
+        f"      {clear_command()}\n"
+        f"     If the issue cannot be read at all, only with the operator's "
+        f"quoted say-so:\n"
+        f"      {handoff_owed.clear_unreadable_command()}\n\n"
         f"Do not end the turn by explaining that the handoff is coming next."
     )
 

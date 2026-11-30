@@ -13,6 +13,7 @@ does for `MARKER_DIR` — reassigning `Path.home()` would not reach it.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import subprocess
 import sys
@@ -40,6 +41,12 @@ class _TempStore(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self._tmp.cleanup)
+        # harmonic-forge#1691: decide() reads each owed issue; no test reaches
+        # the network. An unreadable issue keeps the record, as before #1691.
+        reader = mock.patch.object(handoff_owed, "read_issue",
+                                   return_value=(None, "stubbed: no network in tests"))
+        reader.start()
+        self.addCleanup(reader.stop)
 
     def block_reason(self, session: str) -> str:
         verdict, reason = hook.decide({"session_id": session})
@@ -483,6 +490,165 @@ class StoreMechanics(_TempStore):
         (handoff_owed.OWED_DIR / "s1.json").write_text("{not json",
                                                        encoding="utf-8")
         self.assertEqual(handoff_owed.outstanding("s1"), [])
+
+
+HANDOFF = "## Handoff\n\nbody\n\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc -->"
+
+
+def _issue(state="open", created="2026-11-29T10:00:00Z", comments=()):
+    return {"state": state, "created_at": created, "comments": list(comments)}
+
+
+class F1691SelfCheck(_TempStore):
+    """harmonic-forge#1691 AC1/AC2/AC4: the hook drops a record its issue
+    contradicts, keeps one it cannot check, and names the sanctioned clear."""
+
+    RECORDED = calendar.timegm(time.strptime("2026-11-29T10:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+
+    def _owe(self, issue: int = 2615, session: str = "s1") -> None:
+        handoff_owed.record(REPO, issue, "u", key=session, now=self.RECORDED)
+
+    def _decide(self, reader, session: str = "s1"):
+        with mock.patch("sys.stderr") as err:
+            verdict = hook.decide({"session_id": session}, read=reader)
+        note = "".join(c.args[0] for c in err.write.call_args_list)
+        return verdict, note
+
+    def test_a_closed_issue_is_dropped_with_a_note(self):
+        self._owe()
+        (verdict, _), note = self._decide(lambda r, i, t: (_issue(state="closed"), ""))
+        self.assertEqual(verdict, "allow")
+        self.assertIn(f"{REPO}#2615", note)
+        self.assertIn("closed", note)
+        self.assertEqual(handoff_owed.outstanding("s1"), [])
+
+    def test_an_issue_with_a_posted_handoff_is_dropped(self):
+        self._owe()
+        (verdict, _), note = self._decide(
+            lambda r, i, t: (_issue(comments=["hi", HANDOFF]), ""))
+        self.assertEqual(verdict, "allow")
+        self.assertIn("posted handoff", note)
+
+    def test_an_issue_created_long_before_the_record_is_dropped(self):
+        self._owe()
+        (verdict, _), note = self._decide(
+            lambda r, i, t: (_issue(created="2026-11-29T09:40:00Z"), ""))
+        self.assertEqual(verdict, "allow")
+        self.assertIn("20 min before the record", note)
+
+    def test_a_fresh_genuine_record_still_blocks(self):
+        """Created 5 s before its record: what every real filing looks like."""
+        self._owe()
+        (verdict, reason), note = self._decide(
+            lambda r, i, t: (_issue(created="2026-11-29T09:59:55Z",
+                                    comments=["a quoted <!-- l1-post v1; kind=handoff; --> x\nmore"]), ""))
+        self.assertEqual(verdict, "block")
+        self.assertIn("#2615", reason)
+        self.assertEqual(note, "")
+        self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
+
+    def test_a_read_failure_keeps_the_record(self):
+        """AC2: a shim refusal (exit 3) never drops a record."""
+        self._owe()
+        (verdict, _), _note = self._decide(
+            lambda r, i, t: (None, "`gh api` exited 3 (gh-shim: refused, REST core budget low)"))
+        self.assertEqual(verdict, "block")
+        self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
+
+    def test_an_empty_read_or_a_raising_reader_keeps_the_record(self):
+        def boom(r, i, t):
+            raise RuntimeError("offline")
+        for reader in (lambda r, i, t: ({}, ""), lambda r, i, t: (None, ""), boom):
+            with self.subTest(reader=reader):
+                self._owe()
+                (verdict, _), _note = self._decide(reader)
+                self.assertEqual(verdict, "block")
+
+    def test_at_most_three_issues_are_read_per_stop(self):
+        for issue in (1, 2, 3, 4):
+            self._owe(issue)
+        calls = []
+
+        def reader(r, i, t):
+            calls.append(i)
+            return None, "unreadable"
+        (verdict, reason), _note = self._decide(reader)
+        self.assertEqual(verdict, "block")
+        self.assertEqual(len(calls), 3)
+        self.assertIn("#4", reason)
+
+    def test_one_total_deadline_bounds_every_read(self):
+        """AC2: a slow reader stops being called once the total deadline is spent."""
+        for issue in (1, 2, 3):
+            self._owe(issue)
+        timeouts = []
+
+        def slow(r, i, t):
+            timeouts.append(t)
+            time.sleep(0.3)
+            return None, "slow"
+        with mock.patch.object(handoff_owed, "READ_DEADLINE_SECONDS", 0.5):
+            start = time.monotonic()
+            (verdict, _), _note = self._decide(slow)
+            elapsed = time.monotonic() - start
+        self.assertEqual(verdict, "block")
+        self.assertEqual(len(timeouts), 2)
+        self.assertLess(elapsed, 0.85)
+        self.assertTrue(all(t <= 0.5 for t in timeouts))
+
+    def test_route_three_names_the_sanctioned_clear(self):
+        """AC4: never 'cleared by hand' from the store directory."""
+        self._owe()
+        reason = self.block_reason("s1")
+        self.assertIn("handoff_owed.py clear --key", reason)
+        self.assertIn("--reason stale", reason)
+        self.assertIn("--reason unreadable --operator-said", reason)
+        self.assertNotIn("cleared by hand", reason)
+
+    def test_the_default_reader_is_the_shim_reader(self):
+        """`decide()` with no reader reads through `handoff_owed.read_issue`."""
+        self._owe()
+        with mock.patch.object(handoff_owed, "read_issue",
+                               return_value=(_issue(state="closed"), "")) as reader:
+            with mock.patch("sys.stderr"):
+                self.assertEqual(hook.decide({"session_id": "s1"})[0], "allow")
+        reader.assert_called_once()
+
+
+class F1691ReadIssue(unittest.TestCase):
+    """The reader's two gh reads, with subprocess stubbed (AC2)."""
+
+    def _run(self, *results):
+        it = iter(results)
+
+        def run(argv, **kwargs):
+            item = next(it)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        return mock.patch.object(handoff_owed.subprocess, "run", side_effect=run)
+
+    def test_shape_from_the_issue_and_comments_reads(self):
+        issue = mock.Mock(returncode=0, stdout=json.dumps(
+            {"state": "open", "created_at": "2026-11-05T18:35:18Z"}), stderr="")
+        comments = mock.Mock(returncode=0, stdout=json.dumps([[{"body": "a"}], [{"body": HANDOFF}]]),
+                             stderr="")
+        with self._run(issue, comments) as run:
+            data, why = handoff_owed.read_issue("vitalharmony/hrse", 2615, 7)
+        self.assertEqual(why, "")
+        self.assertEqual(data["comments"], ["a", HANDOFF])
+        argvs = [c.args[0] for c in run.call_args_list]
+        self.assertEqual(argvs[0][:3], ["gh", "api", "repos/vitalharmony/hrse/issues/2615"])
+        self.assertIn("--paginate", argvs[1])
+
+    def test_a_shim_refusal_or_timeout_is_a_failed_read(self):
+        refused = mock.Mock(returncode=3, stdout="", stderr="gh-shim: refused, REST core budget low")
+        with self._run(refused):
+            data, why = handoff_owed.read_issue("vitalharmony/hrse", 1, 7)
+        self.assertIsNone(data)
+        self.assertIn("exited 3", why)
+        with self._run(subprocess.TimeoutExpired("gh", 1)):
+            self.assertIsNone(handoff_owed.read_issue("vitalharmony/hrse", 1, 7)[0])
 
 
 class IssueNumberParsing(unittest.TestCase):
