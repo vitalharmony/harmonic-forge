@@ -35,8 +35,20 @@ class FormTests(unittest.TestCase):
     def test_the_ascii_separator_passes(self) -> None:
         self.assertIsNone(self.check(f"Candidate: pkg -- adopt -- fits\n{SEARCH}"))
 
-    def test_a_name_carrying_a_dash_passes(self) -> None:
-        self.assertIsNone(self.check(f"Candidate: foo — bar — adopt — fits\n{SEARCH}"))
+    def test_a_hyphenated_name_passes(self) -> None:
+        # a single hyphen is not the separator; only `—` and `--` are
+        self.assertIsNone(self.check(f"Candidate: foo-bar — adopt — fits\n{SEARCH}"))
+        self.assertIsNone(self.check(f"Candidate: foo-bar -- adopt-and-extend -- fits\n{SEARCH}"))
+
+    def test_a_reason_carrying_the_separator_passes(self) -> None:
+        self.assertIsNone(self.check(f"Candidate: pkg — reject — too heavy — and stale\n{SEARCH}"))
+
+    # preclose pass 1 survivor 2: the FIRST field after the name is the verdict
+    def test_the_first_field_after_the_name_is_the_verdict(self) -> None:
+        msg = self.refused(f"Candidate: pkg — maybe — reject — too big\n{SEARCH}")
+        self.assertIn("`maybe`", msg)
+        msg = self.refused(f"Candidate: foo — bar — adopt — fits\n{SEARCH}")
+        self.assertIn("`bar`", msg)
 
     # AC1 form 2
     def test_not_a_build_with_a_reason_passes(self) -> None:
@@ -86,6 +98,56 @@ class FormTests(unittest.TestCase):
 
     def test_a_search_line_alone_refuses(self) -> None:
         self.assertIn("neither accepted form", self.refused(SEARCH))
+
+    # preclose pass 1 survivor 1: unfilled template spans and punctuation-only values
+    def test_the_templates_unfilled_search_refuses(self) -> None:
+        msg = self.refused("Candidate: pkg — adopt — fits\nSearch: {what was searched: package "
+                           "registries, OSS products in the category, hosted services}")
+        self.assertIn("placeholder", msg)
+
+    def test_the_templates_unfilled_not_a_build_refuses(self) -> None:
+        msg = self.refused("Not a build: {why: a fix or edit inside an existing owner; no new "
+                           "component,\nservice, library-shaped module or UI system}")
+        self.assertIn("needs a reason", msg)
+
+    def test_a_value_carrying_a_template_span_refuses(self) -> None:
+        self.assertIn("Search:", self.refused("Candidate: pkg — reject — no\nSearch: PyPI and {more}"))
+        self.assertIn("needs a reason", self.refused("Not a build: edits {owner}."))
+
+    def test_punctuation_only_values_refuse(self) -> None:
+        self.assertIn("Search:", self.refused("Candidate: pkg — reject — no\nSearch: ."))
+        self.assertIn("Search:", self.refused("Candidate: pkg — reject — no\nSearch: `--`"))
+        self.assertIn("needs a reason", self.refused("Not a build: ..."))
+        self.assertIn("needs a reason", self.refused("Not a build: **"))
+
+    def test_a_placeholder_or_punctuation_candidate_reason_refuses(self) -> None:
+        self.assertIn("no reason", self.refused(f"Candidate: pkg — adopt — {{why}}\n{SEARCH}"))
+        self.assertIn("does not read", self.refused(f"Candidate: pkg — adopt — ``\n{SEARCH}"))
+        self.assertIn("no reason", self.refused(f"Candidate: pkg — adopt — ?!\n{SEARCH}"))
+
+    def test_one_filled_search_among_unfilled_passes(self) -> None:
+        self.assertIsNone(self.check(f"Candidate: pkg — adopt — fits\nSearch: {{x}}\n{SEARCH}"))
+
+    # preclose pass 1 survivor 3: a name is required
+    def test_an_empty_candidate_name_refuses(self) -> None:
+        self.assertIn("names no candidate", self.refused(f"Candidate:  — reject — nothing fits\n{SEARCH}"))
+        self.assertIn("names no candidate", self.refused(f"Candidate: `` — reject — nothing fits\n{SEARCH}"))
+        self.assertIn("names no candidate", self.refused(f"Candidate: {{name}} — reject — no\n{SEARCH}"))
+
+    # preclose pass 1 survivor 4: HTML comments are not content
+    def test_a_search_hidden_in_a_comment_does_not_count(self) -> None:
+        self.assertIn("Search:", self.refused("Candidate: pkg — adopt — fits\n<!--\nSearch: PyPI\n-->"))
+        self.assertIn("Search:", self.refused("Candidate: pkg — adopt — fits <!-- Search: x -->"))
+
+    def test_a_reason_hidden_in_a_comment_does_not_count(self) -> None:
+        self.assertIn("neither accepted form",
+                      self.refused("<!--\nNot a build: edits an existing owner.\n-->"))
+        self.assertIn("neither accepted form", self.refused("<!-- Not a build: a fix."))
+
+    def test_a_commented_out_second_form_is_ignored(self) -> None:
+        self.assertIsNone(self.check("Not a build: edits an existing owner.\n<!--\n"
+                                     f"Candidate: pkg — adopt — fits\n{SEARCH}\n-->"))
+        self.assertIsNone(self.check(f"<!-- Not a build: x -->Candidate: pkg — adopt — fits\n{SEARCH}"))
 
     # line reading, as _consumers_field._lines does it
     def test_crlf_lines_are_read(self) -> None:
