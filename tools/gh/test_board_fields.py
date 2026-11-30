@@ -133,8 +133,8 @@ class _SetHarness(unittest.TestCase):
                 return None if value is None else board_fields._fmt(value)
             return stored.get(field)
 
-        def record_write(item_id, project_id, fields, name, value):
-            ok = original(item_id, project_id, fields, name, value)
+        def record_write(item_id, project_id, fields, name, value, *, owner):
+            ok = original(item_id, project_id, fields, name, value, owner=owner)
             if ok:
                 stored[name] = value
             return ok

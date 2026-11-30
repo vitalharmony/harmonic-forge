@@ -194,16 +194,16 @@ class PathWrite(unittest.TestCase):
         return ok, setter
 
     def test_rejected_path_write_fails_the_filing(self):
-        ok, setter = self._board(lambda item, project, fields, name, value: name != "Path")
+        ok, setter = self._board(lambda item, project, fields, name, value, **k: name != "Path")
         self.assertFalse(ok)
         self.assertEqual([c.args[3] for c in setter.call_args_list], ["Path", "Status"])
 
     def test_path_is_written_before_status(self):
-        _, setter = self._board(lambda *a: True)
+        _, setter = self._board(lambda *a, **k: True)
         self.assertEqual([c.args[3] for c in setter.call_args_list][:2], ["Path", "Status"])
 
     def test_path_is_attempted_when_a_later_hard_write_fails(self):
-        ok, setter = self._board(lambda item, project, fields, name, value: name != "Status")
+        ok, setter = self._board(lambda item, project, fields, name, value, **k: name != "Status")
         self.assertFalse(ok)
         self.assertEqual(setter.call_args_list[0].args[3], "Path")
 
@@ -239,7 +239,7 @@ class RouteNoticeEveryExit(TempStore):
                     ("_run", {"return_value": run or self.OK_ITEM}),
                     ("_find_existing_item", {"return_value": find_existing}),
                     ("_fetch_project_context", {"return_value": ctx if context == "ok" else None}),
-                    ("_set_single_select", {"side_effect": set_single_select or (lambda *a: True)})):
+                    ("_set_single_select", {"side_effect": set_single_select or (lambda *a, **k: True)})):
                 stack.enter_context(patch(f"gh_issue.{target}", **kwargs))
             stack.enter_context(patch.object(sys, "argv", self.ARGV))
             stack.enter_context(redirect_stderr(err))
@@ -279,13 +279,13 @@ class RouteNoticeEveryExit(TempStore):
         self.assertEqual(err.count(self.NOTICE), 1)
 
     def test_board_rejecting_path_prints_it_once_and_exits_one(self):
-        code, err = self._drive(set_single_select=lambda item, project, fields, name, value: name != "Path")
+        code, err = self._drive(set_single_select=lambda item, project, fields, name, value, **k: name != "Path")
         self.assertEqual(code, 1)
         self.assertIn("- Path=2: not written; the board has no Path field", err)
         self.assertEqual(err.count(self.NOTICE), 1)
 
     def test_a_later_hard_failure_after_a_written_path_prints_nothing(self):
-        code, err = self._drive(set_single_select=lambda item, project, fields, name, value: name != "Status")
+        code, err = self._drive(set_single_select=lambda item, project, fields, name, value, **k: name != "Status")
         self.assertEqual(code, 1)
         self.assertEqual(err.count(self.NOTICE), 0)
 

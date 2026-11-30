@@ -174,12 +174,15 @@ def _fmt(value: float) -> str:
     return str(int(value)) if value.is_integer() else repr(value)
 
 
-def _set_number(item_id: str, project_id: str, field_id: str, value: float) -> bool:
+def _set_number(item_id: str, project_id: str, field_id: str, value: float, *,
+                owner: str) -> bool:
     """Write one number field value. Every id is read from GitHub and the value
-    is a float, so the command is this function's own; `_run_board` picks the token."""
+    is a float, so the command is this function's own; `_run_board` picks the
+    token from `owner`, the board's owner, which is required because `item-edit`
+    names only a project id (sticky-wicket PATCH, harmonic-forge#1681)."""
     cmd = ["gh", "project", "item-edit", "--project-id", project_id, "--id", item_id,
            "--field-id", field_id, "--number", _fmt(value)]
-    result = gh_issue._run_board(cmd, check=False)
+    result = gh_issue._run_board(cmd, check=False, owner=owner)
     if result.returncode != 0:
         print(f"[board-fields] Setting {SEQUENCE} failed:\n{result.stderr}\n"
               f"[board-fields] Repair by re-running:\n  {shlex.join(cmd)}", file=sys.stderr)
@@ -254,13 +257,15 @@ def cmd_set(args: argparse.Namespace) -> int:
     ok = True
     written = []
     for name, value in wanted:
-        if gh_issue._set_single_select(item_id, ctx["project_id"], ctx["fields"], name, value):
+        if gh_issue._set_single_select(item_id, ctx["project_id"], ctx["fields"], name, value,
+                                       owner=owner):
             written.append((name, value))
         else:
             ok = False
     sequence_written = False
     if sequence_id is not None:
-        sequence_written = _set_number(item_id, ctx["project_id"], sequence_id, args.sequence)
+        sequence_written = _set_number(item_id, ctx["project_id"], sequence_id, args.sequence,
+                                       owner=owner)
         ok = ok and sequence_written
     for name, value in written:
         try:
@@ -460,7 +465,7 @@ def cmd_order(args: argparse.Namespace) -> int:
         item_id, current = before[issue]
         if _number_matches(current, targets[issue]):
             unchanged.add(issue)
-        elif _set_number(item_id, ctx["project_id"], field_id, targets[issue]):
+        elif _set_number(item_id, ctx["project_id"], field_id, targets[issue], owner=owner):
             written.append(issue)
         else:
             failed.append(issue)

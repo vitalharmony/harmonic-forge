@@ -73,7 +73,8 @@ class GhIssueCallers(_Lane):
     def test_item_edit(self):
         with self.patch_subprocess(), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             gh_issue._set_single_select("IT_1", "PVT_1", [{"name": "Tier", "id": "F", "options": [
-                {"name": "fast", "id": "O"}]}], "Tier", "fast")
+                {"name": "fast", "id": "O"}]}], "Tier", "fast",
+                                        owner="vitalharmony")
         self.assert_all_projects()
 
     def test_existing_item_lookup_keys_on_the_board_owner(self):
@@ -94,6 +95,42 @@ class GhIssueCallers(_Lane):
         adds = [env for cmd, env in self.calls if cmd[1:3] == ["project", "item-add"]]
         self.assertTrue(adds)
         self.assertEqual({(e or {}).get("GH_TOKEN") for e in adds}, {PROJECTS})
+
+    # Sticky-wicket PATCH (harmonic-forge#1681, D41): the single-select write
+    # names only a project id, so the board owner decides its token.
+    TIER_FIELDS = [{"name": "Tier", "id": "F", "options": [{"name": "fast", "id": "O"}]}]
+
+    def test_item_edit_on_another_accounts_board_keeps_the_lane_token(self):
+        with self.patch_subprocess(), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            gh_issue._set_single_select("IT_1", "PVT_1", self.TIER_FIELDS, "Tier", "fast",
+                                        owner="harmonicarchitect")
+        self.assertEqual(set(self.tokens()), {LANE_TOKEN})
+
+    def test_set_tier_wrapper_carries_the_board_owner(self):
+        with self.patch_subprocess(), mock.patch("sys.stdout"), mock.patch("sys.stderr"), \
+                mock.patch.object(gh_issue, "_fetch_project_context",
+                                  return_value={"project_id": "PVT_1", "fields": self.TIER_FIELDS}):
+            self.assertTrue(gh_issue.set_tier("IT_1", "LeasePAL-ML", "1", "fast"))
+        self.assertEqual(set(self.tokens()), {LANE_TOKEN})
+
+    def _add_to_board_edits(self, owner):
+        def answer(cmd, *args, **kwargs):
+            self.calls.append((list(cmd), kwargs.get("env")))
+            out = {"item-add": json.dumps({"id": "IT_1"}), "view": json.dumps({"id": "PVT_1"}),
+                   "field-list": json.dumps({"fields": self.TIER_FIELDS})}.get(cmd[2], "{}")
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+        with mock.patch("subprocess.run", side_effect=answer), mock.patch("sys.stdout"), \
+                mock.patch("sys.stderr"):
+            gh_issue.add_to_board("https://github.com/x/r/issues/1", owner, "1", "fast")
+        edits = [env for cmd, env in self.calls if cmd[1:3] == ["project", "item-edit"]]
+        self.assertTrue(edits, self.calls)
+        return {(env or os.environ).get("GH_TOKEN") for env in edits}
+
+    def test_add_to_board_field_writes_on_a_vitalharmony_board_get_the_projects_token(self):
+        self.assertEqual(self._add_to_board_edits("vitalharmony"), {PROJECTS})
+
+    def test_add_to_board_field_writes_on_another_accounts_board_keep_the_lane_token(self):
+        self.assertEqual(self._add_to_board_edits("LeasePAL-ML"), {LANE_TOKEN})
 
     def test_another_accounts_board_keeps_the_lane_token(self):
         self.answer = json.dumps({"data": {}})
@@ -124,15 +161,17 @@ class BoardFieldsCallers(_Lane):
         if cmd[1:3] == ["project", "view"]:
             return json.dumps({"id": "PVT_1"})
         if cmd[1:3] == ["project", "field-list"]:
-            return json.dumps({"fields": []})
+            return json.dumps({"fields": [{"name": "Tier", "id": "F_TIER", "options": [
+                {"name": "fast", "id": "O_FAST"}]}]})
         if cmd[1:3] == ["project", "item-edit"]:
-            self.written[cmd[cmd.index("--id") + 1]] = float(cmd[cmd.index("--number") + 1])
+            if "--number" in cmd:
+                self.written[cmd[cmd.index("--id") + 1]] = float(cmd[cmd.index("--number") + 1])
             return "{}"
         doc = cmd[4]
         if doc == f"query={board_fields._SEQUENCE_FIELD_QUERY}":
             return json.dumps({"data": {"repositoryOwner": {"projectV2": {"field": {
                 "id": "F_SEQ", "name": "Sequence", "dataType": "NUMBER"}}}}})
-        on_board = {"id": "IT", "project": {"number": 1, "owner": {"login": "vitalharmony"}},
+        on_board = {"id": "IT", "project": {"number": 1, "owner": {"login": self.board_login}},
                     "value": {"number": 5.0}}
         if "i0: issue(" in doc:
             pairs = [a.split("=", 1) for a in cmd if a[:1] == "n" and "=" in a]
@@ -149,8 +188,9 @@ class BoardFieldsCallers(_Lane):
         self.calls.append((list(cmd), kwargs.get("env")))
         return subprocess.CompletedProcess(cmd, 0, stdout=self.board_answer(cmd), stderr="")
 
-    def run_main(self, argv):
+    def run_main(self, argv, board_login="vitalharmony"):
         self.written = {}
+        self.board_login = board_login
         with mock.patch("subprocess.run", side_effect=self.fake_board_run), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             return board_fields.main(argv)
@@ -165,6 +205,44 @@ class BoardFieldsCallers(_Lane):
         code = self.run_main(["order", "--repo", "vitalharmony/hrse", "--issues", "7,8"])
         self.assertEqual(code, 0)
         self.assertEqual(sum(c[1:3] == ["project", "item-edit"] for c, _ in self.calls), 2)
+        self.assert_all_projects()
+
+    # Sticky-wicket PATCH (harmonic-forge#1681, D41 "token owner leak"):
+    # `item-edit` names only a project id, so a write on another account's
+    # board must carry that board's owner or it receives the projects token.
+    # LeasePAL-ML/LeasePAL-App-Prototype passes the cross-owner refusal (its
+    # board owner is its repo owner), so it reaches every write.
+    LEASEPAL = "LeasePAL-ML/LeasePAL-App-Prototype"
+
+    def edits(self):
+        return [(cmd, env) for cmd, env in self.calls if cmd[1:3] == ["project", "item-edit"]]
+
+    def assert_no_projects_token_on_edits(self, expected_edits):
+        edits = self.edits()
+        self.assertEqual(len(edits), expected_edits, self.calls)
+        self.assertEqual({(env or os.environ).get("GH_TOKEN") for _c, env in edits}, {LANE_TOKEN})
+        self.assertNotIn(PROJECTS, self.tokens())
+
+    def test_leasepal_set_tier_withholds_the_projects_token(self):
+        self.run_main(["set", "--repo", self.LEASEPAL, "--issue", "7", "--tier", "fast"],
+                      board_login="LeasePAL-ML")
+        self.assert_no_projects_token_on_edits(1)
+
+    def test_leasepal_set_sequence_withholds_the_projects_token(self):
+        code = self.run_main(["set", "--repo", self.LEASEPAL, "--issue", "7", "--sequence", "5"],
+                             board_login="LeasePAL-ML")
+        self.assertEqual(code, 0)
+        self.assert_no_projects_token_on_edits(1)
+
+    def test_leasepal_order_withholds_the_projects_token(self):
+        code = self.run_main(["order", "--repo", self.LEASEPAL, "--issues", "7,8"],
+                             board_login="LeasePAL-ML")
+        self.assertEqual(code, 0)
+        self.assert_no_projects_token_on_edits(2)
+
+    def test_vitalharmony_set_tier_still_gets_the_projects_token(self):
+        self.run_main(["set", "--repo", "vitalharmony/hrse", "--issue", "7", "--tier", "fast"])
+        self.assertEqual(len(self.edits()), 1)
         self.assert_all_projects()
 
     def test_argv_values_reach_commands_only_as_typed_tokens(self):
@@ -185,6 +263,20 @@ class BoardFieldsCallers(_Lane):
                 variables = [cmd[i + 1] for i in range(5, len(cmd), 2)]
                 self.assertTrue(all(v in ("owner=vitalharmony", "repo=hrse", "number=1")
                                     or v.split("=", 1)[1].isdigit() for v in variables), cmd)
+
+
+class OwnerIsRequired(unittest.TestCase):
+    """Sticky-wicket PATCH (harmonic-forge#1681, D41): every `item-edit` writer
+    takes the board owner as a required keyword-only argument, so a new caller
+    cannot silently omit it and fall back to the projects token."""
+
+    def test_signature_pin(self):
+        import inspect  # noqa: PLC0415
+        for fn in (gh_issue._set_single_select, gh_issue._set_tier, board_fields._set_number):
+            param = inspect.signature(fn).parameters.get("owner")
+            self.assertIsNotNone(param, fn.__name__)
+            self.assertEqual(param.kind, inspect.Parameter.KEYWORD_ONLY, fn.__name__)
+            self.assertIs(param.default, inspect.Parameter.empty, fn.__name__)
 
 
 class ItemListCacheCallers(_Lane):
