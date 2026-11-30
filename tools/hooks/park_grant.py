@@ -49,6 +49,22 @@ _SESSION_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$")
 _KEY_RE = re.compile(r"^[A-Z]\d{1,6}$")
 
 
+def parkable(key: str) -> bool:
+    """Whether a `PARK <key>` line can mint a grant the hold will find for an
+    entry keyed `key` (harmonic-forge#1678). The PARK parser and the hold's
+    refusal text share this one rule: the grant is looked up by the entry's key
+    exactly, so a key with a leading zero, more than six digits, non-ASCII
+    digits or an unknown prefix has no PARK line that releases it."""
+    if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
+        return False
+    if not key.isascii():
+        return False
+    if key[1] == "0":
+        return False
+    import tasklist_owed  # noqa: PLC0415  (same directory; the known prefixes)
+    return tasklist_owed.KEY_RE.match(key) is not None
+
+
 def state_dir() -> Path:
     return PARK_STATE_DIR if PARK_STATE_DIR is not None else Path.home() / STATE_RELPATH
 

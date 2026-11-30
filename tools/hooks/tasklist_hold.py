@@ -211,14 +211,17 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
         if key[0] in OTHER_ACCOUNT:
             # harmonic-forge#1678: name the existing way out (the closed-subject
             # allow above), guarded so a real open issue is never closed by inference.
-            # PARK's parser refuses a leading zero, so the PARK line names the key
-            # without one (preclose pass 1).
-            park_key = f"{key[0]}{int(key[1:])}"
+            # PARK is named only for a key a PARK line can release: the grant is
+            # looked up by this exact key, and `park_grant.parkable` is the parser's
+            # own rule (sticky-wicket PATCH after preclose pass 2).
+            import park_grant  # noqa: PLC0415
+            way_out = (f", or the operator's `PARK {key}` lets it leave"
+                       if park_grant.parkable(key) else "")
             reason += (f" {key}'s state cannot be read here, so rename it to \"{key} — closed\" "
                        "only when the subject was never an issue (an operator decision ID "
                        "shares the `D<N>` shape) or the operator has said "
                        f"{key} is closed, then complete it; never infer the close. Otherwise "
-                       f"keep the entry updated, or the operator's `PARK {park_key}` lets it leave.")
+                       f"keep the entry updated{way_out}.")
         return "deny", reason
     if closed and _closed_subject(key, stored):
         return "allow", ""

@@ -192,15 +192,6 @@ class PreToolUse(Base):
             self.assertEqual(hold.pretooluse_decide(self.update(1, "completed"))[0], "allow")
         run.assert_not_called()
 
-    def test_zero_padded_key_names_a_park_line_the_parser_accepts(self):
-        """Preclose pass 1 survivor: `D011` is named as `PARK D11`, which the
-        PARK parser accepts; `PARK D011` would be refused for its leading zero."""
-        self.entry(1, "D011 — drafting")
-        verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
-        self.assertEqual(verdict, "deny")
-        self.assertIn("`PARK D11`", reason)
-        self.assertNotIn("PARK D011", reason)
-
     def test_close_requires_closed_subject_before_completion(self):
         self.entry(1, "F1112 — merged 5a1b2c3, deployed · waiting on YOU: close")
         with self.closed(True):
@@ -726,6 +717,83 @@ class OtherLanePostTests(Base):
                 mock.patch("sys.stderr", err):
             self.assertIsNone(owed.key_for("vitalharmony/hrse", 2384))
         self.assertIn("key resolve failed", err.getvalue())
+
+
+class ParkEscape(Base):
+    """harmonic-forge#1678 sticky-wicket PATCH: a deny text that names a way
+    out is walked through. Whenever the cross-account refusal names `PARK X`,
+    the real PARK parser is run on that line and the completion is retried;
+    when it names none, no PARK line could have released the entry."""
+
+    KEYS = ("D11", "D011", "D0", "D1234567", "D\u0661\u0661")
+
+    def setUp(self):
+        super().setUp()
+        import expand_lane_shorthand  # noqa: PLC0415
+        import park_grant  # noqa: PLC0415
+        self.shorthand = expand_lane_shorthand
+        self.park_grant = park_grant
+        patcher = mock.patch.object(park_grant, "PARK_STATE_DIR", self.tmp / "park")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+    def reset(self):
+        for path in self.tasks.glob("*.json"):
+            path.unlink()
+
+    def test_every_named_park_line_releases_the_entry(self):
+        named = []
+        for key in self.KEYS:
+            with self.subTest(key=key):
+                self.reset()
+                self.entry(1, f"{key} — drafting")
+                verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+                self.assertEqual(verdict, "deny")
+                self.assertIn(f"{key} — closed", reason)
+                lines = re.findall(r"`PARK ([^`]+)`", reason)
+                if not lines:
+                    self.assertNotIn("PARK", reason)
+                    self.assertFalse(self.park_grant.parkable(key))
+                    continue
+                named.append(key)
+                self.assertEqual(lines, [key])
+                receipt = self.shorthand.authorize_park(f"PARK {lines[0]}", SESSION, "1")
+                self.assertTrue(receipt.startswith("PARK: "), receipt)
+                with mock.patch.object(hold.subprocess, "run") as run:
+                    self.assertEqual(hold.pretooluse_decide(self.update(1, "completed")),
+                                     ("allow", ""))
+                run.assert_not_called()
+        self.assertEqual(named, ["D11"])
+
+    def test_closed_rename_releases_every_key_shape(self):
+        for key in self.KEYS:
+            with self.subTest(key=key):
+                self.reset()
+                self.entry(1, f"{key} — drafting")
+                rename = self.update(1, None, subject=f"{key} — closed (not an issue)")
+                self.assertEqual(hold.pretooluse_decide(rename), ("allow", ""))
+                self.entry(1, f"{key} — closed (not an issue)")
+                with mock.patch.object(hold.subprocess, "run") as run:
+                    self.assertEqual(hold.pretooluse_decide(self.update(1, "completed")),
+                                     ("allow", ""))
+                run.assert_not_called()
+
+    def test_parser_and_parkable_accept_the_same_keys(self):
+        keys = ("H2621", "F1", "K123456", "D11", "D011", "D0", "H02621", "Z12",
+                "D1234567", "D\u0661\u0661", "H\uff11\uff12")
+        accepted = []
+        for key in keys:
+            with self.subTest(key=key):
+                receipt = self.shorthand.authorize_park(f"PARK {key}", SESSION, "1")
+                writes = receipt.startswith("PARK: ")
+                self.assertEqual(writes, self.park_grant.parkable(key), receipt)
+                if writes:
+                    accepted.append(key)
+        self.assertEqual(accepted, ["H2621", "F1", "K123456", "D11"])
 
 
 class Park(Base):
