@@ -211,7 +211,9 @@ fi
 # is removed if anything fails before the rename.
 tmp="$(mktemp "$git_dir/.LANE3_ACTIVE.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
-printf 'owner_pid=%s\\nstarted_at=%s\\n' "$owner_pid" "$started_at" > "$tmp"
+# The format's newlines are literal in the rendered body, because a
+# rendered task body may hold no backslash (test_lane_tasks_root TC3).
+printf 'owner_pid=%s\nstarted_at=%s\n' "$owner_pid" "$started_at" > "$tmp"
 mv -f "$tmp" "$git_dir/LANE3_ACTIVE"
 echo "lane3-begin: $(pwd) marked Lane 3-active"
 \'\'\'
