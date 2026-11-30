@@ -999,5 +999,101 @@ class PassOneSurvivors(unittest.TestCase):
                       out["systemMessage"])
 
 
+class PassTwoSurvivors(unittest.TestCase):
+    """harmonic-forge#1647 pass-2 survivors 1, 3 and 4 (sticky-wicket PATCH)."""
+
+    LOW = PassOneSurvivors.LOW
+    setUp = PassOneSurvivors.setUp
+    run_entries = PassOneSurvivors.run_entries
+    post = staticmethod(PassOneSurvivors.post)
+    HUGE = "9" * 4301  # one digit past int()'s default str-conversion limit
+
+    def errored(self, uid, command, content):
+        return [tool_use(uid, command, model=self.LOW),
+                tool_result(uid, is_error=True, content="Exit code 1\n" + content)]
+
+    # Survivor 3: the cap message names EVERY unread issue, not just the first.
+    def test_tc6c_cap_names_every_unread_issue(self):
+        entries = []
+        for n in range(101, 109):
+            entries += self.post(f"p{n}", n, self.LOW)
+        out, _calls = self.run_entries(entries)
+        self.assertIsNotNone(out)
+        self.assertIn(f"{FORGE}#107 ({self.LOW}), {FORGE}#108 ({self.LOW});",
+                      out["systemMessage"])
+
+    # Survivor 1: an errored call's same-issue READ URL is not a post receipt.
+    def test_tc7b_errored_read_then_failed_post_is_silent(self):
+        command = (f"gh api repos/{FORGE}/issues/999/comments --jq '.[-1].html_url'; "
+                   f"gh issue comment 999 --body-file /nonexistent")
+        out, calls = self.run_entries(self.errored(
+            "a", command, receipt(FORGE, 999, comment=5) + "\nopen /nonexistent: no such file"))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_tc7b_errored_explicit_get_with_fields_is_silent(self):
+        # path first, so the field flag alone makes the segment read as a POST
+        command = (f"gh api repos/{FORGE}/issues/999/comments -X GET -f per_page=100 "
+                   f"--jq '.[].html_url'; exit 1")
+        self.assertEqual(b._bare_gh_post_numbers(command), {999})
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_tc7b_errored_named_poster_receipt_still_counts(self):
+        command = f"python3 tools/gh/post_comment.py --repo {FORGE} --issue 999 --file x; exit 1"
+        out, calls = self.run_entries(self.errored(
+            "a", command, f"[POST-COMMENT] Posted: {receipt(FORGE, 999, comment=5)}"))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    def test_tc7b_same_read_and_post_exit_zero_still_counts(self):
+        """The narrowing is errored-only: an exit-0 call keeps main's behavior."""
+        command = (f"gh api repos/{FORGE}/issues/999/comments --jq '.[-1].html_url'; "
+                   f"gh issue comment 999 --body x")
+        out, calls = self.run_entries(self.post("a", 999, self.LOW, command=command))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    # Survivor 4: a huge issue number in one call never drops the others.
+    def test_tc9_huge_issue_number_in_errored_call_keeps_other_receipts(self):
+        entries = self.post("a", 999, self.LOW)
+        entries += self.errored("b", f"gh issue comment {self.HUGE} --body x", "no such issue")
+        out, calls = self.run_entries(entries)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+        import tier_downshift_reminder as reminder  # noqa: PLC0415
+        path = self.root / "t.jsonl"
+        _kept, _truncated, receipts = reminder._turn(str(path))
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    def test_tc9_receipt_urls_does_not_raise_on_huge_numbers(self):
+        for command in (f"gh issue comment {self.HUGE} --body x",
+                        f"gh api repos/{FORGE}/issues/{self.HUGE}/comments -f body=x",
+                        f"gh issue view {self.HUGE}; gh issue comment 1 --body x"):
+            for errored in (False, True):
+                self.assertEqual(b._receipt_urls(command, "", errored=errored), [])
+
+    def test_tc9_posted_targets_does_not_raise_on_huge_numbers(self):
+        self.assertEqual(targets(f"gh issue comment {self.HUGE} --body x"), [])
+        self.assertEqual(targets(f"python3 tools/gh/l1_post.py --issue {self.HUGE} --kind x"), [])
+
+    def test_tc9_one_raising_call_does_not_drop_the_others(self):
+        real = b._receipt_urls
+
+        def flaky(command, text, errored=False):
+            if "BOOM" in command:
+                raise ValueError("unparseable")
+            return real(command, text, errored=errored)
+
+        entries = self.post("a", 999, self.LOW)
+        entries += self.errored("b", "gh issue comment 1 --body BOOM", "x")
+        with patch.object(b, "_receipt_urls", side_effect=flaky):
+            out, calls = self.run_entries(entries)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+
 if __name__ == "__main__":
     unittest.main()

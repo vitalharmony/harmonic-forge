@@ -65,7 +65,7 @@ _MISE_POSTERS = frozenset({"l1-post", "l2-post", "lane-comment", "post-comment"}
 
 # harmonic-forge#843 reforge, NC1: a receipt is the URL on a poster's OWN line.
 _RECEIPT_URL_RE = re.compile(
-    r"github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)#issuecomment-\d+")
+    r"github\.com/([\w.-]+/[\w.-]+)/issues/(\d{1,10})#issuecomment-\d+")
 _POSTER_IN_COMMAND_RE = re.compile(
     r"l1-post|l1_post|l2-post|l2_post|post-comment|post_comment|lane-comment"
     r"|post_lane_discussion|gh\s+issue\s+comment|--method\s+POST|-X\s+POST"
@@ -74,8 +74,8 @@ _POSTER_IN_COMMAND_RE = re.compile(
 _RECEIPT_LINE_RE = re.compile(
     r"^\s*(?:\[l1-post\] (?:posted and refetched|AE posted|sweep posted) "
     r"|\[POST-COMMENT\] Posted: |\[post-comment\] posted and refetched )")
-_API_COMMENTS_RE = re.compile(r"(?:^|/)repos/([^/\s]+/[^/\s]+)/issues/(\d+)/comments/?$")
-_ISSUE_URL_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)")
+_API_COMMENTS_RE = re.compile(r"(?:^|/)repos/([^/\s]+/[^/\s]+)/issues/(\d{1,10})/comments/?$")
+_ISSUE_URL_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/issues/(\d{1,10})(?!\d)")
 _GH_FIELD_FLAGS = frozenset({"-f", "-F", "--field", "--raw-field", "--input"})
 # The transcript tail read's bound, passed to `session_model._tail_lines`.
 _SCAN_MAX_BYTES = 4 << 20
@@ -99,7 +99,8 @@ def _as_int(value: str | None) -> int | None:
     match = _ISSUE_URL_RE.search(value)
     if match:
         return int(match.group(2))
-    return int(value) if value.isdigit() else None
+    # harmonic-forge#1647 survivor 4: int() of 4,301+ digits raises ValueError.
+    return int(value) if value.isdigit() and len(value) <= 10 else None
 
 
 def posted_targets(command: str, cwd_repo) -> list[tuple[str, int]]:
@@ -306,12 +307,12 @@ def _repl_model(start_uuid: str, by_uuid: dict[str, dict]) -> str | None:
 
 
 _GH_COMMENT_SEGMENT_RE = re.compile(
-    r"gh\s+issue\s+comment\s+(?:\S*/issues/)?(\d+)\b")
+    r"gh\s+issue\s+comment\s+(?:\S*/issues/)?(\d{1,10})\b")
 _GH_API_POST_SEGMENT_RE = re.compile(
-    r"gh\s+api\s+\S*issues/(\d+)/comments\b[^&;|\n]*?"
+    r"gh\s+api\s+\S*issues/(\d{1,10})/comments\b[^&;|\n]*?"
     r"(?:--method\s+POST|-X\s*POST|\s-[fF]\s|--(?:raw-)?field[\s=]|--input\b)"
     # the POST flag may also come before the path (reforge pass-2 #4)
-    r"|gh\s+api\s+(?:--method\s+POST|-X\s*POST)\s+\S*issues/(\d+)/comments\b")
+    r"|gh\s+api\s+(?:--method\s+POST|-X\s*POST)\s+\S*issues/(\d{1,10})/comments\b")
 # A command that RUNS TESTS prints fixture receipts, never real ones (pass-2 #3).
 _TEST_RUN_RE = re.compile(r"\b(?:unittest|pytest|run_tests\.py|vitest)\b|mise\s+run\s+(?:test|check)\b")
 
@@ -327,16 +328,46 @@ def _bare_gh_post_numbers(command: str) -> set[int]:
     return numbers
 
 
-def _receipt_urls(command: str, text: str) -> list[tuple[str, int]]:
+_SEGMENT_SPLIT_RE = re.compile(r"[;&|\n]")
+_GH_RE = re.compile(r"(?:^|\s)gh\s")
+_GH_ISSUE_REF_RE = re.compile(
+    r"issues/(\d{1,10})(?!\d)|gh\s+issue\s+\S+\s+(\d{1,10})(?!\d)")
+_EXPLICIT_GET_RE = re.compile(r"(?:--method[\s=]|-X\s*)GET\b")
+
+
+def _gh_read_numbers(command: str) -> set[int]:
+    """Issue numbers a non-posting `gh` segment of `command` names: a read
+    (`gh issue view N`, `gh api …/issues/N/comments --jq …`, or any `gh api`
+    with an explicit GET). harmonic-forge#1647 pass-2 survivor 1."""
+    numbers: set[int] = set()
+    for segment in _SEGMENT_SPLIT_RE.split(command):
+        if not _GH_RE.search(segment):
+            continue
+        named = {int(n) for groups in _GH_ISSUE_REF_RE.findall(segment) for n in groups if n}
+        if _EXPLICIT_GET_RE.search(segment):
+            numbers |= named
+        else:
+            numbers |= named - _bare_gh_post_numbers(segment)
+    return numbers
+
+
+def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[str, int]]:
     """`(repo, issue)` this one Bash result proves it posted to (NC1).
 
     A named poster's receipt is the URL on its own receipt line (or, for
     `l2_post`, the `url` of its one JSON result). A bare `gh` post's receipt is
-    a printed comment URL whose issue number the posting segment names."""
+    a printed comment URL whose issue number the posting segment names.
+
+    `errored=True` (harmonic-forge#1647 pass-2 survivor 1): with no exit status
+    to say the post ran, a bare `gh` receipt counts only when no other `gh`
+    segment of the command reads that same issue, since a read's URL is
+    indistinguishable from a post's. Named posters' receipt lines are kept."""
     if not _POSTER_IN_COMMAND_RE.search(command) or _TEST_RUN_RE.search(command):
         return []
     found: list[tuple[str, int]] = []
     bare_numbers = _bare_gh_post_numbers(command)
+    if errored:
+        bare_numbers -= _gh_read_numbers(command)
     l2_post = "l2_post" in command or "l2-post" in command
 
     def add(repo: str, number: str) -> None:
@@ -488,7 +519,11 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
     for command, model, tool_id in calls:
         if require_result and tool_id not in answered:
             continue
-        for repo, issue in _receipt_urls(command, results.get(tool_id, "")):
+        try:
+            urls = _receipt_urls(command, results.get(tool_id, ""), errored=tool_id in errored)
+        except ValueError:
+            continue  # one unparseable call never drops the others (pass-2 survivor 4)
+        for repo, issue in urls:
             receipts.append((repo, issue, model))
     return kept, truncated, receipts
 
