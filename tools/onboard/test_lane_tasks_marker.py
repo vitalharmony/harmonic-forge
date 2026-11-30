@@ -57,17 +57,18 @@ class FloorLane3BeginStampsOwner(unittest.TestCase):
         self.forge = self.home / "forge root"
         self.marker = self.repo / ".git" / "LANE3_ACTIVE"
 
-    def test_ac3_writes_owner_start_and_worktree(self) -> None:
+    def test_ac3_writes_only_owner_and_start(self) -> None:
+        """harmonic-forge#1689 REFORGE: only writer-generated values."""
         stub_forge(self.forge, "4242")
         proc = run_floor_lane3_begin(self.repo, self.forge, self.home)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         text = self.marker.read_text()
         self.assertTrue(text.endswith("\n"))
+        self.assertEqual(len(text.splitlines()), 2)
         fields = dict(line.split("=", 1) for line in text.splitlines())
-        self.assertEqual(list(fields), ["owner_pid", "started_at", "worktree"])
+        self.assertEqual(list(fields), ["owner_pid", "started_at"])
         self.assertEqual(fields["owner_pid"], "4242")
         self.assertIsNotNone(datetime.fromisoformat(fields["started_at"]).tzinfo)
-        self.assertEqual(Path(fields["worktree"]).resolve(), self.repo.resolve())
 
     def test_ac3_empty_or_zero_owner_refuses_and_writes_nothing(self) -> None:
         for output in ("", "0"):
@@ -151,18 +152,20 @@ class FloorLane3BeginStampsOwner(unittest.TestCase):
         self.assertTrue(self.marker.read_text().startswith("owner_pid=4242\n"))
         self.assertEqual(self.temp_files(self.marker.parent), [])
 
-    def test_p1_a_control_character_in_the_worktree_path_refuses(self) -> None:
-        """pass-1 survivor 2: a newline or carriage return in the path would
-        inject a second `owner_pid=` line; the floor refuses, writing nothing."""
+    def test_a_hostile_worktree_path_cannot_inject_an_owner(self) -> None:
+        """REFORGE (pass-1 #2, pass-2 #1-3): the path never reaches the marker,
+        so a cwd named to inject `owner_pid=0` writes exactly the stub's owner."""
         stub_forge(self.forge, "4242")
         for name in ("repo\nowner_pid=0", "repo\rowner_pid=0", "trailing newline\n"):
             with self.subTest(name=name):
                 repo = self.home / name
                 subprocess.run(["git", "init", "-q", str(repo)], check=True)
                 proc = self.run_with_path(os.environ["PATH"], cwd=repo)
-                self.assertNotEqual(proc.returncode, 0)
-                self.assertIn("contains a control character", proc.stderr)
-                self.assertFalse((repo / ".git" / "LANE3_ACTIVE").exists())
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                lines = (repo / ".git" / "LANE3_ACTIVE").read_text().splitlines()
+                self.assertEqual(len(lines), 2)
+                self.assertEqual(lines[0], "owner_pid=4242")
+                self.assertTrue(lines[1].startswith("started_at="))
                 self.assertEqual(self.temp_files(repo / ".git"), [])
 
     def test_p1_a_failing_date_refuses_with_no_marker(self) -> None:

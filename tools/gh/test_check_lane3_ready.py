@@ -214,16 +214,18 @@ class MarkActiveOwnerTests(unittest.TestCase):
     def _fields(self) -> dict[str, str]:
         return dict(line.split("=", 1) for line in self.marker.read_text().splitlines())
 
-    def test_ac1_marker_names_owner_start_and_worktree(self):
+    def test_ac1_marker_carries_only_writer_generated_values(self):
+        """harmonic-forge#1689 REFORGE: exactly owner_pid and started_at; no
+        path or environment-derived value reaches the file."""
         c.mark_active(owner=4242)
         text = self.marker.read_text()
         self.assertTrue(text.endswith("\n"))
+        self.assertEqual(len(text.splitlines()), 2)
         fields = self._fields()
-        self.assertEqual(list(fields), ["owner_pid", "started_at", "worktree"])
+        self.assertEqual(list(fields), ["owner_pid", "started_at"])
         self.assertEqual(fields["owner_pid"], "4242")
         from datetime import datetime  # noqa: PLC0415
         self.assertIsNotNone(datetime.fromisoformat(fields["started_at"]).tzinfo)
-        self.assertEqual(fields["worktree"], str(Path.cwd().resolve()))
         self.assertEqual([p.name for p in self.git_dir.iterdir()], ["LANE3_ACTIVE"])
 
     def test_ac1_default_owner_is_lane3_marker_session_owner(self):

@@ -471,7 +471,9 @@ def mark_active(owner: int | None = None) -> None:
         sys.exit(1)
     marker = _marker()
     started_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    content = f"owner_pid={owner}\nstarted_at={started_at}\nworktree={Path.cwd().resolve()}\n"
+    # harmonic-forge#1689 REFORGE: only writer-generated values, never a path
+    # or an environment-derived string, so nothing untrusted reaches the file.
+    content = f"owner_pid={owner}\nstarted_at={started_at}\n"
     tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=marker.parent,
                                       prefix=".LANE3_ACTIVE.", delete=False)
     try:
