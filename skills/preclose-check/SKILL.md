@@ -297,21 +297,34 @@ A third pass never runs:
   `origin/main` whatever `--main` is, and the base is an ancestor of the
   head; the merge hook's acceptance is unchanged. Only one shape qualifies
   (operator D58): every conflict is a `CONFLICT (contents)` on a regular file
-  with stages {1,2,3} in one mode, carrying no `merge` attribute, in a repo
-  with no `merge.default` and no `merge.<name>.driver`; the replay prints no
-  message but `Auto-merging` and those conflicts; and every declared path's
-  resolution differs from its replay copy. Everything else refuses: add/add,
-  any mode difference, modify/delete, rename/delete, file/directory, binary,
-  symlink and submodule conflicts, directory-rename and submodule notices, any
-  merge attribute, and a declared path left as the replay wrote it. Before
-  its first merge-tree it reads the config once (operator D78) and refuses
-  any `diff.<name>.textconv`, `diff.<name>.command`, `diff.external`,
-  `merge.<name>.driver`, `merge.default`, `filter.*`, a true
-  `merge.renormalize` or `core.attributesFile`, naming each key; every git
-  call it makes drops `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`,
+  with stages {1,2,3} in one mode, carrying no git attribute at all; the
+  replay prints no message but `Auto-merging` and those conflicts; and every
+  declared path's resolution differs from its replay copy. Everything else
+  refuses: add/add, any mode difference, modify/delete, rename/delete,
+  file/directory, binary, symlink and submodule conflicts, directory-rename
+  and submodule notices, any attribute on a declared path (`git check-attr
+  -a`, in-tree `.gitattributes` or `info/attributes`), and a declared path
+  left as the replay wrote it. Every git call it makes is isolated (operator
+  D82): `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`,
   `GIT_CONFIG_COUNT`/`_KEY_*`/`_VALUE_*`, `GIT_EXTERNAL_DIFF`,
-  `GIT_DIFF_OPTS` and `GIT_ATTR_SOURCE`, so that read is what every command
-  sees. A repo using git-lfs (`filter.lfs.*`) therefore always refuses.
+  `GIT_DIFF_OPTS` and `GIT_ATTR_SOURCE` are dropped (D78); system and global
+  config and system attributes are cut off (`GIT_CONFIG_NOSYSTEM=1`,
+  `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM=1`, `HOME` and
+  `XDG_CONFIG_HOME` an empty directory); and `-c` pins every diff, merge and
+  log setting that shapes the hashed bytes or runs a program to git's
+  default (`core.fsmonitor`, `core.attributesFile`, `log.showSignature`, the
+  diff prefixes, context, algorithm and order file, `merge.conflictStyle`,
+  `merge.renormalize`, among others). Before its first merge-tree it reads
+  the repo-local (and, with `extensions.worktreeConfig`, worktree) config
+  once and refuses every key outside a fixed allowlist, naming each: the
+  `core.*` keys `git clone` writes, `remote.<name>.url`/`fetch`/`pushurl`,
+  `branch.<name>.remote`/`merge`/`rebase`, `extensions.worktreeConfig`/
+  `objectFormat` and `user.name`/`email`. Any other local key refuses,
+  harmless or not (`core.hooksPath`, `push.autoSetupRemote`, a
+  `submodule.*` or `filter.lfs.*` entry included), so run it from a
+  checkout whose local config holds only those. Run the two artifact
+  commands above with `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null`
+  too, or a global diff setting makes D92's hash check refuse.
 
   The post-verdict check is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names

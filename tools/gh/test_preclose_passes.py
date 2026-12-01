@@ -1056,12 +1056,12 @@ class ResolvedRebaseTests(ScratchRepo):
     def test_tc20_a_custom_merge_driver_attribute_is_refused(self) -> None:
         twin = self._custom_driver_twin(attribute="keep", default=None)
         message = self.refused(twin, ["shared.txt"])
-        self.assertIn("configures a custom merge driver (merge.keep.driver)", message)
+        self.assertIn("configures merge.keep.driver (outside", message)
 
     def test_tc20_a_merge_default_driver_is_refused(self) -> None:
         twin = self._custom_driver_twin(attribute=None, default="keep")
         message = self.refused(twin, ["shared.txt"])
-        self.assertIn("configures merge.default=keep", message)
+        self.assertIn("configures merge.keep.driver, merge.default (outside", message)
 
     def test_tc21_a_submodule_fast_forward_notice_beside_a_text_conflict_is_refused(self) -> None:
         """D58: both sides move a submodule and merge-ort fast-forwards it,
@@ -1080,6 +1080,9 @@ class ResolvedRebaseTests(ScratchRepo):
         git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub",
             cwd=self.repo)
         git("checkout", "-q", subsha[0], cwd=self.repo / "sub")
+        # D82: `submodule add` writes submodule.sub.* to the repo config, which
+        # the allowlist refuses; removed so the notice is what refuses.
+        git("config", "--remove-section", "submodule.sub", cwd=self.repo)
         self.commit("seed.txt", "seed\n")  # stages the submodule at s0
         git("branch", "-f", "base", "main", cwd=self.repo)
         self._bulk()
@@ -1153,7 +1156,7 @@ class ResolvedRebaseTests(ScratchRepo):
         git("config", "merge.default", "keep", cwd=self.repo)
         with patch.object(preclose_passes, "accepts_entry", return_value=False):
             message = self.refused(twin, ["shared.txt"], sha256="0" * 64)
-        self.assertIn("configures merge.default=keep", message)
+        self.assertIn("configures merge.keep.driver, merge.default (outside", message)
         self.assertFalse(ran.exists(), "the configured driver ran before the refusal")
 
     def test_d72_a_replay_diagnostic_on_stderr_is_refused(self) -> None:
@@ -1189,7 +1192,7 @@ class ResolvedRebaseTests(ScratchRepo):
         sha = self.resolution_sha(twin)
         git("config", "diff.external", str(helper), cwd=self.repo)
         message = self.refused(twin, ["shared.txt"], sha256=sha)
-        self.assertIn("configures an external diff (diff.external)", message)
+        self.assertIn("configures diff.external (outside", message)
         self.assertFalse(ran.exists(), "the configured external diff ran")
 
     def test_d76_a_configured_textconv_is_refused_and_never_runs(self) -> None:
@@ -1207,7 +1210,7 @@ class ResolvedRebaseTests(ScratchRepo):
         (info / "attributes").write_text("shared.txt diff=filt\n")
         git("config", "diff.filt.textconv", str(helper), cwd=self.repo)
         message = self.refused(twin, ["shared.txt"], sha256=sha)
-        self.assertIn("configures a textconv filter (diff.filt.textconv)", message)
+        self.assertIn("configures diff.filt.textconv (outside", message)
         self.assertFalse(ran.exists(), "the configured textconv ran")
 
     def test_d77_an_empty_driver_name_textconv_is_refused_and_never_runs(self) -> None:
@@ -1225,7 +1228,7 @@ class ResolvedRebaseTests(ScratchRepo):
         (info / "attributes").write_text("* diff=\n")
         git("config", "diff..textconv", str(helper), cwd=self.repo)
         message = self.refused(twin, ["shared.txt"], sha256=sha)
-        self.assertIn("configures a textconv filter (diff..textconv)", message)
+        self.assertIn("configures diff..textconv (outside", message)
         self.assertFalse(ran.exists(), "the empty-name textconv ran")
 
     def test_d76_no_textconv_configured_still_records(self) -> None:
@@ -1270,7 +1273,7 @@ class ResolvedRebaseTests(ScratchRepo):
         def configure() -> None:
             self._attributes("shared.txt merge=keep")
             git("config", "merge.keep.driver", f"{helper} < %A > /dev/null; false", cwd=self.repo)
-        self._refused_after(configure, "configures a custom merge driver (merge.keep.driver)", ran)
+        self._refused_after(configure, "configures merge.keep.driver (outside", ran)
 
     def test_d78_a_clean_smudge_filter_is_refused_and_never_runs(self) -> None:
         ran, helper = self._marker_helper("filter")
@@ -1280,8 +1283,8 @@ class ResolvedRebaseTests(ScratchRepo):
             git("config", "filter.f.clean", str(helper), cwd=self.repo)
             git("config", "filter.f.smudge", str(helper), cwd=self.repo)
             git("config", "merge.renormalize", "true", cwd=self.repo)
-        self._refused_after(configure, "merge.renormalize=true, a clean/smudge filter "
-                            "(filter.f.clean, filter.f.smudge)", ran)
+        self._refused_after(configure, "configures filter.f.clean, filter.f.smudge, "
+                            "merge.renormalize (outside", ran)
 
     def test_d78_a_process_filter_with_a_dotted_name_is_refused(self) -> None:
         ran, helper = self._marker_helper("process")
@@ -1289,26 +1292,28 @@ class ResolvedRebaseTests(ScratchRepo):
         def configure() -> None:
             self._attributes("* filter=a.b")
             git("config", "filter.a.b.process", str(helper), cwd=self.repo)
-        self._refused_after(configure, "a clean/smudge filter (filter.a.b.process)", ran)
+        self._refused_after(configure, "configures filter.a.b.process (outside", ran)
 
     def test_d78_merge_renormalize_alone_is_refused(self) -> None:
         """No filter configured: renormalize is refused on its own, valueless too."""
         def configure() -> None:
             with (self.repo / ".git" / "config").open("a") as config:
                 config.write("[merge]\n\trenormalize\n")
-        self._refused_after(configure, "configures merge.renormalize=true")
+        self._refused_after(configure, "configures merge.renormalize (outside")
 
-    def test_d78_merge_renormalize_false_still_records(self) -> None:
-        twin = self.scenario()
-        git("config", "merge.renormalize", "off", cwd=self.repo)
-        self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
+    def test_d82_merge_renormalize_false_is_refused_too(self) -> None:
+        """D82: the allowlist refuses the key whatever its value (D78 let
+        `off` record); merge-tree's own renormalize is pinned false."""
+        def configure() -> None:
+            git("config", "merge.renormalize", "off", cwd=self.repo)
+        self._refused_after(configure, "configures merge.renormalize (outside")
 
     def test_d78_core_attributes_file_is_refused(self) -> None:
         def configure() -> None:
             attributes = self.repo / ".git" / "extra-attributes"
             attributes.write_text("shared.txt merge=text\n")
             git("config", "core.attributesFile", str(attributes), cwd=self.repo)
-        self._refused_after(configure, "core.attributesFile (core.attributesfile)")
+        self._refused_after(configure, "configures core.attributesfile (outside")
 
     def test_d78_a_diff_command_driver_is_refused_and_never_runs(self) -> None:
         ran, helper = self._marker_helper("diffcmd")
@@ -1316,7 +1321,7 @@ class ResolvedRebaseTests(ScratchRepo):
         def configure() -> None:
             self._attributes("shared.txt diff=x y")
             git("config", "diff.x y.command", str(helper), cwd=self.repo)
-        self._refused_after(configure, "an external diff driver (diff.x y.command)", ran)
+        self._refused_after(configure, "configures diff.x y.command (outside", ran)
 
     def test_d78_git_config_dev_null_does_not_hide_a_textconv(self) -> None:
         """GIT_CONFIG redirects only `git config`: unsanitized, the refusal
@@ -1330,7 +1335,7 @@ class ResolvedRebaseTests(ScratchRepo):
             dev_null = patch.dict(os.environ, {"GIT_CONFIG": "/dev/null"})
             dev_null.start()
             self.addCleanup(dev_null.stop)
-        self._refused_after(configure, "configures a textconv filter (diff.filt.textconv)", ran)
+        self._refused_after(configure, "configures diff.filt.textconv (outside", ran)
 
     def test_d78_command_line_config_in_the_environment_is_dropped(self) -> None:
         """`git -c` reaches child gits as GIT_CONFIG_PARAMETERS (and
@@ -1362,6 +1367,166 @@ class ResolvedRebaseTests(ScratchRepo):
             self.recorded(twin, ["shared.txt"], sha)
         self.assertLess(calls.index(("config", "--list")), calls.index(("merge-tree", "--write-tree")))
 
+    # D82: isolation from system and global config, pinned output config,
+    # a repo-local allowlist and an all-attributes refusal.
+    def _recorded_after(self, configure, ran: Path | None = None) -> None:
+        """The hand-resolved scenario hashed first, then ``configure()``: the
+        replay still records that hash and the marker is never touched."""
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        configure()
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            self.recorded(twin, ["shared.txt"], sha)
+        if ran is not None:
+            self.assertFalse(ran.exists(), "a program from outside the repo config ran")
+
+    def _user_file(self, relpath: str, body: str) -> Path:
+        """A file under the test's own HOME (ScratchRepo's temporary one)."""
+        target = Path(os.environ["HOME"]) / relpath
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+        return target
+
+    def test_d82_core_fsmonitor_is_refused_and_never_runs(self) -> None:
+        ran, helper = self._marker_helper("fsmonitor")
+
+        def configure() -> None:
+            git("config", "core.fsmonitor", str(helper), cwd=self.repo)
+        self._refused_after(configure, "configures core.fsmonitor (outside", ran)
+
+    def _signed_twin(self) -> str:
+        """The scenario with the rebased commit signed by a stand-in signer, so
+        a `log.showSignature` range-diff would call the verifier."""
+        signer = self.repo.parent / f"{self.repo.name}-signer.sh"
+        signer.write_text("#!/bin/sh\ncat > /dev/null\n"
+                          "echo '[GNUPG:] SIG_CREATED D 1 8 00 0 X' >&2\n"
+                          "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n"
+                          "-----END PGP SIGNATURE-----\\n'\n")
+        signer.chmod(0o755)
+        self.addCleanup(lambda: signer.unlink(missing_ok=True))
+        self.two_passes()
+        self.move_main()
+        self.rebase_resolving()
+        git("-c", f"gpg.program={signer}", "commit", "-q", "--amend", "--no-edit", "-S",
+            cwd=self.repo)
+        twin = self.head()
+        self.commit("scripts/c.py")
+        return twin
+
+    def test_d82_log_show_signature_is_refused_and_the_verifier_never_runs(self) -> None:
+        ran, helper = self._marker_helper("verifier")
+        twin = self._signed_twin()
+        sha = self.resolution_sha(twin)
+        git("config", "log.showSignature", "true", cwd=self.repo)
+        git("config", "gpg.program", str(helper), cwd=self.repo)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn("configures log.showsignature, gpg.program (outside", message)
+        self.assertFalse(ran.exists(), "the signature verifier ran")
+
+    def test_d82_global_show_signature_is_never_read(self) -> None:
+        ran, helper = self._marker_helper("global-verifier")
+        twin = self._signed_twin()
+        sha = self.resolution_sha(twin)
+        self._user_file(".gitconfig", f"[log]\n\tshowSignature = true\n[gpg]\n\tprogram = {helper}\n")
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertFalse(ran.exists(), "the signature verifier from the global config ran")
+
+    def test_d82_the_pins_hold_without_the_allowlist(self) -> None:
+        """The `-c` pins alone (the allowlist stubbed out) keep a repo-local
+        showSignature verifier and fsmonitor from running and the diff
+        prefixes and context from changing the hash."""
+        ran, helper = self._marker_helper("pinned")
+        twin = self._signed_twin()
+        sha = self.resolution_sha(twin)
+        for key, value in (("log.showSignature", "true"), ("gpg.program", str(helper)),
+                           ("core.fsmonitor", str(helper)), ("diff.noprefix", "true"),
+                           ("diff.context", "9"), ("merge.conflictStyle", "zdiff3")):
+            git("config", key, value, cwd=self.repo)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False), \
+                patch.object(preclose_passes, "_config_refusal", return_value=None):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertFalse(ran.exists(), "a pinned-off program ran")
+
+    def test_d82_a_diff_prefix_config_is_refused(self) -> None:
+        def configure() -> None:
+            git("config", "diff.srcPrefix", "x/", cwd=self.repo)
+        self._refused_after(configure, "configures diff.srcprefix (outside")
+
+    def test_d82_a_global_diff_prefix_never_changes_the_hash(self) -> None:
+        self._recorded_after(lambda: self._user_file(
+            ".gitconfig", "[diff]\n\tnoprefix = true\n\tsrcPrefix = x/\n\tcontext = 9\n"))
+
+    def test_d82_a_global_merge_driver_is_never_read(self) -> None:
+        ran, helper = self._marker_helper("global-driver")
+        self._recorded_after(lambda: self._user_file(
+            ".gitconfig", f"[merge]\n\tdefault = keep\n[merge \"keep\"]\n"
+                          f"\tdriver = {helper} < %A > /dev/null; false\n"), ran)
+
+    def test_d82_conflict_marker_size_in_the_user_attributes_file_is_never_read(self) -> None:
+        """pv5 survivor 4: $XDG_CONFIG_HOME/git/attributes would widen the
+        replay's markers, so the resolution diff (and its hash) would change."""
+        xdg = Path(os.environ["HOME"]) / "xdg"
+
+        def configure() -> None:
+            (xdg / "git").mkdir(parents=True)
+            (xdg / "git" / "attributes").write_text("* conflict-marker-size=20\n")
+            env = patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg)})
+            env.start()
+            self.addCleanup(env.stop)
+        self._recorded_after(configure)
+
+    def test_d82_conflict_marker_size_in_tree_gitattributes_is_refused(self) -> None:
+        self.two_passes()
+        self.move_main()
+        twin = self.rebase_resolving()
+        self.commit(".gitattributes", "shared.txt conflict-marker-size=20\n")
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("conflict on shared.txt carries git attributes (conflict-marker-size=20)",
+                      message)
+
+    def test_d82_a_harmless_key_off_the_allowlist_is_refused(self) -> None:
+        def configure() -> None:
+            git("config", "gc.auto", "0", cwd=self.repo)
+        self._refused_after(configure, "configures gc.auto (outside")
+
+    def test_d82_a_fresh_clone_and_worktree_pass_the_allowlist(self) -> None:
+        self.commit("scripts/c.py")
+        clone = self.repo.parent / f"{self.repo.name}-clone"
+        worktree = self.repo.parent / f"{self.repo.name}-wt"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(clone), str(worktree)]))
+        git("clone", "-q", str(self.repo), str(clone), cwd=self.repo.parent)
+        git("worktree", "add", "-q", str(worktree), "-b", "side", cwd=clone)
+        keys = subprocess.run(["git", "config", "--local", "--list", "--name-only"], cwd=clone,
+                              capture_output=True, text=True, check=True).stdout.split()
+        self.assertIn("remote.origin.url", keys)
+        self.assertIn("branch.main.merge", keys)
+        with tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                self.assertIsNone(preclose_passes._config_refusal(clone))
+                self.assertIsNone(preclose_passes._config_refusal(worktree))
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+
+    def test_d82_only_repo_local_and_pinned_config_is_visible(self) -> None:
+        """`git config --list --show-origin` under the isolated env lists only
+        the repo's own file and the command-line pins."""
+        self._user_file(".gitconfig", "[gc]\n\tauto = 0\n")
+        self._user_file(".config/git/config", "[gc]\n\tauto = 1\n")
+        system = self._user_file("system-gitconfig", "[gc]\n\tauto = 2\n")
+        with patch.dict(os.environ, {"GIT_CONFIG_SYSTEM": str(system)}), \
+                tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                listed = preclose_passes.run_git(self.repo, "config", "--list", "--show-origin")
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        origins = {line.split("\t", 1)[0] for line in listed.stdout.splitlines()}
+        self.assertEqual(origins, {"file:.git/config", "command line:"})
+
     def test_d72_diff_tree_never_honors_submodule_ignore(self) -> None:
         calls = []
         real = preclose_passes._git_paths
@@ -1390,7 +1555,10 @@ class ResolvedRebaseTests(ScratchRepo):
             git("add", "shared.txt", cwd=self.repo)
         twin = self.rebase_resolving(resolve=resolve)
         self.commit("scripts/c.py")
-        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        # D82 refuses the `diff` attribute itself first; stubbed so the NUL
+        # read, kept as a second guard, is still exercised.
+        with patch.object(preclose_passes, "_attribute_refusal", return_value=None):
+            message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
         self.assertIn("contains a NUL byte", message)
 
     def test_tc22_a_merge_text_attribute_is_refused(self) -> None:
@@ -1404,7 +1572,7 @@ class ResolvedRebaseTests(ScratchRepo):
         twin = self.rebase_resolving()
         self.commit("scripts/c.py")
         message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
-        self.assertIn("carries a merge attribute (merge=text)", message)
+        self.assertIn("carries git attributes (merge=text)", message)
 
     def test_tc5_an_inserted_commit_is_refused(self) -> None:
         self.two_passes()

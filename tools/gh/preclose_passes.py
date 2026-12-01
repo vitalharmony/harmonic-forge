@@ -50,6 +50,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 
 MAX_PASSES = 2
 #: harmonic-forge#1330 ruling 2: at most two reforge epochs per issue (epochs 1
@@ -159,8 +160,30 @@ LEGACY_RECEIPT = (
 _UNSAFE_GIT_ENV = frozenset({"GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
                              "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_ATTR_SOURCE"})
 _UNSAFE_GIT_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
-#: Set for the duration of ``resolved_rebase``: ``run_git`` then sanitizes.
-_SANITIZED_GIT = contextvars.ContextVar("preclose_passes_sanitized_git", default=False)
+#: Set for the duration of ``resolved_rebase`` to its isolated environment
+#: (D82): ``run_git`` then runs every call with it and ``_PINNED_CONFIG``.
+_SANITIZED_GIT = contextvars.ContextVar("preclose_passes_sanitized_git", default=None)
+#: harmonic-forge#1662 D82: every config that shapes the bytes of the replay,
+#: the range-diff pairing or the hashed resolution diff, or that runs a program
+#: on this path, pinned on each call to git's default (diff.renames aside:
+#: false, which cannot change a diff of the declared paths, since each must
+#: exist in the replay so none is an add, and merge.renames is pinned to its
+#: own default, true, so the replay is unchanged). `-c` reaches the child gits
+#: range-diff runs.
+_PINNED_CONFIG = (
+    "core.fsmonitor=false", "core.untrackedCache=false", "core.attributesFile=/dev/null",
+    "core.autocrlf=false", "core.bigFileThreshold=512m", "core.quotePath=true",
+    "core.abbrev=auto", "core.useReplaceRefs=false", "core.hooksPath=/dev/null",
+    "diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/",
+    "diff.dstPrefix=b/", "diff.relative=false", "diff.renames=false",
+    "diff.renameLimit=1000", "diff.context=3", "diff.interHunkContext=0",
+    "diff.algorithm=myers", "diff.indentHeuristic=true", "diff.suppressBlankEmpty=false",
+    "diff.orderFile=/dev/null", "diff.ignoreSubmodules=none", "diff.submodule=short",
+    "diff.colorMoved=false", "color.ui=false", "color.diff=false",
+    "log.showSignature=false", "log.showRoot=true", "i18n.logOutputEncoding=UTF-8",
+    "merge.renormalize=false", "merge.conflictStyle=merge", "merge.renames=true",
+    "merge.directoryRenames=conflict", "merge.renameLimit=7000",
+)
 
 
 def _sanitized_env() -> dict[str, str]:
@@ -169,14 +192,27 @@ def _sanitized_env() -> dict[str, str]:
             if key not in _UNSAFE_GIT_ENV and not key.startswith(_UNSAFE_GIT_ENV_PREFIXES)}
 
 
+def _isolated_env(empty_dir: str) -> dict[str, str]:
+    """D82: ``_sanitized_env`` with system and global config and attributes cut
+    off. ``empty_dir`` (an empty directory made for the call) stands in for
+    ``XDG_CONFIG_HOME`` and ``HOME``, so the default user attributes, ignore
+    and config files are never read; only repo-local (and `-c`) config is."""
+    env = _sanitized_env()
+    env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_ATTR_NOSYSTEM": "1", "XDG_CONFIG_HOME": empty_dir, "HOME": empty_dir})
+    return env
+
+
 def run_git(repo_dir: str | os.PathLike | None, *args: str,
             timeout: float = 60, text: bool = True) -> subprocess.CompletedProcess:
     """Every git call this module makes. Module-level so a test can replace it.
     ``text=False`` returns raw bytes, for a hash that must match ``sha256sum``
     of the same command's output (harmonic-forge#1662). Inside
-    ``resolved_rebase`` every call runs with ``_sanitized_env`` (D78)."""
-    env = _sanitized_env() if _SANITIZED_GIT.get() else None
-    return subprocess.run(["git", *args], cwd=repo_dir, capture_output=True, text=text,
+    ``resolved_rebase`` every call runs with its isolated environment and
+    ``_PINNED_CONFIG`` (D78, D82)."""
+    env = _SANITIZED_GIT.get()
+    pins = [part for pin in _PINNED_CONFIG for part in ("-c", pin)] if env is not None else []
+    return subprocess.run(["git", *pins, *args], cwd=repo_dir, capture_output=True, text=text,
                           timeout=timeout, check=False, env=env)
 
 
@@ -403,95 +439,107 @@ _ALLOWED_NOTICE_TYPES = {"Auto-merging"}
 _GIT_FALSE = {"false", "no", "off", "0", ""}
 
 
-#: D78's refused families, in message order: (section, has subsection,
-#: var or None for any, label). A label without a key list is `key=value`.
-_REFUSED_CONFIG = (
-    ("merge", False, "default", None),
-    ("merge", True, "driver", "a custom merge driver"),
-    ("merge", False, "renormalize", None),
-    ("filter", None, None, "a clean/smudge filter"),
-    ("core", False, "attributesfile", "core.attributesFile"),
-    ("diff", False, "external", "an external diff"),
-    ("diff", True, "command", "an external diff driver"),
-    ("diff", True, "textconv", "a textconv filter"),
-)
+#: harmonic-forge#1662 D82: the only repo-local (and worktree) config keys
+#: ``resolved_rebase`` accepts, lowercased as `git config --list` prints
+#: section and variable. A fresh `git clone` writes exactly the core.* four,
+#: remote.origin.url/fetch and branch.main.remote/merge; `git worktree add`
+#: writes none (probed on git 2.56.1).
+_ALLOWED_CONFIG = frozenset({
+    "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
+    "core.ignorecase", "core.precomposeunicode", "core.symlinks",
+    "extensions.worktreeconfig", "extensions.objectformat", "user.name", "user.email",
+    # The lane checkouts' shared config (probed on harmonic-forge and HRSE2):
+    # neither runs or reshapes anything on this path. Hooks never fire for the
+    # plumbing commands resolved_rebase runs, and core.hooksPath is pinned to
+    # /dev/null anyway; push.* only affects `git push`.
+    "core.hookspath", "push.autosetupremote",
+})
+#: (section, variables) allowed under any subsection name. branch.<name>.* also
+#: admits an editor's vscode-merge-base: a branch's metadata never reaches
+#: merge-tree, diff, range-diff, check-attr or cat-file output.
+_ALLOWED_SUBSECTION_CONFIG = {"remote": {"url", "fetch", "pushurl"},
+                              "branch": {"remote", "merge", "rebase", "vscode-merge-base"}}
 
 
-def _offending_config(key: str, value: str | None) -> int | None:
-    """The ``_REFUSED_CONFIG`` index one `git config --list` entry falls in,
-    else None (harmonic-forge#1662 D78). A key is `section[.subsection].var`:
-    section and var never hold a dot, the subsection may hold anything (dots,
-    spaces) or be empty (`diff..textconv`, D77), so the key is split at its
-    first and last dot, never naively. `merge.renormalize` counts only when
-    true (a valueless key is true)."""
+def _config_allowed(key: str) -> bool:
+    """A key is `section[.subsection].var`: section and var never hold a dot,
+    the subsection may hold anything (dots, spaces) or be empty (D77), so the
+    key is split at its first and last dot, never naively."""
     first, last = key.find("."), key.rfind(".")
     if first < 0:
-        return None
-    section, var, subsection = key[:first].lower(), key[last + 1:].lower(), first != last
-    for index, (want_section, want_sub, want_var, _label) in enumerate(_REFUSED_CONFIG):
-        if section == want_section and want_sub in (None, subsection) \
-                and want_var in (None, var):
-            if want_var == "renormalize" and value is not None \
-                    and value.strip().lower() in _GIT_FALSE:
-                return None
-            return index
-    return None
+        return False
+    section, var = key[:first].lower(), key[last + 1:].lower()
+    if first == last:
+        return f"{section}.{var}" in _ALLOWED_CONFIG
+    return var in _ALLOWED_SUBSECTION_CONFIG.get(section, ())
+
+
+def _config_entries(repo_dir, scope: str) -> list[tuple[str, str | None]] | str:
+    """`git config --list --<scope> -z` as (key, value or None), else a refusal."""
+    listed = run_git(repo_dir, "config", "--list", f"--{scope}", "-z", text=False)
+    if listed.returncode != 0:
+        return f"git config --list --{scope} failed."
+    entries = []
+    for entry in listed.stdout.split(b"\0")[:-1] if listed.stdout else []:
+        key, sep, value = os.fsdecode(entry).partition("\n")
+        entries.append((key, value if sep else None))
+    if listed.stdout and not listed.stdout.endswith(b"\0"):
+        return "git config --list output did not parse."
+    return entries
 
 
 def _config_refusal(repo_dir) -> str | None:
-    """One read of every config scope, with the same sanitized environment
-    every other git call in ``resolved_rebase`` uses (harmonic-forge#1662
-    D78), refusing any setting that makes git run a configured program or
-    reshape its merge or diff: merge drivers and `merge.default` (D58, D72),
-    `diff.external` (D75), textconv (D76, D77) and `diff.<name>.command`, any
-    `filter.*` and a true `merge.renormalize` (merge-tree runs clean/smudge),
-    and `core.attributesFile`. Run before the first git command that could
-    execute one. Every offending key is named."""
-    listed = run_git(repo_dir, "config", "--list", "--show-origin", "-z", text=False)
-    if listed.returncode != 0:
-        return "git config --list failed."
-    tokens = listed.stdout.split(b"\0")
-    if tokens[-1] != b"" or len(tokens) % 2 != 1:
-        return "git config --list output did not parse."
-    found: dict[int, list[str]] = {}
-    for entry in tokens[1:-1:2]:
-        key, sep, value = os.fsdecode(entry).partition("\n")
-        index = _offending_config(key, value if sep else None)
-        if index is None:
-            continue
-        item = key if _REFUSED_CONFIG[index][3] else f"{key}={value if sep else 'true'}"
-        if item not in found.setdefault(index, []):
-            found[index].append(item)
+    """harmonic-forge#1662 D82 (replacing D78's block list): one read of the
+    repo-local config, and of the worktree config when
+    `extensions.worktreeConfig` is on, under the isolated environment every
+    other git call in ``resolved_rebase`` uses, so system and global config
+    are never read. Any key outside ``_ALLOWED_CONFIG`` refuses, merge
+    drivers, `merge.default` (D58, D72), `diff.external` (D75), textconv
+    (D76, D77), filters, `core.fsmonitor` and `log.showSignature` among them.
+    Run before the first git command that could execute a program. Every
+    refused key is named."""
+    entries = _config_entries(repo_dir, "local")
+    if isinstance(entries, str):
+        return entries
+    if any(key.lower() == "extensions.worktreeconfig"
+           and (value is None or value.strip().lower() not in _GIT_FALSE)
+           for key, value in entries):
+        worktree = _config_entries(repo_dir, "worktree")
+        if isinstance(worktree, str):
+            return worktree
+        entries += worktree
+    refused: list[str] = []
+    for key, _value in entries:
+        if not _config_allowed(key) and key not in refused:
+            refused.append(key)
+    if not refused:
+        return None
+    return (f"the repo configures {', '.join(refused)} (outside the resolved-rebase config "
+            "allowlist, D82): git could run a configured program or reshape the replay, "
+            "range-diff or resolution diff, so this needs the setting unset or the "
+            "operator's call.")
+
+
+def _attribute_refusal(repo_dir, paths) -> str | None:
+    """None when no path in ``paths`` carries any git attribute, else a
+    refusal naming them (harmonic-forge#1662 D58, widened by D82 from
+    `merge` to every attribute: a `conflict-marker-size`, for one, reshapes
+    the replay). Read with `git check-attr -a` under the isolated
+    environment, so only the in-tree `.gitattributes` and `info/attributes`
+    are consulted; `-a` prints only the attributes a path actually has."""
+    raw = _git_paths(repo_dir, "check-attr", "-a", "-z", "--", *sorted(paths))
+    fields = raw.split("\0")[:-1] if raw else []
+    if len(fields) % 3:
+        return "git check-attr output did not parse."
+    found: dict[str, list[str]] = {}
+    for path, attr, value in zip(fields[0::3], fields[1::3], fields[2::3]):
+        found.setdefault(path, []).append(f"{attr}={value}")
     if not found:
         return None
-    groups = [f"{_REFUSED_CONFIG[i][3]} ({', '.join(found[i])})" if _REFUSED_CONFIG[i][3]
-              else ", ".join(found[i]) for i in sorted(found)]
-    return (f"the repo configures {', '.join(groups)}: git would run a configured program or "
-            "reshape the replay, range-diff or resolution diff, so this needs the setting "
-            "unset or the operator's call.")
-
-
-def _no_merge_driver(repo_dir, paths) -> str | None:
-    """None when no path in ``paths`` carries any `merge` attribute, else a
-    refusal (harmonic-forge#1662 D58). The configuration half (`merge.default`,
-    any `merge.<name>.driver`) is ``_config_refusal``'s, which has already run
-    (D78). `git check-attr` prints the same `unspecified` for no attribute and
-    for a literal `merge=unspecified`, and `set` for both `merge` and
-    `merge=set`; with no `merge.*.driver` configured every one of those merges
-    with the built-in text driver and writes markers (probed on git 2.56.1),
-    so the configuration is what is refused, not the spelling. A `merge`
-    attribute of any other value (including `text`, `binary` and unset)
-    refuses: D58 accepts only the attribute-free shape."""
-    raw = _git_paths(repo_dir, "check-attr", "-z", "merge", "--", *sorted(paths))
-    fields = raw.split("\0")[:-1] if raw else []
-    if len(fields) != 3 * len(paths):
-        return "git check-attr merge output did not parse."
-    for path, _attr, value in zip(fields[0::3], fields[1::3], fields[2::3]):
-        if value != "unspecified":
-            return (f"the replay's conflict on {path} carries a merge attribute (merge={value}): "
-                    "only attribute-free conflicts are accepted, so this needs a new pass or "
-                    "the operator's call.")
-    return None
+    path = sorted(found)[0]
+    return (f"the replay's conflict on {path} carries git attributes "
+            f"({', '.join(found[path])}): only attribute-free conflicts are accepted (D58, "
+            "D82), so this needs a new pass or the operator's call.")
 
 
 def _parse_merge_tree(out: bytes):
@@ -523,13 +571,15 @@ def _parse_merge_tree(out: bytes):
 def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
                     main_ref: str = MAIN_REF) -> dict | str:
     """``_resolved_rebase`` with every git call it makes, helpers included,
-    run under ``_sanitized_env`` (harmonic-forge#1662 D78), so the config
-    ``_config_refusal`` reads is the config every later command sees."""
-    token = _SANITIZED_GIT.set(True)
-    try:
-        return _resolved_rebase(entry, base, head, declared, repo_dir, main_ref)
-    finally:
-        _SANITIZED_GIT.reset(token)
+    run under ``_isolated_env`` with ``_PINNED_CONFIG`` (harmonic-forge#1662
+    D78, D82), so the config ``_config_refusal`` reads is the only config
+    every later command sees besides the pins."""
+    with tempfile.TemporaryDirectory(prefix="resolved-rebase-env-") as empty_dir:
+        token = _SANITIZED_GIT.set(_isolated_env(empty_dir))
+        try:
+            return _resolved_rebase(entry, base, head, declared, repo_dir, main_ref)
+        finally:
+            _SANITIZED_GIT.reset(token)
 
 
 def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
@@ -557,9 +607,9 @@ def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_di
         paths = {str(p).removeprefix("./") for p in (declared or [])}
         if not paths or "" in paths:
             return "--resolved-path names no path."
-        # D78: one config read, refusing every configured program (and
-        # merge.renormalize, filters, core.attributesFile) before any git
-        # command that could run one; merge-tree is the first (D72).
+        # D78/D82: one repo-local config read against the allowlist, before
+        # any git command that could run a configured program; merge-tree is
+        # the first (D72).
         config_refusal = _config_refusal(repo_dir)
         if config_refusal:
             return config_refusal
@@ -618,9 +668,9 @@ def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_di
                 return (f"the replay's conflict on {path} has stages {sorted(stage_set)} with modes "
                         f"{sorted(modes)}: only a three-way content conflict on one regular file "
                         "mode is accepted (D58).")
-        driver_refusal = _no_merge_driver(repo_dir, conflicted) if conflicted else None
-        if driver_refusal:
-            return driver_refusal
+        attribute_refusal = _attribute_refusal(repo_dir, conflicted | paths)
+        if attribute_refusal:
+            return attribute_refusal
         if conflicted != paths:
             return (f"the declared --resolved-path set {sorted(paths)} is not the replay's "
                     f"conflicted set {sorted(conflicted)}.")
@@ -654,7 +704,7 @@ def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_di
         # D76: the pairing compares git's own patches, never a filter's output.
         # range-diff's internal `git log -p` runs a configured textconv even
         # with --no-textconv (probed on git 2.56.1); _config_refusal has
-        # already refused one (D78).
+        # already refused one (D78, D82).
         pairs = run_git(repo_dir, "range-diff", "--no-color", "--no-ext-diff", "--no-textconv", "-s", f"{rec_base}..{rec_head}",
                         f"{new_base}..{base}")
         if pairs.returncode != 0:
