@@ -505,9 +505,9 @@ def compute_provenance(envelope: str | None, not_triggered: bool,
     return label
 
 
-def require_recorded_envelope(path: str) -> None:
-    """A recorded envelope must match a real call record, a fallback included
-    (required, or run though not required: harmonic-forge#1641)."""
+def _envelope_records(path: str) -> list[dict]:
+    """Every JSON object in the envelope file, in order (one per call record).
+    Refuses an unreadable, empty or unparsable file."""
     try:
         text = Path(path).read_text(encoding="utf-8").strip()
     except OSError as exc:
@@ -529,6 +529,13 @@ def require_recorded_envelope(path: str) -> None:
         if not isinstance(value, dict):
             raise SystemExit("preclose-check: cross-family envelope is missing or unparsable")
         envelopes.append(value)
+    return envelopes
+
+
+def require_recorded_envelope(path: str) -> None:
+    """A recorded envelope must match a real call record, a fallback included
+    (required, or run though not required: harmonic-forge#1641)."""
+    envelopes = _envelope_records(path)
     valid = True
     for item in envelopes:
         status = item.get("status")
@@ -556,11 +563,101 @@ def require_recorded_envelope(path: str) -> None:
 
 
 def envelope_digest(path: str) -> str:
-    """The sha256 of the envelope file's bytes (harmonic-forge#1641)."""
+    """The sha256 of the envelope's canonical form (harmonic-forge#1641; made
+    canonical by harmonic-forge#1699 AC4): each record as sorted, compact JSON,
+    joined by newlines, so a whitespace-only change does not alter it."""
+    canonical = "\n".join(json.dumps(record, sort_keys=True, separators=(",", ":"))
+                          for record in _envelope_records(path))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+_BINDING_FIX = "re-run the cross-family call with `--cwd` at the implementation worktree at {head}"
+
+
+def _stamp_epoch(value: object) -> float | None:
+    if not isinstance(value, str):
+        return None
     try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    except OSError as exc:
-        raise SystemExit(f"preclose-check: cross-family envelope is unreadable: {exc}")
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _normalized_issue(value: object) -> str | None:
+    telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
+    if telemetry not in sys.path:
+        sys.path.insert(0, telemetry)
+    import attrib  # noqa: PLC0415
+    normalized = attrib.normalize_issue(value)
+    return normalized.lower() if isinstance(normalized, str) else None
+
+
+def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: dict | None, *,
+                           force: bool = False, post_verdict: bool = False) -> str | None:
+    """harmonic-forge#1699 AC3: refuse an envelope any record of which is not
+    bound to this pass: (a) no `binding`; (b) another head; (c) another issue;
+    (d) a call time before the newest recorded pass (for --post-verdict, pass
+    2's; under --complete --force, passes at this head left out); (e) a call id
+    already recorded, which only --complete --force accepts, and only when the
+    entry that recorded it is at this head. Returns the call id."""
+    records = _envelope_records(path)
+    fix = _BINDING_FIX.format(head=head_sha[:12])
+    entries = preclose_passes.history(prior)
+    if post_verdict:
+        current = preclose_passes.current(entries)
+        stamps = [current[-1].get("completed_at")] if current else []
+    else:
+        stamps = [entry.get("completed_at") for entry in entries
+                  if not (force and entry.get("sha") == head_sha)]
+    times = [t for t in (_stamp_epoch(s) for s in stamps) if t is not None]
+    after = max(times) if times else None
+    # call id -> whether the entry that recorded it is at this head
+    recorded: dict[str, bool] = {}
+    for entry in entries:
+        call = entry.get("cross_family_call_id")
+        if isinstance(call, str) and call:
+            recorded[call] = recorded.get(call, False) or entry.get("sha") == head_sha
+    check = (prior or {}).get("post_verdict_check")
+    if isinstance(check, dict) and isinstance(check.get("call_id"), str) and check["call_id"]:
+        call = check["call_id"]
+        recorded[call] = recorded.get(call, False) or check.get("head_sha") == head_sha
+    want_issue = _normalized_issue(f"{repo}#{issue}")
+    call_ids: list[str] = []
+    for number, record in enumerate(records, start=1):
+        binding = record.get("binding")
+        where = f"record {number} of the envelope"
+        if not isinstance(binding, dict):
+            raise SystemExit(
+                f"preclose-check: {where} carries no `binding` (head, issue, call time, call id); "
+                "envelopes are stamped since harmonic-forge#1699, so this one predates that change "
+                f"or was not written by cross_family_call.sh. Fix: {fix}. Nothing recorded.")
+        bound_head = binding.get("head_sha")
+        if bound_head != head_sha:
+            raise SystemExit(
+                f"preclose-check: {where} was made at head {str(bound_head)[:12]}, not the head "
+                f"this command resolved ({head_sha[:12]}). Fix: {fix}. Nothing recorded.")
+        bound_issue = binding.get("issue")
+        if bound_issue is not None and _normalized_issue(bound_issue) != want_issue:
+            raise SystemExit(
+                f"preclose-check: {where} names issue {bound_issue!r}, not {repo}#{issue}. "
+                f"Fix: {fix}. Nothing recorded.")
+        called = _stamp_epoch(binding.get("called_at"))
+        if called is None or (after is not None and called < after):
+            raise SystemExit(
+                f"preclose-check: {where} was called at {binding.get('called_at')!r}, which is "
+                + ("missing or unparsable" if called is None else
+                   f"before the newest recorded pass ({datetime.fromtimestamp(after, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')})")
+                + f". Fix: {fix}. Nothing recorded.")
+        call = binding.get("call_id")
+        if isinstance(call, str) and call in recorded:
+            if not (force and not post_verdict and recorded[call]):
+                raise SystemExit(
+                    f"preclose-check: {where} is call {call}, already recorded on this issue; "
+                    f"a pass needs its own cross-family call. Fix: {fix}. Nothing recorded.")
+        if isinstance(call, str) and call:
+            call_ids.append(call)
+    return call_ids[0] if call_ids else None
 
 
 def refuse_reused_envelope(prior: dict | None, digest: str) -> None:
@@ -1279,6 +1376,10 @@ def complete(args: argparse.Namespace) -> int:
     envelope_sha = envelope_digest(args.envelope) if args.envelope else None
     if envelope_sha:
         refuse_reused_envelope(prior, envelope_sha)
+    # harmonic-forge#1699 AC3: the envelope is bound to this head, issue and pass.
+    call_id = (require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
+                                      force=bool(args.force))
+               if args.envelope else None)
     provenance = compute_provenance(args.envelope, args.not_triggered and not args.envelope,
                                     getattr(args, "own_model", None))
     check_provenance(required, provenance, unrequired=unrequired)
@@ -1310,6 +1411,8 @@ def complete(args: argparse.Namespace) -> int:
         cost["cross_family_unrequired"] = True
     if envelope_sha:
         cost["cross_family_envelope_sha256"] = envelope_sha
+    if call_id:
+        cost["cross_family_call_id"] = call_id  # harmonic-forge#1699 AC4
     size =prior.get("refuters", 0) if prior else 0
     # The tier rides on the pass entry, the single carrier every reader uses
     # (#889 sticky-wicket PATCH): --tier, else the planned receipt's, else the
@@ -1856,6 +1959,8 @@ def post_verdict(args: argparse.Namespace) -> int:
     if patch is None:
         raise SystemExit("preclose-check: there is no patch between --base and --head to check.")
     require_recorded_envelope(args.envelope)
+    call_id = require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
+                                     post_verdict=True)  # harmonic-forge#1699 AC3
     provenance = compute_provenance(args.envelope, False, getattr(args, "own_model", None))
     check_provenance(True, provenance)
     # This check IS the one refuter, so it has no in-family fallback: a
@@ -1875,7 +1980,7 @@ def post_verdict(args: argparse.Namespace) -> int:
                          prior.get("refuters", 0), status=prior.get("status", "complete"),
                          extra=preclose_passes.post_verdict_fields(
                              prior, base_sha, head_sha, patch, provenance, surviving, cross_ms,
-                             shadow, pass_sha=passes[-1].get("sha")))
+                             shadow, pass_sha=passes[-1].get("sha"), call_id=call_id))
     emit_shadow(repo, args.issue, head_sha, shadow, {"site": "post-verdict", "forced": False},
                 datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     print(f"preclose-check: post-verdict check recorded for {repo}#{args.issue}, "

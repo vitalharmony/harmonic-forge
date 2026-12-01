@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
 
 import preclose_passes  # noqa: E402
-from test_preclose_check import ANCHORED, CROSS, FALLBACK, ScratchRepo, _Args, git, preclose  # noqa: E402
+from test_preclose_check import ANCHORED, CROSS, FALLBACK, ScratchRepo, _Args, bound, git, preclose  # noqa: E402
 
 import block_missing_preclose_inspection as hook  # noqa: E402
 
@@ -180,11 +180,11 @@ class PassCapTests(ScratchRepo):
         cross-family envelope (the same stand-in `complete()` uses)."""
         import json as _json
         envelope = Path(self.findings_file([])).with_name("pv-envelope.txt")
-        envelope.write_text(_json.dumps({
+        envelope.write_text(_json.dumps(bound({
             "status": "ok", "label": CROSS, "report": {"assumptions": [{"verdict": "confirmed"}]},
             "family": "codex", "posture": "verify", "exit_code": 0, "caller_family": "claude",
             "target_family": "codex",
-            "native": [{"type": "thread.started"}, {"type": "item.completed", "item": {"type": "agent_message"}}]}))
+            "native": [{"type": "thread.started"}, {"type": "item.completed", "item": {"type": "agent_message"}}]})))
         preclose.post_verdict(_Args(repo=REPO, issue=ISSUE, base=base, head="HEAD", main="base",
                                     findings=self.findings_file(findings or []), envelope=str(envelope)))
 
@@ -246,7 +246,7 @@ class PassCapTests(ScratchRepo):
                          "posture": "verify", "caller_family": "claude", "target_family": "codex",
                          "native": [{"type": "thread.started"},
                                     {"type": "item.completed", "item": {"type": "agent_message"}}]})
-        path.write_text(_json.dumps(body))
+        path.write_text(_json.dumps(bound(body)))
         return str(path)
 
     def cli_post_verdict(self, base: str, label: str = CROSS) -> None:

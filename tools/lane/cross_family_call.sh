@@ -61,6 +61,41 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# harmonic-forge#1699 AC1: every record this call writes carries one `binding`:
+# the reviewed head of `--cwd`, its absolute path, the `--issue` as typed, the
+# call time and a fresh call id, so preclose_check can refuse an envelope that
+# belongs to another head, issue or pass. Computed once, here; any value that
+# cannot be computed is null, and nothing here fails or delays the call.
+bind_cwd="" bind_head="" bind_at="" bind_id=""
+if [ -n "$cwd" ] && [ -d "$cwd" ]; then
+  bind_cwd="$(cd "$cwd" 2>/dev/null && pwd -P)" || bind_cwd=""
+  bind_head="$(git -C "$cwd" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || bind_head=""
+  [[ "$bind_head" =~ ^[0-9a-f]{40}$ ]] || bind_head=""
+fi
+bind_at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || bind_at=""
+bind_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || bind_id=""
+if [ -z "$bind_id" ]; then
+  bind_id="$(python3 -c 'import uuid; print(uuid.uuid4())' 2>/dev/null)" || bind_id=""
+fi
+binding_json="$(jq -n -c --arg h "$bind_head" --arg c "$bind_cwd" --arg i "$issue" \
+  --arg a "$bind_at" --arg u "$bind_id" \
+  'def n: if . == "" then null else . end;
+   {head_sha: ($h|n), cwd: ($c|n), issue: ($i|n), called_at: ($a|n), call_id: ($u|n)}' \
+  2>/dev/null)" || binding_json=""
+if [ -z "$binding_json" ]; then
+  # jq failed (the envelope-error path exists for exactly that case): build it
+  # with printf, so a failed call's record still carries its binding. A value
+  # with a control character is stamped null rather than escaped.
+  bind_str() {
+    if [ -z "$1" ] || [[ "$1" == *[[:cntrl:]]* ]]; then printf 'null'
+    else printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; fi
+  }
+  binding_json="$(printf '{"head_sha":%s,"cwd":%s,"issue":%s,"called_at":%s,"call_id":%s}' \
+    "$(bind_str "$bind_head")" "$(bind_str "$bind_cwd")" "$(bind_str "$issue")" \
+    "$(bind_str "$bind_at")" "$(bind_str "$bind_id")")" || \
+    binding_json='{"head_sha":null,"cwd":null,"issue":null,"called_at":null,"call_id":null}'
+fi
+
 # harmonic-forge#1512: the call's duration is read off a MONOTONIC clock. The
 # wall clock (`date +%s%3N`, CLOCK_REALTIME) can be stepped by a time-sync
 # correction inside the span: a 170 ms backward step measured 232 ms around a
@@ -85,7 +120,8 @@ write_process_error() {
   mkdir -p "$(dirname "$out")" 2>/dev/null || return 0
   local tmp
   tmp="$(mktemp "${out}.tmp.XXXXXX")" || return 0
-  printf '{"status":"process-error","exit_code":2,"duration_ms":%s}\n' "${duration_ms:-null}" >"$tmp"
+  printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s}\n' \
+    "${duration_ms:-null}" "${binding_json:-null}" >"$tmp"
   mv -f "$tmp" "$out"
 }
 
@@ -700,7 +736,9 @@ for family in "${targets[@]}"; do
   if emit_envelope "$family" "$posture" "$exit_code" "$tmp_out" "$tmp_err" \
        | jq -c --arg caller "$caller" --arg target "$family" \
            --arg codex_model "$VERIFY_MODEL" --argjson duration_ms "$duration_ms" \
-           '. + {caller_family:$caller, target_family:$target, duration_ms:$duration_ms} +
+           --argjson binding "$binding_json" \
+           '. + {caller_family:$caller, target_family:$target, duration_ms:$duration_ms,
+                 binding:$binding} +
             (if $target == "claude" and .posture == "verify" then
                # harmonic-forge#939: the model the run itself reports, since
                # --model opus is an alias.
@@ -742,8 +780,8 @@ for family in "${targets[@]}"; do
     # needed, which is this issue's entire complaint one level down. Only two
     # values are interpolated and both are escaped; `family` and `posture` are
     # closed token sets validated long before dispatch.
-    failure_record="$(printf '{"family":"%s","posture":"%s","status":"envelope-error","exit_code":%s,"report":null,"native":null,"native_preserved_at":"%s","duration_ms":%s}\n' \
-      "$family" "$posture" "$exit_code" "$(json_escape "$preserved")" "$duration_ms")"
+    failure_record="$(printf '{"family":"%s","posture":"%s","status":"envelope-error","exit_code":%s,"report":null,"native":null,"native_preserved_at":"%s","duration_ms":%s,"binding":%s}\n' \
+      "$family" "$posture" "$exit_code" "$(json_escape "$preserved")" "$duration_ms" "$binding_json")"
     printf '%s' "$failure_record" >>"$result_tmp"
     printf '%s' "$failure_record"
     # `tmp_out` is deliberately NOT removed when preservation failed: the

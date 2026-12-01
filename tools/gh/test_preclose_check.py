@@ -47,6 +47,21 @@ NOT_TRIGGERED = "Red-team provenance: in-family only (claude-opus-5) — cross-f
 FALLBACK = "Red-team provenance: in-family fallback (claude-opus-5) — status process-error"
 
 
+def bound(body: dict, head: str | None = None, issue=None) -> dict:
+    """harmonic-forge#1699: stamp `body` with the binding cross_family_call.sh
+    writes, for the repo in the current directory (every ScratchRepo test
+    chdirs into its scratch repo): its HEAD, no issue, now, a fresh call id."""
+    import uuid  # noqa: PLC0415
+    from datetime import datetime, timezone  # noqa: PLC0415
+    if head is None:
+        head = subprocess.run(("git", "rev-parse", "HEAD"), check=True, capture_output=True,
+                              text=True).stdout.strip()
+    body["binding"] = {"head_sha": head, "cwd": os.getcwd(), "issue": issue,
+                       "called_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                       "call_id": str(uuid.uuid4())}
+    return body
+
+
 class ScratchRepo(unittest.TestCase):
     """A real git repo, because the defects found live in git interaction."""
 
@@ -154,7 +169,7 @@ class ScratchRepo(unittest.TestCase):
                              "native": [{"type": "thread.started"}, {"type": "item.completed", "item": {"type": "agent_message"}}]})
             else:
                 body["exit_code"] = 1
-            Path(envelope).write_text(json.dumps(body))
+            Path(envelope).write_text(json.dumps(bound(body)))
         if force:
             self.grant_force()
         buffer = io.StringIO()
@@ -1073,7 +1088,8 @@ class FindingSourceTests(ScratchRepo):
 
     def _fallback_envelope(self) -> str:
         path = str(Path(self.findings_file([])).with_name("fallback-envelope.txt"))
-        Path(path).write_text(json.dumps({"status": "process-error", "label": FALLBACK, "exit_code": 1}))
+        Path(path).write_text(json.dumps(bound({"status": "process-error", "label": FALLBACK,
+                                                "exit_code": 1})))
         return path
 
 
@@ -1277,7 +1293,7 @@ class UnrequiredCrossFamilyTests(ScratchRepo):
 
     def _envelope(self, body: dict) -> str:
         path = str(Path(self.findings_file([])).with_name("envelope.txt"))
-        Path(path).write_text(json.dumps(body))
+        Path(path).write_text(json.dumps(bound(body)))
         return path
 
     def _ok_envelope(self) -> str:
@@ -1309,7 +1325,8 @@ class UnrequiredCrossFamilyTests(ScratchRepo):
     def _record(self, not_triggered: bool) -> dict:
         self.commit("scripts/tool.py")
         self.plan()
-        self._run([ANCHORED, self.XF], self._ok_envelope(), not_triggered)
+        self._recorded_envelope = self._ok_envelope()
+        self._run([ANCHORED, self.XF], self._recorded_envelope, not_triggered)
         return self._stored()
 
     def test_tc1_envelope_alone_records_run_though_not_required(self) -> None:
@@ -1329,7 +1346,9 @@ class UnrequiredCrossFamilyTests(ScratchRepo):
 
     #: The only receipt fields allowed to differ between two recordings of
     #: one pass: wall-clock stamps (harmonic-forge#1641 pass 1).
-    VOLATILE = frozenset({"completed_at"})
+    #: harmonic-forge#1699: each call's envelope carries its own call id, so its
+    #: digest and call id differ between two otherwise identical calls.
+    VOLATILE = frozenset({"completed_at", "cross_family_envelope_sha256", "cross_family_call_id"})
 
     def _without_volatile(self, value: object) -> object:
         if isinstance(value, dict):
@@ -1443,7 +1462,7 @@ class UnrequiredCrossFamilyTests(ScratchRepo):
 
     def test_reused_envelope_is_refused_on_the_not_triggered_path(self) -> None:
         stored = self._record(False)
-        envelope = self._ok_envelope()
+        envelope = self._recorded_envelope  # the very envelope pass 1 recorded
         self.assertEqual(stored["pass_history"][-1]["cross_family_envelope_sha256"],
                          preclose.envelope_digest(envelope))
         for both in (False, True):
@@ -1607,10 +1626,143 @@ class OwnModelCallSiteTests(unittest.TestCase):
              patch.object(passes, "accepts_entry", return_value=True), \
              patch.object(preclose, "local_patch_id", return_value="p"), \
              patch.object(preclose, "require_recorded_envelope"), \
+             patch.object(preclose, "require_bound_envelope", return_value=None), \
              patch.object(preclose, "compute_provenance", fake), \
              self.assertRaises(self._Stop):
             preclose.post_verdict(args)
         self.assertEqual(fake.call_args.args[2], "claude-opus-5-5")
+
+
+class BoundEnvelopeTests(unittest.TestCase):
+    """harmonic-forge#1699 AC3-AC5: an envelope is bound to its head, issue and pass."""
+
+    HEAD = "a" * 40
+    OTHER = "b" * 40
+    REPO = "vitalharmony/harmonic-forge"
+    CALL = "11111111-1111-4111-8111-111111111111"
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self._n = 0
+
+    def envelope(self, *, head=HEAD, issue=None, called_at="2026-12-01T10:00:00Z",
+                 call_id=CALL, binding=True, trailing="") -> str:
+        self._n += 1
+        path = Path(self.tmp.name) / f"env{self._n}.json"
+        body = {"status": "ok", "family": "codex"}
+        if binding:
+            body["binding"] = {"head_sha": head, "cwd": "/w", "issue": issue,
+                               "called_at": called_at, "call_id": call_id}
+        path.write_text(json.dumps(body) + trailing)
+        return str(path)
+
+    @staticmethod
+    def receipt(*passes, check=None) -> dict:
+        prior = {"pass_history": list(passes)}
+        if check:
+            prior["post_verdict_check"] = check
+        return prior
+
+    def bound(self, path, prior=None, **kw):
+        return preclose.require_bound_envelope(path, self.REPO, 1699, kw.pop("head", self.HEAD),
+                                               prior, **kw)
+
+    def refused(self, path, prior=None, **kw) -> str:
+        with self.assertRaises(SystemExit) as caught:
+            self.bound(path, prior, **kw)
+        return str(caught.exception)
+
+    def test_a_bound_envelope_returns_its_call_id(self):
+        self.assertEqual(self.bound(self.envelope()), self.CALL)
+
+    def test_an_unstamped_envelope_is_refused_naming_the_issue(self):
+        text = self.refused(self.envelope(binding=False))
+        self.assertIn("no `binding`", text)
+        self.assertIn("harmonic-forge#1699", text)
+
+    def test_another_head_is_refused(self):
+        text = self.refused(self.envelope(head=self.OTHER))
+        self.assertIn(self.OTHER[:12], text)
+        self.assertIn(self.HEAD[:12], text)
+
+    def test_another_issue_is_refused_and_a_null_or_same_issue_passes(self):
+        self.assertIn("F999", self.refused(self.envelope(issue="F999")))
+        for issue in (None, "F1699", "vitalharmony/harmonic-forge#1699",
+                      "VitalHarmony/Harmonic-Forge#1699"):
+            with self.subTest(issue=issue):
+                self.bound(self.envelope(issue=issue))
+
+    def test_a_call_before_the_newest_pass_or_undated_is_refused(self):
+        prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T10:00:01Z"})
+        self.assertIn("before the newest recorded pass",
+                      self.refused(self.envelope(called_at="2026-12-01T10:00:00Z"), prior))
+        self.assertIn("missing or unparsable", self.refused(self.envelope(called_at="yesterday")))
+        self.bound(self.envelope(called_at="2026-12-01T10:00:01Z"), prior)
+
+    def test_a_recorded_call_id_is_refused(self):
+        prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T09:00:00Z",
+                              "cross_family_call_id": self.CALL})
+        self.assertIn("already recorded", self.refused(self.envelope(), prior))
+        self.assertIn("already recorded", self.refused(self.envelope(), prior, force=True))
+
+    def test_two_failed_calls_at_one_head_each_record(self):
+        """AC5 (#1641 survivor 3): identical records, distinct call ids."""
+        self.bound(self.envelope(call_id="22222222-2222-4222-8222-222222222222"))
+        prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T09:00:00Z",
+                              "cross_family_call_id": "22222222-2222-4222-8222-222222222222"})
+        self.bound(self.envelope(call_id="33333333-3333-4333-8333-333333333333"), prior)
+
+    def test_forced_complete_reuses_the_post_verdict_check_envelope_at_its_head(self):
+        """AC5: the sticky-wicket PATCH path."""
+        prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T09:00:00Z"},
+                             check={"head_sha": self.HEAD, "call_id": self.CALL})
+        self.assertEqual(self.bound(self.envelope(), prior, force=True), self.CALL)
+        self.assertIn("already recorded", self.refused(self.envelope(), prior))
+        self.assertIn("already recorded", self.refused(self.envelope(), prior, post_verdict=True))
+
+    def test_forced_re_record_at_an_already_forced_head(self):
+        """AC5: the plain FORCE re-record, same envelope, a finding dismissed."""
+        prior = self.receipt({"sha": self.HEAD, "completed_at": "2026-12-01T10:05:00Z",
+                              "cross_family_call_id": self.CALL})
+        self.bound(self.envelope(), prior, force=True)
+        # Without --force the same envelope is refused (here by the call-time check).
+        self.assertIn("Nothing recorded", self.refused(self.envelope(), prior))
+
+    def test_the_carve_out_needs_the_recording_entry_at_this_head(self):
+        prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T09:00:00Z",
+                              "cross_family_call_id": self.CALL})
+        self.assertIn("already recorded", self.refused(self.envelope(), prior, force=True))
+
+    def test_post_verdict_compares_against_pass_two(self):
+        prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T09:00:00Z"},
+                             {"sha": self.OTHER, "completed_at": "2026-12-01T11:00:00Z"})
+        self.assertIn("before the newest recorded pass",
+                      self.refused(self.envelope(), prior, post_verdict=True))
+
+    def test_the_digest_is_canonical(self):
+        """AC4 (#1641 survivor 1): whitespace never changes the recorded digest."""
+        body = {"b": 1, "a": {"y": 2, "x": [1, 2]}}
+        compact = Path(self.tmp.name) / "c.json"
+        compact.write_text(json.dumps(body))
+        loose = Path(self.tmp.name) / "l.json"
+        loose.write_text(json.dumps(body, indent=4) + "\n\n")
+        self.assertEqual(preclose.envelope_digest(str(compact)), preclose.envelope_digest(str(loose)))
+        other = Path(self.tmp.name) / "o.json"
+        other.write_text(json.dumps({**body, "b": 2}))
+        self.assertNotEqual(preclose.envelope_digest(str(compact)),
+                            preclose.envelope_digest(str(other)))
+
+    def test_a_trailing_newline_copy_of_pass_one_is_refused_at_pass_two(self):
+        """AC5 (#1641 survivor 1): the copy is the same call, so its call id is recorded."""
+        prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T09:00:00Z",
+                              "cross_family_call_id": self.CALL})
+        self.assertIn("already recorded", self.refused(self.envelope(trailing="\n"), prior))
+
+    def test_post_verdict_fields_records_the_call_id(self):
+        fields = preclose.preclose_passes.post_verdict_fields(
+            {}, "b" * 40, self.HEAD, "p", "label", 0, call_id="cid")
+        self.assertEqual(fields["post_verdict_check"]["call_id"], "cid")
 
 
 class BranchHeadGuard(ScratchRepo):
