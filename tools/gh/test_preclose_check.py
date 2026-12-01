@@ -1770,6 +1770,90 @@ class BoundEnvelopeTests(unittest.TestCase):
             {}, "b" * 40, self.HEAD, "p", "label", 0, call_id="cid")
         self.assertEqual(fields["post_verdict_check"]["call_id"], "cid")
 
+    def two_records(self, second: dict) -> str:
+        """A `--families 3` envelope: a bound first record, then `second`."""
+        self._n += 1
+        path = Path(self.tmp.name) / f"env{self._n}.json"
+        first = {"status": "ok", "family": "codex",
+                 "binding": {"head_sha": self.HEAD, "cwd": "/w", "issue": None,
+                             "called_at": "2026-12-01T10:00:00Z", "call_id": self.CALL}}
+        path.write_text(json.dumps(first) + "\n" + json.dumps(second) + "\n")
+        return str(path)
+
+    def test_every_record_of_a_two_record_envelope_is_checked(self):
+        """AC3 "any record" (#1699 pass 1): the second record is checked too."""
+        good = {"head_sha": self.HEAD, "cwd": "/w", "issue": None,
+                "called_at": "2026-12-01T10:00:00Z",
+                "call_id": "44444444-4444-4444-8444-444444444444"}
+        self.assertEqual(self.bound(self.two_records({"status": "ok", "binding": good})), self.CALL)
+        text = self.refused(self.two_records({"status": "ok"}))
+        self.assertIn("record 2 of the envelope carries no `binding`", text)
+        text = self.refused(self.two_records({"status": "ok",
+                                              "binding": {**good, "head_sha": self.OTHER}}))
+        self.assertIn("record 2 of the envelope was made at head", text)
+        self.assertIn(self.OTHER[:12], text)
+
+    def test_a_null_or_missing_call_id_is_refused(self):
+        """#1699 pass 1: an unidentified call would escape the reuse check (e)."""
+        for call_id in (None, "", "  "):
+            with self.subTest(call_id=call_id):
+                self.assertIn("no `binding.call_id`", self.refused(self.envelope(call_id=call_id)))
+        path = Path(self.envelope())
+        body = json.loads(path.read_text())
+        del body["binding"]["call_id"]
+        path.write_text(json.dumps(body))
+        self.assertIn("no `binding.call_id`", self.refused(str(path)))
+
+    def test_a_call_in_the_same_second_as_the_newest_pass_is_accepted(self):
+        """#1699 pass 1: AC3(d) refuses a call *earlier than* the newest pass;
+        whole-second stamps cannot show a same-second call is earlier."""
+        prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T10:00:00Z"})
+        self.assertEqual(self.bound(self.envelope(called_at="2026-12-01T10:00:00Z"), prior),
+                         self.CALL)
+        self.assertIn("before the newest recorded pass",
+                      self.refused(self.envelope(called_at="2026-12-01T09:59:59Z"), prior))
+
+    def test_leading_zeros_in_the_issue_number_still_name_this_issue(self):
+        """#1699 pass 1: the number is compared as an integer."""
+        for issue in ("F001699", "vitalharmony/harmonic-forge#001699", "f01699"):
+            with self.subTest(issue=issue):
+                self.bound(self.envelope(issue=issue))
+        self.assertIn("F0016990", self.refused(self.envelope(issue="F0016990")))
+
+    def test_a_superseded_post_verdict_call_is_refused(self):
+        """#1699 pass 1: a second --post-verdict keeps the first call's id."""
+        first_id, second_id = self.CALL, "55555555-5555-4555-8555-555555555555"
+        passes = preclose.preclose_passes
+        after_one = passes.post_verdict_fields({}, "b" * 40, self.HEAD, "p", "l", 1,
+                                               call_id=first_id)
+        after_two = passes.post_verdict_fields(after_one, "b" * 40, self.HEAD, "p", "l", 0,
+                                               call_id=second_id)
+        check = after_two["post_verdict_check"]
+        self.assertEqual(check["call_id"], second_id)
+        self.assertEqual(check["superseded_call_ids"], [first_id])
+        after_three = passes.post_verdict_fields(after_two, "b" * 40, self.HEAD, "p", "l", 0,
+                                                 call_id="66666666-6666-4666-8666-666666666666")
+        self.assertEqual(after_three["post_verdict_check"]["superseded_call_ids"],
+                         [first_id, second_id])
+        # The superseded call, reformatted, is refused on both commands, even
+        # forced at the check's own head; the current call keeps its carve-out.
+        reformatted = self.envelope(call_id=first_id, trailing="\n\n")
+        for kw in ({}, {"post_verdict": True}, {"force": True}):
+            with self.subTest(**kw):
+                self.assertIn("already recorded", self.refused(reformatted, after_two, **kw))
+        self.assertEqual(self.bound(self.envelope(call_id=second_id), after_two, force=True),
+                         second_id)
+
+    def test_forced_same_head_re_record_passes_the_digest_check(self):
+        """#1699 pass 1: #1641's digest check carries AC3(e)'s --force carve-out,
+        and only that one."""
+        prior = self.receipt({"sha": self.HEAD, "cross_family_envelope_sha256": "d" * 64},
+                             {"sha": self.OTHER, "cross_family_envelope_sha256": "e" * 64})
+        preclose.refuse_reused_envelope(prior, "d" * 64, self.HEAD, force=True)
+        for digest, kw in (("d" * 64, {"force": False}), ("e" * 64, {"force": True})):
+            with self.subTest(digest=digest[:1], **kw), self.assertRaises(SystemExit):
+                preclose.refuse_reused_envelope(prior, digest, self.HEAD, **kw)
+
 
 class BranchHeadGuard(ScratchRepo):
     """harmonic-forge#1646: --complete and --post-verdict refuse a head with no

@@ -69,7 +69,12 @@ done
 bind_cwd="" bind_head="" bind_at="" bind_id=""
 if [ -n "$cwd" ] && [ -d "$cwd" ]; then
   bind_cwd="$(cd "$cwd" 2>/dev/null && pwd -P)" || bind_cwd=""
-  bind_head="$(git -C "$cwd" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || bind_head=""
+  # Bounded (harmonic-forge#1699 pass 1): a hung git is killed after 2s and
+  # stamps null, so the stamp never delays the call past that. With no
+  # `timeout` on PATH the lookup is skipped rather than run unbounded.
+  if command -v timeout >/dev/null 2>&1; then
+    bind_head="$(timeout -s KILL 2 git -C "$cwd" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || bind_head=""
+  fi
   [[ "$bind_head" =~ ^[0-9a-f]{40}$ ]] || bind_head=""
 fi
 bind_at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || bind_at=""

@@ -2014,5 +2014,24 @@ class TestEnvelopeBinding(unittest.TestCase):
         self.assertEqual(record["status"], "process-error")
         self.assertEqual(record["binding"]["head_sha"], self.head)
 
+    def test_a_hung_git_stamps_null_within_the_bound(self):
+        """harmonic-forge#1699 pass 1 (AC1 "never delays the call"): the head
+        lookup is bounded, so a git that hangs stamps null in about 2s."""
+        path = make_stub_path(self.tmp.name)
+        hung = Path(self.tmp.name) / "hungbin"
+        hung.mkdir()
+        (hung / "git").write_text("#!/usr/bin/env bash\nexec sleep 30\n")
+        (hung / "git").chmod(0o755)
+        started = time.monotonic()
+        result = self._run("--cwd", str(self.repo), path=f"{hung}{os.pathsep}{path}")
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        binding = parse_envelopes(result.stdout)[-1]["binding"]
+        self.assertIsNone(binding["head_sha"])
+        self.assertEqual(binding["cwd"], str(self.repo.resolve()))
+        self.assertRegex(binding["call_id"], self.UUID)
+        self.assertLess(elapsed, 15, "the hung git delayed the call past its bound")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -317,6 +317,185 @@ class PassCapTests(ScratchRepo):
         self.assertEqual(preclose_passes.record(legacy, "new", "pid", 1)["pass_count"], 2)
 
 
+class BoundEnvelopeCallSiteTests(ScratchRepo):
+    """harmonic-forge#1699 pass 1: the binding check at the real `complete()`
+    and `post_verdict()` call sites, from receipts those functions wrote. Each
+    refusal test fails if a call site is replaced by `call_id = None`."""
+
+    # PassCapTests' helpers, borrowed rather than inherited, so its tests do
+    # not run twice.
+    run_pass = PassCapTests.run_pass
+    receipt = PassCapTests.receipt
+    head = PassCapTests.head
+
+    #: A call time after any pass these tests record, so a reused call id is
+    #: refused by AC3(e) itself, never first by the call-time check (d).
+    LATER = "2999-01-01T00:00:00Z"
+
+    def write_envelope(self, *, head: str | None = None, call_id: str | None = None,
+                       called_at: str | None = None, binding: bool = True,
+                       note: str | None = None) -> str:
+        import uuid
+        self._envelopes = getattr(self, "_envelopes", 0) + 1
+        path = Path(self.findings_file([])).with_name(f"bound-{self._envelopes}.txt")
+        body = {"status": "ok", "label": CROSS, "report": {"assumptions": [{"verdict": "confirmed"}]},
+                "family": "codex", "posture": "verify", "exit_code": 0, "caller_family": "claude",
+                "target_family": "codex",
+                "native": [{"type": "thread.started"},
+                           {"type": "item.completed", "item": {"type": "agent_message"}}]}
+        if note:  # changes the digest, never the call: a reformatted or edited copy
+            body["note"] = note
+        if binding:
+            bound(body, head=head or self.head())
+            body["binding"]["call_id"] = call_id or str(uuid.uuid4())
+            if called_at:
+                body["binding"]["called_at"] = called_at
+        path.write_text(json.dumps(body))
+        return str(path)
+
+    def call_id(self, envelope: str) -> str:
+        return json.loads(Path(envelope).read_text())["binding"]["call_id"]
+
+    def run_complete(self, envelope: str, findings: list | None = None, force: bool = False) -> None:
+        if force:
+            self.grant_force()
+        preclose.complete(_Args(repo=REPO, issue=ISSUE, base="base", head="HEAD",
+                                findings=self.findings_file(findings or []), envelope=envelope,
+                                not_triggered=False, cross_family=False, force=force,
+                                threat_model="good-faith"))
+
+    def run_post_verdict(self, base: str, envelope: str) -> None:
+        preclose.post_verdict(_Args(repo=REPO, issue=ISSUE, base=base, head="HEAD", main="base",
+                                    findings=self.findings_file([]), envelope=envelope))
+
+    def receipt_bytes(self) -> bytes | None:
+        path = preclose.receipt_path(REPO, ISSUE)
+        return path.read_bytes() if path.exists() else None
+
+    def grant_bytes(self) -> bytes:
+        return (Path(os.environ["HOME"]) / ".claude" / "state" / "force" / f"H{ISSUE}.json").read_bytes()
+
+    def test_complete_refuses_an_unbound_other_head_or_reused_envelope_recording_nothing(self) -> None:
+        self.commit("scripts/a.py")
+        self.plan(tier="fast")
+        pass_one_head = self.head()
+        first = self.write_envelope(called_at=self.LATER)
+        self.run_complete(first)
+        self.commit("scripts/b.py")
+        self.plan(tier="fast")
+        cases = {
+            "no `binding`": lambda: self.write_envelope(binding=False),
+            "was made at head": lambda: self.write_envelope(head=pass_one_head),
+            "already recorded": lambda: self.write_envelope(call_id=self.call_id(first),
+                                                            called_at=self.LATER, note="edited"),
+        }
+        for expected, make in cases.items():
+            for force in (False, True):
+                with self.subTest(expected=expected, force=force):
+                    envelope = make()
+                    if force:
+                        self.grant_force()
+                    grant = self.grant_bytes() if force else None
+                    before = self.receipt_bytes()
+                    with patch.object(preclose, "reserve_force_grant",
+                                      wraps=preclose.reserve_force_grant) as reserve, \
+                            self.assertRaises(SystemExit) as refused:
+                        preclose.complete(_Args(
+                            repo=REPO, issue=ISSUE, base="base", head="HEAD",
+                            findings=self.findings_file([]), envelope=envelope,
+                            not_triggered=False, cross_family=False, force=force,
+                            threat_model="good-faith"))
+                    self.assertIn(expected, str(refused.exception))
+                    self.assertIn("Nothing recorded", str(refused.exception))
+                    self.assertEqual(self.receipt_bytes(), before)
+                    reserve.assert_not_called()
+                    if force:
+                        self.assertEqual(self.grant_bytes(), grant)
+
+    def test_complete_records_the_envelope_call_id(self) -> None:
+        """AC4: a receipt `complete()` wrote carries the call id."""
+        self.commit("scripts/a.py")
+        self.plan(tier="fast")
+        envelope = self.write_envelope()
+        self.run_complete(envelope)
+        self.assertEqual(self.receipt()["pass_history"][-1]["cross_family_call_id"],
+                         self.call_id(envelope))
+
+    def test_forced_re_record_at_a_recorded_head_with_the_same_envelope(self) -> None:
+        """AC5, plain FORCE: the same head re-recorded with one finding
+        dismissed, the very envelope the first recording used."""
+        self.commit("scripts/a.py")
+        self.plan(tier="fast")
+        envelope = self.write_envelope()
+        self.run_complete(envelope, [ANCHORED])
+        with self.assertRaises(SystemExit):  # not without --force
+            self.run_complete(envelope, [dict(ANCHORED, dismissed="not reachable")])
+        self.run_complete(envelope, [dict(ANCHORED, dismissed="not reachable")], force=True)
+        receipt = self.receipt()
+        self.assertEqual(receipt["pass_history"][-1]["cross_family_call_id"], self.call_id(envelope))
+        self.assertEqual(receipt["pass_history"][-1]["sha"], self.head())
+        self.assertEqual(receipt["surviving_findings"], 0)
+
+    def sticky_wicket(self) -> str:
+        self.run_pass("scripts/a.py", SURVIVOR)
+        self.run_pass("scripts/b.py", SURVIVOR)
+        pass_two = self.head()
+        self.commit("scripts/c.py")
+        return pass_two
+
+    def test_post_verdict_refuses_an_unbound_or_other_head_envelope_recording_nothing(self) -> None:
+        pass_two = self.sticky_wicket()
+        for expected, envelope in (("no `binding`", self.write_envelope(binding=False)),
+                                   ("was made at head", self.write_envelope(head=pass_two))):
+            with self.subTest(expected=expected):
+                before = self.receipt_bytes()
+                with self.assertRaises(SystemExit) as refused:
+                    self.run_post_verdict(pass_two, envelope)
+                self.assertIn(expected, str(refused.exception))
+                self.assertIn("Nothing recorded", str(refused.exception))
+                self.assertEqual(self.receipt_bytes(), before)
+        self.assertNotIn("post_verdict_check", self.receipt())
+
+    def test_post_verdict_records_its_call_id_and_refuses_every_earlier_one(self) -> None:
+        """AC4 and the superseded-call survivor: a second check keeps the
+        first's call id, so neither earlier call records again."""
+        pass_two = self.sticky_wicket()
+        first = self.write_envelope(called_at=self.LATER)
+        self.run_post_verdict(pass_two, first)
+        self.assertEqual(self.receipt()["post_verdict_check"]["call_id"], self.call_id(first))
+        self.commit("scripts/d.py")
+        before = self.receipt_bytes()
+        with self.assertRaises(SystemExit) as refused:
+            self.run_post_verdict(pass_two, self.write_envelope(
+                call_id=self.call_id(first), called_at=self.LATER, note="edited"))
+        self.assertIn("already recorded", str(refused.exception))
+        self.assertEqual(self.receipt_bytes(), before)
+        second = self.write_envelope(called_at=self.LATER)
+        self.run_post_verdict(pass_two, second)
+        check = self.receipt()["post_verdict_check"]
+        self.assertEqual(check["call_id"], self.call_id(second))
+        self.assertEqual(check["superseded_call_ids"], [self.call_id(first)])
+        self.commit("scripts/e.py")
+        before = self.receipt_bytes()
+        with self.assertRaises(SystemExit) as refused:
+            self.run_post_verdict(pass_two, self.write_envelope(
+                call_id=self.call_id(first), called_at=self.LATER, note="reformatted"))
+        self.assertIn("already recorded", str(refused.exception))
+        self.assertEqual(self.receipt_bytes(), before)
+
+    def test_forced_complete_records_with_the_post_verdict_check_envelope(self) -> None:
+        """AC5, sticky-wicket PATCH: the forced --complete at the check's head
+        records with the check's own envelope, end to end."""
+        pass_two = self.sticky_wicket()
+        envelope = self.write_envelope()
+        self.run_post_verdict(pass_two, envelope)
+        self.plan(tier="fast", force=True)
+        self.run_complete(envelope, [dict(ANCHORED, source="cross-family")], force=True)
+        receipt = self.receipt()
+        self.assertEqual(receipt["pass_count"], 3)
+        self.assertEqual(receipt["pass_history"][-1]["cross_family_call_id"], self.call_id(envelope))
+
+
 class MechanismClusterTests(ScratchRepo):
     def receipt(self) -> dict:
         return preclose.find_receipt(REPO, ISSUE)

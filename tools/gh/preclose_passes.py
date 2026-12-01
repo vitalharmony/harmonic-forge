@@ -783,6 +783,17 @@ def post_verdict_fields(receipt: dict | None, base_sha: str, head_sha: str,
         check["pass_sha"] = pass_sha
     if call_id:  # harmonic-forge#1699 AC4: the cross-family call this check recorded
         check["call_id"] = call_id
+    # harmonic-forge#1699 pass 1: a later check replaces this one, so every
+    # earlier check's call id is kept here, or a superseded call's envelope
+    # would no longer read as reused.
+    earlier = (receipt or {}).get("post_verdict_check")
+    superseded: list[str] = []
+    if isinstance(earlier, dict):
+        for call in [*(earlier.get("superseded_call_ids") or []), earlier.get("call_id")]:
+            if isinstance(call, str) and call and call != call_id and call not in superseded:
+                superseded.append(call)
+    if superseded:
+        check["superseded_call_ids"] = superseded
     if cross_family_ms is not None:
         check.update({"cross_family_ms": int(cross_family_ms),
                       "cross_family_tokens": "unavailable"})
