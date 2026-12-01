@@ -361,11 +361,13 @@ def find_gated_targets_exempt(command: str) -> list[tuple[str | None, str, str, 
 REDIRECT_DENY = (
     "Blocked: a shell redirect (`>`, `>>`, `2>`) in this `gh` call is read as extra `gh` "
     "arguments, so this hook cannot prove the call is not a close. The call itself reads as "
-    "a read: send the output through a pipe instead, e.g. `gh api … | tee <path>` "
-    "(harmonic-forge#1712).")
+    "a read: drop the redirect (`>`, `>>` or `2>`); to keep stdout in a file, pipe it "
+    "instead: `gh api … | tee <path>` (harmonic-forge#1712).")
 #: harmonic-forge#1712 AC1 condition 1: a raw command holding any of these keeps
-#: main's text, because the gate's tokens may not be what bash runs.
-_REDIRECT_EXCLUDED = ("#", "`", "$(", "<(", ">(", "<<", ">&", "<&", ">|", "&>", "\\")
+#: main's text, because the gate's tokens may not be what bash runs. A bare `$`
+#: covers `$(`, `${…}`, `$'…'`, `$"…"` and `$[…]`, whose `>` bash can pass as
+#: an argument (reforge pass-1 survivors 4, 5).
+_REDIRECT_EXCLUDED = ("#", "`", "$", "<(", ">(", "<<", ">&", "<&", ">|", "&>", "\\")
 #: Condition 3: the token that starts a segment's tail, and the attached form
 #: `[0-9]*>PATH` / `[0-9]*>>PATH` (one token, PATH holds no `>`).
 _REDIRECT_START = re.compile(r"[0-9]*>", re.ASCII)

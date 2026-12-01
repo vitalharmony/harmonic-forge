@@ -1017,6 +1017,20 @@ class RedirectDenyText(unittest.TestCase):
         self.assertFalse(self._denied(run_hook(bash(f"{self.READ} | tee /tmp/x.md"))))
         self._assert_mains_text("gh api a b c")
 
+    def test_the_advice_once_followed_is_allowed(self) -> None:
+        """Reforge pass-1 survivor 1: for each redirect the text names, the shape
+        it denies gets this text, and the advised form (the redirect dropped, plus
+        `| tee` for a stdout redirect) is allowed. The `2>` case is the hrse
+        a82f4657 tick, which a pipe alone never fixed."""
+        self.assertIn("drop the redirect (`>`, `>>` or `2>`)", hook.REDIRECT_DENY)
+        self.assertIn("to keep stdout in a file, pipe it instead", hook.REDIRECT_DENY)
+        for redirect, advised in (("> /tmp/f", f"{self.READ} | tee /tmp/f"),
+                                  (">> /tmp/f", f"{self.READ} | tee -a /tmp/f"),
+                                  ("2>/dev/null", self.READ)):
+            with self.subTest(redirect=redirect):
+                self._assert_redirect_text(f"{self.READ} {redirect}")
+                self.assertFalse(self._denied(run_hook(bash(advised))))
+
     # Condition 1: one test per excluded construct.
 
     def test_condition1_each_excluded_construct_keeps_mains_text(self) -> None:
@@ -1034,6 +1048,21 @@ class RedirectDenyText(unittest.TestCase):
             f"{read} >| /tmp/x",                            # `>|`
             f"{read} > /tmp/x; echo hi &>/dev/null",        # `&>`
             f"{read} > /tmp/a\\ b.md",                      # backslash
+        )
+
+    def test_condition1_every_dollar_form_keeps_mains_text(self) -> None:
+        """Reforge pass-1 survivors 4, 5: a bare `$` is excluded, so a `>` bash
+        passes as an argument inside `${…}`, `$'…'`, `$"…"` or `$[…]` never
+        reads as a redirect, and following the advice there is not promised."""
+        api = "gh api repos/o/r/issues/5 --jq"
+        self._assert_all_mains_text(
+            f"{api} ${{x:- >out}}",                         # survivor 4
+            f"{api} ${{x:- }} | tee out",                   # survivor 5's advised form
+            f"{api} .body $'\\x3e'out",
+            f"{api} .body $'a >out'",
+            f'{api} .body $"a >out"',
+            f"{api} $[1 > 2]",
+            f"{api} .body $((1 > 2)) > /tmp/x",
         )
 
     # Condition 2: shell payloads, wrapped shells, a GH_REPO mention.
@@ -1080,6 +1109,10 @@ class RedirectDenyText(unittest.TestCase):
             f"{read} 2> /tmp/x",                            # `2>` + target is not in the set
             "gh api repos/o/r/issues/5 > /tmp/x --jq .body",  # a non-redirect tail token
             f"{read} > >/tmp/x",                            # a target holding `>`
+            f"{read} >>>x",                                 # attached target holding `>` (reforge pass-1 survivor 2)
+            f"{read} 2>>>x",
+            f"{read} > ''",                                 # empty separated target (reforge pass-1 survivor 3)
+            f'{read} >> ""',
         )
 
     # Condition 4: every raw `>` is a stripped tail `>`, plainly placed.
