@@ -362,12 +362,28 @@ class ExitCodeTests(Base):
 
 
 class ApplyTests(Base):
+    """`apply()` reaches origin's main only through `fo.resolve_remote_main`
+    (harmonic-forge#1650), patched here: these checkouts' `.git` is a bare
+    mkdir, so a real resolver would run git against a fake repo."""
+
+    SHA = "a" * 40
+
+    def setUp(self) -> None:
+        super().setUp()
+        resolver = mock.patch.object(fo, "resolve_remote_main", return_value=(self.SHA, ""))
+        self.resolver = resolver.start()
+        self.addCleanup(resolver.stop)
+
     def test_dry_run_changes_nothing(self) -> None:
         repo = self.make_repo("dry", worktrees=False)
         before = sorted(p.name for p in self.root.iterdir())
         with mock.patch.object(fo, "_run", return_value=(0, "")):
-            fo.apply(self.project(repo), dry_run=True)
+            checks = fo.apply(self.project(repo), dry_run=True)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), before)
+        self.assertEqual([c.detail for c in checks if c.name.startswith("worktree ")],
+                         [f"would create {repo.parent / 'dry-lane2'} at {self.SHA[:12]}",
+                          f"would create {repo.parent / 'dry-lane3'} at {self.SHA[:12]}"])
+        self.resolver.assert_called_once_with(repo, fetch=False)
 
     def test_apply_is_idempotent_on_existing_worktrees(self) -> None:
         """A second run must not re-create what is there — the whole point of
@@ -379,6 +395,7 @@ class ApplyTests(Base):
         self.assertEqual([c.detail for c in worktree_checks],
                          ["already present", "already present"])
         run.assert_not_called()
+        self.resolver.assert_not_called()
 
     def test_a_failed_worktree_creation_is_reported_not_swallowed(self) -> None:
         """Asserted on the `worktree <name>` checks SPECIFICALLY.
@@ -389,7 +406,9 @@ class ApplyTests(Base):
         the worktree branch unconditionally OK left the suite green.
         """
         repo = self.make_repo("failing", worktrees=False)
-        with mock.patch.object(fo, "_run", return_value=(128, "fatal: boom")):
+        boom = subprocess.CompletedProcess([], 128, "", "fatal: boom")
+        with mock.patch.object(fo, "_run", return_value=(128, "fatal: boom")), \
+                mock.patch.object(fo, "_git", return_value=boom):
             checks = fo.apply(self.project(repo))
         worktree_checks = [c for c in checks if c.name.startswith("worktree ")]
         self.assertEqual(len(worktree_checks), 2, checks)
@@ -400,11 +419,16 @@ class ApplyTests(Base):
     def test_a_successful_worktree_creation_says_created(self) -> None:
         """The other side of that branch, so neither outcome is unconstrained."""
         repo = self.make_repo("succeeding", worktrees=False)
-        with mock.patch.object(fo, "_run", return_value=(0, "")):
+        ok = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(fo, "_run", return_value=(0, "")), \
+                mock.patch.object(fo, "_git", return_value=ok) as git:
             checks = fo.apply(self.project(repo))
         worktree_checks = [c for c in checks if c.name.startswith("worktree ")]
         self.assertEqual([c.status for c in worktree_checks], [fo.OK, fo.OK])
-        self.assertEqual([c.detail for c in worktree_checks], ["created", "created"])
+        self.assertEqual([c.detail for c in worktree_checks],
+                         [f"created detached at {self.SHA[:12]} (origin/main)"] * 2)
+        self.assertEqual([c.args[0][-1] for c in git.call_args_list], [self.SHA, self.SHA])
+        self.resolver.assert_called_once_with(repo, fetch=True)
 
     def test_apply_skips_a_repo_with_no_checkout(self) -> None:
         checks = fo.apply(self.project(None, repo=None))
@@ -1129,10 +1153,12 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
 
         self.assertEqual(fo.stale_worktree_hook_gaps(project), [lane2.name])
         with mock.patch.object(fo, "_worktree_is_safe_to_advance",
-                               return_value=(True, "safe")) as safety:
+                               return_value=(True, "safe")) as safety, \
+                mock.patch.object(fo, "resolve_remote_main", return_value=("a" * 40, "")):
             checks = fo.advance_stale_worktrees(project, dry_run=True)
         safety.assert_called_once_with(lane2)
         self.assertEqual([check.name for check in checks], [f"worktree {lane2.name}"])
+        self.assertEqual(checks[0].detail, f"would advance to {'a' * 12}")
 
 
 class WorktreeCommitCurrencyTests(unittest.TestCase):
@@ -1170,6 +1196,10 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         self._git("worktree", "add", "-q", "--detach", str(path), "HEAD")
         return path
 
+    def _main(self):
+        """origin's main, as `check_worktrees` resolves it (harmonic-forge#1650)."""
+        return self._git("ls-remote", "origin", "refs/heads/main").stdout.split("\t")[0]
+
     def _commit_to_main(self, n=1):
         for i in range(n):
             (self.repo / "f.txt").write_text(f"x{i}")
@@ -1181,7 +1211,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
     def test_current_worktree_reports_current(self):
         path = self._worktree("wt")
         self._git("fetch", "-q", "origin", "main", cwd=path)
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "current")
         self.assertFalse(currency.failing)
 
@@ -1189,7 +1219,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         path = self._worktree("wt")
         self._commit_to_main(fo.STALE_WORKTREE_BEHIND_THRESHOLD)
         self._git("fetch", "-q", "origin", "main", cwd=path)
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "current", currency.detail)
         self.assertFalse(currency.failing)
 
@@ -1199,7 +1229,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         path = self._worktree("wt")
         self._commit_to_main(fo.STALE_WORKTREE_BEHIND_THRESHOLD + 1)
         self._git("fetch", "-q", "origin", "main", cwd=path)
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "stale")
         self.assertTrue(currency.failing)
         self.assertIn(str(fo.STALE_WORKTREE_BEHIND_THRESHOLD + 1), currency.detail)
@@ -1217,7 +1247,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
                   "commit", "-qm", "in-flight work", cwd=path)
         self._commit_to_main(fo.STALE_WORKTREE_BEHIND_THRESHOLD + 50)
         self._git("fetch", "-q", "origin", "main", cwd=path)
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "branch")
         self.assertFalse(currency.failing)
         self.assertIn("someones-work", currency.detail)
@@ -1234,7 +1264,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         self._git("worktree", "add", "-q", "-b", "stale-branch", str(path), "HEAD")
         self._commit_to_main(fo.STALE_WORKTREE_BEHIND_THRESHOLD + 1)
         self._git("fetch", "-q", "origin", "main", cwd=path)
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "stale")
         self.assertTrue(currency.failing)
         self.assertIn(str(fo.STALE_WORKTREE_BEHIND_THRESHOLD + 1), currency.detail)
@@ -1249,7 +1279,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         self._git("-c", "user.email=t@t", "-c", "user.name=t",
                   "commit", "-qm", "local-only", cwd=path)
         self._git("fetch", "-q", "origin", "main", cwd=path)
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "detached-orphan")
         self.assertTrue(currency.failing)
         self.assertIn("no branch contains HEAD", currency.detail)
@@ -1261,7 +1291,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         path = self._worktree("dirty")
         (path / "f.txt").write_text("changed")
         self._git("fetch", "-q", "origin", "main", cwd=path)
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "dirty")
         self.assertFalse(currency.failing)
         self.assertIn("uncommitted", currency.detail)
@@ -1275,7 +1305,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         self._commit_to_main(fo.STALE_WORKTREE_BEHIND_THRESHOLD + 1)
         self._git("fetch", "-q", "origin", "main", cwd=path)
         (path / "f.txt").write_text("changed")
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "stale")
         self.assertTrue(currency.failing)
         self.assertIn("uncommitted", currency.detail)
@@ -1289,7 +1319,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         distinct from "unreadable", which IS a git worktree that broke."""
         path = self.root / "not-a-worktree"
         path.mkdir()
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "no-git")
         self.assertFalse(currency.failing)
 
@@ -1302,7 +1332,7 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
         git_file = path / ".git"
         self.assertTrue(git_file.is_file())  # a worktree's .git is a gitdir pointer file
         git_file.write_text("gitdir: /nonexistent/path\n")
-        currency = fo.worktree_commit_currency(path)
+        currency = fo.worktree_commit_currency(path, self._main())
         self.assertEqual(currency.state, "unreadable")
         self.assertTrue(currency.failing)
 
@@ -1322,14 +1352,14 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
                 lane3_begin_task="lane3-begin", lane3_end_task="lane3-end", gate_task="check",
                 runs_lane3=True))
         self.assertEqual(set(project.worktrees), {lane2, lane3})
-        real_run = fo._run
+        real_git = fo._git
 
-        def failing_fetch(cmd):
-            if "fetch" in cmd:
-                return (1, "fatal: could not read from remote")
-            return real_run(cmd)
+        def failing_fetch(args, cwd):
+            if args[:1] == ["fetch"]:
+                return subprocess.CompletedProcess(args, 1, "", "fatal: could not read from remote")
+            return real_git(args, cwd)
 
-        with mock.patch.object(fo, "_run", side_effect=failing_fetch):
+        with mock.patch.object(fo, "_git", side_effect=failing_fetch):
             check = fo.check_worktrees(project)
         self.assertEqual(check.status, fo.FAIL, check.detail)
         self.assertIn("could not fetch", check.detail)
@@ -1379,6 +1409,310 @@ class WorktreeCommitCurrencyTests(unittest.TestCase):
                 lane3_begin_task="lane3-begin", lane3_end_task="lane3-end", gate_task="check",
                 runs_lane3=True))
         self.assertNotIn(release, project.worktrees)
+
+
+class RemoteMainShaTests(Base):
+    """harmonic-forge#1650: `apply()` creates and advances lane worktrees at
+    the SHA origin's main resolves to, and `--apply`'s verify step counts
+    against it, never the local `refs/remotes/origin/main`.
+
+    Real `up` and `clone` repos. Where the clone's refspec leaves out main
+    (T1, T2, T4), the resolver's own `fetch origin main` cannot refresh
+    `origin/main`, so a stale ref stays stale and fixed is told from broken."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = self.root.resolve()
+        no_set = mock.patch.object(fo, "_lane_set", return_value=({}, None))
+        no_set.start()
+        self.addCleanup(no_set.stop)
+        identity = mock.patch.object(fo.forge_onboard_identity, "apply_identity", return_value=[])
+        identity.start()
+        self.addCleanup(identity.stop)
+        self.up = self.root / "up"
+        self.clone = self.root / "thing"
+        self.lane2, self.lane3 = self.root / "thing-lane2", self.root / "thing-lane3"
+
+    def git(self, *args: str, cwd: Path) -> str:
+        return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd,
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def make_up(self, *, stale_hooks: bool = False) -> None:
+        self.up.mkdir()
+        self.git("init", "-q", "-b", "main", cwd=self.up)
+        _quiet_git_repo(lambda *a, cwd=None: self.git(*a, cwd=self.up))
+        (self.up / "f.txt").write_text("one\n", encoding="utf-8")
+        if stale_hooks:
+            settings = self.up / ".claude" / "settings.json"
+            settings.parent.mkdir()
+            settings.write_text(json.dumps({"hooks": {"SessionStart": [{
+                "matcher": "startup|resume",
+                "hooks": [{"command": "python3 belt_wakeup.py"}]}]}}), encoding="utf-8")
+        self.git("add", "-A", cwd=self.up)
+        self.git("commit", "-qm", "one", cwd=self.up)
+        self.git("branch", "dev", cwd=self.up)
+
+    def make_clone(self, *, exclude_main: bool = True) -> str:
+        """The clone, with `origin/main` at `up`'s first commit; returns it."""
+        self.git("clone", "-q", str(self.up), str(self.clone), cwd=self.root)
+        _quiet_git_repo(lambda *a, cwd=None: self.git(*a, cwd=self.clone))
+        if exclude_main:
+            self.git("config", "remote.origin.fetch", "+refs/heads/dev:refs/remotes/origin/dev",
+                     cwd=self.clone)
+        return self.origin_main_ref()
+
+    def origin_main_ref(self) -> str:
+        return self.git("rev-parse", "refs/remotes/origin/main", cwd=self.clone)
+
+    def advance_up(self) -> str:
+        (self.up / "f.txt").write_text(f"{os.urandom(4).hex()}\n", encoding="utf-8")
+        self.git("commit", "-qam", "advance", cwd=self.up)
+        return self.git("rev-parse", "HEAD", cwd=self.up)
+
+    def head(self, path: Path) -> str:
+        return self.git("rev-parse", "HEAD", cwd=path)
+
+    @staticmethod
+    def no_sync(real_run):
+        """`_run`, except `sync_rules.py`, which is not under test here."""
+        return lambda cmd: (0, "") if any("sync_rules.py" in str(c) for c in cmd) else real_run(cmd)
+
+    def apply(self, **kw) -> list:
+        with mock.patch.object(fo, "_run", side_effect=self.no_sync(fo._run)):
+            return fo.apply(self.project(self.clone), **kw)
+
+    @staticmethod
+    def worktree_checks(checks: list) -> dict:
+        return {c.name: c for c in checks if c.name.startswith("worktree ")}
+
+    def test_t1_apply_creates_both_worktrees_at_origins_main(self) -> None:  # AC1
+        self.make_up()
+        stale = self.make_clone()
+        fresh = self.advance_up()
+        checks = self.worktree_checks(self.apply())
+        self.assertEqual([c.status for c in checks.values()], [fo.OK, fo.OK], checks)
+        self.assertEqual([self.head(self.lane2), self.head(self.lane3)], [fresh, fresh])
+        self.assertEqual(self.origin_main_ref(), stale)  # the fixture still tells fixed from broken
+        self.assertEqual(checks["worktree thing-lane2"].detail,
+                         f"created detached at {fresh[:12]} (origin/main)")
+
+    def test_t2_advance_moves_a_hook_stale_worktree_to_origins_main(self) -> None:  # AC2
+        self.make_up(stale_hooks=True)
+        stale = self.make_clone()
+        for path in (self.lane2, self.lane3):
+            self.git("worktree", "add", "-q", "--detach", str(path), "origin/main", cwd=self.clone)
+        fresh = self.advance_up()
+        checks = self.worktree_checks(fo.advance_stale_worktrees(self.project(self.clone)))
+        self.assertEqual({n: c.status for n, c in checks.items()},
+                         {"worktree thing-lane2": fo.OK, "worktree thing-lane3": fo.OK}, checks)
+        self.assertEqual([self.head(self.lane2), self.head(self.lane3)], [fresh, fresh])
+        self.assertEqual(self.origin_main_ref(), stale)
+        self.assertEqual(checks["worktree thing-lane2"].detail,
+                         f"advanced to {fresh[:12]} (origin/main)")
+
+    def test_t3_single_branch_clone_of_another_branch_applies_and_verifies_green(self) -> None:  # AC3
+        self.make_up()
+        fresh = self.advance_up()
+        self.git("clone", "-q", "--single-branch", "--branch", "dev", str(self.up), str(self.clone),
+                 cwd=self.root)
+        self.make_repo("thing", git=False, worktrees=False)  # the rest of a green repo
+        checks = self.worktree_checks(self.apply())
+        self.assertEqual([c.status for c in checks.values()], [fo.OK, fo.OK], checks)
+        self.assertEqual([self.head(self.lane2), self.head(self.lane3)], [fresh, fresh])
+        # D76: `--apply`'s own verify step is green too, so the run exits 0.
+        real_run = subprocess.run
+
+        def no_gh(cmd, *args, **kwargs):
+            if cmd and cmd[0] == "gh":
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch.object(fo, "check_prefix_agreement", return_value=[]), \
+                mock.patch.object(fo, "prefixes", return_value={"H": "thing"}), \
+                mock.patch.object(fo.subprocess, "run", side_effect=no_gh), \
+                mock.patch.object(fo, "_run", side_effect=self.no_sync(fo._run)):
+            text, code = fo.report([self.project(self.clone)], "apply", False)
+        self.assertEqual(code, 0, text)
+        self.assertIn("thing-lane2: current", text)
+
+    def test_t4_unproved_sha_writes_nothing_and_is_never_re_resolved(self) -> None:  # AC4, K6
+        self.make_up(stale_hooks=True)
+        self.make_clone()
+        self.git("worktree", "add", "-q", "--detach", str(self.lane2), "origin/main", cwd=self.clone)
+        before = self.head(self.lane2)
+        self.advance_up()
+        real_git, calls = fo._git, []
+
+        def fetch_brings_nothing_once(args, cwd):
+            calls.append(args)
+            if args[:1] == ["fetch"] and [c[:1] for c in calls].count(["fetch"]) == 1:
+                return subprocess.CompletedProcess(args, 0, "", "")
+            return real_git(args, cwd)
+
+        with mock.patch.object(fo, "_git", side_effect=fetch_brings_nothing_once):
+            checks = self.worktree_checks(self.apply())
+        reason = r"origin/main [0-9a-f]{40} is not here after git fetch origin main"
+        self.assertEqual(checks["worktree thing-lane3"].status, fo.FAIL, checks)
+        self.assertRegex(checks["worktree thing-lane3"].detail, rf"^not created: {reason}")
+        self.assertEqual(checks["worktree thing-lane2"].status, fo.FAIL, checks)
+        self.assertRegex(checks["worktree thing-lane2"].detail, rf"^not advanced: {reason}")
+        self.assertFalse([c for c in calls if c[:2] == ["worktree", "add"] or c[:1] == ["checkout"]],
+                         calls)
+        self.assertFalse(self.lane3.exists())
+        self.assertEqual(self.head(self.lane2), before)
+
+    def _t10_pair(self, root: Path):
+        """An upstream with commits a then b on main, and a clone holding b."""
+        def g(*args, cwd):
+            return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],
+                                  cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        up = root / "up"
+        up.mkdir()
+        g("init", "-q", "-b", "main", cwd=up)
+        (up / "f").write_text("1")
+        g("add", "-A", cwd=up)
+        g("commit", "-qm", "a", cwd=up)
+        a = g("rev-parse", "HEAD", cwd=up)
+        (up / "f").write_text("2")
+        g("commit", "-qam", "b", cwd=up)
+        b = g("rev-parse", "HEAD", cwd=up)
+        g("clone", "-q", str(up), str(root / "clone"), cwd=root)
+        return g, up, root / "clone", a, b
+
+    def _temp_refs(self, g, clone) -> str:
+        return g("for-each-ref", "refs/forge-onboard/", cwd=clone)
+
+    def test_t10_a_force_push_between_ls_remote_and_fetch_returns_the_fetched_tip(self) -> None:
+        """Reforge epoch 2 (harmonic-forge#1650): the clone already holds b,
+        ls-remote reports b, then origin's main is force-pushed back to a
+        before the fetch. The SHA returned is the one the fetch read (a), never
+        the ls-remote SHA checked against local objects; no temporary ref is
+        left behind."""
+        with tempfile.TemporaryDirectory() as tmp:
+            g, up, clone, a, b = self._t10_pair(Path(tmp))
+            real_git = fo._git
+
+            def force_push_during_fetch(args, cwd):
+                if args[:1] == ["fetch"]:
+                    g("reset", "-q", "--hard", a, cwd=up)
+                return real_git(args, cwd)
+
+            with mock.patch.object(fo, "_git", side_effect=force_push_during_fetch):
+                self.assertEqual(fo.resolve_remote_main(clone, fetch=True), (a, ""))
+            self.assertEqual(self._temp_refs(g, clone), "")
+
+    def test_t11_fetch_head_overwritten_after_the_fetch_does_not_change_the_result(self) -> None:
+        """The pass-2 survivor: another fetch overwriting FETCH_HEAD after the
+        resolver's fetch, with a ref holding the commit origin dropped, never
+        reaches the result, because FETCH_HEAD is never read."""
+        with tempfile.TemporaryDirectory() as tmp:
+            g, up, clone, a, b = self._t10_pair(Path(tmp))
+            g("branch", "keep-b", b, cwd=up)
+            g("reset", "-q", "--hard", a, cwd=up)  # origin's main drops b
+            real_git = fo._git
+
+            def concurrent_fetch(args, cwd):
+                result = real_git(args, cwd)
+                if args[:1] == ["fetch"]:
+                    g("fetch", "-q", "origin", "refs/heads/keep-b", cwd=clone)  # FETCH_HEAD = b
+                return result
+
+            with mock.patch.object(fo, "_git", side_effect=concurrent_fetch):
+                self.assertEqual(fo.resolve_remote_main(clone, fetch=True), (a, ""))
+            self.assertEqual(g("rev-parse", "FETCH_HEAD", cwd=clone), b)
+            self.assertEqual(self._temp_refs(g, clone), "")
+
+    def test_t12_a_failed_fetch_removes_the_temporary_ref(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            g, up, clone, a, b = self._t10_pair(Path(tmp))
+            real_git = fo._git
+
+            def fetch_writes_then_fails(args, cwd):
+                result = real_git(args, cwd)
+                if args[:1] == ["fetch"]:
+                    return subprocess.CompletedProcess(args, 1, "", "simulated network drop")
+                return result
+
+            with mock.patch.object(fo, "_git", side_effect=fetch_writes_then_fails):
+                sha, reason = fo.resolve_remote_main(clone, fetch=True)
+            self.assertIsNone(sha)
+            self.assertIn("git fetch origin main failed: simulated network drop", reason)
+            self.assertEqual(self._temp_refs(g, clone), "")
+
+    def test_t7_a_gate_that_starts_during_the_resolve_is_never_checked_out_under(self) -> None:
+        """Preclose pass 1 survivor (hrse#1757 class): the resolve's ls-remote and
+        fetch run between the first safety pass and the checkout, so a Lane 3
+        gate that starts during them must still stop the write."""
+        self.make_up(stale_hooks=True)
+        self.make_clone()
+        self.git("worktree", "add", "-q", "--detach", str(self.lane2), "origin/main", cwd=self.clone)
+        before = self.head(self.lane2)
+        self.advance_up()
+        marker = Path(self.git("rev-parse", "--absolute-git-dir", cwd=self.lane2)) / "LANE3_ACTIVE"
+        real_git, calls = fo._git, []
+
+        def gate_starts_during_fetch(args, cwd):
+            calls.append(args)
+            if args[:1] == ["fetch"]:
+                marker.write_text(f"owner_pid={os.getpid()}\n", encoding="utf-8")
+            return real_git(args, cwd)
+
+        with mock.patch.object(fo, "_git", side_effect=gate_starts_during_fetch):
+            checks = self.worktree_checks(fo.advance_stale_worktrees(self.project(self.clone)))
+        self.assertTrue([c for c in calls if c[:1] == ["fetch"]], calls)  # the resolve did run
+        self.assertEqual(checks["worktree thing-lane2"].status, fo.FAIL, checks)
+        self.assertEqual(checks["worktree thing-lane2"].detail,
+                         f"stale, NOT advanced: LANE3_ACTIVE held by live pid {os.getpid()}")
+        self.assertFalse([c for c in calls if c[:1] == ["checkout"]], calls)
+        self.assertEqual(self.head(self.lane2), before)
+
+    def test_t8_an_unsafe_only_candidate_never_resolves_and_dry_run_says_not_advanced(self) -> None:
+        """The first safety pass (K8): with the only hook-stale worktree holding a
+        live gate, nothing is advanceable, so origin is never resolved, and a dry
+        run reports the first pass's verdict, never "would advance"."""
+        self.make_up(stale_hooks=True)
+        self.make_clone()
+        self.git("worktree", "add", "-q", "--detach", str(self.lane2), "origin/main", cwd=self.clone)
+        before = self.head(self.lane2)
+        self.advance_up()
+        marker = Path(self.git("rev-parse", "--absolute-git-dir", cwd=self.lane2)) / "LANE3_ACTIVE"
+        marker.write_text(f"owner_pid={os.getpid()}\n", encoding="utf-8")
+        with mock.patch.object(fo, "resolve_remote_main",
+                               side_effect=AssertionError("resolved")) as resolver:
+            checks = self.worktree_checks(
+                fo.advance_stale_worktrees(self.project(self.clone), dry_run=True))
+        resolver.assert_not_called()
+        self.assertEqual(list(checks), ["worktree thing-lane2"], checks)
+        self.assertEqual(checks["worktree thing-lane2"].status, fo.FAIL, checks)
+        self.assertEqual(checks["worktree thing-lane2"].detail,
+                         f"stale, NOT advanced: LANE3_ACTIVE held by live pid {os.getpid()}")
+        self.assertEqual(self.head(self.lane2), before)
+
+    def test_t9_a_tag_named_main_on_origin_never_stands_in_for_the_branch(self) -> None:  # K10
+        """Preclose pass 2 survivor: origin carries a tag `main` at an older
+        commit and `refs/heads/main` at B. A bare `fetch origin main` fetches the
+        tag, so B never arrives; the resolver must fetch the branch by full name."""
+        self.make_up()
+        old = self.git("rev-parse", "HEAD", cwd=self.up)
+        self.git("tag", "main", old, cwd=self.up)
+        self.make_clone()
+        fresh = self.advance_up()
+        self.assertNotEqual(fresh, old)
+        self.assertEqual(fo.resolve_remote_main(self.clone, fetch=True), (fresh, ""))
+        checks = self.worktree_checks(self.apply())
+        self.assertEqual([c.status for c in checks.values()], [fo.OK, fo.OK], checks)
+        self.assertEqual([self.head(self.lane2), self.head(self.lane3)], [fresh, fresh])
+
+    def test_t5_origin_with_no_main_creates_nothing(self) -> None:  # AC4
+        self.make_up()
+        self.make_clone()
+        self.git("branch", "-m", "main", "trunk", cwd=self.up)
+        checks = self.worktree_checks(self.apply())
+        for name in ("worktree thing-lane2", "worktree thing-lane3"):
+            self.assertEqual(checks[name].status, fo.FAIL, checks)
+            self.assertEqual(checks[name].detail,
+                             "not created: git ls-remote: origin has no main branch")
+        self.assertFalse(self.lane2.exists() or self.lane3.exists())
 
 
 class LaneTaskCheckTests(Base):

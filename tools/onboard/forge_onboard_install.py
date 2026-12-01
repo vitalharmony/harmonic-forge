@@ -55,7 +55,7 @@ import os
 import re
 import shutil
 import stat
-import subprocess
+import subprocess  # noqa: F401  (the tests patch `foi.subprocess.run`; `fo._git_raw` calls it)
 import sys
 from pathlib import Path
 
@@ -70,17 +70,16 @@ import worktree_table  # noqa: E402
 _LANE_SUFFIX = re.compile(r"(.+)-lane[0-9]+", re.DOTALL)
 WORKTREE_LANES = ("lane2", "lane3")
 _CHANGED = ("linked", "replaced", "created")
-#: `_git`'s returncode when git could not be launched at all.
-GIT_LAUNCH_FAILED = 127
-#: No prompt of any kind (gitcredentials(7)): `GIT_TERMINAL_PROMPT` gates only
-#: the terminal step, so askpass is disabled outright, ssh never uses one, and
-#: Git Credential Manager is non-interactive. `GIT_SSH_COMMAND` is deliberately
-#: not set: it would override an adopter's `core.sshCommand`.
 #: `git worktree list --porcelain -z` (git 2.36).
 MIN_GIT = (2, 36)
-_SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
-NON_INTERACTIVE_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false",
-                       "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "false"}
+#: The non-interactive runner lives in `forge_onboard` (harmonic-forge#1650),
+#: beside `resolve_remote_main`, so there is one copy; these are aliases.
+GIT_LAUNCH_FAILED = fo.GIT_LAUNCH_FAILED
+_SHA = fo._SHA
+NON_INTERACTIVE_ENV = fo.NON_INTERACTIVE_ENV
+_git_raw = fo._git_raw
+_git = fo._git
+_why = fo._why
 
 
 class InstallError(Exception):
@@ -96,32 +95,6 @@ def _checker():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def _git_raw(args: list[str], cwd: Path | None) -> subprocess.CompletedProcess:
-    """Never raises; stdout and stderr are BYTES, exactly as git wrote them
-    (harmonic-forge#1532 reforge, S2). `start_new_session` detaches git (and
-    any ssh it runs) from the controlling terminal, which `stdin=DEVNULL`
-    alone does not. `cwd=None` passes no `-C` (`git version`)."""
-    cmd = ["git", *(["-C", str(cwd)] if cwd is not None else []), *args]
-    try:
-        return subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL,
-                              env={**os.environ, **NON_INTERACTIVE_ENV}, start_new_session=True)
-    except OSError as exc:
-        return subprocess.CompletedProcess(cmd, GIT_LAUNCH_FAILED, b"", f"cannot run git: {exc}".encode())
-
-
-def _git(args: list[str], cwd: Path | None) -> subprocess.CompletedProcess:
-    """`_git_raw`, decoded with no newline translation (S3): `text=True`
-    would turn a CR in a path into an LF."""
-    proc = _git_raw(args, cwd)
-    return subprocess.CompletedProcess(proc.args, proc.returncode,
-                                       proc.stdout.decode("utf-8", "surrogateescape"),
-                                       proc.stderr.decode("utf-8", "surrogateescape"))
-
-
-def _why(proc: subprocess.CompletedProcess) -> str:
-    return (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
 
 
 def _lstat(path: Path) -> os.stat_result | None:
@@ -249,35 +222,13 @@ def _outcome_check(path: Path, outcome: worktree_table.Outcome) -> Check | None:
 
 
 def _reach_origin_main(repo: Path, *, dry_run: bool) -> str:
-    """Before any write, the SHA the worktrees are cut at: origin's
-    `refs/heads/main` as `git ls-remote` reports it (exact ref name, one
-    line, a full SHA). A real run then fetches it and proves the commit is
-    here; a dry run never fetches. If origin is force-pushed between the two,
-    `cat-file -e` fails (InstallError); if it is fast-forwarded, the old
-    commit still arrives as an ancestor and is the one used."""
-    def fail(why: str) -> InstallError:
-        return InstallError(f"{why} in {repo}; lane worktrees are cut from origin/main -- nothing was written")
-
-    proc = _git(["ls-remote", "--exit-code", "origin", "refs/heads/main"], repo)
-    if proc.returncode == 2:
-        raise fail("git ls-remote: origin has no main branch")
-    if proc.returncode != 0:
-        raise fail(f"git ls-remote --exit-code origin refs/heads/main failed: {_why(proc)}")
-    exact = [line.split("\t", 1)[0] for line in proc.stdout.splitlines()
-             if line.split("\t", 1)[1:] == ["refs/heads/main"]]
-    if not exact:
-        raise fail("git ls-remote: origin has no main branch")
-    if len(exact) != 1 or not _SHA.match(exact[0]):
-        raise fail(f"git ls-remote printed {proc.stdout!r} for refs/heads/main")
-    sha = exact[0]
-    if dry_run:
-        return sha
-    proc = _git(["fetch", "-q", "origin", "main"], repo)
-    if proc.returncode != 0:
-        raise fail(f"git fetch origin main failed: {_why(proc)}")
-    proc = _git(["cat-file", "-e", f"{sha}^{{commit}}"], repo)
-    if proc.returncode != 0:
-        raise fail(f"origin/main {sha} is not here after git fetch origin main ({_why(proc)})")
+    """Before any write, the SHA the worktrees are cut at:
+    `forge_onboard.resolve_remote_main` (harmonic-forge#1650), the one
+    resolver `--apply` uses too. A dry run never fetches. Its `_git` is this
+    module's, looked up at call time."""
+    sha, reason = fo.resolve_remote_main(repo, fetch=not dry_run, git=_git)
+    if sha is None:
+        raise InstallError(f"{reason} in {repo}; lane worktrees are cut from origin/main -- nothing was written")
     return sha
 
 

@@ -586,7 +586,9 @@ class OriginSha(InstallBase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.heads(), [main, main])
 
-    def test_fast_forward_between_ls_remote_and_fetch_lands_on_the_proved_sha(self):
+    def test_fast_forward_between_ls_remote_and_fetch_lands_on_the_fetched_tip(self):
+        """harmonic-forge#1650 reforge epoch 2: the SHA is the one the fetch
+        read, so a fast-forward since the ls-remote lands on the new tip."""
         proved, real, moved = self.origin_main(), foi._git, []
 
         def racing_fetch(args, cwd):
@@ -598,7 +600,18 @@ class OriginSha(InstallBase):
             code, out, err = self.run_main()
         self.assertEqual(code, 0, out + err)
         self.assertNotEqual(moved[0], proved)
-        self.assertEqual(self.heads(), [proved, proved])
+        self.assertEqual(self.heads(), [moved[0], moved[0]])
+
+    def test_preflight_uses_the_shared_resolver(self):  # harmonic-forge#1650 AC5 (T6)
+        older = self.origin_main()
+        self.advance_origin()
+        with mock.patch.object(foi.fo, "resolve_remote_main", return_value=(older, "")) as resolver:
+            code, out, err = self.run_main()
+        self.assertEqual(code, 0, out + err)
+        resolver.assert_called_once()
+        self.assertEqual(resolver.call_args.kwargs["fetch"], True)
+        self.assertEqual(self.heads(), [older, older])
+        self.assertIn(f"detached at {older[:12]} (origin/main)", out)
 
     def test_dry_run_names_the_sha_and_never_fetches(self):
         real, calls = foi._git, []

@@ -41,6 +41,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -151,11 +152,13 @@ class WorktreeCurrency:
     failing: bool
 
 
-def worktree_commit_currency(path: Path) -> WorktreeCurrency:
-    """One worktree's commit currency against `origin/main`
-    (harmonic-forge#746 AC1/AC3/AC4/AC5).
+def worktree_commit_currency(path: Path, sha: str) -> WorktreeCurrency:
+    """One worktree's commit currency against origin's main
+    (harmonic-forge#746 AC1/AC3/AC4/AC5), given as `sha`
+    (harmonic-forge#1650): the commit `resolve_remote_main` proved, never the
+    name `origin/main`, which reads the local tracking ref.
 
-    Caller fetches first (`check_worktrees` does) -- this never fetches
+    Caller resolves and fetches first (`check_worktrees` does) -- this never fetches
     itself, so repeated verify runs stay read-only and cheap, matching
     `_worktree_is_safe_to_advance`'s own read-only contract. This function
     never writes to the worktree either way; "detected" and "advanced" are
@@ -207,8 +210,8 @@ def worktree_commit_currency(path: Path) -> WorktreeCurrency:
     on_branch = head_ref[0] == 0
     branch = head_ref[1].strip().removeprefix("refs/heads/") if on_branch else None
 
-    behind = _run(["git", "-C", str(path), "rev-list", "--count", "HEAD..origin/main"])
-    ahead = _run(["git", "-C", str(path), "rev-list", "--count", "origin/main..HEAD"])
+    behind = _run(["git", "-C", str(path), "rev-list", "--count", f"HEAD..{sha}"])
+    ahead = _run(["git", "-C", str(path), "rev-list", "--count", f"{sha}..HEAD"])
     if behind[0] != 0 or ahead[0] != 0:
         return WorktreeCurrency("unreadable",
                                 "could not compute ahead/behind origin/main", True)
@@ -278,14 +281,18 @@ def check_worktrees(project: Project) -> Check:
     # fetch failure meant every worktree was silently compared against
     # whatever origin/main ref happened to already be on disk -- a stale
     # ref made 90-behind worktrees compute "0 behind" and read green).
-    fetched = _run(["git", "-C", str(project.checkout), "fetch", "-q", "origin", "main"])
-    if fetched[0] != 0:
+    # harmonic-forge#1650: and counted against the SHA origin's main resolves
+    # to, never the local `refs/remotes/origin/main`, which a fetch refreshes
+    # only when the clone's refspec covers main (absent in a single-branch
+    # clone of another branch).
+    sha, reason = resolve_remote_main(project.checkout, fetch=True)
+    if sha is None:
         return Check("lane worktrees", FAIL,
-                     f"{lanes} present; could not fetch origin/main: {fetched[1]}")
+                     f"{lanes} present; could not fetch origin/main: {reason}")
     findings = []
     failing = False
     for path in project.worktrees:
-        currency = worktree_commit_currency(path)
+        currency = worktree_commit_currency(path, sha)
         findings.append(f"{path.name}: {currency.detail}")
         failing = failing or currency.failing
     detail = f"{lanes} present; " + "; ".join(findings)
@@ -983,6 +990,119 @@ def _run(cmd: list[str]) -> tuple[int, str]:
     return result.returncode, (result.stderr or result.stdout).strip()
 
 
+# --- The non-interactive git runner and origin's main (harmonic-forge#1650) --
+# Moved here from `forge_onboard_install.py` (harmonic-forge#1532), which
+# aliases these names: one runner and one resolver, never two copies.
+
+#: `_git`'s returncode when git could not be launched at all.
+GIT_LAUNCH_FAILED = 127
+#: A full object name: SHA-1 (40 hex) or SHA-256 (64 hex).
+_SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+#: No prompt of any kind (gitcredentials(7)): `GIT_TERMINAL_PROMPT` gates only
+#: the terminal step, so askpass is disabled outright, ssh never uses one, and
+#: Git Credential Manager is non-interactive. `GIT_SSH_COMMAND` is deliberately
+#: not set: it would override an adopter's `core.sshCommand`.
+NON_INTERACTIVE_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false",
+                       "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "false"}
+
+
+def _git_raw(args: list[str], cwd: Path | None) -> subprocess.CompletedProcess:
+    """Never raises; stdout and stderr are BYTES, exactly as git wrote them
+    (harmonic-forge#1532 reforge, S2). `start_new_session` detaches git (and
+    any ssh it runs) from the controlling terminal, which `stdin=DEVNULL`
+    alone does not. `cwd=None` passes no `-C` (`git version`)."""
+    cmd = ["git", *(["-C", str(cwd)] if cwd is not None else []), *args]
+    try:
+        return subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL,
+                              env={**os.environ, **NON_INTERACTIVE_ENV}, start_new_session=True)
+    except OSError as exc:
+        return subprocess.CompletedProcess(cmd, GIT_LAUNCH_FAILED, b"", f"cannot run git: {exc}".encode())
+
+
+def _git(args: list[str], cwd: Path | None) -> subprocess.CompletedProcess:
+    """`_git_raw`, decoded with no newline translation (S3): `text=True`
+    would turn a CR in a path into an LF."""
+    proc = _git_raw(args, cwd)
+    return subprocess.CompletedProcess(proc.args, proc.returncode,
+                                       proc.stdout.decode("utf-8", "surrogateescape"),
+                                       proc.stderr.decode("utf-8", "surrogateescape"))
+
+
+def _why(proc: subprocess.CompletedProcess) -> str:
+    return (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
+
+
+def resolve_remote_main(repo: Path, *, fetch: bool, git=None) -> tuple[str | None, str]:
+    """`(sha, "")`, or `(None, reason)`; never raises (harmonic-forge#1650).
+
+    Without `fetch`: origin's `refs/heads/main` as `git ls-remote` reports it
+    (exact ref name, one line, a full SHA). With `fetch`: the same ls-remote
+    runs first (its failures name a missing branch), then origin's
+    `refs/heads/main` is fetched into a per-call temporary ref, and the SHA
+    returned is that ref's, peeled with `rev-parse --verify <ref>^{commit}`
+    (which proves the commit is here);
+    the temporary ref is always deleted. That is origin's main as this fetch
+    read it, with its objects here. The local `refs/remotes/origin/main` and
+    FETCH_HEAD are never read: the first can be stale or absent (a
+    single-branch clone, harmonic-forge#322), and both are shared with any
+    other fetch in the checkout.
+
+    `git` is the runner, looked up at call time (`_git` by default); the
+    installer passes its own module's name so a test patching it still
+    reaches this function."""
+    git = git or _git
+    proc = git(["ls-remote", "--exit-code", "origin", "refs/heads/main"], repo)
+    if proc.returncode == 2:
+        return None, "git ls-remote: origin has no main branch"
+    if proc.returncode != 0:
+        return None, f"git ls-remote --exit-code origin refs/heads/main failed: {_why(proc)}"
+    exact = [line.split("\t", 1)[0] for line in proc.stdout.splitlines()
+             if line.split("\t", 1)[1:] == ["refs/heads/main"]]
+    if not exact:
+        return None, "git ls-remote: origin has no main branch"
+    if len(exact) != 1 or not _SHA.match(exact[0]):
+        return None, f"git ls-remote printed {proc.stdout!r} for refs/heads/main"
+    sha = exact[0]
+    if not fetch:
+        return sha, ""
+    # Reforge epoch 2 (harmonic-forge#1650 sticky-wicket REFORGE): the SHA
+    # returned is the one THIS fetch wrote, into a ref no other process
+    # writes, never the ls-remote SHA checked afterwards against shared state
+    # (a local object, FETCH_HEAD). The source is the full ref name, never
+    # bare `main`, which resolves in DWIM order and fetches a tag `main` in
+    # place of the branch. If origin's main moved since the ls-remote, the
+    # fetched commit is its current tip and is the one returned; that is not
+    # an error. A move after this fetch is outside what a client can see.
+    temp_ref = f"refs/forge-onboard/resolve/{uuid.uuid4().hex}"
+    try:
+        proc = git(["fetch", "-q", "--no-tags", "origin", f"+refs/heads/main:{temp_ref}"], repo)
+        if proc.returncode != 0:
+            return None, f"git fetch origin main failed: {_why(proc)}"
+        proc = git(["rev-parse", "--verify", "-q", f"{temp_ref}^{{commit}}"], repo)
+        fetched = proc.stdout.strip() if proc.returncode == 0 else ""
+        if not _SHA.match(fetched):
+            return None, (f"origin/main {sha} is not here after git fetch origin main "
+                          f"({_why(proc) if proc.returncode else 'no fetched ref'})")
+        # `rev-parse --verify <ref>^{commit}` peels to a commit object that is
+        # here, so no separate presence check is needed.
+        return fetched, ""
+    finally:
+        git(["update-ref", "-d", temp_ref], repo)
+
+
+def remote_main_resolver(repo: Path, *, fetch: bool):
+    """A closure resolving origin's main at most once, on first use, and
+    caching the `(sha, reason)` pair, failure included: a run that found
+    origin's main unreachable never retries and writes on a later call."""
+    cache: list[tuple[str | None, str]] = []
+
+    def resolve() -> tuple[str | None, str]:
+        if not cache:
+            cache.append(resolve_remote_main(repo, fetch=fetch))
+        return cache[0]
+    return resolve
+
+
 def _worktree_is_safe_to_advance(path: Path,
                                  now: float | None = None) -> tuple[bool, str]:
     """Clean, detached, and not holding a live Lane 3 gate.
@@ -1037,8 +1157,8 @@ def _worktree_is_safe_to_advance(path: Path,
     return True, "clean, detached, no live gate"
 
 
-def advance_stale_worktrees(project: Project,
-                            dry_run: bool = False) -> list[Check]:
+def advance_stale_worktrees(project: Project, dry_run: bool = False,
+                            resolve=None) -> list[Check]:
     """Fast-forward worktrees whose own settings.json is stale.
 
     harmonic-forge#560 preclose. `.claude/settings.json` is TRACKED, so every
@@ -1050,22 +1170,50 @@ def advance_stale_worktrees(project: Project,
 
     That is not a #560-specific problem. Any tracked configuration a merge
     changes has the same shape; #560 is just where it became visible.
+
+    The target is the SHA `resolve()` names (harmonic-forge#1650), never the
+    name `origin/main`, which resolves through the local tracking ref. `apply()`
+    passes its own cached resolver; a direct caller gets a fresh one.
+
+    Order (harmonic-forge#1650 preclose): the first safety pass only decides
+    whether anything is advanceable, so a run with nothing to advance makes no
+    network call. Resolving (ls-remote, fetch) comes next, and the safety check
+    runs AGAIN immediately before each checkout, with no network call between
+    that check and the write: a Lane 3 gate that started during the fetch is
+    seen (hrse#1757 class).
     """
+    if resolve is None:
+        resolve = remote_main_resolver(project.checkout, fetch=not dry_run)
     done: list[Check] = []
     declared = {path.name: path for path in project.worktrees}
+    candidates: list[tuple[str, Path]] = []
     for name in stale_worktree_hook_gaps(project):
         path = declared[name]
         safe, why = _worktree_is_safe_to_advance(path)
         if not safe:
             done.append(Check(f"worktree {name}", FAIL, f"stale, NOT advanced: {why}"))
             continue
-        if dry_run:
-            done.append(Check(f"worktree {name}", OK, "would advance to origin/main"))
+        candidates.append((name, path))
+    if not candidates:
+        return done
+    sha, reason = resolve()
+    for name, path in candidates:
+        if sha is None:
+            done.append(Check(f"worktree {name}", FAIL, f"not advanced: {reason}"))
             continue
-        code, err = _run(["git", "-C", str(path), "checkout", "-q", "--detach",
-                          "origin/main"])
-        done.append(Check(f"worktree {name}", OK if code == 0 else FAIL,
-                          "advanced to origin/main" if code == 0 else err))
+        if dry_run:
+            done.append(Check(f"worktree {name}", OK, f"would advance to {sha[:12]}"))
+            continue
+        # The check the write relies on: after the resolve, before the
+        # checkout, nothing between them touches the network.
+        safe, why = _worktree_is_safe_to_advance(path)
+        if not safe:
+            done.append(Check(f"worktree {name}", FAIL, f"stale, NOT advanced: {why}"))
+            continue
+        proc = _git(["checkout", "-q", "--detach", sha], path)
+        done.append(Check(f"worktree {name}", OK if proc.returncode == 0 else FAIL,
+                          f"advanced to {sha[:12]} (origin/main)" if proc.returncode == 0
+                          else _why(proc)))
     return done
 
 
@@ -1136,24 +1284,32 @@ def apply(project: Project, dry_run: bool = False) -> list[Check]:
     if project.checkout is None or not (project.checkout / ".git").exists():
         return [Check("apply", SKIP, "no checkout to act on")]
 
+    # origin's main, resolved at most once and only when a write needs it
+    # (harmonic-forge#1650): a run with nothing to create or advance makes no
+    # network call, and a failure is cached so no later step writes anyway.
+    resolve = remote_main_resolver(project.checkout, fetch=not dry_run)
     for path in project.worktrees:
         if path.exists():
             done.append(Check(f"worktree {path.name}", OK, "already present"))
             continue
-        if dry_run:
-            done.append(Check(f"worktree {path.name}", OK, f"would create {path}"))
+        sha, reason = resolve()
+        if sha is None:
+            done.append(Check(f"worktree {path.name}", FAIL, f"not created: {reason}"))
             continue
-        # Detached, from `origin/main`: a lane worktree is a session's working
-        # directory, not a branch owner. Attaching a branch here is what makes
-        # two lanes fight over one ref.
-        code, err = _run(["git", "-C", str(project.checkout), "worktree", "add",
-                          "--detach", str(path), "origin/main"])
-        done.append(Check(f"worktree {path.name}", OK if code == 0 else FAIL,
-                          "created" if code == 0 else err))
+        if dry_run:
+            done.append(Check(f"worktree {path.name}", OK, f"would create {path} at {sha[:12]}"))
+            continue
+        # Detached, at origin's main SHA: a lane worktree is a session's
+        # working directory, not a branch owner. Attaching a branch here is
+        # what makes two lanes fight over one ref.
+        proc = _git(["worktree", "add", "--detach", str(path), sha], project.checkout)
+        done.append(Check(f"worktree {path.name}", OK if proc.returncode == 0 else FAIL,
+                          f"created detached at {sha[:12]} (origin/main)" if proc.returncode == 0
+                          else _why(proc)))
 
     # A worktree that EXISTS but carries stale tracked config is invisible to
     # the loop above, which only ever creates missing ones.
-    done.extend(advance_stale_worktrees(project, dry_run=dry_run))
+    done.extend(advance_stale_worktrees(project, dry_run=dry_run, resolve=resolve))
 
     done.extend(apply_lane_tasks(project, dry_run=dry_run))
     done.extend(forge_onboard_identity.apply_identity(project, Check, dry_run=dry_run))
