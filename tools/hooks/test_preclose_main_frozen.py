@@ -38,9 +38,10 @@ import preclose_main_table  # noqa: E402
 MAIN = "178ba5f76eca2c3f900617af15f503873ef257c0"
 #: Post-verdict survivor 2: the regeneration compares only the table's own keys,
 #: so the key set itself is pinned. Adding a key updates both on purpose.
-#: harmonic-forge#1712 added `gh api repos/o/r/issues/5 --jq .body > /tmp/x.md`.
-KEY_COUNT = 844
-KEYS_SHA256 = "e23007459b3b54070e7ade961397db86763709e33256337b329ba879dff0d2bc"
+#: harmonic-forge#1712 added `gh api repos/o/r/issues/5 --jq .body > /tmp/x.md`
+#: and its redirect-stripped form `gh api repos/o/r/issues/5 --jq .body`.
+KEY_COUNT = 845
+KEYS_SHA256 = "fce35afd927fccc88c3a0d598f9ae5aedb782c759c4539ca186e9aee86e18fa4"
 UNDECIDED = (None, "", "issue", False)
 
 

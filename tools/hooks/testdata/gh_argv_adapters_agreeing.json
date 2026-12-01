@@ -535,6 +535,7 @@
    "gh api -XPUT repos/o/r/pulls/8/merge",
    "gh api repos/:owner/:repo/issues/5",
    "gh api repos/o/r/issues/5",
+   "gh api repos/o/r/issues/5 --jq .body",
    "gh issue close 1269 --repo vitalharmony/hrse --reason 'not planned'",
    "gh issue close 1433 --repo vitalharmony/harmonic-forge",
    "gh issue close 1433 --repo vitalharmony/harmonic-forge --duplicate-of 1400",

@@ -102,6 +102,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -115,6 +116,7 @@ from hook_identity import (  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gh_argv_adapters as A  # noqa: E402
+import shell_parse  # noqa: E402
 from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
 
 #: harmonic-forge#1433 (sticky-wicket PATCH, issuecomment-7002145817): the
@@ -353,78 +355,69 @@ def find_gated_targets_exempt(command: str) -> list[tuple[str | None, str, str, 
     return targets
 
 
-#: harmonic-forge#1712: a shell redirect token as the segment splitter leaves it:
-#: a bare operator (`>`, `>>`, `2>`, `<`) or one with its target attached
-#: (`>out`, `2>/dev/null`, `2>&1`).
-_REDIRECT_RE = re.compile(r"^(?:\d+|&)?(?:>>?|<)(?:&?\S+)?$")
-_BARE_REDIRECT_RE = re.compile(r"^(?:\d+|&)?(?:>>?|<)$")
-
 REDIRECT_DENY = (
     "Blocked: a shell redirect (`>`, `>>`, `2>`) in this `gh` call is read as extra `gh` "
     "arguments, so this hook cannot prove the call is not a close. The call itself reads as "
     "a read: send the output through a pipe instead, e.g. `gh api … | tee <path>` "
     "(harmonic-forge#1712).")
+#: harmonic-forge#1712: the redirects bash removes from argv that the stripped
+#: command may drop. A heredoc, a here-string or `<>` is outside it: a fault.
+_STRIPPABLE_REDIRECTS = frozenset({">", ">>", ">|", "<", ">&", "<&", "&>", "&>>"})
+_SHELL_SEPARATORS = frozenset({";", "&", "|", "&&", "||", "|&", ";;", "\n"})
+_SHELLS = frozenset({"bash", "sh", "zsh"})
 
 
-def _strip_redirects(tokens: list[str]) -> list[str]:
-    """`tokens` without shell redirects: a bare operator also drops the token after
-    it (its target), never reading past the segment; an attached one drops itself."""
-    kept: list[str] = []
-    skip = False
-    for token in tokens:
-        if skip:
-            skip = False
+def _without_redirects(command: str, depth: int = 0) -> tuple[str, int]:
+    """`command` rebuilt from `shell_parse.simple_commands` with every shell
+    redirect removed: the operator, its target and a descriptor the raw text
+    proves attached (`2>`). The shell parser decides what is a redirect, so a
+    quoted `'>out'` stays a literal argument and `>"/tmp/a b"` is one redirect.
+    A `bash|sh|zsh -c` payload (main's `_shell_payload` position) is rebuilt the
+    same way. Returns the text and how many redirects it removed. Raises on
+    anything it does not model (a parse error, a heredoc, a here-string, `<>`,
+    an output process substitution, depth past 8)."""
+    if depth > 8:
+        raise ValueError("nesting too deep")
+    if shell_parse.mask_heredoc_bodies(command) != command:
+        raise ValueError("heredoc")
+    words: list[str] = []
+    removed = 0
+    for item in shell_parse.simple_commands(command):
+        if isinstance(item, shell_parse.GroupMarker):
+            words.append("(" if item.kind == "open" else ")")
             continue
-        if _BARE_REDIRECT_RE.match(token):
-            skip = True
-            continue
-        if _REDIRECT_RE.match(token):
-            continue
-        kept.append(token)
-    return kept
-
-
-def _undecided(result) -> bool:
-    """The segment reading `find_gated_targets_exempt` turns into an empty-number target."""
-    return result.outcome in (A.UNPARSEABLE, A.UNPROVABLE) or bool(result.gated and not result.number)
+        if any(op not in _STRIPPABLE_REDIRECTS for op, _ in item.redirects):
+            raise ValueError("unmodelled redirect")
+        removed += len(item.redirects)
+        argv = [word for index, word in enumerate(item.argv) if index not in item.fd_candidates]
+        for index, word in enumerate(argv[:-2]):
+            if Path(word).name in _SHELLS and argv[index + 1] in {"-c", "-lc", "--command"}:
+                argv[index + 2], inner = _without_redirects(argv[index + 2], depth + 1)
+                removed += inner
+                break
+        words.extend(shlex.quote(word) for word in argv)
+        if item.sep_after in _SHELL_SEPARATORS:
+            words.append(item.sep_after)
+    return " ".join(words), removed
 
 
 def _redirect_only_unprovable(command: str) -> bool:
-    """harmonic-forge#1712 AC1: True only when every undecided `gh` segment of
-    `command` becomes a decided, non-gated read once its shell redirect tokens
-    are removed. Text only: never changes a decision; any fault is False, so
-    the existing deny text stands."""
+    """harmonic-forge#1712 AC1, decided by the real classifier: True only when
+    `find_gated_targets_exempt(command)` holds an undecided (empty-number)
+    target and the same command with its shell redirects removed
+    (`_without_redirects`, which must remove at least one redirect) holds no
+    target at all, undecided or gated. Text
+    only: never changes a decision. Any fault, on either call or in the strip,
+    is False, so the existing deny text stands; a fault `_gh_reading` turns
+    into an unparseable result is an undecided target, so it is False too."""
     try:
-        def walk(text: str) -> tuple[int, bool]:
-            segments = command_segments(text)
-            cleared, failed = 0, False
-            for raw in segments:
-                payload = _shell_payload(raw)
-                if payload is not None:
-                    inner_cleared, inner_failed = walk(payload)
-                    cleared, failed = cleared + inner_cleared, failed or inner_failed
-                    continue
-                reading = _gh_reading(raw)
-                if reading is None:
-                    continue
-                tokens, result = reading
-                if result.gated and result.repo is None and _mentions_gh_env(segments):
-                    failed = True
-                    continue
-                if not _undecided(result):
-                    continue
-                stripped = _strip_redirects(raw)
-                if stripped == list(raw):
-                    failed = True
-                    continue
-                again = _gh_reading(stripped)
-                if again is None or _undecided(again[1]) or again[1].gated:
-                    failed = True
-                    continue
-                cleared += 1
-            return cleared, failed
-        cleared, failed = walk(command)
-        return cleared > 0 and not failed
+        original = find_gated_targets_exempt(command)
+        if not original or not any(target[1] == "" for target in original):
+            return False
+        text, removed = _without_redirects(command)
+        if not removed:
+            return False
+        return find_gated_targets_exempt(text) == []
     except Exception:  # noqa: BLE001 - a fault keeps the existing deny text
         return False
 
