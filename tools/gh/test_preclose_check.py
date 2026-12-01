@@ -1629,6 +1629,7 @@ class OwnModelCallSiteTests(unittest.TestCase):
              patch.object(preclose, "local_patch_id", return_value="p"), \
              patch.object(preclose, "require_recorded_envelope"), \
              patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
+             patch.object(preclose, "envelope_digest", return_value="0" * 64), \
              patch.object(preclose, "compute_provenance", fake), \
              self.assertRaises(self._Stop):
             preclose.post_verdict(args)

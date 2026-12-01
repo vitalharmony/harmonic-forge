@@ -483,6 +483,30 @@ class BoundEnvelopeCallSiteTests(ScratchRepo):
         self.assertIn("already recorded", str(refused.exception))
         self.assertEqual(self.receipt_bytes(), before)
 
+    def test_post_verdict_refuses_an_envelope_an_earlier_pass_recorded(self) -> None:
+        """D87: an envelope whose digest an earlier pass stored (that entry
+        recording no call id) passes the binding check, but post-verdict never
+        takes the carve-out, so it is refused with nothing recorded; a fresh
+        envelope still records."""
+        pass_two = self.sticky_wicket()
+        reused = self.write_envelope(called_at=self.LATER)
+        path = preclose.receipt_path(REPO, ISSUE)
+        stored = json.loads(path.read_text())
+        entry = stored["pass_history"][0]
+        self.assertIsNone(entry.get("cross_family_call_id"))
+        entry["cross_family_envelope_sha256"] = preclose.envelope_digest(reused)
+        path.write_text(json.dumps(stored))
+        before = self.receipt_bytes()
+        with self.assertRaises(SystemExit) as refused:
+            self.run_post_verdict(pass_two, reused)
+        self.assertIn("already recorded on pass 1", str(refused.exception))
+        self.assertIn("Nothing recorded", str(refused.exception))
+        self.assertEqual(self.receipt_bytes(), before)
+        self.assertNotIn("post_verdict_check", self.receipt())
+        fresh = self.write_envelope(called_at=self.LATER)
+        self.run_post_verdict(pass_two, fresh)
+        self.assertEqual(self.receipt()["post_verdict_check"]["call_id"], self.call_id(fresh))
+
     def test_forced_complete_records_with_the_post_verdict_check_envelope(self) -> None:
         """AC5, sticky-wicket PATCH: the forced --complete at the check's head
         records with the check's own envelope, end to end."""

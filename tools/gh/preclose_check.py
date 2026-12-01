@@ -2026,6 +2026,7 @@ def post_verdict(args: argparse.Namespace) -> int:
     require_recorded_envelope(args.envelope)
     call_id, _carve = require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
                                              post_verdict=True)  # harmonic-forge#1699 AC3
+    refuse_reused_envelope(prior, envelope_digest(args.envelope), skip=False)  # harmonic-forge#1699 D87
     provenance = compute_provenance(args.envelope, False, getattr(args, "own_model", None))
     check_provenance(True, provenance)
     # This check IS the one refuter, so it has no in-family fallback: a
