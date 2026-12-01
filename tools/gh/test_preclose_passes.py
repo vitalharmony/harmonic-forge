@@ -535,6 +535,39 @@ class BoundEnvelopeCallSiteTests(ScratchRepo):
         self.assertEqual((entry["sha"], entry["cross_family_call_id"]),
                          (head_a, self.call_id(original)))
 
+    def test_reforge_complete_never_takes_the_same_head_carve_out(self) -> None:
+        """Pass-3 survivor (D83): back at head A after passes at A and B, a
+        --complete --force --reforge starts a new epoch, so A's original
+        envelope is refused (nothing recorded, grant kept); a fresh one records."""
+        self.commit("scripts/a.py")
+        self.plan(tier="fast")
+        head_a = self.head()
+        original = self.write_envelope(called_at=self.LATER)
+        self.run_complete(original, [ANCHORED])
+        self.commit("scripts/b.py")
+        self.plan(tier="fast")
+        self.run_complete(self.write_envelope(called_at=self.LATER), [ANCHORED])
+        git("checkout", "-q", "--detach", head_a, cwd=self.repo)
+        self.plan(tier="fast", force=True, reforge=True)
+
+        def complete_reforge(envelope: str) -> None:
+            preclose.complete(_Args(repo=REPO, issue=ISSUE, base="base", head="HEAD",
+                                    findings=self.findings_file([]), envelope=envelope,
+                                    not_triggered=False, cross_family=False, force=True,
+                                    reforge=True, threat_model="good-faith"))
+
+        grant = self.grant_bytes()
+        with patch.object(preclose, "reserve_force_grant",
+                          wraps=preclose.reserve_force_grant) as reserve:
+            self.assert_refused("already recorded", lambda: complete_reforge(original))
+        reserve.assert_not_called()
+        self.assertEqual(self.grant_bytes(), grant)
+        fresh = self.write_envelope(called_at=self.LATER)
+        complete_reforge(fresh)
+        entry = self.receipt()["pass_history"][-1]
+        self.assertEqual((entry["sha"], entry["cross_family_call_id"]), (head_a, self.call_id(fresh)))
+        self.assertGreater(int(entry.get("epoch") or 0), 0)
+
     def test_forced_complete_refuses_a_superseded_call_a_same_head_pass_recorded(self) -> None:
         """Pass-2 survivor 4: superseding removes an id from the carve-out even
         when a forced --complete at the check's head also recorded it."""

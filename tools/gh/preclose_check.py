@@ -1433,9 +1433,12 @@ def complete(args: argparse.Namespace) -> int:
         require_recorded_envelope(args.envelope)
     envelope_sha = envelope_digest(args.envelope) if args.envelope else None
     # harmonic-forge#1699 AC3: the envelope is bound to this head, issue and
-    # pass; the --force carve-out is decided there, once, by call id.
+    # pass; the --force carve-out is decided there, once, by call id. A
+    # --reforge completion starts a new epoch, so it never takes the carve-out
+    # (D83): its review is a fresh cross-family call. With `carve` false, the
+    # #1641 digest check below runs too.
     call_id, carve = (require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
-                                             force=bool(args.force))
+                                             force=bool(args.force) and not reforge)
                       if args.envelope else (None, False))
     # harmonic-forge#1641 sticky-wicket PATCH (b): an envelope already recorded
     # on an earlier pass is not this pass's call. Required or not, refused
