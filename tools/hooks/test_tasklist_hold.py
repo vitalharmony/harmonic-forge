@@ -170,6 +170,19 @@ class PreToolUse(Base):
         self.assertEqual(verdict, "deny")
         self.assertIn("could not be read", reason)
 
+    def test_vitalharmony_unreadable_deny_never_names_the_closed_rename(self):
+        """harmonic-forge#1678 reforge pass 1: the closed-rename way out is for
+        an OTHER_ACCOUNT key only. An F key whose read fails gets the plain
+        deny, since its completion after a rename still needs a live read."""
+        self.entry(1, "F1112 — drafting")
+        failed = subprocess.CompletedProcess([], 1, "", "HTTP 502")
+        with mock.patch.object(hold.subprocess, "run", return_value=failed):
+            verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("could not be read", reason)
+        for text in ("F1112 — closed", "never infer", "harmonicarchitect"):
+            self.assertNotIn(text, reason)
+
     def test_other_account_key_denies_naming_account(self):
         self.entry(1, "K65 — L2D posted")
         self.entry(2, "K65 — closed", status="completed")
