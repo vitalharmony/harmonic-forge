@@ -1021,6 +1021,8 @@ path = "tools/gh/_preflight.py"
 [[library]]
 path = "tools/gh/_prod_run.py"
 [[library]]
+path = "tools/gh/_retest.py"
+[[library]]
 path = "tools/gh/_route_snapshot.py"
 [[library]]
 path = "tools/gh/_scenario_trace.py"
