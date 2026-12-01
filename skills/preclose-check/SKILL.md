@@ -279,7 +279,7 @@ A third pass never runs:
   <rec_base> <new_base> <pass-2 head>` (`<rec_base>` is the pass's recorded
   `merge_base_sha`, `<new_base>` is `git merge-base origin/main <base>`; the
   first NUL-separated field is the replay tree, the rest the conflicted
-  paths) and `git --literal-pathspecs diff <replay tree> <base> -- <paths>`
+  paths) and `git --literal-pathspecs diff --no-ext-diff <replay tree> <base> -- <paths>`
   — and pass that diff's output to the brief as an `--artifact` file beside
   `base..head`.
 

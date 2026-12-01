@@ -501,7 +501,8 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
                          new_base, rec_head, text=False)
         # D72: any diagnostic (an invalid marker-size, a driver warning) means
         # the replay is not the plain marker-written baseline D58 accepts.
-        if replay.stderr and replay.stderr.strip():
+        # D75: any byte at all, whitespace included (post-verdict survivor 1).
+        if replay.stderr:
             return ("git merge-tree printed a diagnostic during the replay ("
                     f"{replay.stderr.decode(errors='replace').strip()[:200]}): only a "
                     "diagnostic-free replay is accepted, so this needs a new pass or the "
@@ -554,7 +555,7 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
             if not _resolved_modes_ok(meta):
                 return (f"the resolution of {path} is not a regular text file of unchanged mode "
                         "(a gitlink, symlink or mode change).")
-        numstat = _git_paths(repo_dir, "--literal-pathspecs", "diff", "--numstat", "-z",
+        numstat = _git_paths(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--numstat", "-z",
                              "--no-renames", replay_tree, base, "--", *sorted(paths))
         for record in (f for f in numstat.split("\0") if f):
             if record.startswith("-\t"):
@@ -584,14 +585,15 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         # D58: every declared path is resolved, not just one; an aggregate
         # non-empty diff would accept a path still carrying the replay's markers.
         for path in sorted(paths):
-            one = run_git(repo_dir, "--literal-pathspecs", "diff", "--quiet", replay_tree, base,
+            one = run_git(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--quiet", replay_tree, base,
                           "--", path)
             if one.returncode == 0:
                 return (f"the resolution of {path} is identical to the unresolved replay "
                         "(its conflict markers were kept).")
             if one.returncode != 1:
                 return f"git diff --quiet of {path} failed."
-        diff = run_git(repo_dir, "--literal-pathspecs", "diff", replay_tree, base, "--",
+        # D75: git's own diff, never a configured external helper (post-verdict survivor 2).
+        diff = run_git(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", replay_tree, base, "--",
                        *sorted(paths), text=False)
         if diff.returncode != 0:
             return "git diff of the resolution failed."

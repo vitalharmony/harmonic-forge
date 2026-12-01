@@ -743,7 +743,7 @@ class ResolvedRebaseTests(ScratchRepo):
                                  rec_base["merge_base_sha"], new_base, rec_base["head_sha"]],
                                 cwd=self.repo, capture_output=True, text=True)
         tree = replay.stdout.split("\0")[0]
-        diff = subprocess.run(["git", "--literal-pathspecs", "diff", tree, twin, "--",
+        diff = subprocess.run(["git", "--literal-pathspecs", "diff", "--no-ext-diff", tree, twin, "--",
                                *paths], cwd=self.repo, capture_output=True, check=True)
         return hashlib.sha256(diff.stdout).hexdigest()
 
@@ -1166,6 +1166,34 @@ class ResolvedRebaseTests(ScratchRepo):
         (info / "attributes").write_text("shared.txt conflict-marker-size=notanumber\n")
         message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
         self.assertIn("printed a diagnostic during the replay", message)
+
+    def test_d75_whitespace_only_stderr_is_refused(self) -> None:
+        """D75 (post-verdict survivor 1): any stderr byte refuses, whitespace too."""
+        real = preclose_passes.run_git
+
+        def noisy(repo_dir, *args, **kw):
+            result = real(repo_dir, *args, **kw)
+            if args[:2] == ("merge-tree", "--write-tree") and "--name-only" not in args:
+                result = subprocess.CompletedProcess(result.args, result.returncode,
+                                                     result.stdout, b" \n")
+            return result
+        twin = self.scenario()
+        with patch.object(preclose_passes, "run_git", side_effect=noisy):
+            message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("printed a diagnostic during the replay", message)
+
+    def test_d75_a_configured_external_diff_never_runs(self) -> None:
+        """D75 (post-verdict survivor 2): the recorded resolution is git's own diff."""
+        ran = self.repo.parent / f"{self.repo.name}-extdiff-ran"
+        helper = self.repo.parent / f"{self.repo.name}-extdiff.sh"
+        helper.write_text(f"#!/bin/sh\ntouch {ran}\necho fake\n")
+        helper.chmod(0o755)
+        self.addCleanup(lambda: helper.unlink(missing_ok=True))
+        self.addCleanup(lambda: ran.unlink(missing_ok=True))
+        twin = self.scenario()
+        git("config", "diff.external", str(helper), cwd=self.repo)
+        self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
+        self.assertFalse(ran.exists(), "the configured external diff ran")
 
     def test_d72_diff_tree_never_honors_submodule_ignore(self) -> None:
         calls = []
