@@ -399,6 +399,23 @@ def _merge_config_refusal(repo_dir) -> str | None:
     return None
 
 
+def _textconv_config_refusal(repo_dir) -> str | None:
+    """None when no `diff.<name>.textconv` is configured in any scope, else a
+    refusal naming them (harmonic-forge#1662 D76). `git range-diff` pairs
+    commits from its own `git log -p`, which does not take --no-textconv, so
+    a configured filter would shape the pairing; the configuration is refused
+    rather than worked around."""
+    found = run_git(repo_dir, "config", "--get-regexp", r"^diff\..+\.textconv$")
+    if found.returncode not in (0, 1):
+        return "git config --get-regexp for diff.*.textconv failed."
+    keys = sorted({line.split(None, 1)[0] for line in found.stdout.splitlines() if line.strip()})
+    if keys:
+        return (f"the repo configures a textconv filter ({', '.join(keys)}): git range-diff "
+                "would pair commits through it, so this needs the filter unset or the "
+                "operator's call.")
+    return None
+
+
 def _no_merge_driver(repo_dir, paths) -> str | None:
     """None when no path in ``paths`` carries any `merge` attribute and the
     repo configures neither `merge.default` nor any `merge.<name>.driver`,
@@ -555,7 +572,7 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
             if not _resolved_modes_ok(meta):
                 return (f"the resolution of {path} is not a regular text file of unchanged mode "
                         "(a gitlink, symlink or mode change).")
-        numstat = _git_paths(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--numstat", "-z",
+        numstat = _git_paths(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z",
                              "--no-renames", replay_tree, base, "--", *sorted(paths))
         for record in (f for f in numstat.split("\0") if f):
             if record.startswith("-\t"):
@@ -568,7 +585,14 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
                 return f"git cat-file of the resolution of {path} failed."
             if b"\0" in blob.stdout:
                 return f"the resolution of {path} is binary (it contains a NUL byte)."
-        pairs = run_git(repo_dir, "range-diff", "--no-color", "-s", f"{rec_base}..{rec_head}",
+        # D76: the pairing compares git's own patches, never a filter's output.
+        # range-diff's internal `git log -p` runs a configured textconv even
+        # with --no-textconv (probed on git 2.56.1), so a configured one is
+        # refused before range-diff runs, as D72 refuses a merge driver.
+        textconv_refusal = _textconv_config_refusal(repo_dir)
+        if textconv_refusal:
+            return textconv_refusal
+        pairs = run_git(repo_dir, "range-diff", "--no-color", "--no-ext-diff", "--no-textconv", "-s", f"{rec_base}..{rec_head}",
                         f"{new_base}..{base}")
         if pairs.returncode != 0:
             return "git range-diff failed."
@@ -585,15 +609,16 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         # D58: every declared path is resolved, not just one; an aggregate
         # non-empty diff would accept a path still carrying the replay's markers.
         for path in sorted(paths):
-            one = run_git(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--quiet", replay_tree, base,
+            one = run_git(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--quiet", replay_tree, base,
                           "--", path)
             if one.returncode == 0:
                 return (f"the resolution of {path} is identical to the unresolved replay "
                         "(its conflict markers were kept).")
             if one.returncode != 1:
                 return f"git diff --quiet of {path} failed."
-        # D75: git's own diff, never a configured external helper (post-verdict survivor 2).
-        diff = run_git(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", replay_tree, base, "--",
+        # D75/D76: git's own diff of the resolved bytes: never a configured external
+        # helper (D75 survivor 2) nor a textconv filter (D76).
+        diff = run_git(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", replay_tree, base, "--",
                        *sorted(paths), text=False)
         if diff.returncode != 0:
             return "git diff of the resolution failed."

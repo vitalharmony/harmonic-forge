@@ -743,7 +743,7 @@ class ResolvedRebaseTests(ScratchRepo):
                                  rec_base["merge_base_sha"], new_base, rec_base["head_sha"]],
                                 cwd=self.repo, capture_output=True, text=True)
         tree = replay.stdout.split("\0")[0]
-        diff = subprocess.run(["git", "--literal-pathspecs", "diff", "--no-ext-diff", tree, twin, "--",
+        diff = subprocess.run(["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", tree, twin, "--",
                                *paths], cwd=self.repo, capture_output=True, check=True)
         return hashlib.sha256(diff.stdout).hexdigest()
 
@@ -1194,6 +1194,29 @@ class ResolvedRebaseTests(ScratchRepo):
         git("config", "diff.external", str(helper), cwd=self.repo)
         self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
         self.assertFalse(ran.exists(), "the configured external diff ran")
+
+    def test_d76_a_configured_textconv_is_refused_and_never_runs(self) -> None:
+        """D76: a configured textconv filter refuses before range-diff, so it never runs."""
+        ran = self.repo.parent / f"{self.repo.name}-textconv-ran"
+        helper = self.repo.parent / f"{self.repo.name}-textconv.sh"
+        helper.write_text(f"#!/bin/sh\ntouch {ran}\necho filtered\n")
+        helper.chmod(0o755)
+        self.addCleanup(lambda: helper.unlink(missing_ok=True))
+        self.addCleanup(lambda: ran.unlink(missing_ok=True))
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("shared.txt diff=filt\n")
+        git("config", "diff.filt.textconv", str(helper), cwd=self.repo)
+        message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn("configures a textconv filter (diff.filt.textconv)", message)
+        self.assertFalse(ran.exists(), "the configured textconv ran")
+
+    def test_d76_no_textconv_configured_still_records(self) -> None:
+        """D76 positive control: with no textconv configured the replay records."""
+        twin = self.scenario()
+        self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
 
     def test_d72_diff_tree_never_honors_submodule_ignore(self) -> None:
         calls = []
