@@ -499,6 +499,34 @@ def _config_entries(repo_dir, scope: str) -> list[tuple[str, str | None]] | str:
     return entries
 
 
+def _worktree_config_missing(repo_dir) -> bool:
+    """harmonic-forge#1662 D93: True when the per-worktree config file
+    (`git rev-parse --git-path config.worktree`) does not exist. A dangling
+    symlink there exists, so its failed read still refuses."""
+    path = _git_paths(repo_dir, "rev-parse", "--path-format=absolute", "--git-path",
+                      "config.worktree").removesuffix("\n")
+    return not os.path.lexists(path)
+
+
+def _ancestry_refusal(repo_dir) -> str | None:
+    """harmonic-forge#1662 D93: None when git reads the real parent links,
+    else a refusal. A shallow boundary or an `info/grafts` file rewrites the
+    ancestry git walks, so the merge base the replay starts from (and the
+    range range-diff pairs) could differ from the real history's."""
+    shallow = _git_out(repo_dir, "rev-parse", "--is-shallow-repository")
+    if shallow != "false":
+        return ("the repository is shallow (git rev-parse --is-shallow-repository: "
+                f"{shallow}): its ancestry can change the merge base, so this needs a full "
+                "clone or the operator's call (D93).")
+    common = _git_paths(repo_dir, "rev-parse", "--path-format=absolute",
+                        "--git-common-dir").removesuffix("\n")
+    grafts = os.path.join(common, "info", "grafts")
+    if os.path.lexists(grafts):
+        return (f"the repository has {grafts}: grafted parents can change the merge base, "
+                "so this needs the file removed or the operator's call (D93).")
+    return None
+
+
 def _config_refusal(repo_dir) -> str | None:
     """harmonic-forge#1662 D82 (replacing D78's block list): one read of the
     repo-local config, and of the worktree config when
@@ -520,6 +548,10 @@ def _config_refusal(repo_dir) -> str | None:
         return "git config could not read extensions.worktreeConfig as a boolean."
     if worktree_config.returncode == 0 and worktree_config.stdout.strip() != "false":
         worktree = _config_entries(repo_dir, "worktree")
+        # D93: with the extension on and no per-worktree file, the listing
+        # exits 128; that is an empty listing. Any other failure refuses.
+        if isinstance(worktree, str) and _worktree_config_missing(repo_dir):
+            worktree = []
         if isinstance(worktree, str):
             return worktree
         entries += worktree
@@ -543,8 +575,10 @@ def _attribute_refusal(repo_dir, paths) -> str | None:
     environment, so only the in-tree `.gitattributes` and `info/attributes`
     are consulted; `-a` prints only the attributes a path actually has.
     D88: the paths go on stdin, so a large changed set never meets an argv
-    limit."""
-    raw = _git_paths(repo_dir, "check-attr", "-a", "-z", "--stdin",
+    limit. D93: check-attr reads stdin paths relative to its working
+    directory, so it runs from the worktree top, where the paths are rooted."""
+    top = _git_paths(repo_dir, "rev-parse", "--show-toplevel").removesuffix("\n")
+    raw = _git_paths(top, "check-attr", "-a", "-z", "--stdin",
                      stdin=b"".join(os.fsencode(p) + b"\0" for p in sorted(paths)))
     fields = raw.split("\0")[:-1] if raw else []
     if len(fields) % 3:
@@ -638,6 +672,10 @@ def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_di
         config_refusal = _config_refusal(repo_dir)
         if config_refusal:
             return config_refusal
+        # D93: before any merge base is computed.
+        ancestry_refusal = _ancestry_refusal(repo_dir)
+        if ancestry_refusal:
+            return ancestry_refusal
         try:
             main_sha = _main_pin(repo_dir)
         except RuntimeError as error:

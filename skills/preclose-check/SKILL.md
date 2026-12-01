@@ -305,13 +305,15 @@ A third pass never runs:
   file/directory, binary, symlink and submodule conflicts, directory-rename
   and submodule notices, any attribute on a declared path (`git check-attr
   -a`, in-tree `.gitattributes` or `info/attributes`), and a declared path
-  left as the replay wrote it. Every git call it makes is isolated (operator
-  D82): `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`,
-  `GIT_CONFIG_COUNT`/`_KEY_*`/`_VALUE_*`, `GIT_EXTERNAL_DIFF`,
-  `GIT_DIFF_OPTS` and `GIT_ATTR_SOURCE` are dropped (D78); system and global
-  config and system attributes are cut off (`GIT_CONFIG_NOSYSTEM=1`,
-  `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM=1`, `HOME` and
-  `XDG_CONFIG_HOME` an empty directory); and `-c` pins every diff, merge and
+  left as the replay wrote it. A shallow repository, or one with an
+  `info/grafts` file, refuses before any merge base is computed (D93).
+  Every git call it makes is isolated (operator D82, D88): the environment
+  is built from nothing, so no inherited variable (`GIT_DIFF_OPTS`,
+  `GIT_EXTERNAL_DIFF`, any `GIT_CONFIG*`, `PATH` among them) reaches git;
+  system and global config and system attributes are cut off
+  (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`,
+  `GIT_ATTR_NOSYSTEM=1`, `HOME` and `XDG_CONFIG_HOME` an empty directory);
+  and `-c` pins every diff, merge and
   log setting that shapes the hashed bytes or runs a program to git's
   default (`core.fsmonitor`, `core.attributesFile`, `log.showSignature`, the
   diff prefixes, context, algorithm and order file, `merge.conflictStyle`,
@@ -323,9 +325,20 @@ A third pass never runs:
   `objectFormat` and `user.name`/`email`. Any other local key refuses,
   harmless or not (`core.hooksPath`, `push.autoSetupRemote`, a
   `submodule.*` or `filter.lfs.*` entry included), so run it from a
-  checkout whose local config holds only those. Run the two artifact
-  commands above with `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null`
-  too, or a global diff setting makes D92's hash check refuse.
+  checkout whose local config holds only those (with
+  `extensions.worktreeConfig` on and no `config.worktree` file, the
+  worktree listing is empty, D93). Run the two artifact commands above
+  exactly as the recorder runs git (D93): under `env -i` with only the
+  recorder's allowlisted variables (`_isolated_env` in
+  `tools/gh/preclose_passes.py`) and its `-c` pins (`_PINNED_CONFIG`), or
+  an inherited variable such as `GIT_DIFF_OPTS`, or a global diff setting,
+  changes the artifact's bytes and D92's hash check refuses. From the
+  worktree top, with `<empty dir>` a new empty directory and `<git
+  arguments>` each command's arguments after `git`:
+
+  ```sh
+  env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C TZ=UTC HOME=<empty dir> XDG_CONFIG_HOME=<empty dir> GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 git $(python3 -c 'import sys; sys.path[:0] = sys.argv[1:]; import preclose_passes as p; print(" ".join("-c " + pin for pin in p._PINNED_CONFIG))' "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh") <git arguments>
+  ```
 
   The post-verdict check is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names

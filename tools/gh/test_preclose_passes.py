@@ -1696,6 +1696,120 @@ class ResolvedRebaseTests(ScratchRepo):
                                     "GIT_ATTR_NOSYSTEM"})
         self.assertTrue(os.path.isabs(preclose_passes._trusted_git()))
 
+    # D93 (the seventh post-verdict check's four survivors).
+    def test_d93_a_shallow_repository_is_refused(self) -> None:
+        """pv7 survivor 1: a shallow boundary rewrites the ancestry the merge
+        base is read from. This one sits on the root commit (a no-op
+        boundary), so without the refusal the replay would record."""
+        twin = self.scenario()
+        root = subprocess.check_output(["git", "rev-list", "--max-parents=0", "HEAD"],
+                                       cwd=self.repo, text=True).split()[0]
+        (self.repo / ".git" / "shallow").write_text(root + "\n")
+        result = self._direct(twin)
+        self.assertIsInstance(result, str)
+        self.assertIn("the repository is shallow", result)
+
+    def test_d93_an_info_grafts_file_is_refused(self) -> None:
+        """pv7 survivor 1: grafted parents rewrite the ancestry. This graft
+        restates the head's real parent, so without the refusal the replay
+        would record."""
+        twin = self.scenario()
+        head = self.head()
+        parent = subprocess.check_output(["git", "rev-parse", f"{head}^"], cwd=self.repo,
+                                         text=True).strip()
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "grafts").write_text(f"{head} {parent}\n")
+        result = self._direct(twin)
+        self.assertIsInstance(result, str)
+        self.assertIn("info/grafts: grafted parents can change the merge base", result)
+
+    def test_d93_check_attr_from_a_subdirectory_reads_root_paths(self) -> None:
+        """pv7 survivor 2: check-attr resolves stdin paths against its working
+        directory; from a subdirectory a root-anchored attribute on
+        shared.txt would be missed."""
+        sub = self.repo / "nested" / "dir"
+        sub.mkdir(parents=True)
+        self._attributes("/shared.txt conflict-marker-size=20")
+        with tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                from_top = preclose_passes._attribute_refusal(self.repo, {"shared.txt"})
+                from_sub = preclose_passes._attribute_refusal(sub, {"shared.txt"})
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+        for message in (from_top, from_sub):
+            self.assertIsNotNone(message)
+            self.assertIn("path shared.txt carries git attributes (conflict-marker-size=20)",
+                          message)
+
+    def test_d93_worktree_config_on_with_no_worktree_file_is_an_empty_listing(self) -> None:
+        """pv7 survivor 3: `extensions.worktreeConfig=true` and no
+        config.worktree makes `git config --list --worktree` exit 128; that
+        is an empty listing. A real file is still read, and any other
+        failure (the path is a directory) still refuses."""
+        worktree = self.repo.parent / f"{self.repo.name}-wtcfg"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(worktree)]))
+        git("worktree", "add", "-q", str(worktree), "-b", "wtcfg", cwd=self.repo)
+        git("config", "extensions.worktreeConfig", "true", cwd=self.repo)
+        per_worktree = Path(subprocess.check_output(
+            ["git", "rev-parse", "--path-format=absolute", "--git-path", "config.worktree"],
+            cwd=worktree, text=True).strip())
+        self.assertFalse(per_worktree.exists())
+        with tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                listed = preclose_passes.run_git(worktree, "config", "--list", "--worktree")
+                self.assertEqual(listed.returncode, 128, listed.stderr)
+                self.assertIsNone(preclose_passes._config_refusal(worktree))
+                per_worktree.write_text("[gc]\n\tauto = 0\n")
+                self.assertIn("configures gc.auto (outside",
+                              preclose_passes._config_refusal(worktree) or "")
+                per_worktree.unlink()
+                per_worktree.mkdir()
+                # git fails to read it on the --local listing already.
+                self.assertRegex(preclose_passes._config_refusal(worktree) or "",
+                                 r"^git config --list --\w+ failed\.$")
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+
+    def test_d93_the_documented_artifact_commands_match_the_recorder(self) -> None:
+        """pv7 survivor 4: SKILL.md's artifact commands, run as written under
+        an inherited GIT_DIFF_OPTS, hash to what the recorder records; the
+        caller's own environment does not (the premise)."""
+        import hashlib
+        import shlex
+        skill = (HERE.parent.parent / "skills" / "preclose-check" / "SKILL.md").read_text()
+        blocks = [b for b in skill.split("```sh\n")[1:] if "<git arguments>" in b.split("```")[0]]
+        self.assertEqual(len(blocks), 1, "SKILL.md has no single artifact-command block")
+        template = blocks[0].split("```")[0].strip()
+        twin = self.scenario()
+        inherited = {"GIT_DIFF_OPTS": "--unified=9"}
+        recorded = self._direct(twin, inherited)
+        self.assertIsInstance(recorded, dict, f"refused: {recorded}")
+        with patch.dict(os.environ, inherited):
+            self.assertNotEqual(self.resolution_sha(twin), recorded["resolution_diff_sha256"])
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1][
+            "change_identity"]
+        new_base = subprocess.check_output(["git", "merge-base", "base", twin], cwd=self.repo,
+                                           text=True).strip()
+
+        def documented(args: list[str], empty: str) -> bytes:
+            command = template.replace("<empty dir>", shlex.quote(empty)) \
+                .replace("<git arguments>", shlex.join(args))
+            env = {**os.environ, **inherited,
+                   "HARMONIC_FORGE_ROOT": str(HERE.parent.parent)}
+            return subprocess.run(["bash", "-c", command], cwd=self.repo, env=env,
+                                  capture_output=True).stdout
+        with tempfile.TemporaryDirectory() as empty:
+            tree = documented(["merge-tree", "--write-tree", "--name-only", "--no-messages",
+                               "-z", "--merge-base", ident["merge_base_sha"], new_base,
+                               ident["head_sha"]], empty).split(b"\0")[0].decode()
+            diff = documented(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                               "--full-index", tree, twin, "--", "shared.txt"], empty)
+        self.assertTrue(diff)
+        self.assertEqual(hashlib.sha256(diff).hexdigest(), recorded["resolution_diff_sha256"])
+
     def test_d72_diff_tree_never_honors_submodule_ignore(self) -> None:
         calls = []
         real = preclose_passes._git_paths
