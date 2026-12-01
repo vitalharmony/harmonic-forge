@@ -369,9 +369,18 @@ REDIRECT_DENY = (
 #: an argument (reforge pass-1 survivors 4, 5).
 _REDIRECT_EXCLUDED = ("#", "`", "$", "<(", ">(", "<<", ">&", "<&", ">|", "&>", "\\")
 #: Condition 3: the token that starts a segment's tail, and the attached form
-#: `[0-9]*>PATH` / `[0-9]*>>PATH` (one token, PATH holds no `>`).
+#: `[0-9]*>PATH` / `[0-9]*>>PATH` (one token). PATH is a positive allowlist of
+#: path characters, never "holds no `>`": a target holding `<`, `;` or any other
+#: operator is a tail outside the closed set (reforge pass-2 survivor 1). A
+#: space reaches a token only through quoting (`>"/tmp/with space"`, pass-1
+#: survivor 7), so it is a path character here.
+_REDIRECT_PATH = r"[A-Za-z0-9._/+:@%,= -]+"
 _REDIRECT_START = re.compile(r"[0-9]*>", re.ASCII)
-_ATTACHED_REDIRECT = re.compile(r"[0-9]*>>?[^>]+", re.ASCII)
+_REDIRECT_TARGET = re.compile(_REDIRECT_PATH, re.ASCII)
+_ATTACHED_REDIRECT = re.compile(r"[0-9]*>>?" + _REDIRECT_PATH, re.ASCII)
+#: Condition 3's "a `gh api` read": the stripped call's method under gh's own
+#: rule (reforge pass-2 survivor 2: a non-gated POST is not a read).
+_READ_METHODS = ("GET", "HEAD")
 _DIGITS = "0123456789"
 _BLANKS = " \t\r\n"
 
@@ -388,7 +397,7 @@ def _redirect_tail(raw_tokens: list[str]) -> int | None:
     while index < len(raw_tokens):
         token = raw_tokens[index]
         if token in (">", ">>"):
-            if index + 1 >= len(raw_tokens) or not raw_tokens[index + 1] or ">" in raw_tokens[index + 1]:
+            if index + 1 >= len(raw_tokens) or not _REDIRECT_TARGET.fullmatch(raw_tokens[index + 1]):
                 return None
             index += 2
         elif _ATTACHED_REDIRECT.fullmatch(token):
@@ -457,7 +466,8 @@ def _redirect_only_unprovable(command: str) -> bool:
                 return False
             stripped = _gh_reading(raw_tokens[:start], strict=True)
             if (stripped is None or stripped[1].gated
-                    or stripped[1].outcome in (A.UNPARSEABLE, A.UNPROVABLE)):
+                    or stripped[1].outcome in (A.UNPARSEABLE, A.UNPROVABLE)
+                    or A.gh_argv.effective_method(A.gh_argv.parse(stripped[0][1:])) not in _READ_METHODS):
                 return False
             undecided += 1
             tail_redirects += sum(token.count(">") for token in raw_tokens[start:])

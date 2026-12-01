@@ -1115,6 +1115,31 @@ class RedirectDenyText(unittest.TestCase):
             f'{read} >> ""',
         )
 
+    def test_condition3_a_target_holding_another_operator_keeps_mains_text(self) -> None:
+        """Reforge pass-2 survivor 1: the target is a positive allowlist of path
+        characters, so an input redirect or separator inside it, attached or
+        separated, is a tail outside the closed set; the advice was never
+        promised there, and the advised form is still denied."""
+        read = self.READ
+        self._assert_all_mains_text(
+            f"{read} >out<input",                           # attached (cross-family)
+            f"{read} > out<input",                          # separated
+            f"{read} 2>err<input",
+        )
+        self.assertTrue(self._denied(run_hook(bash(f"{read} <input"))))
+
+    def test_condition3_a_non_gated_mutation_is_not_a_read(self) -> None:
+        """Reforge pass-2 survivor 2: D79 condition 3 names a `gh api` read, so a
+        non-gated POST (a comment post, by field flag or explicit method) with a
+        redirect keeps main's text instead of being called a read."""
+        comments = "gh api repos/o/r/issues/5/comments"
+        self._assert_all_mains_text(
+            f"{comments} -f body=test >out",
+            f"{comments} -X POST -f body=test > /tmp/x",
+            f"{comments} --input body.json > /tmp/x",
+        )
+        self._assert_redirect_text(f"{comments} -X GET > /tmp/x")
+
     # Condition 4: every raw `>` is a stripped tail `>`, plainly placed.
 
     def test_condition4_the_character_rule_keeps_mains_text(self) -> None:
