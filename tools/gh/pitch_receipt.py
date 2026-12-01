@@ -119,17 +119,19 @@ def refusal(repo: str, issue: int, labels: set[str]) -> str | None:
                                         "requires pitch-inspection before this handoff posts")
 
 
-def verdict_refusal(repo: str, issue: int, why: str) -> str | None:
+def verdict_refusal(repo: str, issue: int, why: str, trigger: str = "") -> str | None:
     """The receipt check every handoff-time trigger shares (harmonic-forge#1718):
-    `why` names the trigger that requires the verdict. None when a usable,
-    non-REFORGE verdict is recorded for the issue."""
+    `why` names the trigger that requires the verdict. `trigger` prefixes the
+    REFORGE refusal only, so it names its trigger too (trigger 6 passes
+    `R-0238 trigger 6: `; trigger 4 passes nothing and keeps its text byte for
+    byte). None when a usable, non-REFORGE verdict is recorded for the issue."""
     receipt = _usable(read(repo, issue), repo, issue)
     command = (f"python3 ~/harmonic-forge/tools/gh/pitch_receipt.py record --repo {repo} "
                f"--issue {issue} --verdict <VERDICT>")
     if receipt is None or receipt.get("verdict") not in VERDICTS:
         return f"{why}, and no verdict is recorded. Run the agent, then:\n  {command}"
     if receipt["verdict"] == "REFORGE":
-        return (f"pitch-inspection ruled REFORGE on {repo}#{issue}. Rework the design; a "
+        return (f"{trigger}pitch-inspection ruled REFORGE on {repo}#{issue}. Rework the design; a "
                 f"disputed verdict goes to the operator (R-0239), and the ruling is recorded with:\n"
                 f"  {command}")
     return None

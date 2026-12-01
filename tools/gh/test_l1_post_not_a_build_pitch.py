@@ -70,14 +70,40 @@ class TriggerSixTests(Base):
         reason = self.refused(handoff(NOT_A_BUILD, ESCAPED + NEW_LINES_ROW))
         self.assertIn("R-0238 trigger 6", reason)
 
+    def test_a_bold_create_row_needs_a_verdict(self) -> None:
+        """Mechanism A: emphasis around the change type is not a way past the check."""
+        self.assertIn("no verdict is recorded",
+                      self.refused(handoff(NOT_A_BUILD, "| tools/x/new.py | — | **Create** — r |\n")))
+        self.assertIsNone(pitch_receipt.read(REPO, ISSUE))
+
+    def test_an_inline_code_create_row_needs_a_verdict(self) -> None:
+        self.assertIn("no verdict is recorded",
+                      self.refused(handoff(NOT_A_BUILD, "| tools/x/new.py | — | `Create` — r |\n")))
+        self.assertIsNone(pitch_receipt.read(REPO, ISSUE))
+
+    def test_an_inline_code_new_lines_cell_needs_a_verdict(self) -> None:
+        self.assertIn("no verdict is recorded",
+                      self.refused(handoff(NOT_A_BUILD, "| tools/x/new.py | `new` | Add — r |\n")))
+        self.assertIsNone(pitch_receipt.read(REPO, ISSUE))
+
     def test_a_proceed_verdict_lets_it_post(self) -> None:
+        """Mechanism B: the same body is refused with no receipt first, so the
+        pass below is the verdict's doing, not a missed detection."""
+        body = handoff(NOT_A_BUILD, ESCAPED + CREATE_ROW)
         for verdict in ("PROCEED", "PROCEED_WITH_NAMED_CHANGES"):
-            pitch_receipt.record(REPO, ISSUE, verdict)
-            self.passes(handoff(NOT_A_BUILD, ESCAPED + CREATE_ROW))
+            with self.subTest(verdict=verdict):
+                pitch_receipt.receipt_path(REPO, ISSUE).unlink(missing_ok=True)
+                self.assertIsNone(pitch_receipt.read(REPO, ISSUE))
+                self.assertIn("no verdict is recorded", self.refused(body))
+                pitch_receipt.record(REPO, ISSUE, verdict)
+                self.passes(body)
 
     def test_a_reforge_verdict_still_refuses(self) -> None:
         pitch_receipt.record(REPO, ISSUE, "REFORGE")
-        self.assertIn("REFORGE", self.refused(handoff(NOT_A_BUILD, CREATE_ROW)))
+        reason = self.refused(handoff(NOT_A_BUILD, CREATE_ROW))
+        self.assertIn("REFORGE", reason)
+        self.assertIn("R-0238 trigger 6", reason)
+        self.assertIn("pitch_receipt.py record", reason)
 
     def test_a_consumed_verdict_refuses(self) -> None:
         pitch_receipt.record(REPO, ISSUE, "PROCEED")
@@ -122,9 +148,18 @@ class TodaysDecisionTests(Base):
             f"verdict goes to the operator (R-0239), and the ruling is recorded with:\n  {command}")
         self.assertIsNone(pitch_receipt.refusal(REPO, ISSUE, {"bug"}))
 
-    def test_the_step_runs_in_the_handoff_step_list(self) -> None:
-        source = (HERE / "l1_post.py").read_text(encoding="utf-8")
-        self.assertIn("lambda: validate_not_a_build_pitch(body, repo, args.issue)", source)
+    # Mechanism C: only the section's first visible table is read.
+
+    def test_a_fenced_create_row_after_a_modify_only_table_passes(self) -> None:
+        self.passes(handoff(NOT_A_BUILD, ESCAPED + MODIFY_ROWS
+                            + "\nFor example:\n```\n" + CREATE_ROW + "```\n"))
+
+    def test_a_commented_create_row_after_a_modify_only_table_passes(self) -> None:
+        self.passes(handoff(NOT_A_BUILD, ESCAPED + MODIFY_ROWS + "\n<!--\n" + CREATE_ROW + "-->\n"))
+
+    def test_a_prose_line_with_pipes_is_not_a_row(self) -> None:
+        self.passes(f"### Affected Files\nsee a | b | Create — x\n\n{HEADER}{MODIFY_ROWS}\n"
+                    f"### External Equivalents\n{NOT_A_BUILD}\n")
 
 
 if __name__ == "__main__":
