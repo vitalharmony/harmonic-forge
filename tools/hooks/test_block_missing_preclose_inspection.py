@@ -968,8 +968,11 @@ class PreCloseReceiptOkIntegrationTests(unittest.TestCase):
 
 class RedirectDenyText(unittest.TestCase):
     """harmonic-forge#1712: a redirected gh read is still denied, but the text
-    names the redirect and the pipe form; every other deny keeps its text."""
+    names the redirect and the pipe form; every other deny keeps its text.
+    AC1 is the design amendment's (operator D79): a syntactic trigger over the
+    gate's own segments, conditions 1-5 in `_redirect_only_unprovable`."""
 
+    READ = "gh api repos/o/r/issues/5 --jq .body"
     READS = ("gh api repos/o/r/issues/5 --jq .body > /tmp/x.md",
              "gh api repos/o/r/issues/5 --jq .body 2>/dev/null",
              "gh api repos/o/r/issues/5 --jq .body >> /tmp/x")
@@ -982,42 +985,132 @@ class RedirectDenyText(unittest.TestCase):
     def _denied(payload: dict) -> bool:
         return (payload.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
 
-    def test_ac1_a_redirected_read_names_the_redirect(self) -> None:
-        for command in self.READS:
-            with self.subTest(command=command):
-                payload = run_hook(bash(command))
-                self.assertTrue(self._denied(payload))
-                self.assertIn("shell redirect", self._reason(payload))
-                self.assertIn("| tee <path>", self._reason(payload))
+    def _assert_redirect_text(self, command: str) -> None:
+        payload = run_hook(bash(command))
+        self.assertTrue(self._denied(payload))
+        self.assertIn("shell redirect", self._reason(payload))
+        self.assertIn("| tee <path>", self._reason(payload))
 
-    def test_ac1_split_redirect_shapes_are_denied_without_a_crash(self) -> None:
-        for command in ("gh api repos/o/r/issues/5 --jq .body >/tmp/x 2>&1",
-                        "gh api repos/o/r/issues/5 --jq .body >| /tmp/x"):
-            with self.subTest(command=command):
-                payload = run_hook(bash(command))
-                self.assertTrue(self._denied(payload))
-                self.assertIn("shell redirect", self._reason(payload))
-
-    def test_ac2_the_pipe_form_is_allowed_and_other_denies_keep_their_text(self) -> None:
-        self.assertFalse(self._denied(run_hook(bash("gh api repos/o/r/issues/5 --jq .body | tee /tmp/x.md"))))
-        payload = run_hook(bash("gh api a b c"))
+    def _assert_mains_text(self, command: str) -> None:
+        payload = run_hook(bash(command))
         self.assertTrue(self._denied(payload))
         self.assertNotIn("shell redirect", self._reason(payload))
         self.assertIn("cannot name or prove", self._reason(payload))
 
-    def test_ac3_a_close_or_write_with_a_redirect_keeps_the_existing_text(self) -> None:
-        for command in ("gh issue close 5 --repo o/r > out",
-                        "gh api repos/o/r/issues/5 -X PATCH -f state=closed > out"):
+    def _assert_all_mains_text(self, *commands: str) -> None:
+        for command in commands:
             with self.subTest(command=command):
-                payload = run_hook(bash(command))
-                self.assertTrue(self._denied(payload))
-                self.assertNotIn("shell redirect", self._reason(payload))
+                self._assert_mains_text(command)
 
-    def test_ac2_a_gh_env_command_keeps_the_existing_text(self) -> None:
-        payload = run_hook(bash("GH_REPO=o/r gh pr merge 5 --squash; "
-                                "gh api repos/o/r/issues/5 --jq .body > /tmp/x"))
-        self.assertTrue(self._denied(payload))
-        self.assertNotIn("shell redirect", self._reason(payload))
+    # AC1: the covered shapes.
+
+    def test_ac1_a_redirected_read_names_the_redirect(self) -> None:
+        """The hrse a82f4657 `>` reads, the `2>/dev/null` tick, `>>`, a run of
+        digits before `>` and an attached quoted target (pass-1 survivor 7)."""
+        for command in (*self.READS, f"{self.READ} >/tmp/a 2>/dev/null",
+                        f'{self.READ} >"/tmp/with space"', f"env FOO=1 {self.READ} > /tmp/x",
+                        f"{self.READ} > /tmp/x; echo hi"):
+            with self.subTest(command=command):
+                self._assert_redirect_text(command)
+
+    def test_ac2_the_pipe_form_is_allowed_and_other_denies_keep_their_text(self) -> None:
+        self.assertFalse(self._denied(run_hook(bash(f"{self.READ} | tee /tmp/x.md"))))
+        self._assert_mains_text("gh api a b c")
+
+    # Condition 1: one test per excluded construct.
+
+    def test_condition1_each_excluded_construct_keeps_mains_text(self) -> None:
+        read = self.READ
+        self._assert_all_mains_text(
+            f"{read} > /tmp/x.md  # fetch body",           # `#` (pass-2 survivor 1)
+            f"{read} > /tmp/`id`.md",                       # backtick
+            f"{read} > /tmp/$(date).md",                    # `$(`
+            f"{read} >/dev/null; printf '%s' <(printf x)",  # `<(` (pass-2 survivor 7)
+            f"{read} > >(cat)",                             # `>(`
+            f"cat <<EOF\nhello\nEOF\n{read} > /tmp/x",      # `<<`
+            f"{read} 10>&1",                                # `>&` (pass-2 survivor 5)
+            f"{read} >/tmp/x 2>&1",                         # `>&`
+            f"{read} > /tmp/x; cat <&3",                    # `<&`
+            f"{read} >| /tmp/x",                            # `>|`
+            f"{read} > /tmp/x; echo hi &>/dev/null",        # `&>`
+            f"{read} > /tmp/a\\ b.md",                      # backslash
+        )
+
+    # Condition 2: shell payloads, wrapped shells, a GH_REPO mention.
+
+    def test_condition2_a_shell_payload_or_wrapped_shell_keeps_mains_text(self) -> None:
+        read = self.READ
+        self._assert_all_mains_text(
+            f"bash -c '{read} > /tmp/x'",                   # pass-1 survivor 4
+            "bash -c \"sh -c '" + read + " 2>/dev/null'\"",
+            f"bash -lc '{read} > /tmp/x'",                  # pass-2 survivor 3
+            f"bash --command '{read} > /tmp/x'",
+            f"/bin/bash -c '{read} > /tmp/x'",
+            f"dash -c '{read}' > /tmp/x",                   # unwrap_shells differs
+            f"echo bash -c 'gh issue close'; {read} > /tmp/x",  # payload not at the head
+            f"bash -c 'gh api a b c'; {read} > /tmp/x",     # pass-1 survivor 3
+        )
+
+    def test_condition2_a_gh_env_mention_keeps_mains_text(self) -> None:
+        self._assert_all_mains_text(
+            f'GH_RE""PO=o/r {self.READ} > /tmp/x',
+            f"GH_REPO=o/r gh pr merge 5 --squash; {self.READ} > /tmp/x",
+            f'export GH_REPO=o/r; bash -c "gh issue close 5"; {self.READ} > /tmp/x.md',  # pass-1 survivor 1
+        )
+
+    # Condition 3: every undecided segment is a `gh api` call with a plain tail,
+    # and no segment is a decided close or merge.
+
+    def test_condition3_an_undecided_or_gated_neighbour_keeps_mains_text(self) -> None:
+        read = f"{self.READ} > /tmp/x.md"
+        self._assert_all_mains_text(
+            f"gh issue close --repo o/r; {read}",           # pass-1 survivor 2
+            f"echo hi; gh issue close --repo o/r; {read}",  # pass-2 survivor 2
+            f"gh issue close 5 --repo o/r; {read}",         # pass-1 survivor 5
+            f"{read}; gh issue close 5 --repo o/r",
+            "gh issue close 5 --repo o/r > out",            # not `gh api`
+            "gh issue --help > /tmp/x",                     # not `gh api`, though it strips to a read
+        )
+
+    def test_condition3_a_tail_outside_the_closed_set_keeps_mains_text(self) -> None:
+        read = self.READ
+        self._assert_all_mains_text(
+            f"{read} >",                                    # operator ending its segment
+            f"{read} 2>",
+            f"{read} 2> /tmp/x",                            # `2>` + target is not in the set
+            "gh api repos/o/r/issues/5 > /tmp/x --jq .body",  # a non-redirect tail token
+            f"{read} > >/tmp/x",                            # a target holding `>`
+        )
+
+    # Condition 4: every raw `>` is a stripped tail `>`, plainly placed.
+
+    def test_condition4_the_character_rule_keeps_mains_text(self) -> None:
+        read = self.READ
+        self._assert_all_mains_text(
+            f"{read} '>'out",                               # quoted operator, attached
+            f'{read} "2">x',                                # quoted descriptor
+            f"{read} \\> /tmp/x",                           # escaped operator
+            f"{read} '>out'",                               # pass-1 survivor 6
+            "gh api repos/o/r/issues/5 --jq '.a > 1' > /tmp/x",  # `>` in a quoted filter
+            f"{read} $'\\x3e' /tmp/x > /tmp/y",             # ANSI-C quoted `>`
+            "gh api repos/o/r/issues/5 '>' out > out",
+            f"{read} '>' literal >/dev/null",               # pass-2 survivor 4
+            f"{read} > /tmp/x; echo a > b",                 # a `>` outside the read's tail
+        )
+
+    # Condition 5: the stripped segment reads decided and not gated.
+
+    def test_condition5_a_close_or_still_undecided_read_keeps_mains_text(self) -> None:
+        self._assert_all_mains_text(
+            "gh api repos/o/r/issues/5 -X PATCH -f state=closed > out",
+            "gh api a b > /tmp/x",
+        )
+
+    def test_the_predicate_needs_an_undecided_segment(self) -> None:
+        self.assertFalse(hook._redirect_only_unprovable(self.READ))
+        self.assertTrue(hook._redirect_only_unprovable(self.READS[0]))
+
+    # Faults: any classifier fault keeps main's text.
 
     def _main_reason(self, command: str) -> str:
         """`hook.main()` in process on `command`; the deny reason (a deny is asserted)."""
@@ -1029,78 +1122,49 @@ class RedirectDenyText(unittest.TestCase):
         self.assertTrue(self._denied(payload))
         return self._reason(payload)
 
-    def test_ac2_a_fault_in_the_text_check_keeps_the_existing_deny(self) -> None:
-        with mock.patch.object(hook, "_without_redirects", side_effect=RuntimeError("boom")):
-            reason = self._main_reason(self.READS[0])
-        self.assertIn("cannot name or prove", reason)
-        self.assertNotIn("shell redirect", reason)
-
-    def test_ac2_a_classifier_fault_on_the_stripped_command_keeps_the_existing_deny(self) -> None:
-        """Pass-1 survivor 8: the classifier raises only on the stripped argv (no
-        `>`); `_gh_reading` turns that into an unparseable result, which must
-        keep main's text, never be masked into the redirect text."""
+    def _reason_with_fault(self, fault_when) -> str:
         real = hook.A.classify_argv
 
         def faulty(argv, env):
-            if ">" not in argv:
+            if fault_when(argv):
                 raise RuntimeError("injected")
             return real(argv, env)
 
         with mock.patch.object(hook.A, "classify_argv", side_effect=faulty):
+            return self._main_reason(self.READS[0])
+
+    def test_a_classifier_fault_on_the_stripped_reading_keeps_mains_text(self) -> None:
+        """Pass-1 survivor 8: the classifier raises only on the stripped argv."""
+        reason = self._reason_with_fault(lambda argv: ">" not in argv)
+        self.assertIn("cannot name or prove", reason)
+        self.assertNotIn("shell redirect", reason)
+
+    def test_a_classifier_fault_on_the_original_reading_keeps_mains_text(self) -> None:
+        """Pass-2 survivor 6: the classifier raises only on the original argv,
+        which the gate reads as unparseable; that is never redirect evidence."""
+        reason = self._reason_with_fault(lambda argv: ">" in argv)
+        self.assertIn("cannot name or prove", reason)
+        self.assertNotIn("shell redirect", reason)
+
+    def test_a_fault_in_the_text_check_keeps_mains_text(self) -> None:
+        with mock.patch.object(hook, "_redirect_tail", side_effect=RuntimeError("boom")):
             reason = self._main_reason(self.READS[0])
         self.assertIn("cannot name or prove", reason)
         self.assertNotIn("shell redirect", reason)
 
-    def test_ac2_a_failed_stripped_classification_keeps_the_existing_deny(self) -> None:
+    def test_the_predicate_never_reclassifies_a_rebuilt_command(self) -> None:
+        """Change set 1: one gate call (main's), none from the text check."""
         real = hook.find_gated_targets_exempt
         calls: list[str] = []
 
-        def second_none(command):
+        def counting(command):
             calls.append(command)
-            return None if len(calls) == 3 else real(command)
+            return real(command)
 
-        with mock.patch.object(hook, "find_gated_targets_exempt", side_effect=second_none):
+        with mock.patch.object(hook, "find_gated_targets_exempt", side_effect=counting):
             reason = self._main_reason(self.READS[0])
-        self.assertEqual(len(calls), 3)  # main's, then the text check's two
-        self.assertIn("cannot name or prove", reason)
-
-    def test_ac3_an_undecided_or_gated_neighbour_keeps_the_existing_text(self) -> None:
-        """Pass-1 survivors 1, 2, 3, 5: a nested close undecided under an outer
-        GH_REPO, a gated close with no number, a nested unprovable call, and a
-        decided close, each beside a redirected read, keep main's text."""
-        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/x.md"
-        for command in (f'export GH_REPO=o/r; bash -c "gh issue close 5"; {read}',
-                        f"gh issue close --repo o/r; {read}",
-                        f"bash -c 'gh api a b c'; {read}",
-                        f"gh issue close 5 --repo o/r; {read}"):
-            with self.subTest(command=command):
-                payload = run_hook(bash(command))
-                self.assertTrue(self._denied(payload))
-                self.assertNotIn("shell redirect", self._reason(payload))
-                self.assertIn("cannot name or prove", self._reason(payload))
-
-    def test_ac1_a_redirected_read_inside_bash_c_names_the_redirect(self) -> None:
-        """Pass-1 survivor 4: the strip recurses into a `bash -c` payload."""
-        for command in ("bash -c 'gh api repos/o/r/issues/5 --jq .body > /tmp/x'",
-                        "bash -c \"sh -c 'gh api repos/o/r/issues/5 --jq .body 2>/dev/null'\""):
-            with self.subTest(command=command):
-                payload = run_hook(bash(command))
-                self.assertTrue(self._denied(payload))
-                self.assertIn("shell redirect", self._reason(payload))
-
-    def test_a_quoted_redirect_lookalike_is_a_literal_argument(self) -> None:
-        """Pass-1 survivor 6: the shell parser decides what a redirect is, so a
-        quoted `'>out'` is an argument and the deny keeps main's text."""
-        payload = run_hook(bash("gh api repos/o/r/issues/5 --jq .body '>out'"))
-        self.assertTrue(self._denied(payload))
-        self.assertNotIn("shell redirect", self._reason(payload))
-        self.assertIn("cannot name or prove", self._reason(payload))
-
-    def test_an_attached_quoted_redirect_target_is_a_redirect(self) -> None:
-        """Pass-1 survivor 7: `>"/tmp/with space"` is one redirect."""
-        payload = run_hook(bash('gh api repos/o/r/issues/5 --jq .body >"/tmp/with space"'))
-        self.assertTrue(self._denied(payload))
-        self.assertIn("shell redirect", self._reason(payload))
+        self.assertEqual(calls, [self.READS[0]])
+        self.assertIn("shell redirect", reason)
 
 
 if __name__ == "__main__":

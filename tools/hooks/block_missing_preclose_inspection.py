@@ -102,7 +102,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -116,7 +115,6 @@ from hook_identity import (  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gh_argv_adapters as A  # noqa: E402
-import shell_parse  # noqa: E402
 from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
 
 #: harmonic-forge#1433 (sticky-wicket PATCH, issuecomment-7002145817): the
@@ -273,7 +271,7 @@ def _mentions_gh_env(segments: list[list[str]], depth: int = 0) -> bool:
     return False
 
 
-def _gh_reading(raw_tokens: list[str]) -> tuple[list[str], A.Result] | None:
+def _gh_reading(raw_tokens: list[str], strict: bool = False) -> tuple[list[str], A.Result] | None:
     """One segment's literal gh call and the adapter's reading of it; None when
     the segment is not a literal gh call (harmonic-forge#1499).
 
@@ -284,6 +282,9 @@ def _gh_reading(raw_tokens: list[str]) -> tuple[list[str], A.Result] | None:
     a gh placeholder names no repo, so a gated one is undecided. Any fault after
     recognition is undecided: a deny, never a pass. Shared by
     `find_gated_targets_exempt` and `merge_head_commits`.
+
+    `strict` (harmonic-forge#1712, text only) re-raises the fault instead, so
+    the redirect-text predicate never reads a fault as a reading.
     """
     tokens = strip_invocation_prefix(raw_tokens)
     if not tokens or os.path.basename(tokens[0]) != "gh":
@@ -294,6 +295,8 @@ def _gh_reading(raw_tokens: list[str]) -> tuple[list[str], A.Result] | None:
             return tokens, A.Result(A.UNPROVABLE, reason="a gh placeholder in the api path names no repo")
         return tokens, result
     except Exception as exc:  # noqa: BLE001 - any parser fault denies, never passes
+        if strict:
+            raise
         return tokens, A.Result(A.UNPARSEABLE, reason=f"unparseable gh call: {type(exc).__name__}")
 
 
@@ -360,64 +363,104 @@ REDIRECT_DENY = (
     "arguments, so this hook cannot prove the call is not a close. The call itself reads as "
     "a read: send the output through a pipe instead, e.g. `gh api … | tee <path>` "
     "(harmonic-forge#1712).")
-#: harmonic-forge#1712: the redirects bash removes from argv that the stripped
-#: command may drop. A heredoc, a here-string or `<>` is outside it: a fault.
-_STRIPPABLE_REDIRECTS = frozenset({">", ">>", ">|", "<", ">&", "<&", "&>", "&>>"})
-_SHELL_SEPARATORS = frozenset({";", "&", "|", "&&", "||", "|&", ";;", "\n"})
-_SHELLS = frozenset({"bash", "sh", "zsh"})
+#: harmonic-forge#1712 AC1 condition 1: a raw command holding any of these keeps
+#: main's text, because the gate's tokens may not be what bash runs.
+_REDIRECT_EXCLUDED = ("#", "`", "$(", "<(", ">(", "<<", ">&", "<&", ">|", "&>", "\\")
+#: Condition 3: the token that starts a segment's tail, and the attached form
+#: `[0-9]*>PATH` / `[0-9]*>>PATH` (one token, PATH holds no `>`).
+_REDIRECT_START = re.compile(r"[0-9]*>", re.ASCII)
+_ATTACHED_REDIRECT = re.compile(r"[0-9]*>>?[^>]+", re.ASCII)
+_DIGITS = "0123456789"
+_BLANKS = " \t\r\n"
 
 
-def _without_redirects(command: str, depth: int = 0) -> tuple[str, int]:
-    """`command` rebuilt from `shell_parse.simple_commands` with every shell
-    redirect removed: the operator, its target and a descriptor the raw text
-    proves attached (`2>`). The shell parser decides what is a redirect, so a
-    quoted `'>out'` stays a literal argument and `>"/tmp/a b"` is one redirect.
-    A `bash|sh|zsh -c` payload (main's `_shell_payload` position) is rebuilt the
-    same way. Returns the text and how many redirects it removed. Raises on
-    anything it does not model (a parse error, a heredoc, a here-string, `<>`,
-    an output process substitution, depth past 8)."""
-    if depth > 8:
-        raise ValueError("nesting too deep")
-    if shell_parse.mask_heredoc_bodies(command) != command:
-        raise ValueError("heredoc")
-    words: list[str] = []
-    removed = 0
-    for item in shell_parse.simple_commands(command):
-        if isinstance(item, shell_parse.GroupMarker):
-            words.append("(" if item.kind == "open" else ")")
+def _redirect_tail(raw_tokens: list[str]) -> int | None:
+    """Condition 3: the index where `raw_tokens`' redirect tail starts, when the
+    tail, to the end of the segment, is only `>`/`>>` + a target token or an
+    attached `[0-9]*>PATH`/`[0-9]*>>PATH`; None otherwise (no tail, an operator
+    token ending the segment, a target holding `>`, any other tail token)."""
+    start = next((i for i, token in enumerate(raw_tokens) if _REDIRECT_START.match(token)), None)
+    if start is None:
+        return None
+    index = start
+    while index < len(raw_tokens):
+        token = raw_tokens[index]
+        if token in (">", ">>"):
+            if index + 1 >= len(raw_tokens) or not raw_tokens[index + 1] or ">" in raw_tokens[index + 1]:
+                return None
+            index += 2
+        elif _ATTACHED_REDIRECT.fullmatch(token):
+            index += 1
+        else:
+            return None
+    return start
+
+
+def _raw_redirects_plain(command: str) -> bool:
+    """Condition 4's character rule, no parser: every raw `>` is preceded by
+    whitespace, another `>`, or a run of digits itself preceded by whitespace."""
+    for index, char in enumerate(command):
+        if char != ">":
             continue
-        if any(op not in _STRIPPABLE_REDIRECTS for op, _ in item.redirects):
-            raise ValueError("unmodelled redirect")
-        removed += len(item.redirects)
-        argv = [word for index, word in enumerate(item.argv) if index not in item.fd_candidates]
-        for index, word in enumerate(argv[:-2]):
-            if Path(word).name in _SHELLS and argv[index + 1] in {"-c", "-lc", "--command"}:
-                argv[index + 2], inner = _without_redirects(argv[index + 2], depth + 1)
-                removed += inner
-                break
-        words.extend(shlex.quote(word) for word in argv)
-        if item.sep_after in _SHELL_SEPARATORS:
-            words.append(item.sep_after)
-    return " ".join(words), removed
+        if index and command[index - 1] == ">":
+            continue
+        before = index
+        while before and command[before - 1] in _DIGITS:
+            before -= 1
+        if not before or command[before - 1] not in _BLANKS:
+            return False
+    return True
 
 
 def _redirect_only_unprovable(command: str) -> bool:
-    """harmonic-forge#1712 AC1, decided by the real classifier: True only when
-    `find_gated_targets_exempt(command)` holds an undecided (empty-number)
-    target and the same command with its shell redirects removed
-    (`_without_redirects`, which must remove at least one redirect) holds no
-    target at all, undecided or gated. Text
-    only: never changes a decision. Any fault, on either call or in the strip,
-    is False, so the existing deny text stands; a fault `_gh_reading` turns
-    into an unparseable result is an undecided target, so it is False too."""
+    """harmonic-forge#1712 AC1 (design amendment, operator D79): True only when
+    the deny is about nothing but a plain output redirect on a `gh api` read.
+    Text only: never changes a decision. Read over the gate's own
+    `command_segments`, never a rebuilt string:
+
+    1. the raw command holds none of `_REDIRECT_EXCLUDED`;
+    2. no segment has a shell payload or reads differently with shells left
+       wrapped, and nothing mentions GH_REPO/GH_HOST;
+    3. every segment the gate leaves undecided is a `gh api` call whose tail is
+       only plain redirects (`_redirect_tail`); a gated segment is held to the
+       same test, so a decided close or merge beside the read keeps main's text;
+    4. every raw `>` sits in those tails, and passes `_raw_redirects_plain`;
+    5. with its tail removed, each such segment reads decided and not gated.
+
+    Each segment is read as `_gh_reading` reads it, minus its `try`: any fault,
+    on the original or the stripped reading, is False and main's text stands."""
     try:
-        original = find_gated_targets_exempt(command)
-        if not original or not any(target[1] == "" for target in original):
+        if any(construct in command for construct in _REDIRECT_EXCLUDED):
             return False
-        text, removed = _without_redirects(command)
-        if not removed:
+        segments = command_segments(command)
+        if _mentions_gh_env(segments):
             return False
-        return find_gated_targets_exempt(text) == []
+        undecided = 0
+        tail_redirects = 0
+        for raw_tokens in segments:
+            if (_shell_payload(raw_tokens) is not None
+                    or strip_invocation_prefix(raw_tokens) != strip_invocation_prefix(raw_tokens, unwrap_shells=False)):
+                return False
+            reading = _gh_reading(raw_tokens, strict=True)
+            if reading is None:
+                continue
+            tokens, result = reading
+            if result.outcome not in (A.UNPARSEABLE, A.UNPROVABLE) and not result.gated:
+                continue
+            # Undecided, or gated (a decided close or merge holds no plain tail).
+            if tokens[1:2] != ["api"]:
+                return False
+            start = _redirect_tail(raw_tokens)
+            if start is None:
+                return False
+            stripped = _gh_reading(raw_tokens[:start], strict=True)
+            if (stripped is None or stripped[1].gated
+                    or stripped[1].outcome in (A.UNPARSEABLE, A.UNPROVABLE)):
+                return False
+            undecided += 1
+            tail_redirects += sum(token.count(">") for token in raw_tokens[start:])
+        return (undecided > 0 and command.count(">") == tail_redirects
+                and _raw_redirects_plain(command))
     except Exception:  # noqa: BLE001 - a fault keeps the existing deny text
         return False
 
