@@ -339,7 +339,9 @@ class Stop(Base):
 
     def test_rewritten_subject_settles_and_clears(self):
         owed.record("H2463", "completion", session=SESSION, now=time.time() - 5)
-        self.entry(1, "H2463 — L2D posted · waiting on Lane 1 review", status="pending")
+        # harmonic-forge#1715: owned elsewhere, so only the marker can block.
+        self.entry(1, "H2463 — L2D posted · waiting on Lane 1 review", status="pending",
+                   owner="lane2")
         self.assertEqual(hold.posttooluse_decide(self.post(
             "TaskUpdate", taskId="1", subject="H2463 — L2D posted · waiting on Lane 1 review")),
             "H2463")
@@ -350,7 +352,8 @@ class Stop(Base):
         """Pass 2 survivors 2 and 5: no history guess; creating the entry settles it."""
         owed.record("H2500", "completion", session=SESSION)
         self.assertEqual(hold.stop_decide(self.stop())[0], "block")
-        self.entry(1, "H2500 — L2D posted", status="pending", mtime=time.time() + 5)
+        self.entry(1, "H2500 — L2D posted", status="pending", mtime=time.time() + 5,
+                   owner="lane2")  # harmonic-forge#1715: only the marker can block
         hold.posttooluse_decide(self.post("TaskCreate", subject="H2500 — L2D posted"))
         self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
 
@@ -374,11 +377,13 @@ class Stop(Base):
         self.assertEqual(hold.stop_decide(self.stop())[0], "block")
 
     def test_close_then_closed_subject_then_complete_stop_allows(self):
-        self.entry(1, "F1112 — merged 5a1b2c3 · waiting on YOU: close", status="pending")
+        # harmonic-forge#1715: owner operator, so only the marker can block.
+        self.entry(1, "F1112 — merged 5a1b2c3 · waiting on YOU: close", status="pending",
+                   owner="operator")
         owed.record("F1112", "close", session=SESSION)
         with self.closed(True):
             self.assertEqual(hold.stop_decide(self.stop())[0], "block")
-            self.entry(1, "F1112 — closed (5a1b2c3)", status="pending")
+            self.entry(1, "F1112 — closed (5a1b2c3)", status="pending", owner="operator")
             hold.posttooluse_decide(self.post("TaskUpdate", taskId="1",
                                               subject="F1112 — closed (5a1b2c3)"))
             self.assertEqual(hold.pretooluse_decide(self.update(1, "completed"))[0], "allow")
@@ -520,11 +525,14 @@ class InProgressAtStop(Base):
         self.entry(1, "F1443 — pushed · waiting on PR CI", status="in_progress")
         self.assertEqual(hold.stop_decide(self.stop())[0], "block")
 
-    def test_pending_entries_never_block_whatever_their_subject(self):
-        for i, subject in enumerate(("F1140 — deferred · waiting on nothing: 3.0 ships",
-                                     "F1177 — queued · waiting on nothing: Lane 1 implements (after queue)",
-                                     "H2463 — L2D posted · waiting on nobody")):
-            self.entry(i, subject, status="pending")
+    def test_pending_entries_owned_elsewhere_never_block_whatever_their_subject(self):
+        # harmonic-forge#1715: a pending entry this lane owns now blocks
+        # (OwedAtStop); one owned elsewhere still never does, whatever it says.
+        for i, (subject, owner) in enumerate((
+                ("F1140 — deferred · waiting on nothing: 3.0 ships", "operator"),
+                ("F1177 — queued · waiting on nothing: Lane 1 implements (after queue)", "ci"),
+                ("H2463 — L2D posted · waiting on nobody", "lane2"))):
+            self.entry(i, subject, status="pending", owner=owner)
         self.entry(9, "F1 — closed", status="completed")
         self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
 
@@ -574,6 +582,136 @@ class InProgressAtStop(Base):
         with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), redirect_stdout(out):
             hold.main()
         self.assertEqual(out.getvalue(), "")
+
+
+class OwedAtStop(Base):
+    """harmonic-forge#1715 (R-0436): Stop refuses a turn end while an open
+    entry is this lane's own ready work, by `tick_scan.classify`."""
+
+    def raw_entry(self, task_id, subject, metadata, status="pending"):
+        (self.tasks / f"{task_id}.json").write_text(json.dumps(
+            {"id": str(task_id), "subject": subject, "status": status,
+             "blocks": [], "blockedBy": [], "metadata": metadata}))
+
+    def test_an_owed_pending_entry_blocks_and_is_named(self):
+        """AC1/AC2."""
+        self.entry(1, "F1688 — handoff read · waiting on nothing implement", status="pending")
+        verdict, reason = hold.stop_decide(self.stop())
+        self.assertEqual(verdict, "block")
+        self.assertIn("F1688 — handoff read · waiting on nothing implement", reason)
+        self.assertIn("R-0436", reason)
+        self.assertIn("owed-own-queue", reason)
+        self.assertIn("Start the next one now", reason)
+        for owner in ("`operator`", "`lane2`", "`lane3`", "`ci`", "`bg` with its `bg_ref`"):
+            self.assertIn(owner, reason)
+        self.assertIn("`waiting on` in its subject", reason)
+
+    def test_a_lane_owned_entry_reading_waiting_on_still_blocks(self):
+        """AC1: the owner decides, never the subject's `waiting on` text."""
+        self.entry(1, "F1: waiting on nothing", status="pending")
+        self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+
+    def test_an_operator_owned_entry_naming_this_lane_allows(self):
+        """AC1/AC5 kill check: the subject names lane1 and Lane 1, the owner
+        field says operator, and only the field is read."""
+        self.entry(1, "F5 — FORCE owed · lane1 Lane 1 implements after the line", status="pending",
+                   owner="operator")
+        self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
+
+    def test_entries_owned_elsewhere_allow(self):
+        """AC5: operator, lane2, and bg with its bg_ref."""
+        for i, metadata in enumerate(({"owner": "operator"}, {"owner": "lane2"},
+                                      {"owner": "bg", "bg_ref": "b7x2 check-full"})):
+            with self.subTest(metadata=metadata):
+                self.raw_entry(i, f"F{100 + i} — waiting on someone", metadata)
+                self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
+
+    def test_the_lane_comes_from_LANE(self):
+        self.entry(1, "F7 — review", status="pending")  # owner lane1
+        with mock.patch.dict(os.environ, {"LANE": "2"}):
+            self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
+            self.entry(2, "F8 — implement", status="pending", owner="lane2")
+            self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+
+    def test_a_completed_entry_this_lane_owns_allows(self):
+        self.entry(1, "F9 — closed (abc)", status="completed")
+        self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
+
+    def test_a_question_ending_turn_allows_with_owed_entries(self):
+        """AC3."""
+        self.entry(1, "F1688 — implement", status="pending")
+        self.assertEqual(hold.stop_decide(self.stop())[0], "block")  # owed without the guard
+        transcript = self.tmp / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Should I implement F1688 next?"}]}}) + "\n")
+        self.assertEqual(hold.stop_decide(self.stop(transcript_path=str(transcript)))[0], "allow")
+
+    def test_an_unreadable_list_allows_with_a_note(self):
+        """AC3: read_entries raising OSError never blocks."""
+        self.entry(1, "F1688 — implement", status="pending")
+        err = io.StringIO()
+        with mock.patch.object(owed, "read_entries", side_effect=OSError("boom")), \
+                mock.patch("sys.stderr", err):
+            self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
+        self.assertIn("task list unreadable at Stop", err.getvalue())
+
+    def test_a_shared_list_skips_the_owed_section(self):
+        """Handoff step 2a: the tick refuses a shared or team list, so Stop does too."""
+        self.entry(1, "F1688 — implement", status="pending")
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {owed.SHARED_LIST_ENV: "team-x"}), \
+                mock.patch("sys.stderr", err):
+            self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
+        self.assertIn("owed entries not checked", err.getvalue())
+
+    def test_no_lane_or_no_session_allows(self):
+        """AC3."""
+        self.entry(1, "F1688 — implement", status="pending")
+        with mock.patch.dict(os.environ, {"LANE": ""}):
+            self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
+        self.assertEqual(hold.stop_decide({"hook_event_name": "Stop"})[0], "allow")
+
+    def test_stop_hook_active_allows(self):
+        """AC3: one block per stop chain."""
+        self.entry(1, "F1688 — implement", status="pending")
+        self.assertEqual(hold.stop_decide(self.stop())[0], "block")  # owed without the guard
+        out = io.StringIO()
+        payload = self.stop(stop_hook_active=True)
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), redirect_stdout(out):
+            hold.main()
+        self.assertEqual(out.getvalue(), "")
+
+    def test_an_owed_in_progress_entry_is_named_once_under_in_progress(self):
+        self.entry(1, "F1291 — PATCH committed", status="in_progress")
+        verdict, reason = hold.stop_decide(self.stop())
+        self.assertEqual(verdict, "block")
+        self.assertEqual(reason.count("F1291 — PATCH committed"), 1)
+        self.assertIn("still in_progress", reason)
+        self.assertNotIn("R-0436", reason)
+
+    def test_all_three_reasons_are_named_in_one_block(self):
+        """AC4 (harmonic-forge#1445 pass-1 rule)."""
+        owed.record("F9", "handoff", session=SESSION)
+        self.entry(1, "F1291 — PATCH committed", status="in_progress")
+        self.entry(2, "F1688 — implement", status="pending")
+        verdict, reason = hold.stop_decide(self.stop())
+        self.assertEqual(verdict, "block")
+        sections = reason.split("\n\n")
+        self.assertTrue(sections[0].startswith("Task-list entries owe an update"))
+        self.assertIn("F9", reason)
+        self.assertIn("F1291 — PATCH committed", reason)
+        self.assertIn("F1688 — implement", reason)
+        self.assertLess(reason.index("still in_progress"), reason.index("R-0436"))
+
+    def test_main_prints_one_block_naming_the_owed_entry(self):
+        self.entry(1, "F1688 — implement", status="pending")
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(self.stop()))), \
+                redirect_stdout(out):
+            hold.main()
+        decision = json.loads(out.getvalue())
+        self.assertEqual(decision["decision"], "block")
+        self.assertIn("F1688 — implement", decision["reason"])
 
 
 class Wiring(unittest.TestCase):
