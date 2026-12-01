@@ -44,6 +44,7 @@ says so naming #1077.
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import os
@@ -151,13 +152,32 @@ LEGACY_RECEIPT = (
 )
 
 
+#: harmonic-forge#1662 D78: environment variables that make git read config
+#: or attributes other than what `git config --list` reads with the same
+#: environment (GIT_CONFIG redirects only `git config`), or run an external
+#: diff. Dropped from every git call `resolved_rebase` makes.
+_UNSAFE_GIT_ENV = frozenset({"GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+                             "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_ATTR_SOURCE"})
+_UNSAFE_GIT_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+#: Set for the duration of ``resolved_rebase``: ``run_git`` then sanitizes.
+_SANITIZED_GIT = contextvars.ContextVar("preclose_passes_sanitized_git", default=False)
+
+
+def _sanitized_env() -> dict[str, str]:
+    """``os.environ`` without ``_UNSAFE_GIT_ENV`` (D78); everything else kept."""
+    return {key: value for key, value in os.environ.items()
+            if key not in _UNSAFE_GIT_ENV and not key.startswith(_UNSAFE_GIT_ENV_PREFIXES)}
+
+
 def run_git(repo_dir: str | os.PathLike | None, *args: str,
             timeout: float = 60, text: bool = True) -> subprocess.CompletedProcess:
     """Every git call this module makes. Module-level so a test can replace it.
     ``text=False`` returns raw bytes, for a hash that must match ``sha256sum``
-    of the same command's output (harmonic-forge#1662)."""
+    of the same command's output (harmonic-forge#1662). Inside
+    ``resolved_rebase`` every call runs with ``_sanitized_env`` (D78)."""
+    env = _sanitized_env() if _SANITIZED_GIT.get() else None
     return subprocess.run(["git", *args], cwd=repo_dir, capture_output=True, text=text,
-                          timeout=timeout, check=False)
+                          timeout=timeout, check=False, env=env)
 
 
 def _git_out(repo_dir, *args: str) -> str:
@@ -378,62 +398,90 @@ _MARKER_CONFLICT_TYPES = {"CONFLICT (contents)"}
 _ALLOWED_NOTICE_TYPES = {"Auto-merging"}
 
 
-def _merge_config_refusal(repo_dir) -> str | None:
-    """A refusal when the repo configures `merge.default` or any
-    `merge.<name>.driver`, else None (harmonic-forge#1662 D58, D72). Run BEFORE
-    `git merge-tree`: a configured driver is a shell command that the replay
-    itself would execute (post-verdict survivor, D72)."""
-    default = run_git(repo_dir, "config", "--get", "merge.default")
-    if default.returncode not in (0, 1):
-        return "git config --get merge.default failed."
-    if default.returncode == 0:
-        return (f"the repo configures merge.default={default.stdout.strip()}: a conflict may be "
-                "written without markers, so this needs a new pass or the operator's call.")
-    drivers = run_git(repo_dir, "config", "--get-regexp", r"^merge\..*\.driver$")
-    if drivers.returncode not in (0, 1):
-        return "git config --get-regexp merge.*.driver failed."
-    if drivers.returncode == 0:
-        return ("the repo configures a custom merge driver "
-                f"({drivers.stdout.split()[0]}): a conflict may be written without markers, so "
-                "this needs a new pass or the operator's call.")
+#: git's spellings of boolean false (`git config --type=bool`); a valueless
+#: key is true. Anything else is read as true, failing closed.
+_GIT_FALSE = {"false", "no", "off", "0", ""}
+
+
+#: D78's refused families, in message order: (section, has subsection,
+#: var or None for any, label). A label without a key list is `key=value`.
+_REFUSED_CONFIG = (
+    ("merge", False, "default", None),
+    ("merge", True, "driver", "a custom merge driver"),
+    ("merge", False, "renormalize", None),
+    ("filter", None, None, "a clean/smudge filter"),
+    ("core", False, "attributesfile", "core.attributesFile"),
+    ("diff", False, "external", "an external diff"),
+    ("diff", True, "command", "an external diff driver"),
+    ("diff", True, "textconv", "a textconv filter"),
+)
+
+
+def _offending_config(key: str, value: str | None) -> int | None:
+    """The ``_REFUSED_CONFIG`` index one `git config --list` entry falls in,
+    else None (harmonic-forge#1662 D78). A key is `section[.subsection].var`:
+    section and var never hold a dot, the subsection may hold anything (dots,
+    spaces) or be empty (`diff..textconv`, D77), so the key is split at its
+    first and last dot, never naively. `merge.renormalize` counts only when
+    true (a valueless key is true)."""
+    first, last = key.find("."), key.rfind(".")
+    if first < 0:
+        return None
+    section, var, subsection = key[:first].lower(), key[last + 1:].lower(), first != last
+    for index, (want_section, want_sub, want_var, _label) in enumerate(_REFUSED_CONFIG):
+        if section == want_section and want_sub in (None, subsection) \
+                and want_var in (None, var):
+            if want_var == "renormalize" and value is not None \
+                    and value.strip().lower() in _GIT_FALSE:
+                return None
+            return index
     return None
 
 
-def _textconv_config_refusal(repo_dir) -> str | None:
-    """None when no `diff.<name>.textconv` is configured in any scope, else a
-    refusal naming them (harmonic-forge#1662 D76). `git range-diff` pairs
-    commits from its own `git log -p`, which does not take --no-textconv, so
-    a configured filter would shape the pairing; the configuration is refused
-    rather than worked around. The driver name may be empty (`diff..textconv`,
-    which git accepts for `diff=`; D77), so the pattern takes `.*`, and any
-    output at all refuses."""
-    found = run_git(repo_dir, "config", "--get-regexp", r"^diff\..*\.textconv$")
-    if found.returncode not in (0, 1):
-        return "git config --get-regexp for diff.*.textconv failed."
-    keys = sorted({line.split(None, 1)[0] for line in found.stdout.splitlines() if line.strip()})
-    if found.stdout.strip() and not keys:
-        keys = ["diff.<unparsed>.textconv"]
-    if keys:
-        return (f"the repo configures a textconv filter ({', '.join(keys)}): git range-diff "
-                "would pair commits through it, so this needs the filter unset or the "
-                "operator's call.")
-    return None
+def _config_refusal(repo_dir) -> str | None:
+    """One read of every config scope, with the same sanitized environment
+    every other git call in ``resolved_rebase`` uses (harmonic-forge#1662
+    D78), refusing any setting that makes git run a configured program or
+    reshape its merge or diff: merge drivers and `merge.default` (D58, D72),
+    `diff.external` (D75), textconv (D76, D77) and `diff.<name>.command`, any
+    `filter.*` and a true `merge.renormalize` (merge-tree runs clean/smudge),
+    and `core.attributesFile`. Run before the first git command that could
+    execute one. Every offending key is named."""
+    listed = run_git(repo_dir, "config", "--list", "--show-origin", "-z", text=False)
+    if listed.returncode != 0:
+        return "git config --list failed."
+    tokens = listed.stdout.split(b"\0")
+    if tokens[-1] != b"" or len(tokens) % 2 != 1:
+        return "git config --list output did not parse."
+    found: dict[int, list[str]] = {}
+    for entry in tokens[1:-1:2]:
+        key, sep, value = os.fsdecode(entry).partition("\n")
+        index = _offending_config(key, value if sep else None)
+        if index is None:
+            continue
+        item = key if _REFUSED_CONFIG[index][3] else f"{key}={value if sep else 'true'}"
+        if item not in found.setdefault(index, []):
+            found[index].append(item)
+    if not found:
+        return None
+    groups = [f"{_REFUSED_CONFIG[i][3]} ({', '.join(found[i])})" if _REFUSED_CONFIG[i][3]
+              else ", ".join(found[i]) for i in sorted(found)]
+    return (f"the repo configures {', '.join(groups)}: git would run a configured program or "
+            "reshape the replay, range-diff or resolution diff, so this needs the setting "
+            "unset or the operator's call.")
 
 
 def _no_merge_driver(repo_dir, paths) -> str | None:
-    """None when no path in ``paths`` carries any `merge` attribute and the
-    repo configures neither `merge.default` nor any `merge.<name>.driver`,
-    else a refusal (harmonic-forge#1662 D58). `git check-attr` prints the same
-    `unspecified` for no attribute and for a literal `merge=unspecified`, and
-    `set` for both `merge` and `merge=set`; with no `merge.*.driver`
-    configured every one of those merges with the built-in text driver and
-    writes markers (probed on git 2.56.1), so the configuration is what is
-    refused, not the spelling. A `merge` attribute of any other value
-    (including `text`, `binary` and unset) refuses: D58 accepts only the
-    attribute-free shape."""
-    config_refusal = _merge_config_refusal(repo_dir)
-    if config_refusal:
-        return config_refusal
+    """None when no path in ``paths`` carries any `merge` attribute, else a
+    refusal (harmonic-forge#1662 D58). The configuration half (`merge.default`,
+    any `merge.<name>.driver`) is ``_config_refusal``'s, which has already run
+    (D78). `git check-attr` prints the same `unspecified` for no attribute and
+    for a literal `merge=unspecified`, and `set` for both `merge` and
+    `merge=set`; with no `merge.*.driver` configured every one of those merges
+    with the built-in text driver and writes markers (probed on git 2.56.1),
+    so the configuration is what is refused, not the spelling. A `merge`
+    attribute of any other value (including `text`, `binary` and unset)
+    refuses: D58 accepts only the attribute-free shape."""
     raw = _git_paths(repo_dir, "check-attr", "-z", "merge", "--", *sorted(paths))
     fields = raw.split("\0")[:-1] if raw else []
     if len(fields) != 3 * len(paths):
@@ -474,6 +522,18 @@ def _parse_merge_tree(out: bytes):
 
 def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
                     main_ref: str = MAIN_REF) -> dict | str:
+    """``_resolved_rebase`` with every git call it makes, helpers included,
+    run under ``_sanitized_env`` (harmonic-forge#1662 D78), so the config
+    ``_config_refusal`` reads is the config every later command sees."""
+    token = _SANITIZED_GIT.set(True)
+    try:
+        return _resolved_rebase(entry, base, head, declared, repo_dir, main_ref)
+    finally:
+        _SANITIZED_GIT.reset(token)
+
+
+def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
+                     main_ref: str = MAIN_REF) -> dict | str:
     """harmonic-forge#1662: accept ``base`` as a hand-resolved rebase of the
     pass ``entry`` reviewed, when ``accepts_entry`` has refused it.
 
@@ -497,6 +557,12 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
         paths = {str(p).removeprefix("./") for p in (declared or [])}
         if not paths or "" in paths:
             return "--resolved-path names no path."
+        # D78: one config read, refusing every configured program (and
+        # merge.renormalize, filters, core.attributesFile) before any git
+        # command that could run one; merge-tree is the first (D72).
+        config_refusal = _config_refusal(repo_dir)
+        if config_refusal:
+            return config_refusal
         try:
             main_sha = _main_pin(repo_dir)
         except RuntimeError as error:
@@ -514,10 +580,6 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
                     f"({merges.stdout.split()[0][:12]}).")
         if run_git(repo_dir, "merge-base", "--is-ancestor", base, head).returncode != 0:
             return f"--base {base[:12]} is not an ancestor of --head {head[:12]}."
-        # D72: refuse a configured driver before the replay can execute it.
-        config_refusal = _merge_config_refusal(repo_dir)
-        if config_refusal:
-            return config_refusal
         replay = run_git(repo_dir, "merge-tree", "--write-tree", "-z", "--merge-base", rec_base,
                          new_base, rec_head, text=False)
         # D72: any diagnostic (an invalid marker-size, a driver warning) means
@@ -591,11 +653,8 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
                 return f"the resolution of {path} is binary (it contains a NUL byte)."
         # D76: the pairing compares git's own patches, never a filter's output.
         # range-diff's internal `git log -p` runs a configured textconv even
-        # with --no-textconv (probed on git 2.56.1), so a configured one is
-        # refused before range-diff runs, as D72 refuses a merge driver.
-        textconv_refusal = _textconv_config_refusal(repo_dir)
-        if textconv_refusal:
-            return textconv_refusal
+        # with --no-textconv (probed on git 2.56.1); _config_refusal has
+        # already refused one (D78).
         pairs = run_git(repo_dir, "range-diff", "--no-color", "--no-ext-diff", "--no-textconv", "-s", f"{rec_base}..{rec_head}",
                         f"{new_base}..{base}")
         if pairs.returncode != 0:

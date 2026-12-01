@@ -303,8 +303,15 @@ A third pass never runs:
   resolution differs from its replay copy. Everything else refuses: add/add,
   any mode difference, modify/delete, rename/delete, file/directory, binary,
   symlink and submodule conflicts, directory-rename and submodule notices, any
-  merge attribute or configured driver, and a declared path left as the
-  replay wrote it.
+  merge attribute, and a declared path left as the replay wrote it. Before
+  its first merge-tree it reads the config once (operator D78) and refuses
+  any `diff.<name>.textconv`, `diff.<name>.command`, `diff.external`,
+  `merge.<name>.driver`, `merge.default`, `filter.*`, a true
+  `merge.renormalize` or `core.attributesFile`, naming each key; every git
+  call it makes drops `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`,
+  `GIT_CONFIG_COUNT`/`_KEY_*`/`_VALUE_*`, `GIT_EXTERNAL_DIFF`,
+  `GIT_DIFF_OPTS` and `GIT_ATTR_SOURCE`, so that read is what every command
+  sees. A repo using git-lfs (`filter.lfs.*`) therefore always refuses.
 
   The post-verdict check is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names

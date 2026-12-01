@@ -1182,17 +1182,14 @@ class ResolvedRebaseTests(ScratchRepo):
             message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
         self.assertIn("printed a diagnostic during the replay", message)
 
-    def test_d75_a_configured_external_diff_never_runs(self) -> None:
-        """D75 (post-verdict survivor 2): the recorded resolution is git's own diff."""
-        ran = self.repo.parent / f"{self.repo.name}-extdiff-ran"
-        helper = self.repo.parent / f"{self.repo.name}-extdiff.sh"
-        helper.write_text(f"#!/bin/sh\ntouch {ran}\necho fake\n")
-        helper.chmod(0o755)
-        self.addCleanup(lambda: helper.unlink(missing_ok=True))
-        self.addCleanup(lambda: ran.unlink(missing_ok=True))
+    def test_d75_a_configured_external_diff_is_refused_and_never_runs(self) -> None:
+        """D75 (post-verdict survivor 2), refused outright since D78."""
+        ran, helper = self._marker_helper("extdiff")
         twin = self.scenario()
+        sha = self.resolution_sha(twin)
         git("config", "diff.external", str(helper), cwd=self.repo)
-        self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
+        message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn("configures an external diff (diff.external)", message)
         self.assertFalse(ran.exists(), "the configured external diff ran")
 
     def test_d76_a_configured_textconv_is_refused_and_never_runs(self) -> None:
@@ -1235,6 +1232,135 @@ class ResolvedRebaseTests(ScratchRepo):
         """D76 positive control: with no textconv configured the replay records."""
         twin = self.scenario()
         self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
+
+    # D78: one config refusal under one sanitized environment.
+    def _marker_helper(self, name: str) -> tuple[Path, Path]:
+        """A helper script that touches a marker file (then passes stdin
+        through), and that marker; both outside the repo and cleaned up."""
+        ran = self.repo.parent / f"{self.repo.name}-{name}-ran"
+        helper = self.repo.parent / f"{self.repo.name}-{name}.sh"
+        helper.write_text(f"#!/bin/sh\ntouch {ran}\ncat\n")
+        helper.chmod(0o755)
+        self.addCleanup(lambda: helper.unlink(missing_ok=True))
+        self.addCleanup(lambda: ran.unlink(missing_ok=True))
+        return ran, helper
+
+    def _attributes(self, line: str) -> None:
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text(line + "\n")
+
+    def _refused_after(self, configure, expected: str, ran: Path | None = None) -> None:
+        """The hand-resolved scenario, then ``configure()``, then a refusal
+        naming ``expected`` with the marker never touched. ``accepts_entry``
+        (the merge hook's earlier merge-tree, a recorded residual outside
+        resolved_rebase) is stubbed, as in the D72 test."""
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        configure()
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn(expected, message)
+        if ran is not None:
+            self.assertFalse(ran.exists(), "a configured program ran before the refusal")
+
+    def test_d78_a_merge_driver_alone_is_refused_and_never_runs(self) -> None:
+        ran, helper = self._marker_helper("driver")
+
+        def configure() -> None:
+            self._attributes("shared.txt merge=keep")
+            git("config", "merge.keep.driver", f"{helper} < %A > /dev/null; false", cwd=self.repo)
+        self._refused_after(configure, "configures a custom merge driver (merge.keep.driver)", ran)
+
+    def test_d78_a_clean_smudge_filter_is_refused_and_never_runs(self) -> None:
+        ran, helper = self._marker_helper("filter")
+
+        def configure() -> None:
+            self._attributes("* filter=f")
+            git("config", "filter.f.clean", str(helper), cwd=self.repo)
+            git("config", "filter.f.smudge", str(helper), cwd=self.repo)
+            git("config", "merge.renormalize", "true", cwd=self.repo)
+        self._refused_after(configure, "merge.renormalize=true, a clean/smudge filter "
+                            "(filter.f.clean, filter.f.smudge)", ran)
+
+    def test_d78_a_process_filter_with_a_dotted_name_is_refused(self) -> None:
+        ran, helper = self._marker_helper("process")
+
+        def configure() -> None:
+            self._attributes("* filter=a.b")
+            git("config", "filter.a.b.process", str(helper), cwd=self.repo)
+        self._refused_after(configure, "a clean/smudge filter (filter.a.b.process)", ran)
+
+    def test_d78_merge_renormalize_alone_is_refused(self) -> None:
+        """No filter configured: renormalize is refused on its own, valueless too."""
+        def configure() -> None:
+            with (self.repo / ".git" / "config").open("a") as config:
+                config.write("[merge]\n\trenormalize\n")
+        self._refused_after(configure, "configures merge.renormalize=true")
+
+    def test_d78_merge_renormalize_false_still_records(self) -> None:
+        twin = self.scenario()
+        git("config", "merge.renormalize", "off", cwd=self.repo)
+        self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
+
+    def test_d78_core_attributes_file_is_refused(self) -> None:
+        def configure() -> None:
+            attributes = self.repo / ".git" / "extra-attributes"
+            attributes.write_text("shared.txt merge=text\n")
+            git("config", "core.attributesFile", str(attributes), cwd=self.repo)
+        self._refused_after(configure, "core.attributesFile (core.attributesfile)")
+
+    def test_d78_a_diff_command_driver_is_refused_and_never_runs(self) -> None:
+        ran, helper = self._marker_helper("diffcmd")
+
+        def configure() -> None:
+            self._attributes("shared.txt diff=x y")
+            git("config", "diff.x y.command", str(helper), cwd=self.repo)
+        self._refused_after(configure, "an external diff driver (diff.x y.command)", ran)
+
+    def test_d78_git_config_dev_null_does_not_hide_a_textconv(self) -> None:
+        """GIT_CONFIG redirects only `git config`: unsanitized, the refusal
+        would read /dev/null while range-diff read the repo's textconv."""
+        ran, helper = self._marker_helper("gitconfig-textconv")
+
+        def configure() -> None:
+            self._attributes("shared.txt diff=filt")
+            git("config", "diff.filt.textconv", str(helper), cwd=self.repo)
+            # Set only now, so the test's own `git config` wrote the repo's.
+            dev_null = patch.dict(os.environ, {"GIT_CONFIG": "/dev/null"})
+            dev_null.start()
+            self.addCleanup(dev_null.stop)
+        self._refused_after(configure, "configures a textconv filter (diff.filt.textconv)", ran)
+
+    def test_d78_command_line_config_in_the_environment_is_dropped(self) -> None:
+        """`git -c` reaches child gits as GIT_CONFIG_PARAMETERS (and
+        GIT_CONFIG_COUNT/KEY/VALUE): both are dropped from every call, so the
+        refusal and merge-tree see the same config, the driver never runs and
+        the replay records."""
+        ran, helper = self._marker_helper("env-driver")
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        env = {"GIT_CONFIG_PARAMETERS": "'merge.default'='keep'",
+               "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "merge.keep.driver",
+               "GIT_CONFIG_VALUE_0": f"{helper} < %A > /dev/null; false"}
+        with patch.dict(os.environ, env), \
+                patch.object(preclose_passes, "accepts_entry", return_value=False):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertFalse(ran.exists(), "a driver from the environment ran")
+
+    def test_d78_the_config_read_runs_before_any_merge_tree(self) -> None:
+        calls = []
+        real = preclose_passes.run_git
+
+        def spy(repo_dir, *args, **kw):
+            calls.append(args[:2])
+            return real(repo_dir, *args, **kw)
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False), \
+                patch.object(preclose_passes, "run_git", side_effect=spy):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertLess(calls.index(("config", "--list")), calls.index(("merge-tree", "--write-tree")))
 
     def test_d72_diff_tree_never_honors_submodule_ignore(self) -> None:
         calls = []
