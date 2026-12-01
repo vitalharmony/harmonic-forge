@@ -743,7 +743,8 @@ class ResolvedRebaseTests(ScratchRepo):
                                  rec_base["merge_base_sha"], new_base, rec_base["head_sha"]],
                                 cwd=self.repo, capture_output=True, text=True)
         tree = replay.stdout.split("\0")[0]
-        diff = subprocess.run(["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", tree, twin, "--",
+        diff = subprocess.run(["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                               "--full-index", tree, twin, "--",
                                *paths], cwd=self.repo, capture_output=True, check=True)
         return hashlib.sha256(diff.stdout).hexdigest()
 
@@ -1167,7 +1168,10 @@ class ResolvedRebaseTests(ScratchRepo):
         info = self.repo / ".git" / "info"
         info.mkdir(exist_ok=True)
         (info / "attributes").write_text("shared.txt conflict-marker-size=notanumber\n")
-        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        # D88 refuses the attribute before merge-tree runs; stubbed so the
+        # stderr refusal, kept as a second guard, is still exercised.
+        with patch.object(preclose_passes, "_attribute_refusal", return_value=None):
+            message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
         self.assertIn("printed a diagnostic during the replay", message)
 
     def test_d75_whitespace_only_stderr_is_refused(self) -> None:
@@ -1483,7 +1487,7 @@ class ResolvedRebaseTests(ScratchRepo):
         twin = self.rebase_resolving()
         self.commit(".gitattributes", "shared.txt conflict-marker-size=20\n")
         message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
-        self.assertIn("conflict on shared.txt carries git attributes (conflict-marker-size=20)",
+        self.assertIn("path shared.txt carries git attributes (conflict-marker-size=20)",
                       message)
 
     def test_d82_a_harmless_key_off_the_allowlist_is_refused(self) -> None:
@@ -1527,13 +1531,178 @@ class ResolvedRebaseTests(ScratchRepo):
         origins = {line.split("\t", 1)[0] for line in listed.stdout.splitlines()}
         self.assertEqual(origins, {"file:.git/config", "command line:"})
 
+    # D88 (post-verdict after D82): an environment built from nothing, a fixed
+    # git binary, full object names, attributes refused before merge-tree,
+    # core.ignorecase pinned and git-typed booleans.
+    def _direct(self, twin: str, env: dict | None = None) -> dict | str:
+        """``resolved_rebase`` called directly, ``env`` merged into the
+        caller's environment for that call only, so no CLI git runs under it."""
+        entry = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]
+        head = self.head()
+        with patch.dict(os.environ, env or {}):
+            return preclose_passes.resolved_rebase(entry, twin, head, ["shared.txt"],
+                                                   self.repo, main_ref="base")
+
+    def _direct_recorded(self, twin: str, env: dict | None = None,
+                         sha: str | None = None) -> dict:
+        """A positive control: the record, carrying the artifact's hash
+        (``sha``, else the SKILL.md procedure's, run now)."""
+        sha = sha or self.resolution_sha(twin)
+        result = self._direct(twin, env)
+        self.assertIsInstance(result, dict, f"refused: {result}")
+        self.assertEqual(result["resolution_diff_sha256"], sha)
+        return result
+
+    def _shadow_git(self, name: str) -> tuple[Path, Path]:
+        """A directory holding a `git` that touches a marker, then runs the
+        real git with GIT_EXEC_PATH cleared; the directory and the marker."""
+        import shutil
+        real = shutil.which("git")
+        shadow = self.repo.parent / f"{self.repo.name}-{name}"
+        ran = self.repo.parent / f"{self.repo.name}-{name}-ran"
+        shadow.mkdir()
+        (shadow / "git").write_text(f"#!/bin/sh\ntouch '{ran}'\nunset GIT_EXEC_PATH\n"
+                                    f"exec '{real}' \"$@\"\n")
+        (shadow / "git").chmod(0o755)
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(shadow), str(ran)]))
+        return shadow, ran
+
+    def test_d88_an_inherited_git_common_dir_is_never_seen(self) -> None:
+        """pv6 survivor 1: GIT_COMMON_DIR would point git at another
+        repository's config and objects."""
+        other = self.repo.parent / f"{self.repo.name}-other"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(other)]))
+        git("init", "-q", str(other), cwd=self.repo.parent)
+        git("config", "gc.auto", "0", cwd=other)
+        twin = self.scenario()
+        self._direct_recorded(twin, {"GIT_COMMON_DIR": str(other / ".git")})
+
+    def test_d88_an_inherited_git_work_tree_is_never_seen(self) -> None:
+        """pv6 survivor 1: GIT_WORK_TREE would make check-attr read another
+        tree's `.gitattributes`."""
+        tree = self.repo.parent / f"{self.repo.name}-tree"
+        tree.mkdir()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(tree)]))
+        (tree / ".gitattributes").write_text("shared.txt conflict-marker-size=20\n")
+        twin = self.scenario()
+        self._direct_recorded(twin, {"GIT_WORK_TREE": str(tree)})
+
+    def test_d88_a_shadow_git_first_on_path_never_runs(self) -> None:
+        """pv6 survivor 2: the binary is resolved from the fixed PATH only."""
+        shadow, ran = self._shadow_git("path-shadow")
+        twin = self.scenario()
+        self._direct_recorded(twin, {"PATH": f"{shadow}{os.pathsep}{os.environ['PATH']}"})
+        self.assertFalse(ran.exists(), "a git from the inherited PATH ran")
+
+    def test_d88_a_shadow_git_on_git_exec_path_never_runs(self) -> None:
+        """pv6 survivor 2: GIT_EXEC_PATH would choose the child `git log`
+        range-diff launches."""
+        shadow, ran = self._shadow_git("exec-shadow")
+        twin = self.scenario()
+        self._direct_recorded(twin, {"GIT_EXEC_PATH": str(shadow)})
+        self.assertFalse(ran.exists(), "a git from the inherited GIT_EXEC_PATH ran")
+
+    def test_d88_the_hash_does_not_depend_on_alternate_object_directories(self) -> None:
+        """pv6 survivor 3: 33,000 objects in an alternate store lengthen git's
+        automatic abbreviation; the recorded hash is the same with and without
+        it, and is the full-index artifact's hash."""
+        alternate = self.repo.parent / f"{self.repo.name}-alternate"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(alternate)]))
+        git("init", "-q", "--bare", str(alternate), cwd=self.repo.parent)
+        stream = b"".join(b"blob\ndata %d\n%s\n" % (len(b"blob %d\n" % n), b"blob %d\n" % n)
+                          for n in range(33000))
+        subprocess.run(["git", "fast-import", "--quiet"], cwd=alternate, input=stream, check=True)
+        env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(alternate / "objects")}
+        twin = self.scenario()
+
+        def short_index(extra: dict) -> str:
+            with patch.dict(os.environ, extra):
+                out = subprocess.run(["git", "diff", "--no-ext-diff", f"{twin}^", twin],
+                                     cwd=self.repo, capture_output=True, text=True, check=True)
+            return next(line for line in out.stdout.splitlines() if line.startswith("index "))
+        # The premise: in the caller's own environment, the abbreviation grows.
+        self.assertNotEqual(short_index({}), short_index(env))
+        without = self._direct_recorded(twin)
+        with_alternates = self._direct_recorded(twin, env)
+        self.assertEqual(without["resolution_diff_sha256"],
+                         with_alternates["resolution_diff_sha256"])
+
+    def test_d88_attributes_are_read_before_any_merge_tree(self) -> None:
+        """pv6 survivor 4: check-attr runs before merge-tree reads them."""
+        calls = []
+        real = preclose_passes.run_git
+
+        def spy(repo_dir, *args, **kw):
+            calls.append(args[:2])
+            return real(repo_dir, *args, **kw)
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False), \
+                patch.object(preclose_passes, "run_git", side_effect=spy):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertLess(calls.index(("check-attr", "-a")),
+                        calls.index(("merge-tree", "--write-tree")))
+
+    def test_d88_an_attribute_on_an_undeclared_changed_path_is_refused(self) -> None:
+        """pv6 survivor 4: `merge=union` on a path the replay merges but that
+        is not declared would shape the replay without conflicting; it is
+        refused before merge-tree runs."""
+        twin = self.scenario()
+        self._attributes("scripts/b0.py merge=union")
+        result = self._direct(twin)
+        self.assertIsInstance(result, str)
+        self.assertIn("path scripts/b0.py carries git attributes (merge=union)", result)
+
+    def test_d88_core_ignorecase_never_changes_attribute_matching(self) -> None:
+        """pv6 survivor 5: the allowlisted core.ignorecase is pinned false, so
+        an attribute spelled in another case never matches the declared path
+        (the artifact is hashed first: an unpinned caller's own replay would
+        apply it)."""
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        git("config", "core.ignorecase", "true", cwd=self.repo)
+        self._attributes("SHARED.TXT conflict-marker-size=20")
+        self._direct_recorded(twin, sha=sha)
+
+    def test_d88_inherited_glob_pathspecs_never_break_the_literal_diff(self) -> None:
+        """pv6 survivor 6: GIT_GLOB_PATHSPECS with --literal-pathspecs is a
+        fatal error; neither reaches git now."""
+        twin = self.scenario()
+        self._direct_recorded(twin, {"GIT_GLOB_PATHSPECS": "1"})
+
+    def test_d88_worktree_config_00_is_false_as_git_reads_it(self) -> None:
+        """pv6 survivor 7: `extensions.worktreeConfig = 00` is false to git, so
+        a linked worktree's config is not read (`--worktree` would fail)."""
+        worktree = self.repo.parent / f"{self.repo.name}-linked"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(worktree)]))
+        git("worktree", "add", "-q", str(worktree), "-b", "linked", cwd=self.repo)
+        git("config", "extensions.worktreeConfig", "00", cwd=self.repo)
+        with tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                self.assertIsNone(preclose_passes._config_refusal(worktree))
+                git("config", "extensions.worktreeConfig", "maybe", cwd=self.repo)
+                # A value git cannot read as a boolean refuses (fail closed).
+                self.assertIsNotNone(preclose_passes._config_refusal(worktree))
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+
+    def test_d88_the_environment_is_an_allowlist(self) -> None:
+        """Nothing inherited is passed: the environment is exactly the fixed set."""
+        with patch.dict(os.environ, {"GIT_DIR": "/nonexistent", "GIT_INDEX_FILE": "/x"}):
+            env = preclose_passes._isolated_env("/empty")
+        self.assertEqual(set(env), {"PATH", "LANG", "LC_ALL", "TZ", "HOME", "XDG_CONFIG_HOME",
+                                    "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL",
+                                    "GIT_ATTR_NOSYSTEM"})
+        self.assertTrue(os.path.isabs(preclose_passes._trusted_git()))
+
     def test_d72_diff_tree_never_honors_submodule_ignore(self) -> None:
         calls = []
         real = preclose_passes._git_paths
 
-        def spy(repo_dir, *args):
+        def spy(repo_dir, *args, **kw):
             calls.append(args)
-            return real(repo_dir, *args)
+            return real(repo_dir, *args, **kw)
         twin = self.scenario()
         with patch.object(preclose_passes, "_git_paths", side_effect=spy):
             self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
