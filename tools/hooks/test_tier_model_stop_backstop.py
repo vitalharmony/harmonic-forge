@@ -1032,16 +1032,14 @@ class PassTwoSurvivors(unittest.TestCase):
         self.assertEqual(calls, [(FORGE, 999)])
         self.assertIsNotNone(out)
 
-    def test_tc7b_errored_explicit_get_with_fields_is_not_a_post(self):
-        # harmonic-forge#1719 AC6 (operator D80): an explicit -X GET is a read
-        # even with field flags, so it is no post receipt. This test pinned the
-        # opposite under #1647 (D69), the defect AC6 removes.
+    def test_tc7b_errored_explicit_get_with_fields_is_reported_d69(self):
+        # path first, so the field flag alone makes the segment read as a POST
         command = (f"gh api repos/{FORGE}/issues/999/comments -X GET -f per_page=100 "
                    f"--jq '.[].html_url'; exit 1")
-        self.assertEqual(b._bare_gh_post_numbers(command), set())
+        self.assertEqual(b._bare_gh_post_numbers(command), {999})
         out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
-        self.assertEqual(calls, [])
-        self.assertIsNone(out)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
 
     def test_tc7b_errored_named_poster_receipt_still_counts(self):
         command = f"python3 tools/gh/post_comment.py --repo {FORGE} --issue 999 --file x; exit 1"
@@ -1261,6 +1259,10 @@ class D71Survivors(unittest.TestCase):
         self.assertIn((FORGE, 999), calls)
         self.assertIsNotNone(out)
         self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+        # harmonic-forge#1719 survivor 8: the non-string model's post is skipped,
+        # so #1000 is neither read nor named.
+        self.assertNotIn((FORGE, 1000), calls)
+        self.assertNotIn("#1000", out["systemMessage"])
 
 
 class Issue1719Survivors(unittest.TestCase):
@@ -1348,22 +1350,80 @@ class Issue1719Survivors(unittest.TestCase):
 
     def test_ac5_real_prompts_still_end_the_scan(self):
         for record in (prompt("go"), {"type": "user", "message": {"content": [
-                {"type": "text", "text": "go"}]}}):
+                {"type": "text", "text": "go"}]}}, {"type": "user", "message": {"content": [
+                    {"type": "image", "source": {"type": "base64", "data": ""}},
+                    {"type": "text", "text": "see this"}]}}):
             with self.subTest(record=record):
                 entries = PassOneSurvivors.post("a", 999, self.LOW) + [record]
                 self.assertEqual(self.scan(entries), [])
 
-    # AC6: an explicit non-POST method is not a post, fields or not.
-    def test_ac6_explicit_get_with_fields_is_not_a_receipt(self):
-        path = f"repos/{FORGE}/issues/999/comments"
-        for flags in ("-X GET -f per_page=100", "--method GET -F per_page=100"):
-            with self.subTest(flags=flags):
-                self.assertEqual(b._receipt_urls(f"gh api {path} {flags}", self.URL), [])
+    # AC5 (D94, survivors 6 and 12): only a non-empty list of prompt-shaped
+    # blocks is a turn start; the scan reads past anything else.
+    def test_ac5_non_prompt_shaped_list_does_not_end_the_scan(self):
+        for content in ([], [{}], [{"type": 1}], [{"bad": 1}],
+                        [{"type": "text", "text": None}], [{"type": "image"}],
+                        [{"type": "text", "text": "go"}, {"type": "tool_result"}]):
+            with self.subTest(content=content):
+                entries = PassOneSurvivors.post("a", 999, self.LOW)
+                entries.append({"type": "user", "message": {"content": content}})
+                self.assertEqual(self.scan(entries), [(FORGE, 999, self.LOW)])
 
-    def test_ac6_doubly_quoted_get_is_still_a_get(self):
-        """The quote strip: a value that keeps one pair of quotes after shlex."""
-        command = f"gh api repos/{FORGE}/issues/999/comments -X \"'GET'\" -f per_page=100"
-        self.assertEqual(b._receipt_urls(command, self.URL), [])
+    # AC2 (survivors 5 and 11): a Code Mode call reads every duplicate result.
+    def test_ac2_code_mode_older_receipt_with_a_newer_empty_duplicate_keeps_it(self):
+        for newer_tur in ({"stdout": "", "stderr": ""}, [1]):
+            with self.subTest(newer_tur=newer_tur):
+                case = CodeModeTurnTests(methodName="test_fixture_shape")
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.script_post()
+                duplicate = json.loads(json.dumps(case.records[31]))
+                duplicate["uuid"] = "dup-" + str(duplicate.get("uuid"))
+                duplicate["toolUseResult"] = newer_tur
+                case.records.insert(32, duplicate)
+                self.assertEqual(case.receipts(case.write()), [(FORGE, 1609, HAIKU)])
+
+    # AC1 (survivor 7): a test run's l2_post fixture JSON is not a receipt.
+    def test_ac1_test_run_l2_post_json_is_not_a_receipt(self):
+        command = (f"python3 tools/gh/l2_post.py post --repo {FORGE} --issue 999 --kind done; "
+                   f"python3 -m pytest tools/gh/test_l2_post.py")
+        self.assertEqual(b._receipt_urls(command, json.dumps({"url": self.URL})), [])
+        out, calls = self.run_entries([tool_use("a", command, model=self.LOW),
+                                       tool_result("a", content=json.dumps({"url": self.URL}))])
+        self.assertEqual(calls, [])
+        self.assertIsNone(out)
+
+    # AC6 (D94): only the positive half stands. An explicit-method read is an
+    # accepted false report (like D81's) and is deliberately not pinned.
+    def test_ac6_repeated_method_flag_post_keeps_the_receipt(self):
+        """Survivor 2: gh keeps the last -X, so this is a POST."""
+        command = f"gh api repos/{FORGE}/issues/999/comments -X GET -X POST -f body=x"
+        self.assertEqual(b._receipt_urls(command, self.URL), [(FORGE, 999)])
+
+    def test_ac6_method_inside_a_command_substitution_keeps_the_receipt(self):
+        """Survivor 3: the -X GET belongs to curl, not to the gh call."""
+        command = (f"gh api repos/{FORGE}/issues/999/comments "
+                   f"-f body=$(curl -s -X GET https://example.invalid/b) -f t=1")
+        self.assertEqual(b._receipt_urls(command, self.URL), [(FORGE, 999)])
+
+    def test_ac6_leading_equals_method_and_attached_field_keep_the_receipt(self):
+        """Survivor 9: `--method=POST` before the path and an attached `-f`
+        field, each chained with a test run and an exit."""
+        path = f"repos/{FORGE}/issues/999/comments"
+        for post in (f"gh api --method=POST {path} -f body=x",
+                     f"gh api {path} -fbody=x",
+                     f"gh api -fbody=x {path}",
+                     f"gh api -X=post {path}",
+                     f"gh api {path} -XPOST",
+                     f"gh api {path} --method='Post'"):
+            command = post + "; python3 -m unittest; exit 1"
+            with self.subTest(command=command):
+                self.assertEqual(b._receipt_urls(command, self.URL, errored=True),
+                                 [(FORGE, 999)])
+                out, calls = self.run_entries(
+                    [tool_use("a", command, model=self.LOW),
+                     tool_result("a", is_error=True, content="Exit code 1\n" + self.URL)])
+                self.assertEqual(calls, [(FORGE, 999)])
+                self.assertIsNotNone(out)
 
     def test_ac6_posts_keep_the_receipt(self):
         path = f"repos/{FORGE}/issues/999/comments"
@@ -1375,10 +1435,6 @@ class Issue1719Survivors(unittest.TestCase):
 
     def test_ac6_method_in_a_quoted_field_value_is_not_a_method(self):
         command = f'gh api repos/{FORGE}/issues/999/comments -f body="use gh api -X GET for reads"'
-        self.assertEqual(b._receipt_urls(command, self.URL), [(FORGE, 999)])
-
-    def test_ac6_unrecognized_method_keeps_the_receipt(self):
-        command = f"gh api repos/{FORGE}/issues/999/comments -X PUTTY -f body=x"
         self.assertEqual(b._receipt_urls(command, self.URL), [(FORGE, 999)])
 
     def test_ac6_errored_bare_post_keeps_the_receipt_d69(self):
