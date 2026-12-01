@@ -1734,6 +1734,12 @@ class BoundEnvelopeTests(unittest.TestCase):
                               "cross_family_call_id": self.CALL})
         self.assertIn("already recorded", self.refused(self.envelope(), prior, force=True))
 
+    def test_without_force_a_same_head_call_id_is_refused(self):
+        """Carve-out scope: only --force reuses a call id recorded at this head."""
+        prior = self.receipt({"sha": self.HEAD, "completed_at": "2026-12-01T09:00:00Z",
+                              "cross_family_call_id": self.CALL})
+        self.assertIn("already recorded", self.refused(self.envelope(), prior))
+
     def test_post_verdict_compares_against_pass_two(self):
         prior = self.receipt({"sha": self.OTHER, "completed_at": "2026-12-01T09:00:00Z"},
                              {"sha": self.OTHER, "completed_at": "2026-12-01T11:00:00Z"})
