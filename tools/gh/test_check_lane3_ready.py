@@ -288,6 +288,34 @@ class MarkActiveOwnerTests(unittest.TestCase):
         self.assertEqual(src.parent, self.marker.parent)
         self.assertTrue(src.name.startswith(".LANE3_ACTIVE."), src.name)
 
+    def test_p2r_a_sigterm_between_write_and_rename_leaves_no_temp_file(self):
+        """Reforge pass-2 survivor (sticky-wicket PATCH): a SIGTERM that arrives
+        after the temp write and before the rename is held until the rename is
+        done, so the process dies with the marker published and no temp file."""
+        script = (
+            "import os, signal, sys\n"
+            "from pathlib import Path\n"
+            "from unittest import mock\n"
+            "import importlib.util\n"
+            f"spec = importlib.util.spec_from_file_location('c', {str(Path(c.__file__))!r})\n"
+            "c = importlib.util.module_from_spec(spec); sys.modules['c'] = c\n"
+            "spec.loader.exec_module(c)\n"
+            "marker = Path(sys.argv[1]) / 'LANE3_ACTIVE'\n"
+            "real = os.replace\n"
+            "def term_then_replace(src, dst):\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    return real(src, dst)\n"
+            "with mock.patch.object(c, '_marker', return_value=marker), \\\n"
+            "     mock.patch.object(c.os, 'replace', side_effect=term_then_replace):\n"
+            "    c.mark_active(owner=4242)\n"
+            "print('survived the signal')\n")
+        proc = subprocess.run([sys.executable, "-B", "-c", script, str(self.git_dir)],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, -15, proc.stderr)
+        self.assertNotIn("survived the signal", proc.stdout)
+        self.assertEqual([p.name for p in self.git_dir.iterdir()], ["LANE3_ACTIVE"])
+        self.assertEqual(self._fields()["owner_pid"], "4242")
+
     def test_ac1_rename_replaces_an_existing_marker(self):
         self.marker.write_text("stale\n")
         c.mark_active(owner=4242)

@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -474,15 +475,24 @@ def mark_active(owner: int | None = None) -> None:
     # harmonic-forge#1689 REFORGE: only writer-generated values, never a path
     # or an environment-derived string, so nothing untrusted reaches the file.
     content = f"owner_pid={owner}\nstarted_at={started_at}\n"
-    tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=marker.parent,
-                                      prefix=".LANE3_ACTIVE.", delete=False)
+    # Reforge pass-2 sticky-wicket PATCH: a terminating signal between the temp
+    # write and the rename would bypass the cleanup below (it is an exception
+    # handler), so they are held until the rename or cleanup is done; the
+    # restored mask then delivers any held signal. SIGKILL cannot be held.
+    held = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, held)
     try:
-        with tmp:
-            tmp.write(content)
-        os.replace(tmp.name, marker)
-    except BaseException:
-        Path(tmp.name).unlink(missing_ok=True)
-        raise
+        tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=marker.parent,
+                                          prefix=".LANE3_ACTIVE.", delete=False)
+        try:
+            with tmp:
+                tmp.write(content)
+            os.replace(tmp.name, marker)
+        except BaseException:
+            Path(tmp.name).unlink(missing_ok=True)
+            raise
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
     print(f"lane3-begin: {Path.cwd()} marked Lane 3-active", file=sys.stderr)
 
 
