@@ -152,6 +152,24 @@ class FloorLane3BeginStampsOwner(unittest.TestCase):
         self.assertTrue(self.marker.read_text().startswith("owner_pid=4242\n"))
         self.assertEqual(self.temp_files(self.marker.parent), [])
 
+    def test_p1r_the_temp_file_is_made_in_the_git_dir(self) -> None:
+        """reforge pass-1 survivor: the rename is atomic only within one
+        filesystem, so the temp file must live in the git dir itself. Every
+        test git dir shares the default temp dir's device, so only the
+        recorded mktemp template can show where it went."""
+        stub_forge(self.forge, "4242")
+        log = self.home / "mktemp args"
+        real = shutil.which("mktemp")
+        self.assertIsNotNone(real)
+        path = self.stub_bin("mktemp", f'printf "%s\\n" "$@" > "{log}"\nexec "{real}" "$@"\n')
+        proc = self.run_with_path(path)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        args = log.read_text().splitlines()
+        self.assertEqual(len(args), 1, args)
+        template = Path(args[0])
+        self.assertEqual(template.parent.resolve(), self.marker.parent.resolve())
+        self.assertTrue(template.name.startswith(".LANE3_ACTIVE."), template.name)
+
     def test_a_hostile_worktree_path_cannot_inject_an_owner(self) -> None:
         """REFORGE (pass-1 #2, pass-2 #1-3): the path never reaches the marker,
         so a cwd named to inject `owner_pid=0` writes exactly the stub's owner."""

@@ -148,14 +148,14 @@ def session_owner(cwd: Path | None = None) -> int | None:
     """
     try:
         _marker_on_path()
-        from lane3_marker import _TRANSPARENT, ancestry, _stat  # noqa: PLC0415
+        from lane3_marker import ancestry, is_transparent, _stat  # noqa: PLC0415
 
-        skip = set(_TRANSPARENT) | _hook_names(cwd)
+        hooks = _hook_names(cwd)
         for pid in ancestry():
             info = _stat(pid)
             if info is None:
                 continue
-            if info[0] not in skip:
+            if not (is_transparent(info[0]) or info[0] in hooks):
                 return pid
         return None
     except Exception:

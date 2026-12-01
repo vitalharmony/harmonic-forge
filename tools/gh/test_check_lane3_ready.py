@@ -269,6 +269,25 @@ class MarkActiveOwnerTests(unittest.TestCase):
                 c.mark_active(owner=4242)
         self.assertEqual(list(self.git_dir.iterdir()), [])
 
+    def test_p1r_the_temp_file_is_made_in_the_git_dir(self):
+        """reforge pass-1 survivor: os.replace is atomic only within one
+        filesystem, and every test git dir shares the default temp dir's
+        device, so the rename's source path is what proves the location."""
+        real = c.os.replace
+        seen = []
+
+        def record(src, dst):
+            seen.append((Path(src), Path(dst)))
+            return real(src, dst)
+
+        with mock.patch.object(c.os, "replace", side_effect=record):
+            c.mark_active(owner=4242)
+        self.assertEqual(len(seen), 1)
+        src, dst = seen[0]
+        self.assertEqual(dst, self.marker)
+        self.assertEqual(src.parent, self.marker.parent)
+        self.assertTrue(src.name.startswith(".LANE3_ACTIVE."), src.name)
+
     def test_ac1_rename_replaces_an_existing_marker(self):
         self.marker.write_text("stale\n")
         c.mark_active(owner=4242)
