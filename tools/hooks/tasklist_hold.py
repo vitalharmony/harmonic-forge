@@ -370,7 +370,14 @@ def stop_decide(payload: dict) -> tuple[str, str]:
         _note(f"task list unreadable at Stop ({exc}); rule 4 not checked")
         entries = []
     active = [e for e in entries if e.get("status") == "in_progress"]
-    owed_now = _owed_entries(session, entries)
+    # Pass-1 cluster PATCH (mechanism A): the owed section is the only new code on
+    # this path, so its fault drops only its own section; the in_progress and
+    # marker blocks are built exactly as before.
+    try:
+        owed_now = _owed_entries(session, entries)
+    except Exception as exc:  # noqa: BLE001 - the other sections must still block
+        _note(f"owed entries not checked at Stop ({type(exc).__name__}: {exc})")
+        owed_now = []
     if not found and not active and not owed_now:
         return "allow", ""
     transcript = payload.get("transcript_path") or ""
@@ -394,9 +401,14 @@ def stop_decide(payload: dict) -> tuple[str, str]:
                         + "\n\nFinish the step now, or, if it waits on something outside this turn "
                         "(another lane, YOU:, CI, a running background job), set it to pending with "
                         "that `waiting on` named.")
+    # Mechanism B: every owed entry gets the R-0436 owner guidance (AC2). An owed
+    # in_progress entry is already named above, so it is covered by one fixed line
+    # here, and each subject is still named once (AC1, AC4).
     ready = [e for e in owed_now if e.get("status") != "in_progress"]
-    if ready:
+    if owed_now:
         names = [f"  - {e.get('subject') or e.get('id')}" for e in ready]
+        if len(ready) < len(owed_now):
+            names.append("  - each in_progress entry above that this lane owns")
         sections.append("These task entries are this lane's own ready work (R-0436; tick_scan "
                         "reports them as owed-own-queue):\n" + "\n".join(names)
                         + "\n\nStart the next one now. An entry that waits on something outside "

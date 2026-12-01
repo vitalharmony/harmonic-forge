@@ -682,12 +682,30 @@ class OwedAtStop(Base):
         self.assertEqual(out.getvalue(), "")
 
     def test_an_owed_in_progress_entry_is_named_once_under_in_progress(self):
+        """Pass-1 cluster PATCH (mechanism B): named once, under in_progress, and
+        still given the R-0436 owner guidance AC2 requires of every owed entry."""
         self.entry(1, "F1291 — PATCH committed", status="in_progress")
         verdict, reason = hold.stop_decide(self.stop())
         self.assertEqual(verdict, "block")
         self.assertEqual(reason.count("F1291 — PATCH committed"), 1)
         self.assertIn("still in_progress", reason)
-        self.assertNotIn("R-0436", reason)
+        self.assertIn("R-0436", reason)
+        self.assertIn("`operator`", reason)
+        self.assertIn("each in_progress entry above that this lane owns", reason)
+        self.assertLess(reason.index("still in_progress"), reason.index("R-0436"))
+
+    def test_an_owed_section_fault_keeps_the_other_blocks(self):
+        """Pass-1 cluster PATCH (mechanism A): a fault in the owed section (a
+        tick_scan that cannot import) drops only that section; the in_progress
+        block origin/main shows still fires."""
+        self.entry(1, "F1291 — PATCH committed", status="in_progress")
+        err = io.StringIO()
+        with mock.patch.object(hold, "_owed_entries", side_effect=SyntaxError("mid-edit")), \
+                mock.patch("sys.stderr", err):
+            verdict, reason = hold.stop_decide(self.stop())
+        self.assertEqual(verdict, "block")
+        self.assertIn("still in_progress", reason)
+        self.assertIn("owed entries not checked at Stop", err.getvalue())
 
     def test_all_three_reasons_are_named_in_one_block(self):
         """AC4 (harmonic-forge#1445 pass-1 rule)."""
