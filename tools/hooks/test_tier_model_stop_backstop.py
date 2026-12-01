@@ -1352,7 +1352,11 @@ class Issue1719Survivors(unittest.TestCase):
         for record in (prompt("go"), {"type": "user", "message": {"content": [
                 {"type": "text", "text": "go"}]}}, {"type": "user", "message": {"content": [
                     {"type": "image", "source": {"type": "base64", "data": ""}},
-                    {"type": "text", "text": "see this"}]}}):
+                    {"type": "text", "text": "see this"}]}},
+                # D96: an unknown but well-formed block type is still a prompt
+                {"type": "user", "message": {"content": [
+                    {"type": "document", "source": {"type": "base64", "data": ""}},
+                    {"type": "text", "text": "read this"}]}}):
             with self.subTest(record=record):
                 entries = PassOneSurvivors.post("a", 999, self.LOW) + [record]
                 self.assertEqual(self.scan(entries), [])

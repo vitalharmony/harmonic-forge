@@ -162,17 +162,23 @@ def posted_targets(command: str, cwd_repo) -> list[tuple[str, int]]:
 
 
 def _is_prompt_block(block) -> bool:
-    """A block of the shape a real prompt's list holds (harmonic-forge#1719
-    survivors 6 and 12): a `text` block with a string `text`, or an `image`
-    block with a dict `source`. These are the only two types seen in the
-    prompt lists of the 400 newest transcripts checked for D94."""
+    """A well-formed prompt block (harmonic-forge#1719 survivors 6 and 12,
+    operator D96): a dict with a non-empty string `type` other than
+    `tool_result`, where a `text` block carries a string `text` and an
+    `image` block a dict `source`. An unknown but well-formed type counts, so
+    a new prompt block type ends the turn: reading past a real prompt would
+    let scan_turn's other readers (require_probed_operator_commands,
+    tier_downshift_reminder) fail toward silence."""
     if not isinstance(block, dict):
         return False
-    if block.get("type") == "text":
+    kind = block.get("type")
+    if not isinstance(kind, str) or not kind or kind == "tool_result":
+        return False
+    if kind == "text":
         return isinstance(block.get("text"), str)
-    if block.get("type") == "image":
+    if kind == "image":
         return isinstance(block.get("source"), dict)
-    return False
+    return True  # D96
 
 
 def _is_turn_start(entry: dict) -> bool:
