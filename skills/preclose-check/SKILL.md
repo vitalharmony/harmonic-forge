@@ -173,6 +173,11 @@ not proof against a session that can write files.
    Run `--complete` and `--post-verdict` from the issue's implementation
    worktree: both refuse a head with no diff against the base, and
    `--complete` refuses a head the plan did not target (harmonic-forge#1646).
+   Run the cross-family call with `--cwd` set to that same implementation
+   worktree, at the head being recorded: the call stamps its envelope with that
+   head, and `--complete`/`--post-verdict` refuse an envelope bound to another
+   head, another issue, an earlier pass or an already recorded call
+   (harmonic-forge#1699).
 
    ```
    python3 "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/preclose_check.py" \

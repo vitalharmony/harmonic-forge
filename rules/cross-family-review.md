@@ -56,6 +56,12 @@ view` has no repo context, and every relative path in the brief resolves to
 nothing. Every verdict comes back `uncheckable`, the call exits 0 with
 `status: ok`, and the one pass is spent having checked nothing.
 
+Every record the call writes carries a `binding` (the head of `--cwd`, the
+`--issue` if given, the call time and a fresh call id), and `preclose_check.py`
+refuses an envelope whose binding names another head, issue or pass
+(harmonic-forge#1699), so for a preclose call `--cwd` is the implementation
+worktree at the head being recorded.
+
 ## The brief — build it, do not write it
 
 ```

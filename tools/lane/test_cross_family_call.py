@@ -1089,8 +1089,8 @@ class TestEnvelopeFailureIsLoud(unittest.TestCase):
         env = parse_envelopes(result.stdout)[-1]
         self.assertEqual(env["status"], "ok")
         self.assertEqual(sorted(env),
-                         ["caller_family", "duration_ms", "exit_code", "family", "native", "posture",
-                          "report", "status", "target_family"])
+                         ["binding", "caller_family", "duration_ms", "exit_code", "family", "native",
+                          "posture", "report", "status", "target_family"])
         # harmonic-forge#1422 AC3: the call's own measured wall-clock.
         self.assertIsInstance(env["duration_ms"], int)
         self.assertGreaterEqual(env["duration_ms"], 1)
@@ -1939,6 +1939,99 @@ class DurationEdges(unittest.TestCase):
         self.assertEqual(record["status"], "process-error")
         self.assertIn("duration_ms", record)
         self.assertIsNone(record["duration_ms"])
+
+
+class TestEnvelopeBinding(unittest.TestCase):
+    """harmonic-forge#1699 AC1: every record carries a `binding` (head of
+    `--cwd`, its path, `--issue` as typed, call time, call id), computed once
+    after parsing; a value that cannot be computed is null."""
+
+    UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.brief = Path(self.tmp.name) / "brief.md"
+        self.brief.write_text("a cold brief\n")
+        self.repo = Path(self.tmp.name) / "reviewed"
+        self.repo.mkdir()
+        for argv in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t.test"],
+                     ["config", "user.name", "t"]):
+            subprocess.run(["git", *argv], cwd=self.repo, check=True, capture_output=True)
+        (self.repo / "f.txt").write_text("reviewed\n")
+        subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "r"], cwd=self.repo, check=True, capture_output=True)
+        self.head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, check=True,
+                                   capture_output=True, text=True).stdout.strip()
+
+    def _run(self, *extra: str, path: str | None = None) -> subprocess.CompletedProcess:
+        return run_script("--caller", "claude", "--families", "2", "--posture", "read-only",
+                          "--brief", str(self.brief), *extra,
+                          path=path or make_stub_path(self.tmp.name))
+
+    def test_a_success_record_is_bound_to_the_cwd_head(self):
+        result = self._run("--cwd", str(self.repo), "--issue", "F1699")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        binding = parse_envelopes(result.stdout)[-1]["binding"]
+        runner_head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
+                                     text=True).stdout.strip()
+        self.assertEqual(binding["head_sha"], self.head)
+        self.assertNotEqual(binding["head_sha"], runner_head)
+        self.assertEqual(binding["cwd"], str(self.repo.resolve()))
+        self.assertEqual(binding["issue"], "F1699")
+        self.assertRegex(binding["called_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertRegex(binding["call_id"], self.UUID)
+
+    def test_two_calls_get_two_call_ids(self):
+        ids = {parse_envelopes(self._run("--cwd", str(self.repo)).stdout)[-1]["binding"]["call_id"]
+               for _ in range(2)}
+        self.assertEqual(len(ids), 2)
+
+    def test_no_cwd_or_a_non_repo_stamps_null_head_and_no_issue(self):
+        for extra in ((), ("--cwd", self.tmp.name), ("--cwd", str(Path(self.tmp.name) / "nope"))):
+            with self.subTest(extra=extra):
+                result = self._run(*extra)
+                binding = parse_envelopes(result.stdout)[-1]["binding"]
+                self.assertIsNone(binding["head_sha"])
+                self.assertIsNone(binding["issue"])
+                self.assertRegex(binding["call_id"], self.UUID)
+
+    def test_an_envelope_error_record_is_bound(self):
+        preserve = Path(self.tmp.name) / "preserved"
+        with patch.dict(os.environ, {"CROSS_FAMILY_PRESERVE_DIR": str(preserve)}):
+            result = self._run("--cwd", str(self.repo), path=make_failing_envelope_path(self.tmp.name))
+        record = parse_envelopes(result.stdout)[-1]
+        self.assertEqual(record["status"], "envelope-error")
+        self.assertEqual(record["binding"]["head_sha"], self.head)
+
+    def test_a_process_error_record_is_bound(self):
+        out = Path(self.tmp.name) / "out.json"
+        result = run_script("--caller", "claude", "--families", "3", "--posture", "read-only",
+                            "--brief", str(self.brief), "--cwd", str(self.repo), "--out", str(out),
+                            path=make_stub_path(self.tmp.name))
+        self.assertNotEqual(result.returncode, 0)
+        record = json.loads(out.read_text())
+        self.assertEqual(record["status"], "process-error")
+        self.assertEqual(record["binding"]["head_sha"], self.head)
+
+    def test_a_hung_git_stamps_null_within_the_bound(self):
+        """harmonic-forge#1699 pass 1 (AC1 "never delays the call"): the head
+        lookup is bounded, so a git that hangs stamps null in about 2s."""
+        path = make_stub_path(self.tmp.name)
+        hung = Path(self.tmp.name) / "hungbin"
+        hung.mkdir()
+        (hung / "git").write_text("#!/usr/bin/env bash\nexec sleep 30\n")
+        (hung / "git").chmod(0o755)
+        started = time.monotonic()
+        result = self._run("--cwd", str(self.repo), path=f"{hung}{os.pathsep}{path}")
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        binding = parse_envelopes(result.stdout)[-1]["binding"]
+        self.assertIsNone(binding["head_sha"])
+        self.assertEqual(binding["cwd"], str(self.repo.resolve()))
+        self.assertRegex(binding["call_id"], self.UUID)
+        self.assertLess(elapsed, 15, "the hung git delayed the call past its bound")
+
 
 if __name__ == "__main__":
     unittest.main()

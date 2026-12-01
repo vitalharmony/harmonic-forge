@@ -33,14 +33,15 @@ class CostCase(base.ScratchRepo):
     def envelope(self, fallback: bool = False, duration_ms: int | None = None) -> str:
         path = Path(self.findings_file([])).with_name("envelope.json")
         if fallback:
-            path.write_text(json.dumps({"status": "process-error", "exit_code": 1, "label": base.FALLBACK}))
+            path.write_text(json.dumps(base.bound({"status": "process-error", "exit_code": 1,
+                                                   "label": base.FALLBACK})))
             return str(path)
-        path.write_text(json.dumps({
+        path.write_text(json.dumps(base.bound({
             "status": "ok", "label": base.CROSS, "report": {"assumptions": [{"verdict": "confirmed"}]},
             "family": "codex", "posture": "verify", "exit_code": 0, "caller_family": "claude",
             "target_family": "codex",
             "native": [{"type": "thread.started"}, {"type": "item.completed", "item": {"type": "agent_message"}}],
-            **({"duration_ms": duration_ms} if duration_ms is not None else {})}))
+            **({"duration_ms": duration_ms} if duration_ms is not None else {})})))
         return str(path)
 
     def run_complete(self, findings: list | None = None, cross: bool = False, fallback: bool = False,

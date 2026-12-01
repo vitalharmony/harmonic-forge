@@ -773,7 +773,7 @@ def reviewed_identity(receipt: dict | None) -> dict | None:
 def post_verdict_fields(receipt: dict | None, base_sha: str, head_sha: str,
                         current_patch_id: str | None, provenance: str, surviving: int,
                         cross_family_ms: int | None = None, shadow: dict | None = None,
-                        pass_sha: str | None = None) -> dict:
+                        pass_sha: str | None = None, call_id: str | None = None) -> dict:
     """The receipt with the check added and every pass left exactly as it was.
     The check is one cross-family refuter, so its only cost figure is that
     call's wall-clock (harmonic-forge#889); Codex reports no tokens."""
@@ -781,6 +781,19 @@ def post_verdict_fields(receipt: dict | None, base_sha: str, head_sha: str,
              "provenance": provenance, "surviving": int(surviving)}
     if pass_sha:  # harmonic-forge#1346: the pass this check's base was accepted against
         check["pass_sha"] = pass_sha
+    if call_id:  # harmonic-forge#1699 AC4: the cross-family call this check recorded
+        check["call_id"] = call_id
+    # harmonic-forge#1699 pass 1: a later check replaces this one, so every
+    # earlier check's call id is kept here, or a superseded call's envelope
+    # would no longer read as reused.
+    earlier = (receipt or {}).get("post_verdict_check")
+    superseded: list[str] = []
+    if isinstance(earlier, dict):
+        for call in [*(earlier.get("superseded_call_ids") or []), earlier.get("call_id")]:
+            if isinstance(call, str) and call and call != call_id and call not in superseded:
+                superseded.append(call)
+    if superseded:
+        check["superseded_call_ids"] = superseded
     if cross_family_ms is not None:
         check.update({"cross_family_ms": int(cross_family_ms),
                       "cross_family_tokens": "unavailable"})

@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import preclose_passes as passes  # noqa: E402
 import preclose_pass_report as report  # noqa: E402
-from test_preclose_check import CROSS, ScratchRepo, _Args, preclose  # noqa: E402
+from test_preclose_check import CROSS, ScratchRepo, _Args, bound, preclose  # noqa: E402
 
 FINDING = {"anchor": "tools/x.py:1", "scenario": "s", "mechanism": "m"}
 
@@ -170,12 +170,12 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
         path = Path(tempfile.mkdtemp()) / "findings.json"
         path.write_text(json.dumps(findings))
         envelope = path.with_name("envelope.txt")
-        envelope.write_text(json.dumps({  # as test_preclose_check's own complete() helper
+        envelope.write_text(json.dumps(bound({  # as test_preclose_check's own complete() helper
             "status": "ok", "label": CROSS, "report": {"assumptions": [{"verdict": "confirmed"}]},
             "family": "codex", "posture": "verify", "exit_code": 0, "caller_family": "claude",
             "target_family": "codex",
             "native": [{"type": "thread.started"},
-                       {"type": "item.completed", "item": {"type": "agent_message"}}]}))
+                       {"type": "item.completed", "item": {"type": "agent_message"}}]})))
         if force and grant:
             self.grant_force()
         args = _Args(repo="vitalharmony/hrse", issue=1208, base="base", head="HEAD",
@@ -371,6 +371,8 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                 mock.patch.object(passes, "accepts_entry", return_value=True), \
                 mock.patch.object(preclose, "local_patch_id", return_value="p"), \
                 mock.patch.object(preclose, "require_recorded_envelope"), \
+                mock.patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
+                mock.patch.object(preclose, "envelope_digest", return_value="0" * 64), \
                 mock.patch.object(preclose, "compute_provenance",
                                   return_value=preclose.PROVENANCE_TRIGGERED[0] + " (codex)"), \
                 mock.patch.object(preclose, "check_provenance"), \
@@ -405,6 +407,8 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                 mock.patch.object(passes, "accepts_entry", return_value=True), \
                 mock.patch.object(preclose, "local_patch_id", return_value="p"), \
                 mock.patch.object(preclose, "require_recorded_envelope"), \
+                mock.patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
+                mock.patch.object(preclose, "envelope_digest", return_value="0" * 64), \
                 mock.patch.object(preclose, "compute_provenance",
                                   return_value=preclose.PROVENANCE_TRIGGERED[0] + " (codex)"), \
                 mock.patch.object(preclose, "check_provenance"), \
@@ -443,6 +447,8 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                 mock.patch.object(passes, "accepts_entry", return_value=True), \
                 mock.patch.object(preclose, "local_patch_id", return_value="p"), \
                 mock.patch.object(preclose, "require_recorded_envelope"), \
+                mock.patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
+                mock.patch.object(preclose, "envelope_digest", return_value="0" * 64), \
                 mock.patch.object(preclose, "compute_provenance",
                                   return_value=preclose.PROVENANCE_TRIGGERED[0] + " (codex)"), \
                 mock.patch.object(preclose, "check_provenance"), \
@@ -482,6 +488,7 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                 mock.patch.object(passes, "accepts_entry", return_value=True), \
                 mock.patch.object(preclose, "local_patch_id", return_value="p"), \
                 mock.patch.object(preclose, "require_recorded_envelope"), \
+                mock.patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
                 mock.patch.object(preclose, "compute_provenance",
                                   return_value=preclose.PROVENANCE_TRIGGERED[0] + " (codex)"), \
                 mock.patch.object(preclose, "check_provenance"), \
