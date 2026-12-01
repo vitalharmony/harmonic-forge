@@ -337,9 +337,11 @@ class AC3WiringTests(unittest.TestCase):
             encoding="utf-8")
         self.assertIn("issue_key(repo, issue)", source)
         # harmonic-forge#1447: decide_targets returns (text, acting key) and
-        # main passes the key on to _deny.
+        # main passes the key on to _deny (harmonic-forge#1712: the text may be
+        # the redirect deny, the key is still the verdict's).
         self.assertIn("), _acting", source)
-        self.assertIn("_deny(verdict[0], target_key=verdict[1])", source)
+        self.assertIn("_deny(text, target_key=verdict[1])", source)
+        self.assertIn("else verdict[0]", source)
 
 
 class TopUpRemedyTests(unittest.TestCase):
