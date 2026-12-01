@@ -831,5 +831,435 @@ class AnchorModelTests(unittest.TestCase):
         self.assertIsNone(self.model())
 
 
+class EveryReceiptChecked(unittest.TestCase):
+    """harmonic-forge#1647: every post's model is checked, so a later lower-tier
+    post to an issue is not hidden by an earlier one, and the read cap counts
+    Tier reads made."""
+
+    LOW = "claude-haiku-4-5"
+    HIGH = "claude-opus-5-5"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.uid = 0
+
+    def post(self, issue, model):
+        self.uid += 1
+        uid = f"p{self.uid}"
+        return [tool_use(uid, f"gh issue comment {issue} --body x", model=model),
+                tool_result(uid, content=receipt(FORGE, issue, comment=self.uid))]
+
+    def run_posts(self, *posts):
+        entries = [prompt("x")]
+        for issue, model in posts:
+            entries += self.post(issue, model)
+        path = self.root / "t.jsonl"
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        calls = []
+
+        def lookup(repo, number):
+            calls.append((repo, number))
+            return "deep", None
+
+        out = b.run({"transcript_path": str(path), "cwd": str(self.root)},
+                    env={"LANE": "1"}, lookup=lookup)
+        return out, calls
+
+    def assert_reported_once(self, out, issue):
+        self.assertIsNotNone(out)
+        message = out["systemMessage"]
+        self.assertEqual(message.count(f"{FORGE}#{issue} "), 1)
+        self.assertIn(f"Posted on {FORGE}#{issue} (Tier deep) from {self.LOW};", message)
+
+    def test_tc1_high_then_low_is_reported(self):
+        out, calls = self.run_posts((999, self.HIGH), (999, self.LOW))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assert_reported_once(out, 999)
+
+    def test_tc1_low_then_high_is_reported(self):
+        out, calls = self.run_posts((999, self.LOW), (999, self.HIGH))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assert_reported_once(out, 999)
+
+    def test_tc2_all_high_issue_makes_no_read(self):
+        out, calls = self.run_posts((999, self.HIGH), (999, self.HIGH))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_tc3_cap_counts_distinct_issues_read(self):
+        posts = [(101, self.LOW), (101, self.LOW)] + [(n, self.LOW) for n in range(102, 108)]
+        _out, calls = self.run_posts(*posts)
+        self.assertEqual(calls, [(FORGE, n) for n in range(101, 107)])
+
+    def test_tc3b_all_high_issues_do_not_spend_the_cap(self):
+        posts = [(n, self.HIGH) for n in range(201, 207)] + [(207, self.LOW)]
+        out, calls = self.run_posts(*posts)
+        self.assertEqual(calls, [(FORGE, 207)])
+        self.assert_reported_once(out, 207)
+
+
+class PassOneSurvivors(unittest.TestCase):
+    """harmonic-forge#1647 pass-1 survivors (operator D20): the read cap names
+    what it could not check, an errored call's receipt is still checked, and
+    resolve()'s session-model and unresolved paths are pinned."""
+
+    LOW = "claude-haiku-4-5"
+    HIGH = "claude-opus-5-5"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def run_entries(self, entries, tiers=None, session=None):
+        path = self.root / "t.jsonl"
+        path.write_text("".join(json.dumps(e) + "\n" for e in [prompt("x")] + entries))
+        calls = []
+
+        def lookup(repo, number):
+            calls.append((repo, number))
+            return (tiers or {}).get(number, "deep"), None
+
+        with patch.object(b.session_model, "current_model", return_value=session):
+            out = b.run({"transcript_path": str(path), "cwd": str(self.root)},
+                        env={"LANE": "1"}, lookup=lookup)
+        return out, calls
+
+    @staticmethod
+    def post(uid, issue, model, is_error=False, command=None):
+        command = command or f"gh issue comment {issue} --body x"
+        content = receipt(FORGE, issue, comment=issue)
+        if is_error:  # the live errored-Bash shape: "Exit code N\n<stdout>"
+            content = "Exit code 1\n" + content
+        return [tool_use(uid, command, model=model),
+                tool_result(uid, is_error=is_error, content=content)]
+
+    # A1 (survivor 1): the read cap fails closed, naming every unread issue.
+    def test_tc6_issues_past_the_cap_are_named(self):
+        entries = []
+        for n in range(101, 108):
+            entries += self.post(f"p{n}", n, self.LOW)
+        out, calls = self.run_entries(entries)
+        self.assertEqual(calls, [(FORGE, n) for n in range(101, 107)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Tier not checked for posts from a model that is not high-tier "
+                      f"(read cap of 6 reached): {FORGE}#107 ({self.LOW}); "
+                      f"check whether any is deep.", out["systemMessage"])
+
+    def test_tc6b_deep_issue_after_six_light_reads_is_not_silent(self):
+        entries = []
+        for n in range(101, 107):
+            entries += self.post(f"p{n}", n, self.LOW)
+        entries += self.post("p999", 999, self.LOW)
+        out, calls = self.run_entries(entries, tiers={n: "light" for n in range(101, 107)})
+        self.assertNotIn((FORGE, 999), calls)
+        self.assertIsNotNone(out)
+        self.assertIn(f"{FORGE}#999 ({self.LOW})", out["systemMessage"])
+
+    # A2 (survivor 2): a post whose call exited non-zero is still receipted.
+    def test_tc7_errored_post_with_receipt_is_checked(self):
+        out, calls = self.run_entries(self.post(
+            "a", 999, self.LOW, is_error=True, command="gh issue comment 999 --body x; exit 1"))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+
+    def test_tc7_errored_non_post_printing_a_url_is_silent(self):
+        out, calls = self.run_entries(self.post(
+            "a", 999, self.LOW, is_error=True, command="gh issue view 999 --comments"))
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_tc7_errored_call_stays_out_of_turn_posts(self):
+        path = self.root / "t.jsonl"
+        entries = [prompt("x")] + self.post("a", 999, self.LOW, is_error=True,
+                                            command="gh issue comment 999 --body x; exit 1")
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        kept, _truncated, receipts = b.scan_turn(str(path), with_receipts=True)
+        self.assertEqual(kept, [])
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    # A3 (survivor 3): no call model and no fallback -> the session model.
+    def test_tc8a_session_model_low_is_reported(self):
+        out, calls = self.run_entries(self.post("a", 999, None), session=self.LOW)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+
+    def test_tc8b_session_model_high_is_silent(self):
+        out, calls = self.run_entries(self.post("a", 999, None), session=self.HIGH)
+        self.assertIsNone(out)
+        self.assertEqual(calls, [])
+
+    def test_tc8c_unresolved_model_is_reported(self):
+        out, calls = self.run_entries(self.post("a", 999, None), session=None)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from an unresolved model;",
+                      out["systemMessage"])
+
+
+class PassTwoSurvivors(unittest.TestCase):
+    """harmonic-forge#1647 pass-2 survivors 1, 3 and 4 (sticky-wicket PATCH)."""
+
+    LOW = PassOneSurvivors.LOW
+    setUp = PassOneSurvivors.setUp
+    run_entries = PassOneSurvivors.run_entries
+    post = staticmethod(PassOneSurvivors.post)
+    HUGE = "9" * 4301  # one digit past int()'s default str-conversion limit
+
+    def errored(self, uid, command, content):
+        return [tool_use(uid, command, model=self.LOW),
+                tool_result(uid, is_error=True, content="Exit code 1\n" + content)]
+
+    # Survivor 3: the cap message names EVERY unread issue, not just the first.
+    def test_tc6c_cap_names_every_unread_issue(self):
+        entries = []
+        for n in range(101, 109):
+            entries += self.post(f"p{n}", n, self.LOW)
+        out, _calls = self.run_entries(entries)
+        self.assertIsNotNone(out)
+        self.assertIn(f"{FORGE}#107 ({self.LOW}), {FORGE}#108 ({self.LOW});",
+                      out["systemMessage"])
+
+    # Survivor 1: an errored call's same-issue READ URL is not a post receipt.
+    def test_tc7b_errored_read_then_failed_post_is_reported_d69(self):
+        command = (f"gh api repos/{FORGE}/issues/999/comments --jq '.[-1].html_url'; "
+                   f"gh issue comment 999 --body-file /nonexistent")
+        out, calls = self.run_entries(self.errored(
+            "a", command, receipt(FORGE, 999, comment=5) + "\nopen /nonexistent: no such file"))
+        # D69: an errored call's bare receipt always counts; fails toward a report.
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    def test_tc7b_errored_explicit_get_with_fields_is_reported_d69(self):
+        # path first, so the field flag alone makes the segment read as a POST
+        command = (f"gh api repos/{FORGE}/issues/999/comments -X GET -f per_page=100 "
+                   f"--jq '.[].html_url'; exit 1")
+        self.assertEqual(b._bare_gh_post_numbers(command), {999})
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    def test_tc7b_errored_named_poster_receipt_still_counts(self):
+        command = f"python3 tools/gh/post_comment.py --repo {FORGE} --issue 999 --file x; exit 1"
+        out, calls = self.run_entries(self.errored(
+            "a", command, f"[POST-COMMENT] Posted: {receipt(FORGE, 999, comment=5)}"))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    def test_tc7b_same_read_and_post_exit_zero_still_counts(self):
+        """The narrowing is errored-only: an exit-0 call keeps main's behavior."""
+        command = (f"gh api repos/{FORGE}/issues/999/comments --jq '.[-1].html_url'; "
+                   f"gh issue comment 999 --body x")
+        out, calls = self.run_entries(self.post("a", 999, self.LOW, command=command))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    # Survivor 4: a huge issue number in one call never drops the others.
+    def test_tc9_huge_issue_number_in_errored_call_keeps_other_receipts(self):
+        entries = self.post("a", 999, self.LOW)
+        entries += self.errored("b", f"gh issue comment {self.HUGE} --body x", "no such issue")
+        out, calls = self.run_entries(entries)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+        import tier_downshift_reminder as reminder  # noqa: PLC0415
+        path = self.root / "t.jsonl"
+        _kept, _truncated, receipts = reminder._turn(str(path))
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    def test_tc9_receipt_urls_does_not_raise_on_huge_numbers(self):
+        for command in (f"gh issue comment {self.HUGE} --body x",
+                        f"gh api repos/{FORGE}/issues/{self.HUGE}/comments -f body=x",
+                        f"gh issue view {self.HUGE}; gh issue comment 1 --body x"):
+            for errored in (False, True):
+                self.assertEqual(b._receipt_urls(command, "", errored=errored), [])
+
+    def test_tc9_posted_targets_does_not_raise_on_huge_numbers(self):
+        self.assertEqual(targets(f"gh issue comment {self.HUGE} --body x"), [])
+        self.assertEqual(targets(f"python3 tools/gh/l1_post.py --issue {self.HUGE} --kind x"), [])
+
+    def test_tc9_one_raising_call_does_not_drop_the_others(self):
+        real = b._receipt_urls
+
+        def flaky(command, text, errored=False):
+            if "BOOM" in command:
+                raise ValueError("unparseable")
+            return real(command, text, errored=errored)
+
+        entries = self.post("a", 999, self.LOW)
+        entries += self.errored("b", "gh issue comment 1 --body BOOM", "x")
+        with patch.object(b, "_receipt_urls", side_effect=flaky):
+            out, calls = self.run_entries(entries)
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+
+class PostVerdictSurvivors(unittest.TestCase):
+    """harmonic-forge#1647 post-verdict survivors 1-4 (operator D55)."""
+
+    LOW = PassOneSurvivors.LOW
+    setUp = PassOneSurvivors.setUp
+    run_entries = PassOneSurvivors.run_entries
+    errored = PassTwoSurvivors.errored
+    HUGE = PassTwoSurvivors.HUGE
+
+    def scan_raw(self, entries, extra_lines):
+        path = self.root / "raw.jsonl"
+        lines = [json.dumps(e) for e in [prompt("x")] + entries[:1]] + extra_lines \
+            + [json.dumps(e) for e in entries[1:]]
+        path.write_text("\n".join(lines) + "\n")
+        return b.scan_turn(str(path), with_receipts=True)
+
+    # Survivor 1: a read that never runs (after `exit`) does not explain a receipt.
+    def test_pv1_read_after_exit_does_not_suppress_the_post(self):
+        command = "gh issue comment 999 --body x; exit 1; gh issue view 999"
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    # Survivor 1: a same-number read of ANOTHER repo does not explain a receipt.
+    def test_pv1_read_of_another_repo_does_not_suppress_the_post(self):
+        command = "gh issue comment 999 --body x; gh issue view 999 -R other/repo"
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    def test_pv1_api_read_of_another_repo_does_not_suppress_the_post(self):
+        command = ("gh issue comment 999 --body x; "
+                   "gh api repos/other/repo/issues/999/comments --jq '.[].html_url'")
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertEqual(calls, [(FORGE, 999)])
+
+    def test_pv1_same_cwd_read_no_longer_suppresses_d69(self):
+        """D69: no read suppresses a bare receipt, a same-cwd one included."""
+        command = "gh issue view 999 --comments; gh issue comment 999 --body-file /nope"
+        out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+        self.assertEqual(calls, [(FORGE, 999)])
+        self.assertIsNotNone(out)
+
+    # Survivor 2: a shell-quoted GET is still an explicit GET.
+    def test_pv3_huge_integer_line_after_l2_post_receipt_keeps_it(self):
+        command = f"python3 tools/gh/l2_post.py post --repo {FORGE} --issue 999 --kind done"
+        text = json.dumps({"url": receipt(FORGE, 999, comment=5)}) + "\n" \
+            + '{"n": ' + self.HUGE + "}"
+        self.assertEqual(b._receipt_urls(command, text), [(FORGE, 999)])
+
+    def test_pv3_huge_integer_record_does_not_abort_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        _kept, _truncated, receipts = self.scan_raw(entries, ['{"n": ' + self.HUGE + "}"])
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    # Survivor 4: deep nesting is caught per line and per call, never aborts the scan.
+    def test_pv4_deep_nesting_in_receipt_keeps_the_receipt(self):
+        command = f"python3 tools/gh/l2_post.py post --repo {FORGE} --issue 999 --kind done"
+        text = json.dumps({"url": receipt(FORGE, 999, comment=5)}) + "\n" \
+            + '{"a":' * 200000 + "1" + "}" * 200000  # valid JSON, too deep to parse
+        self.assertEqual(b._receipt_urls(command, text), [(FORGE, 999)])
+
+    def test_pv4_deep_nesting_record_does_not_abort_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        _kept, _truncated, receipts = self.scan_raw(entries, ["[" * 200000 + "]" * 200000])
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    def test_pv4_recursion_in_one_call_does_not_drop_the_others(self):
+        real = b._receipt_urls
+
+        def deep(command, text, errored=False):
+            if "BOOM" in command:
+                raise RecursionError("deep")
+            return real(command, text, errored=errored)
+
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        entries += self.errored("b", "gh issue comment 1 --body BOOM", "x")
+        with patch.object(b, "_receipt_urls", side_effect=deep):
+            out, calls = self.run_entries(entries)
+        self.assertEqual(calls, [(FORGE, 999)])
+
+
+    # D69 (post-verdict 2 survivors 1-4): shell control flow is never parsed;
+    # the post's receipt counts whatever the read segments around it do.
+    def test_d69_shell_flow_never_hides_a_post(self):
+        for command in ("gh issue comment 999 --body x; builtin exit 1; gh issue view 999",
+                        "gh issue comment 999 --body x; false && gh issue view 999; exit 1",
+                        "gh issue comment 999 --body x; cd ../hrse; gh issue view 999; exit 1",
+                        "(exit 0); gh issue view 999; gh issue comment 999 --body x; exit 1"):
+            out, calls = self.run_entries(self.errored("a", command, receipt(FORGE, 999, comment=5)))
+            self.assertEqual(calls, [(FORGE, 999)], command)
+            self.assertIsNotNone(out, command)
+
+    # D69 survivor 6: a non-ASCII digit token never drops the call's receipt.
+    def test_d69_unicode_digit_read_keeps_the_receipt(self):
+        command = "gh issue comment 999 --body x; gh issue view \u00b2; exit 1"
+        self.assertEqual(b._receipt_urls(command, receipt(FORGE, 999, comment=5), errored=True),
+                         [(FORGE, 999)])
+
+    # D69 survivor 7: a parsed record of the wrong shape is skipped, never fatal.
+    def test_d69_malformed_record_shapes_do_not_abort_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        for bad in ('{"type":"assistant","message":["bad"]}',
+                    '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":["bad"]}]}}',
+                    '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":[]}]}}'):
+            _kept, _truncated, receipts = self.scan_raw(entries, [bad])
+            self.assertEqual(receipts, [(FORGE, 999, self.LOW)], bad)
+
+
+class D71Survivors(unittest.TestCase):
+    """harmonic-forge#1647 post-verdict 3 survivors 1, 3, 4 and 6 (operator D71)."""
+
+    LOW = PassOneSurvivors.LOW
+    setUp = PassOneSurvivors.setUp
+    run_entries = PassOneSurvivors.run_entries
+    scan_raw = PostVerdictSurvivors.scan_raw
+
+    # Survivor 1: leading zeros are not counted against the 10-digit cap.
+    def test_d71_1_leading_zeros_keep_the_receipt(self):
+        command = "gh issue comment 00000000999 --body x"
+        self.assertEqual(b._receipt_urls(command, receipt(FORGE, 999, comment=5)),
+                         [(FORGE, 999)])
+        # the cap itself is unchanged: 11 significant digits are still out of range
+        self.assertEqual(b._receipt_urls("gh issue comment 12345678901 --body x",
+                                         receipt(FORGE, 12345678901, comment=5)), [])
+
+    # Survivor 3: a user record with a list message is skipped at turn-start detection.
+    def test_d71_3_list_message_user_record_does_not_abort_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        _kept, _truncated, receipts = self.scan_raw(entries, ['{"type":"user","message":["bad"]}'])
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    # Survivor 4: a Code Mode record of a bad shape skips only its own attribution.
+    def test_d71_4_bad_code_mode_record_keeps_the_other_post(self):
+        def list_uuid(records):
+            records[30]["uuid"] = ["bad"]
+
+        def unhashable_repl_id(records):
+            records[24]["message"]["content"][0]["id"] = ["bad"]
+
+        def list_source_message(records):
+            records[24]["message"] = ["bad"]
+
+        for mutate in (list_uuid, unhashable_repl_id, list_source_message):
+            case = CodeModeTurnTests(methodName="test_fixture_shape")
+            case.setUp()
+            self.addCleanup(case.doCleanups)
+            case.script_post()
+            case.second_script_post()
+            mutate(case.records)
+            receipts = case.receipts(case.write())
+            self.assertIn((FORGE, 1642, HAIKU), receipts, mutate.__name__)
+            self.assertEqual([r[:2] for r in receipts], [(FORGE, 1609), (FORGE, 1642)],
+                             mutate.__name__)
+
+    # Survivor 6: a list-valued model on one post never suppresses the others.
+    def test_d71_6_list_model_post_keeps_the_valid_post_reported(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        entries += PassOneSurvivors.post("b", 1000, ["bad"])
+        out, calls = self.run_entries(entries)
+        self.assertIn((FORGE, 999), calls)
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+
+
 if __name__ == "__main__":
     unittest.main()
