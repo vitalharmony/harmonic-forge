@@ -353,6 +353,82 @@ def find_gated_targets_exempt(command: str) -> list[tuple[str | None, str, str, 
     return targets
 
 
+#: harmonic-forge#1712: a shell redirect token as the segment splitter leaves it:
+#: a bare operator (`>`, `>>`, `2>`, `<`) or one with its target attached
+#: (`>out`, `2>/dev/null`, `2>&1`).
+_REDIRECT_RE = re.compile(r"^(?:\d+|&)?(?:>>?|<)(?:&?\S+)?$")
+_BARE_REDIRECT_RE = re.compile(r"^(?:\d+|&)?(?:>>?|<)$")
+
+REDIRECT_DENY = (
+    "Blocked: a shell redirect (`>`, `>>`, `2>`) in this `gh` call is read as extra `gh` "
+    "arguments, so this hook cannot prove the call is not a close. The call itself reads as "
+    "a read: send the output through a pipe instead, e.g. `gh api … | tee <path>` "
+    "(harmonic-forge#1712).")
+
+
+def _strip_redirects(tokens: list[str]) -> list[str]:
+    """`tokens` without shell redirects: a bare operator also drops the token after
+    it (its target), never reading past the segment; an attached one drops itself."""
+    kept: list[str] = []
+    skip = False
+    for token in tokens:
+        if skip:
+            skip = False
+            continue
+        if _BARE_REDIRECT_RE.match(token):
+            skip = True
+            continue
+        if _REDIRECT_RE.match(token):
+            continue
+        kept.append(token)
+    return kept
+
+
+def _undecided(result) -> bool:
+    """The segment reading `find_gated_targets_exempt` turns into an empty-number target."""
+    return result.outcome in (A.UNPARSEABLE, A.UNPROVABLE) or bool(result.gated and not result.number)
+
+
+def _redirect_only_unprovable(command: str) -> bool:
+    """harmonic-forge#1712 AC1: True only when every undecided `gh` segment of
+    `command` becomes a decided, non-gated read once its shell redirect tokens
+    are removed. Text only: never changes a decision; any fault is False, so
+    the existing deny text stands."""
+    try:
+        def walk(text: str) -> tuple[int, bool]:
+            segments = command_segments(text)
+            cleared, failed = 0, False
+            for raw in segments:
+                payload = _shell_payload(raw)
+                if payload is not None:
+                    inner_cleared, inner_failed = walk(payload)
+                    cleared, failed = cleared + inner_cleared, failed or inner_failed
+                    continue
+                reading = _gh_reading(raw)
+                if reading is None:
+                    continue
+                tokens, result = reading
+                if result.gated and result.repo is None and _mentions_gh_env(segments):
+                    failed = True
+                    continue
+                if not _undecided(result):
+                    continue
+                stripped = _strip_redirects(raw)
+                if stripped == list(raw):
+                    failed = True
+                    continue
+                again = _gh_reading(stripped)
+                if again is None or _undecided(again[1]) or again[1].gated:
+                    failed = True
+                    continue
+                cleared += 1
+            return cleared, failed
+        cleared, failed = walk(command)
+        return cleared > 0 and not failed
+    except Exception:  # noqa: BLE001 - a fault keeps the existing deny text
+        return False
+
+
 def resolve_repo(explicit: str | None, cwd: str | None = None) -> str | None:
     if explicit:
         return explicit
@@ -914,7 +990,9 @@ def main() -> None:
     verdict = decide_targets(targets, payload_cwd,
                              lambda number: merge_head_commits(command, number))
     if verdict:
-        _deny(verdict[0], target_key=verdict[1])
+        # harmonic-forge#1712: the same deny, naming the redirect when that is all it is.
+        text = REDIRECT_DENY if _redirect_only_unprovable(command) else verdict[0]
+        _deny(text, target_key=verdict[1])
         return
     _allow()
 

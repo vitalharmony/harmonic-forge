@@ -965,5 +965,70 @@ class PreCloseReceiptOkIntegrationTests(unittest.TestCase):
         self.assertNotIn("Run the pre-close pass", message)
 
 
+
+class RedirectDenyText(unittest.TestCase):
+    """harmonic-forge#1712: a redirected gh read is still denied, but the text
+    names the redirect and the pipe form; every other deny keeps its text."""
+
+    READS = ("gh api repos/o/r/issues/5 --jq .body > /tmp/x.md",
+             "gh api repos/o/r/issues/5 --jq .body 2>/dev/null",
+             "gh api repos/o/r/issues/5 --jq .body >> /tmp/x")
+
+    @staticmethod
+    def _reason(payload: dict) -> str:
+        return (payload.get("hookSpecificOutput") or {}).get("permissionDecisionReason", "")
+
+    @staticmethod
+    def _denied(payload: dict) -> bool:
+        return (payload.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
+
+    def test_ac1_a_redirected_read_names_the_redirect(self) -> None:
+        for command in self.READS:
+            with self.subTest(command=command):
+                payload = run_hook(bash(command))
+                self.assertTrue(self._denied(payload))
+                self.assertIn("shell redirect", self._reason(payload))
+                self.assertIn("| tee <path>", self._reason(payload))
+
+    def test_ac1_split_redirect_shapes_are_denied_without_a_crash(self) -> None:
+        for command in ("gh api repos/o/r/issues/5 --jq .body >/tmp/x 2>&1",
+                        "gh api repos/o/r/issues/5 --jq .body >| /tmp/x"):
+            with self.subTest(command=command):
+                payload = run_hook(bash(command))
+                self.assertTrue(self._denied(payload))
+                self.assertIn("shell redirect", self._reason(payload))
+
+    def test_ac2_the_pipe_form_is_allowed_and_other_denies_keep_their_text(self) -> None:
+        self.assertFalse(self._denied(run_hook(bash("gh api repos/o/r/issues/5 --jq .body | tee /tmp/x.md"))))
+        payload = run_hook(bash("gh api a b c"))
+        self.assertTrue(self._denied(payload))
+        self.assertNotIn("shell redirect", self._reason(payload))
+        self.assertIn("cannot name or prove", self._reason(payload))
+
+    def test_ac3_a_close_or_write_with_a_redirect_keeps_the_existing_text(self) -> None:
+        for command in ("gh issue close 5 --repo o/r > out",
+                        "gh api repos/o/r/issues/5 -X PATCH -f state=closed > out"):
+            with self.subTest(command=command):
+                payload = run_hook(bash(command))
+                self.assertTrue(self._denied(payload))
+                self.assertNotIn("shell redirect", self._reason(payload))
+
+    def test_ac2_a_gh_env_command_keeps_the_existing_text(self) -> None:
+        payload = run_hook(bash("GH_REPO=o/r gh pr merge 5 --squash; "
+                                "gh api repos/o/r/issues/5 --jq .body > /tmp/x"))
+        self.assertTrue(self._denied(payload))
+        self.assertNotIn("shell redirect", self._reason(payload))
+
+    def test_ac2_a_fault_in_the_text_check_keeps_the_existing_deny(self) -> None:
+        with mock.patch.object(hook, "_strip_redirects", side_effect=RuntimeError("boom")), \
+             mock.patch("sys.stdin", mock.MagicMock()), \
+             mock.patch("json.load", return_value=bash(self.READS[0])), \
+             mock.patch("builtins.print") as printed:
+            hook.main()
+        payload = json.loads(printed.call_args[0][0])
+        self.assertTrue(self._denied(payload))
+        self.assertIn("cannot name or prove", self._reason(payload))
+
+
 if __name__ == "__main__":
     unittest.main()
