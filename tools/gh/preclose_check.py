@@ -616,41 +616,50 @@ def _normalized_issue(value: object) -> str | None:
 
 
 def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: dict | None, *,
-                           force: bool = False, post_verdict: bool = False) -> str:
+                           force: bool = False, post_verdict: bool = False) -> tuple[str, bool]:
     """harmonic-forge#1699 AC3: refuse an envelope any record of which is not
     bound to this pass: (a) no `binding`; (b) another head; (c) another issue;
     (d) a call time before the newest recorded pass (for --post-verdict, pass
-    2's; under --complete --force, passes at this head left out); (e) a call id
-    already recorded, which only --complete --force accepts, and only when the
-    entry that recorded it is at this head. Returns the call id."""
+    2's); (e) a call id already recorded. Every record carries the one call id
+    (a `--families 3` call stamps one binding on every record).
+
+    AC3(e)'s --complete --force carve-out is decided once, by the submitted
+    call id (sticky-wicket PATCH): the id was recorded at this head, by a pass
+    or by the current post-verdict check, and never superseded. Only then are
+    (d), (e) and #1641's digest check skipped; every other envelope meets all
+    three against the whole history. Returns (call id, carve-out applies)."""
     records = _envelope_records(path)
     fix = _BINDING_FIX.format(head=head_sha[:12])
     entries = preclose_passes.history(prior)
+    check = (prior or {}).get("post_verdict_check")
+    check = check if isinstance(check, dict) else {}
+    # Every recorded call id (superseded ones included), and the ones recorded
+    # at this head that the carve-out may admit.
+    recorded_any: set[str] = set()
+    same_head_ids: set[str] = set()
+    sources = [(entry.get("cross_family_call_id"), entry.get("sha")) for entry in entries]
+    sources.append((check.get("call_id"), check.get("head_sha")))
+    for call, sha in sources:
+        if isinstance(call, str) and call:
+            recorded_any.add(call)
+            if sha == head_sha:
+                same_head_ids.add(call)
+    superseded = check.get("superseded_call_ids")
+    superseded = {call for call in (superseded if isinstance(superseded, list) else [])
+                  if isinstance(call, str) and call}
+    # A superseded post-verdict call is never this check's call, so no
+    # carve-out ever admits it, whatever else recorded it (#1699 pass 2).
+    recorded_any |= superseded
+    same_head_ids -= superseded
     if post_verdict:
         current = preclose_passes.current(entries)
         stamps = [current[-1].get("completed_at")] if current else []
     else:
-        stamps = [entry.get("completed_at") for entry in entries
-                  if not (force and entry.get("sha") == head_sha)]
+        stamps = [entry.get("completed_at") for entry in entries]
     times = [t for t in (_stamp_epoch(s) for s in stamps) if t is not None]
     after = max(times) if times else None
-    # call id -> whether the entry that recorded it is at this head
-    recorded: dict[str, bool] = {}
-    for entry in entries:
-        call = entry.get("cross_family_call_id")
-        if isinstance(call, str) and call:
-            recorded[call] = recorded.get(call, False) or entry.get("sha") == head_sha
-    check = (prior or {}).get("post_verdict_check")
-    if isinstance(check, dict):
-        if isinstance(check.get("call_id"), str) and check["call_id"]:
-            call = check["call_id"]
-            recorded[call] = recorded.get(call, False) or check.get("head_sha") == head_sha
-        # A superseded post-verdict call is never this check's call, so no
-        # carve-out ever admits it (harmonic-forge#1699 pass 1).
-        for call in check.get("superseded_call_ids") or []:
-            if isinstance(call, str) and call:
-                recorded.setdefault(call, False)
     want_issue = _normalized_issue(f"{repo}#{issue}")
+    carve = False
     call_ids: list[str] = []
     for number, record in enumerate(records, start=1):
         binding = record.get("binding")
@@ -670,19 +679,6 @@ def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: di
             raise SystemExit(
                 f"preclose-check: {where} names issue {bound_issue!r}, not {repo}#{issue}. "
                 f"Fix: {fix}. Nothing recorded.")
-        called = _stamp_epoch(binding.get("called_at"))
-        # Both stamps are whole UTC seconds, so a call in the same second as
-        # the newest pass cannot be shown to precede it. AC3(d) refuses a call
-        # "earlier than" that pass, so the same second is accepted: refusing it
-        # would refuse a real call made right after a pass. The residual (a
-        # call started earlier in that second) is still bound to this head by
-        # (b), and if that pass recorded it, refused by its call id under (e).
-        if called is None or (after is not None and called < after):
-            raise SystemExit(
-                f"preclose-check: {where} was called at {binding.get('called_at')!r}, which is "
-                + ("missing or unparsable" if called is None else
-                   f"before the newest recorded pass ({datetime.fromtimestamp(after, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')})")
-                + f". Fix: {fix}. Nothing recorded.")
         call = binding.get("call_id")
         if not isinstance(call, str) or not call.strip():
             # Without an id the reuse check (e) cannot see this call again, so
@@ -690,27 +686,46 @@ def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: di
             raise SystemExit(
                 f"preclose-check: {where} carries no `binding.call_id` (got {call!r}), so its "
                 f"reuse cannot be detected. Fix: {fix}. Nothing recorded.")
-        if call in recorded:
-            if not (force and not post_verdict and recorded[call]):
-                raise SystemExit(
-                    f"preclose-check: {where} is call {call}, already recorded on this issue; "
-                    f"a pass needs its own cross-family call. Fix: {fix}. Nothing recorded.")
+        if call_ids and call != call_ids[0]:
+            # One call stamps one id on every record; only one id is stored,
+            # so a second id would escape (e) next time (#1699 pass 2).
+            raise SystemExit(
+                f"preclose-check: {where} is call {call}, but record 1 is call {call_ids[0]}; "
+                f"an envelope is one cross-family call. Fix: {fix}. Nothing recorded.")
+        carve = force and not post_verdict and call in same_head_ids
+        called = _stamp_epoch(binding.get("called_at"))
+        # Both stamps are whole UTC seconds, so a call in the same second as
+        # the newest pass cannot be shown to precede it. AC3(d) refuses a call
+        # "earlier than" that pass, so the same second is accepted: refusing it
+        # would refuse a real call made right after a pass. The residual (a
+        # call started earlier in that second) is still bound to this head by
+        # (b), and if that pass recorded it, refused by its call id under (e).
+        # The carve-out's call was already recorded at this head, so its time
+        # is not compared with passes made since.
+        if called is None or (not carve and after is not None and called < after):
+            raise SystemExit(
+                f"preclose-check: {where} was called at {binding.get('called_at')!r}, which is "
+                + ("missing or unparsable" if called is None else
+                   f"before the newest recorded pass ({datetime.fromtimestamp(after, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')})")
+                + f". Fix: {fix}. Nothing recorded.")
+        if not carve and call in recorded_any:
+            raise SystemExit(
+                f"preclose-check: {where} is call {call}, already recorded on this issue; "
+                f"a pass needs its own cross-family call. Fix: {fix}. Nothing recorded.")
         call_ids.append(call)
-    return call_ids[0]
+    return call_ids[0], carve
 
 
-def refuse_reused_envelope(prior: dict | None, digest: str, head_sha: str | None = None,
-                           force: bool = False) -> None:
+def refuse_reused_envelope(prior: dict | None, digest: str, skip: bool = False) -> None:
     """Refuse an envelope whose digest an earlier pass already recorded
     (harmonic-forge#1641 sticky-wicket PATCH (b)). Every recorded pass counts,
     across epochs: one call's envelope belongs to one pass. The one exception
-    is harmonic-forge#1699 AC3(e)'s: under --complete --force, a pass at the
-    resolved head is the same-head re-record the operator's FORCE admits, so
-    its digest is not a reuse; `require_bound_envelope` then applies the same
-    carve-out to its call id, and every other reuse is still refused."""
+    is harmonic-forge#1699 AC3(e)'s carve-out, which `require_bound_envelope`
+    decides by call id and the caller passes as ``skip``: the same-head
+    re-record the operator's FORCE admits is not a reuse."""
+    if skip:
+        return
     for number, entry in enumerate(preclose_passes.history(prior), start=1):
-        if force and head_sha and entry.get("sha") == head_sha:
-            continue
         if entry.get("cross_family_envelope_sha256") == digest:
             raise SystemExit(
                 f"preclose-check: this cross-family envelope (sha256 {digest[:12]}) was already "
@@ -1416,16 +1431,17 @@ def complete(args: argparse.Namespace) -> int:
     # is checked against the call record then too, not only when required.
     if args.envelope and (required or has_cross_family or unrequired):
         require_recorded_envelope(args.envelope)
+    envelope_sha = envelope_digest(args.envelope) if args.envelope else None
+    # harmonic-forge#1699 AC3: the envelope is bound to this head, issue and
+    # pass; the --force carve-out is decided there, once, by call id.
+    call_id, carve = (require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
+                                             force=bool(args.force))
+                      if args.envelope else (None, False))
     # harmonic-forge#1641 sticky-wicket PATCH (b): an envelope already recorded
     # on an earlier pass is not this pass's call. Required or not, refused
-    # here, before the grant is reserved.
-    envelope_sha = envelope_digest(args.envelope) if args.envelope else None
+    # here, before the grant is reserved; only the carve-out skips it.
     if envelope_sha:
-        refuse_reused_envelope(prior, envelope_sha, head_sha, force=bool(args.force))
-    # harmonic-forge#1699 AC3: the envelope is bound to this head, issue and pass.
-    call_id = (require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
-                                      force=bool(args.force))
-               if args.envelope else None)
+        refuse_reused_envelope(prior, envelope_sha, skip=carve)
     provenance = compute_provenance(args.envelope, args.not_triggered and not args.envelope,
                                     getattr(args, "own_model", None))
     check_provenance(required, provenance, unrequired=unrequired)
@@ -2005,8 +2021,8 @@ def post_verdict(args: argparse.Namespace) -> int:
     if patch is None:
         raise SystemExit("preclose-check: there is no patch between --base and --head to check.")
     require_recorded_envelope(args.envelope)
-    call_id = require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
-                                     post_verdict=True)  # harmonic-forge#1699 AC3
+    call_id, _carve = require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
+                                             post_verdict=True)  # harmonic-forge#1699 AC3
     provenance = compute_provenance(args.envelope, False, getattr(args, "own_model", None))
     check_provenance(True, provenance)
     # This check IS the one refuter, so it has no in-family fallback: a

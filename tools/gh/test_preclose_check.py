@@ -1468,7 +1468,9 @@ class UnrequiredCrossFamilyTests(ScratchRepo):
         for both in (False, True):
             with self.subTest(both_flags=both):
                 text = self._second_pass_with([ANCHORED, self.XF], envelope, both)
-                self.assertIn("already recorded on pass 1", text)
+                # harmonic-forge#1699: the binding check runs first, and a
+                # reused envelope is bound to pass 1's head.
+                self.assertIn("was made at head", text)
 
     def test_reused_envelope_is_refused_on_the_required_path(self) -> None:
         self.commit("scripts/tool.py")
@@ -1479,7 +1481,7 @@ class UnrequiredCrossFamilyTests(ScratchRepo):
         self.assertTrue(first["cross_family_required"])
         self.assertIn("cross_family_envelope_sha256", first["pass_history"][-1])
         text = self._second_pass_with([], envelope, False)
-        self.assertIn("already recorded on pass 1", text)
+        self.assertIn("was made at head", text)  # harmonic-forge#1699: the binding runs first
         # The refusal is the reuse, not the gate: a fresh envelope records.
         self._run([], self._envelope({**json.loads(Path(envelope).read_text()), "call": 2}), False)
         self.assertTrue(self._stored()["cross_family_required"])
@@ -1626,7 +1628,7 @@ class OwnModelCallSiteTests(unittest.TestCase):
              patch.object(passes, "accepts_entry", return_value=True), \
              patch.object(preclose, "local_patch_id", return_value="p"), \
              patch.object(preclose, "require_recorded_envelope"), \
-             patch.object(preclose, "require_bound_envelope", return_value=None), \
+             patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
              patch.object(preclose, "compute_provenance", fake), \
              self.assertRaises(self._Stop):
             preclose.post_verdict(args)
@@ -1664,9 +1666,12 @@ class BoundEnvelopeTests(unittest.TestCase):
             prior["post_verdict_check"] = check
         return prior
 
-    def bound(self, path, prior=None, **kw):
+    def bound_and_carve(self, path, prior=None, **kw) -> tuple[str, bool]:
         return preclose.require_bound_envelope(path, self.REPO, 1699, kw.pop("head", self.HEAD),
                                                prior, **kw)
+
+    def bound(self, path, prior=None, **kw) -> str:
+        return self.bound_and_carve(path, prior, **kw)[0]
 
     def refused(self, path, prior=None, **kw) -> str:
         with self.assertRaises(SystemExit) as caught:
@@ -1783,8 +1788,7 @@ class BoundEnvelopeTests(unittest.TestCase):
     def test_every_record_of_a_two_record_envelope_is_checked(self):
         """AC3 "any record" (#1699 pass 1): the second record is checked too."""
         good = {"head_sha": self.HEAD, "cwd": "/w", "issue": None,
-                "called_at": "2026-12-01T10:00:00Z",
-                "call_id": "44444444-4444-4444-8444-444444444444"}
+                "called_at": "2026-12-01T10:00:00Z", "call_id": self.CALL}
         self.assertEqual(self.bound(self.two_records({"status": "ok", "binding": good})), self.CALL)
         text = self.refused(self.two_records({"status": "ok"}))
         self.assertIn("record 2 of the envelope carries no `binding`", text)
@@ -1844,15 +1848,29 @@ class BoundEnvelopeTests(unittest.TestCase):
         self.assertEqual(self.bound(self.envelope(call_id=second_id), after_two, force=True),
                          second_id)
 
-    def test_forced_same_head_re_record_passes_the_digest_check(self):
-        """#1699 pass 1: #1641's digest check carries AC3(e)'s --force carve-out,
-        and only that one."""
+    def test_the_digest_check_is_skipped_only_by_the_carve_out(self):
+        """#1699 pass 2: #1641's digest check reads the one carve-out decision
+        `require_bound_envelope` returns, never a head of its own."""
         prior = self.receipt({"sha": self.HEAD, "cross_family_envelope_sha256": "d" * 64},
                              {"sha": self.OTHER, "cross_family_envelope_sha256": "e" * 64})
-        preclose.refuse_reused_envelope(prior, "d" * 64, self.HEAD, force=True)
-        for digest, kw in (("d" * 64, {"force": False}), ("e" * 64, {"force": True})):
-            with self.subTest(digest=digest[:1], **kw), self.assertRaises(SystemExit):
-                preclose.refuse_reused_envelope(prior, digest, self.HEAD, **kw)
+        preclose.refuse_reused_envelope(prior, "d" * 64, skip=True)
+        preclose.refuse_reused_envelope(prior, "f" * 64)
+        for digest in ("d" * 64, "e" * 64):
+            with self.subTest(digest=digest[:1]), self.assertRaises(SystemExit):
+                preclose.refuse_reused_envelope(prior, digest)
+
+    def test_the_carve_out_is_decided_by_the_submitted_call_id(self):
+        """#1699 pass 2: only a call id recorded at this head, not superseded,
+        under --complete --force, carves out; a fresh id meets the full history."""
+        prior = self.receipt({"sha": self.HEAD, "completed_at": "2026-12-01T10:05:00Z",
+                              "cross_family_call_id": self.CALL})
+        self.assertEqual(self.bound_and_carve(self.envelope(), prior, force=True),
+                         (self.CALL, True))
+        fresh = self.envelope(call_id="77777777-7777-4777-8777-777777777777")
+        self.assertIn("before the newest recorded pass", self.refused(fresh, prior, force=True))
+        later = self.envelope(call_id="77777777-7777-4777-8777-777777777777",
+                              called_at="2026-12-01T10:05:00Z")
+        self.assertEqual(self.bound_and_carve(later, prior, force=True)[1], False)
 
 
 class BranchHeadGuard(ScratchRepo):

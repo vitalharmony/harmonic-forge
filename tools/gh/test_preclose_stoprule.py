@@ -371,7 +371,7 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                 mock.patch.object(passes, "accepts_entry", return_value=True), \
                 mock.patch.object(preclose, "local_patch_id", return_value="p"), \
                 mock.patch.object(preclose, "require_recorded_envelope"), \
-                mock.patch.object(preclose, "require_bound_envelope", return_value=None), \
+                mock.patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
                 mock.patch.object(preclose, "compute_provenance",
                                   return_value=preclose.PROVENANCE_TRIGGERED[0] + " (codex)"), \
                 mock.patch.object(preclose, "check_provenance"), \
@@ -406,7 +406,7 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                 mock.patch.object(passes, "accepts_entry", return_value=True), \
                 mock.patch.object(preclose, "local_patch_id", return_value="p"), \
                 mock.patch.object(preclose, "require_recorded_envelope"), \
-                mock.patch.object(preclose, "require_bound_envelope", return_value=None), \
+                mock.patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
                 mock.patch.object(preclose, "compute_provenance",
                                   return_value=preclose.PROVENANCE_TRIGGERED[0] + " (codex)"), \
                 mock.patch.object(preclose, "check_provenance"), \
@@ -445,7 +445,7 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                 mock.patch.object(passes, "accepts_entry", return_value=True), \
                 mock.patch.object(preclose, "local_patch_id", return_value="p"), \
                 mock.patch.object(preclose, "require_recorded_envelope"), \
-                mock.patch.object(preclose, "require_bound_envelope", return_value=None), \
+                mock.patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
                 mock.patch.object(preclose, "compute_provenance",
                                   return_value=preclose.PROVENANCE_TRIGGERED[0] + " (codex)"), \
                 mock.patch.object(preclose, "check_provenance"), \
@@ -485,7 +485,7 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                 mock.patch.object(passes, "accepts_entry", return_value=True), \
                 mock.patch.object(preclose, "local_patch_id", return_value="p"), \
                 mock.patch.object(preclose, "require_recorded_envelope"), \
-                mock.patch.object(preclose, "require_bound_envelope", return_value=None), \
+                mock.patch.object(preclose, "require_bound_envelope", return_value=(None, False)), \
                 mock.patch.object(preclose, "compute_provenance",
                                   return_value=preclose.PROVENANCE_TRIGGERED[0] + " (codex)"), \
                 mock.patch.object(preclose, "check_provenance"), \

@@ -495,6 +495,106 @@ class BoundEnvelopeCallSiteTests(ScratchRepo):
         self.assertEqual(receipt["pass_count"], 3)
         self.assertEqual(receipt["pass_history"][-1]["cross_family_call_id"], self.call_id(envelope))
 
+    # harmonic-forge#1699 pass 2 (sticky-wicket PATCH): the --force carve-out
+    # is decided once, by the submitted call id, and every check reads it.
+
+    #: Before every pass these tests record, so only the carve-out admits it.
+    EARLY = "2000-01-01T00:00:00Z"
+
+    def assert_refused(self, expected: str, run) -> None:
+        before = self.receipt_bytes()
+        with self.assertRaises(SystemExit) as refused:
+            run()
+        self.assertIn(expected, str(refused.exception))
+        self.assertIn("Nothing recorded", str(refused.exception))
+        self.assertEqual(self.receipt_bytes(), before)
+
+    def test_forced_complete_refuses_a_fresh_call_made_before_a_same_head_pass(self) -> None:
+        """Pass-2 survivor 1: a never-recorded id meets the full call-time check."""
+        self.commit("scripts/a.py")
+        self.plan(tier="fast")
+        early = self.write_envelope(called_at=self.EARLY)
+        self.run_complete(self.write_envelope(called_at=self.LATER))
+        self.assert_refused("before the newest recorded pass",
+                            lambda: self.run_complete(early, force=True))
+
+    def test_forced_re_record_after_a_later_pass_on_another_head(self) -> None:
+        """Pass-2 survivor 2: the original envelope's id was recorded at this
+        head, so a later pass at another head does not refuse its call time."""
+        self.commit("scripts/a.py")
+        self.plan(tier="fast")
+        head_a = self.head()
+        original = self.write_envelope(called_at=self.EARLY)
+        self.run_complete(original, [ANCHORED])
+        self.commit("scripts/b.py")
+        self.plan(tier="fast")
+        self.run_complete(self.write_envelope(called_at=self.LATER))
+        git("checkout", "-q", "--detach", head_a, cwd=self.repo)
+        self.run_complete(original, [dict(ANCHORED, dismissed="not reachable")], force=True)
+        entry = self.receipt()["pass_history"][-1]
+        self.assertEqual((entry["sha"], entry["cross_family_call_id"]),
+                         (head_a, self.call_id(original)))
+
+    def test_forced_complete_refuses_a_superseded_call_a_same_head_pass_recorded(self) -> None:
+        """Pass-2 survivor 4: superseding removes an id from the carve-out even
+        when a forced --complete at the check's head also recorded it."""
+        pass_two = self.sticky_wicket()
+        head_c = self.head()
+        first = self.write_envelope()
+        self.run_post_verdict(pass_two, first)
+        self.plan(tier="fast", force=True)
+        self.run_complete(first, [dict(ANCHORED, source="cross-family")], force=True)
+        self.assertEqual(self.receipt()["pass_history"][-1]["sha"], head_c)
+        # A second check at head C supersedes the first call. Its --base is a
+        # clean replay of C onto a moved base, the one way to give C a patch.
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("unrelated.txt")
+        git("checkout", "-q", "--detach", head_c, cwd=self.repo)
+        git("rebase", "-q", "base", cwd=self.repo)
+        replay = self.head()
+        git("checkout", "-q", "--detach", head_c, cwd=self.repo)
+        self.run_post_verdict(replay, self.write_envelope(called_at=self.LATER))
+        check = self.receipt()["post_verdict_check"]
+        self.assertEqual((check["head_sha"], check["superseded_call_ids"]),
+                         (head_c, [self.call_id(first)]))
+        self.assert_refused("already recorded", lambda: self.run_complete(
+            self.write_envelope(call_id=self.call_id(first), called_at=self.LATER, note="edited"),
+            force=True))
+
+    def two_call_envelope(self) -> str:
+        """Two records, each bound to this head with its own call id."""
+        path = Path(self.write_envelope())
+        first = json.loads(path.read_text())
+        second = json.loads(Path(self.write_envelope()).read_text())
+        path.write_text(json.dumps(first) + "\n" + json.dumps(second) + "\n")
+        return str(path)
+
+    def test_an_envelope_with_two_call_ids_is_refused_on_both_commands(self) -> None:
+        """Pass-2 survivor 3: only one id is stored, so a second would escape (e)."""
+        self.commit("scripts/first.py")
+        self.plan(tier="fast")
+        for force in (False, True):
+            with self.subTest(force=force):
+                self.assert_refused("an envelope is one cross-family call",
+                                    lambda: self.run_complete(self.two_call_envelope(), force=force))
+        pass_two = self.sticky_wicket()
+        self.assert_refused("an envelope is one cross-family call",
+                            lambda: self.run_post_verdict(pass_two, self.two_call_envelope()))
+
+    def test_complete_still_refuses_a_recorded_digest_outside_the_carve_out(self) -> None:
+        """#1641 (b) at the call site, after the binding check: a pass whose
+        call id is not on record (a pre-#1699 pass) still refuses its envelope."""
+        self.commit("scripts/a.py")
+        self.plan(tier="fast")
+        envelope = self.write_envelope(called_at=self.LATER)
+        self.run_complete(envelope)
+        path = preclose.receipt_path(REPO, ISSUE)
+        stored = json.loads(path.read_text())
+        del stored["pass_history"][-1]["cross_family_call_id"]
+        path.write_text(json.dumps(stored))
+        self.assert_refused("was already recorded on pass 1",
+                            lambda: self.run_complete(envelope, force=True))
+
 
 class MechanismClusterTests(ScratchRepo):
     def receipt(self) -> dict:
