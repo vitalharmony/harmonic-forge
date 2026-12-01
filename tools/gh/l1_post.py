@@ -2165,6 +2165,38 @@ def validate_pitch_inspected(repo: str, issue: int, labels=None) -> None:
         fail(reason)
 
 
+_TABLE_CELL_SPLIT = re.compile(r"(?<!\\)\|")
+
+
+def _adds_a_file(line: str) -> bool:
+    """harmonic-forge#1718: an Affected Files table row whose change type starts
+    `Create`, or whose Lines cell is `new` (posted handoffs write a new file as
+    `| new | Add — … |`). Split on unescaped pipes only, so `str \\| None` in a
+    cell stays one cell; a leading pipe's empty cell is dropped, so the cells
+    are File, Lines, Change type. Header and separator rows match neither test."""
+    row = line.strip()
+    cells = _TABLE_CELL_SPLIT.split(row)
+    if row.startswith("|"):
+        cells = cells[1:]
+    if len(cells) < 3:
+        return False
+    return cells[2].strip().lower().startswith("create") or cells[1].strip().lower() == "new"
+
+
+def validate_not_a_build_pitch(body: str, repo: str, issue: int) -> None:
+    """harmonic-forge#1718: R-0238 trigger 6, whatever the labels. A `Not a build:`
+    claim while Affected Files create a file is read by pitch-inspection first."""
+    if not _external_field.is_not_a_build(section_content(body, "External Equivalents")):
+        return
+    if not any(_adds_a_file(line) for line in section_content(body, "Affected Files").splitlines()):
+        return
+    reason = pitch_receipt.verdict_refusal(
+        repo, issue, "R-0238 trigger 6: this handoff claims `Not a build` while Affected Files "
+                     "create a file, so pitch-inspection reads the claim first")
+    if reason:
+        fail(reason)
+
+
 # a private-repo incident: files whose presence in two branches carries no information about
 # merge risk.
 #   - `transaction-log.md` is a GENERATED VIEW, regenerated from `git log` by
@@ -4246,6 +4278,7 @@ def main() -> None:
             # harmonic-forge#1192 AC7: one label read per post, shared.
             lambda: validate_tooling_exception_labelled(body, repo, args.issue, labels_once()),
             lambda: validate_pitch_inspected(repo, args.issue, labels_once()),
+            lambda: validate_not_a_build_pitch(body, repo, args.issue),  # harmonic-forge#1718
             lambda: validate_te_lead_fields(body, LeadCtx(repo, args.issue, labels_once())),
             lambda: validate_ui_brand(body, repo, args.issue),
         ]
