@@ -1116,14 +1116,19 @@ def plan(args: argparse.Namespace) -> int:
     # A re-plan at the same head (after a crash or compaction) keeps the first
     # plan's time, so the panel's findings written between the two plans are
     # not refused.
-    planned_at = datetime.now(timezone.utc).isoformat()
+    # A re-plan of a pre-#1711 planned receipt at the same head stays a legacy
+    # receipt with no time (pass-1 cluster PATCH, mechanism B): a fresh time
+    # there would refuse the findings this pass already wrote.
+    planned_at: str | None = datetime.now(timezone.utc).isoformat()
     if (isinstance(prior, dict) and prior.get("status") == "planned"
-            and preclose_passes.reviewed_head(prior) == head_sha
-            and isinstance(prior.get("planned_at"), str)):
-        planned_at = prior["planned_at"]
-    write_receipt(repo, args.issue, head_sha, size, status="planned",
-                  extra={**preclose_passes.carried(prior), "tier": tier or "unset",
-                         "planned_at": planned_at})
+            and preclose_passes.reviewed_head(prior) == head_sha):
+        kept = prior.get("planned_at")
+        planned_at = kept if isinstance(kept, str) else None
+    extra = {**preclose_passes.carried(prior), "tier": tier or "unset"}
+    extra.pop("planned_at", None)
+    if planned_at is not None:
+        extra["planned_at"] = planned_at
+    write_receipt(repo, args.issue, head_sha, size, status="planned", extra=extra)
     if new_event:
         preclose_enrollment.append(enrollment_file, new_event)
     return 0

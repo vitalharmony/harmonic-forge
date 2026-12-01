@@ -561,10 +561,11 @@ def decide(command: str) -> Optional[str]:
                 f"`tail`/`head`, so the command reports `tail`'s exit code, not the "
                 f"gate's, and the cut output can hide the failing step. Nothing in this "
                 f"call ran, including any file it would have written. Split it: from the "
-                f"worktree root, run `mkdir -p .claude/cache && {masked} … > "
-                f".claude/cache/{slug}.log 2>&1` alone, with the gate's own arguments where "
-                f"`…` stands, so the exit code is the gate's (`.claude/cache/` is "
-                f"gitignored). Then read that log in a separate call.")
+                f"worktree root, run `mkdir -p .claude/cache`, then the denied gate command "
+                f"exactly as you wrote it, minus the pipe, with `> .claude/cache/{slug}.log "
+                f"2>&1` appended, alone, so the exit code is the gate's. Then read that log "
+                f"in a separate call, and delete it (`rm .claude/cache/{slug}.log`) before "
+                f"any commit or preclose step.")
     return None
 
 

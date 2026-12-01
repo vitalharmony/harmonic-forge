@@ -401,8 +401,27 @@ class MaskedGate1368(unittest.TestCase):
                 self.assertIn("separate call", reason)
                 self.assertIn("Nothing in this call ran", reason)
                 slug = gate.replace(" ", "-")
-                self.assertIn(f"mkdir -p .claude/cache && {gate} … > "
-                              f".claude/cache/{slug}.log 2>&1", reason)
+                # Pass-1 cluster PATCH (mechanism D): the split form is the denied
+                # command as written, never the gate's display label as a command.
+                self.assertIn("the denied gate command exactly as you wrote it, minus "
+                              f"the pipe, with `> .claude/cache/{slug}.log 2>&1` appended",
+                              reason)
+                self.assertNotIn(f"&& {gate} …", reason)
+                # Mechanism C: no repo-specific gitignore claim; the log is removed
+                # before a commit or preclose step in every repo.
+                self.assertNotIn("gitignored", reason)
+                self.assertIn(f"delete it (`rm .claude/cache/{slug}.log`) before any "
+                              "commit or preclose step", reason)
+
+    def test_1711_a_script_gate_is_never_named_by_its_label_alone(self):
+        """Pass-1 cluster PATCH (mechanism D): a gate run through an interpreter
+        and a path is never told to run its bare script name, which exits 127."""
+        reason = hook.decide("python3 tools/gh/preclose_check.py --complete --findings "
+                             "f.json | tail -3")
+        self.assertIsNotNone(reason)
+        self.assertNotIn("&& preclose_check.py", reason)
+        self.assertNotIn("run `preclose_check.py", reason)
+        self.assertIn("exactly as you wrote it", reason)
 
     def test_ac1711_the_named_split_form_is_itself_allowed(self):
         """harmonic-forge#1711: the split form the deny names passes the guard."""

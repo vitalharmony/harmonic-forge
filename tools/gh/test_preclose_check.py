@@ -1823,6 +1823,47 @@ class BranchHeadGuard(ScratchRepo):
         self.assertNotIn("planned_at", json.loads(self.receipt_bytes()))
         self.assertIn("recorded pass 1", self.complete_with(stale))
 
+    def rewrite_as_verdict_writers_do(self) -> None:
+        """What --cluster-verdict and --post-verdict do to a planned receipt:
+        keep its status and rebuild the rest from carried() (pass-1 cluster
+        PATCH, mechanism A)."""
+        prior = json.loads(self.receipt_bytes())
+        preclose.write_receipt("vitalharmony/hrse", 1208, preclose.preclose_passes.reviewed_head(prior),
+                               prior.get("refuters", 0), status=prior["status"],
+                               extra=preclose.preclose_passes.carried(prior))
+
+    def test_1711_a_verdict_rewrite_keeps_planned_at_so_stale_findings_stay_refused(self) -> None:
+        self.commit("scripts/tool.py")
+        stale = self.findings_file([{"anchor": "a.py:1", "scenario": "s", "mechanism": "m"}])
+        old = time.time() - 60
+        os.utime(stale, (old, old))
+        self.plan()
+        first = self.planned_at()
+        self.rewrite_as_verdict_writers_do()
+        self.assertEqual(self.planned_at(), first)
+        with self.assertRaises(SystemExit) as refused:
+            self.complete_with(stale)
+        self.assertIn("before this pass's --plan", str(refused.exception))
+
+    def test_1711_carried_keeps_planned_at_only_on_a_planned_receipt(self) -> None:
+        carried = preclose.preclose_passes.carried
+        stamp = "2026-12-01T00:00:00+00:00"
+        self.assertEqual(carried({"status": "planned", "planned_at": stamp}).get("planned_at"), stamp)
+        self.assertNotIn("planned_at", carried({"status": "complete", "planned_at": stamp}))
+        self.assertNotIn("planned_at", carried({"status": "planned"}))
+
+    def test_1711_a_legacy_replan_at_the_same_head_stays_legacy(self) -> None:
+        """Pass-1 cluster PATCH, mechanism B: a pre-#1711 planned receipt re-planned
+        at the same head gets no fresh time, so this pass's findings record."""
+        self.commit("scripts/tool.py")
+        self.plan()
+        self.rewrite_receipt(planned_at=None)
+        written = self.findings_file([])
+        time.sleep(0.01)
+        self.plan()
+        self.assertNotIn("planned_at", json.loads(self.receipt_bytes()))
+        self.assertIn("recorded pass 1", self.complete_with(written))
+
     def test_1711_an_unreadable_planned_at_is_refused_and_records_nothing(self) -> None:
         self.commit("scripts/tool.py")
         self.plan()
