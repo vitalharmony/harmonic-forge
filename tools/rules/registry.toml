@@ -1777,8 +1777,8 @@ restates = "R-0125"
 id = "R-0209"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A routine retest after a FAIL does not need a new AE/sweep pair; a ready-for-l3 naming the new SHA carries the original authorization forward."
-text_sha = "927908cef6da4034"
+statement = "A routine retest after a FAIL does not need a new AE/sweep pair; a ready-for-l3 naming the new SHA carries the original authorization forward, but only when a Lane 3 PASS or FAIL report on the authority's SHA (or a SHA it was carried to) sits between the authority and that ready-for-l3; a BLOCKED report or none does not count, and a Lane 1 retest after the authority ends it (harmonic-forge#1694)."
+text_sha = "e867f68271960f90"
 hooks = []
 
 [[rule]]
@@ -1884,8 +1884,8 @@ hooks = []
 id = "R-0222"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A problem in the gate routes back via \"Reimplement #N\" for an implementation bug or \"Retest #N\" for a gate/spec issue; HITL decides which."
-text_sha = "e1461617cc6b904f"
+statement = "A problem in the gate routes back via \"Reimplement #N\" for an implementation bug or \"Retest #N\" for a gate/spec issue; HITL decides which. Lane 1 records a Retest with l1-post --kind retest --gate-result <id> naming the newest Lane 3 gate report (FAIL or BLOCKED); the record admits lane1-rebase and grants no gate authority (harmonic-forge#1694)."
+text_sha = "3c50d79404788e21"
 hooks = []
 
 [[rule]]
@@ -2158,8 +2158,8 @@ hooks = []
 id = "R-0332"
 file = "rules/lane-tooling-reference.md"
 anchor = "derived-lane-states"
-statement = "gate.executable covers both a fresh AE+sweep pair and that authorization carried forward onto a new SHA by a ready-for-l3 after a FAIL (R-0209); demanding a fresh AE there blocks correctly-authorized work."
-text_sha = "a57d491fcff9716e"
+statement = "gate.executable covers both a fresh AE+sweep pair and that authorization carried forward onto a new SHA by a ready-for-l3 after a FAIL (R-0209), which needs a Lane 3 PASS or FAIL report on a SHA gated under the authority between the two (harmonic-forge#1694); demanding a fresh AE there blocks correctly-authorized work."
+text_sha = "be16ca0210c7815c"
 hooks = []
 
 [[rule]]
@@ -2628,8 +2628,8 @@ hooks = []
 id = "R-0390"
 file = "rules/universal-lane1.md"
 anchor = "doc-only-merges-wait"
-statement = "A clean rebase of a Lane 2 branch onto current origin/main is Lane 1's own action via mise run lane1-rebase, including a branch whose newest lane comment is a Lane 3 PASS on its current head (any other gate result exits 4); exit 0 means ready-for-l3 on the printed SHA in the same action, exit 2 or 3 a --kind rework --rework-kind rebase (a conflict confined to package.json's top-level version is resolved by the tool to origin/main's version plus one patch, not exit 2, unless MAJOR or MINOR differ; a re-run after a crash that followed a resolution exits 3), 4 or 5 the named reason, never --no-verify; an auto-AE or standing-grant AE on the old SHA needs a fresh one. When the newest gate report is a PASS and lane1-rebase exits 0, post --kind carry-forward instead of ready-for-l3 (harmonic-forge#1036): a pending/absent CI refusal means wait and re-post, any substantive refusal sends it to Lane 3 via ready-for-l3 and a fresh AE; run `_carry_forward.py check` immediately before gh pr merge on a carried branch: exit 4 (origin/main moved, head still the gated change) means lane1-rebase then a new carry-forward, exit 3 a CI wait, any other non-zero ready-for-l3."
-text_sha = "1add753642000d5e"
+statement = "A clean rebase of a Lane 2 branch onto current origin/main is Lane 1's own action via mise run lane1-rebase, including a branch whose newest lane comment is a Lane 3 PASS on its current head, a Lane 3 spec (l3.spec), or a non-PASS gate report followed by an intact l1-post --kind retest naming it (l1.retest, harmonic-forge#1694) (any other gate result exits 4); exit 0 means ready-for-l3 on the printed SHA in the same action, exit 2 or 3 a --kind rework --rework-kind rebase (a conflict confined to package.json's top-level version is resolved by the tool to origin/main's version plus one patch, not exit 2, unless MAJOR or MINOR differ; a re-run after a crash that followed a resolution exits 3), 4 or 5 the named reason, never --no-verify; an AE on the old SHA carries only once a Lane 3 PASS or FAIL report gated under it sits before the ready-for-l3 (an AE no gate ran under, any AE before a retest, an auto-AE or standing-grant AE needs a fresh one). When the newest gate report is a PASS and lane1-rebase exits 0, post --kind carry-forward instead of ready-for-l3 (harmonic-forge#1036): a pending/absent CI refusal means wait and re-post, any substantive refusal sends it to Lane 3 via ready-for-l3 and a fresh AE; run `_carry_forward.py check` immediately before gh pr merge on a carried branch: exit 4 (origin/main moved, head still the gated change) means lane1-rebase then a new carry-forward, exit 3 a CI wait, any other non-zero ready-for-l3."
+text_sha = "37db8558c8d91327"
 hooks = []
 
 [[rule]]

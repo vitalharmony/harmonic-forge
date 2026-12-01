@@ -1229,7 +1229,11 @@ HRSE2's `check_lane3_ready.py` (hrse#1102, generalized hrse#1359) already
 carries the original AE/sweep's authorization forward onto a new SHA when
 Lane 1 posts a `ready-for-l3` naming that SHA after the original
 authorizing comment — the `ready-for-l3` alone is sufficient re-authorization
-for the fix-and-repush cycle. Reserve a fresh AE + sweep for when the
+for the fix-and-repush cycle. The carry needs the gate to have run: a Lane 3
+PASS or FAIL report on the authority's SHA (or a SHA it was carried to) must
+sit between the authority and that `ready-for-l3`. A BLOCKED report, or none,
+does not count, and a Lane 1 `retest` after the authority ends it
+(harmonic-forge#1694). Reserve a fresh AE + sweep for when the
 *plan* itself changed (a reforged approach, new scope, or a sticky-wicket
 reforge) — posting one on every SHA bump regardless is unnecessary
 overhead this mechanism already exists to avoid (harmonic-forge#425).
@@ -1377,7 +1381,10 @@ preview is not the document.
      implementation bug — HITL says **"Reimplement #N"**, loop to step 2)
      or requires Lane 3 to re-test (a gate/spec issue — HITL says
      **"Retest #N"**, distinct from the first-pass **"Spec H<N>"**, loop to
-     step 4). HITL decides which.
+     step 4). HITL decides which. Lane 1 records a Retest with
+     `l1-post --kind retest --gate-result <id>` (harmonic-forge#1694), naming
+     the newest Lane 3 gate report (FAIL or BLOCKED); the record admits a
+     `lane1-rebase` and grants no gate authority.
 <!-- /R-0222 -->
 <!-- R-0223 -->
    - **If confirmed clean:** Lane 1 recommends closing — never a

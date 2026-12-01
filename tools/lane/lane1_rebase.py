@@ -52,9 +52,13 @@ resolution exits 3 (fail-closed); recover by resetting the local branch to
 `origin/<branch>`.
   3  the local branch cannot be moved (dirty impl worktree, missing ref, or
      local commits origin does not carry); both SHAs printed.
-  4  a precondition failed (newest lane marker is neither `l2.done` nor a
-     Lane 3 PASS on the branch head, a Lane 3 gate is open on the old SHA, or
-     the issue is `tooling-exception`).
+  4  a precondition failed (the newest lane marker is not one this tool
+     admits, a Lane 3 gate is open on the old SHA, or the issue is
+     `tooling-exception`). Admitted markers: `l2.done`, a Lane 3 PASS on the
+     branch head, `l3.spec` (a Lane 3 spec, with or without Lane 1's AE and
+     sweep after it), and `l1.retest` (a non-PASS gate report followed by an
+     intact Lane 1 `retest` naming it, harmonic-forge#1694). Any other gate
+     result exits 4.
   5  the pre-push hook refused the push. Never retried with `--no-verify`.
   6  CI-rendered visual baselines (harmonic-forge#1058, `_baseline_render`):
      pushed, baselines pending (push 1 ends in a `Render-Pending:
@@ -186,6 +190,7 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
         raise Exit(4, f"cannot read the comments of #{issue}")
     newest = None
     gated_from = None  # the SHA the newest PASS gated, once a carry-forward moved it
+    ruled_on = None  # harmonic-forge#1694: the id of the newest non-PASS gate report
     for comment in comments:
         body = comment.get("body") or ""
         found = watch._classify(body)
@@ -198,10 +203,12 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
             # quoted heading in any other comment is never a verdict.
             if found == ("l3", "gate-result"):
                 gated_from = None
+                ruled_on = None
                 if gate_ci.verdict_of(body) == "PASS":
                     newest = f"l3.pass:{gate_ci.gated_sha(body) or ''}"
                 else:
                     newest = f"l3.{detail}"
+                    ruled_on = comment.get("id")
                 continue
             # harmonic-forge#1036: a carry-forward after the PASS, from the
             # PASS's own gated SHA, moves the PASS onto the SHA it names, so a
@@ -216,6 +223,17 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
                                or _same_sha(fields["from-sha"], gated_from)):
                     gated_from = gated_from or newest.split(":", 1)[1]
                     newest = f"l3.pass:{fields['sha']}"
+                continue
+            # harmonic-forge#1694 AC3: the operator's Retest ruling, recorded by
+            # `l1_post.py --kind retest`, admits a non-PASS gate report -- only
+            # an intact retest (body-sha256 present and verifying) whose
+            # footer `gate-result=` names that newest report. Any other retest
+            # changes nothing; a later gate report or rework replaces it.
+            if found == ("l1", "retest"):
+                if (newest == "l3.gate-result" and ruled_on is not None
+                        and _retest_names(body) == int(ruled_on)
+                        and _carry_forward_intact(comment)):
+                    newest = "l1.retest"
                 continue
             # sticky-wicket PATCH (F1018 pass 2): Lane 1's own posts after the
             # L2D (ready-for-l3, AE, sweep, discussion) do not change the
@@ -237,6 +255,12 @@ def _carry_forward_fields(body: str) -> dict[str, str] | None:
     sys.path.insert(0, str(_GH))
     import _carry_forward  # noqa: PLC0415
     return _carry_forward.footer_fields(body)
+
+
+def _retest_names(body: str) -> int | None:
+    sys.path.insert(0, str(_GH))
+    import _retest  # noqa: PLC0415
+    return _retest.footer_gate_result(body)
 
 
 def _carry_forward_intact(comment: dict) -> bool:
@@ -342,8 +366,14 @@ def _pass_covers(repo_dir: str, issue: int, old: str, passed: str) -> bool:
             and old in receipt.get("rebased_shas", []))
 
 
+#: harmonic-forge#1694 AC1/AC3: the markers admitted without a PASS (no
+#: receipt is written for them). A Lane 3 spec, with or without Lane 1's AE and
+#: sweep after it, and a non-PASS gate report the operator ruled Retest.
+ADMITTED = ("l2.done", "l3.spec", "l1.retest")
+
+
 def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str | None:
-    """Return the Lane 3 PASS Head-SHA, or None on the l2.done path."""
+    """Return the Lane 3 PASS Head-SHA, or None on an `ADMITTED` path."""
     # preclose F1018-2: the checks below read #issue, so the branch pushed
     # must be #issue's own (`feat|fix/<issue>-...`), never another issue's.
     if not re.match(rf"(?:feat|fix)/{issue}-", branch):
@@ -355,9 +385,9 @@ def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str
         if not _pass_covers(repo_dir, issue, old, passed):
             raise Exit(4, f"the Lane 3 PASS on #{issue} names {passed[:12] or 'no SHA'}, "
                           f"not the branch head {old[:12]}")
-    elif marker != "l2.done":
-        raise Exit(4, f"newest lane marker on #{issue} is {marker!r}, "
-                      "neither 'l2.done' nor a Lane 3 PASS on the branch head")
+    elif marker not in ADMITTED:
+        raise Exit(4, f"newest lane marker on #{issue} is {marker!r}, not one of "
+                      f"{', '.join(repr(m) for m in ADMITTED)} or a Lane 3 PASS on the branch head")
     if "tooling-exception" in issue_labels(repo_dir, issue):
         raise Exit(4, f"#{issue} is tooling-exception; Lane 2 branches only")
     gate = lane3_open_on(repo_dir, old)
@@ -677,7 +707,7 @@ def rebase_and_push(repo_dir: str, issue: int, branch: str, old: str,
             new = rev(prep, "HEAD")
         # sticky-wicket reforge F1034: record the crash state before it can
         # exist, so a re-run never has to infer it from history.
-        # No receipt on the l2.done path: there is no PASS to carry.
+        # No receipt on an ADMITTED (non-PASS) path: there is no PASS to carry.
         if passed:
             write_receipt(repo_dir, issue, passed, old, new)
         render_run = None

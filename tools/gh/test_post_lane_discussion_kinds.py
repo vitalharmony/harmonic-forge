@@ -789,10 +789,17 @@ class PostMergeReadonlyClaimTests(unittest.TestCase):
     def test_a_carry_forward_authority_refuses(self):
         """TC7: an AE at an earlier SHA, carried to this one by a ready-for-l3.
         The carried-to SHA was never named by an AE with the claim, so even a
-        claim line on the ready-for-l3 itself is not an AE's claim."""
+        claim line on the ready-for-l3 itself is not an AE's claim.
+        harmonic-forge#1694: a carry needs a gate to have run under the AE, so
+        the cycle's Lane 3 FAIL on the earlier SHA sits before the ready-for-l3."""
         earlier = "b" * 40
+        fail_text = (f"## Lane 3 Gate Results \u2014 FAIL\n\n**Verdict:** FAIL\n"
+                     f"Head-SHA: `{earlier}`\n\nTCs ran.")
+        failed = {"id": 3, "html_url": "https://x/issues/1#issuecomment-3",
+                  "body": f"{fail_text}\n\n<!-- l1-post v1; kind=gate-result; posted-by=LANE3; "
+                          f"body-sha256={hashlib.sha256(fail_text.encode()).hexdigest()} -->\n"}
         comments = [self._c(1, "ae", sha=earlier, extra=self.CLAIM_LINE), self._c(2, "sweep", sha=earlier),
-                    self._c(3, "ready-for-l3", extra=self.CLAIM_LINE)]
+                    failed, self._c(4, "ready-for-l3", extra=self.CLAIM_LINE)]
         self.assertEqual(authority_kind(comments), "ready-for-l3", "the fixture must be a carry")
         self._refused(comments)
 

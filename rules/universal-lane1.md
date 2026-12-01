@@ -361,16 +361,21 @@ the ordering above actually removes it.
 **A clean rebase of a Lane 2 branch onto current `origin/main` is Lane 1's own
 action** (harmonic-forge#1018): run `mise run lane1-rebase -- <repo-dir>
 <issue> <branch>`. It also applies to a branch whose newest lane comment is
-a Lane 3 PASS on its current head (harmonic-forge#1034); any other gate
-result exits 4. On exit 0, post `ready-for-l3` on the printed SHA in the
+a Lane 3 PASS on its current head (harmonic-forge#1034), a Lane 3 spec
+(`l3.spec`, with or without Lane 1's AE and sweep after it), or a non-PASS
+gate report followed by an intact `l1-post --kind retest` naming it
+(`l1.retest`, harmonic-forge#1694); any other gate result exits 4. On exit 0, post `ready-for-l3` on the printed SHA in the
 same action (R-0338). On exit 2 or 3, post `--kind rework --rework-kind rebase` naming the
 conflicting paths or the two SHAs. A conflict confined to `package.json`'s
 top-level `"version"` is not exit 2: the tool sets it to `origin/main`'s
 version plus one patch and prints `version-resolved=` (harmonic-forge#1035);
 a MAJOR or MINOR difference is still exit 2, and a re-run after a crash that
 followed a resolution exits 3 (reset the local branch to `origin/<branch>`). On 4 or 5, act on the named reason; never
-`--no-verify`. An AE on the old SHA carries forward under R-0209, except an
-auto-AE or standing-grant AE, which needs a fresh one.
+`--no-verify`. An AE on the old SHA carries forward under R-0209 only once a
+Lane 3 PASS or FAIL report on a SHA gated under it sits between the AE and the
+`ready-for-l3` (harmonic-forge#1694): an AE no gate has run under (the
+`l3.spec` case) and any AE before a `retest` need a fresh AE at the new SHA, as
+does an auto-AE or standing-grant AE.
 When the issue's newest gate report is a PASS and `lane1-rebase` exits 0,
 post `--kind carry-forward` instead of `ready-for-l3`, in the same action
 (harmonic-forge#1036). A `pending` or `absent` CI refusal (exit 3) means wait

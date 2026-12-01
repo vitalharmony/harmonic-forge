@@ -197,7 +197,12 @@ def current_head_sha() -> str:
 #: anywhere" check refused a gate that had no round problem at all. Window
 #: scoping is naturally immune: it only looks at what actually sits between
 #: the two comments in THIS chain.
-ROUND_KINDS = ("handoff", "spec")
+#:
+#: harmonic-forge#1694 AC6: a Lane 1 `retest` (the operator's Retest ruling,
+#: R-0222) is a round boundary too. A Retest sends the work back to Lane 3 for
+#: a re-test under a corrected spec, so an AE or sweep posted before it
+#: authorizes nothing after it, on its own SHA or a carried one.
+ROUND_KINDS = ("handoff", "spec", "retest")
 
 #: harmonic-forge#792 AC3. A Lane 1 `rework` can amend test cases after the
 #: AE (operator-memory `feedback_rework_comments_invisible_to_lane3.md`), and
@@ -255,6 +260,73 @@ def _rework_message(authority: dict, rework: dict) -> str:
             "`**Test cases:** unchanged`)")
 
 
+def _last_footer(body: str) -> str | None:
+    """The body's last l1-post footer, or None."""
+    last = None
+    for last in _ANY_FOOTER.finditer(body or ""):
+        pass
+    return last.group(0) if last else None
+
+
+_FOOTER_POSTED_BY = re.compile(r"(?<![\w-])posted-by=([\w-]+)")
+_FOOTER_KIND_FIELD = re.compile(r"(?<![\w-])kind=([\w-]+)")
+
+
+def _footer_kind(comment: dict) -> str | None:
+    """The `kind=` of the comment's own (last) footer, lowercased, or None."""
+    footer = _last_footer(comment.get("body", "") or "")
+    found = _FOOTER_KIND_FIELD.search(footer) if footer else None
+    return found.group(1).lower() if found else None
+
+
+def _is_lane3_gate_report(comment: dict) -> bool:
+    """harmonic-forge#1694 AC5: a Lane 3 gate report that can show a gate ran.
+    Its own footer, which must carry a `body-sha256` that verifies (so it is
+    the comment's real, last footer and the body is unedited), says
+    `kind=gate-result` and `posted-by=LANE3`."""
+    body = comment.get("body", "") or ""
+    if FOOTER_BODY_SHA.search(body) is None or not verify_body_sha256(comment):
+        return False
+    footer = _last_footer(body) or ""
+    poster = _FOOTER_POSTED_BY.search(footer)
+    return (_footer_kind(comment) == "gate-result"
+            and poster is not None and poster.group(1).upper() == "LANE3")
+
+
+def _gate_ran_under(comments: list[dict], authority: dict, candidate: dict) -> bool:
+    """harmonic-forge#1694 AC5: a Lane 3 PASS or FAIL report sits strictly
+    between `authority` and `candidate` and names a SHA gated under the
+    authority -- the authority's own footer SHA, or the footer SHA of a Lane 1
+    `ready-for-l3` posted after the authority and before the report (a SHA the
+    authority was already carried to). A BLOCKED report (the gate could not
+    run), a report naming no SHA, and one naming any other SHA do not count."""
+    import gate_ci  # noqa: PLC0415 -- lazy; a sibling (sys.path set above)
+    for report in comments:
+        if not authority["id"] < report["id"] < candidate["id"]:
+            continue
+        if not _is_lane3_gate_report(report):
+            continue
+        body = report.get("body", "") or ""
+        if gate_ci.verdict_of(body) not in ("PASS", "FAIL"):
+            continue
+        gated = gate_ci.gated_sha(body)
+        if gated is None:
+            continue
+        under = [footer_sha(authority)] + [
+            footer_sha(c) for c in comments
+            if authority["id"] < c["id"] < report["id"] and _footer_kind(c) == "ready-for-l3"]
+        if any(same_sha(gated, sha) for sha in under):
+            return True
+    return False
+
+
+def _retest_after(comments: list[dict], authority: dict) -> dict | None:
+    """harmonic-forge#1694 AC6: the oldest Lane 1 `retest` posted after
+    `authority`, wherever it sits relative to any carrying `ready-for-l3`."""
+    found = [c for c in comments if c["id"] > authority["id"] and _footer_kind(c) == "retest"]
+    return min(found, key=lambda c: c["id"]) if found else None
+
+
 def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict | None:
     """A Lane 1 `ready-for-l3` posted after the authorizing
     comment, naming the commit actually being gated, extends that
@@ -263,6 +335,12 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
     the authority and that `ready-for-l3` (harmonic-forge#791): that means
     new scope or a new, unapproved test plan landed before the carry, and
     the carry must not paper over it.
+
+    harmonic-forge#1694 AC5: only a consumed authority carries. A Lane 3 PASS
+    or FAIL report on a SHA gated under the authority must sit between the
+    authority and the carrying `ready-for-l3` (`_gate_ran_under`); an AE no
+    gate has run under does not reach a rebased SHA. AC6: a Lane 1 `retest`
+    anywhere after the authority ends it, on the carry path too.
 
     Generalized from `ae`-only to any authorizing comment --
     parameter rename only, same body (it only ever read `authority["id"]`,
@@ -281,6 +359,8 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
         return None
     if _auto_ae.cites_auto_ae(authority.get("body", "")):
         return None
+    if _retest_after(comments, authority) is not None:
+        return None
     candidates = [
         comment for comment in comments
         if comment["id"] > authority["id"]
@@ -288,10 +368,31 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
         and match.group(1).lower() == "ready-for-l3"
         and same_sha(footer_sha(comment), head_sha)
         and _round_artifact_between(comments, authority["id"], comment["id"]) is None
+        and _gate_ran_under(comments, authority, comment)
     ]
     if not candidates:
         return None
     return max(candidates, key=lambda c: c["id"])
+
+
+def _no_carry_message(comments: list[dict], authority: dict, name: str, authority_sha: str,
+                      head_sha: str) -> str:
+    """Why `carry_forward` returned None for `authority` (an AE or a tier-R
+    sweep, called `name`). harmonic-forge#1694 AC5: when a `ready-for-l3` at
+    the head was posted after the authority but no gate has run under it, say
+    so -- re-posting a `ready-for-l3` cannot help; a fresh AE is needed."""
+    retest = _retest_after(comments, authority)
+    if retest is not None:
+        return _rework_message(authority, retest)
+    at_head = [c for c in comments if c["id"] > authority["id"]
+               and _footer_kind(c) == "ready-for-l3" and same_sha(footer_sha(c), head_sha)]
+    if at_head and not any(_gate_ran_under(comments, authority, c) for c in at_head):
+        return (f"{name} ({authority['html_url']}) authorizes sha={authority_sha}, but no gate "
+                f"has run under {authority['html_url']}; a ready-for-l3 does not carry it "
+                f"(harmonic-forge#1694) -- post a fresh {name} at {head_sha}")
+    return (f"{name} ({authority['html_url']}) authorizes sha={authority_sha}, but the target is "
+            f"{head_sha} -- post a Lane 1 ready-for-l3 naming {head_sha}, or a fresh {name} "
+            "at this commit")
 
 
 def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | None, str]:
@@ -340,11 +441,7 @@ def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | 
             return ae, f"authorized for {head_sha} by {ae['html_url']}"
         carry = carry_forward(comments, ae, head_sha)
         if carry is None:
-            return None, (
-                f"AE ({ae['html_url']}) authorizes sha={ae_sha}, but the target is "
-                f"{head_sha} -- post a Lane 1 ready-for-l3 naming {head_sha}, or a "
-                "fresh AE at this commit"
-            )
+            return None, _no_carry_message(comments, ae, "AE", ae_sha, head_sha)
         return carry, f"authorized for {head_sha} by {carry['html_url']}"
 
     if tier != "R":
@@ -359,11 +456,7 @@ def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | 
         return sweep, f"authorized for {head_sha} by {sweep['html_url']}"
     carry = carry_forward(comments, sweep, head_sha)
     if carry is None:
-        return None, (
-            f"sweep ({sweep['html_url']}) authorizes sha={sweep_sha}, but the target is "
-            f"{head_sha} -- post a Lane 1 ready-for-l3 naming {head_sha}, or a fresh "
-            "sweep at this commit"
-        )
+        return None, _no_carry_message(comments, sweep, "sweep", sweep_sha, head_sha)
     return carry, f"authorized for {head_sha} by {carry['html_url']}"
 
 

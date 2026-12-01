@@ -123,6 +123,7 @@ import _external_field  # noqa: E402  (harmonic-forge#1693)
 import _scratch, _dry_run_failures  # noqa: E402  (harmonic-forge#949, harmonic-forge#1544)
 import _manifest_compare  # noqa: E402  (harmonic-forge#1539)
 import _carry_forward  # noqa: E402  (harmonic-forge#1036)
+import _retest  # noqa: E402  (harmonic-forge#1694)
 import _lane3_env  # noqa: E402  (harmonic-forge#1218)
 import ui_grant  # noqa: E402  (harmonic-forge#1274)
 import _route_snapshot  # noqa: E402  (harmonic-forge#1231)
@@ -828,6 +829,9 @@ LEAD_FIELDS = {
     "gate-result": ("Verdict", "Finding", "Next"),
     # harmonic-forge#1036: which SHA now carries which PASS, and what follows.
     "carry-forward": ("Target", "Carried", "Next"),
+    # harmonic-forge#1694: the gate report ruled on, the operator's ruling
+    # (`Ruling` must begin with `Retest`, R-0222), and what follows.
+    "retest": ("Finding", "Ruling", "Next"),
 }
 
 #: harmonic-forge#1192: the closed vocabulary of authorization kinds a
@@ -3628,6 +3632,7 @@ def _post_kind(
     prod_run: dict | None = None, attempt: dict | None = None,
     milestone_ack: str | None = None, carry_forward: tuple[str, int] | None = None,
     labels=None, rework_kind: str | None = None, amendment: str | None = None,
+    retest_gate: int | None = None,
 ) -> tuple[str, int]:
     """Run world_checks, build the footer, post, and write the receipt for
     ONE already-validated claim. Shared by the single-kind path and
@@ -3784,6 +3789,13 @@ def _post_kind(
             fail("--kind carry-forward requires --from-sha and --pass-comment")
         checks.append("carry-forward")
         prod_run_field += f" from-sha={carry_forward[0]}; pass={int(carry_forward[1])};"
+    # harmonic-forge#1694 AC2: the gate report this Retest rules on, after
+    # `sha=` (the gated SHA, `_retest.validate`) like carry-forward's fields.
+    if kind == "retest":
+        if retest_gate is None:
+            fail("--kind retest requires --gate-result")
+        checks.append("retest")
+        prod_run_field += f" gate-result={int(retest_gate)};"
     # harmonic-forge#1247: directly after `sha=`, ahead of any prod-run field.
     if kind == "rework":
         if rework_kind not in REWORK_KINDS:
@@ -3910,6 +3922,48 @@ CARRY_FORWARD_REFUSED_FLAGS = (
     ("prod_run", "--prod-run"), ("mutates_live", "--mutates-live"),
     ("spec_comment", "--spec-comment"), ("cross_repo", "--cross-repo"),
 )
+
+
+def validate_retest_args(args) -> None:
+    """Argument shape for `--kind retest` (harmonic-forge#1694 AC2), before any
+    git or GitHub read. `--gate-result` is required for it and refused on every
+    other kind; it refuses unless `LANE=1`, and refuses the flags a
+    carry-forward refuses (`CARRY_FORWARD_REFUSED_FLAGS`)."""
+    if args.kind != "retest":
+        if args.gate_result is not None:
+            fail("--gate-result is valid only for --kind retest")
+        return
+    problems = []
+    lane = os.environ.get("LANE")
+    if lane != "1":
+        problems.append(f"--kind retest is Lane 1's alone; LANE is {lane!r}, not '1'")
+    if args.gate_result is None:
+        problems.append("--kind retest requires --gate-result <Lane 3 gate report comment id>")
+    for attr, flag in CARRY_FORWARD_REFUSED_FLAGS:
+        value = getattr(args, attr, None)
+        if value not in (None, False):
+            problems.append(f"{flag} is not valid with --kind retest")
+    if len(problems) == 1:
+        fail(problems[0])
+    if problems:
+        fail(f"{len(problems)} problems:\n" + "\n".join(f"{n}. {p}" for n, p in enumerate(problems, 1)))
+
+
+def validate_retest_ruling(body: str) -> None:
+    """harmonic-forge#1694 AC2: the `Ruling:` lead begins with `Retest`."""
+    match = re.search(LEAD_LABEL.format(label="Ruling"), lead_region(body))
+    refusal = _retest.ruling_refusal(match.group("text").strip().strip("*") if match else None)
+    if refusal:
+        fail(refusal)
+
+
+def refuse_retest(repo: str, issue: int, gate_result: int, sha: str) -> None:
+    """harmonic-forge#1694 AC2: every live check on the named gate report."""
+    import check_lane3_ready  # noqa: PLC0415
+    refusals = _retest.validate(check_lane3_ready.fetch_comments(repo, issue), gate_result, sha)
+    if refusals:
+        listing = "\n".join(f"{n}. {r}" for n, r in enumerate(refusals, 1))
+        fail(f"retest refused ({len(refusals)} failed check(s)):\n{listing}")
 
 
 def validate_carry_forward_args(args) -> None:
@@ -4065,7 +4119,7 @@ def main() -> None:
     # comment for why the "over-reach" reading this note used to give was
     # narrower than it looked.
     parser.add_argument("--kind", choices=("handoff", "ready-for-l3", "sweep", "ae", "ae-and-sweep", "rework",
-                                           "carry-forward"), required=True)
+                                           "carry-forward", "retest"), required=True)
     # harmonic-forge#1247: a rework says whether it corrects the work or only rebases it.
     parser.add_argument("--rework-kind", choices=REWORK_KINDS)
     parser.add_argument(
@@ -4086,6 +4140,11 @@ def main() -> None:
                         help="--kind carry-forward only: the SHA the Lane 3 PASS gated")
     parser.add_argument("--pass-comment", type=int, default=None,
                         help="--kind carry-forward only: the Lane 3 PASS comment id")
+    # harmonic-forge#1694: the gate report a Retest ruling (R-0222) rules on.
+    parser.add_argument("--gate-result", type=int, default=None,
+                        help="--kind retest only (required there): the comment id of the issue's "
+                             "newest Lane 3 gate report, verdict FAIL or BLOCKED, that the "
+                             "operator ruled Retest; --sha must be the SHA it gated")
     parser.add_argument("--mutates-live", action="store_true")
     # a private-repo incident. Deliberately a required tri-state rather than a `store_true`
     # flag: `--plan-first` absent would be indistinguishable from
@@ -4141,6 +4200,7 @@ def main() -> None:
     args = _dry_run_failures.bind(parser.parse_args())  # harmonic-forge#1544
     _caller_path.resolve_args(args, 'file', 'ae_file', 'sweep_file')  # harmonic-forge#1117 AC2
     validate_carry_forward_args(args)
+    validate_retest_args(args)
     prod_run = None
     if args.prod_run is not None:
         if args.kind not in ("ae", "ae-and-sweep"):
@@ -4333,6 +4393,9 @@ def main() -> None:
         steps.append(lambda: validate_sticky_wicket(repo, args.issue, kind=args.kind, sha=sha,
                                        rework_kind=args.rework_kind))
     steps.append(lambda: validate_lead(args.kind, body))
+    if args.kind == "retest":
+        steps.append(lambda: validate_retest_ruling(body))  # harmonic-forge#1694 AC2
+        steps.append(lambda: refuse_retest(repo, args.issue, args.gate_result, sha))
     if args.kind == "sweep":
         spec_once = _once(lambda: _spec_body(repo, args.spec_comment, args.issue))
         steps.append(lambda: validate_sweep(body, spec_once(), repo, args.issue))
@@ -4402,6 +4465,7 @@ def main() -> None:
             (args.from_sha, args.pass_comment) if args.kind == "carry-forward" else None),
         labels=(labels_once() if args.kind == "handoff" else None),
         rework_kind=args.rework_kind, amendment=args.amendment,
+        retest_gate=(args.gate_result if args.kind == "retest" else None),
     )
     print(f"[l1-post] posted and refetched {url}")
     record_queue_candidate(repo, args.issue, args.kind)

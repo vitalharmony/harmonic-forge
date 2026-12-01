@@ -200,9 +200,11 @@ class CarryForwardTests(unittest.TestCase):
         self.assertIsNone(clr.carry_forward(comments, authority, LATER))
 
     def test_an_operator_ae_still_carries_forward(self):
+        # harmonic-forge#1694: R-0209's cycle, so a Lane 3 FAIL on the AE's SHA
+        # sits between the AE and the carrying ready-for-l3.
         authority = {"id": 10, "body": _footered(ae_body(cite=False), "ae", f" sha={GATED};")}
-        comments = [authority, self.ready(11, LATER)]
-        self.assertEqual(clr.carry_forward(comments, authority, LATER)["id"], 11)
+        comments = [authority, gate(11, "FAIL"), self.ready(12, LATER)]
+        self.assertEqual(clr.carry_forward(comments, authority, LATER)["id"], 12)
 
 
 class ValidateGrantAeTests(unittest.TestCase):

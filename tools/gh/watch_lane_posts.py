@@ -604,6 +604,10 @@ KIND_OWNER: dict[str, str | None] = {
     # harmonic-forge#1036: a carried-forward PASS is Lane 1's own record; it
     # queues nothing (absent from QUEUE_KINDS) and stays off the L2/L3 belts.
     "carry-forward": "l1",
+    # harmonic-forge#1694: the operator's Retest ruling as Lane 1 records it
+    # (R-0222). Lane 1's own record, like carry-forward: it queues nothing and
+    # stays off the L2/L3 belts (Lane 2 never acts on a gate result).
+    "retest": "l1",
     "discussion": None,
 }
 
