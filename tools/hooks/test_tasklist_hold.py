@@ -197,8 +197,17 @@ class PreToolUse(Base):
         self.entry(1, "D11 — drafting")
         verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
         self.assertEqual(verdict, "deny")
-        for text in ("harmonicarchitect", "D11 — closed", "never infer"):
-            self.assertIn(text, reason)
+        self.assertIn("harmonicarchitect", reason)
+        # Sticky-wicket PATCH (reforge pass 2): the whole appended sentence is
+        # what AC1 delivers, so it is pinned exactly, every clause at once, and
+        # main's text stays its unchanged prefix (AC1 still denies, AC3).
+        self.assertTrue(reason.startswith("D11's state could not be read ("), reason)
+        self.assertIn(
+            "instead. D11's state cannot be read here, so rename it to \"D11 — closed\" "
+            "only when the subject was never an issue (an operator decision ID shares the "
+            "`D<N>` shape) or the operator has said D11 is closed, then complete it; never "
+            "infer the close. Otherwise keep the entry updated.",
+            reason)
         self.assertNotIn("PARK", reason)
         rename = self.update(1, None, subject="D11 — closed (not an issue)")
         self.assertEqual(hold.pretooluse_decide(rename), ("allow", ""))
