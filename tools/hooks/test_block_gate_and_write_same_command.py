@@ -394,6 +394,25 @@ class MaskedGate1368(unittest.TestCase):
                 self.assertIsNotNone(reason)
                 self.assertIn(f"`{gate}`", reason)
                 self.assertIn("harmonic-forge#1368", reason)
+                # harmonic-forge#1711 AC2: the deny names the split form and says
+                # the whole call was refused.
+                self.assertIn("2>&1", reason)
+                self.assertIn(".claude/cache/", reason)
+                self.assertIn("separate call", reason)
+                self.assertIn("Nothing in this call ran", reason)
+                slug = gate.replace(" ", "-")
+                self.assertIn(f"mkdir -p .claude/cache && {gate} … > "
+                              f".claude/cache/{slug}.log 2>&1", reason)
+
+    def test_ac1711_the_named_split_form_is_itself_allowed(self):
+        """harmonic-forge#1711: the split form the deny names passes the guard."""
+        for command in ("mkdir -p .claude/cache && mise run check > "
+                        ".claude/cache/mise-run-check.log 2>&1",
+                        "mkdir -p .claude/cache && python3 tools/gh/preclose_check.py "
+                        "--complete --findings f.json > .claude/cache/x.log 2>&1",
+                        "tail -n 40 .claude/cache/mise-run-check.log"):
+            with self.subTest(command=command):
+                self.assertIsNone(hook.decide(command))
 
     def test_ac2_pipefail_does_not_exempt(self):
         """REFORGE (issuecomment-6882876419): there is no pipefail exemption."""

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -61,6 +62,22 @@ class ForceGrantGate(base.ScratchRepo):
         with self.assertRaises(SystemExit) as refused:
             self.force_plan()
         self.assertIn("consumed", str(refused.exception))
+
+    def test_1711_forced_patch_order_records_a_findings_file_older_than_the_forced_plan(self) -> None:
+        """harmonic-forge#1711 AC1: the post-verdict check's findings file is
+        written before the forced --plan; a plain --force completion records it."""
+        post_verdict = self.findings_file([])
+        old = time.time() - 60
+        os.utime(post_verdict, (old, old))
+        self.grant_force()
+        self.force_plan()
+        receipt = json.loads(preclose.receipt_path("vitalharmony/hrse", 1208).read_text())
+        self.assertEqual(receipt["status"], "planned")
+        self.assertIn("planned_at", receipt)
+        # The helper re-writes the same usable grant; its envelope satisfies the
+        # cross-family gate this scratch change requires.
+        self.assertIn("recorded pass 2", self.complete(force=True, findings_path=post_verdict))
+        self.assertEqual(self.grant()["status"], "consumed")
 
     def test_a_moved_head_is_refused(self) -> None:
         self.grant_force()

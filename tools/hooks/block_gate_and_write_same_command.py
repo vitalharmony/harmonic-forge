@@ -31,6 +31,8 @@ Also denied, with no write at all (harmonic-forge#1368): a gate piped (`|`/`|&`)
 into a pipeline that later runs `tail` or `head`, at any level, including through
 `bash -c`/`eval`. The pipeline then reports `tail`'s exit code, not the gate's. There
 is no `pipefail` exemption (REFORGE): a parse cannot tell whether it is on.
+The deny names the split form, the gate alone redirected to a `.claude/cache/`
+log and then a separate read, and says nothing in the call ran (harmonic-forge#1711).
 
 An `l1-post` dry run gates every listed write, not only its own post:
 `l1-post … --dry-run | tail -2 && l1-post …` let a failed dry run through,
@@ -554,10 +556,15 @@ def decide(command: str) -> Optional[str]:
                 f"anyone reads the gate's result. Run `{gate}` alone, read its result, "
                 f"then run `{write}` in a separate call.")
     if masked:
+        slug = re.sub(r"[^a-z0-9]+", "-", masked.lower()).strip("-")
         return (f"Blocked (R-0419, harmonic-forge#1368): `{masked}` is piped into "
                 f"`tail`/`head`, so the command reports `tail`'s exit code, not the "
-                f"gate's, and the cut output can hide the failing step. Write the full "
-                f"log to a file and keep the gate's own exit code.")
+                f"gate's, and the cut output can hide the failing step. Nothing in this "
+                f"call ran, including any file it would have written. Split it: from the "
+                f"worktree root, run `mkdir -p .claude/cache && {masked} … > "
+                f".claude/cache/{slug}.log 2>&1` alone, with the gate's own arguments where "
+                f"`…` stands, so the exit code is the gate's (`.claude/cache/` is "
+                f"gitignored). Then read that log in a separate call.")
     return None
 
 
