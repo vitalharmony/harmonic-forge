@@ -1204,5 +1204,62 @@ class PostVerdictSurvivors(unittest.TestCase):
             _kept, _truncated, receipts = self.scan_raw(entries, [bad])
             self.assertEqual(receipts, [(FORGE, 999, self.LOW)], bad)
 
+
+class D71Survivors(unittest.TestCase):
+    """harmonic-forge#1647 post-verdict 3 survivors 1, 3, 4 and 6 (operator D71)."""
+
+    LOW = PassOneSurvivors.LOW
+    setUp = PassOneSurvivors.setUp
+    run_entries = PassOneSurvivors.run_entries
+    scan_raw = PostVerdictSurvivors.scan_raw
+
+    # Survivor 1: leading zeros are not counted against the 10-digit cap.
+    def test_d71_1_leading_zeros_keep_the_receipt(self):
+        command = "gh issue comment 00000000999 --body x"
+        self.assertEqual(b._receipt_urls(command, receipt(FORGE, 999, comment=5)),
+                         [(FORGE, 999)])
+        # the cap itself is unchanged: 11 significant digits are still out of range
+        self.assertEqual(b._receipt_urls("gh issue comment 12345678901 --body x",
+                                         receipt(FORGE, 12345678901, comment=5)), [])
+
+    # Survivor 3: a user record with a list message is skipped at turn-start detection.
+    def test_d71_3_list_message_user_record_does_not_abort_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        _kept, _truncated, receipts = self.scan_raw(entries, ['{"type":"user","message":["bad"]}'])
+        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
+
+    # Survivor 4: a Code Mode record of a bad shape skips only its own attribution.
+    def test_d71_4_bad_code_mode_record_keeps_the_other_post(self):
+        def list_uuid(records):
+            records[30]["uuid"] = ["bad"]
+
+        def unhashable_repl_id(records):
+            records[24]["message"]["content"][0]["id"] = ["bad"]
+
+        def list_source_message(records):
+            records[24]["message"] = ["bad"]
+
+        for mutate in (list_uuid, unhashable_repl_id, list_source_message):
+            case = CodeModeTurnTests(methodName="test_fixture_shape")
+            case.setUp()
+            self.addCleanup(case.doCleanups)
+            case.script_post()
+            case.second_script_post()
+            mutate(case.records)
+            receipts = case.receipts(case.write())
+            self.assertIn((FORGE, 1642, HAIKU), receipts, mutate.__name__)
+            self.assertEqual([r[:2] for r in receipts], [(FORGE, 1609), (FORGE, 1642)],
+                             mutate.__name__)
+
+    # Survivor 6: a list-valued model on one post never suppresses the others.
+    def test_d71_6_list_model_post_keeps_the_valid_post_reported(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        entries += PassOneSurvivors.post("b", 1000, ["bad"])
+        out, calls = self.run_entries(entries)
+        self.assertIn((FORGE, 999), calls)
+        self.assertIsNotNone(out)
+        self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -306,8 +306,11 @@ def _repl_model(start_uuid: str, by_uuid: dict[str, dict]) -> str | None:
     return None
 
 
+# Leading zeros are outside the 10-digit cap (harmonic-forge#1647 D71): the
+# cap bounds the integer, so `00000000999` is issue 999, and an 11-digit
+# number with no leading zero is still out of range.
 _GH_COMMENT_SEGMENT_RE = re.compile(
-    r"gh\s+issue\s+comment\s+(?:\S*/issues/)?(\d{1,10})\b")
+    r"gh\s+issue\s+comment\s+(?:\S*/issues/)?0*(\d{1,10})\b")
 _GH_API_POST_SEGMENT_RE = re.compile(
     r"gh\s+api\s+\S*issues/(\d{1,10})/comments\b[^&;|\n]*?"
     r"(?:--method\s+POST|-X\s*POST|\s-[fF]\s|--(?:raw-)?field[\s=]|--input\b)"
@@ -434,70 +437,86 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                 continue
             if not isinstance(entry, dict):
                 continue
-            if _is_turn_start(entry):
-                reached_turn_start = True
-                break
-            if isinstance(entry.get("uuid"), str):
-                by_uuid.setdefault(entry["uuid"], entry)
-            # harmonic-forge#1647 D69: a record that parses but has the wrong
-            # shape (a list message or input, an unhashable id) is skipped,
-            # never allowed to abort the scan (post-verdict survivor 7).
-            message = entry.get("message")
-            if not isinstance(message, dict):
+            # harmonic-forge#1647 D71: per-record isolation. A record of an
+            # unexpected shape (a list message or uuid, an unhashable id) that
+            # raises anywhere in its own processing, turn-start detection
+            # included, is skipped; it never aborts the scan of the others.
+            try:
+                if _is_turn_start(entry):
+                    reached_turn_start = True
+                    break
+                if isinstance(entry.get("uuid"), str):
+                    by_uuid.setdefault(entry["uuid"], entry)
+                message = entry.get("message")
+                if not isinstance(message, dict):
+                    continue
+                content = message.get("content")
+                if not isinstance(content, list) or entry.get("isSidechain"):
+                    continue
+                if entry.get("type") == "user":
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "tool_result" \
+                                and isinstance(block.get("tool_use_id"), str):
+                            answered.add(block.get("tool_use_id"))
+                            tool_use_id = block.get("tool_use_id") or ""
+                            # harmonic-forge#1642: the newest record per id, the
+                            # same rule as call_records, on every pass.
+                            result_records.setdefault(tool_use_id, entry)
+                            if block.get("is_error"):
+                                errored.add(block.get("tool_use_id"))
+                            if with_receipts:
+                                # harmonic-forge#1647 A2: an errored call's output
+                                # is read too; `cmd; exit 1` posts and errors.
+                                results[tool_use_id] = _result_text(block)
+                                # met before its call in this backward walk;
+                                # admitted after the walk.
+                                script_results.setdefault(tool_use_id, (entry, block))
+                elif entry.get("type") == "assistant":
+                    model = message.get("model")
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "tool_use" \
+                                and block.get("name") == "Bash" \
+                                and isinstance(block.get("input"), dict) \
+                                and isinstance(block.get("id") or "", str):
+                            command = block["input"].get("command")
+                            if drop_background and block["input"].get("run_in_background"):
+                                continue
+                            if isinstance(command, str):
+                                tool_use_id = block.get("id") or ""
+                                call_records.setdefault(tool_use_id, entry)
+                                pending.append((len(calls), entry))
+                                calls.append((command, model, tool_use_id))
+            except Exception:  # noqa: BLE001 -- skip only this record
                 continue
-            content = message.get("content")
-            if not isinstance(content, list) or entry.get("isSidechain"):
-                continue
-            if entry.get("type") == "user":
-                for block in content:
-                    if isinstance(block, dict) and block.get("type") == "tool_result" \
-                            and isinstance(block.get("tool_use_id"), str):
-                        answered.add(block.get("tool_use_id"))
-                        tool_use_id = block.get("tool_use_id") or ""
-                        # harmonic-forge#1642: the newest record per id, the
-                        # same rule as call_records, on every pass.
-                        result_records.setdefault(tool_use_id, entry)
-                        if block.get("is_error"):
-                            errored.add(block.get("tool_use_id"))
-                        if with_receipts:
-                            # harmonic-forge#1647 A2: an errored call's output
-                            # is read too; `cmd; exit 1` posts and errors.
-                            results[tool_use_id] = _result_text(block)
-                            # met before its call in this backward walk;
-                            # admitted after the walk.
-                            script_results.setdefault(tool_use_id, (entry, block))
-            elif entry.get("type") == "assistant":
-                model = message.get("model")
-                for block in content:
-                    if isinstance(block, dict) and block.get("type") == "tool_use" \
-                            and block.get("name") == "Bash" and isinstance(block.get("input"), dict) \
-                            and isinstance(block.get("id") or "", str):
-                        command = block["input"].get("command")
-                        if drop_background and block["input"].get("run_in_background"):
-                            continue
-                        if isinstance(command, str):
-                            tool_use_id = block.get("id") or ""
-                            call_records.setdefault(tool_use_id, entry)
-                            pending.append((len(calls), entry))
-                            calls.append((command, model, tool_use_id))
     except OSError:
         return ([], False, []) if with_receipts else ([], False)
     truncated = not reached_turn_start and size > _bytes_scanned(size)
+    # harmonic-forge#1647 D71: the same per-record isolation for Code Mode
+    # attribution. A record that raises keeps what the walk gave it: its call
+    # keeps "<synthetic>" (never high-tier, so the report fires) and its result
+    # keeps its block text; every other record is attributed as before.
     for index, call_entry in pending:
-        tool_use_id = calls[index][2]
-        if not _is_script_pair(call_entry, result_records.get(tool_use_id), tool_use_id):
+        try:
+            tool_use_id = calls[index][2]
+            if not _is_script_pair(call_entry, result_records.get(tool_use_id), tool_use_id):
+                continue
+            repl_model = _repl_model(call_entry.get("uuid"), by_uuid)
+            if repl_model is not None:
+                command, _model, tool_use_id = calls[index]
+                calls[index] = (command, repl_model, tool_use_id)
+        except Exception:  # noqa: BLE001 -- skip only this record
             continue
-        repl_model = _repl_model(call_entry.get("uuid"), by_uuid)
-        if repl_model is not None:
-            command, _model, tool_use_id = calls[index]
-            calls[index] = (command, repl_model, tool_use_id)
     for tool_use_id, (entry, block) in script_results.items():
         # Script pairs only: every other id keeps the oldest result text the
         # walk assigned, as on main (two-pass PATCH P1).
-        if not _is_script_pair(call_records.get(tool_use_id), result_records.get(tool_use_id),
-                               tool_use_id):
+        try:
+            if not _is_script_pair(call_records.get(tool_use_id),
+                                   result_records.get(tool_use_id), tool_use_id):
+                continue
+            results[tool_use_id] = _record_result_text(entry, block,
+                                                       call_records.get(tool_use_id))
+        except Exception:  # noqa: BLE001 -- skip only this record
             continue
-        results[tool_use_id] = _record_result_text(entry, block, call_records.get(tool_use_id))
     calls.reverse()
     kept = [call for call in calls if call[2] not in errored
             and (not require_result or call[2] in answered)]
@@ -568,8 +587,18 @@ def run(payload: dict, env: dict | None = None, lookup=None, fallback_model=None
     reads = 0
     unchecked: list[str] = []
     for (repo, issue), call_models in by_issue.items():
-        low = [model for model in map(resolve, call_models)
-               if not model_tier_gate.claude_model_is_high(model)]
+        low = []
+        for call_model in call_models:
+            # harmonic-forge#1647 D71: per-record isolation. A post whose model
+            # has an unexpected shape (a list, a number) raises here and is
+            # skipped; it never suppresses the report for the other posts.
+            model = resolve(call_model)
+            try:
+                high = model_tier_gate.claude_model_is_high(model)
+            except Exception:  # noqa: BLE001 -- skip only this record
+                continue
+            if not high:
+                low.append(model)
         if not low:
             continue  # no board read needed: a high model satisfies any Tier
         label = low[0] or "an unresolved model"
