@@ -1213,6 +1213,24 @@ class ResolvedRebaseTests(ScratchRepo):
         self.assertIn("configures a textconv filter (diff.filt.textconv)", message)
         self.assertFalse(ran.exists(), "the configured textconv ran")
 
+    def test_d77_an_empty_driver_name_textconv_is_refused_and_never_runs(self) -> None:
+        """D77: `diff..textconv` (empty driver name, selected by `diff=`) refuses too."""
+        ran = self.repo.parent / f"{self.repo.name}-empty-textconv-ran"
+        helper = self.repo.parent / f"{self.repo.name}-empty-textconv.sh"
+        helper.write_text(f"#!/bin/sh\ntouch {ran}\necho filtered\n")
+        helper.chmod(0o755)
+        self.addCleanup(lambda: helper.unlink(missing_ok=True))
+        self.addCleanup(lambda: ran.unlink(missing_ok=True))
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("* diff=\n")
+        git("config", "diff..textconv", str(helper), cwd=self.repo)
+        message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn("configures a textconv filter (diff..textconv)", message)
+        self.assertFalse(ran.exists(), "the empty-name textconv ran")
+
     def test_d76_no_textconv_configured_still_records(self) -> None:
         """D76 positive control: with no textconv configured the replay records."""
         twin = self.scenario()

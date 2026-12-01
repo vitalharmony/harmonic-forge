@@ -404,11 +404,15 @@ def _textconv_config_refusal(repo_dir) -> str | None:
     refusal naming them (harmonic-forge#1662 D76). `git range-diff` pairs
     commits from its own `git log -p`, which does not take --no-textconv, so
     a configured filter would shape the pairing; the configuration is refused
-    rather than worked around."""
-    found = run_git(repo_dir, "config", "--get-regexp", r"^diff\..+\.textconv$")
+    rather than worked around. The driver name may be empty (`diff..textconv`,
+    which git accepts for `diff=`; D77), so the pattern takes `.*`, and any
+    output at all refuses."""
+    found = run_git(repo_dir, "config", "--get-regexp", r"^diff\..*\.textconv$")
     if found.returncode not in (0, 1):
         return "git config --get-regexp for diff.*.textconv failed."
     keys = sorted({line.split(None, 1)[0] for line in found.stdout.splitlines() if line.strip()})
+    if found.stdout.strip() and not keys:
+        keys = ["diff.<unparsed>.textconv"]
     if keys:
         return (f"the repo configures a textconv filter ({', '.join(keys)}): git range-diff "
                 "would pair commits through it, so this needs the filter unset or the "
