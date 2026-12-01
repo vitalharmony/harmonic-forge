@@ -584,13 +584,32 @@ def _stamp_epoch(value: object) -> float | None:
         return None
 
 
+_ISSUE_KEY = re.compile(r"^([A-Za-z])(\d{1,6})$")
+_ISSUE_QUALIFIED = re.compile(r"^([\w.-]+/[\w.-]+)#(\d{1,7})$")
+
+
 def _normalized_issue(value: object) -> str | None:
-    telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
-    if telemetry not in sys.path:
-        sys.path.insert(0, telemetry)
-    import attrib  # noqa: PLC0415
-    normalized = attrib.normalize_issue(value)
-    return normalized.lower() if isinstance(normalized, str) else None
+    """`owner/repo#N` lowercased, or None: the same forms `attrib.normalize_issue`
+    accepts (a qualified ref, or a prefix key resolved through
+    `rules/lane-shorthand.md`), read here through the core shorthand parser so
+    this core module imports no operator file (harmonic-forge#1524)."""
+    if value is None or value == "":
+        return None
+    text = str(value).strip()
+    if _ISSUE_QUALIFIED.match(text):
+        return text.lower()
+    key = _ISSUE_KEY.match(text)
+    if not key:
+        return None
+    hooks = str(Path(__file__).resolve().parent.parent / "hooks")
+    if hooks not in sys.path:
+        sys.path.insert(0, hooks)
+    import expand_lane_shorthand as els  # noqa: PLC0415
+    doc = Path(__file__).resolve().parents[2] / "rules" / "lane-shorthand.md"
+    repo, _account = els.parse_repo_prefixes(doc.read_text(encoding="utf-8")).get(
+        key.group(1).upper(), ("", ""))
+    repo = els.STRIP_MARKDOWN.sub("", repo).strip()
+    return f"{repo}#{key.group(2)}".lower() if "/" in repo else None
 
 
 def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: dict | None, *,
