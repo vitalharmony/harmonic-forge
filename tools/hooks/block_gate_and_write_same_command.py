@@ -70,6 +70,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import Iterator, Optional
@@ -541,8 +542,10 @@ def masked_gate(command: str) -> Optional[str]:
     return None
 
 
-def decide(command: str) -> Optional[str]:
-    """The deny reason, or None to allow."""
+def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
+    """The deny reason, or None to allow. `cwd` is the session's working
+    directory (the PreToolUse payload's), used to name the split form's log by
+    an absolute path (harmonic-forge#1711 pass-2 sticky-wicket PATCH)."""
     try:
         gate, write = find(command)
     except (ValueError, shell_parse.NotOrdinary):
@@ -557,15 +560,19 @@ def decide(command: str) -> Optional[str]:
                 f"then run `{write}` in a separate call.")
     if masked:
         slug = re.sub(r"[^a-z0-9]+", "-", masked.lower()).strip("-")
+        # Absolute, from the session's cwd: a relative path would resolve after the
+        # denied command's own `cd` (pass-2 survivor), so mkdir, the redirect and rm
+        # all name the one file wherever the command runs.
+        cache = os.path.join(cwd or os.getcwd(), ".claude", "cache")
+        log = shlex.quote(os.path.join(cache, f"{slug}.log"))
         return (f"Blocked (R-0419, harmonic-forge#1368): `{masked}` is piped into "
                 f"`tail`/`head`, so the command reports `tail`'s exit code, not the "
                 f"gate's, and the cut output can hide the failing step. Nothing in this "
-                f"call ran, including any file it would have written. Split it: from the "
-                f"worktree root, run `mkdir -p .claude/cache`, then the denied gate command "
-                f"exactly as you wrote it, minus the pipe, with `> .claude/cache/{slug}.log "
-                f"2>&1` appended, alone, so the exit code is the gate's. Then read that log "
-                f"in a separate call, and delete it (`rm .claude/cache/{slug}.log`) before "
-                f"any commit or preclose step.")
+                f"call ran, including any file it would have written. Split it: run "
+                f"`mkdir -p {shlex.quote(cache)}`, then the denied gate command exactly as "
+                f"you wrote it, minus the pipe, with `> {log} 2>&1` appended, alone, so the "
+                f"exit code is the gate's. Then read that log in a separate call, and delete "
+                f"it (`rm {log}`) before any commit or preclose step.")
     return None
 
 
@@ -579,7 +586,7 @@ def main() -> None:
         print(json.dumps({}))
         return
     command = (data.get("tool_input") or {}).get("command", "") or ""
-    reason = decide(command)
+    reason = decide(command, cwd=data.get("cwd") or os.getcwd())
     if reason is None:
         print(json.dumps({}))
         return

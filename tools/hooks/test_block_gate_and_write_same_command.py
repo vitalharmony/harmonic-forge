@@ -390,28 +390,53 @@ class MaskedGate1368(unittest.TestCase):
                               ("mise run check | head -20", "mise run check"),
                               ("ruff check x |& tail -5", "ruff check")):
             with self.subTest(command=command):
-                reason = hook.decide(command)
+                reason = hook.decide(command, cwd="/work/tree")
                 self.assertIsNotNone(reason)
                 self.assertIn(f"`{gate}`", reason)
                 self.assertIn("harmonic-forge#1368", reason)
                 # harmonic-forge#1711 AC2: the deny names the split form and says
                 # the whole call was refused.
                 self.assertIn("2>&1", reason)
-                self.assertIn(".claude/cache/", reason)
                 self.assertIn("separate call", reason)
                 self.assertIn("Nothing in this call ran", reason)
                 slug = gate.replace(" ", "-")
+                log = f"/work/tree/.claude/cache/{slug}.log"
                 # Pass-1 cluster PATCH (mechanism D): the split form is the denied
-                # command as written, never the gate's display label as a command.
+                # command as written, never the gate's display label as a command;
+                # pass-2 PATCH: the log is named by one absolute path from cwd.
+                self.assertIn("run `mkdir -p /work/tree/.claude/cache`", reason)
                 self.assertIn("the denied gate command exactly as you wrote it, minus "
-                              f"the pipe, with `> .claude/cache/{slug}.log 2>&1` appended",
-                              reason)
+                              f"the pipe, with `> {log} 2>&1` appended", reason)
                 self.assertNotIn(f"&& {gate} …", reason)
                 # Mechanism C: no repo-specific gitignore claim; the log is removed
                 # before a commit or preclose step in every repo.
                 self.assertNotIn("gitignored", reason)
-                self.assertIn(f"delete it (`rm .claude/cache/{slug}.log`) before any "
-                              "commit or preclose step", reason)
+                self.assertIn(f"delete it (`rm {log}`) before any commit or preclose step",
+                              reason)
+
+    def test_1711_the_split_form_runs_after_a_cd_into_a_subdirectory(self):
+        """Pass-2 sticky-wicket PATCH: following the advice literally, for a denied
+        command that cds first, runs the gate, keeps its exit code, writes the log
+        named in the deny, and the named rm removes it."""
+        import os  # noqa: PLC0415
+        import re  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "sub"))
+            reason = hook.decide("cd sub && pytest -q | tail -5", cwd=root)
+            mkdir = re.search(r"run `(mkdir -p [^`]+)`", reason).group(1)
+            redirect = re.search(r"with `(> [^`]+ 2>&1)` appended", reason).group(1)
+            remove = re.search(r"delete it \(`(rm [^`]+)`\)", reason).group(1)
+            log = os.path.join(root, ".claude", "cache", "pytest.log")
+            self.assertIn(log, redirect)
+            self.assertIn(log, remove)
+            subprocess.run(["sh", "-c", mkdir], cwd=root, check=True)
+            ran = subprocess.run(["sh", "-c", f"cd sub && sh -c 'echo ran; exit 3' {redirect}"],
+                                 cwd=root)
+            self.assertEqual(ran.returncode, 3)
+            self.assertIn("ran", Path(log).read_text())
+            subprocess.run(["sh", "-c", remove], cwd=root, check=True)
+            self.assertFalse(os.path.exists(log))
 
     def test_1711_a_script_gate_is_never_named_by_its_label_alone(self):
         """Pass-1 cluster PATCH (mechanism D): a gate run through an interpreter
