@@ -107,10 +107,14 @@ CLEAR_REASONS = ("stale", "unreadable")
 #: would be more moving parts than an mtime comparison deserves.
 PRUNE_AFTER_DAYS = 7
 
-#: R-0039's three filing-bar exceptions, verbatim in slug form. An exception
+#: R-0039's four filing-bar exceptions, verbatim in slug form. An exception
 #: outside this set is refused rather than accepted as free text: the point of
 #: recording one is that it names a rule, not that it names something.
-EXCEPTIONS = ("parent-epic", "deferred-design-record", "blocked-on-prerequisite")
+#: `awaiting-ui-grant` is a deferral released by `ui_grant.py record`, which
+#: re-records the obligation once the UI plan grant is posted (harmonic-forge#1680).
+AWAITING_UI_GRANT = "awaiting-ui-grant"
+EXCEPTIONS = ("parent-epic", "deferred-design-record", "blocked-on-prerequisite",
+              AWAITING_UI_GRANT)
 
 
 def session_id() -> str:

@@ -78,7 +78,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import handoff_owed  # noqa: E402
-from handoff_owed import clear_command, discharge_command, outstanding  # noqa: E402
+from handoff_owed import EXCEPTIONS, clear_command, discharge_command, outstanding  # noqa: E402
 from turn_question import asks_a_question, last_assistant_text  # noqa: E402
 
 
@@ -137,11 +137,16 @@ def decide(payload: dict) -> tuple[str, str]:
         f"  1. Run the command shown above (the handoff, or for a parking issue "
         f"the deferral retry).\n"
         f"  2. If R-0039's filing bar genuinely exempts it, re-run with "
-        f"`--handoff-exception <parent-epic|deferred-design-record|"
-        f"blocked-on-prerequisite> --handoff-exception-reason \"<why>\"`, "
+        f"`--handoff-exception <{'|'.join(EXCEPTIONS)}> "
+        f"--handoff-exception-reason \"<why>\"`, "
         f"adding `--blocked-by OWNER/REPO#N` for blocked-on-prerequisite "
         f"(harmonic-forge#1381). The reason is posted to the issue, not kept "
-        f"locally.\n"
+        f"locally. For an issue whose handoff waits on the operator's "
+        f"`UI <KEY>` line, run `gh_issue.py --repo R --defer-existing N "
+        f"--handoff-exception awaiting-ui-grant --handoff-exception-reason "
+        f"\"**UI change:** <the draft handoff's UI-change text>\"` (the reason "
+        f"must carry that line, not `none`); recording the grant makes the "
+        f"handoff owed again.\n"
         f"  3. If no session owes it (the issue is closed, already has a "
         f"handoff, or predates the record), the record is stale; clear it "
         f"with the checked command, which refuses a genuine record:\n"

@@ -65,7 +65,9 @@ class DeferralRouteText(_TempStore):
         handoff_owed.record(REPO, 78, "u", key="s-plain")
         reason = self.block_reason("s-plain")
         self.assertIn("--kind handoff", reason)
-        self.assertNotIn("--defer-existing", reason)
+        # harmonic-forge#1680: route 2 now names `--defer-existing` for the
+        # awaiting-ui-grant exception; the R-0352 deferral retry stays absent.
+        self.assertNotIn("--deferral-trigger", reason)
 
 
 class AC4BoardWriteFailure(_TempStore):
@@ -158,6 +160,18 @@ class AC1Blocking(_TempStore):
         reason = self.block_reason("s1")
         self.assertIn("--handoff-exception", reason)
         self.assertIn("stale", reason)
+
+    def test_route_two_lists_every_exception_from_the_one_tuple(self):
+        """harmonic-forge#1680 AC1: route 2's list is derived from
+        `handoff_owed.EXCEPTIONS`, so it names awaiting-ui-grant. Kill check:
+        stubbing EXCEPTIONS back to the 3-tuple fails the list assertion."""
+        handoff_owed.record(REPO, 687, key="s1")
+        reason = self.block_reason("s1")
+        self.assertIn("<parent-epic|deferred-design-record|blocked-on-prerequisite|"
+                      "awaiting-ui-grant>", reason)
+        self.assertIn("--defer-existing N --handoff-exception awaiting-ui-grant", reason)
+        # harmonic-forge#1680 (D60): the hint names the line the reason must carry.
+        self.assertIn('--handoff-exception-reason "**UI change:** ', reason)
 
     def test_the_recursion_guard_is_honoured_first(self):
         handoff_owed.record(REPO, 687, key="s1")

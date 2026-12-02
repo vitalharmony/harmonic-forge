@@ -362,8 +362,8 @@ hooks = []
 id = "R-0039"
 file = "rules/universal-agent.md"
 anchor = "the-filing-bar"
-statement = "Applies to every lane AND to sessions with no LANE set. Before creating any issue, run the three-test filing bar in order and stop at the first that answers; at branches 1 and 2 'File it' means 'file it with its artifact,' in one action. An un-handoffable issue is a failed filing-bar test. Three exceptions, each stating its reason on the issue: a parent epic, an explicitly deferred design record, and an issue blocked on an unlanded prerequisite (a deferral, not a waiver -- declared per R-0352). Only 'no one could write it' fails the bar; lacking the authority does not. The operator-scoped exception needs a literal instruction naming the issue; self-declared Tooling-Exception eligibility does not reach it."
-text_sha = "f9fef4be75ca8426"
+statement = "Applies to every lane AND to sessions with no LANE set. Before creating any issue, run the three-test filing bar in order and stop at the first that answers; at branches 1 and 2 'File it' means 'file it with its artifact,' in one action. An un-handoffable issue is a failed filing-bar test. Four exceptions, each stating its reason on the issue: a parent epic, an explicitly deferred design record, an issue blocked on an unlanded prerequisite (a deferral, not a waiver -- declared per R-0352), and an issue whose UI-change handoff waits on the operator's UI plan grant (a deferral, re-owed when `ui_grant.py record` records the grant; its reason carries the draft handoff's non-`none` `**UI change:**` line). Only 'no one could write it' fails the bar; lacking the authority does not. The operator-scoped exception needs a literal instruction naming the issue; self-declared Tooling-Exception eligibility does not reach it."
+text_sha = "1becfa0d123a7b43"
 hooks = []
 excepted_by = "R-0440"
 

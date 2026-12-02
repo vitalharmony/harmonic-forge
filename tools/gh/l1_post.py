@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -2153,7 +2154,10 @@ def validate_ui_brand(body: str, repo: str, issue: int, globs=None, comments=Non
     if ui_grant.find_record(thread, key, "plan") is None:
         fail(f"handoff on {repo}#{issue} declares a UI change but the issue has no recorded UI "
              f"plan grant (harmonic-forge#1274): the operator types `UI {key}: <reason>` as a "
-             f"prompt's first line, then `python3 tools/gh/ui_grant.py record --key {key}`")
+             f"prompt's first line, then `python3 tools/gh/ui_grant.py record --key {key}`; "
+             f"until it is recorded, discharge the owed handoff with `python3 tools/gh/gh_issue.py "
+             f"--repo {repo} --defer-existing {issue} --handoff-exception awaiting-ui-grant "
+             f"--handoff-exception-reason {shlex.quote('**UI change:** ' + value)}`")
 
 
 def validate_pitch_inspected(repo: str, issue: int, labels=None) -> None:
