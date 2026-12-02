@@ -44,9 +44,14 @@ says so naming #1077.
 """
 from __future__ import annotations
 
+import contextvars
+import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
+import tempfile
 
 MAX_PASSES = 2
 #: harmonic-forge#1330 ruling 2: at most two reforge epochs per issue (epochs 1
@@ -132,6 +137,9 @@ def patch_id(diff_text: str | None) -> str | None:
 
 #: The ref ``change_identity`` takes its merge base against by default.
 MAIN_REF = "origin/main"
+#: ``MAIN_REF`` fully qualified: ``resolved_rebase``'s main pin resolves this,
+#: never the short name a local tag or branch can shadow (harmonic-forge#1662).
+MAIN_REF_QUALIFIED = "refs/remotes/origin/main"
 #: (b)'s only exemption: these JSON keys, in these files (by basename), and
 #: nothing else -- never a nested ``"version"`` (harmonic-forge#1077 AC4).
 VERSION_EXEMPT = {
@@ -146,11 +154,79 @@ LEGACY_RECEIPT = (
 )
 
 
-def run_git(repo_dir: str | os.PathLike | None, *args: str,
-            timeout: float = 60) -> subprocess.CompletedProcess:
-    """Every git call this module makes. Module-level so a test can replace it."""
-    return subprocess.run(["git", *args], cwd=repo_dir, capture_output=True, text=True,
-                          timeout=timeout, check=False)
+#: harmonic-forge#1662 D88: the only PATH the isolated git sees, and the only
+#: place its binary is resolved from. D78's and D82's block list of inherited
+#: variables is gone: the environment is built from nothing (``_isolated_env``),
+#: so no inherited GIT_* (GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE, GIT_EXEC_PATH,
+#: GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_GLOB_PATHSPECS, GIT_CONFIG_*, ...) and
+#: no inherited PATH ever reaches git or the child gits range-diff runs.
+_TRUSTED_PATH = "/usr/bin:/bin"
+#: Set for the duration of ``resolved_rebase`` to its isolated environment
+#: (D82): ``run_git`` then runs every call with it and ``_PINNED_CONFIG``.
+_SANITIZED_GIT = contextvars.ContextVar("preclose_passes_sanitized_git", default=None)
+#: D88: the absolute git binary ``resolved_rebase`` resolved once from
+#: ``_TRUSTED_PATH``; ``run_git`` invokes it, never a bare ``git``.
+_ISOLATED_GIT = contextvars.ContextVar("preclose_passes_isolated_git", default=None)
+#: harmonic-forge#1662 D82: every config that shapes the bytes of the replay,
+#: the range-diff pairing or the hashed resolution diff, or that runs a program
+#: on this path, pinned on each call to git's default (diff.renames aside:
+#: false, which cannot change a diff of the declared paths, since each must
+#: exist in the replay so none is an add, and merge.renames is pinned to its
+#: own default, true, so the replay is unchanged). `-c` reaches the child gits
+#: range-diff runs. D88: core.abbrev=no (full object names), so no id in the
+#: output depends on how many objects the store holds, and
+#: core.ignorecase=false, so attribute matching (check-attr and merge-tree
+#: alike) never follows the repo's allowlisted value.
+_PINNED_CONFIG = (
+    "core.fsmonitor=false", "core.untrackedCache=false", "core.attributesFile=/dev/null",
+    "core.autocrlf=false", "core.bigFileThreshold=512m", "core.quotePath=true",
+    "core.abbrev=no", "core.ignorecase=false", "core.useReplaceRefs=false",
+    "core.hooksPath=/dev/null",
+    "diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/",
+    "diff.dstPrefix=b/", "diff.relative=false", "diff.renames=false",
+    "diff.renameLimit=1000", "diff.context=3", "diff.interHunkContext=0",
+    "diff.algorithm=myers", "diff.indentHeuristic=true", "diff.suppressBlankEmpty=false",
+    "diff.orderFile=/dev/null", "diff.ignoreSubmodules=none", "diff.submodule=short",
+    "diff.colorMoved=false", "color.ui=false", "color.diff=false",
+    "log.showSignature=false", "log.showRoot=true", "i18n.logOutputEncoding=UTF-8",
+    "merge.renormalize=false", "merge.conflictStyle=merge", "merge.renames=true",
+    "merge.directoryRenames=conflict", "merge.renameLimit=7000",
+)
+
+
+def _trusted_git() -> str:
+    """D88: the git binary on ``_TRUSTED_PATH``, as an absolute path; raises
+    when there is none, so the check refuses rather than run another git."""
+    found = shutil.which("git", path=_TRUSTED_PATH)
+    if not found or not os.path.isabs(found):
+        raise RuntimeError(f"no git binary on the fixed PATH {_TRUSTED_PATH}")
+    return found
+
+
+def _isolated_env(empty_dir: str) -> dict[str, str]:
+    """D88 (completing D82): the whole environment of every git call in
+    ``resolved_rebase``, built from nothing -- an allowlist, never a scrub of
+    ``os.environ``. System and global config and attributes are cut off, and
+    ``empty_dir`` (an empty directory made for the call) stands in for
+    ``XDG_CONFIG_HOME`` and ``HOME``, so the default user attributes, ignore
+    and config files are never read; only repo-local (and `-c`) config is."""
+    return {"PATH": _TRUSTED_PATH, "LANG": "C", "LC_ALL": "C", "TZ": "UTC",
+            "HOME": empty_dir, "XDG_CONFIG_HOME": empty_dir, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1"}
+
+
+def run_git(repo_dir: str | os.PathLike | None, *args: str, timeout: float = 60,
+            text: bool = True, stdin: bytes | str | None = None) -> subprocess.CompletedProcess:
+    """Every git call this module makes. Module-level so a test can replace it.
+    ``text=False`` returns raw bytes, for a hash that must match ``sha256sum``
+    of the same command's output (harmonic-forge#1662). Inside
+    ``resolved_rebase`` every call runs the fixed binary (D88) with its
+    isolated environment and ``_PINNED_CONFIG`` (D78, D82)."""
+    env = _SANITIZED_GIT.get()
+    pins = [part for pin in _PINNED_CONFIG for part in ("-c", pin)] if env is not None else []
+    binary = (_ISOLATED_GIT.get() or _trusted_git()) if env is not None else "git"
+    return subprocess.run([binary, *pins, *args], cwd=repo_dir, capture_output=True, text=text,
+                          timeout=timeout, check=False, env=env, input=stdin)
 
 
 def _git_out(repo_dir, *args: str) -> str:
@@ -159,6 +235,35 @@ def _git_out(repo_dir, *args: str) -> str:
     if result.returncode:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout.strip()
+
+
+def _git_paths(repo_dir, *args: str, stdin: bytes | None = None) -> str:
+    """Stdout of a git call that prints paths and must succeed, read as bytes
+    and decoded without newline translation: text mode would turn a CR in a
+    path into LF, so a declared path could match a different real one
+    (harmonic-forge#1662). Decoded as ``sys.argv`` is, so they compare."""
+    result = run_git(repo_dir, *args, text=False) if stdin is None \
+        else run_git(repo_dir, *args, text=False, stdin=stdin)
+    if result.returncode:
+        raise RuntimeError(f"git {' '.join(args)} failed: {os.fsdecode(result.stderr).strip()}")
+    return os.fsdecode(result.stdout)
+
+
+def _main_pin(repo_dir) -> str:
+    """The commit ``MAIN_REF_QUALIFIED`` names. Raises when the short
+    ``MAIN_REF`` is ambiguous (a tag, branch or other ref of that name, which
+    git would resolve first), since ``--main`` and the merge base read the
+    short name (harmonic-forge#1662)."""
+    others = [ref for ref in (f"refs/{MAIN_REF}", f"refs/tags/{MAIN_REF}",
+                              f"refs/heads/{MAIN_REF}", f"refs/remotes/{MAIN_REF}")
+              if ref != MAIN_REF_QUALIFIED
+              and run_git(repo_dir, "show-ref", "--verify", "--quiet", ref).returncode == 0]
+    chosen = run_git(repo_dir, "rev-parse", "--symbolic-full-name", MAIN_REF)
+    if others or chosen.returncode or chosen.stdout.strip() != MAIN_REF_QUALIFIED:
+        raise RuntimeError(f"the ref name {MAIN_REF} is ambiguous: "
+                           f"{', '.join(others) or chosen.stdout.strip() or 'unresolved'} "
+                           f"shadows or replaces {MAIN_REF_QUALIFIED}")
+    return _git_out(repo_dir, "rev-parse", "--verify", f"{MAIN_REF_QUALIFIED}^{{commit}}")
 
 
 def merge_base(repo_dir, main_ref: str, head_sha: str) -> str:
@@ -264,7 +369,7 @@ def accepts(recorded: dict | None, cur_head: str, cur_base: str | None = None,
         if replay.returncode not in (0, 1):
             return False
         # -z: NUL-separated; field 1 is the tree, the rest exactly the conflicted paths.
-        fields = [f for f in replay.stdout.split("\0") if f]
+        fields = [f for f in os.fsdecode(replay.stdout).split("\0") if f]
         if not fields:
             return False
         replay_tree, conflicted = fields[0], fields[1:]
@@ -302,6 +407,445 @@ def accepts_entry(entry: dict | None, cur_head: str, repo_dir=None,
         return accepts(ident, cur_head, None, repo_dir, main_ref)
     except Exception:  # noqa: BLE001
         return False
+
+
+#: harmonic-forge#1662: a declared path's blob modes on either side of the
+#: resolution. A gitlink, symlink or mode change is refused.
+_RESOLVED_MODES = {"100644", "100755"}
+#: One `git range-diff -s` line that pairs two commits (`=` or `!`). `<`/`>`
+#: (a dropped or added commit) never match.
+_RANGE_PAIR = re.compile(r"^\s*\d+:\s+([0-9a-f]+) ([=!]) \s*\d+:\s+([0-9a-f]+) ")
+
+
+def _resolved_modes_ok(meta: str) -> bool:
+    """A diff-tree raw record for a declared path: both sides a regular blob of
+    the same mode, or a plain add/delete of one."""
+    old_mode, new_mode, _old, _new, status = meta.lstrip(":").split()
+    if status == "M":
+        return old_mode == new_mode and old_mode in _RESOLVED_MODES
+    if status == "A":
+        return old_mode == "000000" and new_mode in _RESOLVED_MODES
+    if status == "D":
+        return new_mode == "000000" and old_mode in _RESOLVED_MODES
+    return False
+
+
+#: harmonic-forge#1662 sticky-wicket PATCH: the only merge-ort message types whose
+#: conflicts git writes as conflict markers. An add/add text conflict reports
+#: `CONFLICT (contents)` (git 2.56, probed), so its allowance is the {2,3}
+#: stage set below, not a type. A symlink conflict also reports
+#: `CONFLICT (contents)` and is refused by its 120000 mode. Any other type
+#: (modify/delete, rename/delete, file/directory, binary, submodule, ...) leaves
+#: an unmarked side in the replay tree, so a resolution diff against it would
+#: hide a decision. Fail closed.
+_MARKER_CONFLICT_TYPES = {"CONFLICT (contents)"}
+#: harmonic-forge#1662 D58 (narrowed to F1529's shape): the one merge-ort
+#: informational message allowed beside `CONFLICT (contents)`. git prints
+#: `Auto-merging <path>` before every content merge, conflicted or clean. Every
+#: other message, a directory-rename or submodule notice included, refuses: a
+#: notice records a merge decision the replay may make differently from the
+#: hand rebase (its merge.directoryRenames, for one, is not pinned).
+_ALLOWED_NOTICE_TYPES = {"Auto-merging"}
+
+
+#: harmonic-forge#1662 D82: the only repo-local (and worktree) config keys
+#: ``resolved_rebase`` accepts, lowercased as `git config --list` prints
+#: section and variable. A fresh `git clone` writes exactly the core.* four,
+#: remote.origin.url/fetch and branch.main.remote/merge; `git worktree add`
+#: writes none (probed on git 2.56.1). core.ignorecase stays allowed (a clone
+#: on a case-insensitive filesystem writes it true) but is pinned false in
+#: ``_PINNED_CONFIG`` (D88), so its value never reaches attribute matching.
+_ALLOWED_CONFIG = frozenset({
+    "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
+    "core.ignorecase", "core.precomposeunicode", "core.symlinks",
+    "extensions.worktreeconfig", "extensions.objectformat", "user.name", "user.email",
+    # The lane checkouts' shared config (probed on harmonic-forge and HRSE2):
+    # neither runs or reshapes anything on this path. Hooks never fire for the
+    # plumbing commands resolved_rebase runs, and core.hooksPath is pinned to
+    # /dev/null anyway; push.* only affects `git push`.
+    "core.hookspath", "push.autosetupremote",
+})
+#: (section, variables) allowed under any subsection name. branch.<name>.* also
+#: admits an editor's vscode-merge-base: a branch's metadata never reaches
+#: merge-tree, diff, range-diff, check-attr or cat-file output.
+_ALLOWED_SUBSECTION_CONFIG = {"remote": {"url", "fetch", "pushurl"},
+                              "branch": {"remote", "merge", "rebase", "vscode-merge-base"}}
+
+
+def _config_allowed(key: str) -> bool:
+    """A key is `section[.subsection].var`: section and var never hold a dot,
+    the subsection may hold anything (dots, spaces) or be empty (D77), so the
+    key is split at its first and last dot, never naively."""
+    first, last = key.find("."), key.rfind(".")
+    if first < 0:
+        return False
+    section, var = key[:first].lower(), key[last + 1:].lower()
+    if first == last:
+        return f"{section}.{var}" in _ALLOWED_CONFIG
+    return var in _ALLOWED_SUBSECTION_CONFIG.get(section, ())
+
+
+def _config_entries(repo_dir, scope: str) -> list[tuple[str, str | None]] | str:
+    """`git config --list --<scope> -z` as (key, value or None), else a refusal."""
+    listed = run_git(repo_dir, "config", "--list", f"--{scope}", "-z", text=False)
+    if listed.returncode != 0:
+        return f"git config --list --{scope} failed."
+    entries = []
+    for entry in listed.stdout.split(b"\0")[:-1] if listed.stdout else []:
+        key, sep, value = os.fsdecode(entry).partition("\n")
+        entries.append((key, value if sep else None))
+    if listed.stdout and not listed.stdout.endswith(b"\0"):
+        return "git config --list output did not parse."
+    return entries
+
+
+def _worktree_config_missing(repo_dir) -> bool:
+    """harmonic-forge#1662 D93: True when the per-worktree config file
+    (`git rev-parse --git-path config.worktree`) does not exist. A dangling
+    symlink there exists, so its failed read still refuses."""
+    path = _git_paths(repo_dir, "rev-parse", "--path-format=absolute", "--git-path",
+                      "config.worktree").removesuffix("\n")
+    return not os.path.lexists(path)
+
+
+def _ancestry_refusal(repo_dir) -> str | None:
+    """harmonic-forge#1662 D93: None when git reads the real parent links,
+    else a refusal. A shallow boundary or an `info/grafts` file rewrites the
+    ancestry git walks, so the merge base the replay starts from (and the
+    range range-diff pairs) could differ from the real history's."""
+    shallow = _git_out(repo_dir, "rev-parse", "--is-shallow-repository")
+    if shallow != "false":
+        return ("the repository is shallow (git rev-parse --is-shallow-repository: "
+                f"{shallow}): its ancestry can change the merge base, so this needs a full "
+                "clone or the operator's call (D93).")
+    common = _git_paths(repo_dir, "rev-parse", "--path-format=absolute",
+                        "--git-common-dir").removesuffix("\n")
+    grafts = os.path.join(common, "info", "grafts")
+    if os.path.lexists(grafts):
+        return (f"the repository has {grafts}: grafted parents can change the merge base, "
+                "so this needs the file removed or the operator's call (D93).")
+    return None
+
+
+def _config_refusal(repo_dir) -> str | None:
+    """harmonic-forge#1662 D82 (replacing D78's block list): one read of the
+    repo-local config, and of the worktree config when
+    `extensions.worktreeConfig` is on, under the isolated environment every
+    other git call in ``resolved_rebase`` uses, so system and global config
+    are never read. Any key outside ``_ALLOWED_CONFIG`` refuses, merge
+    drivers, `merge.default` (D58, D72), `diff.external` (D75), textconv
+    (D76, D77), filters, `core.fsmonitor` and `log.showSignature` among them.
+    Run before the first git command that could execute a program. Every
+    refused key is named."""
+    entries = _config_entries(repo_dir, "local")
+    if isinstance(entries, str):
+        return entries
+    # D88: git reads the boolean itself (`00` is false to git); exit 1 is
+    # unset, any other failure (a value git cannot read as a bool) refuses.
+    worktree_config = run_git(repo_dir, "config", "--local", "--type=bool", "--get",
+                              "extensions.worktreeConfig")
+    if worktree_config.returncode not in (0, 1):
+        return "git config could not read extensions.worktreeConfig as a boolean."
+    if worktree_config.returncode == 0 and worktree_config.stdout.strip() != "false":
+        worktree = _config_entries(repo_dir, "worktree")
+        # D93: with the extension on and no per-worktree file, the listing
+        # exits 128; that is an empty listing. Any other failure refuses.
+        if isinstance(worktree, str) and _worktree_config_missing(repo_dir):
+            worktree = []
+        if isinstance(worktree, str):
+            return worktree
+        entries += worktree
+    refused: list[str] = []
+    for key, _value in entries:
+        if not _config_allowed(key) and key not in refused:
+            refused.append(key)
+    if not refused:
+        return None
+    return (f"the repo configures {', '.join(refused)} (outside the resolved-rebase config "
+            "allowlist, D82): git could run a configured program or reshape the replay, "
+            "range-diff or resolution diff, so this needs the setting unset or the "
+            "operator's call.")
+
+
+def _attribute_refusal(repo_dir, paths) -> str | None:
+    """None when no path in ``paths`` carries any git attribute, else a
+    refusal naming them (harmonic-forge#1662 D58, widened by D82 from
+    `merge` to every attribute: a `conflict-marker-size`, for one, reshapes
+    the replay). Read with `git check-attr -a` under the isolated
+    environment, so only the in-tree `.gitattributes` and `info/attributes`
+    are consulted; `-a` prints only the attributes a path actually has.
+    D88: the paths go on stdin, so a large changed set never meets an argv
+    limit. D93: check-attr reads stdin paths relative to its working
+    directory, so it runs from the worktree top, where the paths are rooted."""
+    top = _git_paths(repo_dir, "rev-parse", "--show-toplevel").removesuffix("\n")
+    raw = _git_paths(top, "check-attr", "-a", "-z", "--stdin",
+                     stdin=b"".join(os.fsencode(p) + b"\0" for p in sorted(paths)))
+    fields = raw.split("\0")[:-1] if raw else []
+    if len(fields) % 3:
+        return "git check-attr output did not parse."
+    found: dict[str, list[str]] = {}
+    for path, attr, value in zip(fields[0::3], fields[1::3], fields[2::3]):
+        found.setdefault(path, []).append(f"{attr}={value}")
+    if not found:
+        return None
+    path = sorted(found)[0]
+    return (f"the replay path {path} carries git attributes "
+            f"({', '.join(found[path])}): only attribute-free conflicts are accepted (D58, "
+            "D82), so this needs a new pass or the operator's call.")
+
+
+def _parse_merge_tree(out: bytes):
+    """``git merge-tree --write-tree -z`` output (no --name-only, messages on):
+    (tree, {path: [(stage, mode), ...]}, [(type, paths), ...]), else a refusal."""
+    tokens = out.split(b"\0")
+    if not tokens or not tokens[0]:
+        return "git merge-tree printed no tree."
+    tree, i, stages = os.fsdecode(tokens[0]), 1, {}
+    while i < len(tokens) and tokens[i]:
+        head, sep, raw_path = tokens[i].partition(b"\t")
+        fields = head.split(b" ")
+        if not sep or len(fields) != 3:
+            return "git merge-tree conflict records did not parse."
+        stages.setdefault(os.fsdecode(raw_path), []).append((int(fields[2]), fields[0].decode()))
+        i += 1
+    i += 1  # the empty separator before the informational messages
+    messages = []
+    while i < len(tokens) and tokens[i]:
+        count = int(tokens[i])
+        if i + count + 2 >= len(tokens):
+            return "git merge-tree messages did not parse."
+        paths = [os.fsdecode(p) for p in tokens[i + 1:i + 1 + count]]
+        messages.append((tokens[i + 1 + count].decode(errors="replace"), paths))
+        i += count + 3
+    return tree, stages, messages
+
+
+def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
+                    main_ref: str = MAIN_REF) -> dict | str:
+    """``_resolved_rebase`` with every git call it makes, helpers included,
+    run under ``_isolated_env`` with ``_PINNED_CONFIG`` (harmonic-forge#1662
+    D78, D82), so the config ``_config_refusal`` reads is the only config
+    every later command sees besides the pins. D88: the binary is the one
+    ``_trusted_git`` resolves, once, and nothing inherited reaches it."""
+    return _isolated(lambda: _resolved_rebase(entry, base, head, declared, repo_dir, main_ref),
+                     "the resolved-rebase check")
+
+
+def _isolated(call, what: str):
+    """``call()`` with every git call it makes run under ``_isolated_env``,
+    ``_PINNED_CONFIG`` and the ``_trusted_git`` binary; a refusal string
+    when there is no trusted binary."""
+    try:
+        binary = _trusted_git()
+    except RuntimeError as error:
+        return f"{what} could not run ({error})."
+    with tempfile.TemporaryDirectory(prefix="resolved-rebase-env-") as empty_dir:
+        token = _SANITIZED_GIT.set(_isolated_env(empty_dir))
+        binary_token = _ISOLATED_GIT.set(binary)
+        try:
+            return call()
+        finally:
+            _ISOLATED_GIT.reset(binary_token)
+            _SANITIZED_GIT.reset(token)
+
+
+def ancestry_refusal(repo_dir=None) -> str | None:
+    """harmonic-forge#1662 D102 (post-verdict survivor 1): the shallow and
+    graft refusal, for ``--post-verdict`` to run before any comparison --
+    the ancestry check, the ``accepts_entry`` replay and ``resolved_rebase``
+    -- under the same isolated git. Fails closed: a git error refuses."""
+    def check() -> str | None:
+        try:
+            return _ancestry_refusal(repo_dir)
+        except Exception as error:  # noqa: BLE001 -- fail closed
+            return f"the ancestry check could not run ({error})."
+    return _isolated(check, "the ancestry check")
+
+
+def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
+                     main_ref: str = MAIN_REF) -> dict | str:
+    """harmonic-forge#1662: accept ``base`` as a hand-resolved rebase of the
+    pass ``entry`` reviewed, when ``accepts_entry`` has refused it.
+
+    Accepted only when replaying the reviewed commit onto ``base``'s own base
+    conflicts on exactly the ``declared`` paths, ``base``'s tree differs from
+    that replay only there (regular text blobs, no mode change), range-diff
+    pairs every reviewed commit one-to-one with a rebased one, the rebased
+    range has no merge, its base is on the real ``MAIN_REF`` whatever
+    ``main_ref`` is, and ``base`` is an ancestor of ``head``. Returns the
+    resolution record, else a refusal string. Fails closed on any git error.
+    ``accepts``/``accepts_entry`` are untouched: the merge hook still refuses
+    this base."""
+    try:
+        ident = entry_identity(entry)
+        if ident is None:
+            return ("--resolved-path needs a pass that recorded a change identity; this pass "
+                    "predates harmonic-forge#1077.")
+        rec_head, rec_base = ident.get("head_sha"), ident.get("merge_base_sha")
+        if not rec_head or not rec_base:
+            return "the pass's change identity has no head or merge base."
+        paths = {str(p).removeprefix("./") for p in (declared or [])}
+        if not paths or "" in paths:
+            return "--resolved-path names no path."
+        # D78/D82: one repo-local config read against the allowlist, before
+        # any git command that could run a configured program; merge-tree is
+        # the first (D72).
+        config_refusal = _config_refusal(repo_dir)
+        if config_refusal:
+            return config_refusal
+        # D93: before any merge base is computed.
+        ancestry_refusal = _ancestry_refusal(repo_dir)
+        if ancestry_refusal:
+            return ancestry_refusal
+        # D102 (post-verdict survivor 2): every later call runs from the
+        # worktree top, so the pathspecs of the numstat, per-path and artifact
+        # diffs are read against the root, never the caller's directory.
+        repo_dir = _git_paths(repo_dir, "rev-parse", "--show-toplevel").removesuffix("\n")
+        try:
+            main_sha = _main_pin(repo_dir)
+        except RuntimeError as error:
+            return f"{error}; refusing to pin the replay base."
+        new_base = merge_base(repo_dir, main_ref, base)
+        # Pinned to the real main, whatever --main is (precedent: _carry_forward).
+        if run_git(repo_dir, "merge-base", "--is-ancestor", new_base, main_sha).returncode != 0:
+            return (f"the replay base {new_base[:12]} (merge-base of {main_ref} and --base) is "
+                    f"not on {MAIN_REF}.")
+        merges = run_git(repo_dir, "rev-list", "--merges", f"{new_base}..{base}")
+        if merges.returncode != 0:
+            return f"git rev-list --merges {new_base[:12]}..{base[:12]} failed."
+        if merges.stdout.strip():
+            return (f"the rebased range {new_base[:12]}..{base[:12]} contains a merge commit "
+                    f"({merges.stdout.split()[0][:12]}).")
+        if run_git(repo_dir, "merge-base", "--is-ancestor", base, head).returncode != 0:
+            return f"--base {base[:12]} is not an ancestor of --head {head[:12]}."
+        # D88: attributes are refused before merge-tree reads them. The
+        # conflicted set is only known from merge-tree, so this covers every
+        # path either side of the replay changes (any path merge-ort can merge,
+        # a superset of the conflicted set) and the declared paths; the check
+        # after merge-tree stays as the conflicted-set re-check.
+        changed: set[str] = set()
+        for side in (rec_head, new_base):
+            names = _git_paths(repo_dir, "diff-tree", "-r", "-z", "--no-renames", "--name-only",
+                               "--ignore-submodules=none", rec_base, side)
+            changed.update(name for name in names.split("\0") if name)
+        attribute_refusal = _attribute_refusal(repo_dir, changed | paths)
+        if attribute_refusal:
+            return attribute_refusal
+        replay = run_git(repo_dir, "merge-tree", "--write-tree", "-z", "--merge-base", rec_base,
+                         new_base, rec_head, text=False)
+        # D72: any diagnostic (an invalid marker-size, a driver warning) means
+        # the replay is not the plain marker-written baseline D58 accepts.
+        # D75: any byte at all, whitespace included (post-verdict survivor 1).
+        if replay.stderr:
+            return ("git merge-tree printed a diagnostic during the replay ("
+                    f"{replay.stderr.decode(errors='replace').strip()[:200]}): only a "
+                    "diagnostic-free replay is accepted, so this needs a new pass or the "
+                    "operator's call.")
+        if replay.returncode == 0:
+            return ("the replay of the pass head onto the rebased base is clean, so there is no "
+                    "conflict to resolve: a different tree is an unconflicted hand edit.")
+        if replay.returncode != 1:
+            return f"git merge-tree failed (exit {replay.returncode})."
+        parsed = _parse_merge_tree(replay.stdout)
+        if isinstance(parsed, str):
+            return parsed
+        replay_tree, stages, messages = parsed
+        conflicted = set(stages)
+        for conflict_type, message_paths in messages:
+            if conflict_type in _ALLOWED_NOTICE_TYPES:
+                continue
+            if conflict_type not in _MARKER_CONFLICT_TYPES:
+                return (f"the replay has a {conflict_type} message on {sorted(message_paths)}; only "
+                        "content conflicts on regular files are accepted (D58), so the replay "
+                        "tree is not an unresolved baseline: this needs a new pass or the "
+                        "operator's call.")
+        for path, entries in sorted(stages.items()):
+            stage_set = {stage for stage, _mode in entries}
+            modes = {m for _s, m in entries}
+            # D58: a three-way content conflict on one regular mode, nothing
+            # else; an add/add ({2,3}) or any mode difference refuses.
+            if stage_set != {1, 2, 3} or len(entries) != 3 or len(modes) != 1 \
+                    or not modes <= _RESOLVED_MODES:
+                return (f"the replay's conflict on {path} has stages {sorted(stage_set)} with modes "
+                        f"{sorted(modes)}: only a three-way content conflict on one regular file "
+                        "mode is accepted (D58).")
+        attribute_refusal = _attribute_refusal(repo_dir, conflicted | paths)
+        if attribute_refusal:
+            return attribute_refusal
+        if conflicted != paths:
+            return (f"the declared --resolved-path set {sorted(paths)} is not the replay's "
+                    f"conflicted set {sorted(conflicted)}.")
+        # D72: --ignore-submodules=none, so a submodule configured as ignored
+        # cannot hide an undeclared gitlink change.
+        raw = _git_paths(repo_dir, "diff-tree", "-r", "-z", "--no-renames",
+                         "--ignore-submodules=none", replay_tree, f"{base}^{{tree}}")
+        records = [f for f in raw.split("\0") if f] if raw else []
+        if len(records) % 2:
+            return "git diff-tree output did not parse."
+        for meta, path in zip(records[0::2], records[1::2]):
+            if path not in paths:
+                return (f"--base differs from the replay outside the declared paths: {path} "
+                        "(an unconflicted hand edit).")
+            if not _resolved_modes_ok(meta):
+                return (f"the resolution of {path} is not a regular text file of unchanged mode "
+                        "(a gitlink, symlink or mode change).")
+        numstat = _git_paths(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z",
+                             "--no-renames", replay_tree, base, "--", *sorted(paths))
+        for record in (f for f in numstat.split("\0") if f):
+            if record.startswith("-\t"):
+                return f"the resolution of {record.split(chr(9), 2)[-1]} is binary."
+        # D72: a `diff` attribute can make git classify a binary file as text,
+        # so the resolved blobs are also read for a NUL byte directly.
+        for path in sorted(paths):
+            blob = run_git(repo_dir, "cat-file", "blob", f"{base}:{path}", text=False)
+            if blob.returncode != 0:
+                return f"git cat-file of the resolution of {path} failed."
+            if b"\0" in blob.stdout:
+                return f"the resolution of {path} is binary (it contains a NUL byte)."
+        # D76: the pairing compares git's own patches, never a filter's output.
+        # range-diff's internal `git log -p` runs a configured textconv even
+        # with --no-textconv (probed on git 2.56.1); _config_refusal has
+        # already refused one (D78, D82).
+        pairs = run_git(repo_dir, "range-diff", "--no-color", "--no-ext-diff", "--no-textconv", "-s", f"{rec_base}..{rec_head}",
+                        f"{new_base}..{base}")
+        if pairs.returncode != 0:
+            return "git range-diff failed."
+        summary = []
+        for line in pairs.stdout.splitlines():
+            matched = _RANGE_PAIR.match(line)
+            if not matched:
+                return f"range-diff does not pair every commit one-to-one: {line.strip()!r}."
+            summary.append(" ".join(matched.groups()))
+        expected = int(_git_out(repo_dir, "rev-list", "--count", f"{rec_base}..{rec_head}"))
+        if len(summary) != expected:
+            return (f"range-diff paired {len(summary)} commit(s); the reviewed range has "
+                    f"{expected}.")
+        # D58: every declared path is resolved, not just one; an aggregate
+        # non-empty diff would accept a path still carrying the replay's markers.
+        for path in sorted(paths):
+            one = run_git(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--quiet", replay_tree, base,
+                          "--", path)
+            if one.returncode == 0:
+                return (f"the resolution of {path} is identical to the unresolved replay "
+                        "(its conflict markers were kept).")
+            if one.returncode != 1:
+                return f"git diff --quiet of {path} failed."
+        # D75/D76: git's own diff of the resolved bytes: never a configured external
+        # helper (D75 survivor 2) nor a textconv filter (D76).
+        # D88: --full-index, so the hashed bytes carry full blob ids that never
+        # depend on the object store (core.abbrev is pinned to `no` as well).
+        diff = run_git(repo_dir, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                       "--full-index", replay_tree, base, "--", *sorted(paths), text=False)
+        if diff.returncode != 0:
+            return "git diff of the resolution failed."
+        if not diff.stdout:
+            return "the resolution is identical to the unresolved replay."
+        return {"pass_sha": (entry or {}).get("sha"), "replay_base": new_base,
+                "replay_tree": replay_tree, "paths": sorted(paths),
+                "resolution_diff_sha256": hashlib.sha256(diff.stdout).hexdigest(),
+                "range_diff": summary}
+    except Exception as error:  # noqa: BLE001 -- fail closed, see the docstring
+        return f"the resolved-rebase check could not run ({error})."
 
 
 def legacy_message(entry: dict | None, cur_head: str) -> str | None:
@@ -779,7 +1323,8 @@ def reviewed_identity(receipt: dict | None) -> dict | None:
 def post_verdict_fields(receipt: dict | None, base_sha: str, head_sha: str,
                         current_patch_id: str | None, provenance: str, surviving: int,
                         cross_family_ms: int | None = None, shadow: dict | None = None,
-                        pass_sha: str | None = None, call_id: str | None = None) -> dict:
+                        pass_sha: str | None = None, call_id: str | None = None,
+                        resolved: dict | None = None) -> dict:
     """The receipt with the check added and every pass left exactly as it was.
     The check is one cross-family refuter, so its only cost figure is that
     call's wall-clock (harmonic-forge#889); Codex reports no tokens."""
@@ -805,4 +1350,6 @@ def post_verdict_fields(receipt: dict | None, base_sha: str, head_sha: str,
                       "cross_family_tokens": "unavailable"})
     if shadow is not None:  # harmonic-forge#1189 AC2
         check["stop_rule_shadow"] = shadow
+    if resolved is not None:  # harmonic-forge#1662: the hand-resolved rebase it was taken across
+        check["resolved_rebase"] = resolved
     return {**carried(receipt), "post_verdict_check": check}

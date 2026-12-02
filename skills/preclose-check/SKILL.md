@@ -270,7 +270,77 @@ A third pass never runs:
   single cross-family refuter, run per `rules/cross-family-review.md`, reads
   only the patch (`<pass-2 head>...<final head>`), and
   `preclose_check.py --repo <owner/repo> --issue <N> --post-verdict --base <pass-2 head>
-  --envelope <path> --findings <file> --own-model <model>` records it. It is not a pass and never counts toward the
+  --envelope <path> --findings <file> --own-model <model>` records it.
+
+  **A hand-resolved rebase of the pass-2 head** (harmonic-forge#1662), which
+  that command refuses as not a clean replay: **before** building the
+  cross-family brief, run two read-only commands from the worktree —
+  `git merge-tree --write-tree --name-only --no-messages -z --merge-base
+  <rec_base> <new_base> <pass-2 head>` (`<rec_base>` is the pass's recorded
+  `merge_base_sha`, `<new_base>` is `git merge-base origin/main <base>`; the
+  first NUL-separated field is the replay tree, the rest the conflicted
+  paths) and `git --literal-pathspecs diff --no-ext-diff --no-textconv --full-index <replay tree> <base> -- <paths>`
+  (`--full-index`: full blob ids, so the hash never depends on the object store, D88)
+  — and pass that diff's output to the brief as an `--artifact` file beside
+  `base..head`.
+
+  Then record with `preclose_check.py --repo <owner/repo> --issue <N>
+  --post-verdict --base <base> --envelope <path> --findings <file>
+  --own-model <model>` plus one `--resolved-path <path>` per conflicted
+  path and `--resolution-sha256 <sha256sum of the artifact>` (operator D92:
+  a mismatch refuses, without printing the expected hash), and post the
+  printed `resolution_diff_sha256` with the FORCE request; D92's equality
+  check makes it the artifact's hash, so one hash is posted. The script
+  accepts the base only when the conflicted set equals the declared paths,
+  the base's tree differs from the replay
+  only there (regular text files, no mode change), range-diff pairs every
+  pass-2 commit one-to-one, the rebased range has no merge, its base is on
+  `origin/main` whatever `--main` is, and the base is an ancestor of the
+  head; the merge hook's acceptance is unchanged. Only one shape qualifies
+  (operator D58): every conflict is a `CONFLICT (contents)` on a regular file
+  with stages {1,2,3} in one mode, carrying no git attribute at all; the
+  replay prints no message but `Auto-merging` and those conflicts; and every
+  declared path's resolution differs from its replay copy. Everything else
+  refuses: add/add, any mode difference, modify/delete, rename/delete,
+  file/directory, binary, symlink and submodule conflicts, directory-rename
+  and submodule notices, any attribute on a declared path (`git check-attr
+  -a`, in-tree `.gitattributes` or `info/attributes`), and a declared path
+  left as the replay wrote it. A shallow repository, or one with an
+  `info/grafts` file, refuses before any merge base is computed (D93).
+  Every git call it makes is isolated (operator D82, D88): the environment
+  is built from nothing, so no inherited variable (`GIT_DIFF_OPTS`,
+  `GIT_EXTERNAL_DIFF`, any `GIT_CONFIG*`, `PATH` among them) reaches git;
+  system and global config and system attributes are cut off
+  (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`,
+  `GIT_ATTR_NOSYSTEM=1`, `HOME` and `XDG_CONFIG_HOME` an empty directory);
+  and `-c` pins every diff, merge and
+  log setting that shapes the hashed bytes or runs a program to git's
+  default (`core.fsmonitor`, `core.attributesFile`, `log.showSignature`, the
+  diff prefixes, context, algorithm and order file, `merge.conflictStyle`,
+  `merge.renormalize`, among others). Before its first merge-tree it reads
+  the repo-local (and, with `extensions.worktreeConfig`, worktree) config
+  once and refuses every key outside a fixed allowlist, naming each: the
+  `core.*` keys `git clone` writes, `remote.<name>.url`/`fetch`/`pushurl`,
+  `branch.<name>.remote`/`merge`/`rebase`, `extensions.worktreeConfig`/
+  `objectFormat` and `user.name`/`email`. Any other local key refuses,
+  harmless or not (`core.hooksPath`, `push.autoSetupRemote`, a
+  `submodule.*` or `filter.lfs.*` entry included), so run it from a
+  checkout whose local config holds only those (with
+  `extensions.worktreeConfig` on and no `config.worktree` file, the
+  worktree listing is empty, D93). Run the two artifact commands above
+  exactly as the recorder runs git (D93): under `env -i` with only the
+  recorder's allowlisted variables (`_isolated_env` in
+  `tools/gh/preclose_passes.py`) and its `-c` pins (`_PINNED_CONFIG`), or
+  an inherited variable such as `GIT_DIFF_OPTS`, or a global diff setting,
+  changes the artifact's bytes and D92's hash check refuses. From the
+  worktree top, with `<empty dir>` a new empty directory and `<git
+  arguments>` each command's arguments after `git`:
+
+  ```sh
+  env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C TZ=UTC HOME=<empty dir> XDG_CONFIG_HOME=<empty dir> GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 git $(python3 -c 'import sys; sys.path[:0] = sys.argv[1:]; import preclose_passes as p; print(" ".join("-c " + pin for pin in p._PINNED_CONFIG))' "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh") <git arguments>
+  ```
+
+  The post-verdict check is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names
   it. A surviving finding from it goes to the operator with the `--force`
   request. "Reforge" means a new approach, and the pass count restarts —

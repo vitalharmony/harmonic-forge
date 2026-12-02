@@ -353,7 +353,8 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
         findings = Path(tempfile.mkdtemp()) / "pv.json"
         findings.write_text(json.dumps([{"anchor": "tools/x.py:3", "scenario": "input Z loses the write",
                                          "mechanism": "unlocked rename", "source": "cross-family"}]))
-        args = mock.Mock(repo="vitalharmony/harmonic-forge", issue=1189, base="b", head="HEAD",
+        args = mock.Mock(resolved_path=None, resolution_sha256=None,
+                         repo="vitalharmony/harmonic-forge", issue=1189, base="b", head="HEAD",
                          main="origin/main", envelope="e.jsonl", own_model="claude-opus-5-5",
                          findings=str(findings), cross_family_ms="300", threat_model="good-faith",
                          reverify=None)
@@ -390,7 +391,8 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
         prior = {"pass_history": [{"sha": "b" * 40, "epoch": 0, "stop_rule_shadow":
                                    passes.stop_rule_shadow([finding(REPRODUCED, "good-faith", "p:1")],
                                                            "good-faith", [], None, "b" * 40)}]}
-        args = mock.Mock(repo="vitalharmony/harmonic-forge", issue=1189, base="b", head="HEAD",
+        args = mock.Mock(resolved_path=None, resolution_sha256=None,
+                         repo="vitalharmony/harmonic-forge", issue=1189, base="b", head="HEAD",
                          main="origin/main", envelope="e.jsonl", own_model="claude-opus-5-5",
                          findings=str(findings), cross_family_ms="300", threat_model="good-faith",
                          reverify=None)
@@ -430,7 +432,8 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
         findings = Path(tempfile.mkdtemp()) / "pv.json"
         findings.write_text("[]")
         prior = {"pass_history": [{"sha": "b" * 40, "epoch": 0}]}
-        args = mock.Mock(repo="vitalharmony/harmonic-forge", issue=1346, base="c", head="HEAD",
+        args = mock.Mock(resolved_path=None, resolution_sha256=None,
+                         repo="vitalharmony/harmonic-forge", issue=1346, base="c", head="HEAD",
                          main="origin/main", envelope="e.jsonl", own_model="claude-opus-5-5",
                          findings=str(findings), cross_family_ms="300", threat_model="good-faith",
                          reverify=None)
@@ -471,7 +474,8 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
         envelope = findings.with_name("e.jsonl")
         envelope.write_text(json.dumps({"status": "ok", "duration_ms": 95856}) + "\n")
         prior = {"pass_history": [{"sha": "b" * 40, "epoch": 0}]}
-        args = mock.Mock(repo="vitalharmony/harmonic-forge", issue=1422, base="b", head="HEAD",
+        args = mock.Mock(resolved_path=None, resolution_sha256=None,
+                         repo="vitalharmony/harmonic-forge", issue=1422, base="b", head="HEAD",
                          main="origin/main", envelope=str(envelope), own_model="claude-opus-5-5",
                          findings=str(findings), cross_family_ms=typed, threat_model="good-faith",
                          reverify=None)

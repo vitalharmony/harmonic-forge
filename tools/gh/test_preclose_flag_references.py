@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PLANNER = ROOT / "tools" / "gh" / "preclose_check.py"
 DOCS = (ROOT / "agents" / "preclose-inspection.md",
         ROOT / "skills" / "preclose-check" / "SKILL.md")
-_DEFINED = re.compile(r'add_argument\(\s*"(--[a-z][a-z-]*)"')
-_NAMED = re.compile(r"(?<![\w-])(--[a-z][a-z-]*)")
+_DEFINED = re.compile(r'add_argument\(\s*"(--[a-z][a-z0-9-]*)"')
+_NAMED = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
 
 
 def planner_flags() -> set[str]:

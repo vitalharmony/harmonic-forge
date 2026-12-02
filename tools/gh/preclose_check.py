@@ -1908,6 +1908,14 @@ def main() -> None:
     parser.add_argument("--post-verdict", action="store_true",
                         help="After sticky-wicket's PATCH verdict: record one cross-family refuter's "
                              "read of --base (the pass-2 head)...--head. Not a pass (harmonic-forge#838).")
+    parser.add_argument("--resolved-path", action="append",
+                        help="With --post-verdict, repeatable: a path whose rebase conflict was "
+                             "resolved by hand, when --base is a hand-resolved rebase of the pass-2 "
+                             "head (harmonic-forge#1662). Needs --resolution-sha256.")
+    parser.add_argument("--resolution-sha256",
+                        help="With --resolved-path (required): the sha256 of the resolution diff "
+                             "the refuter's brief carried; it must equal the computed one "
+                             "(harmonic-forge#1662, operator D92).")
     parser.add_argument("--cluster-verdict", choices=("PATCH", "REFORGE"),
                         help="Record sticky-wicket's verdict for a pass 1 mechanism cluster; not a pass.")
     parser.add_argument("--comment-url",
@@ -1947,6 +1955,11 @@ def main() -> None:
     # (U+0085, U+2028, U+2029), which ASCII-only checks let through.
     if args.own_model and not args.own_model.isprintable():
         parser.error("--own-model must be one line of printable text (harmonic-forge#1419)")
+    if args.resolved_path and not args.post_verdict:
+        parser.error("--resolved-path applies only with --post-verdict (harmonic-forge#1662)")
+    if bool(args.resolved_path) != bool(args.resolution_sha256):
+        parser.error("--resolved-path and --resolution-sha256 go together: the sha256 is of "
+                     "the resolution diff the refuter's brief carried (harmonic-forge#1662, D92)")
     if args.gate:
         if not args.findings:
             parser.error("--gate needs --findings")
@@ -2052,6 +2065,12 @@ def post_verdict(args: argparse.Namespace) -> int:
     base_sha = run("git", "rev-parse", "--verify", f"{args.base}^{{commit}}").stdout.strip()
     if not base_sha:
         raise SystemExit(f"preclose-check: --base {args.base!r} does not resolve to a commit")
+    # harmonic-forge#1662 D102: a shallow boundary or info/grafts rewrites the
+    # ancestry every comparison below reads (the ancestry check, the
+    # accepts_entry replay, the hand-resolved replay), so it refuses first.
+    ancestry_refusal = preclose_passes.ancestry_refusal()
+    if ancestry_refusal:
+        raise SystemExit(f"preclose-check: {ancestry_refusal} Nothing recorded.")
     _require_branch_head(head_sha, args.main, "--post-verdict")
     prior = find_receipt(repo, args.issue) or {}
     passes = preclose_passes.current(preclose_passes.history(prior))
@@ -2065,12 +2084,37 @@ def post_verdict(args: argparse.Namespace) -> int:
     # is accepted by change identity (exact head, or a clean replay of it onto
     # its own base against --main), never by patch-id.
     pass_two_head = preclose_passes.reviewed_head(prior)
-    if not preclose_passes.accepts_entry(passes[-1], base_sha, None, args.main):
-        raise SystemExit(f"preclose-check: --base {base_sha[:12]} is neither the pass-2 head "
-                         f"{str(pass_two_head)[:12]} nor a clean replay of it against "
-                         f"{args.main}. The post-verdict check reads only the patch since pass 2."
-                         + (f" {preclose_passes.legacy_message(passes[-1], base_sha)}"
-                            if preclose_passes.legacy_message(passes[-1], base_sha) else ""))
+    resolved = None
+    if preclose_passes.accepts_entry(passes[-1], base_sha, None, args.main):
+        # harmonic-forge#1662: a declared resolution is never dropped. This
+        # base needs none, so the flags are a usage error, not ignored.
+        if getattr(args, "resolved_path", None) or getattr(args, "resolution_sha256", None):
+            print(f"preclose-check: error: --resolved-path and --resolution-sha256 apply only to "
+                  f"a hand-resolved rebase; --base {base_sha[:12]} is the pass-2 head or a clean "
+                  "replay of it, so it has no resolution. Drop both flags. Nothing recorded "
+                  "(harmonic-forge#1662).", file=sys.stderr)
+            raise SystemExit(2)
+    else:
+        if not getattr(args, "resolved_path", None):
+            raise SystemExit(f"preclose-check: --base {base_sha[:12]} is neither the pass-2 head "
+                             f"{str(pass_two_head)[:12]} nor a clean replay of it against "
+                             f"{args.main}. The post-verdict check reads only the patch since "
+                             "pass 2."
+                             + (f" {preclose_passes.legacy_message(passes[-1], base_sha)}"
+                                if preclose_passes.legacy_message(passes[-1], base_sha) else ""))
+        # harmonic-forge#1662: a hand-resolved rebase, confined to the declared paths.
+        resolved = preclose_passes.resolved_rebase(passes[-1], base_sha, head_sha,
+                                                   args.resolved_path, None, args.main)
+        if isinstance(resolved, str):
+            raise SystemExit("preclose-check: " + resolved)
+        # Operator D92: the refuter's brief must have carried this exact diff.
+        given = str(getattr(args, "resolution_sha256", None) or "").strip().lower()
+        if given != resolved["resolution_diff_sha256"]:
+            raise SystemExit(
+                f"preclose-check: --resolution-sha256 {given or '(none)'} is not the sha256 of the "
+                "resolution diff. Rebuild that diff with the preclose-check skill's hand-resolved "
+                "rebase procedure, put it in the refuter's brief and pass the sha256sum of that "
+                "file (harmonic-forge#1662, D92). Nothing recorded.")
     # Two-dot: exactly base's descendants. Three-dot would widen to the whole
     # branch whenever a rebase moved the merge base.
     patch = local_patch_id(base_sha, head_sha, dots="..")
@@ -2099,13 +2143,17 @@ def post_verdict(args: argparse.Namespace) -> int:
                          prior.get("refuters", 0), status=prior.get("status", "complete"),
                          extra=preclose_passes.post_verdict_fields(
                              prior, base_sha, head_sha, patch, provenance, surviving, cross_ms,
-                             shadow, pass_sha=passes[-1].get("sha"), call_id=call_id))
+                             shadow, pass_sha=passes[-1].get("sha"), call_id=call_id,
+                             resolved=resolved))
     emit_shadow(repo, args.issue, head_sha, shadow, {"site": "post-verdict", "forced": False},
                 datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     print(f"preclose-check: post-verdict check recorded for {repo}#{args.issue}, "
           f"{base_sha[:12]}..{head_sha[:12]} ({surviving} surviving finding(s)); not a pass.")
     print(f"  receipt: {path}")
     print(f"  {provenance}")
+    if resolved is not None:
+        print(f"  resolution_diff_sha256: {resolved['resolution_diff_sha256']} "
+              f"({', '.join(resolved['paths'])})")
     return 0
 
 

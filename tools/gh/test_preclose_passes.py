@@ -10,6 +10,8 @@ receipt shape rather than each against its own mock.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -249,12 +251,19 @@ class PassCapTests(ScratchRepo):
         path.write_text(_json.dumps(bound(body)))
         return str(path)
 
-    def cli_post_verdict(self, base: str, label: str = CROSS) -> None:
-        """Through `main()`'s --post-verdict dispatch, not the function."""
+    def cli_post_verdict(self, base: str, label: str = CROSS, resolved: list | None = None,
+                         sha256: str | None = None, main: str = "base") -> None:
+        """Through `main()`'s --post-verdict dispatch, not the function.
+        harmonic-forge#1662: `resolved` adds one --resolved-path per entry, and
+        `sha256` the --resolution-sha256 operator D92 requires with them."""
         argv = ["preclose_check.py", "--repo", REPO, "--issue", str(ISSUE), "--post-verdict",
-                "--base", base, "--main", "base", "--findings", self.findings_file([]),
+                "--base", base, "--main", main, "--findings", self.findings_file([]),
                 "--envelope", self.envelope(label), "--own-model", "claude-opus-5-5",
                 "--cross-family-ms", "300"]
+        for path in resolved or []:
+            argv += ["--resolved-path", path]
+        if sha256 is not None:
+            argv += ["--resolution-sha256", sha256]
         with patch.object(sys, "argv", argv), self.assertRaises(SystemExit) as done:
             preclose.main()
         if done.exception.code not in (0, None):
@@ -651,6 +660,1440 @@ class BoundEnvelopeCallSiteTests(ScratchRepo):
         path.write_text(json.dumps(stored))
         self.assert_refused("was already recorded on pass 1",
                             lambda: self.run_complete(envelope, force=True))
+
+
+SHARED = [f"line {n}\n" for n in range(1, 13)]
+
+
+def _lines(six: str) -> str:
+    return "".join(SHARED[:5] + [six + "\n"] + SHARED[6:])
+
+
+class ResolvedRebaseTests(ScratchRepo):
+    """harmonic-forge#1662: --post-verdict --resolved-path accepts a
+    hand-resolved rebase of the pass-2 head, confined to the declared paths.
+    Each case builds two survivor passes, moves main so the rebase conflicts in
+    shared.txt, and resolves it by hand."""
+
+    receipt = PassCapTests.receipt
+    head = PassCapTests.head
+    envelope = PassCapTests.envelope
+    cli_post_verdict = PassCapTests.cli_post_verdict
+
+    def setUp(self) -> None:
+        super().setUp()
+        # The scratch repo has no origin/main; `base` is its main (Spec 1b).
+        pinned = patch.object(preclose_passes, "MAIN_REF", "base")
+        pinned.start()
+        self.addCleanup(pinned.stop)
+        qualified = patch.object(preclose_passes, "MAIN_REF_QUALIFIED", "refs/heads/base")
+        qualified.start()
+        self.addCleanup(qualified.stop)
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("shared.txt", "".join(SHARED))
+        git("checkout", "-q", "main", cwd=self.repo)
+        git("merge", "-q", "--ff-only", "base", cwd=self.repo)
+
+    def run_pass(self, *paths: tuple[str, str]) -> None:
+        for relpath, body in paths:
+            self.commit(relpath, body)
+        self.plan(tier="fast")
+        self.complete(findings=SURVIVOR, not_triggered=True)
+
+    def two_passes(self, pass_two_commits: int = 1) -> str:
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(*[(f"scripts/b{n}.py", f"b{n}\n") for n in range(pass_two_commits)])
+        return self.head()
+
+    def move_main(self, branch: str = "base") -> None:
+        git("checkout", "-q", branch, cwd=self.repo)
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+
+    def rebase_resolving(self, onto: str = "base", resolve=None) -> str:
+        """Rebase `main` onto `onto`; the first commit conflicts in shared.txt,
+        resolved by `resolve` (default: both sides' line 6, as text)."""
+        done = subprocess.run(["git", "rebase", "-q", onto], cwd=self.repo, capture_output=True)
+        self.assertNotEqual(done.returncode, 0, "the rebase was expected to conflict")
+        if resolve is None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            git("add", "shared.txt", cwd=self.repo)
+        else:
+            resolve()
+        git("-c", "core.editor=true", "rebase", "--continue", cwd=self.repo)
+        return self.head()
+
+    def scenario(self, pass_two_commits: int = 1, resolve=None) -> str:
+        """Two passes, main moved, the hand-resolved twin; then the patch."""
+        self.two_passes(pass_two_commits)
+        self.move_main()
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        return twin
+
+    def resolution_sha(self, twin: str, paths=("shared.txt",), main: str = "base") -> str:
+        """The SKILL.md procedure, run independently of the script."""
+        import hashlib
+        rec_base = preclose_passes.current(preclose_passes.history(self.receipt()))[-1][
+            "change_identity"]
+        new_base = subprocess.check_output(["git", "merge-base", main, twin], cwd=self.repo,
+                                           text=True).strip()
+        replay = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only",
+                                 "--no-messages", "-z", "--merge-base",
+                                 rec_base["merge_base_sha"], new_base, rec_base["head_sha"]],
+                                cwd=self.repo, capture_output=True, text=True)
+        tree = replay.stdout.split("\0")[0]
+        diff = subprocess.run(["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                               "--full-index", tree, twin, "--",
+                               *paths], cwd=self.repo, capture_output=True, check=True)
+        return hashlib.sha256(diff.stdout).hexdigest()
+
+    def refused(self, twin: str, resolved: list, main: str = "base",
+                sha256: str | None = None) -> str:
+        sha256 = sha256 or self.resolution_sha(twin, main=main)
+        with self.assertRaises(SystemExit) as refusal:
+            self.cli_post_verdict(twin, resolved=resolved, sha256=sha256, main=main)
+        self.assertNotIn("post_verdict_check", self.receipt())
+        return str(refusal.exception)
+
+    def recorded(self, twin: str, resolved: list, sha256: str) -> dict:
+        """A positive control: a refusal fails the test as an assertion, naming it."""
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.cli_post_verdict(twin, resolved=resolved, sha256=sha256)
+        except SystemExit as refusal:
+            self.fail(f"refused: {refusal}")
+        return self.receipt()["post_verdict_check"]["resolved_rebase"]
+
+    def test_tc1_declared_path_is_recorded_and_force_proceeds(self) -> None:
+        pass_two = self.two_passes()
+        self.move_main()
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        sha = self.resolution_sha(twin)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.cli_post_verdict(twin, resolved=["shared.txt"], sha256=sha)
+        check = self.receipt()["post_verdict_check"]
+        self.assertEqual((check["base_sha"], check["head_sha"], check["pass_sha"]),
+                         (twin, self.head(), pass_two))
+        resolved = check["resolved_rebase"]
+        self.assertEqual(resolved["paths"], ["shared.txt"])
+        self.assertEqual(resolved["pass_sha"], pass_two)
+        self.assertEqual(resolved["resolution_diff_sha256"], sha)
+        self.assertEqual([line.split()[1] for line in resolved["range_diff"]], ["!", "="])
+        self.assertIn(f"resolution_diff_sha256: {sha}", out.getvalue())
+        self.plan(tier="fast", force=True)
+
+    def test_tc2_without_the_flag_the_message_is_unchanged(self) -> None:
+        twin = self.scenario()
+        with self.assertRaises(SystemExit) as refused:
+            self.cli_post_verdict(twin)
+        self.assertIn(f"--base {twin[:12]} is neither the pass-2 head", str(refused.exception))
+        self.assertIn("clean replay of it against base", str(refused.exception))
+
+    def test_tc3_declared_set_missing_or_adding_a_path_is_refused(self) -> None:
+        twin = self.scenario()
+        for declared in (["other.txt"], ["shared.txt", "other.txt"]):
+            message = self.refused(twin, declared)
+            self.assertIn("conflicted set ['shared.txt']", message)
+            self.assertIn(str(sorted(declared)), message)
+
+    def add_to_base(self, relpath: str) -> None:
+        """A second file holding SHARED on `base`, before any pass."""
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit(relpath, "".join(SHARED))
+        git("checkout", "-q", "main", cwd=self.repo)
+        git("merge", "-q", "--ff-only", "base", cwd=self.repo)
+
+    def test_tc3_a_declared_set_missing_a_conflicted_path_is_refused(self) -> None:
+        """AC3's missing-path half (pass 1 survivor 4): the declared set is a
+        strict subset of the conflicts. second.txt is resolved to the replay's
+        own conflicted blob, so tree confinement passes and only the
+        set-equality check can refuse."""
+        self.add_to_base("second.txt")
+        # One commit changing both, so the rebase stops once.
+        (self.repo / "second.txt").write_text(_lines("branch 6"))
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        (self.repo / "second.txt").write_text(_lines("main 6"))
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1][
+            "change_identity"]
+        replay = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only",
+                                 "--no-messages", "-z", "--merge-base", ident["merge_base_sha"],
+                                 "base", ident["head_sha"]], cwd=self.repo, capture_output=True)
+        self.assertEqual(replay.returncode, 1)
+        fields = [f for f in replay.stdout.split(b"\0") if f]
+        self.assertEqual(sorted(fields[1:]), [b"second.txt", b"shared.txt"])
+        replay_blob = subprocess.check_output(
+            ["git", "cat-file", "blob", f"{fields[0].decode()}:second.txt"], cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "second.txt").write_bytes(replay_blob)
+            git("add", "shared.txt", "second.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"])
+        self.assertIn("conflicted set ['second.txt', 'shared.txt']", message)
+        self.assertIn("--resolved-path set ['shared.txt']", message)
+
+    def test_tc4_an_unconflicted_hand_edit_is_refused(self) -> None:
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "extra.txt").write_text("hand edit\n")
+            git("add", "shared.txt", "extra.txt", cwd=self.repo)
+        twin = self.scenario(resolve=resolve)
+        self.assertIn("outside the declared paths: extra.txt", self.refused(twin, ["shared.txt"]))
+
+    def _delete_shared_pass(self) -> None:
+        git("rm", "-q", "shared.txt", cwd=self.repo)
+        git("commit", "-qm", "delete shared.txt", cwd=self.repo)
+        self.plan(tier="fast")
+        self.complete(findings=SURVIVOR, not_triggered=True)
+
+    def _keep_shared(self) -> None:
+        git("add", "shared.txt", cwd=self.repo)
+
+    def test_tc14_main_deleted_branch_modified_kept_is_refused(self) -> None:
+        """Sticky-wicket PATCH (pass-2 survivor): modify/delete leaves the branch's
+        side unmarked in the replay tree, so keeping it gives an empty or
+        misleading resolution diff. Refused by conflict type."""
+        self.two_passes()
+        git("checkout", "-q", "base", cwd=self.repo)
+        git("rm", "-q", "shared.txt", cwd=self.repo)
+        git("commit", "-qm", "main deletes shared.txt", cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=self._keep_shared)
+        self.commit("scripts/c.py")
+        self.assertIn("CONFLICT (modify/delete)", self.refused(twin, ["shared.txt"]))
+
+    def test_tc15_branch_deleted_main_modified_kept_is_refused(self) -> None:
+        self._delete_shared_pass()
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        self.move_main()
+        twin = self.rebase_resolving(resolve=self._keep_shared)
+        self.commit("scripts/c.py")
+        self.assertIn("CONFLICT (modify/delete)", self.refused(twin, ["shared.txt"]))
+
+    def test_tc15_a_symlink_contents_conflict_is_refused_by_mode(self) -> None:
+        """git reports a symlink conflict as `CONFLICT (contents)` with stages
+        {1,2,3} but writes no markers: only the mode check refuses it."""
+        (self.repo / "link").symlink_to("t1")
+        git("add", "link", cwd=self.repo)
+        git("commit", "-qm", "link on main", cwd=self.repo)
+        git("checkout", "-q", "base", cwd=self.repo)
+        git("merge", "-q", "--ff-only", "main", cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+        (self.repo / "link").unlink()
+        (self.repo / "link").symlink_to("tx")
+        git("add", "link", cwd=self.repo)
+        git("commit", "-qm", "branch retargets link", cwd=self.repo)
+        self.plan(tier="fast")
+        self.complete(findings=SURVIVOR, not_triggered=True)
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        (self.repo / "link").unlink()
+        (self.repo / "link").symlink_to("tm")
+        git("add", "link", cwd=self.repo)
+        git("commit", "-qm", "main retargets link", cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def keep() -> None:
+            git("add", "-A", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=keep)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["link"], sha256="0" * 64)
+        self.assertIn("modes ['120000']", message)
+
+    def test_tc16_rename_delete_kept_is_refused(self) -> None:
+        """The branch renames shared.txt while main deletes it: git writes no
+        markers for rename/delete, so the conflict type refuses."""
+        git("mv", "shared.txt", "moved.txt", cwd=self.repo)
+        git("commit", "-qm", "rename shared.txt", cwd=self.repo)
+        self.plan(tier="fast")
+        self.complete(findings=SURVIVOR, not_triggered=True)
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        git("rm", "-q", "shared.txt", cwd=self.repo)
+        git("commit", "-qm", "main deletes shared.txt", cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def keep() -> None:
+            git("add", "-A", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=keep)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["moved.txt"], sha256="0" * 64)
+        self.assertIn("CONFLICT (rename/delete)", message)
+
+    def test_tc16_file_directory_is_refused(self) -> None:
+        """The branch adds a file where main adds a directory: file/directory
+        has no markers, so the conflict type refuses."""
+        self.run_pass(("node", "branch file\n"))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("node/x.txt", "main dir\n")
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def keep() -> None:
+            git("add", "-A", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=keep)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["node"], sha256="0" * 64)
+        self.assertIn("file/directory", message)
+
+    def _bulk(self) -> None:
+        """A large unchanged companion in the next commit, so range-diff still
+        pairs it after the conflicted part is rewritten by the resolution."""
+        (self.repo / "scripts").mkdir(exist_ok=True)
+        (self.repo / "scripts" / "bulk.py").write_text("".join(f"x{n} = {n}\n" for n in range(80)))
+
+    def test_tc17_an_add_add_text_conflict_resolved_by_hand_is_refused(self) -> None:
+        """D58: only a three-way content conflict is accepted, so an add/add
+        (stages {2,3}), though written with markers, refuses."""
+        self._bulk()
+        self.run_pass(("new.txt", "branch\n"))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("new.txt", "main\n")
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "new.txt").write_text("main\nbranch\n")
+            git("add", "new.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        sha = self.resolution_sha(twin, paths=("new.txt",))
+        self.assertIn("conflict on new.txt has stages [2, 3]", self.refused(twin, ["new.txt"], sha256=sha))
+
+    def test_tc18_the_unresolved_replay_committed_verbatim_is_refused(self) -> None:
+        """An empty resolution diff (base == the replay with its markers) is refused."""
+        self._bulk()
+        self.two_passes()
+        self.move_main()
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]["change_identity"]
+        # The checker replays onto the base's SHA, so the marker labels are SHAs, not `base`.
+        onto = subprocess.check_output(["git", "rev-parse", "base"], cwd=self.repo, text=True).strip()
+        replay = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                                 "-z", "--merge-base", ident["merge_base_sha"], onto,
+                                 ident["head_sha"]], cwd=self.repo, capture_output=True)
+        blob = subprocess.check_output(
+            ["git", "cat-file", "blob", f"{replay.stdout.split(b'\0')[0].decode()}:shared.txt"],
+            cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_bytes(blob)
+            git("add", "shared.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        self.assertIn("identical to the unresolved replay", self.refused(twin, ["shared.txt"]))
+
+    def test_tc19_an_add_add_of_identical_blobs_in_two_modes_is_refused(self) -> None:
+        """Post-verdict survivor 1: the branch adds mode.txt 100755 and main adds
+        the same blob 100644. merge-ort reports `CONFLICT (contents)` with stages
+        {2,3}, writes no markers and picks a mode, so a resolution that keeps it
+        while resolving shared.txt would hide the mode decision."""
+        self._bulk()
+        (self.repo / "mode.txt").write_text("same\n")
+        (self.repo / "mode.txt").chmod(0o755)
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        (self.repo / "mode.txt").write_text("same\n")
+        (self.repo / "mode.txt").chmod(0o644)
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "mode.txt").chmod(0o644)  # the replay's (ours) mode
+            git("add", "shared.txt", "mode.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        declared = ["mode.txt", "shared.txt"]
+        sha = self.resolution_sha(twin, paths=tuple(declared))
+        message = self.refused(twin, declared, sha256=sha)
+        self.assertIn("conflict on mode.txt has stages [2, 3] with modes ['100644', '100755']", message)
+
+    def test_tc19_a_one_sided_mode_change_with_a_text_conflict_is_refused(self) -> None:
+        """D58: base 100644, branch 100755 plus a line edit, main a line edit.
+        merge-ort's mode merge is clean, but only one regular mode across all
+        three stages is accepted, so it refuses."""
+        (self.repo / "shared.txt").chmod(0o755)
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        self.move_main()
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "shared.txt").chmod(0o755)  # the replay keeps the branch's mode
+            git("add", "shared.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("conflict on shared.txt has stages [1, 2, 3] with modes ['100644', '100755']",
+                      message)
+
+    def _custom_driver_twin(self, attribute: str | None, default: str | None) -> str:
+        """Post-verdict survivor 2: a driver (`false`) that exits non-zero and
+        leaves ours unmarked, configured in this scratch repo only, before the
+        rebase so the rebase and the replay both use it."""
+        self.two_passes()
+        self.move_main()
+        git("config", "merge.keep.driver", "false", cwd=self.repo)
+        if attribute:
+            info = self.repo / ".git" / "info"
+            info.mkdir(exist_ok=True)
+            (info / "attributes").write_text(f"shared.txt merge={attribute}\n")
+        if default:
+            git("config", "merge.default", default, cwd=self.repo)
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        return twin
+
+    def test_tc20_a_custom_merge_driver_attribute_is_refused(self) -> None:
+        twin = self._custom_driver_twin(attribute="keep", default=None)
+        message = self.refused(twin, ["shared.txt"])
+        self.assertIn("configures merge.keep.driver (outside", message)
+
+    def test_tc20_a_merge_default_driver_is_refused(self) -> None:
+        twin = self._custom_driver_twin(attribute=None, default="keep")
+        message = self.refused(twin, ["shared.txt"])
+        self.assertIn("configures merge.keep.driver, merge.default (outside", message)
+
+    def test_tc21_a_submodule_fast_forward_notice_beside_a_text_conflict_is_refused(self) -> None:
+        """D58: both sides move a submodule and merge-ort fast-forwards it,
+        emitting `Fast forwarding submodule`. Only `Auto-merging` and
+        `CONFLICT (contents)` are accepted, so the notice refuses."""
+        sub_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(sub_tmp.cleanup)
+        sub, subsha = Path(sub_tmp.name), []
+        git("init", "-q", "-b", "main", cwd=sub)
+        for n in range(3):
+            (sub / "s").write_text(f"{n}\n")
+            git("add", "s", cwd=sub)
+            git("-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", f"s{n}", cwd=sub)
+            subsha.append(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sub,
+                                                  text=True).strip())
+        git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub",
+            cwd=self.repo)
+        git("checkout", "-q", subsha[0], cwd=self.repo / "sub")
+        # D82: `submodule add` writes submodule.sub.* to the repo config, which
+        # the allowlist refuses; removed so the notice is what refuses.
+        git("config", "--remove-section", "submodule.sub", cwd=self.repo)
+        self.commit("seed.txt", "seed\n")  # stages the submodule at s0
+        git("branch", "-f", "base", "main", cwd=self.repo)
+        self._bulk()
+        git("checkout", "-q", subsha[2], cwd=self.repo / "sub")
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        git("checkout", "-q", subsha[1], cwd=self.repo / "sub")
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+        git("checkout", "-q", subsha[2], cwd=self.repo / "sub")
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]["change_identity"]
+        probe = subprocess.run(["git", "merge-tree", "--write-tree", "-z", "--merge-base",
+                                ident["merge_base_sha"], "base", ident["head_sha"]],
+                               cwd=self.repo, capture_output=True)
+        self.assertIn(b"\0Fast forwarding submodule\0", probe.stdout)
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("Fast forwarding submodule message", message)
+
+    def test_tc23_one_declared_path_left_with_the_replay_markers_is_refused(self) -> None:
+        """D58 (post-verdict survivor 3): shared.txt and other.txt both conflict;
+        shared.txt is resolved, other.txt keeps the replay's markers byte for
+        byte. The aggregate resolution diff is non-empty, so only a per-path
+        check refuses it."""
+        self.commit("other.txt", _lines("seed"))
+        git("branch", "-f", "base", "main", cwd=self.repo)
+        self._bulk()
+        # One commit carries both conflicts (the commit helper stages everything).
+        (self.repo / "other.txt").write_text(_lines("branch 6"))
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("other.txt", _lines("main 6"))
+        self.commit("shared.txt", _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]["change_identity"]
+        onto = subprocess.check_output(["git", "rev-parse", "base"], cwd=self.repo, text=True).strip()
+        replay = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                                 "-z", "--merge-base", ident["merge_base_sha"], onto,
+                                 ident["head_sha"]], cwd=self.repo, capture_output=True)
+        blob = subprocess.check_output(
+            ["git", "cat-file", "blob", f"{replay.stdout.split(b'\0')[0].decode()}:other.txt"],
+            cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "other.txt").write_bytes(blob)
+            git("add", "shared.txt", "other.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        declared = ["other.txt", "shared.txt"]
+        message = self.refused(twin, declared, sha256=self.resolution_sha(twin, paths=tuple(declared)))
+        self.assertIn("resolution of other.txt is identical to the unresolved replay", message)
+
+    # D72 (post-verdict after D58, hostile-author survivors).
+    def test_d72_a_configured_driver_is_refused_before_the_replay_runs_it(self) -> None:
+        """A merge.default driver configured after the hand rebase is a shell
+        command `git merge-tree` would execute; resolved_rebase refuses before
+        its own replay runs. `accepts_entry` (the merge hook's clean-replay
+        check, harmonic-forge#1077) runs merge-tree earlier on main too; it is
+        stubbed here so the test isolates this function's call, and that
+        pre-existing exposure is a recorded residual."""
+        self.two_passes()
+        self.move_main()
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        ran = self.repo / ".git" / "driver-ran"
+        git("config", "merge.keep.driver", f"touch '{ran}'; false", cwd=self.repo)
+        git("config", "merge.default", "keep", cwd=self.repo)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            message = self.refused(twin, ["shared.txt"], sha256="0" * 64)
+        self.assertIn("configures merge.keep.driver, merge.default (outside", message)
+        self.assertFalse(ran.exists(), "the configured driver ran before the refusal")
+
+    def test_d72_a_replay_diagnostic_on_stderr_is_refused(self) -> None:
+        self.two_passes()
+        self.move_main()
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("shared.txt conflict-marker-size=notanumber\n")
+        # D88 refuses the attribute before merge-tree runs; stubbed so the
+        # stderr refusal, kept as a second guard, is still exercised.
+        with patch.object(preclose_passes, "_attribute_refusal", return_value=None):
+            message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("printed a diagnostic during the replay", message)
+
+    def test_d75_whitespace_only_stderr_is_refused(self) -> None:
+        """D75 (post-verdict survivor 1): any stderr byte refuses, whitespace too."""
+        real = preclose_passes.run_git
+
+        def noisy(repo_dir, *args, **kw):
+            result = real(repo_dir, *args, **kw)
+            if args[:2] == ("merge-tree", "--write-tree") and "--name-only" not in args:
+                result = subprocess.CompletedProcess(result.args, result.returncode,
+                                                     result.stdout, b" \n")
+            return result
+        twin = self.scenario()
+        with patch.object(preclose_passes, "run_git", side_effect=noisy):
+            message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("printed a diagnostic during the replay", message)
+
+    def test_d75_a_configured_external_diff_is_refused_and_never_runs(self) -> None:
+        """D75 (post-verdict survivor 2), refused outright since D78."""
+        ran, helper = self._marker_helper("extdiff")
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        git("config", "diff.external", str(helper), cwd=self.repo)
+        message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn("configures diff.external (outside", message)
+        self.assertFalse(ran.exists(), "the configured external diff ran")
+
+    def test_d76_a_configured_textconv_is_refused_and_never_runs(self) -> None:
+        """D76: a configured textconv filter refuses before range-diff, so it never runs."""
+        ran = self.repo.parent / f"{self.repo.name}-textconv-ran"
+        helper = self.repo.parent / f"{self.repo.name}-textconv.sh"
+        helper.write_text(f"#!/bin/sh\ntouch {ran}\necho filtered\n")
+        helper.chmod(0o755)
+        self.addCleanup(lambda: helper.unlink(missing_ok=True))
+        self.addCleanup(lambda: ran.unlink(missing_ok=True))
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("shared.txt diff=filt\n")
+        git("config", "diff.filt.textconv", str(helper), cwd=self.repo)
+        message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn("configures diff.filt.textconv (outside", message)
+        self.assertFalse(ran.exists(), "the configured textconv ran")
+
+    def test_d77_an_empty_driver_name_textconv_is_refused_and_never_runs(self) -> None:
+        """D77: `diff..textconv` (empty driver name, selected by `diff=`) refuses too."""
+        ran = self.repo.parent / f"{self.repo.name}-empty-textconv-ran"
+        helper = self.repo.parent / f"{self.repo.name}-empty-textconv.sh"
+        helper.write_text(f"#!/bin/sh\ntouch {ran}\necho filtered\n")
+        helper.chmod(0o755)
+        self.addCleanup(lambda: helper.unlink(missing_ok=True))
+        self.addCleanup(lambda: ran.unlink(missing_ok=True))
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("* diff=\n")
+        git("config", "diff..textconv", str(helper), cwd=self.repo)
+        message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn("configures diff..textconv (outside", message)
+        self.assertFalse(ran.exists(), "the empty-name textconv ran")
+
+    def test_d76_no_textconv_configured_still_records(self) -> None:
+        """D76 positive control: with no textconv configured the replay records."""
+        twin = self.scenario()
+        self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
+
+    # D78: one config refusal under one sanitized environment.
+    def _marker_helper(self, name: str) -> tuple[Path, Path]:
+        """A helper script that touches a marker file (then passes stdin
+        through), and that marker; both outside the repo and cleaned up."""
+        ran = self.repo.parent / f"{self.repo.name}-{name}-ran"
+        helper = self.repo.parent / f"{self.repo.name}-{name}.sh"
+        helper.write_text(f"#!/bin/sh\ntouch {ran}\ncat\n")
+        helper.chmod(0o755)
+        self.addCleanup(lambda: helper.unlink(missing_ok=True))
+        self.addCleanup(lambda: ran.unlink(missing_ok=True))
+        return ran, helper
+
+    def _attributes(self, line: str) -> None:
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text(line + "\n")
+
+    def _refused_after(self, configure, expected: str, ran: Path | None = None) -> None:
+        """The hand-resolved scenario, then ``configure()``, then a refusal
+        naming ``expected`` with the marker never touched. ``accepts_entry``
+        (the merge hook's earlier merge-tree, a recorded residual outside
+        resolved_rebase) is stubbed, as in the D72 test."""
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        configure()
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn(expected, message)
+        if ran is not None:
+            self.assertFalse(ran.exists(), "a configured program ran before the refusal")
+
+    def test_d78_a_merge_driver_alone_is_refused_and_never_runs(self) -> None:
+        ran, helper = self._marker_helper("driver")
+
+        def configure() -> None:
+            self._attributes("shared.txt merge=keep")
+            git("config", "merge.keep.driver", f"{helper} < %A > /dev/null; false", cwd=self.repo)
+        self._refused_after(configure, "configures merge.keep.driver (outside", ran)
+
+    def test_d78_a_clean_smudge_filter_is_refused_and_never_runs(self) -> None:
+        ran, helper = self._marker_helper("filter")
+
+        def configure() -> None:
+            self._attributes("* filter=f")
+            git("config", "filter.f.clean", str(helper), cwd=self.repo)
+            git("config", "filter.f.smudge", str(helper), cwd=self.repo)
+            git("config", "merge.renormalize", "true", cwd=self.repo)
+        self._refused_after(configure, "configures filter.f.clean, filter.f.smudge, "
+                            "merge.renormalize (outside", ran)
+
+    def test_d78_a_process_filter_with_a_dotted_name_is_refused(self) -> None:
+        ran, helper = self._marker_helper("process")
+
+        def configure() -> None:
+            self._attributes("* filter=a.b")
+            git("config", "filter.a.b.process", str(helper), cwd=self.repo)
+        self._refused_after(configure, "configures filter.a.b.process (outside", ran)
+
+    def test_d78_merge_renormalize_alone_is_refused(self) -> None:
+        """No filter configured: renormalize is refused on its own, valueless too."""
+        def configure() -> None:
+            with (self.repo / ".git" / "config").open("a") as config:
+                config.write("[merge]\n\trenormalize\n")
+        self._refused_after(configure, "configures merge.renormalize (outside")
+
+    def test_d82_merge_renormalize_false_is_refused_too(self) -> None:
+        """D82: the allowlist refuses the key whatever its value (D78 let
+        `off` record); merge-tree's own renormalize is pinned false."""
+        def configure() -> None:
+            git("config", "merge.renormalize", "off", cwd=self.repo)
+        self._refused_after(configure, "configures merge.renormalize (outside")
+
+    def test_d78_core_attributes_file_is_refused(self) -> None:
+        def configure() -> None:
+            attributes = self.repo / ".git" / "extra-attributes"
+            attributes.write_text("shared.txt merge=text\n")
+            git("config", "core.attributesFile", str(attributes), cwd=self.repo)
+        self._refused_after(configure, "configures core.attributesfile (outside")
+
+    def test_d78_a_diff_command_driver_is_refused_and_never_runs(self) -> None:
+        ran, helper = self._marker_helper("diffcmd")
+
+        def configure() -> None:
+            self._attributes("shared.txt diff=x y")
+            git("config", "diff.x y.command", str(helper), cwd=self.repo)
+        self._refused_after(configure, "configures diff.x y.command (outside", ran)
+
+    def test_d78_git_config_dev_null_does_not_hide_a_textconv(self) -> None:
+        """GIT_CONFIG redirects only `git config`: unsanitized, the refusal
+        would read /dev/null while range-diff read the repo's textconv."""
+        ran, helper = self._marker_helper("gitconfig-textconv")
+
+        def configure() -> None:
+            self._attributes("shared.txt diff=filt")
+            git("config", "diff.filt.textconv", str(helper), cwd=self.repo)
+            # Set only now, so the test's own `git config` wrote the repo's.
+            dev_null = patch.dict(os.environ, {"GIT_CONFIG": "/dev/null"})
+            dev_null.start()
+            self.addCleanup(dev_null.stop)
+        self._refused_after(configure, "configures diff.filt.textconv (outside", ran)
+
+    def test_d78_command_line_config_in_the_environment_is_dropped(self) -> None:
+        """`git -c` reaches child gits as GIT_CONFIG_PARAMETERS (and
+        GIT_CONFIG_COUNT/KEY/VALUE): both are dropped from every call, so the
+        refusal and merge-tree see the same config, the driver never runs and
+        the replay records."""
+        ran, helper = self._marker_helper("env-driver")
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        env = {"GIT_CONFIG_PARAMETERS": "'merge.default'='keep'",
+               "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "merge.keep.driver",
+               "GIT_CONFIG_VALUE_0": f"{helper} < %A > /dev/null; false"}
+        with patch.dict(os.environ, env), \
+                patch.object(preclose_passes, "accepts_entry", return_value=False):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertFalse(ran.exists(), "a driver from the environment ran")
+
+    def test_d78_the_config_read_runs_before_any_merge_tree(self) -> None:
+        calls = []
+        real = preclose_passes.run_git
+
+        def spy(repo_dir, *args, **kw):
+            calls.append(args[:2])
+            return real(repo_dir, *args, **kw)
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False), \
+                patch.object(preclose_passes, "run_git", side_effect=spy):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertLess(calls.index(("config", "--list")), calls.index(("merge-tree", "--write-tree")))
+
+    # D82: isolation from system and global config, pinned output config,
+    # a repo-local allowlist and an all-attributes refusal.
+    def _recorded_after(self, configure, ran: Path | None = None) -> None:
+        """The hand-resolved scenario hashed first, then ``configure()``: the
+        replay still records that hash and the marker is never touched."""
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        configure()
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            self.recorded(twin, ["shared.txt"], sha)
+        if ran is not None:
+            self.assertFalse(ran.exists(), "a program from outside the repo config ran")
+
+    def _user_file(self, relpath: str, body: str) -> Path:
+        """A file under the test's own HOME (ScratchRepo's temporary one)."""
+        target = Path(os.environ["HOME"]) / relpath
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+        return target
+
+    def test_d82_core_fsmonitor_is_refused_and_never_runs(self) -> None:
+        ran, helper = self._marker_helper("fsmonitor")
+
+        def configure() -> None:
+            git("config", "core.fsmonitor", str(helper), cwd=self.repo)
+        self._refused_after(configure, "configures core.fsmonitor (outside", ran)
+
+    def _signed_twin(self) -> str:
+        """The scenario with the rebased commit signed by a stand-in signer, so
+        a `log.showSignature` range-diff would call the verifier."""
+        signer = self.repo.parent / f"{self.repo.name}-signer.sh"
+        signer.write_text("#!/bin/sh\ncat > /dev/null\n"
+                          "echo '[GNUPG:] SIG_CREATED D 1 8 00 0 X' >&2\n"
+                          "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n"
+                          "-----END PGP SIGNATURE-----\\n'\n")
+        signer.chmod(0o755)
+        self.addCleanup(lambda: signer.unlink(missing_ok=True))
+        self.two_passes()
+        self.move_main()
+        self.rebase_resolving()
+        git("-c", f"gpg.program={signer}", "commit", "-q", "--amend", "--no-edit", "-S",
+            cwd=self.repo)
+        twin = self.head()
+        self.commit("scripts/c.py")
+        return twin
+
+    def test_d82_log_show_signature_is_refused_and_the_verifier_never_runs(self) -> None:
+        ran, helper = self._marker_helper("verifier")
+        twin = self._signed_twin()
+        sha = self.resolution_sha(twin)
+        git("config", "log.showSignature", "true", cwd=self.repo)
+        git("config", "gpg.program", str(helper), cwd=self.repo)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            message = self.refused(twin, ["shared.txt"], sha256=sha)
+        self.assertIn("configures log.showsignature, gpg.program (outside", message)
+        self.assertFalse(ran.exists(), "the signature verifier ran")
+
+    def test_d82_global_show_signature_is_never_read(self) -> None:
+        ran, helper = self._marker_helper("global-verifier")
+        twin = self._signed_twin()
+        sha = self.resolution_sha(twin)
+        self._user_file(".gitconfig", f"[log]\n\tshowSignature = true\n[gpg]\n\tprogram = {helper}\n")
+        with patch.object(preclose_passes, "accepts_entry", return_value=False):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertFalse(ran.exists(), "the signature verifier from the global config ran")
+
+    def test_d82_the_pins_hold_without_the_allowlist(self) -> None:
+        """The `-c` pins alone (the allowlist stubbed out) keep a repo-local
+        showSignature verifier and fsmonitor from running and the diff
+        prefixes and context from changing the hash."""
+        ran, helper = self._marker_helper("pinned")
+        twin = self._signed_twin()
+        sha = self.resolution_sha(twin)
+        for key, value in (("log.showSignature", "true"), ("gpg.program", str(helper)),
+                           ("core.fsmonitor", str(helper)), ("diff.noprefix", "true"),
+                           ("diff.context", "9"), ("merge.conflictStyle", "zdiff3")):
+            git("config", key, value, cwd=self.repo)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False), \
+                patch.object(preclose_passes, "_config_refusal", return_value=None):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertFalse(ran.exists(), "a pinned-off program ran")
+
+    def test_d82_a_diff_prefix_config_is_refused(self) -> None:
+        def configure() -> None:
+            git("config", "diff.srcPrefix", "x/", cwd=self.repo)
+        self._refused_after(configure, "configures diff.srcprefix (outside")
+
+    def test_d82_a_global_diff_prefix_never_changes_the_hash(self) -> None:
+        self._recorded_after(lambda: self._user_file(
+            ".gitconfig", "[diff]\n\tnoprefix = true\n\tsrcPrefix = x/\n\tcontext = 9\n"))
+
+    def test_d82_a_global_merge_driver_is_never_read(self) -> None:
+        ran, helper = self._marker_helper("global-driver")
+        self._recorded_after(lambda: self._user_file(
+            ".gitconfig", f"[merge]\n\tdefault = keep\n[merge \"keep\"]\n"
+                          f"\tdriver = {helper} < %A > /dev/null; false\n"), ran)
+
+    def test_d82_conflict_marker_size_in_the_user_attributes_file_is_never_read(self) -> None:
+        """pv5 survivor 4: $XDG_CONFIG_HOME/git/attributes would widen the
+        replay's markers, so the resolution diff (and its hash) would change."""
+        xdg = Path(os.environ["HOME"]) / "xdg"
+
+        def configure() -> None:
+            (xdg / "git").mkdir(parents=True)
+            (xdg / "git" / "attributes").write_text("* conflict-marker-size=20\n")
+            env = patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg)})
+            env.start()
+            self.addCleanup(env.stop)
+        self._recorded_after(configure)
+
+    def test_d82_conflict_marker_size_in_tree_gitattributes_is_refused(self) -> None:
+        self.two_passes()
+        self.move_main()
+        twin = self.rebase_resolving()
+        self.commit(".gitattributes", "shared.txt conflict-marker-size=20\n")
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("path shared.txt carries git attributes (conflict-marker-size=20)",
+                      message)
+
+    def test_d82_a_harmless_key_off_the_allowlist_is_refused(self) -> None:
+        def configure() -> None:
+            git("config", "gc.auto", "0", cwd=self.repo)
+        self._refused_after(configure, "configures gc.auto (outside")
+
+    def test_d82_a_fresh_clone_and_worktree_pass_the_allowlist(self) -> None:
+        self.commit("scripts/c.py")
+        clone = self.repo.parent / f"{self.repo.name}-clone"
+        worktree = self.repo.parent / f"{self.repo.name}-wt"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(clone), str(worktree)]))
+        git("clone", "-q", str(self.repo), str(clone), cwd=self.repo.parent)
+        git("worktree", "add", "-q", str(worktree), "-b", "side", cwd=clone)
+        keys = subprocess.run(["git", "config", "--local", "--list", "--name-only"], cwd=clone,
+                              capture_output=True, text=True, check=True).stdout.split()
+        self.assertIn("remote.origin.url", keys)
+        self.assertIn("branch.main.merge", keys)
+        with tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                self.assertIsNone(preclose_passes._config_refusal(clone))
+                self.assertIsNone(preclose_passes._config_refusal(worktree))
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+
+    def test_d82_only_repo_local_and_pinned_config_is_visible(self) -> None:
+        """`git config --list --show-origin` under the isolated env lists only
+        the repo's own file and the command-line pins."""
+        self._user_file(".gitconfig", "[gc]\n\tauto = 0\n")
+        self._user_file(".config/git/config", "[gc]\n\tauto = 1\n")
+        system = self._user_file("system-gitconfig", "[gc]\n\tauto = 2\n")
+        with patch.dict(os.environ, {"GIT_CONFIG_SYSTEM": str(system)}), \
+                tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                listed = preclose_passes.run_git(self.repo, "config", "--list", "--show-origin")
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        origins = {line.split("\t", 1)[0] for line in listed.stdout.splitlines()}
+        self.assertEqual(origins, {"file:.git/config", "command line:"})
+
+    # D88 (post-verdict after D82): an environment built from nothing, a fixed
+    # git binary, full object names, attributes refused before merge-tree,
+    # core.ignorecase pinned and git-typed booleans.
+    def _direct(self, twin: str, env: dict | None = None) -> dict | str:
+        """``resolved_rebase`` called directly, ``env`` merged into the
+        caller's environment for that call only, so no CLI git runs under it."""
+        entry = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]
+        head = self.head()
+        with patch.dict(os.environ, env or {}):
+            return preclose_passes.resolved_rebase(entry, twin, head, ["shared.txt"],
+                                                   self.repo, main_ref="base")
+
+    def _direct_recorded(self, twin: str, env: dict | None = None,
+                         sha: str | None = None) -> dict:
+        """A positive control: the record, carrying the artifact's hash
+        (``sha``, else the SKILL.md procedure's, run now)."""
+        sha = sha or self.resolution_sha(twin)
+        result = self._direct(twin, env)
+        self.assertIsInstance(result, dict, f"refused: {result}")
+        self.assertEqual(result["resolution_diff_sha256"], sha)
+        return result
+
+    def _shadow_git(self, name: str) -> tuple[Path, Path]:
+        """A directory holding a `git` that touches a marker, then runs the
+        real git with GIT_EXEC_PATH cleared; the directory and the marker."""
+        import shutil
+        real = shutil.which("git")
+        shadow = self.repo.parent / f"{self.repo.name}-{name}"
+        ran = self.repo.parent / f"{self.repo.name}-{name}-ran"
+        shadow.mkdir()
+        (shadow / "git").write_text(f"#!/bin/sh\ntouch '{ran}'\nunset GIT_EXEC_PATH\n"
+                                    f"exec '{real}' \"$@\"\n")
+        (shadow / "git").chmod(0o755)
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(shadow), str(ran)]))
+        return shadow, ran
+
+    def test_d88_an_inherited_git_common_dir_is_never_seen(self) -> None:
+        """pv6 survivor 1: GIT_COMMON_DIR would point git at another
+        repository's config and objects."""
+        other = self.repo.parent / f"{self.repo.name}-other"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(other)]))
+        git("init", "-q", str(other), cwd=self.repo.parent)
+        git("config", "gc.auto", "0", cwd=other)
+        twin = self.scenario()
+        self._direct_recorded(twin, {"GIT_COMMON_DIR": str(other / ".git")})
+
+    def test_d88_an_inherited_git_work_tree_is_never_seen(self) -> None:
+        """pv6 survivor 1: GIT_WORK_TREE would make check-attr read another
+        tree's `.gitattributes`."""
+        tree = self.repo.parent / f"{self.repo.name}-tree"
+        tree.mkdir()
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(tree)]))
+        (tree / ".gitattributes").write_text("shared.txt conflict-marker-size=20\n")
+        twin = self.scenario()
+        self._direct_recorded(twin, {"GIT_WORK_TREE": str(tree)})
+
+    def test_d88_a_shadow_git_first_on_path_never_runs(self) -> None:
+        """pv6 survivor 2: the binary is resolved from the fixed PATH only."""
+        shadow, ran = self._shadow_git("path-shadow")
+        twin = self.scenario()
+        self._direct_recorded(twin, {"PATH": f"{shadow}{os.pathsep}{os.environ['PATH']}"})
+        self.assertFalse(ran.exists(), "a git from the inherited PATH ran")
+
+    def test_d88_a_shadow_git_on_git_exec_path_never_runs(self) -> None:
+        """pv6 survivor 2: GIT_EXEC_PATH would choose the child `git log`
+        range-diff launches."""
+        shadow, ran = self._shadow_git("exec-shadow")
+        twin = self.scenario()
+        self._direct_recorded(twin, {"GIT_EXEC_PATH": str(shadow)})
+        self.assertFalse(ran.exists(), "a git from the inherited GIT_EXEC_PATH ran")
+
+    def test_d88_the_hash_does_not_depend_on_alternate_object_directories(self) -> None:
+        """pv6 survivor 3: 33,000 objects in an alternate store lengthen git's
+        automatic abbreviation; the recorded hash is the same with and without
+        it, and is the full-index artifact's hash."""
+        alternate = self.repo.parent / f"{self.repo.name}-alternate"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(alternate)]))
+        git("init", "-q", "--bare", str(alternate), cwd=self.repo.parent)
+        stream = b"".join(b"blob\ndata %d\n%s\n" % (len(b"blob %d\n" % n), b"blob %d\n" % n)
+                          for n in range(33000))
+        subprocess.run(["git", "fast-import", "--quiet"], cwd=alternate, input=stream, check=True)
+        env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(alternate / "objects")}
+        twin = self.scenario()
+
+        def short_index(extra: dict) -> str:
+            with patch.dict(os.environ, extra):
+                out = subprocess.run(["git", "diff", "--no-ext-diff", f"{twin}^", twin],
+                                     cwd=self.repo, capture_output=True, text=True, check=True)
+            return next(line for line in out.stdout.splitlines() if line.startswith("index "))
+        # The premise: in the caller's own environment, the abbreviation grows.
+        self.assertNotEqual(short_index({}), short_index(env))
+        without = self._direct_recorded(twin)
+        with_alternates = self._direct_recorded(twin, env)
+        self.assertEqual(without["resolution_diff_sha256"],
+                         with_alternates["resolution_diff_sha256"])
+
+    def test_d88_attributes_are_read_before_any_merge_tree(self) -> None:
+        """pv6 survivor 4: check-attr runs before merge-tree reads them."""
+        calls = []
+        real = preclose_passes.run_git
+
+        def spy(repo_dir, *args, **kw):
+            calls.append(args[:2])
+            return real(repo_dir, *args, **kw)
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        with patch.object(preclose_passes, "accepts_entry", return_value=False), \
+                patch.object(preclose_passes, "run_git", side_effect=spy):
+            self.recorded(twin, ["shared.txt"], sha)
+        self.assertLess(calls.index(("check-attr", "-a")),
+                        calls.index(("merge-tree", "--write-tree")))
+
+    def test_d88_an_attribute_on_an_undeclared_changed_path_is_refused(self) -> None:
+        """pv6 survivor 4: `merge=union` on a path the replay merges but that
+        is not declared would shape the replay without conflicting; it is
+        refused before merge-tree runs."""
+        twin = self.scenario()
+        self._attributes("scripts/b0.py merge=union")
+        result = self._direct(twin)
+        self.assertIsInstance(result, str)
+        self.assertIn("path scripts/b0.py carries git attributes (merge=union)", result)
+
+    def test_d88_core_ignorecase_never_changes_attribute_matching(self) -> None:
+        """pv6 survivor 5: the allowlisted core.ignorecase is pinned false, so
+        an attribute spelled in another case never matches the declared path
+        (the artifact is hashed first: an unpinned caller's own replay would
+        apply it)."""
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        git("config", "core.ignorecase", "true", cwd=self.repo)
+        self._attributes("SHARED.TXT conflict-marker-size=20")
+        self._direct_recorded(twin, sha=sha)
+
+    def test_d88_inherited_glob_pathspecs_never_break_the_literal_diff(self) -> None:
+        """pv6 survivor 6: GIT_GLOB_PATHSPECS with --literal-pathspecs is a
+        fatal error; neither reaches git now."""
+        twin = self.scenario()
+        self._direct_recorded(twin, {"GIT_GLOB_PATHSPECS": "1"})
+
+    def test_d88_worktree_config_00_is_false_as_git_reads_it(self) -> None:
+        """pv6 survivor 7: `extensions.worktreeConfig = 00` is false to git, so
+        a linked worktree's config is not read (`--worktree` would fail)."""
+        worktree = self.repo.parent / f"{self.repo.name}-linked"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(worktree)]))
+        git("worktree", "add", "-q", str(worktree), "-b", "linked", cwd=self.repo)
+        git("config", "extensions.worktreeConfig", "00", cwd=self.repo)
+        with tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                self.assertIsNone(preclose_passes._config_refusal(worktree))
+                git("config", "extensions.worktreeConfig", "maybe", cwd=self.repo)
+                # A value git cannot read as a boolean refuses (fail closed).
+                self.assertIsNotNone(preclose_passes._config_refusal(worktree))
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+
+    def test_d88_the_environment_is_an_allowlist(self) -> None:
+        """Nothing inherited is passed: the environment is exactly the fixed set."""
+        with patch.dict(os.environ, {"GIT_DIR": "/nonexistent", "GIT_INDEX_FILE": "/x"}):
+            env = preclose_passes._isolated_env("/empty")
+        self.assertEqual(set(env), {"PATH", "LANG", "LC_ALL", "TZ", "HOME", "XDG_CONFIG_HOME",
+                                    "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL",
+                                    "GIT_ATTR_NOSYSTEM"})
+        self.assertTrue(os.path.isabs(preclose_passes._trusted_git()))
+
+    # D93 (the seventh post-verdict check's four survivors).
+    def test_d93_a_shallow_repository_is_refused(self) -> None:
+        """pv7 survivor 1: a shallow boundary rewrites the ancestry the merge
+        base is read from. This one sits on the root commit (a no-op
+        boundary), so without the refusal the replay would record."""
+        twin = self.scenario()
+        root = subprocess.check_output(["git", "rev-list", "--max-parents=0", "HEAD"],
+                                       cwd=self.repo, text=True).split()[0]
+        (self.repo / ".git" / "shallow").write_text(root + "\n")
+        result = self._direct(twin)
+        self.assertIsInstance(result, str)
+        self.assertIn("the repository is shallow", result)
+
+    def test_d93_an_info_grafts_file_is_refused(self) -> None:
+        """pv7 survivor 1: grafted parents rewrite the ancestry. This graft
+        restates the head's real parent, so without the refusal the replay
+        would record."""
+        twin = self.scenario()
+        head = self.head()
+        parent = subprocess.check_output(["git", "rev-parse", f"{head}^"], cwd=self.repo,
+                                         text=True).strip()
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "grafts").write_text(f"{head} {parent}\n")
+        result = self._direct(twin)
+        self.assertIsInstance(result, str)
+        self.assertIn("info/grafts: grafted parents can change the merge base", result)
+
+    # D102 (the ninth post-verdict check's two survivors).
+    def _refused_before_any_comparison(self, rewrite, expected: str) -> None:
+        """pv9 survivor 1: with the base the pass-2 head itself (which
+        accepts_entry accepts), ``rewrite()`` makes the repo shallow or
+        grafted; --post-verdict refuses before accepts_entry is consulted."""
+        pass_two = self.two_passes()
+        self.commit("scripts/c.py")
+        rewrite()
+        with patch.object(preclose_passes, "accepts_entry",
+                          wraps=preclose_passes.accepts_entry) as legacy:
+            with self.assertRaises(SystemExit) as refusal:
+                self.cli_post_verdict(pass_two)
+        self.assertIn(expected, str(refusal.exception))
+        legacy.assert_not_called()
+        self.assertNotIn("post_verdict_check", self.receipt())
+
+    def test_d102_a_shallow_repository_refuses_before_accepts_entry(self) -> None:
+        def rewrite() -> None:
+            root = subprocess.check_output(["git", "rev-list", "--max-parents=0", "HEAD"],
+                                           cwd=self.repo, text=True).split()[0]
+            (self.repo / ".git" / "shallow").write_text(root + "\n")
+        self._refused_before_any_comparison(rewrite, "the repository is shallow")
+
+    def test_d102_an_info_grafts_file_refuses_before_accepts_entry(self) -> None:
+        def rewrite() -> None:
+            head = self.head()
+            parent = subprocess.check_output(["git", "rev-parse", f"{head}^"], cwd=self.repo,
+                                             text=True).strip()
+            info = self.repo / ".git" / "info"
+            info.mkdir(exist_ok=True)
+            (info / "grafts").write_text(f"{head} {parent}\n")
+        self._refused_before_any_comparison(
+            rewrite, "info/grafts: grafted parents can change the merge base")
+
+    def test_d102_the_artifact_diff_from_a_subdirectory_matches_the_root(self) -> None:
+        """pv9 survivor 2: the numstat, per-path and artifact diffs read their
+        pathspecs against the working directory; from a subdirectory the
+        record (and its artifact hash) must equal the root's."""
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        sub = self.repo / "nested" / "dir"
+        sub.mkdir(parents=True)
+        entry = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]
+        head = self.head()
+        results = [preclose_passes.resolved_rebase(entry, twin, head, ["shared.txt"], where,
+                                                   main_ref="base")
+                   for where in (self.repo, sub)]
+        for result in results:
+            self.assertIsInstance(result, dict, f"refused: {result}")
+            self.assertEqual(result["resolution_diff_sha256"], sha)
+        self.assertEqual(results[0], results[1])
+
+    def test_d93_check_attr_from_a_subdirectory_reads_root_paths(self) -> None:
+        """pv7 survivor 2: check-attr resolves stdin paths against its working
+        directory; from a subdirectory a root-anchored attribute on
+        shared.txt would be missed."""
+        sub = self.repo / "nested" / "dir"
+        sub.mkdir(parents=True)
+        self._attributes("/shared.txt conflict-marker-size=20")
+        with tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                from_top = preclose_passes._attribute_refusal(self.repo, {"shared.txt"})
+                from_sub = preclose_passes._attribute_refusal(sub, {"shared.txt"})
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+        for message in (from_top, from_sub):
+            self.assertIsNotNone(message)
+            self.assertIn("path shared.txt carries git attributes (conflict-marker-size=20)",
+                          message)
+
+    def test_d93_worktree_config_on_with_no_worktree_file_is_an_empty_listing(self) -> None:
+        """pv7 survivor 3: `extensions.worktreeConfig=true` and no
+        config.worktree makes `git config --list --worktree` exit 128; that
+        is an empty listing. A real file is still read, and any other
+        failure (the path is a directory) still refuses."""
+        worktree = self.repo.parent / f"{self.repo.name}-wtcfg"
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(worktree)]))
+        git("worktree", "add", "-q", str(worktree), "-b", "wtcfg", cwd=self.repo)
+        git("config", "extensions.worktreeConfig", "true", cwd=self.repo)
+        per_worktree = Path(subprocess.check_output(
+            ["git", "rev-parse", "--path-format=absolute", "--git-path", "config.worktree"],
+            cwd=worktree, text=True).strip())
+        self.assertFalse(per_worktree.exists())
+        with tempfile.TemporaryDirectory() as empty:
+            token = preclose_passes._SANITIZED_GIT.set(preclose_passes._isolated_env(empty))
+            try:
+                listed = preclose_passes.run_git(worktree, "config", "--list", "--worktree")
+                self.assertEqual(listed.returncode, 128, listed.stderr)
+                self.assertIsNone(preclose_passes._config_refusal(worktree))
+                per_worktree.write_text("[gc]\n\tauto = 0\n")
+                self.assertIn("configures gc.auto (outside",
+                              preclose_passes._config_refusal(worktree) or "")
+                per_worktree.unlink()
+                per_worktree.mkdir()
+                # git fails to read it on the --local listing already.
+                self.assertRegex(preclose_passes._config_refusal(worktree) or "",
+                                 r"^git config --list --\w+ failed\.$")
+            finally:
+                preclose_passes._SANITIZED_GIT.reset(token)
+
+    def test_d93_the_documented_artifact_commands_match_the_recorder(self) -> None:
+        """pv7 survivor 4: SKILL.md's artifact commands, run as written under
+        an inherited GIT_DIFF_OPTS, hash to what the recorder records; the
+        caller's own environment does not (the premise)."""
+        import hashlib
+        import shlex
+        skill = (HERE.parent.parent / "skills" / "preclose-check" / "SKILL.md").read_text()
+        blocks = [b for b in skill.split("```sh\n")[1:] if "<git arguments>" in b.split("```")[0]]
+        self.assertEqual(len(blocks), 1, "SKILL.md has no single artifact-command block")
+        template = blocks[0].split("```")[0].strip()
+        twin = self.scenario()
+        inherited = {"GIT_DIFF_OPTS": "--unified=9"}
+        recorded = self._direct(twin, inherited)
+        self.assertIsInstance(recorded, dict, f"refused: {recorded}")
+        with patch.dict(os.environ, inherited):
+            self.assertNotEqual(self.resolution_sha(twin), recorded["resolution_diff_sha256"])
+        ident = preclose_passes.current(preclose_passes.history(self.receipt()))[-1][
+            "change_identity"]
+        new_base = subprocess.check_output(["git", "merge-base", "base", twin], cwd=self.repo,
+                                           text=True).strip()
+
+        def documented(args: list[str], empty: str) -> bytes:
+            command = template.replace("<empty dir>", shlex.quote(empty)) \
+                .replace("<git arguments>", shlex.join(args))
+            env = {**os.environ, **inherited,
+                   "HARMONIC_FORGE_ROOT": str(HERE.parent.parent)}
+            return subprocess.run(["bash", "-c", command], cwd=self.repo, env=env,
+                                  capture_output=True).stdout
+        with tempfile.TemporaryDirectory() as empty:
+            tree = documented(["merge-tree", "--write-tree", "--name-only", "--no-messages",
+                               "-z", "--merge-base", ident["merge_base_sha"], new_base,
+                               ident["head_sha"]], empty).split(b"\0")[0].decode()
+            diff = documented(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                               "--full-index", tree, twin, "--", "shared.txt"], empty)
+        self.assertTrue(diff)
+        self.assertEqual(hashlib.sha256(diff).hexdigest(), recorded["resolution_diff_sha256"])
+
+    def test_d72_diff_tree_never_honors_submodule_ignore(self) -> None:
+        calls = []
+        real = preclose_passes._git_paths
+
+        def spy(repo_dir, *args, **kw):
+            calls.append(args)
+            return real(repo_dir, *args, **kw)
+        twin = self.scenario()
+        with patch.object(preclose_passes, "_git_paths", side_effect=spy):
+            self.recorded(twin, ["shared.txt"], self.resolution_sha(twin))
+        diff_trees = [a for a in calls if a[:1] == ("diff-tree",)]
+        self.assertTrue(diff_trees)
+        self.assertTrue(all("--ignore-submodules=none" in a for a in diff_trees), diff_trees)
+
+    def test_d72_a_nul_resolution_forced_to_text_is_refused(self) -> None:
+        """A `diff` attribute makes git count the resolution as text; the NUL
+        read refuses it anyway."""
+        self.two_passes()
+        self.move_main()
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("shared.txt diff\n")
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_bytes(_lines("main 6 branch 6").encode() + b"\0tail\n")
+            git("add", "shared.txt", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        # D82 refuses the `diff` attribute itself first; stubbed so the NUL
+        # read, kept as a second guard, is still exercised.
+        with patch.object(preclose_passes, "_attribute_refusal", return_value=None):
+            message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("contains a NUL byte", message)
+
+    def test_tc22_a_merge_text_attribute_is_refused(self) -> None:
+        """D58 (post-verdict survivor 2 narrowed): any merge attribute other than
+        none refuses, the built-in `text` included."""
+        self.two_passes()
+        self.move_main()
+        info = self.repo / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("shared.txt merge=text\n")
+        twin = self.rebase_resolving()
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertIn("carries git attributes (merge=text)", message)
+
+    def test_tc5_an_inserted_commit_is_refused(self) -> None:
+        self.two_passes()
+        self.move_main()
+        self.rebase_resolving()
+        # Tree-neutral: only range-diff can see the two added commits.
+        self.commit("scripts/tmp.py")
+        git("rm", "-q", "scripts/tmp.py", cwd=self.repo)
+        git("commit", "-qm", "drop tmp", cwd=self.repo)
+        twin = self.head()
+        self.commit("scripts/c.py")
+        self.assertIn("range-diff", self.refused(twin, ["shared.txt"]))
+
+    def test_tc6_a_merge_in_the_base_range_is_refused(self) -> None:
+        self.two_passes()
+        self.move_main()
+        rebased = self.rebase_resolving()
+        new_base = subprocess.check_output(["git", "rev-parse", "base"], cwd=self.repo,
+                                           text=True).strip()
+        # A tree-neutral merge whose second parent is main: range-diff ignores it.
+        merge = subprocess.check_output(
+            ["git", "commit-tree", f"{rebased}^{{tree}}", "-p", rebased, "-p", new_base,
+             "-m", "merge"], cwd=self.repo, text=True).strip()
+        git("reset", "-q", "--hard", merge, cwd=self.repo)
+        self.commit("scripts/c.py")
+        self.assertIn("contains a merge commit", self.refused(merge, ["shared.txt"]))
+
+    def test_tc6_a_base_not_an_ancestor_of_the_head_is_refused(self) -> None:
+        twin = self.scenario()
+        git("reset", "-q", "--hard", f"{twin}^", cwd=self.repo)
+        self.commit("scripts/c.py")
+        self.assertIn("not an ancestor of --head", self.refused(twin, ["shared.txt"]))
+
+    def test_tc7_accepts_entry_still_refuses_the_hand_resolved_base(self) -> None:
+        twin = self.scenario()
+        last = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]
+        self.assertFalse(preclose_passes.accepts_entry(last, twin, None, "base"))
+
+    def test_tc8_a_main_off_the_pinned_main_ref_is_refused(self) -> None:
+        self.two_passes()
+        git("branch", "side", "base", cwd=self.repo)
+        self.move_main("side")
+        twin = self.rebase_resolving(onto="side")
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"], main="side")
+        self.assertIn("is not on base", message)
+
+    def test_tc9_a_gitlink_resolution_is_refused(self) -> None:
+        def resolve() -> None:
+            (self.repo / "shared.txt").unlink()
+            git("rm", "-q", "--cached", "shared.txt", cwd=self.repo)
+            git("update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},shared.txt",
+                cwd=self.repo)
+        twin = self.scenario(resolve=resolve)
+        self.assertIn("not a regular text file", self.refused(twin, ["shared.txt"]))
+
+    def test_tc9_a_symlink_resolution_is_refused(self) -> None:
+        def resolve() -> None:
+            (self.repo / "shared.txt").unlink()
+            os.symlink("seed.txt", self.repo / "shared.txt")
+            git("add", "shared.txt", cwd=self.repo)
+        twin = self.scenario(resolve=resolve)
+        self.assertIn("not a regular text file", self.refused(twin, ["shared.txt"]))
+
+    def test_tc9_a_binary_resolution_is_refused(self) -> None:
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_bytes(b"\x00\x01binary\n")
+            git("add", "shared.txt", cwd=self.repo)
+        twin = self.scenario(resolve=resolve)
+        self.assertIn("is binary", self.refused(twin, ["shared.txt"]))
+
+    def test_tc10_a_padded_range_diff_is_recorded(self) -> None:
+        twin = self.scenario(pass_two_commits=10)
+        self.cli_post_verdict(twin, resolved=["shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertEqual(len(self.receipt()["post_verdict_check"]["resolved_rebase"]["range_diff"]),
+                         11)
+
+    def test_tc11_a_dropped_commit_is_refused(self) -> None:
+        self.run_pass(("shared.txt", _lines("branch 6")))
+        self.run_pass(("scripts/b0.py", "b0\n"), ("scripts/b1.py", "b1\n"))
+        self.move_main()
+        self.rebase_resolving()
+        # Squash the last two rebased commits: same tree, one commit fewer.
+        git("reset", "-q", "--soft", "HEAD~1", cwd=self.repo)
+        git("commit", "-q", "--amend", "--no-edit", cwd=self.repo)
+        twin = self.head()
+        self.commit("scripts/c.py")
+        self.assertIn("range-diff", self.refused(twin, ["shared.txt"]))
+
+    def test_tc12_a_dot_slash_path_is_normalized(self) -> None:
+        twin = self.scenario()
+        self.cli_post_verdict(twin, resolved=["./shared.txt"], sha256=self.resolution_sha(twin))
+        self.assertEqual(self.receipt()["post_verdict_check"]["resolved_rebase"]["paths"],
+                         ["shared.txt"])
+
+    def test_tc13_a_commit_range_diff_no_longer_pairs_is_refused(self) -> None:
+        def rewrite() -> None:
+            (self.repo / "shared.txt").write_text("".join(f"other {n}\n" for n in range(40)))
+            git("add", "shared.txt", cwd=self.repo)
+            git("commit", "-qm", "a wholly different change, nothing alike", cwd=self.repo)
+        twin = self.scenario(resolve=rewrite)
+        self.assertIn("range-diff", self.refused(twin, ["shared.txt"]))
+
+    def test_d92_a_wrong_resolution_sha256_is_refused(self) -> None:
+        twin = self.scenario()
+        message = self.refused(twin, ["shared.txt"], sha256="0" * 64)
+        self.assertIn("is not the sha256 of the resolution diff", message)
+        # The refusal must not reveal the expected hash: copying it from the
+        # message would satisfy D92 without the diff artifact ever existing.
+        self.assertNotIn(self.resolution_sha(twin), message)
+
+    def test_a_tag_shadowing_the_main_ref_is_refused(self) -> None:
+        """Pass 1 survivor 1: a local tag named like MAIN_REF (here `base`) at
+        an unreviewed commit X is what git resolves the short name to, so the
+        replay base would be X and X is its own ancestor. The pin resolves
+        MAIN_REF_QUALIFIED and refuses the ambiguous short name."""
+        self.two_passes()
+        self.move_main()
+        git("checkout", "-q", "--detach", "refs/heads/base", cwd=self.repo)
+        self.commit("evil.txt", "unreviewed\n")
+        evil = self.head()
+        git("tag", "base", evil, cwd=self.repo)
+        git("checkout", "-q", "main", cwd=self.repo)
+        twin = self.rebase_resolving(onto=evil)
+        self.commit("scripts/c.py")
+        message = self.refused(twin, ["shared.txt"])
+        self.assertIn("the ref name base is ambiguous: refs/tags/base", message)
+
+    def test_a_cr_in_a_conflicted_path_is_not_read_as_lf(self) -> None:
+        """Pass 1 survivor 3: text-mode git output turned the CR in a path
+        into LF, so a declared LF twin matched and the receipt hashed an empty
+        diff. Paths are read as bytes: the LF twin is refused and the real CR
+        path is recorded with its real resolution."""
+        import hashlib
+        name = "cr\r.txt"
+        self.add_to_base(name)
+        # Committed under a plain subject: a CR in a subject is range-diff's
+        # concern, not this one's (it splits the summary line and refuses).
+        (self.repo / name).write_text(_lines("branch 6"))
+        self.run_pass(("scripts/a0.py", "a0\n"))
+        self.run_pass(("scripts/b0.py", "b0\n"))
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit(name, _lines("main 6"))
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / name).write_text(_lines("main 6 branch 6"))
+            git("add", "-A", cwd=self.repo)
+        twin = self.rebase_resolving(resolve=resolve)
+        self.commit("scripts/c.py")
+        empty = hashlib.sha256(b"").hexdigest()
+        message = self.refused(twin, ["cr\n.txt"], sha256=empty)
+        self.assertIn("conflicted set ['cr\\r.txt']", message)
+        sha = self.resolution_sha(twin, paths=(name,))
+        self.assertNotEqual(sha, empty)
+        self.cli_post_verdict(twin, resolved=[name], sha256=sha)
+        resolved = self.receipt()["post_verdict_check"]["resolved_rebase"]
+        self.assertEqual((resolved["paths"], resolved["resolution_diff_sha256"]), ([name], sha))
+
+    def test_resolution_flags_on_an_accepted_base_are_refused_by_name(self) -> None:
+        """Pass 1 survivor 2: at the exact pass-2 head accepts_entry accepts,
+        so a declared resolution would be silently dropped. It is a usage
+        error naming both flags, and nothing is recorded."""
+        pass_two = self.two_passes()
+        self.commit("scripts/c.py")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as usage:
+            self.cli_post_verdict(pass_two, resolved=["nonexistent.txt"], sha256="0" * 64)
+        self.assertEqual(usage.exception.code, 2)
+        self.assertIn("--resolved-path and --resolution-sha256 apply only to a hand-resolved "
+                      "rebase", err.getvalue())
+        self.assertNotIn("post_verdict_check", self.receipt())
+        # Without the flags the same base is still recorded.
+        self.cli_post_verdict(pass_two)
+        self.assertNotIn("resolved_rebase", self.receipt()["post_verdict_check"])
+
+    def test_d92_resolved_path_needs_its_sha256_and_post_verdict(self) -> None:
+        twin = self.scenario()
+        with self.assertRaises(SystemExit) as usage:
+            self.cli_post_verdict(twin, resolved=["shared.txt"])
+        self.assertEqual(usage.exception.code, 2)
+        argv = ["preclose_check.py", "--repo", REPO, "--issue", str(ISSUE),
+                "--resolved-path", "shared.txt", "--resolution-sha256", "0" * 64]
+        with patch.object(sys, "argv", argv), self.assertRaises(SystemExit) as usage:
+            preclose.main()
+        self.assertEqual(usage.exception.code, 2)
 
 
 class MechanismClusterTests(ScratchRepo):
