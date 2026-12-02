@@ -44,6 +44,7 @@ says so naming #1077.
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -127,8 +128,9 @@ def patch_id(diff_text: str | None) -> str | None:
     if not diff_text:
         return None
     try:
-        result = subprocess.run(["git", "patch-id", "--verbatim"], input=diff_text,
-                                capture_output=True, text=True, timeout=60)
+        # harmonic-forge#1714: through the isolated wrapper; patch-id reads
+        # no repository, so it needs no checkout top.
+        result = run_git(None, "patch-id", "--verbatim", stdin=diff_text, repo=False)
     except (OSError, subprocess.SubprocessError):
         return None
     fields = result.stdout.split()
@@ -215,18 +217,111 @@ def _isolated_env(empty_dir: str) -> dict[str, str]:
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ATTR_NOSYSTEM": "1"}
 
 
-def run_git(repo_dir: str | os.PathLike | None, *args: str, timeout: float = 60,
-            text: bool = True, stdin: bytes | str | None = None) -> subprocess.CompletedProcess:
-    """Every git call this module makes. Module-level so a test can replace it.
-    ``text=False`` returns raw bytes, for a hash that must match ``sha256sum``
-    of the same command's output (harmonic-forge#1662). Inside
-    ``resolved_rebase`` every call runs the fixed binary (D88) with its
-    isolated environment and ``_PINNED_CONFIG`` (D78, D82)."""
-    env = _SANITIZED_GIT.get()
-    pins = [part for pin in _PINNED_CONFIG for part in ("-c", pin)] if env is not None else []
-    binary = (_ISOLATED_GIT.get() or _trusted_git()) if env is not None else "git"
-    return subprocess.run([binary, *pins, *args], cwd=repo_dir, capture_output=True, text=text,
-                          timeout=timeout, check=False, env=env, input=stdin)
+#: harmonic-forge#1714: the checkout top (or, for a bare repo, its git dir) of
+#: the active ``isolated_git`` scope, keyed by the directory the scope was
+#: entered with; ``run_git`` runs every repo call from it.
+_GIT_TOP = contextvars.ContextVar("preclose_passes_git_top", default=None)
+#: The empty directory of the active scope; the cwd of a call that reads no repo.
+_EMPTY_DIR = contextvars.ContextVar("preclose_passes_empty_dir", default=None)
+
+
+class GitIsolationError(subprocess.SubprocessError):
+    """harmonic-forge#1714: the isolated git could not be set up (no trusted
+    binary, no repository) or a call named a repository other than its
+    scope's. A ``SubprocessError``, so every caller that already turns a git
+    failure into a refusal does so here too; never a synthesized return code,
+    since ``merge-base --is-ancestor`` reads exit 1 as an answer."""
+
+
+def _resolve_top(binary: str, env: dict[str, str], where: str | os.PathLike | None) -> str:
+    """The top of the checkout at ``where`` (None: the process cwd), or the
+    absolute git dir of a bare repo (the merge hook's cache clone). Runs
+    ``subprocess.run`` directly, never ``run_git``, which tests replace.
+
+    When git cannot read the repository at all (an unparseable config, say),
+    the directory itself stands in: every later call fails the same way, so
+    the check still refuses, and with its own reason (``_config_refusal``
+    names the unreadable value) rather than this one. A directory that does
+    not exist raises."""
+    if where is not None and not os.path.isdir(where):
+        raise GitIsolationError(f"{where} is not a directory")
+
+    def ask(*args: str) -> str | None:
+        done = subprocess.run([binary, *args], cwd=where, capture_output=True, text=True,
+                              timeout=60, check=False, env=env)
+        return done.stdout.removesuffix("\n") if done.returncode == 0 and done.stdout.strip() \
+            else None
+    bare = ask("rev-parse", "--is-bare-repository")
+    top = ask("rev-parse", "--absolute-git-dir" if bare == "true" else "--show-toplevel") \
+        if bare is not None else None
+    return top or os.path.abspath(where if where is not None else os.getcwd())
+
+
+@contextlib.contextmanager
+def isolated_git(repo_dir: str | os.PathLike | None = None, *, repo: bool = True):
+    """harmonic-forge#1714 (D121): the one isolated git of the preclose gate
+    path. Inside it, every ``run_git`` call runs the ``_trusted_git`` binary
+    with ``_isolated_env`` and ``_PINNED_CONFIG``, from the checkout top.
+    Re-entrant: an inner scope reuses the outer one's binary and environment,
+    and resolves (once) the top of any other repository it is entered with.
+    ``repo=False`` sets up the environment only, for a call that reads no
+    repository. Raises ``GitIsolationError`` when it cannot be set up."""
+    active, tops = _SANITIZED_GIT.get(), _GIT_TOP.get()
+    # A scope is active only when this function set it up whole; an
+    # environment set some other way gets a full scope of its own.
+    if active is not None and tops is not None:
+        key = os.fspath(repo_dir) if repo_dir is not None else None
+        if not repo or key in (tops or {}):
+            yield
+            return
+        # The outermost scope owns this dict, so a top resolved here is kept
+        # for the rest of that scope and resolved once per repository.
+        tops[key] = _resolve_top(_ISOLATED_GIT.get(), active, repo_dir)
+        yield
+        return
+    try:
+        binary = _trusted_git()
+    except RuntimeError as error:
+        raise GitIsolationError(str(error)) from None
+    with tempfile.TemporaryDirectory(prefix="preclose-git-env-") as empty_dir:
+        env = _isolated_env(empty_dir)
+        tops = {}
+        if repo:
+            key = os.fspath(repo_dir) if repo_dir is not None else None
+            tops[key] = _resolve_top(binary, env, repo_dir)
+        tokens = (_SANITIZED_GIT.set(env), _ISOLATED_GIT.set(binary), _GIT_TOP.set(tops),
+                  _EMPTY_DIR.set(empty_dir))
+        try:
+            yield
+        finally:
+            for var, token in zip((_SANITIZED_GIT, _ISOLATED_GIT, _GIT_TOP, _EMPTY_DIR),
+                                  tokens):
+                var.reset(token)
+
+
+def run_git(repo_dir: str | os.PathLike | None, *args: str, timeout: float | None = 60,
+            text: bool = True, stdin: bytes | str | None = None,
+            repo: bool = True) -> subprocess.CompletedProcess:
+    """Every git call on the preclose gate path (harmonic-forge#1714, D121).
+    Module-level so a test can replace it. ``text=False`` returns raw bytes,
+    for a hash that must match ``sha256sum`` of the same command's output
+    (harmonic-forge#1662). Every call runs the fixed binary (D88) with the
+    isolated environment and ``_PINNED_CONFIG`` (D78, D82), from the top of
+    ``repo_dir``'s checkout (None: the process cwd's), inside the active
+    ``isolated_git`` scope or a one-call scope of its own. ``repo=False``:
+    a call that reads no repository, run from the scope's empty directory."""
+    with isolated_git(repo_dir, repo=repo):
+        env, binary = _SANITIZED_GIT.get(), _ISOLATED_GIT.get()
+        if repo:
+            key = os.fspath(repo_dir) if repo_dir is not None else None
+            cwd = (_GIT_TOP.get() or {}).get(key)
+            if cwd is None:
+                raise GitIsolationError(f"no checkout top resolved for {key!r}")
+        else:
+            cwd = _EMPTY_DIR.get()
+        pins = [part for pin in _PINNED_CONFIG for part in ("-c", pin)]
+        return subprocess.run([binary, *pins, *args], cwd=cwd, capture_output=True, text=text,
+                              timeout=timeout, check=False, env=env, input=stdin)
 
 
 def _git_out(repo_dir, *args: str) -> str:
@@ -363,6 +458,22 @@ def accepts(recorded: dict | None, cur_head: str, cur_base: str | None = None,
         rec_head, rec_base = recorded.get("head_sha"), recorded.get("merge_base_sha")
         if not rec_head or not rec_base:
             return False
+        with isolated_git(directory):
+            return _accepts_replay(rec_head, rec_base, cur_head, cur_base, directory, main_ref)
+    except Exception:  # noqa: BLE001 -- fail closed, see the docstring
+        return False
+
+
+def _accepts_replay(rec_head: str, rec_base: str, cur_head: str, cur_base: str | None,
+                    directory, main_ref: str) -> bool:
+    """``accepts``' (b), inside the isolated git (harmonic-forge#1714).
+    harmonic-forge#1714 AC1: the repo-local config is read against
+    ``resolved_rebase``'s allowlist before any git command that could run a
+    configured program (a merge driver, ``merge.default``), and a shallow or
+    grafted ancestry is refused before any merge base (pv9-1, pv10-1)."""
+    if _config_refusal(directory) or _ancestry_refusal(directory):
+        return False
+    try:
         base = cur_base or merge_base(directory, main_ref, cur_head)
         replay = run_git(directory, "merge-tree", "--write-tree", "--name-only", "--no-messages",
                          "-z", "--merge-base", rec_base, base, rec_head)
@@ -464,12 +575,19 @@ _ALLOWED_CONFIG = frozenset({
     # plumbing commands resolved_rebase runs, and core.hooksPath is pinned to
     # /dev/null anyway; push.* only affects `git push`.
     "core.hookspath", "push.autosetupremote",
+    # harmonic-forge#1714 (operator D134): the LeasePAL, cymagraph-infra and
+    # kenekted checkouts each set a repo-local credential helper (probed). A
+    # helper runs only on network access, and nothing on this path reaches the
+    # network: a lazy fetch needs a promisor remote or extensions.partialClone,
+    # both refused here (remote.* admits only url, fetch and pushurl).
+    "credential.helper", "credential.username", "credential.usehttppath",
 })
 #: (section, variables) allowed under any subsection name. branch.<name>.* also
 #: admits an editor's vscode-merge-base: a branch's metadata never reaches
 #: merge-tree, diff, range-diff, check-attr or cat-file output.
 _ALLOWED_SUBSECTION_CONFIG = {"remote": {"url", "fetch", "pushurl"},
-                              "branch": {"remote", "merge", "rebase", "vscode-merge-base"}}
+                              "branch": {"remote", "merge", "rebase", "vscode-merge-base"},
+                              "credential": {"helper", "username", "usehttppath"}}
 
 
 def _config_allowed(key: str) -> bool:
@@ -628,25 +746,17 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
     every later command sees besides the pins. D88: the binary is the one
     ``_trusted_git`` resolves, once, and nothing inherited reaches it."""
     return _isolated(lambda: _resolved_rebase(entry, base, head, declared, repo_dir, main_ref),
-                     "the resolved-rebase check")
+                     "the resolved-rebase check", repo_dir)
 
 
-def _isolated(call, what: str):
-    """``call()`` with every git call it makes run under ``_isolated_env``,
-    ``_PINNED_CONFIG`` and the ``_trusted_git`` binary; a refusal string
-    when there is no trusted binary."""
+def _isolated(call, what: str, repo_dir=None):
+    """``call()`` inside ``isolated_git(repo_dir)`` (harmonic-forge#1714);
+    a refusal string when the isolated git cannot be set up."""
     try:
-        binary = _trusted_git()
-    except RuntimeError as error:
-        return f"{what} could not run ({error})."
-    with tempfile.TemporaryDirectory(prefix="resolved-rebase-env-") as empty_dir:
-        token = _SANITIZED_GIT.set(_isolated_env(empty_dir))
-        binary_token = _ISOLATED_GIT.set(binary)
-        try:
+        with isolated_git(repo_dir):
             return call()
-        finally:
-            _ISOLATED_GIT.reset(binary_token)
-            _SANITIZED_GIT.reset(token)
+    except GitIsolationError as error:
+        return f"{what} could not run ({error})."
 
 
 def ancestry_refusal(repo_dir=None) -> str | None:
@@ -659,7 +769,7 @@ def ancestry_refusal(repo_dir=None) -> str | None:
             return _ancestry_refusal(repo_dir)
         except Exception as error:  # noqa: BLE001 -- fail closed
             return f"the ancestry check could not run ({error})."
-    return _isolated(check, "the ancestry check")
+    return _isolated(check, "the ancestry check", repo_dir)
 
 
 def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,

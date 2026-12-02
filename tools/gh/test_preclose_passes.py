@@ -2671,7 +2671,8 @@ class ChangeIdentityTests(ScratchRepo):
             "merge_base_sha": preclose.run("git", "merge-base", "base", "HEAD").stdout.strip(),
             "tree": preclose.run("git", "rev-parse", "HEAD^{tree}").stdout.strip()})
         self.assertTrue(calls)
-        self.assertTrue(all(call[0] == "git" for call in calls), calls)
+        # harmonic-forge#1714: the isolated git runs its absolute binary.
+        self.assertTrue(all(os.path.basename(call[0]) == "git" for call in calls), calls)
 
     def test_exact_head_is_accepted(self) -> None:
         """(a)."""
@@ -3007,6 +3008,258 @@ class HookChangeIdentityTests(ScratchRepo):
         message = hook._stale_receipt_message(REPO, str(ISSUE), self.PR, "abc")
         self.assertNotIn("Run the pre-close pass", message)
         self.assertIn("Escalate to the operator", message)
+
+
+_SETUP_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t.test", "GIT_COMMITTER_NAME": "t",
+              "GIT_COMMITTER_EMAIL": "t@t.test", "GIT_CONFIG_GLOBAL": "/dev/null",
+              "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def _sh(cwd: Path, *args: str) -> str:
+    """Fixture git (never the code under test): fixed identity, no user config."""
+    env = {**os.environ, **_SETUP_ENV}
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"):
+        env.pop(key, None)
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+                          env=env).stdout.strip()
+
+
+class IsolatedGitTests(unittest.TestCase):
+    """harmonic-forge#1714: one isolated git for the whole preclose gate path.
+
+    A reviewed commit `rec` on `base`; main moves twice (`conflict`: the same
+    line; `clean`: an unrelated file); a twin of `rec` is rebuilt on each."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        r = self.repo
+        _sh(r, "init", "-q", "-b", "main")
+        _sh(r, "remote", "add", "origin", "https://github.com/vitalharmony/hrse.git")
+        (r / "f.txt").write_text("a\nb\nc\n")
+        (r / "sub").mkdir()
+        (r / "sub" / "s.txt").write_text("s\n")
+        _sh(r, "add", "-A")
+        _sh(r, "commit", "-qm", "base")
+        self.base = _sh(r, "rev-parse", "HEAD")
+        (r / "f.txt").write_text("a\nFEAT\nc\n")
+        _sh(r, "commit", "-qam", "feat")
+        self.rec = _sh(r, "rev-parse", "HEAD")
+        self.recorded = {"head_sha": self.rec, "merge_base_sha": self.base}
+        # main moves without touching f.txt: the twin is a clean replay.
+        _sh(r, "checkout", "-q", "-b", "moved", self.base)
+        (r / "g.txt").write_text("g\n")
+        _sh(r, "add", "-A")
+        _sh(r, "commit", "-qm", "unrelated")
+        self.clean_base = _sh(r, "rev-parse", "HEAD")
+        _sh(r, "cherry-pick", self.rec)
+        self.clean_twin = _sh(r, "rev-parse", "HEAD")
+        # main moves on the same line: the twin needs a hand resolution.
+        _sh(r, "checkout", "-q", "-b", "conflicting", self.base)
+        (r / "f.txt").write_text("a\nMAIN\nc\n")
+        _sh(r, "commit", "-qam", "main-moves")
+        self.conflict_base = _sh(r, "rev-parse", "HEAD")
+        (r / "f.txt").write_text("a\nFEAT\nc\n")
+        _sh(r, "commit", "-qam", "twin")
+        self.conflict_twin = _sh(r, "rev-parse", "HEAD")
+        _sh(r, "checkout", "-q", "main")
+        self.sentinel = self.tmp / "SENTINEL"
+
+    def accepts(self, twin: str, base: str, repo_dir=None) -> bool:
+        return preclose_passes.accepts(self.recorded, twin, base, str(repo_dir or self.repo))
+
+    def configure_driver(self, *, attribute: bool = False) -> None:
+        _sh(self.repo, "config", "merge.sent.driver", f"touch {self.sentinel}; exit 1")
+        if attribute:
+            (self.repo / ".git" / "info" / "attributes").write_text("f.txt merge=sent\n")
+        else:
+            _sh(self.repo, "config", "merge.default", "sent")
+
+    # TC1 (AC1, AC3)
+    def test_tc1_a_merge_driver_or_merge_default_is_refused_before_merge_tree(self) -> None:
+        for attribute in (False, True):
+            with self.subTest(attribute=attribute):
+                self.setUp()
+                self.configure_driver(attribute=attribute)
+                self.assertFalse(self.accepts(self.conflict_twin, self.conflict_base))
+                self.assertFalse(preclose_passes.accepts_entry(
+                    {"change_identity": self.recorded}, self.conflict_twin, str(self.repo)))
+                self.assertFalse(self.sentinel.exists(), "the configured driver ran")
+
+    # TC2 (AC2)
+    def test_tc2_with_no_driver_the_decisions_are_unchanged(self) -> None:
+        self.assertTrue(self.accepts(self.rec, self.base))
+        self.assertTrue(self.accepts(self.clean_twin, self.clean_base))
+        self.assertFalse(self.accepts(self.conflict_twin, self.conflict_base))
+
+    # TC3 (pv9-1, pv10-1)
+    def test_tc3_shallow_and_grafted_ancestry_is_refused_before_merge_tree(self) -> None:
+        shallow = self.tmp / "shallow"
+        _sh(self.tmp, "clone", "-q", "--no-local", "--depth", "1", "--no-single-branch",
+            f"file://{self.repo}", str(shallow))
+        real = preclose_passes.run_git
+        calls: list[tuple] = []
+
+        def spy(*args, **kwargs):
+            calls.append(args)
+            return real(*args, **kwargs)
+        grafts = self.repo / ".git" / "info" / "grafts"
+        for where in (shallow, self.repo):
+            if where == self.repo:
+                grafts.write_text(f"{self.clean_twin}\n")
+            with self.subTest(where=where.name), patch.object(preclose_passes, "run_git",
+                                                              side_effect=spy):
+                calls.clear()
+                self.assertFalse(self.accepts(self.clean_twin, self.clean_base, where))
+                self.assertFalse([c for c in calls if "merge-tree" in c])
+
+    # TC4 (pv10-2)
+    def test_tc4_ambient_git_environment_and_replace_refs_are_ignored(self) -> None:
+        other = self.tmp / "other"
+        _sh(self.tmp, "init", "-q", str(other))
+        ambient = {"GIT_DIR": str(other / ".git"),
+                   "GIT_ALTERNATE_OBJECT_DIRECTORIES": "/nonexistent",
+                   "GIT_CONFIG_PARAMETERS": "'merge.default'='sent'",
+                   "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "merge.sent.driver",
+                   "GIT_CONFIG_VALUE_0": f"touch {self.sentinel}"}
+        with patch.dict(os.environ, ambient):
+            self.assertTrue(self.accepts(self.clean_twin, self.clean_base))
+            self.assertEqual(preclose_passes.change_identity(str(self.repo), self.clean_twin,
+                                                             self.clean_base)["head_sha"],
+                             self.clean_twin)
+        self.assertFalse(self.sentinel.exists())
+        # A replace ref swapping the twin for the conflicting one is not followed.
+        _sh(self.repo, "replace", self.clean_twin, self.conflict_twin)
+        self.assertTrue(self.accepts(self.clean_twin, self.clean_base))
+
+    # TC5 (pv10-3)
+    def test_tc5_calls_run_from_the_checkout_top_with_relative_diffs_off(self) -> None:
+        _sh(self.repo, "config", "diff.relative", "true")
+        sub = self.repo / "sub"
+        listed = preclose_passes.run_git(str(sub), "ls-tree", "--name-only", "HEAD", "--", "f.txt")
+        self.assertEqual(listed.stdout.strip(), "f.txt")
+        old = os.getcwd()
+        try:
+            os.chdir(self.repo)
+            top = preclose.local_patch_id(self.base, self.clean_twin)
+            top_files = preclose.changed_files(self.base, self.clean_twin)
+            os.chdir(sub)
+            self.assertEqual(preclose.local_patch_id(self.base, self.clean_twin), top)
+            self.assertEqual(preclose.changed_files(self.base, self.clean_twin), top_files)
+            self.assertIn("f.txt", top_files)
+        finally:
+            os.chdir(old)
+
+    # TC6 (the merge hook's bare cache clone)
+    def test_tc6_a_bare_clone_accepts_a_clean_twin(self) -> None:
+        bare = self.tmp / "bare.git"
+        _sh(self.tmp, "clone", "-q", "--bare", str(self.repo), str(bare))
+        self.assertTrue(self.accepts(self.clean_twin, self.clean_base, bare))
+
+    # TC9 (operator D134)
+    def test_tc9_credential_helpers_pass_and_partial_clone_keys_still_refuse(self) -> None:
+        _sh(self.repo, "config", "credential.https://github.com.helper", "!gh auth git-credential")
+        _sh(self.repo, "config", "credential.helper", "store")
+        self.assertTrue(self.accepts(self.clean_twin, self.clean_base))
+        self.assertIsNone(preclose_passes._isolated(
+            lambda: preclose_passes._config_refusal(str(self.repo)), "config", str(self.repo)))
+        for key, value in (("extensions.partialClone", "origin"),
+                           ("remote.origin.promisor", "true")):
+            with self.subTest(key=key):
+                _sh(self.repo, "config", key, value)
+                self.assertFalse(self.accepts(self.clean_twin, self.clean_base))
+                _sh(self.repo, "config", "--unset", key)
+
+    # TC10
+    def test_tc10_an_isolation_failure_refuses_and_never_raises(self) -> None:
+        with patch.object(preclose_passes, "_trusted_git", side_effect=RuntimeError("no git")):
+            self.assertFalse(self.accepts(self.clean_twin, self.clean_base))
+            self.assertIn("could not run", preclose_passes.ancestry_refusal(str(self.repo)))
+            old = os.getcwd()
+            try:
+                os.chdir(self.repo)
+                with self.assertRaises(SystemExit) as raised:
+                    preclose._require_branch_head(self.clean_twin, self.base, "--complete")
+                self.assertNotIsInstance(raised.exception.code, int)
+            finally:
+                os.chdir(old)
+        self.assertFalse(self.accepts(self.clean_twin, self.clean_base, self.tmp / "nowhere"))
+
+    # TC7 (D121)
+    def test_tc7_every_git_call_on_the_gate_path_goes_through_the_wrapper(self) -> None:
+        import _carry_forward as cf  # noqa: PLC0415
+        import traceback  # noqa: PLC0415
+        real_run = subprocess.run
+        recorded: list[tuple[list, list[str]]] = []
+
+        def recording(argv, *args, **kwargs):
+            if argv and os.path.basename(str(argv[0])) == "git":
+                recorded.append((list(argv), [f.name for f in traceback.extract_stack()]))
+            return real_run(argv, *args, **kwargs)
+        old = os.getcwd()
+        try:
+            os.chdir(self.repo)
+            _sh(self.repo, "checkout", "-q", self.clean_twin)
+            with patch("subprocess.run", side_effect=recording), \
+                    preclose_passes.isolated_git(repo=False):
+                preclose.repo_root()
+                preclose.origin_repo()
+                preclose.current_branch()
+                preclose.changed_files(self.base, self.clean_twin)
+                preclose.changed_lines(self.base, self.clean_twin)
+                preclose.uncommitted_files()
+                preclose.local_patch_id(self.base, self.clean_twin)
+                preclose.local_change_identity(self.clean_base, self.clean_twin)
+                preclose._merge_base(self.base, self.clean_twin)
+                with contextlib.suppress(SystemExit):
+                    preclose._require_branch_head(self.clean_twin, self.base, "--complete")
+                self.assertTrue(self.accepts(self.clean_twin, self.clean_base))
+                preclose_passes.resolved_rebase({"sha": self.rec, "change_identity": self.recorded},
+                                                self.conflict_twin, self.conflict_twin, ["f.txt"],
+                                                str(self.repo), self.conflict_base)
+                cf.check_patch_identity(self.rec, self.clean_twin, cf._git, str(self.repo))
+        finally:
+            os.chdir(old)
+        pins = [part for pin in preclose_passes._PINNED_CONFIG for part in ("-c", pin)]
+        binary = preclose_passes._trusted_git()
+        self.assertTrue(any("merge-tree" in argv for argv, _ in recorded), "no replay was driven")
+        for argv, frames in recorded:
+            with self.subTest(argv=" ".join(argv[len(pins) + 1:][:4])):
+                self.assertEqual(argv[0], binary)
+                if "_resolve_top" not in frames:
+                    self.assertIn("run_git", frames)
+                    self.assertEqual(argv[1:len(pins) + 1], pins)
+
+
+class UncommittedFilesExcludesTests(unittest.TestCase):
+    """harmonic-forge#1714 TC8: the isolated `git status` keeps the user's global
+    ignore file, so a file only it ignores is not "uncommitted"."""
+
+    def test_tc8_a_globally_ignored_file_is_not_uncommitted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, repo = root / "home", root / "repo"
+            (home / ".config" / "git").mkdir(parents=True)
+            (home / ".config" / "git" / "ignore").write_text("**/local.json\n")
+            repo.mkdir()
+            _sh(repo, "init", "-q", "-b", "main")
+            (repo / "t.txt").write_text("t\n")
+            _sh(repo, "add", "-A")
+            _sh(repo, "commit", "-qm", "t")
+            (repo / "local.json").write_text("{}\n")
+            old = os.getcwd()
+            try:
+                os.chdir(repo)
+                with patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": ""}):
+                    self.assertEqual(preclose.uncommitted_files(), [])
+                    (home / ".config" / "git" / "ignore").write_text("")
+                    self.assertEqual(preclose.uncommitted_files(), ["local.json"])
+            finally:
+                os.chdir(old)
 
 
 if __name__ == "__main__":

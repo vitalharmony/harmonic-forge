@@ -240,7 +240,39 @@ def imc_forced(repo: str, issue: int) -> bool:
 
 
 def run(*args: str, cwd: str | None = None) -> subprocess.CompletedProcess[str]:
+    """A git argv goes through ``preclose_passes.run_git``, the one isolated
+    git of the gate path (harmonic-forge#1714, D121); anything else runs as
+    given. A git call whose isolation cannot be set up reads as a failed git
+    call (exit 128), as an unreadable repository always has here."""
+    if args and args[0] == "git":
+        try:
+            return preclose_passes.run_git(cwd, *args[1:], timeout=None)
+        except preclose_passes.GitIsolationError as error:
+            return subprocess.CompletedProcess(args, 128, "", str(error))
     return subprocess.run(args, text=True, capture_output=True, check=False, cwd=cwd)
+
+
+def _user_excludes_file() -> str | None:
+    """harmonic-forge#1714: the user's global ignore file, which the isolated
+    git never reads (its HOME and global config are cut off). `git status`
+    passes it explicitly, so a file only it ignores is not "uncommitted".
+    Read through the wrapper from the global config files themselves, else
+    git's default location; None when no such file exists."""
+    home = Path.home()
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    for config in (home / ".gitconfig", xdg / "git" / "config"):
+        if not config.is_file():
+            continue
+        try:
+            done = preclose_passes.run_git(None, "config", "--file", str(config), "--path",
+                                           "--get", "core.excludesFile", repo=False)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode == 0 and done.stdout.strip():
+            found = Path(done.stdout.strip()).expanduser()
+            return str(found) if found.is_file() else None
+    default = xdg / "git" / "ignore"
+    return str(default) if default.is_file() else None
 
 
 def repo_root() -> Path:
@@ -358,7 +390,9 @@ def changed_lines(base: str, head: str) -> int | None:
 
 def uncommitted_files() -> list[str]:
     """Anything the committed diff cannot see -- staged, dirty, or untracked."""
-    result = run("git", "-c", "core.quotePath=false", "status", "--porcelain", "-z")
+    excludes = _user_excludes_file()
+    pin = ["-c", f"core.excludesFile={excludes}"] if excludes else []
+    result = run("git", "-c", "core.quotePath=false", *pin, "status", "--porcelain", "-z")
     if result.returncode:
         # A failed status is not a clean tree: reading it as one let a dirty Tier fast diff plan
         # one refuter (harmonic-forge#931 cross-family finding).
@@ -1141,8 +1175,8 @@ def _require_branch_head(head_sha: str, base_ref: str, mode: str) -> None:
     wrong-checkout state. Cannot-decide fails closed and records nothing.
     """
     try:
-        done = subprocess.run(["git", "merge-base", "--is-ancestor", head_sha, base_ref],
-                              capture_output=True, text=True, timeout=30, check=False)
+        done = preclose_passes.run_git(None, "merge-base", "--is-ancestor", head_sha, base_ref,
+                                       timeout=30)
         code = done.returncode
     except (OSError, subprocess.SubprocessError):
         code = None
@@ -1295,8 +1329,7 @@ def plan(args: argparse.Namespace) -> int:
 def _merge_base(base: str, head: str) -> str | None:
     """The commit the three-dot diff `base...head` is taken from."""
     try:
-        done = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True,
-                              timeout=10, check=False)
+        done = preclose_passes.run_git(None, "merge-base", base, head, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() or None if done.returncode == 0 else None
@@ -1963,7 +1996,7 @@ def main() -> None:
     if args.gate:
         if not args.findings:
             parser.error("--gate needs --findings")
-        _finish(gate(args))
+        _finish(_isolated_mode(gate, args))
     if args.post_verdict:
         if not (args.findings and args.envelope):
             parser.error("--post-verdict needs --findings and --envelope (a cross-family call)")
@@ -1975,12 +2008,23 @@ def main() -> None:
         if args.panel_tokens is not None or args.panel_ms is not None or args.cost_unavailable:
             parser.error("--post-verdict is one cross-family refuter, not a panel: it takes "
                          "--cross-family-ms only")
-        _finish(post_verdict(args))
+        _finish(_isolated_mode(post_verdict, args))
     if args.cluster_verdict:
         if not args.comment_url:
             parser.error("--cluster-verdict needs --comment-url")
-        _finish(cluster_verdict(args))
-    _finish(complete(args) if args.complete else plan(args))
+        _finish(_isolated_mode(cluster_verdict, args))
+    _finish(_isolated_mode(complete if args.complete else plan, args))
+
+
+def _isolated_mode(mode, args: argparse.Namespace) -> int:
+    """harmonic-forge#1714 (D121): one isolated-git scope for the whole run,
+    so every git call it makes shares one environment and binary."""
+    try:
+        with preclose_passes.isolated_git(repo=False):
+            return mode(args)
+    except preclose_passes.GitIsolationError as error:
+        raise SystemExit(f"preclose-check: the isolated git could not run ({error}). "
+                         "Nothing recorded.") from None
 
 
 @serialized_receipt
