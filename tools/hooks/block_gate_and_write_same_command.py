@@ -586,7 +586,10 @@ def main() -> None:
         print(json.dumps({}))
         return
     command = (data.get("tool_input") or {}).get("command", "") or ""
-    reason = decide(command, cwd=data.get("cwd") or os.getcwd())
+    # The cwd fallback stays inside decide's deny branch: evaluated here, it ran
+    # on every call and a deleted working directory crashed an allowed command
+    # (post-verdict survivor, D106).
+    reason = decide(command, cwd=data.get("cwd"))
     if reason is None:
         print(json.dumps({}))
         return

@@ -203,6 +203,23 @@ class Wire(unittest.TestCase):
         self.assertEqual(self.run_hook({"tool_name": "Bash", "tool_input": {"command": "ls"}}), {})
         self.assertEqual(self.run_hook({"tool_name": "Read", "tool_input": {}}), {})
 
+    def test_1711_an_allowed_command_with_no_cwd_runs_from_a_deleted_directory(self):
+        """Post-verdict survivor (D106): with no payload cwd, main never calls
+        os.getcwd() for a command decide allows, so a deleted working directory
+        cannot crash the hook into its onFailure block."""
+        import os  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+        gone = tempfile.mkdtemp()
+        script = (f"import os, sys, subprocess; os.chdir({gone!r}); os.rmdir({gone!r}); "
+                  f"sys.exit(subprocess.run([sys.executable, {str(HOOK)!r}], "
+                  f"input=sys.stdin.read(), text=True).returncode)")
+        out = subprocess.run([sys.executable, "-c", script],
+                             input=json.dumps({"tool_name": "Bash",
+                                               "tool_input": {"command": "ls"}}),
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {})
+
     def test_bad_json_allows(self):
         out = subprocess.run([sys.executable, str(HOOK)], input="not json",
                              capture_output=True, text=True, check=True)
