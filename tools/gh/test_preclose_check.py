@@ -1625,6 +1625,7 @@ class OwnModelCallSiteTests(unittest.TestCase):
              patch.object(passes, "current", return_value=[{}] * passes.MAX_PASSES), \
              patch.object(passes, "cap_message", return_value=passes.STICKY_WICKET), \
              patch.object(passes, "reviewed_head", return_value="b" * 40), \
+             patch.object(passes, "ancestry_refusal", return_value=None), \
              patch.object(passes, "accepts_entry", return_value=True), \
              patch.object(preclose, "local_patch_id", return_value="p"), \
              patch.object(preclose, "require_recorded_envelope"), \
