@@ -1752,6 +1752,11 @@ before posting the handoff, whenever any of:
    the handoff. `l1_post.py --kind handoff` refuses such a handoff until
    `tools/gh/pitch_receipt.py record` has stored the verdict for that
    issue.
+5. The External Equivalents field is form 1 with no `adopt` verdict
+   (harmonic-forge#1693).
+6. The External Equivalents field claims `Not a build:` while an Affected
+   Files row adds a file (harmonic-forge#1718); `l1_post.py` refuses the
+   handoff until a verdict is recorded.
 <!-- /R-0238 -->
 
 Pitch-inspection check 7 is the open-grammar recognizer check: a design that

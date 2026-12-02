@@ -39,6 +39,7 @@ except ImportError:
 # gate uses, so the readiness-marker snapshot can never diverge from what
 # Lane 3's own CI-outrun guard already considers authoritative.
 import gate_ci
+import markdown_strip  # noqa: E402  (harmonic-forge#1718: the Affected Files table reader)
 import _caller_path  # noqa: E402
 sys.path.insert(0, str(PLATFORM_ROOT / "tools" / "telemetry"))
 try:
@@ -2165,6 +2166,75 @@ def validate_pitch_inspected(repo: str, issue: int, labels=None) -> None:
         fail(reason)
 
 
+_TABLE_CELL_SPLIT = re.compile(r"(?<!\\)\|")
+_CELL_EMPHASIS = re.compile(r"[*_`]")
+
+
+def _cell(cell: str) -> str:
+    """A table cell as trigger 6 compares it (harmonic-forge#1718 preclose pass 1,
+    mechanism A): emphasis and backticks stripped, so `**Create**` and `` `new` ``
+    read as `create` and `new`, then whitespace stripped and lowercased."""
+    return _CELL_EMPHASIS.sub("", cell).strip().lower()
+
+
+def _adds_a_file(line: str) -> bool:
+    """harmonic-forge#1718: an Affected Files table row whose change type starts
+    `Create`, or whose Lines cell is `new` (posted handoffs write a new file as
+    `| new | Add — … |`). Split on unescaped pipes only, so `str \\| None` in a
+    cell stays one cell; a leading pipe's empty cell is dropped, so the cells
+    are File, Lines, Change type. Both cells are normalized by `_cell` before
+    either test. Header and separator rows match neither test."""
+    row = line.strip()
+    cells = _TABLE_CELL_SPLIT.split(row)
+    if row.startswith("|"):
+        cells = cells[1:]
+    if len(cells) < 3:
+        return False
+    return _cell(cells[2]).startswith("create") or _cell(cells[1]) == "new"
+
+
+def _affected_table_rows(section: str) -> list[str]:
+    """The Affected Files section's table rows (harmonic-forge#1718). The section
+    is read through `markdown_strip.visible_text` (#1103's reader), so fenced,
+    quoted and indented-code examples are gone; only lines starting with `|`
+    count, so prose like `a | b | Create` is not a row. Every such line counts,
+    in any table, in any position, under any `####` sub-heading or label line:
+    a positional rule ("the first table is the table") fails open on a Create
+    row in a later table, and this reader fails toward refusal (#920).
+    Several tables: columns are read by position as the template's
+    `File | Lines | Change type`. A table with a different column layout is
+    read the same way, and a row with fewer than 3 cells never fires; that is
+    an accepted good-faith residual, like a bullet-form section. No header
+    mapping: it would grow the parsing.
+    Commented example rows count. HTML comments are not stripped: a regex
+    stripper reads `` `<!--` `` in an inline code span as an unclosed comment
+    and blanks every later row (a fail-open); #920 and #1502 ruled against
+    comment lexing; and `_route_snapshot.affected_files` reads this section the
+    same way, so trigger 6 and the route snapshot agree on what was declared.
+    The cost of a commented Create row is one pitch-inspection run."""
+    rows: list[str] = []
+    for line in markdown_strip.visible_text(section).splitlines():
+        if line.strip().startswith("|"):
+            rows.append(line)
+    return rows
+
+
+def validate_not_a_build_pitch(body: str, repo: str, issue: int) -> None:
+    """harmonic-forge#1718: R-0238 trigger 6, whatever the labels. A `Not a build:`
+    claim while Affected Files create a file is read by pitch-inspection first."""
+    if not _external_field.is_not_a_build(section_content(body, "External Equivalents")):
+        return
+    if not any(_adds_a_file(line)
+               for line in _affected_table_rows(section_content(body, "Affected Files"))):
+        return
+    reason = pitch_receipt.verdict_refusal(
+        repo, issue, "R-0238 trigger 6: this handoff claims `Not a build` while Affected Files "
+                     "create a file, so pitch-inspection reads the claim first",
+        trigger="R-0238 trigger 6: ")
+    if reason:
+        fail(reason)
+
+
 # a private-repo incident: files whose presence in two branches carries no information about
 # merge risk.
 #   - `transaction-log.md` is a GENERATED VIEW, regenerated from `git log` by
@@ -4246,6 +4316,7 @@ def main() -> None:
             # harmonic-forge#1192 AC7: one label read per post, shared.
             lambda: validate_tooling_exception_labelled(body, repo, args.issue, labels_once()),
             lambda: validate_pitch_inspected(repo, args.issue, labels_once()),
+            lambda: validate_not_a_build_pitch(body, repo, args.issue),  # harmonic-forge#1718
             lambda: validate_te_lead_fields(body, LeadCtx(repo, args.issue, labels_once())),
             lambda: validate_ui_brand(body, repo, args.issue),
         ]

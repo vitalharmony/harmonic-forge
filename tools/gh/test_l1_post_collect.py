@@ -138,6 +138,7 @@ ORDER = {
     "handoff": ["validate_handoff", "validate_plan_first_declared", "validate_plan_first_spec",
                 "validate_board_fields_set", "validate_milestone_set",
                 "validate_milestone_current", "validate_tooling_exception_labelled", "validate_pitch_inspected",
+                "validate_not_a_build_pitch",  # harmonic-forge#1718
                 "validate_te_lead_fields", "validate_ui_brand",  # harmonic-forge#1274
                 "validate_sticky_wicket", "validate_lead"],
     "rework": ["validate_milestone_current", "validate_sticky_wicket", "validate_lead"],

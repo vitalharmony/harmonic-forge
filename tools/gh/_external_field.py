@@ -74,6 +74,14 @@ def _bad_candidate(rest: str) -> str | None:
     return None
 
 
+def is_not_a_build(section: str) -> bool:
+    """True when the field claims `Not a build:` and carries no `Candidate:` line
+    (harmonic-forge#1718: R-0238 trigger 6 reads this; the form check below does not)."""
+    lines = _lines(section)
+    return (any(_NOT_A_BUILD.match(line) for line in lines)
+            and not any(_ANY_CANDIDATE.match(line) for line in lines))
+
+
 def external_refusal(section: str) -> str | None:
     """A refusal message for the field's form, or None when it passes."""
     lines = _lines(section)

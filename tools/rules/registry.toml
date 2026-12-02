@@ -2018,8 +2018,8 @@ hooks = []
 id = "R-0238"
 file = "3-lane-protocol.md"
 anchor = "Pre-Flight Second Read"
-statement = "Lane 1 invokes pitch-inspection before posting a handoff whenever design alternatives are not \"none\", a load-bearing assumption is \"asserted\", the implementation mutates git state or live data, or the issue is labeled tooling-exception; l1_post refuses a Tooling Exception handoff with no recorded verdict."
-text_sha = "d84e179d13ac7019"
+statement = "Lane 1 invokes pitch-inspection before posting a handoff whenever design alternatives are not \"none\", a load-bearing assumption is \"asserted\", the implementation mutates git state or live data, the issue is labeled tooling-exception, External Equivalents is form 1 with no adopt verdict, or External Equivalents claims Not a build while Affected Files add a file; l1_post refuses a Tooling Exception handoff, and a Not a build handoff that adds a file, with no recorded verdict."
+text_sha = "2861e2c4555781b7"
 hooks = []
 
 [[rule]]
