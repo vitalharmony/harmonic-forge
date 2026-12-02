@@ -158,10 +158,11 @@ def _refuses_dest(path: Path) -> bool:
 
 def _refuses_log(path: Path) -> bool:
     """Whether a test process would append to the production clear log, by any
-    route: an unredirected store, or a sibling redirect sharing its parent."""
+    route: an unredirected store, a sibling redirect sharing its parent, or a
+    redirect nested inside the real store (reforge pass-1 survivor 5)."""
     if not _testing():
         return False
-    if _refuses_real_store():
+    if _refuses_real_store() or _refuses_dest(path):
         return True
     try:
         return Path(path).resolve() == (Path(REAL_OWED_DIR).parent / "handoff_owed.log").resolve()
@@ -471,9 +472,23 @@ _POSTED_HANDOFF_FOOTER = re.compile(
 
 
 def _is_posted_handoff(body: str) -> bool:
-    """True only when the comment's last non-empty line is, exactly, that footer."""
+    """True only when the comment's last non-empty line is, exactly, that footer
+    AND the text above it carries every heading `l1_post` requires of a handoff
+    (reforge pass-1 survivor 3: a footer alone is not a posted handoff). The
+    heading check is `l1_post`'s own (`HANDOFF_HEADINGS`, `section_content`);
+    when it cannot be loaded, nothing counts as posted (the record is kept)."""
     lines = [line for line in (body or "").splitlines() if line.strip()]
-    return bool(lines) and _POSTED_HANDOFF_FOOTER.fullmatch(lines[-1].rstrip()) is not None
+    if not lines or _POSTED_HANDOFF_FOOTER.fullmatch(lines[-1].rstrip()) is None:
+        return False
+    above = body[:body.rfind(lines[-1])]
+    try:
+        gh_dir = str(Path(__file__).resolve().parent.parent / "gh")
+        if gh_dir not in sys.path:
+            sys.path.insert(0, gh_dir)
+        import l1_post  # noqa: PLC0415
+        return all(l1_post.section_content(above, h) for h in l1_post.HANDOFF_HEADINGS)
+    except Exception:  # noqa: BLE001 - an unloadable check never discharges
+        return False
 
 
 def judge(data, recorded_at) -> tuple[str, str]:
@@ -534,18 +549,34 @@ def _log_path() -> Path:
     return Path(OWED_DIR).parent / "handoff_owed.log"
 
 
-def _log(line: dict) -> bool:
-    """Append one JSON line to the clear log (AC3). False when it was not written."""
+def _open_log():
+    """The clear log, opened for append, or None when it cannot be written."""
     path = _log_path()
     if _refuses_log(path):  # harmonic-forge#1691: never the production log under test
-        return False
+        return None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(line, sort_keys=True) + "\n")
+        return path.open("a", encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _append(handle, line: dict) -> bool:
+    try:
+        handle.write(json.dumps(line, sort_keys=True) + "\n")
+        handle.flush()
         return True
     except OSError:
         return False
+
+
+def _log(line: dict) -> bool:
+    """Append one JSON line to the clear log (AC3). False when it was not written."""
+    handle = _open_log()
+    if handle is None:
+        return False
+    with handle:
+        return _append(handle, line)
 
 
 _KEY_RE = re.compile(r"^(?:([A-Za-z0-9_.-]+)/)?([A-Za-z0-9_.-]+)#([1-9]\d*)$")
@@ -624,32 +655,63 @@ def clear(key: str, reason: str, operator_said: str | None = None,
     if reason == "unreadable" and verdict != "unreadable":
         return refuse(f"{repo}#{issue} was read, so the unchecked form does not apply; use the "
                       f"checked form: {clear_command(f'{repo}#{issue}')}")
+    # AC3b: under the good-faith threat model the quote is the audit trail, not
+    # proof; nothing checks it against an operator message, and the log says so.
     extra = ({"detail": detail} if reason == "stale"
-             else {"read_error": detail, "operator_said": said})
-    spellings = {str(e.get("repo")) for e in records}
-    failed = [s for s in sorted(spellings) if discharge(s, issue) < 0]
-    if failed:
-        _log({**entry, **extra, "verdict": "clear-failed",
-              "detail": "a session file could not be rewritten"})
-        return 1, f"the record for {repo}#{issue} could not be cleared from every session file"
-    # P2-8: `cleared` is logged only after every removal succeeded.
-    done = f"cleared {repo}#{issue}: {detail if reason == 'stale' else 'operator-authorized, read failed'}"
-    if not _log({**entry, **extra, "verdict": "cleared"}):
-        return 0, f"{done} (warning: the clear log {_log_path()} could not be written)"
+             else {"read_error": detail, "operator_said": said,
+                   "operator_said_verified": False})
+    # Reforge pass-1 survivor 1: the removal is irreversible and its log line is
+    # the audit trail, so the log is opened BEFORE anything is removed; a log
+    # that cannot be opened refuses and keeps the record.
+    handle = _open_log()
+    if handle is None:
+        return 1, (f"refused: the clear log {_log_path()} cannot be written, so nothing is "
+                   f"cleared; the record for {repo}#{issue} is kept")
+    with handle:
+        spellings = {str(e.get("repo")) for e in records}
+        failed = [s for s in sorted(spellings) if discharge(s, issue) < 0]
+        if failed:
+            _append(handle, {**entry, **extra, "verdict": "clear-failed",
+                             "detail": "a session file could not be rewritten"})
+            return 1, f"the record for {repo}#{issue} could not be cleared from every session file"
+        # P2-8: `cleared` is logged only after every removal succeeded.
+        done = (f"cleared {repo}#{issue}: " + (detail if reason == "stale" else
+                f"read failed; operator-authorized by an unverified quote: {said!r}"))
+        if not _append(handle, {**entry, **extra, "verdict": "cleared"}):
+            return 1, (f"{done}, but the clear log {_log_path()} write failed after it opened; "
+                       f"the clear has no audit line")
     return 0, done
 
 
+def _argv_value(argv: list[str], flag: str) -> str | None:
+    """`--flag X` or `--flag=X` from raw argv; None when absent."""
+    for i, arg in enumerate(argv):
+        if arg == flag and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith(flag + "="):
+            return arg.split("=", 1)[1]
+    return None
+
+
 class _LoggingParser(argparse.ArgumentParser):
-    """P2-8: an argparse rejection is logged like any other refusal."""
+    """P2-8: an argparse rejection is logged like any other refusal, carrying
+    the key and reason from argv (reforge pass-1 survivor 2): argparse rejects
+    before `clear()` runs, so this is the only place they can be logged."""
+
+    raw_argv: list[str] = []
 
     def error(self, message):  # noqa: D401 -- argparse's own hook
         _log({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "session": session_id(), "verdict": "refused",
+              "key": _argv_value(self.raw_argv, "--key"),
+              "reason": _argv_value(self.raw_argv, "--reason"),
               "detail": f"usage: {message}"})
         super().error(message)
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    _LoggingParser.raw_argv = argv
     parser = _LoggingParser(
         prog="handoff_owed.py",
         description="The owed-handoff store's sanctioned clear (harmonic-forge#1691).")

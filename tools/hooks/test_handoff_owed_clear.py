@@ -21,8 +21,20 @@ import handoff_owed  # noqa: E402
 REPO = "vitalharmony/hrse"
 KEY = "vitalharmony/hrse#2615"
 RECORDED = calendar.timegm(time.strptime("2026-11-29T10:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
-HANDOFF = ("## Handoff\n\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc1234; "
-           "body-sha256=" + "0" * 64 + "; checks=body-validation,tier-set -->")
+FOOTER = ("<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc1234; "
+          "body-sha256=" + "0" * 64 + "; checks=body-validation,tier-set -->")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+import l1_post  # noqa: E402
+#: A posted handoff: every heading l1_post requires, then its footer.
+HANDOFF = ("## Handoff: x\n\n"
+           + "".join(f"### {h}\ncontent for {h}\n\n" for h in l1_post.HANDOFF_HEADINGS)
+           + FOOTER)
+
+
+def child_env() -> dict:
+    """The environment a test hands a child process: the child has no unittest
+    loaded, so the test marker goes down explicitly (reforge pass-1 survivor 5)."""
+    return {**os.environ, handoff_owed.TESTING_ENV: "1"}
 
 
 def _issue(state="open", created="2026-11-29T09:59:55Z", comments=()):
@@ -131,6 +143,21 @@ class StalenessMovedToClear(_Store):
                 self.assertIn("not stale", message)
                 self.assertEqual(self.owed(), 2)
 
+    def test_rf3_a_footer_without_a_handoff_body_is_not_a_posted_handoff(self):
+        """Reforge pass-1 survivor 3: the exact footer alone, or under a body
+        missing l1_post's required headings, discharges nothing."""
+        for body in (FOOTER, "\n\n" + FOOTER + "\n", "## Handoff\n\nbody\n\n" + FOOTER):
+            with self.subTest(body=body):
+                code, message = handoff_owed.clear(KEY, "stale", read=_issue(comments=[body]))
+                self.assertEqual(code, 1, message)
+                self.assertIn("not stale", message)
+                self.assertEqual(self.owed(), 2)
+
+    def test_rf3_a_full_handoff_body_with_its_footer_is_posted(self):
+        code, message = handoff_owed.clear(KEY, "stale", read=_issue(comments=[HANDOFF]))
+        self.assertEqual(code, 0, message)
+        self.assertIn("posted handoff", message)
+
     def test_the_message_shows_both_timestamps(self):
         code, message = handoff_owed.clear(KEY, "stale", read=_issue())
         self.assertEqual(code, 1)
@@ -157,6 +184,29 @@ class ClearLogOrdering(_Store):
         self.assertEqual(line["verdict"], "refused")
         self.assertIn("usage:", line["detail"])
 
+    def test_rf2_an_argparse_rejection_logs_its_key_and_reason(self):
+        """Reforge pass-1 survivor 2: the refusal line names what was asked."""
+        for argv in (["clear", "--key", KEY, "--reason", "bogus"],
+                     ["clear", f"--key={KEY}", "--reason=bogus"]):
+            with self.subTest(argv=argv):
+                (self.root / "handoff_owed.log").unlink(missing_ok=True)
+                with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                    handoff_owed.main(argv)
+                [line] = self.log()
+                self.assertEqual((line["key"], line["reason"]), (KEY, "bogus"))
+
+    def test_rf1_an_unwritable_log_refuses_and_keeps_the_record(self):
+        """Reforge pass-1 survivor 1: the log is the audit trail of an
+        irreversible removal, so a log that cannot be written refuses first."""
+        (self.root / "handoff_owed.log").mkdir()  # opening it to append fails
+        for reason, said, read in (("stale", None, _issue(state="closed")),
+                                   ("unreadable", "\"drop it\"", UNREADABLE)):
+            with self.subTest(reason=reason):
+                code, message = handoff_owed.clear(KEY, reason, said, read=read)
+                self.assertEqual(code, 1, message)
+                self.assertIn("cannot be written", message)
+                self.assertEqual(self.owed(), 2)
+
 
 class AC3bUnreadableClear(_Store):
     SAID = "\"drop the 2615 record, the read 404s\""
@@ -169,6 +219,17 @@ class AC3bUnreadableClear(_Store):
         self.assertEqual(line["verdict"], "cleared")
         self.assertEqual(line["operator_said"], self.SAID)
         self.assertIn("404", line["read_error"])
+
+    def test_rf4_the_quote_is_recorded_as_unverified(self):
+        """Reforge pass-1 survivor 4, AC3b: under the good-faith threat model
+        the quote is the audit trail, not proof, and both the message and the
+        log line say so rather than presenting it as checked authorization."""
+        code, message = handoff_owed.clear(KEY, "unreadable", self.SAID, read=UNREADABLE)
+        self.assertEqual(code, 0, message)
+        self.assertIn("unverified quote", message)
+        self.assertIn(self.SAID, message)
+        [line] = self.log()
+        self.assertIs(line["operator_said_verified"], False)
 
     def test_a_readable_issue_refuses_and_names_the_checked_form(self):
         code, message = handoff_owed.clear(KEY, "unreadable", self.SAID,
@@ -227,6 +288,34 @@ class AC5RealStoreGuard(unittest.TestCase):
         handoff_owed.clear(f"{REPO}#1", "stale", read=_issue(state="closed"))
         self.assertEqual(self.old.read_text(encoding="utf-8"), before)
         self.assertFalse((self.real.parent / "handoff_owed.log").exists())
+
+
+class RF5TestMarkerReachesEveryDestination(unittest.TestCase):
+    """Reforge pass-1 survivor 5: a log redirect nested under the real store is
+    refused, and a child process a test spawns carries the test marker."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.real = Path(tmp.name) / "handoff_owed"
+        self.real.mkdir()
+        nested = self.real / "nested" / "handoff_owed"
+        for name, value in (("REAL_OWED_DIR", self.real), ("OWED_DIR", nested)):
+            patcher = mock.patch.object(handoff_owed, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_a_log_nested_under_the_real_store_is_never_written(self):
+        self.assertFalse(handoff_owed._log({"verdict": "refused"}))
+        self.assertFalse((self.real / "nested" / "handoff_owed.log").exists())
+
+    def test_a_spawned_child_sees_the_test_marker(self):
+        import subprocess
+        probe = ("import sys; sys.path.insert(0, sys.argv[1]); import handoff_owed; "
+                 "print(handoff_owed._refuses_real_store())")
+        result = subprocess.run([sys.executable, "-c", probe, str(Path(__file__).resolve().parent)],
+                                capture_output=True, text=True, env=child_env(), check=False)
+        self.assertEqual(result.stdout.strip(), "True", result.stderr)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ does for `MARKER_DIR` — reassigning `Path.home()` would not reach it.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -303,10 +304,13 @@ class AC3ExceptionRequiresAReason(unittest.TestCase):
     """The exception is refused at the parser, before anything is filed."""
 
     def _run(self, *extra: str) -> subprocess.CompletedProcess:
+        # harmonic-forge#1691 reforge pass-1 survivor 5: the child has no
+        # unittest loaded, so the test marker is passed down explicitly.
         return subprocess.run(
             [sys.executable, str(GH_ISSUE), "--repo", REPO,
              "--title", "t", "--milestone", "Later", *extra],
-            capture_output=True, text=True)
+            capture_output=True, text=True,
+            env={**os.environ, handoff_owed.TESTING_ENV: "1"})
 
     def test_an_exception_without_a_reason_is_refused(self):
         result = self._run("--handoff-exception", "parent-epic")
