@@ -123,6 +123,21 @@ class StalenessMovedToClear(_Store):
         self.assertIn("20 min before the record", message)
         self.assertEqual(self.owed(), 0)
 
+    def test_the_tolerance_is_exactly_fifteen_minutes(self):
+        """Reforge pass-2 survivor (sticky-wicket PATCH): AC1's tolerance is
+        strictly more than 15 minutes, pinned at its own boundary. The
+        records sit at 10:00:00Z."""
+        for created in ("2026-11-29T09:45:01Z", "2026-11-29T09:45:00Z"):
+            with self.subTest(created=created):
+                code, message = handoff_owed.clear(KEY, "stale", read=_issue(created=created))
+                self.assertEqual(code, 1, message)
+                self.assertIn("not stale", message)
+                self.assertEqual(self.owed(), 2)
+        code, message = handoff_owed.clear(KEY, "stale",
+                                           read=_issue(created="2026-11-29T09:44:59Z"))
+        self.assertEqual(code, 0, message)
+        self.assertEqual(self.owed(), 0)
+
     def test_a_raising_or_empty_reader_clears_nothing(self):
         def boom(repo, issue, timeout):
             raise RuntimeError("offline")
