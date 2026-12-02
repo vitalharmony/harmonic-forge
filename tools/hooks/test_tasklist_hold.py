@@ -180,6 +180,11 @@ class PreToolUse(Base):
             verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
         self.assertEqual(verdict, "deny")
         self.assertIn("could not be read", reason)
+        # Post-verdict survivor (D111): main's whole deny, every clause.
+        self.assertTrue(reason.startswith("F1112's state could not be read ("), reason)
+        self.assertTrue(reason.endswith(
+            f"), so its last task-list entry stays. Update it to \"{hold.SHAPE}\" instead."),
+            reason)
         for text in ("F1112 — closed", "never infer", "harmonicarchitect"):
             self.assertNotIn(text, reason)
 
@@ -202,6 +207,11 @@ class PreToolUse(Base):
         # what AC1 delivers, so it is pinned exactly, every clause at once, and
         # main's text stays its unchanged prefix (AC1 still denies, AC3).
         self.assertTrue(reason.startswith("D11's state could not be read ("), reason)
+        # Post-verdict survivor (D111): main's middle clause is pinned whole too.
+        self.assertIn(
+            f"), so its last task-list entry stays. Update it to \"{hold.SHAPE}\" instead. "
+            "D11's state cannot be read here",
+            reason)
         self.assertIn(
             "instead. D11's state cannot be read here, so rename it to \"D11 — closed\" "
             "only when the subject was never an issue (an operator decision ID shares the "
