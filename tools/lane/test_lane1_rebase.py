@@ -896,6 +896,26 @@ class SpecAndRetestAdmissionTests(_Fixture):
         self.assertEqual(self.run_captured()[0], 4)
         self.assertEqual(self.origin_branch(), self.branch_sha)
 
+    def test_a_spec_after_an_unruled_fail_names_the_report_and_the_ways_out(self):
+        """Pitch-inspection item 2: the newest comment is the spec, so the
+        exit-4 message names the unruled report (101) and both ways out; a
+        FAIL with no spec after it keeps the generic message."""
+        def stderr_of():
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                self.assertEqual(self.run_main(), 4)
+            return err.getvalue()
+        self.advance_main()
+        self.thread(L2D, gate("FAIL", self.branch_sha), SPEC)
+        err = stderr_of()
+        self.assertIn("follows gate report 101", err)
+        self.assertIn("--kind retest --gate-result 101", err)
+        self.assertIn("rework", err)
+        self.thread(L2D, gate("FAIL", self.branch_sha))
+        err = stderr_of()
+        self.assertIn("newest lane marker on #", err)
+        self.assertNotIn("follows gate report", err)
+
     def test_a_spec_after_a_ruled_fail_is_admitted(self):
         """D's control: FAIL, retest naming it, then a spec."""
         self.thread(L2D, gate("FAIL", self.branch_sha), retest(101, self.branch_sha), SPEC)

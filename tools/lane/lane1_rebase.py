@@ -178,7 +178,7 @@ def run_task(prep: Path, task: str,
         return subprocess.CompletedProcess(["mise", "run", task], 127, "", str(exc))
 
 
-def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
+def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) -> str | None:
     """`lane.detail` of the issue's newest classified comment, e.g.
     `l2.done`, read with the belt's own classifier so the two cannot drift.
     A Lane 3 gate report (`_classify` == `('l3', 'gate-result')`: footer
@@ -193,7 +193,11 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
     spec does not replace it as the marker, so a spec after an unruled FAIL
     still exits 4 (AC3/AC4's invariant governs AC1). A `discussion` from any
     lane is no transition (`watch.KIND_OWNER["discussion"]` is None) and is
-    skipped, as the belt skips it (mechanism E)."""
+    skipped, as the belt skips it (mechanism E).
+
+    `hidden`, when given, receives the unruled report a Lane 3 spec followed
+    when the result is `l3.gate-result` for that reason, so the exit-4
+    message can name it (pitch-inspection item 2)."""
     watch = _watch()
     gate_ci = _gate_ci()
     comments = watch._fetch_all_comments(repo_slug(repo_dir), issue)
@@ -202,6 +206,7 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
     newest = None
     gated_from = None  # the SHA the newest PASS gated, once a carry-forward moved it
     unruled = None  # harmonic-forge#1694: the newest non-PASS gate report no ruling answered
+    spec_after_unruled = False  # a Lane 3 spec was skipped because `unruled` was set
     for comment in comments:
         body = comment.get("body") or ""
         found = watch._classify(body)
@@ -219,6 +224,7 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
             if found == ("l3", "gate-result"):
                 gated_from = None
                 unruled = None
+                spec_after_unruled = False
                 if gate_ci.verdict_of(body) == "PASS":
                     newest = f"l3.pass:{gate_ci.gated_sha(body) or ''}"
                 else:
@@ -259,6 +265,7 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
             # harmonic-forge#1694 mechanism D (operator ruling D107): a Lane 3
             # spec after an unruled non-PASS report does not hide it.
             if lane == "l3" and detail == "spec" and unruled is not None:
+                spec_after_unruled = True
                 continue
             # sticky-wicket PATCH (F1018 pass 2): Lane 1's own posts after the
             # L2D (ready-for-l3, AE, sweep, discussion) do not change the
@@ -278,6 +285,9 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
             # Lane 2).
             if newest in ("l1.rework", "l2.done"):
                 unruled = None
+    if (hidden is not None and newest == "l3.gate-result"
+            and unruled is not None and spec_after_unruled):
+        hidden.append(unruled)
     return newest
 
 
@@ -295,13 +305,11 @@ def _retest_names(body: str) -> int | None:
 
 def _unedited(comment: dict) -> bool:
     """harmonic-forge#1694 mechanism B (operator ruling D108): GitHub's own
-    record shows the comment unedited -- `created_at` and `updated_at` both
-    readable and `updated_at` not after `created_at`. Fails closed."""
+    record shows the comment unedited (`_carry_forward.unedited`, the reader
+    `_retest.validate` also uses). Fails closed."""
     sys.path.insert(0, str(_GH))
     import _carry_forward  # noqa: PLC0415
-    created = _carry_forward._when(comment.get("created_at"))
-    updated = _carry_forward._when(comment.get("updated_at"))
-    return created is not None and updated is not None and not updated > created
+    return _carry_forward.unedited(comment)
 
 
 def _carry_forward_intact(comment: dict) -> bool:
@@ -419,13 +427,23 @@ def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str
     # must be #issue's own (`feat|fix/<issue>-...`), never another issue's.
     if not re.match(rf"(?:feat|fix)/{issue}-", branch):
         raise Exit(4, f"{branch} is not #{issue}'s branch (expected feat/{issue}-... or fix/{issue}-...)")
-    marker = newest_lane_marker(repo_dir, issue)
+    hidden: list = []
+    marker = newest_lane_marker(repo_dir, issue, hidden)
     passed = None
     if marker and marker.startswith("l3.pass:"):
         passed = marker.split(":", 1)[1]
         if not _pass_covers(repo_dir, issue, old, passed):
             raise Exit(4, f"the Lane 3 PASS on #{issue} names {passed[:12] or 'no SHA'}, "
                           f"not the branch head {old[:12]}")
+    elif marker not in ADMITTED and hidden:
+        # Pitch-inspection item 2: the newest comment is the spec, so name the
+        # unruled report it does not hide and the two ways out.
+        report = hidden[0].get("id")
+        raise Exit(4, f"a Lane 3 spec on #{issue} follows gate report {report}, a non-PASS "
+                      f"verdict no ruling has answered, so the newest lane marker is still "
+                      f"'l3.gate-result'. Either record the operator's Retest ruling "
+                      f"(`l1_post.py --kind retest --gate-result {report}`) or send the "
+                      f"branch back to Lane 2 with a Lane 1 rework")
     elif marker not in ADMITTED:
         raise Exit(4, f"newest lane marker on #{issue} is {marker!r}, not one of "
                       f"{', '.join(repr(m) for m in ADMITTED)} or a Lane 3 PASS on the branch head")

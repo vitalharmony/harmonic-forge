@@ -41,7 +41,11 @@ SHA = "c" * 40
 OTHER = "d" * 40
 
 
-def gate(comment_id, verdict, sha=SHA, *, poster="LANE3", digest=True, edited=False):
+AT = "2026-11-30T00:00:00Z"
+
+
+def gate(comment_id, verdict, sha=SHA, *, poster="LANE3", digest=True, edited=False,
+         github_edited=False):
     head_sha = f"Head-SHA: `{sha}`\n" if sha else ""
     prefix = (f"## Lane 3 Gate Results — {verdict}\n\n**Verdict:** {verdict}\n"
               f"{head_sha}CI: green\n\nTCs ran.")
@@ -49,7 +53,9 @@ def gate(comment_id, verdict, sha=SHA, *, poster="LANE3", digest=True, edited=Fa
     body = f"{prefix}\n\n<!-- l1-post v1; kind=gate-result; posted-by={poster};{field} -->\n"
     if edited:
         body = body.replace("TCs ran.", "TCs ran twice.")
-    return {"id": comment_id, "body": body}
+    # GitHub's own edit record (harmonic-forge#1694 mechanism B).
+    updated = "2026-11-30T01:00:00Z" if github_edited else AT
+    return {"id": comment_id, "body": body, "created_at": AT, "updated_at": updated}
 
 
 RETEST_BODY = ("## Retest: F7 -- TC3's expectation was wrong\n\n"
@@ -94,6 +100,18 @@ class ValidateTests(unittest.TestCase):
     def test_an_edited_report_is_refused(self):
         found = self.refusals([gate(10, "FAIL", edited=True)])
         self.assertTrue(any("edited" in r or "not a Lane 3 gate report" in r for r in found), found)
+
+    def test_a_report_github_shows_edited_is_refused(self):
+        """Pitch-inspection item 1 (R-0419): the producer refuses what
+        `lane1_rebase` would never admit -- a report whose footer and digest
+        are intact but whose `updated_at` is after its `created_at`, or whose
+        timestamps are unreadable. Dropping the check accepts both."""
+        found = self.refusals([gate(10, "FAIL", github_edited=True)])
+        self.assertTrue(any("10 is not shown unedited by GitHub" in r for r in found), found)
+        report = gate(10, "FAIL")
+        del report["updated_at"]
+        found = self.refusals([report])
+        self.assertTrue(any("10 is not shown unedited by GitHub" in r for r in found), found)
 
     def test_a_comment_not_on_the_issue_is_refused(self):
         found = self.refusals([gate(11, "FAIL")])

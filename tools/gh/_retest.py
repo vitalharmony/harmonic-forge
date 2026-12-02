@@ -32,6 +32,7 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
+import _carry_forward  # noqa: E402
 import check_lane3_ready as clr  # noqa: E402
 import gate_ci  # noqa: E402
 
@@ -80,6 +81,13 @@ def validate(comments: list[dict] | None, gate_result_id: int, sha: str) -> list
                    "so it cannot be shown unedited")
     elif not clr.verify_body_sha256(report):
         out.append(f"comment {gate_result_id} was edited after it was posted (body-sha256 mismatch)")
+    # Pitch-inspection item 1 (R-0419): the producer checks what the consumer
+    # checks. `lane1_rebase` admits a retest only when GitHub shows the named
+    # report unedited, so a retest naming an edited one could never admit.
+    if not _carry_forward.unedited(report):
+        out.append(f"comment {gate_result_id} is not shown unedited by GitHub "
+                   f"(updated_at {report.get('updated_at')!r}, created_at "
+                   f"{report.get('created_at')!r}), so no retest naming it can admit the branch")
     verdict = gate_ci.verdict_of(body)
     if verdict not in RULED_VERDICTS:
         out.append(f"comment {gate_result_id}'s verdict is {verdict or 'unreadable'}, "
