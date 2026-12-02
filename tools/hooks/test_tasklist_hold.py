@@ -605,6 +605,8 @@ class OwedAtStop(Base):
         for owner in ("`operator`", "`lane2`", "`lane3`", "`ci`", "`bg` with its `bg_ref`"):
             self.assertIn(owner, reason)
         self.assertIn("`waiting on` in its subject", reason)
+        # Pending-only: no in_progress section, so no line pointing at one.
+        self.assertNotIn("each in_progress entry above", reason)
 
     def test_a_lane_owned_entry_reading_waiting_on_still_blocks(self):
         """AC1: the owner decides, never the subject's `waiting on` text."""
