@@ -611,8 +611,14 @@ def carried(receipt: dict | None) -> dict:
     fields = {"pass_history": passes, "pass_count": len(current(passes))} if passes else {}
     epoch = max((int(p.get("epoch") or 0) for p in passes), default=0)
     cluster = _mechanism_cluster(receipt, epoch)
+    # harmonic-forge#1711 (pass-1 cluster PATCH): a planned receipt's plan time
+    # survives every rewrite that keeps it planned (cluster and post verdicts),
+    # or --complete would read it as a pre-#1711 receipt and skip the check.
+    planned_at = (receipt or {}).get("planned_at")
+    keep = (receipt or {}).get("status") == "planned" and isinstance(planned_at, str)
     return {**fields, **_post_verdict(receipt),
-            **({"mechanism_cluster": cluster} if cluster else {})}
+            **({"mechanism_cluster": cluster} if cluster else {}),
+            **({"planned_at": planned_at} if keep else {})}
 
 
 def _mechanism_cluster(receipt: dict | None, epoch: int) -> dict | None:

@@ -1270,8 +1270,23 @@ def plan(args: argparse.Namespace) -> int:
     # it must carry the pass history forward or the count would reset.
     # The tier the panel was sized at, so --complete (which is not given
     # --tier in the documented flow) labels its event with it (#889).
-    write_receipt(repo, args.issue, head_sha, size, status="planned",
-                  extra={**preclose_passes.carried(prior), "tier": tier or "unset"})
+    # harmonic-forge#1711: --complete refuses a findings file older than this.
+    # A re-plan at the same head (after a crash or compaction) keeps the first
+    # plan's time, so the panel's findings written between the two plans are
+    # not refused.
+    # A re-plan of a pre-#1711 planned receipt at the same head stays a legacy
+    # receipt with no time (pass-1 cluster PATCH, mechanism B): a fresh time
+    # there would refuse the findings this pass already wrote.
+    planned_at: str | None = datetime.now(timezone.utc).isoformat()
+    if (isinstance(prior, dict) and prior.get("status") == "planned"
+            and preclose_passes.reviewed_head(prior) == head_sha):
+        kept = prior.get("planned_at")
+        planned_at = kept if isinstance(kept, str) else None
+    extra = {**preclose_passes.carried(prior), "tier": tier or "unset"}
+    extra.pop("planned_at", None)
+    if planned_at is not None:
+        extra["planned_at"] = planned_at
+    write_receipt(repo, args.issue, head_sha, size, status="planned", extra=extra)
     if new_event:
         preclose_enrollment.append(enrollment_file, new_event)
     return 0
@@ -1342,6 +1357,43 @@ def emit_shadow(repo: str, issue: int, head_sha: str, shadow: dict, labels: dict
               file=sys.stderr)
 
 
+def require_fresh_findings(args: argparse.Namespace, prior: dict | None) -> None:
+    """harmonic-forge#1711: refuse a findings file last written before this
+    pass's --plan (record 622: a refused compound call left the previous
+    pass's file in place, and the rerun recorded it). Nothing is recorded."""
+    # A plain forced --complete records the post-verdict check's findings file,
+    # written before the forced --plan (skills/preclose-check/SKILL.md, "A
+    # forced `--complete` records..."). --force --reforge runs its panel after
+    # its plan, so it is checked.
+    if args.force and not getattr(args, "reforge", False):
+        return
+    # A planned receipt written before harmonic-forge#1711 has no planned_at
+    # and gets no check.
+    if not (isinstance(prior, dict) and prior.get("status") == "planned"
+            and "planned_at" in prior):
+        return
+    raw = prior["planned_at"]
+    try:
+        planned_at = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        raise SystemExit(
+            f"preclose-check: --complete: cannot read the plan's planned_at {raw!r}; "
+            "re-run --plan. Nothing recorded.") from None
+    if planned_at.tzinfo is None:
+        planned_at = planned_at.replace(tzinfo=timezone.utc)
+    try:
+        mtime = os.stat(args.findings).st_mtime
+    except OSError:
+        return  # load_findings refuses a missing file
+    written = datetime.fromtimestamp(mtime, timezone.utc)
+    if written < planned_at:
+        raise SystemExit(
+            f"preclose-check: --complete: the findings file {args.findings} was last written "
+            f"{written.isoformat()}, before this pass's --plan at {planned_at.isoformat()}; it is "
+            "a previous pass's findings (record 622 shape). Write this pass's findings, then "
+            "re-run --complete. Nothing recorded.")
+
+
 @serialized_receipt
 def complete(args: argparse.Namespace) -> int:
     """Mark the pass done -- separate from planning, on purpose.
@@ -1370,6 +1422,7 @@ def complete(args: argparse.Namespace) -> int:
             "preclose-check: --complete needs --findings (the panel's findings, JSON) and one of "
             "--envelope/--not-triggered -- a pass is not complete until the cross-family gate "
             "has been evaluated (harmonic-forge#701).")
+    require_fresh_findings(args, prior)
     # harmonic-forge#1330 ruling 1: the declared model decides the merge gate,
     # so it is required here, before the cap check and any grant reservation.
     if getattr(args, "threat_model", None) not in preclose_passes.THREAT_MODELS:

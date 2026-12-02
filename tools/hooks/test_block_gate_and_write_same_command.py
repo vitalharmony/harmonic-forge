@@ -203,6 +203,23 @@ class Wire(unittest.TestCase):
         self.assertEqual(self.run_hook({"tool_name": "Bash", "tool_input": {"command": "ls"}}), {})
         self.assertEqual(self.run_hook({"tool_name": "Read", "tool_input": {}}), {})
 
+    def test_1711_an_allowed_command_with_no_cwd_runs_from_a_deleted_directory(self):
+        """Post-verdict survivor (D106): with no payload cwd, main never calls
+        os.getcwd() for a command decide allows, so a deleted working directory
+        cannot crash the hook into its onFailure block."""
+        import os  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+        gone = tempfile.mkdtemp()
+        script = (f"import os, sys, subprocess; os.chdir({gone!r}); os.rmdir({gone!r}); "
+                  f"sys.exit(subprocess.run([sys.executable, {str(HOOK)!r}], "
+                  f"input=sys.stdin.read(), text=True).returncode)")
+        out = subprocess.run([sys.executable, "-c", script],
+                             input=json.dumps({"tool_name": "Bash",
+                                               "tool_input": {"command": "ls"}}),
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {})
+
     def test_bad_json_allows(self):
         out = subprocess.run([sys.executable, str(HOOK)], input="not json",
                              capture_output=True, text=True, check=True)
@@ -390,10 +407,73 @@ class MaskedGate1368(unittest.TestCase):
                               ("mise run check | head -20", "mise run check"),
                               ("ruff check x |& tail -5", "ruff check")):
             with self.subTest(command=command):
-                reason = hook.decide(command)
+                reason = hook.decide(command, cwd="/work/tree")
                 self.assertIsNotNone(reason)
                 self.assertIn(f"`{gate}`", reason)
                 self.assertIn("harmonic-forge#1368", reason)
+                # harmonic-forge#1711 AC2: the deny names the split form and says
+                # the whole call was refused.
+                self.assertIn("2>&1", reason)
+                self.assertIn("separate call", reason)
+                self.assertIn("Nothing in this call ran", reason)
+                slug = gate.replace(" ", "-")
+                log = f"/work/tree/.claude/cache/{slug}.log"
+                # Pass-1 cluster PATCH (mechanism D): the split form is the denied
+                # command as written, never the gate's display label as a command;
+                # pass-2 PATCH: the log is named by one absolute path from cwd.
+                self.assertIn("run `mkdir -p /work/tree/.claude/cache`", reason)
+                self.assertIn("the denied gate command exactly as you wrote it, minus "
+                              f"the pipe, with `> {log} 2>&1` appended", reason)
+                self.assertNotIn(f"&& {gate} …", reason)
+                # Mechanism C: no repo-specific gitignore claim; the log is removed
+                # before a commit or preclose step in every repo.
+                self.assertNotIn("gitignored", reason)
+                self.assertIn(f"delete it (`rm {log}`) before any commit or preclose step",
+                              reason)
+
+    def test_1711_the_split_form_runs_after_a_cd_into_a_subdirectory(self):
+        """Pass-2 sticky-wicket PATCH: following the advice literally, for a denied
+        command that cds first, runs the gate, keeps its exit code, writes the log
+        named in the deny, and the named rm removes it."""
+        import os  # noqa: PLC0415
+        import re  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "sub"))
+            reason = hook.decide("cd sub && pytest -q | tail -5", cwd=root)
+            mkdir = re.search(r"run `(mkdir -p [^`]+)`", reason).group(1)
+            redirect = re.search(r"with `(> [^`]+ 2>&1)` appended", reason).group(1)
+            remove = re.search(r"delete it \(`(rm [^`]+)`\)", reason).group(1)
+            log = os.path.join(root, ".claude", "cache", "pytest.log")
+            self.assertIn(log, redirect)
+            self.assertIn(log, remove)
+            subprocess.run(["sh", "-c", mkdir], cwd=root, check=True)
+            ran = subprocess.run(["sh", "-c", f"cd sub && sh -c 'echo ran; exit 3' {redirect}"],
+                                 cwd=root)
+            self.assertEqual(ran.returncode, 3)
+            self.assertIn("ran", Path(log).read_text())
+            subprocess.run(["sh", "-c", remove], cwd=root, check=True)
+            self.assertFalse(os.path.exists(log))
+
+    def test_1711_a_script_gate_is_never_named_by_its_label_alone(self):
+        """Pass-1 cluster PATCH (mechanism D): a gate run through an interpreter
+        and a path is never told to run its bare script name, which exits 127."""
+        reason = hook.decide("python3 tools/gh/preclose_check.py --complete --findings "
+                             "f.json | tail -3")
+        self.assertIsNotNone(reason)
+        self.assertNotIn("&& preclose_check.py", reason)
+        self.assertNotIn("run `preclose_check.py", reason)
+        self.assertIn("exactly as you wrote it", reason)
+
+    def test_ac1711_the_named_split_form_is_itself_allowed(self):
+        """harmonic-forge#1711: the split form the deny names passes the guard."""
+        for command in ("mkdir -p .claude/cache && mise run check > "
+                        ".claude/cache/mise-run-check.log 2>&1",
+                        "mkdir -p .claude/cache && python3 tools/gh/preclose_check.py "
+                        "--complete --findings f.json > .claude/cache/x.log 2>&1",
+                        "tail -n 40 .claude/cache/mise-run-check.log"):
+            with self.subTest(command=command):
+                self.assertIsNone(hook.decide(command))
 
     def test_ac2_pipefail_does_not_exempt(self):
         """REFORGE (issuecomment-6882876419): there is no pipefail exemption."""

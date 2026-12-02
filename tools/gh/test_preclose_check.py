@@ -17,7 +17,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from datetime import datetime
 from unittest import mock
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -149,10 +151,12 @@ class ScratchRepo(unittest.TestCase):
 
     def complete(self, findings: list | None = None, envelope_label: str | None = CROSS,
                  not_triggered: bool = False, cross_family: bool = False,
-                 force: bool = False, threat_model: str = "good-faith") -> str:
+                 force: bool = False, threat_model: str = "good-faith",
+                 findings_path: str | None = None) -> str:
         """harmonic-forge#701: a completion carries the panel's findings and an
         envelope (or --not-triggered); the label is computed from it. Default:
-        a silent panel, cross-family taken."""
+        a silent panel, cross-family taken. harmonic-forge#1711: findings_path
+        completes with an existing findings file instead of a fresh one."""
         findings = [] if findings is None else findings
         envelope = None
         if not not_triggered:
@@ -175,7 +179,8 @@ class ScratchRepo(unittest.TestCase):
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             preclose.complete(_Args(repo="vitalharmony/hrse", issue=1208, base="base", head="HEAD",
-                                    findings=self.findings_file(findings), envelope=envelope,
+                                    findings=findings_path or self.findings_file(findings),
+                                    envelope=envelope,
                                     not_triggered=not_triggered, cross_family=cross_family,
                                     force=force, threat_model=threat_model))
         return buffer.getvalue()
@@ -2001,6 +2006,136 @@ class BranchHeadGuard(ScratchRepo):
             self.complete()
         except SystemExit as exc:
             self.assertNotIn("the plan targeted", str(exc))
+
+    # harmonic-forge#1711 AC1: a findings file older than the pass's --plan.
+
+    def planned_at(self) -> str:
+        return json.loads(self.receipt_bytes())["planned_at"]
+
+    def complete_with(self, path: str) -> str:
+        return self.complete(findings_path=path)
+
+    def rewrite_receipt(self, **changes) -> None:
+        path = preclose.receipt_path("vitalharmony/hrse", 1208)
+        receipt = json.loads(path.read_text())
+        for key, value in changes.items():
+            if value is None:
+                receipt.pop(key, None)
+            else:
+                receipt[key] = value
+        path.write_text(json.dumps(receipt))
+
+    def test_1711_record_622_shape_stale_findings_are_refused_and_record_nothing(self) -> None:
+        # A previous pass's findings file left in place (the refused compound
+        # write never rewrote it), then --complete after this pass's --plan.
+        self.commit("scripts/tool.py")
+        stale = self.findings_file([{"anchor": "a.py:1", "scenario": "s", "mechanism": "m"}])
+        old = time.time() - 60
+        os.utime(stale, (old, old))
+        self.plan()
+        before = self.receipt_bytes()
+        with self.assertRaises(SystemExit) as refused:
+            self.complete_with(stale)
+        text = str(refused.exception)
+        self.assertIn(stale, text)
+        self.assertIn("before this pass's --plan", text)
+        self.assertIn(self.planned_at(), text)
+        self.assertIn("Nothing recorded", text)
+        self.assertEqual(self.receipt_bytes(), before)
+
+    def test_1711_findings_written_after_the_plan_record(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        fresh = self.findings_file([])
+        later = datetime.fromisoformat(self.planned_at()).timestamp() + 1
+        os.utime(fresh, (later, later))
+        self.assertIn("recorded pass 1", self.complete_with(fresh))
+
+    def test_1711_same_head_replan_keeps_the_first_plan_time(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        first = self.planned_at()
+        between = self.findings_file([])
+        stamp = datetime.fromisoformat(first).timestamp() + 1
+        os.utime(between, (stamp, stamp))
+        time.sleep(0.01)
+        self.plan()
+        self.assertEqual(self.planned_at(), first)
+        self.assertIn("recorded pass 1", self.complete_with(between))
+
+    def test_1711_a_plan_at_another_head_writes_a_fresh_time(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        first = self.planned_at()
+        self.commit("scripts/other.py")
+        time.sleep(0.01)
+        self.plan()
+        self.assertNotEqual(self.planned_at(), first)
+        self.assertGreater(datetime.fromisoformat(self.planned_at()),
+                           datetime.fromisoformat(first))
+
+    def test_1711_a_legacy_planned_receipt_has_no_staleness_check(self) -> None:
+        self.commit("scripts/tool.py")
+        stale = self.findings_file([])
+        old = time.time() - 60
+        os.utime(stale, (old, old))
+        self.plan()
+        self.rewrite_receipt(planned_at=None)
+        self.assertNotIn("planned_at", json.loads(self.receipt_bytes()))
+        self.assertIn("recorded pass 1", self.complete_with(stale))
+
+    def rewrite_as_verdict_writers_do(self) -> None:
+        """What --cluster-verdict and --post-verdict do to a planned receipt:
+        keep its status and rebuild the rest from carried() (pass-1 cluster
+        PATCH, mechanism A)."""
+        prior = json.loads(self.receipt_bytes())
+        preclose.write_receipt("vitalharmony/hrse", 1208, preclose.preclose_passes.reviewed_head(prior),
+                               prior.get("refuters", 0), status=prior["status"],
+                               extra=preclose.preclose_passes.carried(prior))
+
+    def test_1711_a_verdict_rewrite_keeps_planned_at_so_stale_findings_stay_refused(self) -> None:
+        self.commit("scripts/tool.py")
+        stale = self.findings_file([{"anchor": "a.py:1", "scenario": "s", "mechanism": "m"}])
+        old = time.time() - 60
+        os.utime(stale, (old, old))
+        self.plan()
+        first = self.planned_at()
+        self.rewrite_as_verdict_writers_do()
+        self.assertEqual(self.planned_at(), first)
+        with self.assertRaises(SystemExit) as refused:
+            self.complete_with(stale)
+        self.assertIn("before this pass's --plan", str(refused.exception))
+
+    def test_1711_carried_keeps_planned_at_only_on_a_planned_receipt(self) -> None:
+        carried = preclose.preclose_passes.carried
+        stamp = "2026-12-01T00:00:00+00:00"
+        self.assertEqual(carried({"status": "planned", "planned_at": stamp}).get("planned_at"), stamp)
+        self.assertNotIn("planned_at", carried({"status": "complete", "planned_at": stamp}))
+        self.assertNotIn("planned_at", carried({"status": "planned"}))
+
+    def test_1711_a_legacy_replan_at_the_same_head_stays_legacy(self) -> None:
+        """Pass-1 cluster PATCH, mechanism B: a pre-#1711 planned receipt re-planned
+        at the same head gets no fresh time, so this pass's findings record."""
+        self.commit("scripts/tool.py")
+        self.plan()
+        self.rewrite_receipt(planned_at=None)
+        written = self.findings_file([])
+        time.sleep(0.01)
+        self.plan()
+        self.assertNotIn("planned_at", json.loads(self.receipt_bytes()))
+        self.assertIn("recorded pass 1", self.complete_with(written))
+
+    def test_1711_an_unreadable_planned_at_is_refused_and_records_nothing(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        self.rewrite_receipt(planned_at="garbage")
+        before = self.receipt_bytes()
+        with self.assertRaises(SystemExit) as refused:
+            self.complete_with(self.findings_file([]))
+        text = str(refused.exception)
+        self.assertIn("cannot read the plan's planned_at", text)
+        self.assertIn("Nothing recorded", text)
+        self.assertEqual(self.receipt_bytes(), before)
 
     def post_verdict_args(self) -> argparse.Namespace:
         return argparse.Namespace(repo="vitalharmony/hrse", issue=1208, base="HEAD", head="HEAD",
