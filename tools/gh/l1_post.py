@@ -2194,21 +2194,28 @@ def _adds_a_file(line: str) -> bool:
 
 
 def _affected_table_rows(section: str) -> list[str]:
-    """The Affected Files section's table rows (harmonic-forge#1718 preclose pass 1,
-    mechanism C). The section is read through `markdown_strip.visible_text`
-    (#1103's reader), so fenced, quoted and indented-code examples are gone; only
-    lines starting with `|` count, so prose like `a | b | Create` is not a row;
-    and only the first contiguous block of such lines is the table, so a later
-    `<!-- … -->` or prose example holding a row is not read.
-    Accepted residual (good faith, as #838/#920 ruled no comment lexing): an
-    HTML-commented row-shaped example placed *before* the real table is read as
-    the table."""
+    """The Affected Files section's table rows (harmonic-forge#1718). The section
+    is read through `markdown_strip.visible_text` (#1103's reader), so fenced,
+    quoted and indented-code examples are gone; only lines starting with `|`
+    count, so prose like `a | b | Create` is not a row. Every such line counts,
+    in any table, in any position, under any `####` sub-heading or label line:
+    a positional rule ("the first table is the table") fails open on a Create
+    row in a later table, and this reader fails toward refusal (#920).
+    Several tables: columns are read by position as the template's
+    `File | Lines | Change type`. A table with a different column layout is
+    read the same way, and a row with fewer than 3 cells never fires; that is
+    an accepted good-faith residual, like a bullet-form section. No header
+    mapping: it would grow the parsing.
+    Commented example rows count. HTML comments are not stripped: a regex
+    stripper reads `` `<!--` `` in an inline code span as an unclosed comment
+    and blanks every later row (a fail-open); #920 and #1502 ruled against
+    comment lexing; and `_route_snapshot.affected_files` reads this section the
+    same way, so trigger 6 and the route snapshot agree on what was declared.
+    The cost of a commented Create row is one pitch-inspection run."""
     rows: list[str] = []
     for line in markdown_strip.visible_text(section).splitlines():
         if line.strip().startswith("|"):
             rows.append(line)
-        elif rows:
-            break
     return rows
 
 

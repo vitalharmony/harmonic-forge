@@ -37,6 +37,14 @@ def handoff(external: str, affected: str) -> str:
             "### Root Cause / Entry Point\nfiller\n")
 
 
+def raw_handoff(external: str, affected: str) -> str:
+    """`handoff` without the leading table header, for fixtures that put
+    something before the table."""
+    return (f"### Affected Files\n{affected}\n"
+            f"### External Equivalents\n{external}\n"
+            "### Root Cause / Entry Point\nfiller\n")
+
+
 class Base(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -110,6 +118,21 @@ class TriggerSixTests(Base):
         pitch_receipt.consume(REPO, ISSUE, "https://example.test/c/1")
         self.assertIn("no verdict is recorded", self.refused(handoff(NOT_A_BUILD, CREATE_ROW)))
 
+    def test_a_create_row_in_a_second_table_needs_a_verdict(self) -> None:
+        """Every visible table is read, not only the first (pass-2 mechanism A)."""
+        self.assertIn("no verdict is recorded", self.refused(handoff(
+            NOT_A_BUILD, ESCAPED + MODIFY_ROWS + "\n#### Tests\n" + HEADER + CREATE_ROW)))
+
+    def test_a_create_table_after_a_commented_example_needs_a_verdict(self) -> None:
+        self.assertIn("no verdict is recorded", self.refused(raw_handoff(
+            NOT_A_BUILD, "<!--\n" + HEADER + MODIFY_ROWS + "-->\n\n" + HEADER + CREATE_ROW)))
+
+    def test_a_commented_create_row_counts_as_a_row(self) -> None:
+        """HTML comments are not stripped (#920, #1502): a commented Create row is
+        a row, failing toward refusal."""
+        self.assertIn("no verdict is recorded", self.refused(handoff(
+            NOT_A_BUILD, ESCAPED + MODIFY_ROWS + "\n<!--\n" + CREATE_ROW + "-->\n")))
+
     def test_labels_are_not_read(self) -> None:
         """Whatever the labels: the check never asks for them."""
         with patch.object(post, "issue_labels", side_effect=AssertionError("labels read")):
@@ -148,14 +171,20 @@ class TodaysDecisionTests(Base):
             f"verdict goes to the operator (R-0239), and the ruling is recorded with:\n  {command}")
         self.assertIsNone(pitch_receipt.refusal(REPO, ISSUE, {"bug"}))
 
-    # Mechanism C: only the section's first visible table is read.
+    # Row scope: every visible pipe-leading line counts; fenced and indented-code
+    # examples are not visible. Each exclusion has a fixture only it excludes.
 
     def test_a_fenced_create_row_after_a_modify_only_table_passes(self) -> None:
         self.passes(handoff(NOT_A_BUILD, ESCAPED + MODIFY_ROWS
                             + "\nFor example:\n```\n" + CREATE_ROW + "```\n"))
 
-    def test_a_commented_create_row_after_a_modify_only_table_passes(self) -> None:
-        self.passes(handoff(NOT_A_BUILD, ESCAPED + MODIFY_ROWS + "\n<!--\n" + CREATE_ROW + "-->\n"))
+    def test_a_fenced_create_row_before_a_modify_only_table_passes(self) -> None:
+        self.passes(raw_handoff(NOT_A_BUILD, "For example:\n```\n" + CREATE_ROW + "```\n\n"
+                                + HEADER + ESCAPED + MODIFY_ROWS))
+
+    def test_an_indented_code_create_row_before_a_modify_only_table_passes(self) -> None:
+        self.passes(raw_handoff(NOT_A_BUILD, "For example:\n\n    " + CREATE_ROW + "\n"
+                                + HEADER + ESCAPED + MODIFY_ROWS))
 
     def test_a_prose_line_with_pipes_is_not_a_row(self) -> None:
         self.passes(f"### Affected Files\nsee a | b | Create — x\n\n{HEADER}{MODIFY_ROWS}\n"
