@@ -161,6 +161,26 @@ def posted_targets(command: str, cwd_repo) -> list[tuple[str, int]]:
     return targets
 
 
+def _is_prompt_block(block) -> bool:
+    """A well-formed prompt block (harmonic-forge#1719 survivors 6 and 12,
+    operator D96): a dict with a non-empty string `type` other than
+    `tool_result`, where a `text` block carries a string `text` and an
+    `image` block a dict `source`. An unknown but well-formed type counts, so
+    a new prompt block type ends the turn: reading past a real prompt would
+    let scan_turn's other readers (require_probed_operator_commands,
+    tier_downshift_reminder) fail toward silence."""
+    if not isinstance(block, dict):
+        return False
+    kind = block.get("type")
+    if not isinstance(kind, str) or not kind or kind == "tool_result":
+        return False
+    if kind == "text":
+        return isinstance(block.get("text"), str)
+    if kind == "image":
+        return isinstance(block.get("source"), dict)
+    return True  # D96
+
+
 def _is_turn_start(entry: dict) -> bool:
     if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
         return False
@@ -168,7 +188,10 @@ def _is_turn_start(entry: dict) -> bool:
     if isinstance(content, str):
         return True
     if isinstance(content, list):
-        return not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+        # harmonic-forge#1719 D80-2, D94: only a non-empty list of prompt
+        # blocks is a turn start. Anything else is a malformed record; the scan
+        # reads past it (toward a report) instead of stopping.
+        return bool(content) and all(_is_prompt_block(b) for b in content)
     return False
 
 
@@ -306,17 +329,31 @@ def _repl_model(start_uuid: str, by_uuid: dict[str, dict]) -> str | None:
     return None
 
 
-# Leading zeros are outside the 10-digit cap (harmonic-forge#1647 D71): the
-# cap bounds the integer, so `00000000999` is issue 999, and an 11-digit
-# number with no leading zero is still out of range.
+# Leading zeros are outside the 10-digit cap in both regexes below
+# (harmonic-forge#1647 D71, harmonic-forge#1719): the cap bounds the integer,
+# so `00000000999` is issue 999, and an 11-digit number with no leading zero is
+# still out of range. `gh issue comment` also takes one optional quote before
+# the number, so `'999'` and `"00000000999"` read as issue 999 (#1719 AC1).
 _GH_COMMENT_SEGMENT_RE = re.compile(
-    r"gh\s+issue\s+comment\s+(?:\S*/issues/)?0*(\d{1,10})\b")
+    r"gh\s+issue\s+comment\s+['\"]?(?:\S*/issues/)?0*(\d{1,10})\b")
+# A `gh api` POST flag (harmonic-forge#1719 survivor 9): `--method POST`,
+# `--method=POST`, `-X POST`, `-XPOST`, `-X=POST`, any of them quoted and in any
+# case, or a field flag, `-f x`/`-fx` included. Matched anywhere in the segment,
+# before or after the path. No method is read as a non-POST: an explicit-method
+# read with fields is an accepted false report (operator D94, like D81's).
+_GH_API_POST_FLAG = (r"(?:--method[=\s]+['\"]?(?i:POST)|-X\s*=?['\"]?(?i:POST)"
+                     r"|\s-[fF]\s|\s-[fF]\S|--(?:raw-)?field[\s=]|--input\b)")
 _GH_API_POST_SEGMENT_RE = re.compile(
-    r"gh\s+api\s+\S*issues/(\d{1,10})/comments\b[^&;|\n]*?"
-    r"(?:--method\s+POST|-X\s*POST|\s-[fF]\s|--(?:raw-)?field[\s=]|--input\b)"
+    # the path may follow other flags (`-H …`, `--hostname …`; pass-2 #4, #5)
+    r"gh\s+api(?=\s)[^&;|\n]*?\s\S*issues/0*(\d{1,10})/comments\b[^&;|\n]*?"
+    + _GH_API_POST_FLAG
     # the POST flag may also come before the path (reforge pass-2 #4)
-    r"|gh\s+api\s+(?:--method\s+POST|-X\s*POST)\s+\S*issues/(\d{1,10})/comments\b")
+    + r"|gh\s+api(?=\s)[^&;|\n]*?" + _GH_API_POST_FLAG
+    + r"[^&;|\n]*?\s\S*issues/0*(\d{1,10})/comments\b")
 # A command that RUNS TESTS prints fixture receipts, never real ones (pass-2 #3).
+# harmonic-forge#1719: it suppresses only the named-poster paths (receipt line,
+# `l2_post` JSON). A bare `gh` post's receipt is already bound to the issue its
+# posting segment names, so a chained test run never hides it.
 _TEST_RUN_RE = re.compile(r"\b(?:unittest|pytest|run_tests\.py|vitest)\b|mise\s+run\s+(?:test|check)\b")
 
 
@@ -343,11 +380,18 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
     in the same command that prints that issue's comment URL can therefore be
     reported as a post; the backstop fails toward a report, never a miss.
     Deciding from shell text which segments ran (`exit`, `&&`, subshells, `cd`)
-    leaked in every round, so it is not attempted."""
-    if not _POSTER_IN_COMMAND_RE.search(command) or _TEST_RUN_RE.search(command):
-        return []
-    found: list[tuple[str, int]] = []
+    leaked in every round, so it is not attempted.
+
+    A command that runs tests (`_TEST_RUN_RE`) reads no named-poster receipt
+    line or `l2_post` JSON, which carry fixture receipts; its bare `gh` post
+    receipts still count (harmonic-forge#1719)."""
     bare_numbers = _bare_gh_post_numbers(command)
+    # harmonic-forge#1719 survivor 9: a bare `gh api` post the segment regex
+    # reads (`--method=POST`, `-fbody=x`) passes the poster gate too.
+    if not bare_numbers and not _POSTER_IN_COMMAND_RE.search(command):
+        return []
+    test_run = bool(_TEST_RUN_RE.search(command))
+    found: list[tuple[str, int]] = []
     l2_post = "l2_post" in command or "l2-post" in command
 
     def add(repo: str, number: str) -> None:
@@ -356,11 +400,11 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
             found.append(pair)
 
     for line in text.splitlines():
-        if _RECEIPT_LINE_RE.match(line):
+        if not test_run and _RECEIPT_LINE_RE.match(line):
             for repo, number in _RECEIPT_URL_RE.findall(line):
                 add(repo, number)
             continue
-        if l2_post and line.lstrip().startswith("{"):
+        if not test_run and l2_post and line.lstrip().startswith("{"):
             # `l2_post.py` prints ONE JSON result whose `url` is the created
             # comment; a chained `gh api .../comments` read prints `html_url`.
             try:
@@ -373,7 +417,9 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
             if isinstance(data, dict) and isinstance(data.get("url"), str):
                 for repo, number in _RECEIPT_URL_RE.findall(data["url"]):
                     add(repo, number)
-            continue
+            # harmonic-forge#1719 pass-2 survivor 6 (D99): no `continue`. The
+            # same line also takes the bare-number read below, so a bare `gh`
+            # post whose text merely contains `l2_post` keeps its `html_url`.
         for repo, number in _RECEIPT_URL_RE.findall(line):
             if int(number) in bare_numbers:
                 add(repo, number)
@@ -419,7 +465,7 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
     answered: set[str] = set()
     calls: list[tuple[str, str | None, str]] = []
     results: dict[str, str] = {}
-    script_results: dict[str, tuple[dict, dict]] = {}
+    script_results: dict[str, list[tuple[dict, dict]]] = {}
     result_records: dict[str, dict] = {}
     call_records: dict[str, dict] = {}
     by_uuid: dict[str, dict] = {}
@@ -455,22 +501,33 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                     continue
                 if entry.get("type") == "user":
                     for block in content:
+                        # harmonic-forge#1719 survivor 7: only a non-empty string
+                        # id is recorded, so nothing is ever answered, errored or
+                        # read under "" and a falsy-id call pairs with nothing.
                         if isinstance(block, dict) and block.get("type") == "tool_result" \
-                                and isinstance(block.get("tool_use_id"), str):
-                            answered.add(block.get("tool_use_id"))
-                            tool_use_id = block.get("tool_use_id") or ""
+                                and isinstance(block.get("tool_use_id"), str) \
+                                and block.get("tool_use_id"):
+                            tool_use_id = block.get("tool_use_id")
+                            answered.add(tool_use_id)
                             # harmonic-forge#1642: the newest record per id, the
                             # same rule as call_records, on every pass.
                             result_records.setdefault(tool_use_id, entry)
                             if block.get("is_error"):
-                                errored.add(block.get("tool_use_id"))
+                                errored.add(tool_use_id)
                             if with_receipts:
                                 # harmonic-forge#1647 A2: an errored call's output
                                 # is read too; `cmd; exit 1` posts and errors.
-                                results[tool_use_id] = _result_text(block)
+                                # harmonic-forge#1719 survivor 5: every duplicate
+                                # result's text is read, oldest first, so a
+                                # malformed duplicate never hides another's receipt.
+                                text = _result_text(block)
+                                if tool_use_id in results:
+                                    text = text + "\n" + results[tool_use_id]
+                                results[tool_use_id] = text
                                 # met before its call in this backward walk;
-                                # admitted after the walk.
-                                script_results.setdefault(tool_use_id, (entry, block))
+                                # admitted after the walk. Every duplicate is
+                                # kept, newest first (#1719 survivors 5, 11).
+                                script_results.setdefault(tool_use_id, []).append((entry, block))
                 elif entry.get("type") == "assistant":
                     model = message.get("model")
                     for block in content:
@@ -482,6 +539,10 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                             if drop_background and block["input"].get("run_in_background"):
                                 continue
                             if isinstance(command, str):
+                                # A falsy id is kept as "" so turn_posts lists the
+                                # call as before; no result, error or answer is
+                                # ever recorded under "" (harmonic-forge#1719), so
+                                # it pairs with nothing.
                                 tool_use_id = block.get("id") or ""
                                 call_records.setdefault(tool_use_id, entry)
                                 pending.append((len(calls), entry))
@@ -506,15 +567,22 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                 calls[index] = (command, repl_model, tool_use_id)
         except Exception:  # noqa: BLE001 -- skip only this record
             continue
-    for tool_use_id, (entry, block) in script_results.items():
-        # Script pairs only: every other id keeps the oldest result text the
-        # walk assigned, as on main (two-pass PATCH P1).
+    for tool_use_id, records in script_results.items():
+        # Script pairs only: every other id reads all its duplicate results'
+        # texts as the walk joined them, the oldest included (two-pass PATCH
+        # P1, harmonic-forge#1719 survivor 5). A script pair reads every
+        # duplicate's `_record_result_text` too, joined oldest first the same
+        # way (harmonic-forge#1719 survivors 5 and 11).
         try:
-            if not _is_script_pair(call_records.get(tool_use_id),
-                                   result_records.get(tool_use_id), tool_use_id):
+            # harmonic-forge#1719 pass-2 survivors 1-3 (D99): any duplicate
+            # that pairs admits the id, not only the newest, so a newer
+            # non-virtual duplicate never hides an older virtual record's
+            # stdout. `_record_result_text` still checks each record.
+            call = call_records.get(tool_use_id)
+            if not any(_is_script_pair(call, entry, tool_use_id) for entry, _ in records):
                 continue
-            results[tool_use_id] = _record_result_text(entry, block,
-                                                       call_records.get(tool_use_id))
+            results[tool_use_id] = "\n".join(
+                _record_result_text(entry, block, call) for entry, block in reversed(records))
         except Exception:  # noqa: BLE001 -- skip only this record
             continue
     calls.reverse()
@@ -590,13 +658,17 @@ def run(payload: dict, env: dict | None = None, lookup=None, fallback_model=None
         low = []
         for call_model in call_models:
             # harmonic-forge#1647 D71: per-record isolation. A post whose model
-            # has an unexpected shape (a list, a number) raises here and is
-            # skipped; it never suppresses the report for the other posts.
+            # has an unexpected shape (a list, a number) is skipped; it never
+            # suppresses the report for the other posts. harmonic-forge#1719
+            # D80-4: for a valid model, a classifier failure counts the post as
+            # not high-tier, so the report fires.
             model = resolve(call_model)
+            if model is not None and not isinstance(model, str):
+                continue
             try:
                 high = model_tier_gate.claude_model_is_high(model)
-            except Exception:  # noqa: BLE001 -- skip only this record
-                continue
+            except Exception:  # noqa: BLE001 -- a failure reports, never hides
+                high = False
             if not high:
                 low.append(model)
         if not low:
