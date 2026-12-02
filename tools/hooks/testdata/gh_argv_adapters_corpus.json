@@ -5353,6 +5353,16 @@
     [],
     []
    ]
+  ],
+  "gh api repos/o/r/issues/5 --jq .body > /tmp/x.md": [
+   "intended",
+   "tightening against main (harmonic-forge#1499, unchanged by harmonic-forge#1712): main's frozen reader read the redirect tokens as no target; gh_argv reads them as extra endpoints, so the call is unprovable and denied. harmonic-forge#1712 changes only the deny text for this shape, never the decision",
+   [
+    "not-a-close",
+    "refuse",
+    [],
+    []
+   ]
   ]
  }
 }
