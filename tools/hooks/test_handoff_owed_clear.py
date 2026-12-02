@@ -134,9 +134,13 @@ class StalenessMovedToClear(_Store):
                 self.assertEqual(self.owed(), 2)
 
     def test_a_footer_lookalike_is_not_a_posted_handoff(self):
+        # A full handoff body above each lookalike, so only the footer match
+        # decides (since RF3 a bare body would refuse on its own).
         footer = HANDOFF.splitlines()[-1]
-        for body in ("x\n   " + footer, "x\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc",
-                     "x\n<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc -->"):
+        above = HANDOFF[:HANDOFF.rfind(footer)]
+        for body in (above + "   " + footer,
+                     above + "<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc",
+                     above + "<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc -->"):
             with self.subTest(body=body):
                 code, message = handoff_owed.clear(KEY, "stale", read=_issue(comments=[body]))
                 self.assertEqual(code, 1)
