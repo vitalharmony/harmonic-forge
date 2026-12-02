@@ -48,8 +48,12 @@ is this lane's own.
    entry is `in_progress`. Stop refuses to end the turn while any entry is
    `in_progress` (harmonic-forge#1445): finish the step, or, if it now waits on
    something outside this turn (another lane, `YOU:`, CI, a running background
-   job), set it `pending` with that `waiting on` named. This is the only rule
-   4 check; a lane that marks owed work `pending` and stops is not caught.
+   job), set it `pending` with that `waiting on` named. Stop also refuses
+   while any open entry is this lane's own ready work, as
+   `tools/lane/tick_scan.py`'s `classify` reads it (`owed`, the tick's
+   `owed-own-queue`; R-0436, harmonic-forge#1715): start it, or give an entry
+   that waits on something outside this turn the owner that acts on it and a
+   `waiting on` in its subject.
 5. The belt watch is never listed.
 6. Only operator-owned items carry a `YOU:` prefix.
 7. The list is updated inside the action that changes it.
@@ -361,11 +365,20 @@ def stop_decide(payload: dict) -> tuple[str, str]:
         return "allow", ""
     found = owed.markers(session)
     try:
-        active = [e for e in owed.read_entries(session) if e.get("status") == "in_progress"]
+        entries = owed.read_entries(session)
     except OSError as exc:
         _note(f"task list unreadable at Stop ({exc}); rule 4 not checked")
-        active = []
-    if not found and not active:
+        entries = []
+    active = [e for e in entries if e.get("status") == "in_progress"]
+    # Pass-1 cluster PATCH (mechanism A): the owed section is the only new code on
+    # this path, so its fault drops only its own section; the in_progress and
+    # marker blocks are built exactly as before.
+    try:
+        owed_now = _owed_entries(session, entries)
+    except Exception as exc:  # noqa: BLE001 - the other sections must still block
+        _note(f"owed entries not checked at Stop ({type(exc).__name__}: {exc})")
+        owed_now = []
+    if not found and not active and not owed_now:
         return "allow", ""
     transcript = payload.get("transcript_path") or ""
     if transcript and asks_a_question(last_assistant_text(Path(transcript))):
@@ -388,7 +401,38 @@ def stop_decide(payload: dict) -> tuple[str, str]:
                         + "\n\nFinish the step now, or, if it waits on something outside this turn "
                         "(another lane, YOU:, CI, a running background job), set it to pending with "
                         "that `waiting on` named.")
+    # Mechanism B: every owed entry gets the R-0436 owner guidance (AC2). An owed
+    # in_progress entry is already named above, so it is covered by one fixed line
+    # here, and each subject is still named once (AC1, AC4).
+    ready = [e for e in owed_now if e.get("status") != "in_progress"]
+    if owed_now:
+        names = [f"  - {e.get('subject') or e.get('id')}" for e in ready]
+        if len(ready) < len(owed_now):
+            names.append("  - each in_progress entry above that this lane owns")
+        sections.append("These task entries are this lane's own ready work (R-0436; tick_scan "
+                        "reports them as owed-own-queue):\n" + "\n".join(names)
+                        + "\n\nStart the next one now. An entry that waits on something outside "
+                        "this turn takes the owner that acts on it (`operator`, `lane2`, `lane3`, "
+                        "`ci`, or `bg` with its `bg_ref`) and a `waiting on` in its subject.")
     return "block", "\n\n".join(sections)
+
+
+def _owed_entries(session: str, entries: list[dict]) -> list[dict]:
+    """harmonic-forge#1715 (R-0436): the open entries this lane owns, by
+    `tick_scan.classify`, the tick's one ownership reading. A shared or team
+    list is skipped, as the tick skips it, so the hook and the tick read the
+    same lists."""
+    store, why = owed.task_store(session)
+    if store is None:
+        _note(f"{why}; owed entries not checked at Stop")
+        return []
+    lane_dir = str(Path(__file__).resolve().parents[1] / "lane")
+    if lane_dir not in sys.path:
+        sys.path.insert(0, lane_dir)
+    import tick_scan  # noqa: PLC0415  (only Stop needs it)
+    lane = os.environ.get("LANE", "").strip()
+    return [e for e in entries
+            if e.get("status") in tick_scan.OPEN and tick_scan.classify(e, lane) == "owed"]
 
 
 def main() -> int:
