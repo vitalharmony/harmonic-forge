@@ -2012,6 +2012,12 @@ def post_verdict(args: argparse.Namespace) -> int:
     base_sha = run("git", "rev-parse", "--verify", f"{args.base}^{{commit}}").stdout.strip()
     if not base_sha:
         raise SystemExit(f"preclose-check: --base {args.base!r} does not resolve to a commit")
+    # harmonic-forge#1662 D102: a shallow boundary or info/grafts rewrites the
+    # ancestry every comparison below reads (the ancestry check, the
+    # accepts_entry replay, the hand-resolved replay), so it refuses first.
+    ancestry_refusal = preclose_passes.ancestry_refusal()
+    if ancestry_refusal:
+        raise SystemExit(f"preclose-check: {ancestry_refusal} Nothing recorded.")
     _require_branch_head(head_sha, args.main, "--post-verdict")
     prior = find_receipt(repo, args.issue) or {}
     passes = preclose_passes.current(preclose_passes.history(prior))

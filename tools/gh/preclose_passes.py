@@ -627,18 +627,39 @@ def resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir
     D78, D82), so the config ``_config_refusal`` reads is the only config
     every later command sees besides the pins. D88: the binary is the one
     ``_trusted_git`` resolves, once, and nothing inherited reaches it."""
+    return _isolated(lambda: _resolved_rebase(entry, base, head, declared, repo_dir, main_ref),
+                     "the resolved-rebase check")
+
+
+def _isolated(call, what: str):
+    """``call()`` with every git call it makes run under ``_isolated_env``,
+    ``_PINNED_CONFIG`` and the ``_trusted_git`` binary; a refusal string
+    when there is no trusted binary."""
     try:
         binary = _trusted_git()
     except RuntimeError as error:
-        return f"the resolved-rebase check could not run ({error})."
+        return f"{what} could not run ({error})."
     with tempfile.TemporaryDirectory(prefix="resolved-rebase-env-") as empty_dir:
         token = _SANITIZED_GIT.set(_isolated_env(empty_dir))
         binary_token = _ISOLATED_GIT.set(binary)
         try:
-            return _resolved_rebase(entry, base, head, declared, repo_dir, main_ref)
+            return call()
         finally:
             _ISOLATED_GIT.reset(binary_token)
             _SANITIZED_GIT.reset(token)
+
+
+def ancestry_refusal(repo_dir=None) -> str | None:
+    """harmonic-forge#1662 D102 (post-verdict survivor 1): the shallow and
+    graft refusal, for ``--post-verdict`` to run before any comparison --
+    the ancestry check, the ``accepts_entry`` replay and ``resolved_rebase``
+    -- under the same isolated git. Fails closed: a git error refuses."""
+    def check() -> str | None:
+        try:
+            return _ancestry_refusal(repo_dir)
+        except Exception as error:  # noqa: BLE001 -- fail closed
+            return f"the ancestry check could not run ({error})."
+    return _isolated(check, "the ancestry check")
 
 
 def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_dir=None,
@@ -676,6 +697,10 @@ def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_di
         ancestry_refusal = _ancestry_refusal(repo_dir)
         if ancestry_refusal:
             return ancestry_refusal
+        # D102 (post-verdict survivor 2): every later call runs from the
+        # worktree top, so the pathspecs of the numstat, per-path and artifact
+        # diffs are read against the root, never the caller's directory.
+        repo_dir = _git_paths(repo_dir, "rev-parse", "--show-toplevel").removesuffix("\n")
         try:
             main_sha = _main_pin(repo_dir)
         except RuntimeError as error:

@@ -1724,6 +1724,58 @@ class ResolvedRebaseTests(ScratchRepo):
         self.assertIsInstance(result, str)
         self.assertIn("info/grafts: grafted parents can change the merge base", result)
 
+    # D102 (the ninth post-verdict check's two survivors).
+    def _refused_before_any_comparison(self, rewrite, expected: str) -> None:
+        """pv9 survivor 1: with the base the pass-2 head itself (which
+        accepts_entry accepts), ``rewrite()`` makes the repo shallow or
+        grafted; --post-verdict refuses before accepts_entry is consulted."""
+        pass_two = self.two_passes()
+        self.commit("scripts/c.py")
+        rewrite()
+        with patch.object(preclose_passes, "accepts_entry",
+                          wraps=preclose_passes.accepts_entry) as legacy:
+            with self.assertRaises(SystemExit) as refusal:
+                self.cli_post_verdict(pass_two)
+        self.assertIn(expected, str(refusal.exception))
+        legacy.assert_not_called()
+        self.assertNotIn("post_verdict_check", self.receipt())
+
+    def test_d102_a_shallow_repository_refuses_before_accepts_entry(self) -> None:
+        def rewrite() -> None:
+            root = subprocess.check_output(["git", "rev-list", "--max-parents=0", "HEAD"],
+                                           cwd=self.repo, text=True).split()[0]
+            (self.repo / ".git" / "shallow").write_text(root + "\n")
+        self._refused_before_any_comparison(rewrite, "the repository is shallow")
+
+    def test_d102_an_info_grafts_file_refuses_before_accepts_entry(self) -> None:
+        def rewrite() -> None:
+            head = self.head()
+            parent = subprocess.check_output(["git", "rev-parse", f"{head}^"], cwd=self.repo,
+                                             text=True).strip()
+            info = self.repo / ".git" / "info"
+            info.mkdir(exist_ok=True)
+            (info / "grafts").write_text(f"{head} {parent}\n")
+        self._refused_before_any_comparison(
+            rewrite, "info/grafts: grafted parents can change the merge base")
+
+    def test_d102_the_artifact_diff_from_a_subdirectory_matches_the_root(self) -> None:
+        """pv9 survivor 2: the numstat, per-path and artifact diffs read their
+        pathspecs against the working directory; from a subdirectory the
+        record (and its artifact hash) must equal the root's."""
+        twin = self.scenario()
+        sha = self.resolution_sha(twin)
+        sub = self.repo / "nested" / "dir"
+        sub.mkdir(parents=True)
+        entry = preclose_passes.current(preclose_passes.history(self.receipt()))[-1]
+        head = self.head()
+        results = [preclose_passes.resolved_rebase(entry, twin, head, ["shared.txt"], where,
+                                                   main_ref="base")
+                   for where in (self.repo, sub)]
+        for result in results:
+            self.assertIsInstance(result, dict, f"refused: {result}")
+            self.assertEqual(result["resolution_diff_sha256"], sha)
+        self.assertEqual(results[0], results[1])
+
     def test_d93_check_attr_from_a_subdirectory_reads_root_paths(self) -> None:
         """pv7 survivor 2: check-attr resolves stdin paths against its working
         directory; from a subdirectory a root-anchored attribute on
