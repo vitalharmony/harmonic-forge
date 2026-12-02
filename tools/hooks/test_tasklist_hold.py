@@ -170,12 +170,61 @@ class PreToolUse(Base):
         self.assertEqual(verdict, "deny")
         self.assertIn("could not be read", reason)
 
+    def test_vitalharmony_unreadable_deny_never_names_the_closed_rename(self):
+        """harmonic-forge#1678 reforge pass 1: the closed-rename way out is for
+        an OTHER_ACCOUNT key only. An F key whose read fails gets the plain
+        deny, since its completion after a rename still needs a live read."""
+        self.entry(1, "F1112 — drafting")
+        failed = subprocess.CompletedProcess([], 1, "", "HTTP 502")
+        with mock.patch.object(hold.subprocess, "run", return_value=failed):
+            verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("could not be read", reason)
+        # Post-verdict survivor (D111): main's whole deny, every clause.
+        self.assertTrue(reason.startswith("F1112's state could not be read ("), reason)
+        self.assertTrue(reason.endswith(
+            f"), so its last task-list entry stays. Update it to \"{hold.SHAPE}\" instead."),
+            reason)
+        for text in ("F1112 — closed", "never infer", "harmonicarchitect"):
+            self.assertNotIn(text, reason)
+
     def test_other_account_key_denies_naming_account(self):
         self.entry(1, "K65 — L2D posted")
         self.entry(2, "K65 — closed", status="completed")
         verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
         self.assertEqual(verdict, "deny")
         self.assertIn("harmonicarchitect", reason)
+
+    def test_other_account_unreadable_deny_names_the_closed_rename(self):
+        """harmonic-forge#1678 (reforge, D74): the deny names the closed-subject
+        rename, guarded, and never PARK; the rename and the completion after it
+        are allowed."""
+        self.entry(1, "D11 — drafting")
+        verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("harmonicarchitect", reason)
+        # Sticky-wicket PATCH (reforge pass 2): the whole appended sentence is
+        # what AC1 delivers, so it is pinned exactly, every clause at once, and
+        # main's text stays its unchanged prefix (AC1 still denies, AC3).
+        self.assertTrue(reason.startswith("D11's state could not be read ("), reason)
+        # Post-verdict survivor (D111): main's middle clause is pinned whole too.
+        self.assertIn(
+            f"), so its last task-list entry stays. Update it to \"{hold.SHAPE}\" instead. "
+            "D11's state cannot be read here",
+            reason)
+        self.assertIn(
+            "instead. D11's state cannot be read here, so rename it to \"D11 — closed\" "
+            "only when the subject was never an issue (an operator decision ID shares the "
+            "`D<N>` shape) or the operator has said D11 is closed, then complete it; never "
+            "infer the close. Otherwise keep the entry updated.",
+            reason)
+        self.assertNotIn("PARK", reason)
+        rename = self.update(1, None, subject="D11 — closed (not an issue)")
+        self.assertEqual(hold.pretooluse_decide(rename), ("allow", ""))
+        self.entry(1, "D11 — closed (not an issue)")
+        with mock.patch.object(hold.subprocess, "run") as run:
+            self.assertEqual(hold.pretooluse_decide(self.update(1, "completed"))[0], "allow")
+        run.assert_not_called()
 
     def test_close_requires_closed_subject_before_completion(self):
         self.entry(1, "F1112 — merged 5a1b2c3, deployed · waiting on YOU: close")

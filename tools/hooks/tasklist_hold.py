@@ -210,8 +210,19 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
     try:
         closed = issue_closed(key)
     except RuntimeError as exc:
-        return "deny", (f"{key}'s state could not be read ({exc}), so its last task-list "
-                        f"entry stays. Update it to \"{SHAPE}\" instead.")
+        reason = (f"{key}'s state could not be read ({exc}), so its last task-list "
+                  f"entry stays. Update it to \"{SHAPE}\" instead.")
+        if key[0] in OTHER_ACCOUNT:
+            # harmonic-forge#1678 (reforge, operator D74): name the existing way out,
+            # the closed-subject allow above, guarded so a real open issue is never
+            # closed by inference. Static text only: this deny never predicts what
+            # another hook (the PARK parser) will decide about a prompt not yet typed.
+            reason += (f" {key}'s state cannot be read here, so rename it to \"{key} — closed\" "
+                       "only when the subject was never an issue (an operator decision ID "
+                       "shares the `D<N>` shape) or the operator has said "
+                       f"{key} is closed, then complete it; never infer the close. Otherwise "
+                       "keep the entry updated.")
+        return "deny", reason
     if closed and _closed_subject(key, stored):
         return "allow", ""
     if closed:
