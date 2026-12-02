@@ -233,28 +233,33 @@ class GitIsolationError(subprocess.SubprocessError):
     since ``merge-base --is-ancestor`` reads exit 1 as an answer."""
 
 
-def _resolve_top(binary: str, env: dict[str, str], where: str | os.PathLike | None) -> str:
-    """The top of the checkout at ``where`` (None: the process cwd), or the
-    absolute git dir of a bare repo (the merge hook's cache clone). Runs
-    ``subprocess.run`` directly, never ``run_git``, which tests replace.
+def _resolve_top(binary: str, env: dict[str, str],
+                 where: str | os.PathLike | None) -> tuple[str, str, bool]:
+    """(top, git dir, bare) of the repository found at ``where`` (None: the
+    process cwd). ``top`` is the checkout top, or the git dir itself for a
+    bare repo (the merge hook's cache clone). Runs ``subprocess.run``
+    directly, never ``run_git``, which tests replace.
 
-    When git cannot read the repository at all (an unparseable config, say),
-    the directory itself stands in: every later call fails the same way, so
-    the check still refuses, and with its own reason (``_config_refusal``
-    names the unreadable value) rather than this one. A directory that does
-    not exist raises."""
+    harmonic-forge#1714 pass-2 F3: every later call pins this git dir
+    (``GIT_DIR``) and top (``GIT_WORK_TREE``), so a repo-local
+    ``core.worktree`` can move the work tree but never make a call read
+    another repository; ``_config_refusal`` then reads the named repo's own
+    config. Raises ``GitIsolationError`` when git cannot read the repository,
+    naming git's own error, rather than guessing a stand-in directory."""
     if where is not None and not os.path.isdir(where):
         raise GitIsolationError(f"{where} is not a directory")
 
-    def ask(*args: str) -> str | None:
+    def ask(*args: str) -> str:
         done = subprocess.run([binary, *args], cwd=where, capture_output=True, text=True,
                               timeout=60, check=False, env=env)
-        return done.stdout.removesuffix("\n") if done.returncode == 0 and done.stdout.strip() \
-            else None
-    bare = ask("rev-parse", "--is-bare-repository")
-    top = ask("rev-parse", "--absolute-git-dir" if bare == "true" else "--show-toplevel") \
-        if bare is not None else None
-    return top or os.path.abspath(where if where is not None else os.getcwd())
+        if done.returncode or not done.stdout.strip():
+            raise GitIsolationError(f"git {' '.join(args)} failed in "
+                                    f"{where if where is not None else os.getcwd()}: "
+                                    f"{done.stderr.strip() or 'no output'}")
+        return done.stdout.removesuffix("\n")
+    git_dir = ask("rev-parse", "--absolute-git-dir")
+    bare = ask("rev-parse", "--is-bare-repository") == "true"
+    return (git_dir if bare else ask("rev-parse", "--show-toplevel")), git_dir, bare
 
 
 @contextlib.contextmanager
@@ -299,55 +304,59 @@ def isolated_git(repo_dir: str | os.PathLike | None = None, *, repo: bool = True
                 var.reset(token)
 
 
+def _user_config_env(env: dict[str, str]) -> dict[str, str]:
+    """harmonic-forge#1714 (sticky-wicket PATCH, pass-2 F2): ``env`` with the
+    user's own global config visible again -- the real HOME and
+    XDG_CONFIG_HOME, and GIT_CONFIG_GLOBAL when the user sets one -- so git
+    itself resolves ``core.excludesFile`` (``~``, includes and conditional
+    includes alike). Everything else stays isolated: the binary, PATH, no
+    system config, the pins."""
+    env = dict(env)
+    env["HOME"] = os.path.expanduser("~")
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        env["XDG_CONFIG_HOME"] = xdg
+    else:
+        env.pop("XDG_CONFIG_HOME", None)
+    if os.environ.get("GIT_CONFIG_GLOBAL"):
+        env["GIT_CONFIG_GLOBAL"] = os.environ["GIT_CONFIG_GLOBAL"]
+    else:
+        env.pop("GIT_CONFIG_GLOBAL", None)
+    return env
+
+
 def run_git(repo_dir: str | os.PathLike | None, *args: str, timeout: float | None = 60,
             text: bool = True, stdin: bytes | str | None = None,
-            repo: bool = True) -> subprocess.CompletedProcess:
+            repo: bool = True, user_config: bool = False) -> subprocess.CompletedProcess:
     """Every git call on the preclose gate path (harmonic-forge#1714, D121).
     Module-level so a test can replace it. ``text=False`` returns raw bytes,
     for a hash that must match ``sha256sum`` of the same command's output
     (harmonic-forge#1662). Every call runs the fixed binary (D88) with the
-    isolated environment and ``_PINNED_CONFIG`` (D78, D82), from the top of
-    ``repo_dir``'s checkout (None: the process cwd's), inside the active
-    ``isolated_git`` scope or a one-call scope of its own. ``repo=False``:
-    a call that reads no repository, run from the scope's empty directory."""
+    isolated environment and ``_PINNED_CONFIG`` (D78, D82), inside the active
+    ``isolated_git`` scope or a one-call scope of its own, against the
+    repository found at ``repo_dir`` (None: the process cwd): its git dir
+    and work tree are pinned (``GIT_DIR``, ``GIT_WORK_TREE``) and the call runs
+    from its top. ``repo=False``: a call that reads no repository, run from
+    the scope's empty directory. ``user_config=True`` (``git status`` alone):
+    the user's global config is visible, see ``_user_config_env``."""
     with isolated_git(repo_dir, repo=repo):
-        env, binary = _SANITIZED_GIT.get(), _ISOLATED_GIT.get()
+        env, binary = dict(_SANITIZED_GIT.get()), _ISOLATED_GIT.get()
         if repo:
             key = os.fspath(repo_dir) if repo_dir is not None else None
-            cwd = (_GIT_TOP.get() or {}).get(key)
-            if cwd is None:
+            resolved = (_GIT_TOP.get() or {}).get(key)
+            if resolved is None:
                 raise GitIsolationError(f"no checkout top resolved for {key!r}")
+            cwd, git_dir, bare = resolved
+            env["GIT_DIR"] = git_dir
+            if not bare:
+                env["GIT_WORK_TREE"] = cwd
         else:
             cwd = _EMPTY_DIR.get()
+        if user_config:
+            env = _user_config_env(env)
         pins = [part for pin in _PINNED_CONFIG for part in ("-c", pin)]
         return subprocess.run([binary, *pins, *args], cwd=cwd, capture_output=True, text=text,
                               timeout=timeout, check=False, env=env, input=stdin)
-
-
-def read_user_config(key: str) -> str | None:
-    """harmonic-forge#1714 pass-1 finding 1: the user's own global value of
-    ``key`` (``--path`` expanded), read the way git itself reads it: the real
-    HOME and XDG_CONFIG_HOME, ``GIT_CONFIG_GLOBAL`` when the user sets one,
-    and ``[include]``/``[includeIf]`` followed. The isolated binary and
-    ``PATH`` still apply, system config stays cut off, no repository is read,
-    and `git config --get` runs no program. None when unset or unreadable."""
-    with isolated_git(repo=False):
-        env = dict(_SANITIZED_GIT.get())
-        env["HOME"] = os.path.expanduser("~")
-        xdg = os.environ.get("XDG_CONFIG_HOME")
-        if xdg:
-            env["XDG_CONFIG_HOME"] = xdg
-        else:
-            env.pop("XDG_CONFIG_HOME", None)
-        if os.environ.get("GIT_CONFIG_GLOBAL"):
-            env["GIT_CONFIG_GLOBAL"] = os.environ["GIT_CONFIG_GLOBAL"]
-        else:
-            env.pop("GIT_CONFIG_GLOBAL", None)
-        done = subprocess.run([_ISOLATED_GIT.get(), "config", "--global", "--includes", "--path",
-                               "--get", key], cwd=_EMPTY_DIR.get(), capture_output=True,
-                              text=True, timeout=30, check=False, env=env)
-    value = done.stdout.strip()
-    return value if done.returncode == 0 and value else None
 
 
 def _git_out(repo_dir, *args: str) -> str:
@@ -607,11 +616,19 @@ _ALLOWED_CONFIG = frozenset({
     # network: a lazy fetch needs a promisor remote or extensions.partialClone,
     # both refused here (remote.* admits only url, fetch and pushurl).
     "credential.helper", "credential.username", "credential.usehttppath",
+    # harmonic-forge#1714 (operator D135, AC2 amended): pull.rebase only
+    # shapes `git pull`, never a plumbing command on this path.
+    # rerere.enabled: probed (git 2.56) -- a conflicting `merge-tree
+    # --write-tree` replay prints the same bytes with it on and writes no
+    # rr-cache; only porcelain merges record or replay resolutions.
+    "pull.rebase", "rerere.enabled",
 })
 #: (section, variables) allowed under any subsection name. branch.<name>.* also
 #: admits an editor's vscode-merge-base: a branch's metadata never reaches
 #: merge-tree, diff, range-diff, check-attr or cat-file output.
-_ALLOWED_SUBSECTION_CONFIG = {"remote": {"url", "fetch", "pushurl"},
+#: harmonic-forge#1714 (operator D135): remote.<name>.gh-resolved is what
+#: `gh repo set-default` writes; only the gh CLI reads it.
+_ALLOWED_SUBSECTION_CONFIG = {"remote": {"url", "fetch", "pushurl", "gh-resolved"},
                               "branch": {"remote", "merge", "rebase", "vscode-merge-base"},
                               "credential": {"helper", "username", "usehttppath"}}
 

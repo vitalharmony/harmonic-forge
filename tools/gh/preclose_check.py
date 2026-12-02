@@ -239,36 +239,20 @@ def imc_forced(repo: str, issue: int) -> bool:
     return imc_waiver.waiver_receipt(repo, issue) is not None
 
 
-def run(*args: str, cwd: str | None = None) -> subprocess.CompletedProcess[str]:
+def run(*args: str, cwd: str | None = None,
+        user_config: bool = False) -> subprocess.CompletedProcess[str]:
     """A git argv goes through ``preclose_passes.run_git``, the one isolated
     git of the gate path (harmonic-forge#1714, D121); anything else runs as
     given. A git call whose isolation cannot be set up reads as a failed git
-    call (exit 128), as an unreadable repository always has here."""
+    call (exit 128), as an unreadable repository always has here.
+    ``user_config`` is for `git status` alone (``uncommitted_files``)."""
     if args and args[0] == "git":
         try:
-            return preclose_passes.run_git(cwd, *args[1:], timeout=None)
+            return preclose_passes.run_git(cwd, *args[1:], timeout=None,
+                                           user_config=user_config)
         except preclose_passes.GitIsolationError as error:
             return subprocess.CompletedProcess(args, 128, "", str(error))
     return subprocess.run(args, text=True, capture_output=True, check=False, cwd=cwd)
-
-
-def _user_excludes_file() -> str | None:
-    """harmonic-forge#1714: the user's global ignore file, which the isolated
-    git never reads (its HOME and global config are cut off). `git status`
-    passes it explicitly, so a file only it ignores is not "uncommitted".
-    Read as git reads it (``read_user_config``: the real HOME, so a `~/`
-    value expands there, and `[include]`s followed; pass-1 finding 1), else
-    git's default location; None when no such file exists."""
-    try:
-        configured = preclose_passes.read_user_config("core.excludesFile")
-    except (OSError, subprocess.SubprocessError):
-        configured = None
-    if configured:
-        found = Path(configured)
-        return str(found) if found.is_file() else None
-    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    default = xdg / "git" / "ignore"
-    return str(default) if default.is_file() else None
 
 
 def repo_root() -> Path:
@@ -385,10 +369,15 @@ def changed_lines(base: str, head: str) -> int | None:
 
 
 def uncommitted_files() -> list[str]:
-    """Anything the committed diff cannot see -- staged, dirty, or untracked."""
-    excludes = _user_excludes_file()
-    pin = ["-c", f"core.excludesFile={excludes}"] if excludes else []
-    result = run("git", "-c", "core.quotePath=false", *pin, "status", "--porcelain", "-z")
+    """Anything the committed diff cannot see -- staged, dirty, or untracked.
+
+    harmonic-forge#1714 (sticky-wicket PATCH, pass-2 F2): the one git call
+    that sees the user's global config, so git itself applies their ignore
+    file however it is set; `--untracked-files=normal` and
+    `--ignore-submodules=none` keep a global `status.*` setting from hiding
+    anything."""
+    result = run("git", "-c", "core.quotePath=false", "status", "--porcelain", "-z",
+                 "--untracked-files=normal", "--ignore-submodules=none", user_config=True)
     if result.returncode:
         # A failed status is not a clean tree: reading it as one let a dirty Tier fast diff plan
         # one refuter (harmonic-forge#931 cross-family finding).

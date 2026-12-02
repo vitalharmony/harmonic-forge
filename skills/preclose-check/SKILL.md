@@ -321,11 +321,17 @@ A third pass never runs:
   isolated git runs every git call on the gate path, and `accepts` (the
   clean-replay check behind the plan, `--complete`, the kill-check receipt,
   carry-forward and the merge hook) applies the same config and ancestry
-  refusals before its replay. Before its first merge-tree it reads
+  refusals before its replay. Every call pins the named repository's git
+  dir and work tree (`GIT_DIR`, `GIT_WORK_TREE`), so a repo-local
+  `core.worktree` never makes it read another repository; a repository git
+  cannot read refuses, naming git's error. `git status` alone sees the
+  user's global config, so git applies their own ignore file however it is
+  set. Before its first merge-tree it reads
   the repo-local (and, with `extensions.worktreeConfig`, worktree) config
   once and refuses every key outside a fixed allowlist, naming each: the
   `core.*` keys `git clone` writes, `core.hooksPath`,
-  `push.autoSetupRemote`, `remote.<name>.url`/`fetch`/`pushurl`,
+  `push.autoSetupRemote`, `pull.rebase`, `rerere.enabled` (operator D135),
+  `remote.<name>.url`/`fetch`/`pushurl`/`gh-resolved`,
   `branch.<name>.remote`/`merge`/`rebase`/`vscode-merge-base`,
   `extensions.worktreeConfig`/`objectFormat`, `user.name`/`email`, and
   `credential[.<url>].helper`/`username`/`useHttpPath` (operator D134: a

@@ -1529,7 +1529,10 @@ class ResolvedRebaseTests(ScratchRepo):
                 preclose_passes._SANITIZED_GIT.reset(token)
         self.assertEqual(listed.returncode, 0, listed.stderr)
         origins = {line.split("\t", 1)[0] for line in listed.stdout.splitlines()}
-        self.assertEqual(origins, {"file:.git/config", "command line:"})
+        # harmonic-forge#1714: GIT_DIR is pinned absolute, so git names the
+        # repo's own config file by its absolute path.
+        own = f"file:{(self.repo / '.git' / 'config').resolve()}"
+        self.assertEqual(origins, {own, "command line:"})
 
     # D88 (post-verdict after D82): an environment built from nothing, a fixed
     # git binary, full object names, attributes refused before merge-tree,
@@ -1682,8 +1685,12 @@ class ResolvedRebaseTests(ScratchRepo):
             try:
                 self.assertIsNone(preclose_passes._config_refusal(worktree))
                 git("config", "extensions.worktreeConfig", "maybe", cwd=self.repo)
-                # A value git cannot read as a boolean refuses (fail closed).
-                self.assertIsNotNone(preclose_passes._config_refusal(worktree))
+                # A value git cannot read as a boolean refuses (fail closed);
+                # since harmonic-forge#1714 git refuses it at scope entry.
+                refusal = preclose_passes._isolated(
+                    lambda: preclose_passes._config_refusal(worktree), "the check", worktree)
+                self.assertIn("could not run", refusal or "")
+                self.assertIn("extensions.worktreeconfig", refusal or "")
             finally:
                 preclose_passes._SANITIZED_GIT.reset(token)
 
@@ -1819,9 +1826,11 @@ class ResolvedRebaseTests(ScratchRepo):
                               preclose_passes._config_refusal(worktree) or "")
                 per_worktree.unlink()
                 per_worktree.mkdir()
-                # git fails to read it on the --local listing already.
-                self.assertRegex(preclose_passes._config_refusal(worktree) or "",
-                                 r"^git config --list --\w+ failed\.$")
+                # git fails to read it; since harmonic-forge#1714 that is a
+                # refusal at scope entry, naming git's own error.
+                refusal = preclose_passes._isolated(
+                    lambda: preclose_passes._config_refusal(worktree), "the check", worktree)
+                self.assertRegex(refusal or "", r"could not run .*config\.worktree")
             finally:
                 preclose_passes._SANITIZED_GIT.reset(token)
 
@@ -3189,6 +3198,29 @@ class IsolatedGitTests(unittest.TestCase):
                 os.chdir(old)
         self.assertFalse(self.accepts(self.clean_twin, self.clean_base, self.tmp / "nowhere"))
 
+    # TC13 (pass-2 F1, operator D135: AC2 amended)
+    def test_tc13_d135_keys_leave_the_decision_unchanged(self) -> None:
+        for key, value in (("remote.origin.gh-resolved", "base"), ("pull.rebase", "true"),
+                           ("rerere.enabled", "true")):
+            with self.subTest(key=key):
+                _sh(self.repo, "config", key, value)
+                self.assertTrue(self.accepts(self.clean_twin, self.clean_base))
+                _sh(self.repo, "config", "--unset", key)
+
+    # TC11 (pass-2 F3)
+    def test_tc11_core_worktree_never_makes_a_call_read_another_repository(self) -> None:
+        other = self.tmp / "other"
+        _sh(self.tmp, "clone", "-q", str(self.repo), str(other))
+        self.configure_driver()
+        _sh(self.repo, "config", "core.worktree", str(other))
+        self.assertFalse(self.accepts(self.conflict_twin, self.conflict_base))
+        self.assertFalse(self.sentinel.exists(), "the configured driver ran")
+        git_dir = preclose_passes.run_git(str(self.repo), "rev-parse", "--absolute-git-dir")
+        self.assertEqual(git_dir.stdout.strip(), str(self.repo / ".git"))
+        refusal = preclose_passes._isolated(
+            lambda: preclose_passes._config_refusal(str(self.repo)), "config", str(self.repo))
+        self.assertIn("core.worktree", refusal or "")
+
     # TC7 (D121)
     def test_tc7_every_git_call_on_the_gate_path_goes_through_the_wrapper(self) -> None:
         import _carry_forward as cf  # noqa: PLC0415
@@ -3208,6 +3240,9 @@ class IsolatedGitTests(unittest.TestCase):
                     preclose_passes.isolated_git(repo=False):
                 preclose.repo_root()
                 preclose.origin_repo()
+                head_args = _Args(head=self.clean_twin)
+                head_args.allow_repo_mismatch = True
+                preclose._require_repo_and_head("vitalharmony/hrse", head_args)
                 preclose.current_branch()
                 preclose.changed_files(self.base, self.clean_twin)
                 preclose.changed_lines(self.base, self.clean_twin)
@@ -3230,12 +3265,61 @@ class IsolatedGitTests(unittest.TestCase):
         for argv, frames in recorded:
             with self.subTest(argv=" ".join(argv[len(pins) + 1:][:4])):
                 self.assertEqual(argv[0], binary)
-                if "read_user_config" in frames:
-                    # The user's own global config, read the way git reads it.
-                    self.assertEqual(argv[1:4], ["config", "--global", "--includes"])
-                elif "_resolve_top" not in frames:
+                if "_resolve_top" not in frames:
                     self.assertIn("run_git", frames)
                     self.assertEqual(argv[1:len(pins) + 1], pins)
+
+
+class WrapperSweepTests(unittest.TestCase):
+    """harmonic-forge#1714 TC12 (pass-2 F4, D121): a static sweep, so a git
+    call routed around the wrapper fails wherever it is written, not only at
+    the call sites TC7 happens to drive."""
+
+    #: The only functions that may start a subprocess in each module.
+    ALLOWED = {"preclose_passes.py": {"run_git", "_resolve_top"},
+               "preclose_check.py": {"run"}}
+
+    def _offenders(self, path: Path, allowed: set[str]) -> list[str]:
+        import ast  # noqa: PLC0415
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        found: list[str] = []
+
+        def visit(node, function: str | None) -> None:
+            for child in ast.iter_child_nodes(node):
+                # A nested function inherits its outer function's allowance.
+                inner = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and function not in allowed else function
+                if isinstance(child, ast.Call):
+                    func = child.func
+                    is_subprocess = (isinstance(func, ast.Attribute)
+                                     and isinstance(func.value, ast.Name)
+                                     and func.value.id in {"subprocess", "os"}
+                                     and func.attr in {"run", "Popen", "call", "check_call",
+                                                       "check_output", "system", "popen",
+                                                       "execv", "execvp", "spawnv"})
+                    if is_subprocess and function not in allowed:
+                        found.append(f"{path.name}:{child.lineno} in {function}")
+                visit(child, inner)
+        visit(tree, None)
+        return found
+
+    def test_tc12_no_subprocess_outside_the_wrapper(self) -> None:
+        for name, allowed in self.ALLOWED.items():
+            with self.subTest(module=name):
+                self.assertEqual(self._offenders(HERE / name, allowed), [])
+
+    def test_tc12_carry_forward_reads_merge_bases_only_through_the_wrapper(self) -> None:
+        import ast  # noqa: PLC0415
+        tree = ast.parse((HERE / "_carry_forward.py").read_text(encoding="utf-8"))
+        target = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+                      and node.name == "check_patch_identity")
+        calls = [node for node in ast.walk(target) if isinstance(node, ast.Call)]
+        direct = [node.lineno for node in calls
+                  if (isinstance(node.func, ast.Name) and node.func.id in {"git", "_git"})
+                  or (isinstance(node.func, ast.Attribute)
+                      and isinstance(node.func.value, ast.Name)
+                      and node.func.value.id == "subprocess")]
+        self.assertEqual(direct, [])
 
 
 class UncommittedFilesExcludesTests(unittest.TestCase):
@@ -3264,37 +3348,53 @@ class UncommittedFilesExcludesTests(unittest.TestCase):
             finally:
                 os.chdir(old)
 
-    def test_tc8_a_home_relative_or_included_excludes_file_is_honored(self) -> None:
-        """Pass-1 finding 1: `core.excludesFile = ~/...`, set directly or
-        through an `[include]`, resolves against the user's real HOME."""
-        for form in ("direct", "include"):
-            with self.subTest(form=form), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                home, repo = root / "home", root / "repo"
-                home.mkdir()
-                (home / ".gitignore_global").write_text("local.json\n")
-                setting = "[core]\n\texcludesFile = ~/.gitignore_global\n"
-                if form == "direct":
-                    (home / ".gitconfig").write_text(setting)
-                else:
-                    (home / "extra.gitconfig").write_text(setting)
-                    (home / ".gitconfig").write_text("[include]\n\tpath = ~/extra.gitconfig\n")
-                repo.mkdir()
-                _sh(repo, "init", "-q", "-b", "main")
-                (repo / "t.txt").write_text("t\n")
-                _sh(repo, "add", "-A")
-                _sh(repo, "commit", "-qm", "t")
-                (repo / "local.json").write_text("{}\n")
-                old = os.getcwd()
-                try:
-                    os.chdir(repo)
-                    with patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": "",
-                                                 "GIT_CONFIG_GLOBAL": ""}):
-                        self.assertEqual(preclose._user_excludes_file(),
-                                         str(home / ".gitignore_global"))
-                        self.assertEqual(preclose.uncommitted_files(), [])
-                finally:
-                    os.chdir(old)
+    def _status_case(self, form: str) -> list[str]:
+        """uncommitted_files() in a fresh repo with an untracked local.json,
+        under a scratch HOME whose git config sets the ignore file per
+        ``form``."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, repo = root / "home", root / "repo"
+            home.mkdir()
+            repo.mkdir()
+            (home / ".gitignore_global").write_text("local.json\n")
+            setting = "[core]\n\texcludesFile = ~/.gitignore_global\n"
+            if form == "direct":
+                (home / ".gitconfig").write_text(setting)
+            elif form == "include":
+                (home / "extra.gitconfig").write_text(setting)
+                (home / ".gitconfig").write_text("[include]\n\tpath = ~/extra.gitconfig\n")
+            elif form == "includeIf":
+                (home / "extra.gitconfig").write_text(setting)
+                (home / ".gitconfig").write_text(
+                    f"[includeIf \"gitdir:{repo}/\"]\n\tpath = ~/extra.gitconfig\n")
+            elif form == "show-untracked-no":
+                (home / ".gitconfig").write_text("[status]\n\tshowUntrackedFiles = no\n")
+            _sh(repo, "init", "-q", "-b", "main")
+            if form == "repo-local":
+                _sh(repo, "config", "core.excludesFile", str(home / ".gitignore_global"))
+            (repo / "t.txt").write_text("t\n")
+            _sh(repo, "add", "-A")
+            _sh(repo, "commit", "-qm", "t")
+            (repo / "local.json").write_text("{}\n")
+            old = os.getcwd()
+            try:
+                os.chdir(repo)
+                with patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": "",
+                                             "GIT_CONFIG_GLOBAL": ""}):
+                    return preclose.uncommitted_files()
+            finally:
+                os.chdir(old)
+
+    def test_tc8_every_way_git_sets_the_ignore_file_is_honored(self) -> None:
+        """Pass-1 finding 1 and pass-2 F2: `~/`, `[include]`, `[includeIf
+        "gitdir:"]` and a repo-local excludesFile are all git's to resolve."""
+        for form in ("direct", "include", "includeIf", "repo-local"):
+            with self.subTest(form=form):
+                self.assertEqual(self._status_case(form), [])
+
+    def test_tc8_a_global_show_untracked_no_cannot_hide_a_file(self) -> None:
+        self.assertEqual(self._status_case("show-untracked-no"), ["local.json"])
 
 
 if __name__ == "__main__":
