@@ -907,6 +907,9 @@ On a belt or suspenders tick, a Lane 1 or Lane 2 session whose post waits on ano
 <!-- R-0413 -->
 A lane's task list holds one entry per issue it holds until that issue closes. The entry's shape and rules are `tools/hooks/tasklist_hold.py`'s docstring, which the hooks enforce.
 <!-- /R-0413 -->
+<!-- R-0443 -->
+In addition to R-0413: after `tasklist_hold.py` rule 1's closed rename and completion, the entry is deleted in the same turn; under a PARK grant it is deleted directly (status `deleted`), not completed and then deleted; an entry that is not an issue entry is deleted when its work is done. The list shows open work only.
+<!-- /R-0443 -->
 
 ## HITL Gate Language
 
@@ -1049,6 +1052,9 @@ trigger, not a new authority.
 <!-- R-0399 -->
 Before naming any lane trigger as an operator action, check `git worktree list` and `git branch -a --list "*/<N>-*"` in that issue's repo (anchored, so `<N>` never matches `<N>0` or `x<N>`). If a worktree or branch exists, the trigger was already sent and is not repeated.
 <!-- /R-0399 -->
+<!-- R-0442 -->
+Anything handed to the operator once (a command, a line to type, a lane trigger) is treated as sent: no later turn repeats it in next actions or hedges "if you haven't". When its state matters it is read live (R-0399's check for a trigger, the receipt or the hook's refusal for a grant). Not finding its effect does not unsend it. If no read can settle it, the operator is asked once. It is handed again only when a named event has voided it (a grant expired, consumed or refused, or a tool says to type it again, as R-0421's PARK does), and the new line names that event. A change to something already handed goes out as a correction.
+<!-- /R-0442 -->
 
 <!-- R-0374 -->
 **The operator's standing production AE grant** (harmonic-forge#858; granted

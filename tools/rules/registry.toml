@@ -3019,3 +3019,19 @@ statement = "A precheck-gated call's real run is its own Bash call repeating the
 text_sha = "8bd1cb49d98039a0"
 hooks = []
 exception_to = ["R-0386"]
+
+[[rule]]
+id = "R-0442"
+file = "3-lane-protocol.md"
+anchor = "HITL Gate Language"
+statement = "Anything handed to the operator once (a command, a line to type, a lane trigger) is sent: never repeated in later next actions or hedged; its state is read live when it matters (R-0399 for a trigger, the receipt or refusal for a grant), else the operator is asked once; it is handed again only after a named voiding event (a grant expired, consumed or refused, or a tool says to retype it, as R-0421's PARK does) that the new line names; a change to it goes out as a correction (harmonic-forge#1716)."
+text_sha = "eebb3cea7c1c42c6"
+hooks = []
+
+[[rule]]
+id = "R-0443"
+file = "3-lane-protocol.md"
+anchor = "Long waits run in the background"
+statement = "In addition to R-0413, a closed issue's task entry is deleted in the same turn as its closed rename and completion, an entry under a PARK grant is deleted directly rather than completed then deleted, and a non-issue entry is deleted when its work is done; the list shows open work only (harmonic-forge#1716)."
+text_sha = "d2e7e05eae04af3d"
+hooks = []
