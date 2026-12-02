@@ -1456,6 +1456,69 @@ class Issue1719Survivors(unittest.TestCase):
         self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from claude-haiku-4; this needs "
                       f"redoing on a high-tier model.", out["systemMessage"])
 
+    # --- pass-2 sticky-wicket PATCH (operator D99) ---
+
+    # AC2 (pass-2 survivors 1-3): a newer non-virtual duplicate never hides
+    # the older virtual record's stdout.
+    def test_ac2_code_mode_newer_non_virtual_duplicate_keeps_the_receipt(self):
+        for is_virtual in ("missing", False):
+            with self.subTest(is_virtual=is_virtual):
+                case = CodeModeTurnTests(methodName="test_fixture_shape")
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.script_post()
+                duplicate = json.loads(json.dumps(case.records[31]))
+                duplicate["uuid"] = "dup-" + str(duplicate.get("uuid"))
+                duplicate["toolUseResult"] = {"stdout": "", "stderr": ""}
+                if is_virtual == "missing":
+                    duplicate.pop("isVirtual", None)
+                else:
+                    duplicate["isVirtual"] = False
+                case.records.insert(32, duplicate)
+                path = case.write()
+                self.assertEqual([r[:2] for r in case.receipts(path)], [(FORGE, 1609)])
+                out = case.run_backstop(path)
+                self.assertIsNotNone(out)
+                self.assertIn(f"Posted on {FORGE}#1609 (Tier deep)", out["systemMessage"])
+
+    # AC6 (pass-2 survivors 4, 5): the path may follow other flags.
+    def test_ac6_path_after_other_flags_keeps_the_receipt(self):
+        path = f"repos/{FORGE}/issues/999/comments"
+        for command in (f"gh api -H 'Accept: x' {path} -f body=x",
+                        f"gh api --hostname github.com {path} -f body=x"):
+            with self.subTest(command=command):
+                self.assertEqual(b._receipt_urls(command, self.URL), [(FORGE, 999)])
+
+    def test_ac6_path_after_other_flags_read_is_not_a_receipt(self):
+        command = f"gh api -H 'Accept: x' repos/{FORGE}/issues/999/comments --jq ."
+        self.assertEqual(b._receipt_urls(command, self.URL), [])
+
+    # AC1 (pass-2 survivor 6): a bare post whose text contains `l2_post` keeps
+    # the `html_url` of its JSON output.
+    def test_ac1_bare_post_naming_l2_post_keeps_the_json_receipt(self):
+        command = f"gh api repos/{FORGE}/issues/999/comments -f body=l2_post"
+        output = json.dumps({"url": f"https://api.github.com/repos/{FORGE}/issues/comments/5",
+                             "html_url": self.URL})
+        self.assertEqual(b._receipt_urls(command, output), [(FORGE, 999)])
+
+    # AC6 (pass-2 survivor 7): a quoted method with no field flag is a POST.
+    def test_ac6_quoted_method_without_a_field_keeps_the_receipt(self):
+        path = f"repos/{FORGE}/issues/999/comments"
+        for command in (f"gh api -X 'POST' {path}", f'gh api --method "post" {path}'):
+            with self.subTest(command=command):
+                self.assertEqual(b._receipt_urls(command, self.URL), [(FORGE, 999)])
+
+    # AC5 (pass-2 survivors 8, 9): an empty-string block type is not a prompt.
+    def test_ac5_empty_type_block_does_not_end_the_scan(self):
+        entries = PassOneSurvivors.post("a", 999, self.LOW)
+        entries.append({"type": "user", "message": {"content": [{"type": ""}]}})
+        self.assertEqual(self.scan(entries), [(FORGE, 999, self.LOW)])
+
+    # AC6 (pass-2 survivor 10): `--raw-field` alone is a POST signal.
+    def test_ac6_raw_field_alone_keeps_the_receipt(self):
+        command = f"gh api repos/{FORGE}/issues/999/comments --raw-field body=x"
+        self.assertEqual(b._receipt_urls(command, self.URL), [(FORGE, 999)])
+
 
 if __name__ == "__main__":
     unittest.main()

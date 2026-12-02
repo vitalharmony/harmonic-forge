@@ -344,7 +344,9 @@ _GH_COMMENT_SEGMENT_RE = re.compile(
 _GH_API_POST_FLAG = (r"(?:--method[=\s]+['\"]?(?i:POST)|-X\s*=?['\"]?(?i:POST)"
                      r"|\s-[fF]\s|\s-[fF]\S|--(?:raw-)?field[\s=]|--input\b)")
 _GH_API_POST_SEGMENT_RE = re.compile(
-    r"gh\s+api\s+\S*issues/0*(\d{1,10})/comments\b[^&;|\n]*?" + _GH_API_POST_FLAG
+    # the path may follow other flags (`-H …`, `--hostname …`; pass-2 #4, #5)
+    r"gh\s+api(?=\s)[^&;|\n]*?\s\S*issues/0*(\d{1,10})/comments\b[^&;|\n]*?"
+    + _GH_API_POST_FLAG
     # the POST flag may also come before the path (reforge pass-2 #4)
     + r"|gh\s+api(?=\s)[^&;|\n]*?" + _GH_API_POST_FLAG
     + r"[^&;|\n]*?\s\S*issues/0*(\d{1,10})/comments\b")
@@ -415,7 +417,9 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
             if isinstance(data, dict) and isinstance(data.get("url"), str):
                 for repo, number in _RECEIPT_URL_RE.findall(data["url"]):
                     add(repo, number)
-            continue
+            # harmonic-forge#1719 pass-2 survivor 6 (D99): no `continue`. The
+            # same line also takes the bare-number read below, so a bare `gh`
+            # post whose text merely contains `l2_post` keeps its `html_url`.
         for repo, number in _RECEIPT_URL_RE.findall(line):
             if int(number) in bare_numbers:
                 add(repo, number)
@@ -570,10 +574,13 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
         # duplicate's `_record_result_text` too, joined oldest first the same
         # way (harmonic-forge#1719 survivors 5 and 11).
         try:
-            if not _is_script_pair(call_records.get(tool_use_id),
-                                   result_records.get(tool_use_id), tool_use_id):
-                continue
+            # harmonic-forge#1719 pass-2 survivors 1-3 (D99): any duplicate
+            # that pairs admits the id, not only the newest, so a newer
+            # non-virtual duplicate never hides an older virtual record's
+            # stdout. `_record_result_text` still checks each record.
             call = call_records.get(tool_use_id)
+            if not any(_is_script_pair(call, entry, tool_use_id) for entry, _ in records):
+                continue
             results[tool_use_id] = "\n".join(
                 _record_result_text(entry, block, call) for entry, block in reversed(records))
         except Exception:  # noqa: BLE001 -- skip only this record
