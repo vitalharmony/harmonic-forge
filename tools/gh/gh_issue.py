@@ -402,7 +402,9 @@ def _refuse_awaiting_ui_grant(repo: str, issue: int, comments=None) -> str | Non
     key = ui_grant.imc_waiver.issue_key(repo, issue) or f"{repo}#{issue}"
     try:
         thread = comments if comments is not None else ui_grant.issue_comments(repo, issue)
-    except ui_grant.RecordRefused as exc:
+    # Sticky-wicket PATCH M1: any read error fails closed, gh failing to
+    # start (an OSError) included, so the post-clear reread always re-owes.
+    except (ui_grant.RecordRefused, OSError) as exc:
         return f"cannot read {repo}#{issue}'s comments to check for a UI plan grant: {exc}"
     recorded = ui_grant.find_record(thread, key, "plan")
     if recorded is not None:
@@ -411,18 +413,21 @@ def _refuse_awaiting_ui_grant(repo: str, issue: int, comments=None) -> str | Non
     return None
 
 
-#: harmonic-forge#1680 (operator D60): an `awaiting-ui-grant` reason carries the
-#: draft handoff's `**UI change:**` line, and its text is not `none`.
-_UI_CHANGE_LINE = re.compile(r"\*\*UI change:\*\*[ \t]*(\S[^\n]*)")
-
-
 def ui_change_refusal(reason: str | None) -> str | None:
-    """Why `reason` does not declare a UI change, or None (D60, good faith)."""
-    match = _UI_CHANGE_LINE.search(reason or "")
-    if match is None:
-        return ("--handoff-exception-reason must carry the draft handoff's "
+    """Why `reason` does not declare a UI change, or None (harmonic-forge#1680,
+    operator D60, good faith). Sticky-wicket PATCH M2: one classifier, l1_post's.
+    The line is extracted and read exactly as `l1_post.validate_ui_brand` reads a
+    handoff's, so a value this claims as a UI change is one the handoff check
+    sends to the plan grant, and `none` here is `none` there. Lazy import, as
+    `is_parking_milestone` does with `l1_post`."""
+    import l1_post  # noqa: PLC0415
+    import ui_grant  # noqa: PLC0415
+    match = ui_grant.UI_CHANGE_RE.search(reason or "")
+    value = match.group("text").strip().strip("*").strip() if match else ""
+    if not value or not l1_post.is_substantive(value) or re.fullmatch(r"<[^<>]*>", value):
+        return ("--handoff-exception-reason must carry the draft handoff's filled "
                 "`**UI change:** <what is replaced and what goes away>` line")
-    if match.group(1).strip().strip("`").strip().lower() == "none":
+    if l1_post._UI_NONE.match(value):
         return ("the reason's `**UI change:**` is `none`; a handoff with no UI change "
                 "is not waiting on a UI plan grant, so post it")
     return None
@@ -445,10 +450,15 @@ def _clear_ui_deferral(repo: str, issue: int, issue_url: str, repair: str):
     if refusal is None:
         return True
     restored = handoff_owed.record(repo, issue, url=issue_url)
+    if not restored:
+        # M1: no local record means the Stop hook cannot enforce the re-owe,
+        # so this is a failure, never REOWED; the message names the handoff.
+        print(f"[GH] ERROR: rechecked after the clear: {refusal}\n[GH] The handoff on "
+              f"{issue_url} is owed now, but the local record could not be written; "
+              "post the handoff.", file=sys.stderr)
+        return False
     print(f"[GH] ERROR: rechecked after the clear: {refusal}\n[GH] The handoff on "
-          f"{issue_url} is owed now" + ("." if restored else
-                                        " (the local record could not be written); post it."),
-          file=sys.stderr)
+          f"{issue_url} is owed now.", file=sys.stderr)
     return REOWED
 
 
@@ -674,7 +684,7 @@ def _defer_existing_ui(args) -> int:
         return 1
     try:
         thread = ui_grant.issue_comments(args.repo, issue)
-    except ui_grant.RecordRefused as exc:
+    except (ui_grant.RecordRefused, OSError) as exc:  # M1: gh failing to start refuses too
         thread, read_error = None, exc
     refusal = (_refuse_awaiting_ui_grant(args.repo, issue, thread) if thread is not None
                else f"cannot read {args.repo}#{issue}'s comments: {read_error}")

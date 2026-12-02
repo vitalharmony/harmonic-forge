@@ -729,6 +729,64 @@ class TestAwaitingUiGrant(unittest.TestCase):
                 owed = gh_issue.handoff_owed.outstanding("s1")
             self.assertEqual([(e["repo"], e["issue"]) for e in owed], [(HRSE, 2933)])
 
+    def test_m1_gh_failing_to_start_on_the_reread_re_owes(self):
+        """Sticky-wicket PATCH M1: an OSError on the post-clear reread (gh missing)
+        fails closed, on the fresh claim and on the already-posted shortcut,
+        against the real store: exit 3, the issue owed again, no discharge repair."""
+        posted = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
+        for name, thread, rereads in (
+                ("fresh claim", (), [[], FileNotFoundError("gh")]),
+                ("already posted", posted, [FileNotFoundError("gh")])):
+            with self.subTest(path=name), tempfile.TemporaryDirectory() as tmp:
+                store = Path(tmp) / "handoff_owed"
+                with patch.object(gh_issue.handoff_owed, "OWED_DIR", store):
+                    _REAL_RECORD(HRSE, 2933, "u", key="s1")
+                with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s1"}):
+                    code, _d, _p, err = self._defer(store=store, thread=thread, rereads=rereads)
+                self.assertEqual(code, 3, err)
+                with patch.object(gh_issue.handoff_owed, "OWED_DIR", store):
+                    owed = gh_issue.handoff_owed.outstanding("s1")
+                self.assertEqual([(e["repo"], e["issue"]) for e in owed], [(HRSE, 2933)])
+                self.assertNotIn("handoff_owed.discharge(", err)
+
+    def test_m1_a_re_owe_that_cannot_be_written_is_a_failure_not_reowed(self):
+        """M1: when the local record cannot be written, the reread's re-owe is
+        not enforceable, so the run fails (exit 1) and names the handoff."""
+        thread = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
+        with patch("gh_issue.handoff_owed.record", return_value=False):
+            code, _d, _p, err = self._defer(thread=thread, rereads=[[_plan_record()]])
+        self.assertEqual(code, 1)
+        self.assertIn("could not be written; post the handoff", err)
+
+    def test_m2_the_reason_classifier_agrees_with_the_handoff_check(self):
+        """Sticky-wicket PATCH M2 parity: a reason value is claimable exactly when
+        l1_post's handoff check, with an empty thread, sends it to the plan grant."""
+        import l1_post  # noqa: PLC0415
+        corpus = ("none", "None.", "**none**", "`none`.", "<what changes>",
+                  "{what is replaced}", "the board header is replaced; the old banner goes away")
+        for value in corpus:
+            with self.subTest(value=value):
+                claimable = gh_issue.ui_change_refusal(f"**UI change:** {value}") is None
+                body = f"## Handoff\n\n**UI change:** {value}\n\n### Issue\nx\n"
+                with patch.object(l1_post.ui_grant.imc_waiver, "is_home_repo", return_value=True):
+                    try:
+                        l1_post.validate_ui_brand(body, HRSE, 2933, comments=[])
+                        reason = ""
+                    except SystemExit as exc:  # l1_post.fail's refusal
+                        reason = str(exc.code)
+                self.assertEqual(claimable, "no recorded UI plan grant" in reason, reason)
+
+    def test_m3_defer_existing_with_title_is_refused(self):
+        """Sticky-wicket PATCH M3: --defer-existing with the awaiting-ui-grant
+        exception and --title exits 2 naming `drop --title`, with no gh call."""
+        code, discharge, posts, err = self._defer(
+            extra=["--title", "t", "--handoff-exception", "awaiting-ui-grant",
+                   "--handoff-exception-reason", UI_REASON])
+        self.assertEqual(code, 2)
+        self.assertIn("drop --title", err)
+        self.assertEqual(posts, [])
+        discharge.assert_not_called()
+
 
 class TestParkingMilestoneDeferral(unittest.TestCase):
     """harmonic-forge#1382: a filing into a parking milestone owes no handoff
