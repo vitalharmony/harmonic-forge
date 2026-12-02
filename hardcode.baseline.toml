@@ -1636,12 +1636,6 @@ count = 1
 
 [[finding]]
 rule = "project-name"
-path = "tools/hooks/enforce_handoff_owed.py"
-text = "f\"`~/.cache/harmonic-forge/handoff_owed/`.\\n\\n\""
-count = 1
-
-[[finding]]
-rule = "project-name"
 path = "tools/hooks/gate_codex_tool.py"
 text = "\"Use `python3 ~/harmonic-forge/tools/gh/fetch_lane1_context.py --repo \""
 count = 1

@@ -14,6 +14,7 @@ does for `MARKER_DIR` — reassigning `Path.home()` would not reach it.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -303,10 +304,13 @@ class AC3ExceptionRequiresAReason(unittest.TestCase):
     """The exception is refused at the parser, before anything is filed."""
 
     def _run(self, *extra: str) -> subprocess.CompletedProcess:
+        # harmonic-forge#1691 reforge pass-1 survivor 5: the child has no
+        # unittest loaded, so the test marker is passed down explicitly.
         return subprocess.run(
             [sys.executable, str(GH_ISSUE), "--repo", REPO,
              "--title", "t", "--milestone", "Later", *extra],
-            capture_output=True, text=True)
+            capture_output=True, text=True,
+            env={**os.environ, handoff_owed.TESTING_ENV: "1"})
 
     def test_an_exception_without_a_reason_is_refused(self):
         result = self._run("--handoff-exception", "parent-epic")
@@ -483,6 +487,138 @@ class StoreMechanics(_TempStore):
         (handoff_owed.OWED_DIR / "s1.json").write_text("{not json",
                                                        encoding="utf-8")
         self.assertEqual(handoff_owed.outstanding("s1"), [])
+
+
+#: The exact footer l1_post writes (harmonic-forge#1691 pass-1 survivor 3).
+FOOTER = ("<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc1234; body-sha256="
+          + "0" * 64 + "; checks=body-validation,tier-set -->")
+HANDOFF = "## Handoff\n\nbody\n\n" + FOOTER
+
+
+class F1691HookReadsNothing(_TempStore):
+    """harmonic-forge#1691 (reforge, D62): the Stop hook makes no network read
+    and drops nothing on its own; route 3 names the sanctioned clear (AC4)."""
+
+    def test_the_hook_never_reads_the_issue(self):
+        handoff_owed.record(REPO, 2615, "u", key="s1")
+        with mock.patch.object(handoff_owed, "read_issue",
+                               side_effect=AssertionError("the hook read the network")) as reader, \
+             mock.patch.object(handoff_owed.subprocess, "run",
+                               side_effect=AssertionError("the hook ran gh")) as run:
+            verdict, reason = hook.decide({"session_id": "s1"})
+        self.assertEqual(verdict, "block")
+        self.assertIn("#2615", reason)
+        reader.assert_not_called()
+        run.assert_not_called()
+        self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
+
+    def test_route_three_names_the_sanctioned_clear(self):
+        """AC4: never 'cleared by hand' from the store directory."""
+        handoff_owed.record(REPO, 2615, "u", key="s1")
+        reason = self.block_reason("s1")
+        self.assertIn("handoff_owed.py clear --key", reason)
+        self.assertIn("--reason stale", reason)
+        self.assertIn("--reason unreadable --operator-said", reason)
+        self.assertNotIn("cleared by hand", reason)
+
+
+class F1691ReadIssue(unittest.TestCase):
+    """The `clear` command's two gh reads, with subprocess stubbed."""
+
+    def _run(self, *results):
+        it = iter(results)
+
+        def run(argv, **kwargs):
+            item = next(it)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        return mock.patch.object(handoff_owed.subprocess, "run", side_effect=run)
+
+    def test_shape_from_the_issue_and_comments_reads(self):
+        issue = mock.Mock(returncode=0, stdout=json.dumps(
+            {"state": "open", "created_at": "2026-11-05T18:35:18Z"}), stderr="")
+        comments = mock.Mock(returncode=0, stdout=json.dumps([[{"body": "a"}], [{"body": HANDOFF}]]),
+                             stderr="")
+        with self._run(issue, comments) as run:
+            data, why = handoff_owed.read_issue("vitalharmony/hrse", 2615, 7)
+        self.assertEqual(why, "")
+        self.assertEqual(data["comments"], ["a", HANDOFF])
+        argvs = [c.args[0] for c in run.call_args_list]
+        self.assertEqual(argvs[0][:3], ["gh", "api", "repos/vitalharmony/hrse/issues/2615"])
+        self.assertIn("--paginate", argvs[1])
+
+    def test_a_shim_refusal_or_timeout_is_a_failed_read(self):
+        refused = mock.Mock(returncode=3, stdout="", stderr="gh-shim: refused, REST core budget low")
+        with self._run(refused):
+            data, why = handoff_owed.read_issue("vitalharmony/hrse", 1, 7)
+        self.assertIsNone(data)
+        self.assertIn("exited 3", why)
+        with self._run(subprocess.TimeoutExpired("gh", 1)):
+            self.assertIsNone(handoff_owed.read_issue("vitalharmony/hrse", 1, 7)[0])
+
+    # Pass-1 survivor 4: metadata alone decides without the comments fetch; a malformed page fails.
+    def _reads(self, *stdouts):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if len(calls) > len(stdouts):
+                return mock.Mock(returncode=1, stdout="", stderr="comments read failed")
+            return mock.Mock(returncode=0, stdout=json.dumps(stdouts[len(calls) - 1]), stderr="")
+        return calls, mock.patch.object(handoff_owed.subprocess, "run", side_effect=run)
+
+    def test_s4_metadata_decides_without_the_comments_read(self):
+        for state, created in (("closed", "2026-11-29T09:59:55Z"), ("open", "2026-11-29T09:00:00Z")):
+            with self.subTest(state=state):
+                calls, patch = self._reads({"state": state, "created_at": created})
+                with patch:
+                    reason = handoff_owed.is_stale(REPO, 2615, "2026-11-29T10:00:00Z")
+                self.assertIsNotNone(reason)
+                self.assertEqual(len(calls), 1)
+
+    def test_s4_a_malformed_comment_page_is_a_failed_read(self):
+        meta = {"state": "open", "created_at": "2026-11-29T09:59:55Z"}
+        for pages in ([{"body": HANDOFF}], [[{"nobody": 1}]], [[{"body": 5}]], [["x"]], {"a": 1}):
+            with self.subTest(pages=pages):
+                _calls, patch = self._reads(meta, pages)
+                with patch:
+                    data, why = handoff_owed.read_issue(REPO, 2615, 7)
+                self.assertIsNone(data)
+                self.assertIn("comment pages", why)
+
+    def test_s6_the_identity_lookup_counts_against_the_read_deadline(self):
+        def slow_env(repo):
+            time.sleep(0.25)
+            return {}
+        with mock.patch.object(handoff_owed, "_gh_env", side_effect=slow_env), \
+             mock.patch.object(handoff_owed.subprocess, "run") as run:
+            data, why = handoff_owed._gh_json(["api", "x"], REPO, time.monotonic() + 0.1)
+        self.assertIsNone(data)
+        self.assertIn("deadline", why)
+        run.assert_not_called()
+
+
+class F1691StoreGuard(_TempStore):
+    """Pass-1 survivor 7: the guard checks the resolved destination and the clear log."""
+
+    def test_s7_an_absolute_session_key_never_writes_the_real_store(self):
+        real = Path(self._tmp.name) / "real_owed"
+        real.mkdir()
+        with mock.patch.object(handoff_owed, "REAL_OWED_DIR", real):
+            self.assertFalse(handoff_owed.record(REPO, 1, "u", key=str(real / "operator")))
+            self.assertFalse(handoff_owed._write(real / "x.json", [{"repo": REPO, "issue": 1}]))
+        self.assertEqual(list(real.iterdir()), [])
+
+    def test_s7_a_sibling_redirect_never_appends_to_the_production_log(self):
+        root = Path(self._tmp.name)
+        issue = lambda r, i, t: (  # noqa: E731
+            {"state": "open", "created_at": "2026-11-29T10:00:00Z", "comments": []}, "")
+        with mock.patch.object(handoff_owed, "REAL_OWED_DIR", root / "handoff_owed_real"), \
+             mock.patch.object(handoff_owed, "OWED_DIR", root / "handoff_owed_sibling"):
+            self.assertFalse(handoff_owed._log({"verdict": "x"}))
+            handoff_owed.clear(f"{REPO}#1", "stale", read=issue)
+        self.assertFalse((root / "handoff_owed.log").exists())
 
 
 class IssueNumberParsing(unittest.TestCase):

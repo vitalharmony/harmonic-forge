@@ -77,7 +77,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from handoff_owed import discharge_command, outstanding  # noqa: E402
+import handoff_owed  # noqa: E402
+from handoff_owed import clear_command, discharge_command, outstanding  # noqa: E402
 from turn_question import asks_a_question, last_assistant_text  # noqa: E402
 
 
@@ -141,9 +142,13 @@ def decide(payload: dict) -> tuple[str, str]:
         f"adding `--blocked-by OWNER/REPO#N` for blocked-on-prerequisite "
         f"(harmonic-forge#1381). The reason is posted to the issue, not kept "
         f"locally.\n"
-        f"  3. If the issue was NOT actually created, the record is stale — "
-        f"say so and it can be cleared by hand from "
-        f"`~/.cache/harmonic-forge/handoff_owed/`.\n\n"
+        f"  3. If no session owes it (the issue is closed, already has a "
+        f"handoff, or predates the record), the record is stale; clear it "
+        f"with the checked command, which refuses a genuine record:\n"
+        f"      {clear_command()}\n"
+        f"     If the issue cannot be read at all, only with the operator's "
+        f"quoted say-so:\n"
+        f"      {handoff_owed.clear_unreadable_command()}\n\n"
         f"Do not end the turn by explaining that the handoff is coming next."
     )
 
