@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -76,6 +77,17 @@ MARKER_MAX_AGE_SECONDS = 12 * 3600
 #: safe for the original marker path because `git` never appears in a
 #: `lane3-begin` / `gate-checkout` ancestry — those run under mise and bash.
 _TRANSPARENT = ("bash", "sh", "dash", "zsh", "mise", "python3", "python", "git")
+#: harmonic-forge#1689 (reforge pass 1, cross-family): an interpreter's comm is
+#: often versioned (`python3.12`, `python3.13`, the target of the `python3`
+#: symlink), and an exact-name list stamped that transient interpreter as the
+#: owner, so the advance guard read the gate as dead once it exited.
+_VERSIONED_PYTHON = re.compile(r"python3(?:\.[0-9]+)*")
+
+
+def is_transparent(comm: str) -> bool:
+    """Whether `comm` is plumbing the owner walk skips: a `_TRANSPARENT` name
+    or a versioned python3 interpreter."""
+    return comm in _TRANSPARENT or bool(_VERSIONED_PYTHON.fullmatch(comm))
 
 
 def parse_stat(raw: str) -> tuple[str, int] | None:
@@ -140,7 +152,7 @@ def session_owner(pid: int | None = None) -> int | None:
         info = _stat(candidate)
         if info is None:
             continue
-        if info[0] not in _TRANSPARENT:
+        if not is_transparent(info[0]):
             return candidate
     return None
 

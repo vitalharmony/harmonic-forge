@@ -87,6 +87,21 @@ class ProcParsingTests(unittest.TestCase):
             comm = marker._stat(owner)[0]
             self.assertNotIn(comm, marker._TRANSPARENT)
 
+    def test_p1r_a_versioned_python_interpreter_is_not_the_owner(self) -> None:
+        """reforge pass-1 cross-family survivor: `python3` is often a symlink
+        to `python3.12`/`python3.13`, whose comm is the versioned name. The
+        walk skips it and stamps the session, not the transient interpreter."""
+        from unittest import mock  # noqa: PLC0415
+        for interp in ("python3.12", "python3.13", "python3.13.1"):
+            with self.subTest(interp=interp):
+                table = {10: (interp, 9), 9: ("bash", 8), 8: (interp, 7),
+                         7: ("mise", 6), 6: ("claude", 1)}
+                with mock.patch.object(marker, "_stat", side_effect=table.get):
+                    self.assertEqual(marker.session_owner(10), 6)
+        for name in ("python3x", "pythonista", "python3.x", "claude"):
+            with self.subTest(not_transparent=name):
+                self.assertFalse(marker.is_transparent(name))
+
     def test_marker_owner_reads_the_recorded_pid(self) -> None:
         wt = _worktree(None)
         self.assertEqual(marker.marker_owner(_marker(wt, 4242)), 4242)

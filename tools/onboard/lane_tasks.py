@@ -184,11 +184,37 @@ fi
 git --no-pager log -1 --format="gate-checkout: now at %h %s"
 \'\'\'
 ''',
-    "lane3-begin": '''[tasks.lane3-begin]
+    "lane3-begin": f'''[tasks.lane3-begin]
 description = "Lane 3: mark this worktree as actively filling Lane 3, unlocking gate-checkout for the next 12 hours (harmonic-forge#138). Run once per Lane 3 session, from the worktree you're gating in, before using it."
 run = \'\'\'
+set -e
+# harmonic-forge#1689: the marker names this session's owner pid, resolved by
+# the same function the marker's readers use, or forge_onboard's advance guard
+# (hrse#1757) reads it as ownerless and advances a worktree mid-gate. No owner
+# refuses rather than writing a marker that disables the guard.
+{ROOT_PRELUDE}owner_pid="$(python3 {PLATFORM}/tools/lane/lane3_marker.py --print-owner)"
+if [ -z "$owner_pid" ] || [ "$owner_pid" = "0" ]; then
+  echo "lane3-begin: could not resolve this session's owner pid; refusing to write a marker that would disable the advance guard" >&2
+  exit 1
+fi
 git_dir="$(git rev-parse --absolute-git-dir)"
-touch "$git_dir/LANE3_ACTIVE"
+# Its own assignment so `set -e` stops on a failed `date`, and an empty value
+# refuses. The marker carries only writer-generated values (harmonic-forge#1689
+# REFORGE): no path, so nothing untrusted can inject a second `owner_pid=`.
+started_at="$(date -Iseconds)"
+if [ -z "$started_at" ]; then
+  echo "lane3-begin: could not read the start time; refusing to write the marker" >&2
+  exit 1
+fi
+# Atomic like check_lane3_ready.mark_active: a temp file in the git dir renamed
+# onto the marker, so a reader never sees a truncated marker, and the temp file
+# is removed if anything fails before the rename.
+tmp="$(mktemp "$git_dir/.LANE3_ACTIVE.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+# The format's newlines are literal in the rendered body, because a
+# rendered task body may hold no backslash (test_lane_tasks_root TC3).
+printf 'owner_pid=%s\nstarted_at=%s\n' "$owner_pid" "$started_at" > "$tmp"
+mv -f "$tmp" "$git_dir/LANE3_ACTIVE"
 echo "lane3-begin: $(pwd) marked Lane 3-active"
 \'\'\'
 ''',

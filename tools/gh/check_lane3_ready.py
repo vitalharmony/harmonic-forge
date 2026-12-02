@@ -19,9 +19,13 @@ later run on a different machine or a resumed clone.
 import argparse
 import hashlib
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
@@ -441,11 +445,54 @@ def clear_marker() -> None:
     _marker().unlink(missing_ok=True)
 
 
-def mark_active() -> None:
-    """Touch `LANE3_ACTIVE` in this worktree's git dir, unlocking gate-checkout
+def _session_owner() -> int | None:
+    """`lane3_marker.session_owner()`: the function `--print-owner` and the
+    marker's reader use, so writer and reader agree on "who am I"."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lane"))
+    import lane3_marker  # noqa: PLC0415
+    return lane3_marker.session_owner()
+
+
+def mark_active(owner: int | None = None) -> None:
+    """Write `LANE3_ACTIVE` in this worktree's git dir, unlocking gate-checkout
     (harmonic-forge#138). Called only after every readiness check passed, so
-    `--help` or a refusal never leaves a marker (harmonic-forge#1117)."""
-    _marker().touch()
+    `--help` or a refusal never leaves a marker (harmonic-forge#1117).
+
+    harmonic-forge#1689: the marker names its owner (`owner_pid=`), or
+    `forge_onboard`'s advance guard (hrse#1757) reads it as ownerless and
+    advances a worktree mid-gate. `owner` defaults to this session's owner; no
+    owner refuses rather than writing a marker that disables the guard. The
+    write is a temp file plus rename in the git dir, and a failure between the
+    two removes the temp file."""
+    if owner is None:
+        owner = _session_owner()
+    if not owner:
+        print("lane3-begin: could not resolve this session's owner pid; refusing to "
+              "write a marker that would disable the advance guard", file=sys.stderr)
+        sys.exit(1)
+    marker = _marker()
+    started_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    # harmonic-forge#1689 REFORGE: only writer-generated values, never a path
+    # or an environment-derived string, so nothing untrusted reaches the file.
+    content = f"owner_pid={owner}\nstarted_at={started_at}\n"
+    # Reforge pass-2 sticky-wicket PATCH: a terminating signal between the temp
+    # write and the rename would bypass the cleanup below (it is an exception
+    # handler), so they are held until the rename or cleanup is done; the
+    # restored mask then delivers any held signal. SIGKILL cannot be held.
+    held = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, held)
+    try:
+        tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=marker.parent,
+                                          prefix=".LANE3_ACTIVE.", delete=False)
+        try:
+            with tmp:
+                tmp.write(content)
+            os.replace(tmp.name, marker)
+        except BaseException:
+            Path(tmp.name).unlink(missing_ok=True)
+            raise
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
     print(f"lane3-begin: {Path.cwd()} marked Lane 3-active", file=sys.stderr)
 
 
@@ -496,9 +543,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--mark-active", action="store_true",
         help=(
-            "harmonic-forge#1117: on a passed readiness check only, touch "
-            "<git-dir>/LANE3_ACTIVE (mise run lane3-begin passes this). --help, "
-            "a usage error or a refusal exits before the marker is written."
+            "harmonic-forge#1117: on a passed readiness check only, write "
+            "<git-dir>/LANE3_ACTIVE naming this session's owner pid "
+            "(harmonic-forge#1689; mise run lane3-begin passes this). --help, "
+            "a usage error, a refusal or an unresolvable owner exits before "
+            "the marker is written."
         ),
     )
     parser.add_argument(
