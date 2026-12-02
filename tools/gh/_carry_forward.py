@@ -234,12 +234,18 @@ def check_patch_identity(from_sha: str, sha: str, git: GitRunner, cwd,
     replay that conflicts only there). ``excluded`` is kept for the caller's
     signature and deliberately unused: a declared generated file that differs
     refuses, and goes back through Lane 3 (operator ruling, gap 5, option A)."""
-    del excluded
-    old = git("merge-base", from_sha, "refs/remotes/origin/main", cwd=cwd)
-    if old.returncode or not old.stdout.strip():
+    del excluded, git  # harmonic-forge#1714: the merge bases come from the isolated git
+    try:
+        old = pp.run_git(cwd, "merge-base", from_sha, "refs/remotes/origin/main")
+    except (OSError, subprocess.SubprocessError):
+        old = None
+    if old is None or old.returncode or not old.stdout.strip():
         return [Refusal(f"cannot find the merge base of {from_sha[:12]} and origin/main")]
-    new = git("merge-base", sha, "refs/remotes/origin/main", cwd=cwd)
-    if new.returncode or not new.stdout.strip():
+    try:
+        new = pp.run_git(cwd, "merge-base", sha, "refs/remotes/origin/main")
+    except (OSError, subprocess.SubprocessError):
+        new = None
+    if new is None or new.returncode or not new.stdout.strip():
         return [Refusal(f"cannot find the merge base of {sha[:12]} and origin/main")]
     recorded = {"head_sha": from_sha, "merge_base_sha": old.stdout.strip()}
     if not pp.accepts(recorded, sha, cur_base=new.stdout.strip(), repo_dir=cwd):

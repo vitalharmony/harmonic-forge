@@ -317,14 +317,28 @@ A third pass never runs:
   log setting that shapes the hashed bytes or runs a program to git's
   default (`core.fsmonitor`, `core.attributesFile`, `log.showSignature`, the
   diff prefixes, context, algorithm and order file, `merge.conflictStyle`,
-  `merge.renormalize`, among others). Before its first merge-tree it reads
+  `merge.renormalize`, among others). Since harmonic-forge#1714 the same
+  isolated git runs every git call on the gate path, and `accepts` (the
+  clean-replay check behind the plan, `--complete`, the kill-check receipt,
+  carry-forward and the merge hook) applies the same config and ancestry
+  refusals before its replay. Every call pins the named repository's git
+  dir and work tree (`GIT_DIR`, `GIT_WORK_TREE`), so a repo-local
+  `core.worktree` never makes it read another repository; a repository git
+  cannot read refuses, naming git's error. `git status` alone sees the
+  user's global config, so git applies their own ignore file however it is
+  set. Before its first merge-tree it reads
   the repo-local (and, with `extensions.worktreeConfig`, worktree) config
   once and refuses every key outside a fixed allowlist, naming each: the
-  `core.*` keys `git clone` writes, `remote.<name>.url`/`fetch`/`pushurl`,
-  `branch.<name>.remote`/`merge`/`rebase`, `extensions.worktreeConfig`/
-  `objectFormat` and `user.name`/`email`. Any other local key refuses,
-  harmless or not (`core.hooksPath`, `push.autoSetupRemote`, a
-  `submodule.*` or `filter.lfs.*` entry included), so run it from a
+  `core.*` keys `git clone` writes, `core.hooksPath`,
+  `push.autoSetupRemote`, `pull.rebase`, `rerere.enabled` (operator D135),
+  `remote.<name>.url`/`fetch`/`pushurl`/`gh-resolved`,
+  `branch.<name>.remote`/`merge`/`rebase`/`vscode-merge-base`,
+  `extensions.worktreeConfig`/`objectFormat`, `user.name`/`email`, and
+  `credential[.<url>].helper`/`username`/`useHttpPath` (operator D134: a
+  helper runs only on network access, which nothing here makes; the
+  promisor and partial-clone keys a lazy fetch needs stay refused). Any
+  other local key refuses, harmless or not (a `submodule.*` or
+  `filter.lfs.*` entry included), so run it from a
   checkout whose local config holds only those (with
   `extensions.worktreeConfig` on and no `config.worktree` file, the
   worktree listing is empty, D93). Run the two artifact commands above
