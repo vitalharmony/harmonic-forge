@@ -95,6 +95,20 @@ def _gate(comment_id: int, verdict: str, sha: str | None, *, poster: str = "LANE
             "html_url": f"https://github.com/vitalharmony/hrse/issues/1#issuecomment-{comment_id}"}
 
 
+def decoy_retest(sha: str, gate_id: int) -> str:
+    """harmonic-forge#1694 mechanism C: an `l1-post --kind retest` body with
+    its own digest-valid footer, then an indented `kind=discussion` decoy
+    footer whose digest covers everything above it (so the raw last footer
+    verifies, and `verify_body_sha256` passes)."""
+    import hashlib  # noqa: PLC0415
+    prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
+    own = (f"<!-- l1-post v1; kind=retest; sha={sha}; gate-result={gate_id}; "
+           f"body-sha256={hashlib.sha256(prefix.encode()).hexdigest()} -->")
+    head = f"{prefix}\n\n{own}\n\n    "
+    decoy_digest = hashlib.sha256(head.rstrip("\n").encode()).hexdigest()
+    return f"{head}<!-- l1-post v1; kind=discussion; body-sha256={decoy_digest} -->"
+
+
 class LatestByKindTests(unittest.TestCase):
     def test_finds_most_recent_matching_kind(self):
         comments = [
@@ -1158,7 +1172,15 @@ class InterleavedWorkstreamTests(unittest.TestCase):
     not be defeated by an unrelated spec, posted for SEPARATE work on the
     same issue, that has no AE yet simply because its own approval hasn't
     arrived. Window-scoping (RoundWindowScopingTests above) is immune to
-    this by construction -- this is the regression test proving it."""
+    this by construction.
+
+    harmonic-forge#1694 (pass-1 sticky-wicket PATCH, mechanism A, operator
+    ruling D109): this thread now REFUSES, by decision. Its FAIL names no SHA,
+    so no gate is shown to have run on the AE's SHA, and the ready-for-l3 at
+    f2f79105 did not itself carry the AE -- so the PASS at f2f79105 is not a
+    gate run under it. The thread shape costs one fresh AE. The refusal is
+    "no gate has run", never a round-artifact refusal, so the unrelated later
+    specs still do not block anything (the #791 property this test kept)."""
 
     T = "2026-09-27T00:00:00Z"
     # hrse#2095, comment ids and kinds exactly as fetched live; sha values
@@ -1168,8 +1190,8 @@ class InterleavedWorkstreamTests(unittest.TestCase):
         _comment(5852171416, "sweep", T, sha="4e24ef11"),
         # harmonic-forge#1694: the cycle restored from the live thread. The
         # FAIL names no SHA, so it shows no gate ran; the PASS on f2f79105
-        # does, through the carried-SHA clause (the ready-for-l3 before it).
-        # Its two reworks lack `**Test cases:** unchanged` and stay out.
+        # does not either, since the ready-for-l3 at f2f79105 carried nothing
+        # (D109). Its two reworks lack `**Test cases:** unchanged` and stay out.
         _gate(5852331368, "FAIL", None),
         _comment(5852612869, "ready-for-l3", T, sha="f2f79105"),
         _gate(5852674689, "PASS", "f2f79105"),
@@ -1182,14 +1204,18 @@ class InterleavedWorkstreamTests(unittest.TestCase):
         _comment(5852978732, "spec", T, sha="-"),
     ]
 
-    def test_an_unrelated_later_spec_does_not_block_this_carry_forward(self):
+    def test_the_replay_refuses_for_no_gate_not_for_the_unrelated_spec(self):
+        err = __import__("io").StringIO()
         with mock.patch.object(c, "current_branch", return_value="fix/2095-x"), \
              mock.patch.object(c, "current_repo", return_value="vitalharmony/hrse"), \
              mock.patch.object(c, "issue_for_branch", return_value=2095), \
              mock.patch.object(c, "fetch_comments", return_value=self.THREAD), \
              mock.patch.object(c, "current_head_sha", return_value="7b201aad"), \
-             mock.patch.object(c, "tier_w_availability", return_value=None):
-            c.main([])  # must not raise
+             mock.patch.object(c, "tier_w_availability", return_value=None), \
+             mock.patch("sys.stderr", err), self.assertRaises(SystemExit):
+            c.main([])
+        self.assertIn("no gate has run", err.getvalue())
+        self.assertNotIn("round artifact", err.getvalue())
 
 
 class ReworkRoundBoundaryTests(unittest.TestCase):
@@ -1358,11 +1384,38 @@ class GateRanUnderAuthorityTests(unittest.TestCase):
         self._refused(self.APPROVED + [_gate(13, "FAIL", None),
                                        _comment(14, "ready-for-l3", self.T, sha=self.Y)])
 
-    def test_a_report_on_a_carried_sha_counts(self):
-        """The carried-SHA clause: a ready-for-l3 at Z before the report."""
-        self._carried(self.APPROVED + [_comment(13, "ready-for-l3", self.T, sha=self.Z),
-                                       _gate(14, "FAIL", self.Z),
-                                       _comment(15, "ready-for-l3", self.T, sha=self.Y)])
+    def test_a_refused_ready_for_l3_never_supplies_a_carried_sha(self):
+        """Sticky-wicket PATCH mechanism A (operator ruling D109): AE(X),
+        sweep(X), ready(Y) that Lane 3 refused, a FAIL at Y, ready(Y) re-posted,
+        head Y. The ready-for-l3 at Y did not itself carry the AE (no gate had
+        run under it), so the FAIL at Y shows nothing. The flat list of every
+        earlier ready-for-l3 SHA authorized it."""
+        message = self._refused(self.APPROVED + [_comment(13, "ready-for-l3", self.T, sha=self.Y),
+                                                 _gate(14, "FAIL", self.Y),
+                                                 _comment(15, "ready-for-l3", self.T, sha=self.Y)])
+        self.assertIn("no gate has run", message)
+
+    def test_a_ready_for_l3_that_carried_the_ae_carries_onward(self):
+        """Mechanism A's control: AE(X), FAIL at X, ready(Y), PASS at Y,
+        ready(Z), head Z. The FAIL at X is a gate run under the AE, so the
+        ready-for-l3 at Y carried it and the one at Z does too."""
+        carry = self._carried(self.APPROVED + [_gate(13, "FAIL", self.X),
+                                               _comment(14, "ready-for-l3", self.T, sha=self.Y),
+                                               _gate(15, "PASS", self.Y),
+                                               _comment(16, "ready-for-l3", self.T, sha=self.Z)],
+                              head_sha=self.Z)
+        self.assertEqual(carry["id"], 16)
+
+    def test_a_non_ready_for_l3_lane1_comment_never_supplies_a_gated_sha(self):
+        """Mechanism H: a Lane 1 rework at sha=Y (declaring its test cases
+        unchanged, so it is no round artifact), a FAIL at Y, ready(Y), head Y.
+        No gate ran on the AE's SHA, so it refuses; a gated-under list that
+        took any comment's footer SHA authorized it."""
+        rework = _comment(13, "rework", self.T, sha=self.Y)
+        rework["body"] = "## Rework\n\n**Test cases:** unchanged\n\n" + rework["body"]
+        message = self._refused(self.APPROVED + [rework, _gate(14, "FAIL", self.Y),
+                                                 _comment(15, "ready-for-l3", self.T, sha=self.Y)])
+        self.assertIn("no gate has run", message)
 
     def test_a_ready_for_l3_after_the_report_is_not_a_carried_sha(self):
         self._refused(self.APPROVED + [_gate(13, "FAIL", self.Z),
@@ -1423,6 +1476,19 @@ class RetestRoundTests(unittest.TestCase):
         message = self._refused(self.APPROVED + [_comment(14, "ready-for-l3", self.T, sha=self.Y),
                                                  self._retest(15)], self.Y)
         self.assertIn(self._retest(15)["html_url"], message)
+
+    def test_a_retest_with_a_trailing_decoy_footer_still_ends_the_ae(self):
+        """Sticky-wicket PATCH mechanism C: a retest whose own footer is
+        `kind=retest`, followed by an indented, digest-valid `kind=discussion`
+        decoy footer. The belt's classifier (the reader `lane1_rebase` admits
+        with) reads it as a retest, so the AC6 guard must too. A guard reading
+        the raw last footer saw `discussion` and authorized the carry."""
+        retest = {**self._retest(15), "body": decoy_retest(self.X, 13)}
+        self.assertEqual(c._own_kind(retest), ("l1", "retest"))
+        self.assertTrue(c.verify_body_sha256(retest))
+        message = self._refused(self.APPROVED + [_comment(14, "ready-for-l3", self.T, sha=self.Y),
+                                                 retest], self.Y)
+        self.assertIn(retest["html_url"], message)
 
     def test_a_retest_before_the_authority_does_not_matter(self):
         thread = [self._retest(5)] + self.APPROVED + [_comment(14, "ready-for-l3", self.T, sha=self.Y)]

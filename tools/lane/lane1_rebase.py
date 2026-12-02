@@ -56,9 +56,11 @@ resolution exits 3 (fail-closed); recover by resetting the local branch to
      admits, a Lane 3 gate is open on the old SHA, or the issue is
      `tooling-exception`). Admitted markers: `l2.done`, a Lane 3 PASS on the
      branch head, `l3.spec` (a Lane 3 spec, with or without Lane 1's AE and
-     sweep after it), and `l1.retest` (a non-PASS gate report followed by an
-     intact Lane 1 `retest` naming it, harmonic-forge#1694). Any other gate
-     result exits 4.
+     sweep after it, unless a non-PASS gate report since the last `l2.done`,
+     Lane 1 rework or PASS has no retest naming it), and `l1.retest` (a
+     non-PASS gate report followed by an intact, unedited Lane 1 `retest`
+     naming it, harmonic-forge#1694). Any other gate result exits 4. A
+     `discussion` from any lane is no transition.
   5  the pre-push hook refused the push. Never retried with `--no-verify`.
   6  CI-rendered visual baselines (harmonic-forge#1058, `_baseline_render`):
      pushed, baselines pending (push 1 ends in a `Render-Pending:
@@ -182,7 +184,16 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
     A Lane 3 gate report (`_classify` == `('l3', 'gate-result')`: footer
     `kind=gate-result` + `posted-by=LANE3`) whose verdict is PASS is
     `l3.pass:<gated sha>` (harmonic-forge#1034), read with gate_ci's own
-    `verdict_of`/`gated_sha`."""
+    `verdict_of`/`gated_sha`.
+
+    harmonic-forge#1694 (pass-1 sticky-wicket PATCH, operator ruling D107):
+    the fold carries a second fact, `unruled` -- the newest non-PASS gate
+    report no ruling has answered yet. A retest naming it (`l1.retest`), a
+    Lane 1 rework, an `l2.done` or a PASS clears it. While it is set, a Lane 3
+    spec does not replace it as the marker, so a spec after an unruled FAIL
+    still exits 4 (AC3/AC4's invariant governs AC1). A `discussion` from any
+    lane is no transition (`watch.KIND_OWNER["discussion"]` is None) and is
+    skipped, as the belt skips it (mechanism E)."""
     watch = _watch()
     gate_ci = _gate_ci()
     comments = watch._fetch_all_comments(repo_slug(repo_dir), issue)
@@ -190,12 +201,16 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
         raise Exit(4, f"cannot read the comments of #{issue}")
     newest = None
     gated_from = None  # the SHA the newest PASS gated, once a carry-forward moved it
-    ruled_on = None  # harmonic-forge#1694: the id of the newest non-PASS gate report
+    unruled = None  # harmonic-forge#1694: the newest non-PASS gate report no ruling answered
     for comment in comments:
         body = comment.get("body") or ""
         found = watch._classify(body)
         if found:
             lane, detail = found
+            # harmonic-forge#1694 mechanism E: a discussion is no transition
+            # for any lane -- the belt's `KIND_OWNER["discussion"]` is None.
+            if detail == "discussion":
+                continue
             # harmonic-forge#1034 (reforge r2, operator ruling): a gate
             # report is recognized by ALLOWLIST only -- the belt's own
             # classifier reading a `kind=gate-result` footer stamped
@@ -203,12 +218,12 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
             # quoted heading in any other comment is never a verdict.
             if found == ("l3", "gate-result"):
                 gated_from = None
-                ruled_on = None
+                unruled = None
                 if gate_ci.verdict_of(body) == "PASS":
                     newest = f"l3.pass:{gate_ci.gated_sha(body) or ''}"
                 else:
                     newest = f"l3.{detail}"
-                    ruled_on = comment.get("id")
+                    unruled = comment
                 continue
             # harmonic-forge#1036: a carry-forward after the PASS, from the
             # PASS's own gated SHA, moves the PASS onto the SHA it names, so a
@@ -227,13 +242,23 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
             # harmonic-forge#1694 AC3: the operator's Retest ruling, recorded by
             # `l1_post.py --kind retest`, admits a non-PASS gate report -- only
             # an intact retest (body-sha256 present and verifying) whose
-            # footer `gate-result=` names that newest report. Any other retest
+            # footer `gate-result=` names the unruled report. Any other retest
             # changes nothing; a later gate report or rework replaces it.
+            # Mechanism B (operator ruling D108): the footer fields sit outside
+            # the digest, so GitHub's own record must show both the retest and
+            # the report it names unedited (`updated_at == created_at`), as
+            # `_carry_forward.py` requires of its PASS.
             if found == ("l1", "retest"):
-                if (newest == "l3.gate-result" and ruled_on is not None
-                        and _retest_names(body) == int(ruled_on)
-                        and _carry_forward_intact(comment)):
+                if (newest == "l3.gate-result" and unruled is not None
+                        and _retest_names(body) == int(unruled.get("id", -1))
+                        and _carry_forward_intact(comment)
+                        and _unedited(comment) and _unedited(unruled)):
                     newest = "l1.retest"
+                    unruled = None
+                continue
+            # harmonic-forge#1694 mechanism D (operator ruling D107): a Lane 3
+            # spec after an unruled non-PASS report does not hide it.
+            if lane == "l3" and detail == "spec" and unruled is not None:
                 continue
             # sticky-wicket PATCH (F1018 pass 2): Lane 1's own posts after the
             # L2D (ready-for-l3, AE, sweep, discussion) do not change the
@@ -248,6 +273,11 @@ def newest_lane_marker(repo_dir: str, issue: int) -> str | None:
                     lane == "l2" and detail.lstrip("# ").startswith("L2D")):
                 detail = "done"
             newest = f"{lane}.{detail}"
+            # harmonic-forge#1694 D107: a Lane 1 rework or an l2.done answers
+            # the unruled report (the work went back to, or came back from,
+            # Lane 2).
+            if newest in ("l1.rework", "l2.done"):
+                unruled = None
     return newest
 
 
@@ -261,6 +291,17 @@ def _retest_names(body: str) -> int | None:
     sys.path.insert(0, str(_GH))
     import _retest  # noqa: PLC0415
     return _retest.footer_gate_result(body)
+
+
+def _unedited(comment: dict) -> bool:
+    """harmonic-forge#1694 mechanism B (operator ruling D108): GitHub's own
+    record shows the comment unedited -- `created_at` and `updated_at` both
+    readable and `updated_at` not after `created_at`. Fails closed."""
+    sys.path.insert(0, str(_GH))
+    import _carry_forward  # noqa: PLC0415
+    created = _carry_forward._when(comment.get("created_at"))
+    updated = _carry_forward._when(comment.get("updated_at"))
+    return created is not None and updated is not None and not updated > created
 
 
 def _carry_forward_intact(comment: dict) -> bool:

@@ -195,8 +195,12 @@ class CarryForwardTests(unittest.TestCase):
         return {"id": comment_id, "body": _footered("## Ready for Lane 3", "ready-for-l3", f" sha={sha};")}
 
     def test_a_grant_ae_never_carries_forward(self):
+        """harmonic-forge#1694 mechanism F: a qualifying Lane 3 FAIL on the AE's
+        SHA sits in the window, so the no-gate refusal (AC5) cannot fire first:
+        only the standing-grant guard refuses this carry."""
         authority = {"id": 10, "body": _footered(ae_body(), "ae", f" sha={GATED};")}
-        comments = [authority, self.ready(11, LATER)]
+        comments = [authority, gate(11, "FAIL"), self.ready(12, LATER)]
+        self.assertTrue(clr._gate_ran_under(comments, authority, comments[-1]))
         self.assertIsNone(clr.carry_forward(comments, authority, LATER))
 
     def test_an_operator_ae_still_carries_forward(self):

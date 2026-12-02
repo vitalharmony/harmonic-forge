@@ -260,47 +260,55 @@ def _rework_message(authority: dict, rework: dict) -> str:
             "`**Test cases:** unchanged`)")
 
 
-def _last_footer(body: str) -> str | None:
-    """The body's last l1-post footer, or None."""
-    last = None
-    for last in _ANY_FOOTER.finditer(body or ""):
-        pass
-    return last.group(0) if last else None
+def _watch():
+    """The belt's classifier module, imported lazily: it is the network reader,
+    and only the carry path below needs it."""
+    import watch_lane_posts  # noqa: PLC0415 -- a sibling (sys.path set above)
+    return watch_lane_posts
 
 
-_FOOTER_POSTED_BY = re.compile(r"(?<![\w-])posted-by=([\w-]+)")
-_FOOTER_KIND_FIELD = re.compile(r"(?<![\w-])kind=([\w-]+)")
-
-
-def _footer_kind(comment: dict) -> str | None:
-    """The `kind=` of the comment's own (last) footer, lowercased, or None."""
-    footer = _last_footer(comment.get("body", "") or "")
-    found = _FOOTER_KIND_FIELD.search(footer) if footer else None
-    return found.group(1).lower() if found else None
+def _own_kind(comment: dict) -> tuple[str, str] | None:
+    """harmonic-forge#1694 (sticky-wicket PATCH, mechanism C): `(lane, kind)` of
+    the comment's OWN footer, read with the belt's classifier
+    (`watch_lane_posts._classify`, through `_own_marker`: visible markers only,
+    walked back until one verifies). It is the reader `lane1_rebase` admits a
+    retest with, so the predicates below can never see a different footer than
+    the one admission saw: every retest `lane1_rebase` admits is one the AC6
+    guard (`_retest_after`) sees, and a decoy footer quoted, fenced or indented
+    after the real one is never read as the comment's kind."""
+    return _watch()._classify(comment.get("body", "") or "")
 
 
 def _is_lane3_gate_report(comment: dict) -> bool:
     """harmonic-forge#1694 AC5: a Lane 3 gate report that can show a gate ran.
-    Its own footer, which must carry a `body-sha256` that verifies (so it is
-    the comment's real, last footer and the body is unedited), says
-    `kind=gate-result` and `posted-by=LANE3`."""
+    The belt's classifier reads its own footer as `('l3', 'gate-result')`
+    (`kind=gate-result` + `posted-by=LANE3`), and its `body-sha256` is present
+    and verifies (the body is unedited)."""
     body = comment.get("body", "") or ""
     if FOOTER_BODY_SHA.search(body) is None or not verify_body_sha256(comment):
         return False
-    footer = _last_footer(body) or ""
-    poster = _FOOTER_POSTED_BY.search(footer)
-    return (_footer_kind(comment) == "gate-result"
-            and poster is not None and poster.group(1).upper() == "LANE3")
+    return _own_kind(comment) == ("l3", "gate-result")
 
 
 def _gate_ran_under(comments: list[dict], authority: dict, candidate: dict) -> bool:
-    """harmonic-forge#1694 AC5: a Lane 3 PASS or FAIL report sits strictly
-    between `authority` and `candidate` and names a SHA gated under the
-    authority -- the authority's own footer SHA, or the footer SHA of a Lane 1
-    `ready-for-l3` posted after the authority and before the report (a SHA the
-    authority was already carried to). A BLOCKED report (the gate could not
-    run), a report naming no SHA, and one naming any other SHA do not count."""
+    """harmonic-forge#1694 AC5 (as amended by the pass-1 sticky-wicket PATCH,
+    mechanism A, operator ruling D109): a valid Lane 3 PASS or FAIL report on a
+    SHA gated under the authority sits strictly between `authority` and
+    `candidate`. A BLOCKED report (the gate could not run), a report naming no
+    SHA, and one naming any other SHA do not count.
+
+    "Gated under the authority" is transitive: the authority's own SHA, or the
+    SHA of a Lane 1 `ready-for-l3` that itself carried the authority under this
+    rule. Walking the window in id order with `carried = {authority SHA}` and a
+    flag `ran`, a `ready-for-l3` adds its SHA to `carried` only once `ran` is
+    already set -- and once `ran` is set every later candidate carries anyway.
+    So the walk reduces exactly to: a qualifying report gated at the
+    authority's own SHA. A `ready-for-l3` posted before any gate ran (one Lane 3
+    refused) never supplies a SHA, which is the circular proof pass 1 found:
+    AE(X), ready(Y) refused, FAIL at Y, ready(Y) re-posted no longer carries.
+    No other comment's SHA (a rework's, a sweep's) is ever a gated-under SHA."""
     import gate_ci  # noqa: PLC0415 -- lazy; a sibling (sys.path set above)
+    authority_sha = footer_sha(authority)
     for report in comments:
         if not authority["id"] < report["id"] < candidate["id"]:
             continue
@@ -309,21 +317,19 @@ def _gate_ran_under(comments: list[dict], authority: dict, candidate: dict) -> b
         body = report.get("body", "") or ""
         if gate_ci.verdict_of(body) not in ("PASS", "FAIL"):
             continue
-        gated = gate_ci.gated_sha(body)
-        if gated is None:
-            continue
-        under = [footer_sha(authority)] + [
-            footer_sha(c) for c in comments
-            if authority["id"] < c["id"] < report["id"] and _footer_kind(c) == "ready-for-l3"]
-        if any(same_sha(gated, sha) for sha in under):
+        if same_sha(gate_ci.gated_sha(body), authority_sha):
             return True
     return False
 
 
 def _retest_after(comments: list[dict], authority: dict) -> dict | None:
     """harmonic-forge#1694 AC6: the oldest Lane 1 `retest` posted after
-    `authority`, wherever it sits relative to any carrying `ready-for-l3`."""
-    found = [c for c in comments if c["id"] > authority["id"] and _footer_kind(c) == "retest"]
+    `authority`, wherever it sits relative to any carrying `ready-for-l3`.
+    Read with `_own_kind`, the reader `lane1_rebase` admits a retest with
+    (mechanism C); no digest is required here, so an edited retest still ends
+    the authority (fail-closed)."""
+    found = [c for c in comments
+             if c["id"] > authority["id"] and _own_kind(c) == ("l1", "retest")]
     return min(found, key=lambda c: c["id"]) if found else None
 
 
@@ -337,9 +343,10 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
     the carry must not paper over it.
 
     harmonic-forge#1694 AC5: only a consumed authority carries. A Lane 3 PASS
-    or FAIL report on a SHA gated under the authority must sit between the
-    authority and the carrying `ready-for-l3` (`_gate_ran_under`); an AE no
-    gate has run under does not reach a rebased SHA. AC6: a Lane 1 `retest`
+    or FAIL report on a SHA gated under the authority (its own SHA, or one a
+    `ready-for-l3` that itself carried it names -- which reduces to its own,
+    `_gate_ran_under`) must sit between the authority and the carrying
+    `ready-for-l3`; an AE no gate has run under does not reach a rebased SHA. AC6: a Lane 1 `retest`
     anywhere after the authority ends it, on the carry path too.
 
     Generalized from `ae`-only to any authorizing comment --
@@ -385,7 +392,7 @@ def _no_carry_message(comments: list[dict], authority: dict, name: str, authorit
     if retest is not None:
         return _rework_message(authority, retest)
     at_head = [c for c in comments if c["id"] > authority["id"]
-               and _footer_kind(c) == "ready-for-l3" and same_sha(footer_sha(c), head_sha)]
+               and _own_kind(c) == ("l1", "ready-for-l3") and same_sha(footer_sha(c), head_sha)]
     if at_head and not any(_gate_ran_under(comments, authority, c) for c in at_head):
         return (f"{name} ({authority['html_url']}) authorizes sha={authority_sha}, but no gate "
                 f"has run under {authority['html_url']}; a ready-for-l3 does not carry it "

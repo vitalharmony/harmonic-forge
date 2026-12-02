@@ -712,6 +712,28 @@ def retest(gate_id, sha, *, digest=True, edited=False):
     return body.replace("TC3's", "TC4's") if edited else body
 
 
+def discussion(poster):
+    """A `post_lane_discussion` comment from `poster` (harmonic-forge#1694 E)."""
+    return f"## Note\n\nA remark.\n\n<!-- l1-post v1; kind=discussion; posted-by={poster} -->"
+
+
+def decoy_retest(sha, gate_id):
+    """harmonic-forge#1694 mechanism C (mirrors `test_check_lane3_ready`'s): a
+    retest with its own digest-valid footer, then an indented
+    `kind=discussion` decoy footer whose digest covers everything above it."""
+    import hashlib  # noqa: PLC0415
+    prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
+    own = (f"<!-- l1-post v1; kind=retest; sha={sha}; gate-result={gate_id}; "
+           f"body-sha256={hashlib.sha256(prefix.encode()).hexdigest()} -->")
+    head = f"{prefix}\n\n{own}\n\n    "
+    decoy_digest = hashlib.sha256(head.rstrip("\n").encode()).hexdigest()
+    return f"{head}<!-- l1-post v1; kind=discussion; body-sha256={decoy_digest} -->"
+
+
+#: A Lane 1 rework whose own footer the belt classifier reads (no digest).
+REWORK_V = "## Rework\n\n**Finding:** x\n\n<!-- l1-post v1; kind=rework; sha=a -->"
+
+
 class SpecAndRetestAdmissionTests(_Fixture):
     """harmonic-forge#1694 AC1, AC3, AC4: `l3.spec` and `l1.retest` are
     admitted like `l2.done`; every other check still runs after them."""
@@ -727,8 +749,14 @@ class SpecAndRetestAdmissionTests(_Fixture):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def thread(self, *bodies):
-        self.comments = [{"id": 100 + n, "body": b} for n, b in enumerate(bodies)]
+    AT = "2026-11-30T00:00:00Z"
+
+    def thread(self, *bodies, edited=()):
+        """Comments 100, 101, ...; an index in `edited` has `updated_at` after
+        its `created_at` (GitHub's own record of an edit)."""
+        self.comments = [{"id": 100 + n, "body": b, "created_at": self.AT,
+                          "updated_at": "2026-11-30T01:00:00Z" if n in edited else self.AT}
+                         for n, b in enumerate(bodies)]
 
     def marker_of(self, *bodies):
         self.thread(*bodies)
@@ -830,6 +858,78 @@ class SpecAndRetestAdmissionTests(_Fixture):
     def test_a_retest_quoted_in_a_fence_is_not_read(self):
         fenced = "Earlier:\n\n```\n" + retest(101, self.branch_sha) + "\n```\n"
         self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), fenced), "l3.gate-result")
+
+    # Mechanism B (operator ruling D108) -----------------------------------
+    def test_a_retest_github_shows_edited_exits_4(self):
+        """Footer fields sit outside the digest, so an edit that re-points
+        `gate-result=` keeps it; GitHub's `updated_at` does not. Dropping the
+        check returns `l1.retest`."""
+        self.thread(L2D, gate("FAIL", self.branch_sha), retest(101, self.branch_sha), edited=(2,))
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.gate-result")
+        self.advance_main()
+        self.assertEqual(self.run_captured()[0], 4)
+
+    def test_a_retest_naming_an_edited_gate_report_exits_4(self):
+        self.thread(L2D, gate("FAIL", self.branch_sha), retest(101, self.branch_sha), edited=(1,))
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.gate-result")
+
+    def test_a_retest_with_no_readable_timestamps_is_not_admitted(self):
+        self.thread(L2D, gate("FAIL", self.branch_sha), retest(101, self.branch_sha))
+        del self.comments[2]["updated_at"]
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.gate-result")
+
+    # Mechanism C ---------------------------------------------------------
+    def test_a_retest_with_a_trailing_decoy_footer_is_admitted_as_a_retest(self):
+        """The admission side of mechanism C: the belt's classifier reads the
+        retest's own footer past an indented decoy, so `check_lane3_ready`'s
+        AC6 guard must read it the same way (its decoy test)."""
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha),
+                                        decoy_retest(self.branch_sha, 101)), "l1.retest")
+
+    # Mechanism D (operator ruling D107) -----------------------------------
+    def test_a_spec_after_an_unruled_fail_exits_4(self):
+        """FAIL, then a Lane 3 spec, no retest: the unruled FAIL governs
+        (AC3/AC4). Without the `unruled` tracking the spec reads `l3.spec`."""
+        self.thread(L2D, gate("FAIL", self.branch_sha), SPEC)
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.gate-result")
+        self.advance_main()
+        self.assertEqual(self.run_captured()[0], 4)
+        self.assertEqual(self.origin_branch(), self.branch_sha)
+
+    def test_a_spec_after_a_ruled_fail_is_admitted(self):
+        """D's control: FAIL, retest naming it, then a spec."""
+        self.thread(L2D, gate("FAIL", self.branch_sha), retest(101, self.branch_sha), SPEC)
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.spec")
+        self.advance_main()
+        self.assertEqual(self.run_captured()[0], 0)
+
+    def test_a_retest_after_the_spec_still_rules_the_fail(self):
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), SPEC,
+                                        retest(101, self.branch_sha)), "l1.retest")
+
+    def test_a_spec_after_a_rework_then_l2d_is_admitted(self):
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), REWORK_V, L2D, SPEC),
+                         "l3.spec")
+
+    def test_a_spec_after_a_pass_is_admitted(self):
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha),
+                                        gate("PASS", self.branch_sha), SPEC), "l3.spec")
+
+    # Mechanism E ---------------------------------------------------------
+    def test_a_lane3_discussion_after_a_retest_is_no_transition(self):
+        """Removing the discussion skip gives `l3.discussion`."""
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha),
+                                        retest(101, self.branch_sha), discussion("LANE3")),
+                         "l1.retest")
+
+    def test_a_lane2_discussion_after_a_retest_is_no_transition(self):
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha),
+                                        retest(101, self.branch_sha), discussion("LANE2")),
+                         "l1.retest")
+
+    def test_a_lane3_discussion_after_l2d_is_no_transition(self):
+        """The noted side effect: matches the belt (`KIND_OWNER` None)."""
+        self.assertEqual(self.marker_of(L2D, discussion("LANE3")), "l2.done")
 
     # AC4 ------------------------------------------------------------------
     def test_open_gate_on_old_sha_with_l3_spec_exits_4(self):

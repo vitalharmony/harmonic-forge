@@ -208,7 +208,9 @@ class FooterTests(unittest.TestCase):
 
     def test_the_posted_retest_is_intact_and_admits_lane1_rebase(self):
         """End to end: the body l1_post posts is the one lane1_rebase admits."""
-        comments = [{"id": 10, "body": gate(10, "FAIL")["body"]}, {"id": 11, "body": self.posted()}]
+        at = {"created_at": "2026-11-30T00:00:00Z", "updated_at": "2026-11-30T00:00:00Z"}
+        comments = [{"id": 10, "body": gate(10, "FAIL")["body"], **at},
+                    {"id": 11, "body": self.posted(), **at}]
         with mock.patch.object(watch, "_fetch_all_comments", return_value=comments), \
              mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
             self.assertEqual(lane1_rebase.newest_lane_marker("/x", 7), "l1.retest")
@@ -216,6 +218,55 @@ class FooterTests(unittest.TestCase):
     def test_without_a_gate_result_the_post_refuses(self):
         with self.assertRaises(SystemExit):
             self.posted(gate_id=None)
+
+
+class MainWiringTests(unittest.TestCase):
+    """harmonic-forge#1694 mechanism G: `l1_post.main()` itself runs the
+    retest's Ruling check and its live gate-report checks, and refuses before
+    `post_kind`. Every GitHub read and the post are stubbed; deleting either
+    `steps.append` for `retest` in `main()` posts and fails these."""
+
+    def run_main(self, comments, body=RETEST_BODY, gate_id=10):
+        import check_lane3_ready  # noqa: PLC0415 -- the module refuse_retest imports
+        argv = ["l1_post.py", "--kind", "retest", "--issue", "7", "--sha", SHA,
+                "--branch", "feat/7-thing", "--file", "/x", "--gate-result", str(gate_id)]
+        with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, {"LANE": "1"}), \
+                mock.patch.object(l1_post, "resolve_repo", return_value="o/r"), \
+                mock.patch.object(l1_post, "apply_project_identity"), \
+                mock.patch.object(l1_post, "resolve_sha", return_value=SHA), \
+                mock.patch.object(l1_post._preflight, "require", return_value=None), \
+                mock.patch.object(l1_post, "regular_body", return_value=body), \
+                mock.patch.object(check_lane3_ready, "fetch_comments", return_value=comments), \
+                mock.patch.object(l1_post, "record_queue_candidate"), \
+                mock.patch.object(l1_post, "post_kind", return_value=("https://example/1", 11)) as post:
+            try:
+                l1_post.main()
+            except SystemExit as exc:
+                return str(exc.code), post
+        return None, post
+
+    def test_a_valid_retest_posts(self):
+        """The control: the same wiring posts a valid retest."""
+        refusal, post = self.run_main([gate(10, "FAIL")])
+        self.assertIsNone(refusal)
+        post.assert_called_once()
+        self.assertEqual(post.call_args.kwargs["retest_gate"], 10)
+
+    def test_a_non_retest_ruling_is_refused(self):
+        refusal, post = self.run_main(
+            [gate(10, "FAIL")], body=RETEST_BODY.replace("Retest (operator", "Reimplement (operator"))
+        self.assertIn("must begin with `Retest`", refusal or "")
+        post.assert_not_called()
+
+    def test_a_gate_report_that_is_not_the_newest_is_refused(self):
+        refusal, post = self.run_main([gate(10, "FAIL"), gate(12, "FAIL")])
+        self.assertIn("not the issue's newest", refusal or "")
+        post.assert_not_called()
+
+    def test_a_pass_verdict_is_refused(self):
+        refusal, post = self.run_main([gate(10, "PASS")])
+        self.assertIn("verdict is PASS", refusal or "")
+        post.assert_not_called()
 
 
 class KindTablesTests(unittest.TestCase):
