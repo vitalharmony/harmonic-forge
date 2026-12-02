@@ -3230,7 +3230,10 @@ class IsolatedGitTests(unittest.TestCase):
         for argv, frames in recorded:
             with self.subTest(argv=" ".join(argv[len(pins) + 1:][:4])):
                 self.assertEqual(argv[0], binary)
-                if "_resolve_top" not in frames:
+                if "read_user_config" in frames:
+                    # The user's own global config, read the way git reads it.
+                    self.assertEqual(argv[1:4], ["config", "--global", "--includes"])
+                elif "_resolve_top" not in frames:
                     self.assertIn("run_git", frames)
                     self.assertEqual(argv[1:len(pins) + 1], pins)
 
@@ -3260,6 +3263,38 @@ class UncommittedFilesExcludesTests(unittest.TestCase):
                     self.assertEqual(preclose.uncommitted_files(), ["local.json"])
             finally:
                 os.chdir(old)
+
+    def test_tc8_a_home_relative_or_included_excludes_file_is_honored(self) -> None:
+        """Pass-1 finding 1: `core.excludesFile = ~/...`, set directly or
+        through an `[include]`, resolves against the user's real HOME."""
+        for form in ("direct", "include"):
+            with self.subTest(form=form), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                home, repo = root / "home", root / "repo"
+                home.mkdir()
+                (home / ".gitignore_global").write_text("local.json\n")
+                setting = "[core]\n\texcludesFile = ~/.gitignore_global\n"
+                if form == "direct":
+                    (home / ".gitconfig").write_text(setting)
+                else:
+                    (home / "extra.gitconfig").write_text(setting)
+                    (home / ".gitconfig").write_text("[include]\n\tpath = ~/extra.gitconfig\n")
+                repo.mkdir()
+                _sh(repo, "init", "-q", "-b", "main")
+                (repo / "t.txt").write_text("t\n")
+                _sh(repo, "add", "-A")
+                _sh(repo, "commit", "-qm", "t")
+                (repo / "local.json").write_text("{}\n")
+                old = os.getcwd()
+                try:
+                    os.chdir(repo)
+                    with patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": "",
+                                                 "GIT_CONFIG_GLOBAL": ""}):
+                        self.assertEqual(preclose._user_excludes_file(),
+                                         str(home / ".gitignore_global"))
+                        self.assertEqual(preclose.uncommitted_files(), [])
+                finally:
+                    os.chdir(old)
 
 
 if __name__ == "__main__":

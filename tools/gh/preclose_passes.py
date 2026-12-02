@@ -324,6 +324,32 @@ def run_git(repo_dir: str | os.PathLike | None, *args: str, timeout: float | Non
                               timeout=timeout, check=False, env=env, input=stdin)
 
 
+def read_user_config(key: str) -> str | None:
+    """harmonic-forge#1714 pass-1 finding 1: the user's own global value of
+    ``key`` (``--path`` expanded), read the way git itself reads it: the real
+    HOME and XDG_CONFIG_HOME, ``GIT_CONFIG_GLOBAL`` when the user sets one,
+    and ``[include]``/``[includeIf]`` followed. The isolated binary and
+    ``PATH`` still apply, system config stays cut off, no repository is read,
+    and `git config --get` runs no program. None when unset or unreadable."""
+    with isolated_git(repo=False):
+        env = dict(_SANITIZED_GIT.get())
+        env["HOME"] = os.path.expanduser("~")
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if xdg:
+            env["XDG_CONFIG_HOME"] = xdg
+        else:
+            env.pop("XDG_CONFIG_HOME", None)
+        if os.environ.get("GIT_CONFIG_GLOBAL"):
+            env["GIT_CONFIG_GLOBAL"] = os.environ["GIT_CONFIG_GLOBAL"]
+        else:
+            env.pop("GIT_CONFIG_GLOBAL", None)
+        done = subprocess.run([_ISOLATED_GIT.get(), "config", "--global", "--includes", "--path",
+                               "--get", key], cwd=_EMPTY_DIR.get(), capture_output=True,
+                              text=True, timeout=30, check=False, env=env)
+    value = done.stdout.strip()
+    return value if done.returncode == 0 and value else None
+
+
 def _git_out(repo_dir, *args: str) -> str:
     """Stdout of a git call that must succeed; raises otherwise."""
     result = run_git(repo_dir, *args)

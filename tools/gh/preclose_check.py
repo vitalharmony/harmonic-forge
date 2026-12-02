@@ -256,21 +256,17 @@ def _user_excludes_file() -> str | None:
     """harmonic-forge#1714: the user's global ignore file, which the isolated
     git never reads (its HOME and global config are cut off). `git status`
     passes it explicitly, so a file only it ignores is not "uncommitted".
-    Read through the wrapper from the global config files themselves, else
+    Read as git reads it (``read_user_config``: the real HOME, so a `~/`
+    value expands there, and `[include]`s followed; pass-1 finding 1), else
     git's default location; None when no such file exists."""
-    home = Path.home()
-    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-    for config in (home / ".gitconfig", xdg / "git" / "config"):
-        if not config.is_file():
-            continue
-        try:
-            done = preclose_passes.run_git(None, "config", "--file", str(config), "--path",
-                                           "--get", "core.excludesFile", repo=False)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if done.returncode == 0 and done.stdout.strip():
-            found = Path(done.stdout.strip()).expanduser()
-            return str(found) if found.is_file() else None
+    try:
+        configured = preclose_passes.read_user_config("core.excludesFile")
+    except (OSError, subprocess.SubprocessError):
+        configured = None
+    if configured:
+        found = Path(configured)
+        return str(found) if found.is_file() else None
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     default = xdg / "git" / "ignore"
     return str(default) if default.is_file() else None
 
