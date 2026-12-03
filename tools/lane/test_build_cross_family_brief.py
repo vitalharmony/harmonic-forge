@@ -324,3 +324,53 @@ class _FakeCompletedProcess:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _gate(cid, verdict, finding="x"):
+    return {"id": cid, "body": (f"## Lane 3 Gate Results — O35\n\n**Verdict:** {verdict} at `abc1234`.\n"
+                                f"**Finding:** {finding}\n**Next:** y\n\nHead-SHA: abc1234\n\n"
+                                "| TC1 | AC1 | FAIL | detail |\n| TC2 | AC2 | PASS | ok |\n\n"
+                                "Long narrative that must never be carried.\n\n"
+                                "<!-- l1-post v1; kind=gate-result; posted-by=LANE3 -->")}
+
+
+class TestStickyBrief(unittest.TestCase):
+    """harmonic-forge#1736 AC3/AC5: the repeat-fire brief."""
+
+    PREVIOUS = {"verdict": "PATCH", "through": 3,
+                "comment_url": "https://github.com/vitalharmony/x/issues/7#issuecomment-4"}
+
+    def _build(self, comments, **kw):
+        args = {"repo": "vitalharmony/x", "issue": 7, "head": "a" * 40, "through": 70,
+                "previous": self.PREVIOUS, "paths": ["tools/a.py"], "base": "b" * 40} | kw
+        return m.build_sticky(comments, **args)
+
+    def _thread(self):
+        return [_gate(1, "FAIL"), _gate(3, "FAIL"),
+                {"id": 4, "body": "## Sticky-wicket verdict\n\n**Verdict:** PATCH.\nnarrative"},
+                _gate(60, "FAIL"), _gate(70, "FAIL")]
+
+    def test_it_carries_lead_fields_and_failing_rows_only(self):
+        brief = self._build(self._thread())
+        self.assertIn(m.STICKY_ASSUMPTION, brief)
+        self.assertIn("**Finding:** x", brief)
+        self.assertIn("| TC1 | AC1 | FAIL | detail |", brief)
+        self.assertNotIn("| TC2 |", brief)
+        self.assertNotIn("Long narrative", brief)
+        self.assertIn("**Verdict:** PATCH.", brief)
+        self.assertIn("| 70 | gate | FAIL", brief)
+
+    def test_it_is_deterministic_and_stops_at_through(self):
+        later = self._thread() + [_gate(90, "FAIL", finding="later")]
+        self.assertEqual(self._build(self._thread()), self._build(list(reversed(later))))
+
+    def test_kc6_an_email_phone_or_foreign_url_refuses_the_brief(self):
+        for leak in ("someone@example.com", "call 503-555-0142", "https://example.com/x"):
+            with self.subTest(leak=leak), self.assertRaises(ValueError) as raised:
+                self._build(self._thread()[:-1] + [_gate(70, "FAIL", finding=leak)])
+            self.assertIn("line ", str(raised.exception))
+
+    def test_dates_ids_and_vitalharmony_urls_are_clean(self):
+        clean = ("on 2026-12-03 see issuecomment-7386741163 at "
+                 "https://github.com/vitalharmony/harmonic-forge/issues/1736")
+        self.assertEqual(m.redaction_matches(clean), [])

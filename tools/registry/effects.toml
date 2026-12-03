@@ -569,11 +569,28 @@ path = "tools/gh/run_lane1_transport_tests.py"
 [[tool]]
 path = "tools/gh/sticky_receipt.py"
   [[tool.mode]]
+  name = "record --operator-ruling --dry-run"
+  match = ["record", "--operator-ruling", "--dry-run"]
+  class = "read"
+  cite = ["tools/gh/sticky_receipt.py:656-658"]
+  [[tool.mode]]
+  name = "record --operator-ruling"
+  match = ["record", "--operator-ruling"]
+  class = "shared-state"
+  note = "released only by the operator's FORCE <KEY> gate <refusal-id> grant: its precheck form writes no receipt (harmonic-forge#1736 AC6)"
+  precheck = "record --operator-ruling --dry-run"
+  binds = []
+  precheck_form = {strip = [], add = ["--dry-run"]}
+  bind_args = {}
+  receipt_writer = false
+  prefix = false
+  cite = ["tools/gh/sticky_receipt.py:660", "tools/gh/sticky_receipt.py:666"]
+  [[tool.mode]]
   name = "record"
   match = ["record"]
   class = "shared-state"
-  gap = "writes the sticky-wicket receipt"
-  cite = ["tools/gh/sticky_receipt.py:321"]
+  gap = "writes the sticky-wicket receipt: a first fire's same-family verdict, Astra's repeat-fire verdict read from a bound envelope, or a refused entry"
+  cite = ["tools/gh/sticky_receipt.py:409", "tools/gh/sticky_receipt.py:612", "tools/gh/sticky_receipt.py:629"]
 
 [[tool]]
 path = "tools/gh/bounded_scan.py"
@@ -1121,6 +1138,8 @@ path = "tools/lane/queue_state.py"
 # read shape; anything else takes the family's class. Every other outside
 # command is ungated.
 
+[[library]]
+path = "tools/lane/xf_envelope.py"
 [[outside]]
 family = "git push"
 programs = ["git"]
