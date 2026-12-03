@@ -33,32 +33,50 @@
 -- 92-round open tail) and the 2026-12-02 check's rows.json (133 / 56). The
 -- bar is the amendment's reset-aware open tail (79).
 
+-- Pass-1 finding: within the newest version, a gh-thread issue keeps only its
+-- newest extraction snapshot (sticky_events._snapshot), so a verdict a later
+-- extraction no longer emits (deleted, renumbered, edited) is never counted.
 CREATE OR REPLACE VIEW sticky_latest AS
+WITH v AS (
+    SELECT *, max(version_n) OVER (PARTITION BY repo, issue, source) AS newest_n FROM events
+),
+cur AS (SELECT * FROM v WHERE version_n = newest_n),
+snap AS (
+    SELECT repo, issue, source, arg_max(snapshot, extracted_at) AS newest_snap
+    FROM cur WHERE snapshot IS NOT NULL GROUP BY repo, issue, source
+)
 SELECT * FROM (
-    SELECT e.*,
+    SELECT c.*,
            row_number() OVER (
-               PARTITION BY repo, issue, comment_id, event_type, suffix, source
-               ORDER BY ts DESC) AS rn
-    FROM (SELECT *, max(version_n) OVER (PARTITION BY repo, issue, source) AS newest_n
-          FROM events) e
-    WHERE version_n = newest_n
+               PARTITION BY c.repo, c.issue, c.comment_id, c.event_type, c.suffix, c.source
+               ORDER BY c.ts DESC) AS rn
+    FROM cur c LEFT JOIN snap s ON s.repo = c.repo AND s.issue = c.issue AND s.source = c.source
+    WHERE c.snapshot IS NULL OR c.snapshot = s.newest_snap
 ) WHERE rn = 1;
 
 CREATE OR REPLACE VIEW sticky_rounds AS
 SELECT repo, issue, comment_id, ts, round_kind, is_pass
 FROM sticky_latest WHERE event_type = 'sticky.round' AND source = 'gh-thread';
 
+-- Pass-1 finding: invocations are numbered here, in thread order across both
+-- sources, never by an advisory's own count (the receipt's history length),
+-- so an advisory verdict joins its own epoch's due or none.
 CREATE OR REPLACE VIEW sticky_verdicts AS
-SELECT repo, issue, comment_id, ts, invocation_n, verdict, round_count_at_invocation, source
+SELECT repo, issue, comment_id, ts,
+       row_number() OVER (PARTITION BY repo, issue ORDER BY comment_id) AS invocation_n,
+       verdict, round_count_at_invocation, source
+FROM (
+SELECT repo, issue, comment_id, ts, verdict, round_count_at_invocation, source
 FROM sticky_latest WHERE event_type = 'sticky.verdict' AND source = 'gh-thread'
 UNION ALL
-SELECT a.repo, a.issue, a.comment_id, a.ts, a.invocation_n, a.verdict,
+SELECT a.repo, a.issue, a.comment_id, a.ts, a.verdict,
        a.round_count_at_invocation, a.source
 FROM sticky_latest a
 WHERE a.event_type = 'sticky.verdict' AND a.source = 'advisory'
   AND NOT EXISTS (SELECT 1 FROM sticky_latest t
                   WHERE t.event_type = 'sticky.verdict' AND t.source = 'gh-thread'
-                    AND t.repo = a.repo AND t.issue = a.issue AND t.comment_id = a.comment_id);
+                    AND t.repo = a.repo AND t.issue = a.issue AND t.comment_id = a.comment_id)
+);
 
 CREATE OR REPLACE VIEW sticky_due AS
 SELECT repo, issue, invocation_n, comment_id AS due_comment_id, ts AS due_ts

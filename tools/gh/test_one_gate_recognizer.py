@@ -186,7 +186,7 @@ class OneRecognizerTests(unittest.TestCase):
         src = (HERE / ".." / "telemetry" / "eras.py").resolve().read_text()
         # harmonic-forge#1735 bumped it again (threads-6: gate SHAs and sticky
         # events; threads-7: the verdict-detection fixes).
-        self.assertIn('EXTRACTOR_VERSION = "threads-7"', src)
+        self.assertIn('EXTRACTOR_VERSION = "threads-8"', src)
 
 
 if __name__ == "__main__":

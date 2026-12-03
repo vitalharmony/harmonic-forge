@@ -36,6 +36,8 @@ Payloads carry ids, kinds and counts only (ADR-009 §5).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -204,4 +206,23 @@ def thread_events(comments: list[dict], *, account: Optional[str], org: Optional
         add("sticky.verdict", comment, f"verdict:{n}", provenance, dict(attrs))
         through = int(recorded) if recorded is not None else derived
         previous_verdict_id = vid
+    return _snapshot(events)
+
+
+def _snapshot(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pass-1 finding: tag one extraction's sticky events with a digest of what
+    it found (event types, suffixes, attrs; no clock) and the extraction time.
+    An unchanged thread re-extracts to the same subject_ids, so the store
+    dedupes it; a thread whose verdicts were deleted, renumbered or edited gets
+    a new snapshot, and the view keeps only an issue's newest snapshot, so a
+    reading a later extraction no longer emits is never counted."""
+    material = sorted(json.dumps([e["event_type"], e["subject_id"].rsplit("/", 1)[-1],
+                                  e["attrs"]], sort_keys=True) for e in events)
+    digest = hashlib.sha256("\n".join(material).encode()).hexdigest()[:16]
+    stamp = eras._now()
+    for event in events:
+        head, _, suffix = event["subject_id"].rpartition("/")
+        event["subject_id"] = f"{head}/snap:{digest}/{suffix}"
+        event["attrs"]["snapshot"] = digest
+        event["attrs"]["extracted_at"] = stamp
     return events

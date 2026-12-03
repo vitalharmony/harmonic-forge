@@ -15,6 +15,7 @@ No mise task (R-0370: this issue touches one high-blast surface).
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import re
 import subprocess
@@ -30,10 +31,11 @@ INSTALL_HINT = "pip install --user duckdb==1.5.6"
 VIEW = HERE / "views" / "s1_sticky_convergence.sql"
 EVENT_TYPES = ("sticky.round", "sticky.due", "sticky.invoked", "sticky.verdict")
 COLUMNS = ("event_type", "source", "repo", "issue", "ts", "version_n", "suffix", "comment_id",
-           "round_kind", "is_pass", "invocation_n", "verdict", "round_count_at_invocation")
+           "round_kind", "is_pass", "invocation_n", "verdict", "round_count_at_invocation",
+           "snapshot", "extracted_at")
 DDL = ("event_type VARCHAR, source VARCHAR, repo VARCHAR, issue BIGINT, ts VARCHAR, version_n BIGINT, "
        "suffix VARCHAR, comment_id BIGINT, round_kind VARCHAR, is_pass BOOLEAN, invocation_n BIGINT, "
-       "verdict VARCHAR, round_count_at_invocation BIGINT")
+       "verdict VARCHAR, round_count_at_invocation BIGINT, snapshot VARCHAR, extracted_at VARCHAR")
 _VERSION_N = re.compile(r"(\d+)$")
 
 
@@ -57,7 +59,9 @@ def _row(event: dict) -> tuple:
             _int(attrs.get("comment_id")), attrs.get("round_kind"),
             attrs.get("is_pass") if isinstance(attrs.get("is_pass"), bool) else None,
             _int(attrs.get("invocation_n")), attrs.get("verdict"),
-            _int(attrs.get("round_count_at_invocation")))
+            _int(attrs.get("round_count_at_invocation")),
+            attrs.get("snapshot") if isinstance(attrs.get("snapshot"), str) else None,
+            attrs.get("extracted_at") if isinstance(attrs.get("extracted_at"), str) else None)
 
 
 def read_events(store: Path, repo: str | None = None) -> tuple[list[tuple], int]:
@@ -84,11 +88,15 @@ def read_events(store: Path, repo: str | None = None) -> tuple[list[tuple], int]
 
 
 def commit_time(sha: str, cwd: Path | None = None) -> str:
-    result = subprocess.run(["git", "show", "-s", "--format=%cI", sha], capture_output=True,
+    """The commit's instant in UTC (`...Z`), the form every event ts has, so the
+    view's naive TIMESTAMP comparison never drops a committer's offset
+    (pass-1 finding)."""
+    result = subprocess.run(["git", "show", "-s", "--format=%ct", sha], capture_output=True,
                             text=True, cwd=cwd, check=False)
-    if result.returncode != 0 or not result.stdout.strip():
+    if result.returncode != 0 or not result.stdout.strip().isdigit():
         raise SystemExit(f"sticky-report: cannot resolve --split-at {sha}: {result.stderr.strip()}")
-    return result.stdout.strip()
+    stamp = datetime.datetime.fromtimestamp(int(result.stdout.strip()), tz=datetime.timezone.utc)
+    return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def derive(rows: list[tuple], split_ts: str | None = None) -> dict[str, tuple[list[str], list[tuple]]]:

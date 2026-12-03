@@ -150,6 +150,22 @@ class InvocationHistoryTests(ReceiptHome):
         self.assertTrue(receipt["comment_url"].endswith("issuecomment-80"))
         self.assertTrue(sr.covered(REPO, ISSUE, 70))
 
+    def test_rerecording_a_url_replaces_its_entry(self):
+        """Pass-1 finding: a corrected --verdict for the same comment replaces
+        the entry (main overwrote), never a silent no-op keeping the old one."""
+        def fake(path, word):
+            if path.endswith("/comments"):
+                return [gate(1, "FAIL"), gate(3, "FAIL")]
+            return {"id": 50, "body": "## Sticky-wicket verdict: PATCH, not REFORGE",
+                    "issue_url": f"https://api.github.com/repos/{REPO}/issues/{ISSUE}",
+                    "html_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-50"}
+        for word in ("REFORGE", "PATCH"):
+            with mock.patch.object(sr, "_gh_json", side_effect=lambda p, w=word: fake(p, w)):
+                sr.record(REPO, ISSUE, word, 3, "https://github.com/x#issuecomment-50")
+        receipt = sr.read(REPO, ISSUE)
+        self.assertEqual(receipt["verdict"], "PATCH")
+        self.assertEqual([e["verdict"] for e in receipt["invocations"]], ["PATCH"])
+
     def test_recording_the_same_verdict_twice_appends_once(self):
         """Kill check 10: idempotent on comment_url."""
         self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)

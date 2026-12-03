@@ -112,6 +112,57 @@ class ReportTests(unittest.TestCase):
         self.write([gate(1), c4(), gate(3), verdict(5)])
         self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 2)
 
+    def test_the_split_is_the_commits_utc_instant(self):
+        """Pass-1 finding: a commit made at 20:14 -08:00 splits at 04:14Z, so a
+        verdict at 23:00Z the day before is 'before'. Passing git's %cI (local
+        offset) to the view's naive cast labels it 'after'."""
+        import subprocess  # noqa: PLC0415
+        import tempfile as _t  # noqa: PLC0415
+        repo = Path(_t.mkdtemp(dir=self.store))
+        env = {**os.environ, "GIT_COMMITTER_DATE": "2026-12-02T20:14:08-08:00",
+               "GIT_AUTHOR_DATE": "2026-12-02T20:14:08-08:00"}
+        for argv in (["git", "init", "-q"], ["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                                             "commit", "-q", "--allow-empty", "-m", "m"]):
+            subprocess.run(argv, cwd=repo, env=env, check=True, capture_output=True)
+        split = report.commit_time("HEAD", cwd=repo)
+        self.assertEqual(split, "2026-12-03T04:14:08Z")
+        late = [c(1, gate(1)["body"]), c(2, gate(2)["body"]), c(3, verdict(3)["body"])]
+        for comment, at in zip(late, ("2026-12-02T21:00:00Z", "2026-12-02T22:00:00Z", "2026-12-02T23:00:00Z")):
+            comment["created_at"] = comment["updated_at"] = at
+        self.write(late)
+        self.assertEqual(self.derive(split)["s1_sticky_convergence"][0]["period"], "before")
+
+    def test_a_deleted_and_reposted_verdict_is_counted_once(self):
+        """Pass-1 finding: same-version re-extraction keeps only the newest
+        snapshot, so verdict 10 deleted and reposted as 11 is one invocation."""
+        self.write([gate(1), gate(2), verdict(10)])
+        self.write([gate(1), gate(2), verdict(11), gate(12), gate(13), verdict(14), gate(15, "PASS")])
+        issue = self.derive()["s1_sticky_convergence"][0]
+        self.assertEqual((issue["invocations"], issue["repeat_fires"]), (2, 1))
+
+    def test_an_edited_verdict_reads_its_new_word(self):
+        self.write([gate(1), gate(2), verdict(3, "PATCH")])
+        edited = verdict(3, "REFORGE")
+        edited["updated_at"] = "2026-11-02T00:00:00Z"
+        self.write([gate(1), gate(2), edited])
+        invs = self.derive()["s1_sticky_invocations"]
+        self.assertEqual([i["verdict"] for i in invs], ["REFORGE"])
+
+    def test_an_advisory_verdict_joins_its_own_epochs_due(self):
+        """Pass-1 finding: the view numbers verdicts in thread order, so an
+        advisory carrying invocation_n=1 (a legacy receipt's count) for the
+        thread's second verdict joins epoch 2's due, not epoch 1's."""
+        self.write([gate(1), gate(2), verdict(3), gate(4), gate(5)])
+        emit.emit([{"ts": "2026-11-01T06:00:00Z", "source": "advisory", "repo": WHERE["repo"],
+                    "issue": 7, "account": WHERE["account"], "org": WHERE["org"],
+                    "actor": "advisory:sticky-wicket", "event_type": "sticky.verdict",
+                    "subject_kind": "comment", "subject_id": "sticky-receipt:6", "provenance": "manual",
+                    "attrs": {"comment_id": "6", "verdict": "PATCH", "through": "5", "family": "claude",
+                              "invocation_n": 1}}])
+        invs = self.derive()["s1_sticky_invocations"]
+        second = [i for i in invs if i["verdict_comment_id"] == 6][0]
+        self.assertEqual((second["invocation_n"], second["due_comment_id"], second["lag_rounds"]), (2, 5, 0))
+
     def test_commit_time_resolves_a_real_sha(self):
         """Live probe 2: `git show -s --format=%cI` on this checkout's HEAD."""
         stamp = report.commit_time("HEAD", cwd=HERE)

@@ -380,8 +380,11 @@ def with_invocation(prior: dict | None, repo: str, issue: int, entry: dict) -> d
         elif prior.get("comment_url"):
             history = [{key: prior.get(key) for key in
                         ("verdict", "through", "comment_url", "recorded_at")} | {"family": "claude"}]
-    if not any(e.get("comment_url") == entry["comment_url"] for e in history):
-        history.append(entry)
+    # Pass-1 finding: a record for a URL already held replaces that entry (as
+    # main's whole-receipt overwrite did), so a corrected --verdict or --through
+    # is never dropped while the CLI reports success, and an older, higher
+    # through never outlives a newer record. Still one entry per URL.
+    history = [e for e in history if e.get("comment_url") != entry["comment_url"]] + [entry]
     newest = history[-1]
     return {"repo": repo, "issue": issue, "verdict": newest["verdict"],
             "through": newest["through"], "comment_url": newest["comment_url"],
