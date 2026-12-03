@@ -212,6 +212,79 @@ class Report(unittest.TestCase):
         seen = json.loads((self.store / "report-seen.json").read_text())
         self.assertIn(f"{L1}|{self.mode}", seen["pairs"])
 
+    # harmonic-forge#1738 AC3 ---------------------------------------------------
+    CALLER = {"chain": [{"comm": "python3", "sid": False}, {"comm": "bash", "sid": False}],
+              "orphaned": True, "lane": None, "cwd": "harmonic-forge"}
+
+    def sessionless(self, fp: str, caller=None, ts=None) -> None:
+        decision_row.append(self.log, decision_row.row(
+            "refused-backstop", tool=L1, mode=self.mode, klass=self.klass, fp=fp, sid="no-session",
+            reason="no-session", now=self.now if ts is None else ts,
+            caller=self.CALLER if caller is None else caller))
+
+    def test_one_sessionless_caller_is_one_case(self) -> None:
+        """Kill check 5: two fingerprints from one caller print once, naming it."""
+        self.seed()
+        self.sessionless("a98843d7e6ef0000")
+        self.sessionless("ef7418d1050e0000", ts=self.now + 60)
+        lines = self.run_report("--new-cases", "--mark-seen").splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("reason=no-session caller=python3:no>bash:no orphaned=true lane=- "
+                      "cwd=harmonic-forge", lines[0])
+        self.sessionless("1111111111110000", ts=self.now + 120)
+        self.assertEqual(self.run_report("--new-cases", "--mark-seen"), "")
+
+    def test_another_sessionless_caller_is_another_case(self) -> None:
+        self.seed()
+        self.sessionless("a98843d7e6ef0000")
+        self.sessionless("ef7418d1050e0000", caller={**self.CALLER, "lane": "2"})
+        self.assertEqual(len(self.run_report("--new-cases").splitlines()), 2)
+
+    def test_callers_that_print_differently_are_different_cases(self) -> None:
+        """Sticky-wicket PATCH (AC3): the key is the printed caller, so a
+        caller differing only in a sid flag, cwd or orphaned is its own case
+        and is never hidden by another being marked seen."""
+        variants = [
+            {**self.CALLER, "chain": [{"comm": "python3", "sid": False}, {"comm": "bash", "sid": True}]},
+            {**self.CALLER, "cwd": "hrse"},
+            {**self.CALLER, "orphaned": False},
+        ]
+        for variant in variants:
+            self.store_reset()
+            self.seed()
+            self.sessionless("a98843d7e6ef0000")
+            self.run_report("--new-cases", "--mark-seen")
+            self.sessionless("b98843d7e6ef0000", caller=variant, ts=self.now + 60)
+            self.assertEqual(len(self.run_report("--new-cases").splitlines()), 1, variant)
+
+    def store_reset(self) -> None:
+        import shutil  # noqa: PLC0415
+        shutil.rmtree(self.store, ignore_errors=True)
+
+    def test_a_malformed_caller_is_absent_and_never_crashes(self) -> None:
+        """Kill check 6."""
+        self.seed()
+        for bad in ("x", {"chain": "x", "orphaned": None, "lane": None, "cwd": None},
+                    {**self.CALLER, "argv": ["secret"]},
+                    {**self.CALLER, "chain": [{"comm": 5, "sid": False}]}):
+            self.sessionless("a98843d7e6ef0000", caller=bad, ts=self.now + len(str(bad)))
+        found = [r for r in gate_report.rows() if r.get("reason") == "no-session"]
+        self.assertEqual(len(found), 4)
+        self.assertTrue(all("caller" not in r for r in found))
+        self.assertIn("caller=unknown", self.run_report("--new-cases"))
+
+    def test_printed_caller_strings_are_sanitized_and_capped(self) -> None:
+        """Kill check 7."""
+        self.seed()
+        comm = "evil/name;" + "x" * 40
+        self.sessionless("a98843d7e6ef0000", caller={**self.CALLER, "chain": [
+            {"comm": comm, "sid": None}], "cwd": "a b/c"})
+        line = self.run_report("--new-cases")
+        cleaned = ("evilname" + "x" * 40)[:32]
+        self.assertIn(f"caller={cleaned}:unknown ", line)
+        self.assertNotIn("evil/", line)
+        self.assertIn("cwd=abc", line)
+
     def test_mark_seen_prints_once(self) -> None:
         self.seed()
         self.add("refused-backstop", tuid=None, reason="no-receipt")

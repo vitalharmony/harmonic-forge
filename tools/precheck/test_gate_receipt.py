@@ -232,5 +232,143 @@ class RealStoreBackstopGuard(Store):
         self.assertEqual(guarded, unguarded)
 
 
+class SessionlessBackstop(Store):
+    """harmonic-forge#1738 AC1/AC2: a refusal in a process with no session id
+    says so, and every backstop row names its caller without arguments or values."""
+
+    TOOL = "tools/lane/lane1_rebase.py"
+
+    def refuse(self, *, session: str | None) -> str | None:
+        argv = ["--check", str(self.repo), "1", "main"]
+        env = {"CLAUDE_CODE_SESSION_ID": session} if session else {}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
+            if not session:
+                os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            return R.consume(self.TOOL, argv[1:], cwd=self.repo, extra="x|main")
+
+    def rows(self) -> list[dict]:
+        import json  # noqa: PLC0415
+        log = self.root / "store" / "decisions.jsonl"
+        return [json.loads(r) for r in log.read_text().splitlines()] if log.exists() else []
+
+    def test_a_sessionless_refusal_is_no_session_and_says_so(self) -> None:
+        """Kill checks 1 and 2."""
+        text = self.refuse(session=None)
+        self.assertIn("CLAUDE_CODE_SESSION_ID is unset in this process", text)
+        self.assertIn("shared no-session bucket", text)
+        self.assertEqual([r["reason"] for r in self.rows()], ["no-session"])
+
+    def test_a_sessionless_refusal_whose_extra_moved_is_still_no_session(self) -> None:
+        """Sticky-wicket PATCH (amended AC1): a no-session receipt whose extra
+        binding moved still logs reason no-session."""
+        argv = ["--check", str(self.repo), "1", "main"]
+        with mock.patch.dict(os.environ, {}), \
+                mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            self.record(self.TOOL, argv, extra="old|main")
+            text = R.consume(self.TOOL, argv[1:], cwd=self.repo, extra="new|main")
+        self.assertIn("CLAUDE_CODE_SESSION_ID is unset", text)
+        self.assertEqual([r["reason"] for r in self.rows()], ["no-session"])
+
+    def test_an_oversized_lane_never_hides_the_refusal(self) -> None:
+        import sys as _sys  # noqa: PLC0415
+        _sys.path.insert(0, str(HERE))
+        import gate_report  # noqa: PLC0415
+        with mock.patch.dict(os.environ, {"LANE": "L" * 70000}):
+            self.refuse(session=None)
+        self.refuse(session=None)
+        found = [r for r in gate_report.rows() if r.get("outcome") == "refused-backstop"]
+        self.assertEqual(len(found), 2)
+
+    def test_a_refusal_with_a_session_is_unchanged(self) -> None:
+        text = self.refuse(session=SESSION)
+        self.assertNotIn("CLAUDE_CODE_SESSION_ID", text)
+        self.assertEqual([r["reason"] for r in self.rows()], ["no-receipt"])
+
+    def test_every_backstop_row_names_its_caller_and_nothing_else(self) -> None:
+        """Kill checks 3 and 4: the chain, orphaned, lane and cwd keys, and no
+        other; each link has only comm and a true/false/null flag."""
+        with mock.patch.dict(os.environ, {"LANE": "1"}):
+            self.refuse(session=None)
+        caller = self.rows()[0]["caller"]
+        self.assertEqual(set(caller), {"chain", "orphaned", "lane", "cwd"})
+        self.assertEqual(caller["lane"], "1")
+        self.assertEqual(caller["cwd"], Path.cwd().name)
+        self.assertTrue(caller["chain"])
+        for link in caller["chain"]:
+            self.assertEqual(set(link), {"comm", "sid"})
+            self.assertIn(link["sid"], (True, False, None))
+
+
+class CallerWalk(unittest.TestCase):
+    """harmonic-forge#1738 AC2 on a fake /proc: depth, unreadable entries,
+    orphaned, and never a value (operator D152)."""
+
+    def fake_proc(self, chain: list[tuple[int, int, str, bytes | None]]) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for pid, ppid, comm, environ in chain:
+            d = root / str(pid)
+            d.mkdir()
+            (d / "comm").write_text(comm + "\n")
+            (d / "stat").write_text(f"{pid} ({comm} x) S {ppid} 0 0\n")
+            if environ is not None:
+                (d / "environ").write_bytes(environ)
+        return root
+
+    def walk(self, root: Path, first: int) -> dict:
+        with mock.patch.object(R, "PROC", root), mock.patch.object(R.os, "getppid", return_value=first):
+            return R._caller()
+
+    def test_a_seven_deep_chain_with_a_live_launcher_is_not_orphaned(self) -> None:
+        """Kill check 8 as amended (sticky-wicket PATCH): every link recorded,
+        an unreadable environ is null, and a chain whose top is parented by
+        init but whose first hop is a live launcher is NOT orphaned. Judging
+        the flag per hop (the old behavior) makes this True."""
+        chain = [(100 + i, 101 + i if i < 6 else 1, f"p{i}", b"A=1\0") for i in range(7)]
+        chain[2] = (102, 103, "p2", None)
+        found = self.walk(self.fake_proc(chain), 100)
+        self.assertEqual([link["comm"] for link in found["chain"]], [f"p{i}" for i in range(7)])
+        self.assertEqual(found["chain"][2]["sid"], None)
+        self.assertEqual(found["chain"][0]["sid"], False)
+        self.assertIs(found["orphaned"], False)
+
+    def test_a_reaper_parent_is_orphaned(self) -> None:
+        """A direct parent of pid 1, or a direct parent that is the user's
+        systemd manager (a subreaper), is an orphan or a unit launch."""
+        self.assertIs(self.walk(self.fake_proc([]), 1)["orphaned"], True)
+        found = self.walk(self.fake_proc([(100, 1, "systemd", b"")]), 100)
+        self.assertIs(found["orphaned"], True)
+
+    def test_stored_caller_strings_are_capped(self) -> None:
+        """Sticky-wicket PATCH: LANE, cwd and comm are capped when stored, so
+        an oversized LANE never makes a row the reader drops."""
+        with mock.patch.dict(os.environ, {"LANE": "L" * 70000}):
+            found = self.walk(self.fake_proc([(100, 1, "c" * 40, b"")]), 100)
+        self.assertEqual(found["lane"], "L" * R.CALLER_STR_MAX)
+        self.assertEqual(len(found["chain"][0]["comm"]), R.CALLER_STR_MAX)
+
+    def test_the_walk_is_capped(self) -> None:
+        chain = [(100 + i, 101 + i, f"p{i}", b"") for i in range(20)]
+        found = self.walk(self.fake_proc(chain), 100)
+        self.assertEqual(len(found["chain"]), R.CALLER_DEPTH)
+        self.assertIs(found["orphaned"], False)
+
+    def test_the_session_flag_never_carries_the_value(self) -> None:
+        """Kill check 9 (D152)."""
+        import json  # noqa: PLC0415
+        chain = [(100, 1, "claude", b"X=1\0CLAUDE_CODE_SESSION_ID=SECRET-SESSION\0")]
+        found = self.walk(self.fake_proc(chain), 100)
+        self.assertEqual(found["chain"], [{"comm": "claude", "sid": True}])
+        self.assertNotIn("SECRET", json.dumps(found))
+
+    def test_a_missing_proc_never_raises(self) -> None:
+        found = self.walk(Path("/nonexistent-proc"), 100)
+        self.assertEqual(found["chain"], [{"comm": None, "sid": None}])
+        self.assertIsNone(found["orphaned"])
+
+
 if __name__ == "__main__":
     unittest.main()

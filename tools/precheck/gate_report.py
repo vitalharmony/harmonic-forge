@@ -110,8 +110,56 @@ def rows() -> list[dict]:
                 and not isinstance(data.get("ts"), bool) \
                 and all(data.get(k) is None or isinstance(data.get(k), str)
                         for k in ("session", "tuid", "tool", "mode", "outcome")):
+            # harmonic-forge#1738 AC3: a malformed caller is treated as absent.
+            if "caller" in data and not valid_caller(data["caller"]):
+                del data["caller"]
             out.append(data)
     return out
+
+
+#: harmonic-forge#1738 AC3: a printed caller string keeps only these, capped.
+_CALLER_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+CALLER_STR_MAX = 32
+#: A chain longer than this is not one `gate_receipt._caller` writes.
+CALLER_CHAIN_MAX = 64
+
+
+def valid_caller(caller: object) -> bool:
+    """The shape `gate_receipt._caller` writes: `chain` (a list of
+    {comm: str|None, sid: bool|None}), `orphaned` (bool|None), `lane` and `cwd`
+    (str|None), and no other key."""
+    if not isinstance(caller, dict) or set(caller) != {"chain", "orphaned", "lane", "cwd"}:
+        return False
+    chain = caller["chain"]
+    if not isinstance(chain, list) or len(chain) > CALLER_CHAIN_MAX:
+        return False
+    for link in chain:
+        if not isinstance(link, dict) or set(link) != {"comm", "sid"}:
+            return False
+        if not (link["comm"] is None or isinstance(link["comm"], str)):
+            return False
+        if not (link["sid"] is None or isinstance(link["sid"], bool)):
+            return False
+    return (caller["orphaned"] is None or isinstance(caller["orphaned"], bool)) \
+        and all(caller[k] is None or isinstance(caller[k], str) for k in ("lane", "cwd"))
+
+
+def _clean(value: object) -> str:
+    return _CALLER_CHARS.sub("", str(value))[:CALLER_STR_MAX] or "-"
+
+
+def caller_text(caller: dict | None) -> str:
+    """`caller=comm:yes>comm:no>... orphaned=... lane=... cwd=...`, each
+    string reduced to [A-Za-z0-9._-] and 32 characters (AC3)."""
+    if not caller:
+        return "caller=unknown"
+    flag = {True: "yes", False: "no", None: "unknown"}
+    chain = ">".join(f"{_clean(link['comm']) if link['comm'] is not None else 'unknown'}:"
+                     f"{flag[link['sid']]}" for link in caller["chain"]) or "-"
+    orphaned = {True: "true", False: "false", None: "unknown"}[caller["orphaned"]]
+    lane = _clean(caller["lane"]) if caller["lane"] is not None else "-"
+    cwd = _clean(caller["cwd"]) if caller["cwd"] is not None else "-"
+    return f"caller={chain} orphaned={orphaned} lane={lane} cwd={cwd}"
 
 
 def seen_path() -> Path:
@@ -157,7 +205,15 @@ def write_seen(seen: dict) -> None:
 
 
 def case_key(row: dict) -> str:
-    raw = f"{row.get('session')}|{row.get('tuid')}|{row.get('outcome')}|{row.get('ts')!r}"
+    """One case per row, except a sessionless backstop refusal (harmonic-forge#1738
+    AC3): keyed by tool, mode and caller (its ancestors' names and LANE), so a
+    recurring sessionless caller is one case, not one per fingerprint."""
+    if row.get("outcome") == "refused-backstop" and row.get("reason") == "no-session":
+        # Sticky-wicket PATCH: the key is the same normalized caller the tick
+        # prints, so two callers that print differently are never one case.
+        raw = f"no-session|{row.get('tool')}|{row.get('mode')}|{caller_text(row.get('caller'))}"
+    else:
+        raw = f"{row.get('session')}|{row.get('tuid')}|{row.get('outcome')}|{row.get('ts')!r}"
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -196,7 +252,7 @@ def new_cases(all_rows: list[dict], recent: list[dict], seen: dict | None) -> tu
     # Every gate row counts: one command can log several under one tuid.
     receipted = {(r.get("session"), r.get("tuid")) for r in all_rows
                  if r.get("tuid") and r.get("outcome") == "allowed-receipt"}
-    cases, flagged_pairs = [], set()
+    cases, flagged_pairs, added = [], set(), set()
     for r in recent:
         outcome = r.get("outcome")
         hit = (outcome == "ran-failed" and (r.get("session"), r.get("tuid")) in receipted) \
@@ -205,8 +261,9 @@ def new_cases(all_rows: list[dict], recent: list[dict], seen: dict | None) -> tu
         if not hit and r.get("mode") and pair not in known_pairs and pair not in flagged_pairs:
             hit = True
             flagged_pairs.add(pair)
-        if hit and case_key(r) not in known_cases:
+        if hit and case_key(r) not in known_cases and case_key(r) not in added:
             cases.append(r)
+            added.add(case_key(r))
     return cases, every_pair
 
 
@@ -235,7 +292,10 @@ def _capture_class(klass: str) -> str:
 def capture_line(row: dict, mask: Masker) -> str:
     tool, mode, klass = mask(row)
     outcome = _outcome(row)
-    return (f"tool={tool} mode={mode} outcome={outcome} -> {CAPTURE} --tool {_capture_tool(tool)} "
+    # harmonic-forge#1738 AC3: a sessionless refusal prints who made it.
+    who = (f" reason=no-session {caller_text(row.get('caller'))}"
+           if outcome == "refused-backstop" and row.get("reason") == "no-session" else "")
+    return (f"tool={tool} mode={mode} outcome={outcome}{who} -> {CAPTURE} --tool {_capture_tool(tool)} "
             f"--class {_capture_class(klass)} "
             f'--probe "<fill in>" --caught-by hook --rule-existed rule --rule-ref harmonic-forge#1291 '
             f'--expected "<fill in>" --happened "precheck gate {outcome} on {tool} {mode}"')
