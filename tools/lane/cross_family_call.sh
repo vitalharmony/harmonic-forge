@@ -82,10 +82,19 @@ bind_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || bind_id=""
 if [ -z "$bind_id" ]; then
   bind_id="$(python3 -c 'import uuid; print(uuid.uuid4())' 2>/dev/null)" || bind_id=""
 fi
+# harmonic-forge#1736 AC3: the sha256 of the brief this call reads, so a
+# sticky-wicket repeat verdict is bound to the brief `record` rebuilds. Null
+# when it cannot be computed; argv is unchanged.
+bind_brief=""
+if [ -n "$brief" ] && [ -f "$brief" ] && command -v sha256sum >/dev/null 2>&1; then
+  bind_brief="$(sha256sum -- "$brief" 2>/dev/null | cut -d' ' -f1)" || bind_brief=""
+fi
+[[ "$bind_brief" =~ ^[0-9a-f]{64}$ ]] || bind_brief=""
 binding_json="$(jq -n -c --arg h "$bind_head" --arg c "$bind_cwd" --arg i "$issue" \
-  --arg a "$bind_at" --arg u "$bind_id" \
+  --arg a "$bind_at" --arg u "$bind_id" --arg b "$bind_brief" \
   'def n: if . == "" then null else . end;
-   {head_sha: ($h|n), cwd: ($c|n), issue: ($i|n), called_at: ($a|n), call_id: ($u|n)}' \
+   {head_sha: ($h|n), cwd: ($c|n), issue: ($i|n), called_at: ($a|n), call_id: ($u|n),
+    brief_sha256: ($b|n)}' \
   2>/dev/null)" || binding_json=""
 if [ -z "$binding_json" ]; then
   # jq failed (the envelope-error path exists for exactly that case): build it
@@ -95,10 +104,10 @@ if [ -z "$binding_json" ]; then
     if [ -z "$1" ] || [[ "$1" == *[[:cntrl:]]* ]]; then printf 'null'
     else printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; fi
   }
-  binding_json="$(printf '{"head_sha":%s,"cwd":%s,"issue":%s,"called_at":%s,"call_id":%s}' \
+  binding_json="$(printf '{"head_sha":%s,"cwd":%s,"issue":%s,"called_at":%s,"call_id":%s,"brief_sha256":%s}' \
     "$(bind_str "$bind_head")" "$(bind_str "$bind_cwd")" "$(bind_str "$issue")" \
-    "$(bind_str "$bind_at")" "$(bind_str "$bind_id")")" || \
-    binding_json='{"head_sha":null,"cwd":null,"issue":null,"called_at":null,"call_id":null}'
+    "$(bind_str "$bind_at")" "$(bind_str "$bind_id")" "$(bind_str "$bind_brief")")" || \
+    binding_json='{"head_sha":null,"cwd":null,"issue":null,"called_at":null,"call_id":null,"brief_sha256":null}'
 fi
 
 # harmonic-forge#1512: the call's duration is read off a MONOTONIC clock. The
@@ -182,7 +191,10 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # fails or prints nothing. Resolved only when the Codex arm can run (a verify
 # posture whose caller is not codex), and at top level: invoke_codex runs in a
 # backgrounded subshell, so a value set there never reaches the envelope.
-# CROSS_FAMILY_VERIFY_MODEL is for an operator-directed experiment only.
+# CROSS_FAMILY_VERIFY_MODEL is for an operator-directed experiment, and is the
+# sanctioned Astra selection for a sticky-wicket repeat fire
+# (`CROSS_FAMILY_VERIFY_MODEL=$(resolve_model.py astra)`, harmonic-forge#1736),
+# which `sticky_receipt.py record` checks against the envelope's verify_model.
 if [ -n "${CROSS_FAMILY_VERIFY_MODEL:-}" ]; then
   VERIFY_MODEL="$CROSS_FAMILY_VERIFY_MODEL"
 elif [ "$posture" = verify ] && [ "$caller" != codex ]; then
