@@ -18,8 +18,16 @@
 -- `sticky.disagreement` (Astra and Claude disagree on a repeat fire) and
 -- `reforge.epoch_started`.
 --
--- AC6 reconciliation (the 52 receipt issues, backfill 2026-10-14):
--- RECONCILIATION_NOTE
+-- AC6 reconciliation (the 52 receipt issues, extracted per issue at threads-7
+-- on 2026-12-03 with `extract_threads.py --repo R --issue N`; the issue-list
+-- scan `--since` needs is refused by the session's gh shim, and the daily
+-- `thread_extract_job.py` covers the rolling 30 days):
+--   52 of 52 issues match the amendment's reset-aware open tail at each
+--   receipt's verdict (issuecomment-7368832356), total 79, and its count of
+--   earlier verdicts, with no difference of kind (a) or (b). Two misses at
+--   threads-6 were detection gaps, fixed in threads-7: H2819's lead
+--   `**Verdict: PATCH.**` (bold around the word), and H2324's first verdict
+--   (6591937306), a rule-1 heading that states no word (recorded UNSTATED).
 --
 -- Reference only: the handoff's no-reset replay (108 pre-verdict rounds, a
 -- 92-round open tail) and the 2026-12-02 check's rows.json (133 / 56). The
