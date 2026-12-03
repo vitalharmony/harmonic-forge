@@ -1033,6 +1033,13 @@ class SpecAndRetestAdmissionTests(_Fixture):
         self.advance_main()
         self.assertEqual(self.run_captured()[0], 0)
 
+    def test_a_footerless_pass_then_a_spec_exits_4(self):
+        """A PASS with no footer does not grant, so it is a possible gate
+        report that blocks; a spec after it does not admit. Skipping a
+        non-granting PASS instead admits `l3.spec`."""
+        footerless = gate("PASS", self.branch_sha).rsplit("\n\n<!--", 1)[0]
+        self.assertEqual(self.marker_of(L2D, footerless, SPEC), "l3.gate-result")
+
     def test_an_edited_spec_does_not_admit(self):
         """Reforge pass 1, S: `l3.spec` is set only by a granting spec."""
         self.assertEqual(self.marker_of(L2D, SPEC, edited=(1,)), "l2.done")
