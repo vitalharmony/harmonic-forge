@@ -273,7 +273,8 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 #: Date-safe: three-three-four digit groups with separators, so an ISO date
 #: (four-two-two) or a bare comment id never matches.
 _PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])")
-_URL = re.compile(r"https?://[^\s)>\]`'\"]+", re.I)
+#: Any scheme or a bare `www.` host (pass-1 finding: not only http and https).
+_URL = re.compile(r"(?<![\w.-])(?:[a-z][a-z0-9+.-]*://|www\.)[^\s)>\]`'\"]+", re.I)
 
 
 def redaction_matches(text: str, owner: str) -> list[tuple[int, str, str]]:

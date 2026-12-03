@@ -884,10 +884,16 @@ class RepeatFireTests(ReceiptHome):
             self.xf(envelope(self.tmp / "e.jsonl", assumptions=two))
 
     def test_kc12_a_recorded_call_id_is_refused(self):
-        self.xf(envelope(self.tmp / "e.jsonl"))
+        """A call id the preclose ledger or a sticky entry already holds."""
         with self.assertRaises(SystemExit) as raised:
             with mock.patch.object(sr, "_preclose_call_ids", return_value={"call-2"}):
                 self.xf(envelope(self.tmp / "f.jsonl", call="call-2"))
+        self.assertIn("already recorded", str(raised.exception))
+        receipt = sr.read(REPO, ISSUE)
+        receipt["refused"] = [{"through": 70, "call_id": "call-3", "status": "process-error"}]
+        sr._write(REPO, ISSUE, receipt)
+        with self.assertRaises(SystemExit) as raised:
+            self.xf(envelope(self.tmp / "g.jsonl", call="call-3"))
         self.assertIn("already recorded", str(raised.exception))
 
     def test_another_head_and_an_early_call_are_refused(self):
@@ -957,6 +963,52 @@ class RepeatFireTests(ReceiptHome):
             self.assertEqual(belt._sticky_owes(REPO, ISSUE, []), "sticky-wicket-xf")
             sr.receipt_path(REPO, ISSUE).unlink()
             self.assertEqual(belt._sticky_owes(REPO, ISSUE, []), "sticky-wicket")
+
+    def test_an_abbreviated_operator_flag_never_parses(self):
+        """Pass-1 finding: argparse must not expand `--op` to the gated
+        `--operator-ruling`, which the precheck gate matches literally."""
+        import subprocess  # noqa: PLC0415
+        for flag in ("--op", "--operator", "--operator-rul"):
+            with self.subTest(flag=flag):
+                run = subprocess.run([sys.executable, sr.__file__, "record", flag, "--repo", REPO,
+                                      "--issue", str(ISSUE), "--through", "70", "--verdict", "PATCH",
+                                      "--comment-url", "https://github.com/x#issuecomment-99"],
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("unrecognized arguments", run.stderr)
+
+    def test_the_gate_classifies_the_operator_ruling_as_its_gated_mode(self):
+        """The real registry and classifier, no mock: the spelling argparse
+        accepts is the one the gate holds, and its precheck form is not a run."""
+        sys.path.insert(0, str(Path(sr.__file__).resolve().parent.parent / "precheck"))
+        import gate_receipt  # noqa: PLC0415
+        tool = gate_receipt.precheck_tool(sr.TOOL_PATH)
+        argv = ["record", "--operator-ruling", "--repo", REPO, "--issue", str(ISSUE), "--through", "70",
+                "--verdict", "PATCH", "--comment-url", "u"]
+        mode, real = gate_receipt.classify(tool, argv)
+        self.assertEqual((mode["name"], real, mode["receipt_writer"]), ("record --operator-ruling", True, False))
+        self.assertFalse(gate_receipt.classify(tool, argv + ["--dry-run"])[1])
+
+    def test_a_decided_round_takes_no_second_verdict(self):
+        """Pass-1 finding: once Astra has decided a round, a later call with a
+        fresh call id is refused, whatever it says."""
+        self.report_word = "REFORGE"
+        self.xf(envelope(self.tmp / "e.jsonl", verdict="confirmed"), same="REFORGE")
+        self.report_word = "PATCH"
+        with self.assertRaises(SystemExit) as raised:
+            self.xf(envelope(self.tmp / "f.jsonl", call="call-2"))
+        self.assertIn("recorded once", str(raised.exception))
+        self.assertEqual(sr.read(REPO, ISSUE)["verdict"], "REFORGE")
+
+    def test_a_verdict_comment_already_recorded_is_refused(self):
+        """Pass-1 finding: the comment_url dedup can never erase a verdict."""
+        receipt = sr.read(REPO, ISSUE)
+        receipt["invocations"][0]["comment_url"] = f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-99"
+        sr._write(REPO, ISSUE, receipt)
+        with self.assertRaises(SystemExit) as raised:
+            self.xf(envelope(self.tmp / "e.jsonl"))
+        self.assertIn("already records a verdict", str(raised.exception))
+        self.assertEqual(len(sr.invocations(sr.read(REPO, ISSUE))), 1)
 
     def test_the_refusal_names_the_cross_family_step(self):
         reason = sr.refusal(REPO, ISSUE, self.THREAD)

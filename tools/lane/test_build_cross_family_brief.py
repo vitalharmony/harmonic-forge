@@ -372,6 +372,11 @@ class TestStickyBrief(unittest.TestCase):
         self.assertEqual(m.redaction_matches(clean, "vitalharmony"), [])
         self.assertEqual([k for _n, k, _m in m.redaction_matches(clean, "someone-else")], ["url"])
 
+    def test_any_scheme_or_a_bare_www_host_is_a_url(self):
+        """Pass-1 finding: not only http and https."""
+        found = m.redaction_matches("see ftp://files.example.org/a and www.example.com/b", "vitalharmony")
+        self.assertEqual([k for _n, k, _m in found], ["url", "url"])
+
 
 if __name__ == "__main__":
     unittest.main()

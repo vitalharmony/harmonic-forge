@@ -564,7 +564,23 @@ def _repeat_round(repo: str, issue: int, through: int) -> tuple[list[dict], dict
     if not is_repeat(receipt, through):
         raise SystemExit(f"sticky-receipt: issuecomment-{through} is a first sticky-wicket fire on "
                          f"{repo}#{issue}; record it with the same-family --verdict (harmonic-forge#1736 AC1)")
+    # Pass-1 finding: one binding verdict per round. Once Astra or the operator
+    # has decided through this round, no later call may replace it.
+    decided = [e for e in invocations(receipt) if e.get("family") in XF_FAMILIES
+               and int(e.get("through") or 0) >= through]
+    if decided:
+        raise SystemExit(f"sticky-receipt: {repo}#{issue} already holds the {decided[-1].get('family')} "
+                         f"verdict {decided[-1].get('verdict')} through issuecomment-"
+                         f"{decided[-1].get('through')}; a repeat fire's binding verdict is recorded once")
     return listed, receipt
+
+
+def _refuse_reused_url(receipt: dict | None, url: str) -> None:
+    """Pass-1 finding: a repeat-fire verdict needs its own posted comment, so
+    the history's comment_url dedup can never erase an earlier verdict."""
+    if any(e.get("comment_url") == url for e in invocations(receipt)):
+        raise SystemExit(f"sticky-receipt: {url} already records a verdict on this issue; "
+                         "post the repeat fire's verdict as its own comment")
 
 
 def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str, envelope: str,
@@ -603,6 +619,7 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str, en
     if verdict is None:
         return record_refused(repo, issue, through, call, str(item.get("status")), str(word or ""))
     canonical = _verify_comment(repo, issue, str(comment_url), through, verdict)
+    _refuse_reused_url(receipt, canonical)
     report = item.get("report") or {}
     entry = {"verdict": verdict, "through": through, "comment_url": canonical,
              "recorded_at": _now(), "family": "astra", "call_id": call,
@@ -655,6 +672,7 @@ def record_operator(repo: str, issue: int, through: int, verdict: str | None,
         raise SystemExit(f"sticky-receipt: no refused cross-family call is recorded for {repo}#{issue} "
                          f"through issuecomment-{through}; the operator's ruling follows one (AC6)")
     canonical = _verify_comment(repo, issue, comment_url, through, verdict)
+    _refuse_reused_url(receipt, canonical)
     if dry_run:
         return 0, (f"sticky-receipt: --operator-ruling preconditions hold for {repo}#{issue} through "
                    f"issuecomment-{through} ({len(refused)} refused call(s)); nothing written")
@@ -671,9 +689,12 @@ def record_operator(repo: str, issue: int, through: int, verdict: str | None,
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # Pass-1 finding: no abbreviations. The precheck gate matches the literal
+    # `--operator-ruling` token, so `--op` must never parse as it.
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
-    rec = sub.add_parser("record", help="Record the sticky-wicket verdict through a round.")
+    rec = sub.add_parser("record", help="Record the sticky-wicket verdict through a round.",
+                         allow_abbrev=False)
     rec.add_argument("--repo", required=True)
     rec.add_argument("--issue", type=int, required=True)
     rec.add_argument("--verdict", choices=VERDICTS,
