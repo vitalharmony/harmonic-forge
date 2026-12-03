@@ -40,7 +40,10 @@ class ReportTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def write(self, comments, receipt=None, **where):
-        events = se.thread_events(comments, receipt=receipt, **{**WHERE, **where})
+        """As extract_threads does: pass the store's current marker."""
+        at = {**WHERE, **where}
+        current = se.newest_markers(self.store).get((at["repo"], at["issue"]))
+        events = se.thread_events(comments, receipt=receipt, current_snapshot=current, **at)
         self.assertFalse(emit.emit(events)["rejected"])
 
     def derive(self, split=None):
@@ -155,6 +158,31 @@ class ReportTests(unittest.TestCase):
         with mock.patch.object(se.eras, "_now", return_value="2026-11-05T00:00:02Z"):
             self.write([c(1, "## Note\n\nnothing here")])
         self.assertEqual(self.derive()["s1_sticky_convergence"], [])
+
+    def test_a_thread_never_sticky_writes_no_marker(self):
+        """No earlier reading to replace: nothing is written."""
+        events = se.thread_events([c(1, "## Note\n\nnothing here")], **WHERE)
+        self.assertEqual(events, [])
+
+    def test_an_unchanged_thread_writes_no_second_marker(self):
+        """The store's current marker names this snapshot: no new marker."""
+        with mock.patch.object(se.eras, "_now", return_value="2026-11-05T00:00:01Z"):
+            self.write([gate(1), gate(2), verdict(3)])
+        current = se.newest_markers(self.store)[(WHERE["repo"], WHERE["issue"])]
+        with mock.patch.object(se.eras, "_now", return_value="2026-11-05T00:00:02Z"):
+            again = se.thread_events([gate(1), gate(2), verdict(3)], current_snapshot=current,
+                                     **WHERE)
+        self.assertNotIn("sticky.snapshot", [e["event_type"] for e in again])
+
+    def test_only_thread_verdicts_are_counted(self):
+        """Sticky-wicket PATCH: a sticky.verdict from any other source (the
+        retired advisory) is never an invocation."""
+        self.write([gate(1), gate(2), verdict(3)])
+        stray = dict(se.thread_events([gate(1), gate(2), verdict(9)], **WHERE)[-2])
+        self.assertEqual(stray["event_type"], "sticky.verdict")
+        stray = {**stray, "source": "advisory", "attrs": {**stray["attrs"], "snapshot": None}}
+        emit.emit([stray])
+        self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 1)
 
     def test_commit_time_resolves_a_real_sha(self):
         """Live probe 2: `git show -s --format=%cI` on this checkout's HEAD."""

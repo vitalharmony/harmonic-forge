@@ -263,9 +263,10 @@ def _snapshot(events: list[dict[str, Any]], *, account: Optional[str], org: Opti
     # when the thread has no sticky events. The view takes the current snapshot
     # from the newest marker, so a thread that returns to an earlier state, or
     # loses every sticky event, reads as it now is. No marker when the store's
-    # current marker already names this snapshot: an unchanged re-run writes
-    # nothing (harmonic-forge#829 AC1).
-    if current == digest:
+    # current marker already names this snapshot (an unchanged re-run writes
+    # nothing, harmonic-forge#829 AC1), nor for a thread with no sticky events
+    # and no earlier reading to replace.
+    if current == digest or (not events and current is None):
         return events
     events.append({
         "ts": stamp, "source": "gh-thread", "account": account, "org": org, "repo": repo,
