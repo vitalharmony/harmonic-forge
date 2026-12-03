@@ -183,7 +183,8 @@ def run_task(prep: Path, task: str,
 _NO_REPORT = object()  # harmonic-forge#1694: a retest that names no unruled report
 
 
-def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) -> str | None:
+def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None,
+                       newest_report: dict | None = None) -> str | None:
     """`lane.detail` of the issue's newest classified comment, e.g.
     `l2.done`, read with the belt's own classifier so the two cannot drift.
     A Lane 3 gate report (`_classify` == `('l3', 'gate-result')`: footer
@@ -208,7 +209,9 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
 
     `hidden`, when given, receives every unruled report, oldest first, when
     that is why the result is `l3.gate-result`, so the exit-4 message can
-    name them."""
+    name them. `newest_report`, when given, receives the id of the thread's newest
+    possible gate report under `"id"` (post-verdict finding 2: only that one
+    can be retested, `_retest.validate`'s newest-report check)."""
     watch = _watch()
     gate_ci = _gate_ci()
     comments = watch._fetch_all_comments(repo_slug(repo_dir), issue)
@@ -241,6 +244,8 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
         # #1034's allowlist never counted) is unruled until a granting comment
         # answers it.
         if watch.may_be(comment, "gate-result"):
+            if newest_report is not None:
+                newest_report["id"] = comment.get("id")
             gated_from = None
             newest = "l3.gate-result"
             unruled[comment.get("id") if comment.get("id") is not None else id(comment)] = comment
@@ -443,7 +448,8 @@ def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str
     if not re.match(rf"(?:feat|fix)/{issue}-", branch):
         raise Exit(4, f"{branch} is not #{issue}'s branch (expected feat/{issue}-... or fix/{issue}-...)")
     hidden: list = []
-    marker = newest_lane_marker(repo_dir, issue, hidden)
+    newest_report: dict = {}
+    marker = newest_lane_marker(repo_dir, issue, hidden, newest_report)
     passed = None
     if marker and marker.startswith("l3.pass:"):
         passed = marker.split(":", 1)[1]
@@ -459,13 +465,18 @@ def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str
         prefix = (f"newest lane marker on #{issue} is 'l3.gate-result': gate report {report} "
                   f"is a non-PASS (or edited) verdict no ruling has answered"
                   + (f" (also unanswered: {', '.join(others)})" if others else "") + ". ")
-        if _watch().grants(hidden[0], "l3", "gate-result"):
+        # Post-verdict finding 2: offer a Retest only for the one report the
+        # validator would accept, the issue's newest possible gate report.
+        if not others and newest_report.get("id") == report \
+                and _watch().grants(hidden[0], "l3", "gate-result"):
             raise Exit(4, prefix + f"Either record the operator's Retest ruling "
                                    f"(`l1_post.py --kind retest --gate-result {report}`) or send "
                                    f"the branch back to Lane 2 with a Lane 1 rework")
-        raise Exit(4, prefix + "It cannot be retested (it does not read as an unedited Lane 3 "
-                               "gate report); only a Lane 1 rework or a later Lane 2 completion "
-                               "answers it")
+        why = ("only the issue's newest gate report can be retested"
+               if _watch().grants(hidden[0], "l3", "gate-result")
+               else "it does not read as an unedited Lane 3 gate report")
+        raise Exit(4, prefix + f"It cannot be retested ({why}); only a Lane 1 rework or a later "
+                               "Lane 2 completion answers it")
     elif marker not in ADMITTED:
         raise Exit(4, f"newest lane marker on #{issue} is {marker!r}, not one of "
                       f"{', '.join(repr(m) for m in ADMITTED)} or a Lane 3 PASS on the branch head")

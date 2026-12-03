@@ -1119,6 +1119,31 @@ class SpecAndRetestAdmissionTests(_Fixture):
         self.assertIn("gate report 101", err.getvalue())
         self.assertIn("(also unanswered: 102)", err.getvalue())
 
+    def test_a_retest_is_offered_only_for_the_newest_report(self):
+        """Post-verdict finding 2: FAIL 101, FAIL 102, a retest of 102, a
+        spec. 101 is the one unruled report, but the validator refuses a
+        retest of anything but the newest report (102), so the message
+        offers only a rework or a Lane 2 completion. Offering
+        `--gate-result 101` here is the bug."""
+        self.advance_main()
+        self.thread(L2D, gate("FAIL", self.branch_sha), gate("FAIL", self.branch_sha),
+                    retest(102, self.branch_sha), SPEC)
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), 4)
+        self.assertIn("gate report 101", err.getvalue())
+        self.assertIn("only the issue's newest gate report can be retested", err.getvalue())
+        self.assertNotIn("--kind retest", err.getvalue())
+
+    def test_two_unruled_reports_offer_no_retest(self):
+        self.advance_main()
+        self.thread(L2D, gate("FAIL", self.branch_sha), gate("FAIL", self.branch_sha), SPEC)
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), 4)
+        self.assertIn("(also unanswered: 102)", err.getvalue())
+        self.assertNotIn("--kind retest", err.getvalue())
+
     def test_a_retest_naming_a_lane_unset_fail_does_not_clear(self):
         """Survivor G: a report with no `posted-by` blocks but does not grant,
         so a retest naming it rules nothing."""
