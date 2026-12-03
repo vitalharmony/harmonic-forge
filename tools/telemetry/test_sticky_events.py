@@ -69,8 +69,8 @@ class VerdictDetectionTests(unittest.TestCase):
     def test_a_quoted_section_is_not_a_verdict(self):
         """Kill check 8: only the first non-blank line is read, after quotes
         and fences are gone."""
-        later = c(4, "## Note\n\n### Sticky-wicket verdict: PATCH\n\nas above")
-        quoted = c(5, "> ## Sticky-wicket verdict: PATCH\n\n## Note\n\nquoting it")
+        later = c(4, "## Note\n\n### Sticky-wicket\n\n**Verdict:** PATCH\n\nas above")
+        quoted = c(5, "> ## Sticky-wicket verdict: PATCH\n\n## Note\n\n**Verdict:** PATCH, quoting it")
         self.assertEqual(of(run([gate(1), gate(2), verdict(3), later, quoted]), "sticky.verdict")[0]
                          ["attrs"]["comment_id"], "3")
         self.assertEqual(len(of(run([gate(1), gate(2), verdict(3), later, quoted]), "sticky.verdict")), 1)
