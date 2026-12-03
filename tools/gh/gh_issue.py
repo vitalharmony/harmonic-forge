@@ -403,7 +403,7 @@ def _refuse_awaiting_ui_grant(repo: str, issue: int, comments=None) -> str | Non
     try:
         thread = comments if comments is not None else ui_grant.issue_comments(repo, issue)
     # Sticky-wicket PATCH M1: any read error fails closed, gh failing to
-    # start (an OSError) included, so the post-clear reread always re-owes.
+    # start (an OSError) included.
     except (ui_grant.RecordRefused, OSError) as exc:
         return f"cannot read {repo}#{issue}'s comments to check for a UI plan grant: {exc}"
     recorded = ui_grant.find_record(thread, key, "plan")
@@ -433,39 +433,8 @@ def ui_change_refusal(reason: str | None) -> str | None:
     return None
 
 
-#: `_clear_ui_deferral`'s result when the reread re-owed the handoff.
-REOWED = "reowed"
-
-
-def _clear_ui_deferral(repo: str, issue: int, issue_url: str, repair: str):
-    """harmonic-forge#1680 (pass-1 survivor 3, verdict item 4): clear the
-    obligation, then reread the thread once. A UI plan grant recorded between
-    the guard's read and the clear, or a thread that no longer reads, records
-    the handoff owed now and returns `REOWED`; the caller then names the
-    handoff, never the discharge repair. True on a deferral, False when the
-    clear itself failed (`repair` printed)."""
-    if not _discharged(repo, issue, repair):
-        return False
-    refusal = _refuse_awaiting_ui_grant(repo, issue)
-    if refusal is None:
-        return True
-    restored = handoff_owed.record(repo, issue, url=issue_url)
-    if not restored:
-        # M1: no local record means the Stop hook cannot enforce the re-owe,
-        # so this is a failure, never REOWED; the message names the handoff.
-        print(f"[GH] ERROR: rechecked after the clear: {refusal}\n[GH] The handoff on "
-              f"{issue_url} is owed now, but the local record could not be written; "
-              "post the handoff.", file=sys.stderr)
-        return False
-    print(f"[GH] ERROR: rechecked after the clear: {refusal}\n[GH] The handoff on "
-          f"{issue_url} is owed now.", file=sys.stderr)
-    return REOWED
-
-
 def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | None = None):
-    """Apply an R-0039 filing-bar exception, if one was claimed. True on OK;
-    `REOWED` when an `awaiting-ui-grant` reread put the handoff back to owed
-    (falsy callers must test `is True`; harmonic-forge#1680).
+    """Apply an R-0039 filing-bar exception, if one was claimed. True on OK.
 
     AC3: the reason is posted to the ISSUE and only then is the obligation
     cleared -- never to local state alone. The ordering is the point. If the
@@ -555,15 +524,11 @@ def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | No
             print(f"[GH] ERROR: {what}; the belt will not watch {args.repo}#{issue} for a "
                   f"release until you {watch if login is None else 'run: ' + watch}", file=sys.stderr)
             u.append(f"deferral watch record: {what}, so the belt does not watch it; {watch}")
-    if awaiting_ui:
-        cleared = _contained(u, "obligation clear", clear, _clear_ui_deferral,
-                             args.repo, issue, issue_url, clear)
-        if cleared == REOWED:
-            u.append(f"{step}: the reread after the clear found the UI plan grant recorded "
-                     "or the thread unreadable, so the handoff is owed now; post the handoff")
-            return REOWED
-    else:
-        cleared = _contained(u, "obligation clear", clear, _discharged, args.repo, issue, clear)
+    # Operator D139 (sticky-wicket PATCH, epoch-1 pass 2): no reread after the
+    # clear. The guard read above is the check; a grant recorded between it and
+    # the clear in another session is the accepted race, and `ui_grant.py
+    # record` re-owes the handoff when it lands after the clear.
+    cleared = _contained(u, "obligation clear", clear, _discharged, args.repo, issue, clear)
     if not cleared:
         if cleared is False:
             u.append(f"{step}: the comment is posted but the obligation was not cleared; {clear}")
@@ -665,8 +630,7 @@ def _defer_existing_ui(args) -> int:
     runs the guard BEFORE the idempotency shortcut, so a re-run after
     `ui_grant.py record` re-owed the handoff refuses instead of clearing it
     again. An exception comment already on the issue discharges without a
-    second post. 0 on discharge, 3 when the reread after the clear re-owed the
-    handoff (post it), 1 otherwise."""
+    second post. 0 on discharge, 1 otherwise."""
     import ui_grant  # noqa: PLC0415
     issue = args.defer_existing
     got = _run(["gh", "api", f"repos/{args.repo}/issues/{issue}", "--jq",
@@ -695,17 +659,12 @@ def _defer_existing_ui(args) -> int:
     heading = f"{deferral_store.DEFERRAL_HEADING} `{args.handoff_exception}`"
     if any((c.get("body") or "").replace("\r\n", "\n").split("\n", 1)[0] == heading
            for c in thread):
-        cleared = _clear_ui_deferral(args.repo, issue, issue_url,
-                                     _discharge_repair(args.repo, issue))
-        if cleared == REOWED:
-            return 3
-        if not cleared:
+        if not _discharged(args.repo, issue, _discharge_repair(args.repo, issue)):
             return 1
         print(f"[GH] the {args.handoff_exception} exception is already on {issue_url}; "
               "obligation cleared.")
         return 0
-    result = _discharge_exception(args, issue, issue_url)
-    return 3 if result == REOWED else 0 if result is True else 1
+    return 0 if _discharge_exception(args, issue, issue_url) is True else 1
 
 
 def create_issue(repo: str, title: str, body: str, labels: list[str],

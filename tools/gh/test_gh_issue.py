@@ -674,42 +674,31 @@ class TestAwaitingUiGrant(unittest.TestCase):
         created.assert_not_called()
         self.assertIn("is `none`", err.getvalue())
 
-    # harmonic-forge#1680 verdict item 4: the reread after the clear.
-    def test_a_grant_recorded_after_the_guard_re_owes_after_the_clear(self):
-        thread = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
-        with patch("gh_issue.handoff_owed.record", return_value=True) as record:
-            code, discharge, posts, err = self._defer(thread=thread, rereads=[[_plan_record()]])
-        self.assertEqual(code, 3)
-        discharge.assert_called_once_with(HRSE, 2933)
-        record.assert_called_once()
-        self.assertIn("owed now", err)
-        self.assertNotIn("handoff_owed.discharge(", err)
-
-    def test_a_first_claim_re_owe_exits_three(self):
-        """Pitch D59/D60 #3: the first-claim path's re-owe has the same distinct exit."""
-        with patch("gh_issue.handoff_owed.record", return_value=True) as record:
-            # Read 1 is --defer-existing's, read 2 the pre-post guard's, read 3 the reread.
-            code, discharge, posts, err = self._defer(rereads=[[], [_plan_record()]])
-        self.assertEqual(code, 3)
-        self.assertEqual(len(posts), 1)
-        discharge.assert_called_once_with(HRSE, 2933)
-        record.assert_called_once()
-        self.assertIn("owed now", err)
-
-    def test_an_unreadable_reread_re_owes_after_the_clear(self):
+    # Operator D139 (sticky-wicket PATCH, epoch-1 pass 2): no reread after the
+    # clear. A grant recorded after the guard's read is the accepted race;
+    # `ui_grant.py record` re-owes the handoff when it lands.
+    def test_d139a_no_comments_read_follows_the_clear(self):
+        """D139a: the guard read is the only check. A later read that would show
+        the grant (or fail) is never made, on the already-posted shortcut and on
+        a first claim: exit 0, one discharge, and no re-owe record."""
         import ui_grant  # noqa: PLC0415
-        with patch("gh_issue.handoff_owed.record", return_value=True) as record:
-            # Read 1 is --defer-existing's, read 2 the pre-post guard's, read 3 the reread.
-            code, discharge, posts, err = self._defer(
-                rereads=[[], ui_grant.RecordRefused("`gh api` failed: 502")])
-        self.assertEqual(code, 3)
-        self.assertEqual(len(posts), 1)
-        discharge.assert_called_once_with(HRSE, 2933)
-        record.assert_called_once()
-        self.assertIn("owed now", err)
-        self.assertNotIn("handoff_owed.discharge(", err)
+        posted = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
+        for name, thread, rereads, posts_expected in (
+                ("already posted", posted, [[_plan_record()]], 0),
+                ("already posted, later read fails", posted,
+                 [ui_grant.RecordRefused("`gh api` failed: 502")], 0),
+                ("first claim", (), [[], [_plan_record()]], 1),
+                ("first claim, later read fails", (),
+                 [[], UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")], 1)):
+            with self.subTest(path=name), \
+                    patch("gh_issue.handoff_owed.record", return_value=True) as record:
+                code, discharge, posts, err = self._defer(thread=thread, rereads=rereads)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(len(posts), posts_expected)
+                discharge.assert_called_once_with(HRSE, 2933)
+                record.assert_not_called()
 
-    def test_real_store_a_fresh_claim_clears_and_a_grant_race_re_owes(self):
+    def test_real_store_a_fresh_claim_clears(self):
         """The verdict's real-store test: no store stub."""
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp) / "handoff_owed"
@@ -719,44 +708,11 @@ class TestAwaitingUiGrant(unittest.TestCase):
             self.assertEqual(code, 0)
             with patch.object(gh_issue.handoff_owed, "OWED_DIR", store):
                 self.assertEqual(gh_issue.handoff_owed.outstanding("s1"), [])
-                _REAL_RECORD(HRSE, 2933, "u", key="s1")
-            thread = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
-            with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s1"}):
-                code, _d, _p, _e = self._defer(store=store, thread=thread,
-                                               rereads=[[_plan_record()]])
-            self.assertEqual(code, 3)
-            with patch.object(gh_issue.handoff_owed, "OWED_DIR", store):
-                owed = gh_issue.handoff_owed.outstanding("s1")
-            self.assertEqual([(e["repo"], e["issue"]) for e in owed], [(HRSE, 2933)])
 
-    def test_m1_gh_failing_to_start_on_the_reread_re_owes(self):
-        """Sticky-wicket PATCH M1: an OSError on the post-clear reread (gh missing)
-        fails closed, on the fresh claim and on the already-posted shortcut,
-        against the real store: exit 3, the issue owed again, no discharge repair."""
-        posted = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
-        for name, thread, rereads in (
-                ("fresh claim", (), [[], FileNotFoundError("gh")]),
-                ("already posted", posted, [FileNotFoundError("gh")])):
-            with self.subTest(path=name), tempfile.TemporaryDirectory() as tmp:
-                store = Path(tmp) / "handoff_owed"
-                with patch.object(gh_issue.handoff_owed, "OWED_DIR", store):
-                    _REAL_RECORD(HRSE, 2933, "u", key="s1")
-                with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s1"}):
-                    code, _d, _p, err = self._defer(store=store, thread=thread, rereads=rereads)
-                self.assertEqual(code, 3, err)
-                with patch.object(gh_issue.handoff_owed, "OWED_DIR", store):
-                    owed = gh_issue.handoff_owed.outstanding("s1")
-                self.assertEqual([(e["repo"], e["issue"]) for e in owed], [(HRSE, 2933)])
-                self.assertNotIn("handoff_owed.discharge(", err)
-
-    def test_m1_a_re_owe_that_cannot_be_written_is_a_failure_not_reowed(self):
-        """M1: when the local record cannot be written, the reread's re-owe is
-        not enforceable, so the run fails (exit 1) and names the handoff."""
-        thread = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
-        with patch("gh_issue.handoff_owed.record", return_value=False):
-            code, _d, _p, err = self._defer(thread=thread, rereads=[[_plan_record()]])
-        self.assertEqual(code, 1)
-        self.assertIn("could not be written; post the handoff", err)
+    def test_reowed_is_gone(self):
+        """D139a: the re-owe result and its exit 3 are deleted, not dormant."""
+        self.assertFalse(hasattr(gh_issue, "REOWED"))
+        self.assertFalse(hasattr(gh_issue, "_clear_ui_deferral"))
 
     def test_m2_the_reason_classifier_agrees_with_the_handoff_check(self):
         """Sticky-wicket PATCH M2 parity: a reason value is claimable exactly when

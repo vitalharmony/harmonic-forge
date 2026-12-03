@@ -388,7 +388,11 @@ def _reowe(key: str, repo: str, issue: int, comment_url: str, runner) -> list[st
             elif first.startswith("## Handoff:"):
                 still_open = False
         if still_open:
-            if not handoff_owed.record(repo, issue, url=f"https://github.com/{repo}/issues/{issue}"):
+            # harmonic-forge#1680 (D142): tagged, so #1691's stale clear does not
+            # read this deliberately late record as stale.
+            if not handoff_owed.record(repo, issue, url=f"https://github.com/{repo}/issues/{issue}",
+                                       route={"kind": handoff_owed.REOWE_ROUTE,
+                                              "grant": comment_url}):
                 raise OSError("the owed-handoff store could not be written")
             lines.append(f"ui-grant: {key} plan: handoff owed again for {repo}#{issue} "
                          "(awaiting-ui-grant released)")

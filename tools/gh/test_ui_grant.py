@@ -228,6 +228,24 @@ class RecordPlanReOwes(_Store):
         self.assertIn(f"ui-grant: {KEY} plan: handoff owed again for {HRSE}#{ISSUE} "
                       "(awaiting-ui-grant released)", lines)
 
+    def test_s1a_the_re_owe_record_carries_the_re_owe_route(self):
+        """harmonic-forge#1680 pass-2 survivor 1 (D142): the record is tagged so
+        harmonic-forge#1691's stale clear does not judge it by its lateness."""
+        self.run_record([self.EXCEPTION])
+        [entry] = G.handoff_owed.outstanding("sess-ui")
+        self.assertEqual(entry["route"]["kind"], G.handoff_owed.REOWE_ROUTE)
+        self.assertTrue(entry["route"]["grant"])
+
+    def test_s1b_a_re_owe_on_an_old_issue_survives_the_stale_clear(self):
+        """End to end: an issue filed a day before its grant is re-owed, and
+        `clear --reason stale` on the open issue with no handoff refuses."""
+        self.run_record([self.EXCEPTION])
+        old_open = lambda repo, issue, timeout, **_kw: (  # noqa: E731
+            {"state": "open", "created_at": "2020-01-01T00:00:00Z", "comments": []}, "")
+        code, message = G.handoff_owed.clear(f"{HRSE}#{ISSUE}", "stale", read=old_open)
+        self.assertEqual(code, 1, message)
+        self.assertEqual(self.owed(), [(HRSE, ISSUE)])
+
     def test_no_exception_comment_re_owes_nothing(self):
         lines = self.run_record([])
         self.assertEqual(self.owed(), [])

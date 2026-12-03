@@ -115,6 +115,12 @@ PRUNE_AFTER_DAYS = 7
 AWAITING_UI_GRANT = "awaiting-ui-grant"
 EXCEPTIONS = ("parent-epic", "deferred-design-record", "blocked-on-prerequisite",
               AWAITING_UI_GRANT)
+#: harmonic-forge#1680 (sticky-wicket PATCH, operator D142): the `route` kind
+#: `ui_grant.py record` writes when the plan grant re-owes an awaiting-ui-grant
+#: handoff. That record is written long after the issue was created, by design,
+#: so `clear` never judges it by the 15-minute tolerance; a closed issue or a
+#: posted handoff still clears it.
+REOWE_ROUTE = "ui-grant-reowe"
 
 
 def session_id() -> str:
@@ -644,9 +650,19 @@ def clear(key: str, reason: str, operator_said: str | None = None,
     if not records:
         return refuse(f"no owed-handoff record for {repo}#{issue} in any session file")
     # The earliest record: the one the tolerance is least likely to call stale.
-    recorded_at = min((str(e.get("recorded_at") or "") for e in records), default="")
+    # harmonic-forge#1680 (D142): a re-owe record is late by design, so while
+    # one is held the tolerance does not apply at all (recorded_at None);
+    # closed and handoff-posted still clear.
+    reowed = any(isinstance(e.get("route"), dict) and e["route"].get("kind") == REOWE_ROUTE
+                 for e in records)
+    recorded_at = None if reowed else min(
+        (str(e.get("recorded_at") or "") for e in records), default="")
     verdict, detail, data = read_and_judge(repo, issue, recorded_at, read=read)
-    if data is not None:
+    if reowed and verdict == "fresh":
+        detail = ("the handoff was re-owed by the UI plan grant (ui_grant.py record), the "
+                  "issue is open and has no posted handoff; the 15-minute tolerance does "
+                  "not apply to a re-owe")
+    elif data is not None:
         # P2-1 (accepted clock-skew residual): show both stamps to whoever clears.
         detail = (f"{detail} (issue created_at {data.get('created_at')}, "
                   f"record recorded_at {recorded_at})")
