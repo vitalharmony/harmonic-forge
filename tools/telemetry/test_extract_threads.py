@@ -78,7 +78,7 @@ class ExtractTests(unittest.TestCase):
         self._run([SimpleNamespace(name="h", repo="o/h", account="acct")], ("1866",))
         gates = [r for r in self._thread(1866) if r["event_type"].startswith("gate.")]
         self.assertEqual([("sha" in r["attrs"], r["extractor_version"]) for r in gates],
-                         [(False, "threads-6"), (False, "threads-6")])
+                         [(False, xt.eras.EXTRACTOR_VERSION), (False, xt.eras.EXTRACTOR_VERSION)])
 
     def test_1866_rounds_come_from_the_same_comments(self):
         """harmonic-forge#1735 AC2: the FAIL, its answering rework (no round)

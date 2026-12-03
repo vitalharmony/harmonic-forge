@@ -96,8 +96,22 @@ class VerdictDetectionTests(unittest.TestCase):
         self.assertEqual(of(run([gate(1), gate(2), body]), "sticky.verdict")[0]["attrs"]["verdict"],
                          "REFORGE")
 
-    def test_a_heading_with_no_verdict_word_is_not_a_verdict(self):
-        self.assertEqual(of(run([gate(1), c(2, "## Sticky-wicket\n\nthinking")]), "sticky.verdict"), [])
+    def test_a_first_line_heading_with_no_word_is_an_unstated_verdict(self):
+        """Rule 1 alone makes a verdict (H2324 comment 6591937306); it still
+        ends its epoch."""
+        found = of(run([gate(1), c(2, "## Sticky-wicket verdict — H2324\n\n**Finding:** Not thrashing."),
+                        gate(3), gate(4), verdict(5)]), "sticky.verdict")
+        self.assertEqual([(e["attrs"]["verdict"], e["attrs"]["round_count_at_invocation"]) for e in found],
+                         [("UNSTATED", 1), ("PATCH", 2)])
+
+    def test_a_rule_2_heading_needs_its_word(self):
+        self.assertEqual(of(run([gate(1), c(2, "## Lane 1 — sticky-wicket notes\n\nthinking")]),
+                            "sticky.verdict"), [])
+
+    def test_a_verdict_bolded_with_its_word(self):
+        """H2819: `**Verdict: PATCH.**`."""
+        body = c(3, "## Sticky-wicket verdict — H2819\n\n**Verdict: PATCH.** The rounds are unrelated.")
+        self.assertEqual(of(run([gate(1), gate(2), body]), "sticky.verdict")[0]["attrs"]["verdict"], "PATCH")
 
     def test_a_receipt_comment_url_is_a_verdict(self):
         """Rule 3: a verdict whose heading the rules miss is found through

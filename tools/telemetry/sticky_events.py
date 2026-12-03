@@ -54,7 +54,8 @@ _FIRST_RULE = re.compile(r"(?i)^#{1,6}\s*sticky[- ]wicket")
 _HEADING = re.compile(r"^#{1,6}\s*(?P<text>.*)$")
 _NAMES = re.compile(r"(?i)sticky[- ]wicket")
 _WORD = re.compile(r"(?i)\b(PATCH|REFORGE)\b")
-_LEAD = re.compile(r"(?im)^[ \t]*(?:\*\*(?:Verdict|Finding):\*\*|Verdict:)(?P<rest>.*)$")
+#: `**Verdict:** PATCH`, `**Verdict: PATCH.**` (H2819), `**Finding:** PATCH`, a bare `Verdict:`.
+_LEAD = re.compile(r"(?im)^[ \t]*(?:\*\*)?(?:Verdict|Finding):(?P<rest>.*)$")
 _COMMENT_ID = re.compile(r"(?:issuecomment-|/issues/comments/)(\d+)")
 
 
@@ -65,9 +66,15 @@ def _first_line(body: str) -> str:
     return ""
 
 
+#: A rule-1 verdict that states no word anywhere (H2324 comment 6591937306,
+#: reposted with PATCH seconds later). It still ends its epoch.
+UNSTATED = "UNSTATED"
+
+
 def verdict_of(body: str) -> Optional[str]:
-    """PATCH or REFORGE when the comment is a sticky-wicket verdict by rule 1
-    or 2, else None."""
+    """PATCH, REFORGE or UNSTATED when the comment is a sticky-wicket verdict
+    by rule 1 or 2, else None. Rule 1 alone makes a verdict; rule 2 needs the
+    word on the heading by its own definition."""
     first = _first_line(body)
     heading = _HEADING.match(first)
     by_rule_1 = bool(_FIRST_RULE.match(first))
@@ -75,7 +82,7 @@ def verdict_of(body: str) -> Optional[str]:
                      and not heading.group("text").lstrip().lower().startswith("rework"))
     if not (by_rule_1 or by_rule_2):
         return None
-    return word_of(body)
+    return word_of(body) or UNSTATED
 
 
 def word_of(body: str) -> Optional[str]:
@@ -120,7 +127,7 @@ def verdicts(comments: list[dict], receipt: Optional[dict] = None) -> list[tuple
         if word is None and int(comment.get("id") or 0) in by_receipt:
             word = word_of(body) or str(by_receipt[int(comment["id"])].get("verdict") or "").upper() or None
             how = "receipt"
-        if word in sticky_receipt.VERDICTS:
+        if word in (*sticky_receipt.VERDICTS, UNSTATED):
             out.append((comment, word, how))
     return out
 

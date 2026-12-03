@@ -4,9 +4,10 @@
 -- registered by tools/telemetry/sticky_report.py) and `split` (one row: the
 -- --split-at commit time, or NULL).
 --
--- Readings: the newest EXTRACTOR_VERSION per (repo, issue, comment, event
--- type, suffix) is kept, so a version bump is a new reading and the old one
--- drops out. Verdicts: the thread-derived (`gh-thread`) verdict is counted; an
+-- Readings: per (repo, issue, source) only the newest EXTRACTOR_VERSION is
+-- kept, so a version bump is a new reading and every older one drops out
+-- (an invocation renumbered by a detection fix never lingers beside its new
+-- number); within it, the newest reading per comment, event type and suffix. Verdicts: the thread-derived (`gh-thread`) verdict is counted; an
 -- `advisory` verdict written by `sticky_receipt.record` is used only for a
 -- comment the extractor has not read yet (joined on comment_id).
 --
@@ -29,8 +30,10 @@ SELECT * FROM (
     SELECT e.*,
            row_number() OVER (
                PARTITION BY repo, issue, comment_id, event_type, suffix, source
-               ORDER BY version_n DESC, ts DESC) AS rn
-    FROM events e
+               ORDER BY ts DESC) AS rn
+    FROM (SELECT *, max(version_n) OVER (PARTITION BY repo, issue, source) AS newest_n
+          FROM events) e
+    WHERE version_n = newest_n
 ) WHERE rn = 1;
 
 CREATE OR REPLACE VIEW sticky_rounds AS

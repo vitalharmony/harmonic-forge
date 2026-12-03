@@ -16,7 +16,11 @@ sys.path.insert(0, str(HERE))
 import emit  # noqa: E402
 import sticky_events as se  # noqa: E402
 import sticky_report as report  # noqa: E402
-from test_sticky_events import gate, verdict, WHERE  # noqa: E402
+from test_sticky_events import c, gate, verdict, WHERE  # noqa: E402
+
+
+def c4():
+    return c(2, "## Sticky-wicket verdict — H2324\n\n**Finding:** Not thrashing.")
 
 try:
     import duckdb  # noqa: F401
@@ -93,10 +97,20 @@ class ReportTests(unittest.TestCase):
     def test_the_newest_extractor_version_wins(self):
         self.write([gate(1), gate(2), verdict(3)])
         stale = [{**e, "extractor_version": "threads-5",
-                  "subject_id": e["subject_id"].replace("threads-6", "threads-5")}
+                  "subject_id": e["subject_id"].replace(se.eras.EXTRACTOR_VERSION, "threads-5")}
                  for e in se.thread_events([gate(1), gate(2), gate(3), verdict(4)], **WHERE)]
         emit.emit(stale)
         self.assertEqual(self.derive()["s1_sticky_convergence"][0]["pre_verdict_rounds"], 2)
+
+    def test_a_renumbered_invocation_never_lingers_at_an_older_version(self):
+        """An older version's `verdict:1` on a comment that the newer version
+        numbers 2 is dropped with its whole reading."""
+        old = [{**e, "extractor_version": "threads-5",
+                "subject_id": e["subject_id"].replace(se.eras.EXTRACTOR_VERSION, "threads-5")}
+               for e in se.thread_events([gate(1), gate(2), gate(3), verdict(5)], **WHERE)]
+        emit.emit(old)
+        self.write([gate(1), c4(), gate(3), verdict(5)])
+        self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 2)
 
     def test_commit_time_resolves_a_real_sha(self):
         """Live probe 2: `git show -s --format=%cI` on this checkout's HEAD."""
