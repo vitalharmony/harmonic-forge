@@ -159,10 +159,14 @@ def newest_markers(store: Path) -> dict[tuple[str, int], str]:
             except ValueError:
                 continue
             attrs = event.get("attrs") if isinstance(event, dict) else None
+            issue = event.get("issue") if isinstance(event, dict) else None
+            # Post-verdict finding: a malformed marker (non-integer issue) is
+            # skipped, never raised, so one bad line cannot abort extraction.
             if (not isinstance(attrs, dict) or event.get("event_type") != "sticky.snapshot"
-                    or event.get("extractor_version") != eras.EXTRACTOR_VERSION):
+                    or event.get("extractor_version") != eras.EXTRACTOR_VERSION
+                    or not isinstance(issue, int) or isinstance(issue, bool)):
                 continue
-            key = (str(event.get("repo")), event.get("issue"))
+            key = (str(event.get("repo")), issue)
             stamp = str(attrs.get("extracted_at") or "")
             if key not in newest or stamp > newest[key][0]:
                 newest[key] = (stamp, str(attrs.get("snapshot") or ""))

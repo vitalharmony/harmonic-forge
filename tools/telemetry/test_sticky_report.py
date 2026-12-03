@@ -188,6 +188,17 @@ class ReportTests(unittest.TestCase):
         bad.write_bytes(b"\xff\xfe not utf-8\n")
         self.assertIn((WHERE["repo"], WHERE["issue"]), se.newest_markers(self.store))
 
+    def test_a_malformed_marker_never_aborts_the_marker_scan(self):
+        """Post-verdict finding: a marker whose issue is not an integer is
+        skipped, and a well-formed marker is still found."""
+        self.write([gate(1), gate(2), verdict(3)])
+        bad = self.store / "events" / "malformed.jsonl"
+        bad.parent.mkdir(parents=True, exist_ok=True)
+        bad.write_text(json.dumps({"event_type": "sticky.snapshot", "repo": WHERE["repo"],
+                                   "issue": [7], "extractor_version": se.eras.EXTRACTOR_VERSION,
+                                   "attrs": {"snapshot": "x", "extracted_at": "9"}}) + "\n")
+        self.assertIn((WHERE["repo"], WHERE["issue"]), se.newest_markers(self.store))
+
     def test_only_thread_verdicts_are_counted(self):
         """Sticky-wicket PATCH: a sticky.verdict from any other source (the
         retired advisory) is never an invocation."""

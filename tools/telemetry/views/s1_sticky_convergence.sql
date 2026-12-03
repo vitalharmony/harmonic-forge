@@ -11,6 +11,11 @@
 -- (`gh-thread`) only: sticky_receipt.record writes no telemetry, and its
 -- recorded verdicts reach the extractor through rule 3 (comment_url).
 --
+-- Deletion freshness (operator D156 (a)): the view reads an issue as of its
+-- newest extraction. Default extraction finds issues by activity and a comment
+-- deletion is not activity, so a deleted gate or verdict comment stays counted
+-- until that issue is extracted by name (`extract_threads.py --issue N`).
+--
 -- Unmeasured: a breaker that came due only through an `l1_post` refusal leaves
 -- no thread trace, so its invocation has no sticky.due row and its lag is NULL.
 --
