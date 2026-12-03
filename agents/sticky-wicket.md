@@ -29,6 +29,10 @@ You never mutate anything — no `gh` writes of any kind. This includes both the
    - **Approach is sound, thrashing is a process gap** — e.g., no one tracked state across rounds, or the reviewer kept re-litigating the same narrow finding instead of noticing the bigger pattern. Name the gap, not a code fix.
    - **Genuinely undetermined** — state exactly what evidence would resolve it.
 
+## A repeat fire is not decided here (harmonic-forge#1736)
+
+When the issue's receipt already holds a sticky-wicket verdict through an earlier round, this fire is a repeat, and your verdict is advisory: Lane 1 records it as `--same-family-verdict`, and Astra's cross-family verdict decides. Lane 1's main session makes that call (`build_cross_family_brief.py --sticky`, then `cross_family_call.sh` with `CROSS_FAMILY_VERIFY_MODEL` set to `resolve_model.py astra`), never you: your hooks permit no `--out` or `--issue`. Return your verdict as on any fire.
+
 ## Operating rules
 
 - Verify against reality. Any external best-practice claim needs a live, dated source.

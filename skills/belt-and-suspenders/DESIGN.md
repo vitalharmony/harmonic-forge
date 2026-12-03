@@ -587,7 +587,8 @@ turns while item 2 was investigated.
 **A FAIL is Lane 1's to review (harmonic-forge#1099).** Every non-PASS,
 non-BLOCKED gate result (FAIL, a heading/lead conflict, or an unreadable
 verdict) queues as `queued-for-l1 kind=gate-result owes=fail-review`, or
-`owes=sticky-wicket` when `_sticky_wicket_owed` holds, whoever posted it
+`owes=sticky-wicket` when `_sticky_wicket_owed` holds (`owes=sticky-wicket-xf`
+on a repeat fire, harmonic-forge#1736), whoever posted it
 (`QUEUE_ANY_POSTER_KINDS["l1"]`). Lane 1's comment watch also prints it
 whoever posted it (`_fail_owed_to_l1`), as the primary channel: Lane 1's belt
 watches only l2 and l3, so a FAIL stamped `LANE1` or `LANE-unset` would
