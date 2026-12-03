@@ -630,6 +630,41 @@ class ProbeTests(_RepoFixture):
         self.assertEqual(code, 0, out)
         self.assertFalse(index.exists())
 
+    def test_a_hook_env_in_a_linked_worktree_never_touches_the_caller(self) -> None:
+        """Pass-2 finding and sticky-wicket PATCH: a hook in a linked worktree
+        exports GIT_DIR and GIT_INDEX_FILE. Scratch git must never reach the
+        caller: its branch, refs, index, status and shared config are
+        unchanged. Clearing only GIT_INDEX_FILE commits onto the lane branch,
+        renames it to main and writes gc.auto into the shared config."""
+        wt = self.root / "wt"
+        git(self.repo, "worktree", "add", "-q", "-b", "feat", str(wt))
+        (wt / "untracked.txt").write_text("x\n")
+        gitdir = git(wt, "rev-parse", "--absolute-git-dir")
+        hook_env = {"GIT_DIR": gitdir, "GIT_INDEX_FILE": str(Path(gitdir) / "index")}
+
+        def state() -> list[str]:
+            return [git(wt, "branch", "--show-current"), git(self.repo, "for-each-ref"),
+                    git(wt, "status", "--porcelain"),
+                    git(self.repo, "config", "--list", "--local")]
+        before = state()
+        os.chdir(wt)
+        with patch.dict(os.environ, hook_env):
+            code, out = self.probe(worktree=True)
+            self.assertNotIn("GIT_DIR", os.environ)
+        os.chdir(self.repo)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(state(), before)
+
+    def test_probe_refuses_when_git_cannot_list_its_local_variables(self) -> None:
+        real = kill.run_command
+        def fake(argv, **kw):
+            if argv[:3] == ["git", "rev-parse", "--local-env-vars"]:
+                return subprocess.CompletedProcess(argv, 1, b"", b"no")
+            return real(argv, **kw)
+        with patch.object(kill, "run_command", side_effect=fake), self.assertRaises(SystemExit) as caught:
+            self.probe()
+        self.assertIn("--local-env-vars", str(caught.exception))
+
     def test_the_snapshot_commits_as_kill_check_with_no_identity_configured(self) -> None:
         """Pass-1 test-honesty finding (AC2): commit-tree carries the
         kill-check identity, so a checkout with no user identity (and

@@ -414,6 +414,21 @@ def selected(checks: list[dict], only: str | None) -> list[dict]:
     return [c for c in checks if any(c["mechanism"].startswith(p) for p in prefixes)]
 
 
+def _clear_local_git_env() -> None:
+    """Remove from this process's environment every name git lists as
+    repository-local (`git rev-parse --local-env-vars`: GIT_DIR, GIT_WORK_TREE,
+    GIT_INDEX_FILE, GIT_COMMON_DIR, ...), so no git run after it can reach the
+    caller's repository. A git that cannot list them refuses: probe never runs
+    scratch git with an environment it could not clear."""
+    done = run_command(["git", "rev-parse", "--local-env-vars"])
+    names = done.stdout.decode().split() if done.returncode == 0 else []
+    if not names:
+        raise SystemExit("kill-check: probe cannot list git's repository-local variables "
+                         "(`git rev-parse --local-env-vars`); refusing to run scratch git")
+    for name in names:
+        os.environ.pop(name, None)
+
+
 def probe(args: argparse.Namespace) -> int:
     """harmonic-forge#1737: run chosen checks with `run`'s own `one_check`,
     writing no receipt and touching no precheck record (AC3)."""
@@ -422,9 +437,6 @@ def probe(args: argparse.Namespace) -> int:
         raise SystemExit("kill-check: probe selected no check")
     if args.timeout <= 0:
         raise SystemExit("kill-check: --timeout must be positive")
-    # Pass-1 finding: an inherited GIT_INDEX_FILE (a caller inside a git hook)
-    # never reaches the snapshot's or the scratch repos' git.
-    os.environ.pop("GIT_INDEX_FILE", None)
     # Pass-1 finding (AC5): the repo resolves as `run`'s identity() resolves
     # it, through the onboarded registry; an origin it cannot resolve refuses.
     found = preclose.origin_repo()
@@ -434,6 +446,11 @@ def probe(args: argparse.Namespace) -> int:
     repo = preclose.registered_repo(found)
     sha = snapshot_sha(args.worktree)
     origin = git_value("remote", "get-url", "origin")
+    # Sticky-wicket PATCH (issuecomment-7385788255): every read of the caller's
+    # repository is done, so drop every repository-local git variable a caller
+    # can pass down (a hook in a linked worktree exports GIT_DIR and
+    # GIT_INDEX_FILE) before any scratch git, test command or `git apply` runs.
+    _clear_local_git_env()
     print(f"kill-check probe at {sha} ({'working tree' if args.worktree else 'HEAD'})")
     with _scratch.scratch_dir(f"kill-check probe {repo}", prefix="kill-check-") as parent:
         results = [one_check(check, sha=sha, origin=origin, repo=repo,
