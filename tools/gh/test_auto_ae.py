@@ -257,15 +257,28 @@ class AutoAeRefusalTests(AutoAeCase):
 
 
 class CarryForwardTests(unittest.TestCase):
+    @staticmethod
+    def _failed_at_sha(comment_id: int) -> dict:
+        """A Lane 3 FAIL on the AE's SHA: a gate ran under the AE (AC5)."""
+        return {"id": comment_id, "body": _footered(
+            f"## Lane 3 Gate Results \u2014 FAIL\n\n**Verdict:** FAIL\n**Head-SHA:** {SHA}",
+            "gate-result", " posted-by=LANE3;")}
+
     def test_an_auto_ae_never_carries_forward(self):
+        """harmonic-forge#1694 mechanism F: a qualifying Lane 3 FAIL on the AE's
+        SHA sits in the window, so the no-gate refusal (AC5) cannot fire first:
+        only the auto-AE guard refuses this carry."""
         authority = {"id": 10, "body": _footered(ae_body(), "ae", f" sha={SHA};")}
-        comments = [authority, ready(11, OTHER)]
+        comments = [authority, self._failed_at_sha(11), ready(12, OTHER)]
+        self.assertTrue(clr._gate_ran_under(comments, authority, comments[-1]))
         self.assertIsNone(clr.carry_forward(comments, authority, OTHER))
 
     def test_an_operator_ae_still_carries_forward(self):
+        # harmonic-forge#1694: R-0209's cycle, so a Lane 3 FAIL on the AE's SHA
+        # sits between the AE and the carrying ready-for-l3.
         authority = {"id": 10, "body": _footered(ae_body(cite=""), "ae", f" sha={SHA};")}
-        comments = [authority, ready(11, OTHER)]
-        self.assertEqual(clr.carry_forward(comments, authority, OTHER)["id"], 11)
+        comments = [authority, self._failed_at_sha(11), ready(12, OTHER)]
+        self.assertEqual(clr.carry_forward(comments, authority, OTHER)["id"], 12)
 
 
 class ValidateAutoAeTests(unittest.TestCase):

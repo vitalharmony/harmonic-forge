@@ -97,7 +97,8 @@ MARKER = re.compile(r"<!--\s*l1-post\s+v1;.*?-->", re.DOTALL)
 _KIND = re.compile(r"(?:^|[;\s])kind=([\w-]+)")
 _POSTED_BY = re.compile(r"(?:^|[;\s])posted-by=([\w-]+)")
 #: l1_post.py's `--kind` choices: its footer carries no `posted-by=`.
-L1_KINDS = frozenset({"handoff", "ready-for-l3", "sweep", "ae", "ae-and-sweep", "rework", "carry-forward"})
+L1_KINDS = frozenset({"handoff", "ready-for-l3", "sweep", "ae", "ae-and-sweep", "rework", "carry-forward",
+                      "retest"})  # harmonic-forge#1694
 #: Posts the sample may hold. `blocked` and `finding` are left out (Lane 1
 #: ruling 2); `rework` is a candidate, so it also supersedes.
 CANDIDATE_KINDS = L1_KINDS | {"completion", "plan", "spec", "gate-result", "discussion"}

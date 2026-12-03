@@ -197,7 +197,12 @@ def current_head_sha() -> str:
 #: anywhere" check refused a gate that had no round problem at all. Window
 #: scoping is naturally immune: it only looks at what actually sits between
 #: the two comments in THIS chain.
-ROUND_KINDS = ("handoff", "spec")
+#:
+#: harmonic-forge#1694 AC6: a Lane 1 `retest` (the operator's Retest ruling,
+#: R-0222) is a round boundary too. A Retest sends the work back to Lane 3 for
+#: a re-test under a corrected spec, so an AE or sweep posted before it
+#: authorizes nothing after it, on its own SHA or a carried one.
+ROUND_KINDS = ("handoff", "spec", "retest")
 
 #: harmonic-forge#792 AC3. A Lane 1 `rework` can amend test cases after the
 #: AE (operator-memory `feedback_rework_comments_invisible_to_lane3.md`), and
@@ -224,6 +229,10 @@ def _is_round_artifact(comment: dict) -> bool:
     kind_match = FOOTER_KIND.search(body)
     kind = kind_match.group(1).lower() if kind_match else None
     if kind in ROUND_KINDS:
+        return True
+    # harmonic-forge#1694 reforge (D146): a possible retest is a round
+    # boundary whatever footer the first-match reader above saw.
+    if _watch().may_be(comment, "retest"):
         return True
     if kind == "rework":
         return not TC_UNCHANGED.search(body)
@@ -255,6 +264,84 @@ def _rework_message(authority: dict, rework: dict) -> str:
             "`**Test cases:** unchanged`)")
 
 
+def _watch():
+    """The belt's classifier module, imported lazily: it is the network reader,
+    and only the carry path below needs it."""
+    import watch_lane_posts  # noqa: PLC0415 -- a sibling (sys.path set above)
+    return watch_lane_posts
+
+
+def _own_kind(comment: dict) -> tuple[str, str] | None:
+    """harmonic-forge#1694 (sticky-wicket PATCH, mechanism C): `(lane, kind)` of
+    the comment's OWN footer, read with the belt's classifier
+    (`watch_lane_posts._classify`, through `_own_marker`: visible markers only,
+    walked back until one verifies). It is the reader `lane1_rebase` admits a
+    retest with, so the predicates below can never see a different footer than
+    the one admission saw: every retest `lane1_rebase` admits is one the AC6
+    guard (`_retest_after`) sees, and a decoy footer quoted, fenced or indented
+    after the real one is never read as the comment's kind."""
+    return _watch()._classify(comment.get("body", "") or "")
+
+
+def _is_lane3_gate_report(comment: dict) -> bool:
+    """harmonic-forge#1694 AC5: a Lane 3 gate report that can show a gate ran.
+    The belt's classifier reads its own footer as `('l3', 'gate-result')`
+    (`kind=gate-result` + `posted-by=LANE3`), and its `body-sha256` is present
+    and verifies (the body is unedited).
+
+    The one named exception to `watch_lane_posts.grants` (reforge, D146): this
+    grant keeps its own stricter reader -- `kind=gate-result` only, digest
+    required -- and fails closed (a fresh AE at the head)."""
+    body = comment.get("body", "") or ""
+    if FOOTER_BODY_SHA.search(body) is None or not verify_body_sha256(comment):
+        return False
+    return _own_kind(comment) == ("l3", "gate-result")
+
+
+def _gate_ran_under(comments: list[dict], authority: dict, candidate: dict) -> bool:
+    """harmonic-forge#1694 AC5 (as amended by the pass-1 sticky-wicket PATCH,
+    mechanism A, operator ruling D109): a valid Lane 3 PASS or FAIL report on a
+    SHA gated under the authority sits strictly between `authority` and
+    `candidate`. A BLOCKED report (the gate could not run), a report naming no
+    SHA, and one naming any other SHA do not count.
+
+    "Gated under the authority" is transitive: the authority's own SHA, or the
+    SHA of a Lane 1 `ready-for-l3` that itself carried the authority under this
+    rule. Walking the window in id order with `carried = {authority SHA}` and a
+    flag `ran`, a `ready-for-l3` adds its SHA to `carried` only once `ran` is
+    already set -- and once `ran` is set every later candidate carries anyway.
+    So the walk reduces exactly to: a qualifying report gated at the
+    authority's own SHA. A `ready-for-l3` posted before any gate ran (one Lane 3
+    refused) never supplies a SHA, which is the circular proof pass 1 found:
+    AE(X), ready(Y) refused, FAIL at Y, ready(Y) re-posted no longer carries.
+    No other comment's SHA (a rework's, a sweep's) is ever a gated-under SHA."""
+    import gate_ci  # noqa: PLC0415 -- lazy; a sibling (sys.path set above)
+    authority_sha = footer_sha(authority)
+    for report in comments:
+        if not authority["id"] < report["id"] < candidate["id"]:
+            continue
+        if not _is_lane3_gate_report(report):
+            continue
+        body = report.get("body", "") or ""
+        if gate_ci.verdict_of(body) not in ("PASS", "FAIL"):
+            continue
+        if same_sha(gate_ci.gated_sha(body), authority_sha):
+            return True
+    return False
+
+
+def _retest_after(comments: list[dict], authority: dict) -> dict | None:
+    """harmonic-forge#1694 AC6: the oldest comment that MAY BE a `retest`
+    (`watch_lane_posts.may_be`: any visible marker naming it, verified or not,
+    edited or not) posted after `authority`, wherever it sits relative to any
+    carrying `ready-for-l3`. Reforge (operator D146): ending an authority is a
+    block decision, so it reads the permissive reader; an edited or
+    decoy-footered retest still ends the authority (fail-closed)."""
+    found = [c for c in comments
+             if c["id"] > authority["id"] and _watch().may_be(c, "retest")]
+    return min(found, key=lambda c: c["id"]) if found else None
+
+
 def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict | None:
     """A Lane 1 `ready-for-l3` posted after the authorizing
     comment, naming the commit actually being gated, extends that
@@ -263,6 +350,13 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
     the authority and that `ready-for-l3` (harmonic-forge#791): that means
     new scope or a new, unapproved test plan landed before the carry, and
     the carry must not paper over it.
+
+    harmonic-forge#1694 AC5: only a consumed authority carries. A Lane 3 PASS
+    or FAIL report on a SHA gated under the authority (its own SHA, or one a
+    `ready-for-l3` that itself carried it names -- which reduces to its own,
+    `_gate_ran_under`) must sit between the authority and the carrying
+    `ready-for-l3`; an AE no gate has run under does not reach a rebased SHA. AC6: a Lane 1 `retest`
+    anywhere after the authority ends it, on the carry path too.
 
     Generalized from `ae`-only to any authorizing comment --
     parameter rename only, same body (it only ever read `authority["id"]`,
@@ -281,6 +375,8 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
         return None
     if _auto_ae.cites_auto_ae(authority.get("body", "")):
         return None
+    if _retest_after(comments, authority) is not None:
+        return None
     candidates = [
         comment for comment in comments
         if comment["id"] > authority["id"]
@@ -288,10 +384,31 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
         and match.group(1).lower() == "ready-for-l3"
         and same_sha(footer_sha(comment), head_sha)
         and _round_artifact_between(comments, authority["id"], comment["id"]) is None
+        and _gate_ran_under(comments, authority, comment)
     ]
     if not candidates:
         return None
     return max(candidates, key=lambda c: c["id"])
+
+
+def _no_carry_message(comments: list[dict], authority: dict, name: str, authority_sha: str,
+                      head_sha: str) -> str:
+    """Why `carry_forward` returned None for `authority` (an AE or a tier-R
+    sweep, called `name`). harmonic-forge#1694 AC5: when a `ready-for-l3` at
+    the head was posted after the authority but no gate has run under it, say
+    so -- re-posting a `ready-for-l3` cannot help; a fresh AE is needed."""
+    retest = _retest_after(comments, authority)
+    if retest is not None:
+        return _rework_message(authority, retest)
+    at_head = [c for c in comments if c["id"] > authority["id"]
+               and _own_kind(c) == ("l1", "ready-for-l3") and same_sha(footer_sha(c), head_sha)]
+    if at_head and not any(_gate_ran_under(comments, authority, c) for c in at_head):
+        return (f"{name} ({authority['html_url']}) authorizes sha={authority_sha}, but no gate "
+                f"has run under {authority['html_url']}; a ready-for-l3 does not carry it "
+                f"(harmonic-forge#1694) -- post a fresh {name} at {head_sha}")
+    return (f"{name} ({authority['html_url']}) authorizes sha={authority_sha}, but the target is "
+            f"{head_sha} -- post a Lane 1 ready-for-l3 naming {head_sha}, or a fresh {name} "
+            "at this commit")
 
 
 def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | None, str]:
@@ -340,11 +457,7 @@ def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | 
             return ae, f"authorized for {head_sha} by {ae['html_url']}"
         carry = carry_forward(comments, ae, head_sha)
         if carry is None:
-            return None, (
-                f"AE ({ae['html_url']}) authorizes sha={ae_sha}, but the target is "
-                f"{head_sha} -- post a Lane 1 ready-for-l3 naming {head_sha}, or a "
-                "fresh AE at this commit"
-            )
+            return None, _no_carry_message(comments, ae, "AE", ae_sha, head_sha)
         return carry, f"authorized for {head_sha} by {carry['html_url']}"
 
     if tier != "R":
@@ -359,11 +472,7 @@ def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | 
         return sweep, f"authorized for {head_sha} by {sweep['html_url']}"
     carry = carry_forward(comments, sweep, head_sha)
     if carry is None:
-        return None, (
-            f"sweep ({sweep['html_url']}) authorizes sha={sweep_sha}, but the target is "
-            f"{head_sha} -- post a Lane 1 ready-for-l3 naming {head_sha}, or a fresh "
-            "sweep at this commit"
-        )
+        return None, _no_carry_message(comments, sweep, "sweep", sweep_sha, head_sha)
     return carry, f"authorized for {head_sha} by {carry['html_url']}"
 
 

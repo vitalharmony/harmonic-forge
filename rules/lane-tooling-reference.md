@@ -48,7 +48,10 @@ that step was being skipped silently.
 <!-- R-0332 -->
 `gate.executable` covers both the fresh AE+sweep pair **and** the same
 authorization carried forward onto a new SHA by a `ready-for-l3` after a FAIL
-(R-0209, implemented in `check_lane3_ready.py`'s `carry_forward()`). A state
+(R-0209, implemented in `check_lane3_ready.py`'s `carry_forward()`), which
+requires a Lane 3 PASS or FAIL report on a SHA gated under the authority
+(its own, or that of a `ready-for-l3` that itself carried it) between the
+authority and that `ready-for-l3` (harmonic-forge#1694). A state
 model that demands a fresh AE after every FAIL marks correctly-authorized work
 as blocked on the most common cycle in the protocol.
 <!-- /R-0332 -->

@@ -407,5 +407,15 @@ def main(argv: list[str] | None = None) -> int:
     return code
 
 
+def unedited(comment: dict) -> bool:
+    """harmonic-forge#1694 mechanism B (operator ruling D108): GitHub's own
+    record shows the comment unedited -- `created_at` and `updated_at` both
+    readable and `updated_at` not after `created_at`. Fails closed. The one
+    reader for both the producer (`_retest.validate`) and the consumer
+    (`lane1_rebase.newest_lane_marker`)."""
+    created, updated = _when(comment.get("created_at")), _when(comment.get("updated_at"))
+    return created is not None and updated is not None and not updated > created
+
+
 if __name__ == "__main__":
     sys.exit(main())

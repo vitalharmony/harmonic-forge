@@ -29,6 +29,7 @@
     "--dry-run",
     "--file",
     "--from-sha",
+    "--gate-result",
     "--help",
     "--issue",
     "--kind",

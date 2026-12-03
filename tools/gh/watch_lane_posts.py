@@ -604,6 +604,10 @@ KIND_OWNER: dict[str, str | None] = {
     # harmonic-forge#1036: a carried-forward PASS is Lane 1's own record; it
     # queues nothing (absent from QUEUE_KINDS) and stays off the L2/L3 belts.
     "carry-forward": "l1",
+    # harmonic-forge#1694: the operator's Retest ruling as Lane 1 records it
+    # (R-0222). Lane 1's own record, like carry-forward: it queues nothing and
+    # stays off the L2/L3 belts (Lane 2 never acts on a gate result).
+    "retest": "l1",
     "discussion": None,
 }
 
@@ -1036,6 +1040,88 @@ def unverified_marker(body: str) -> str | None:
     round (operator ruling 2026-11-13); every other reader uses `_own_marker`."""
     markers = _visible_markers(body)
     return markers[-1].group(0) if markers else None
+
+
+def _comment_unedited(comment: dict) -> bool:
+    """GitHub's own record shows the comment unedited (`_carry_forward.unedited`,
+    harmonic-forge#1694 D108). Fails closed. The one signal an author cannot
+    forge: a `body-sha256` is computed by the author."""
+    import _carry_forward  # noqa: PLC0415 -- a sibling; lazy, it imports the gate readers
+    return _carry_forward.unedited(comment)
+
+
+def grants(comment: dict, lane: str, kind: str) -> bool:
+    """harmonic-forge#1694 reforge (operator D146): may this comment GRANT,
+    i.e. admit a branch or clear a block, as a `kind` post by `lane`? Strict.
+
+    THE RULE (sticky-wicket issuecomment-7368139134): every admit or clear
+    decision reads `grants`; every block decision reads `may_be`. One strict
+    reader for both made every block fail open. The one named exception is
+    `check_lane3_ready`'s AC5 gate-ran test, which keeps its own stricter
+    `kind=gate-result` reader and fails closed (a fresh AE at the head).
+
+    True only when the comment's OWN marker (`_own_marker`: visible, walked
+    back until one verifies; the last may carry no digest, as `l2_post` and
+    `post_lane_discussion` write, but a digest present must verify) names
+    `kind` with a `posted-by` that maps to `lane`, never the heading fallback,
+    and GitHub shows the comment unedited. For `kind="gate-result"` (D147) an
+    own `kind=discussion; posted-by=LANE3` marker counts too when the body is
+    a gate report (`_is_gate_report`): 74 of 98 real gate reports carry it."""
+    body = comment.get("body") or ""
+    marker = _own_marker(body)
+    if not marker:
+        return False
+    kind_match = _KIND_RE.search(marker)
+    if not kind_match:
+        return False
+    posted_by_match = _POSTED_BY_RE.search(marker)
+    own_lane = _POSTED_BY_LANE.get(posted_by_match.group(1) if posted_by_match else None, "l1")
+    own_kind = kind_match.group(1)
+    if own_lane != lane:
+        return False
+    if own_kind != kind and not (
+            kind == "gate-result" and lane == "l3" and own_kind == "discussion"
+            and _is_gate_report(own_kind, body)):
+        return False
+    return _comment_unedited(comment)
+
+
+def may_be(comment: dict, kind: str) -> bool:
+    """harmonic-forge#1694 reforge (operator D146): MIGHT this comment be a
+    `kind` post? Permissive; every block decision reads it (see `grants`).
+
+    True when any visible marker (`_visible_markers`: not fenced, indented or
+    quoted; verified or not, edited or not) names `kind`.
+
+    For `kind="gate-result"` (epoch-1 sticky-wicket PATCH,
+    issuecomment-7370347246, amended AC1) it is also true for any body the
+    platform's own visible-text recognizer calls a gate report: a `Lane 3
+    Gate Results` heading (`_is_gate_report`, `gate_ci.looks_like_a_gate_report`)
+    or a `## L3P`/`## L3F` token (`gate_ci.GATE_TOKEN`), whatever its
+    `posted-by` or none, so `may_be` is never narrower than the platform.
+    Precedence: a comment whose own marker GRANTS as another kind (not
+    `gate-result` or `discussion`) is read as that kind, so a granting L2D,
+    rework or retest quoting a gate heading clears rather than blocks."""
+    body = comment.get("body") or ""
+    if kind == "gate-result":
+        own = _own_marker(body)
+        own_kind = _KIND_RE.search(own) if own else None
+        if own_kind and own_kind.group(1) not in ("gate-result", "discussion"):
+            posted_by = _POSTED_BY_RE.search(own)
+            own_lane = _POSTED_BY_LANE.get(posted_by.group(1) if posted_by else None, "l1")
+            if grants(comment, own_lane, own_kind.group(1)):
+                return False
+    markers = [m.group(0) for m in _visible_markers(body)]
+    for marker in markers:
+        found = _KIND_RE.search(marker)
+        if found and found.group(1) == kind:
+            return True
+    if kind != "gate-result":
+        return False
+    found = _classify(body)
+    return (_is_gate_report(found[1] if found else "", body)
+            or gate_ci.looks_like_a_gate_report(body)
+            or gate_ci.GATE_TOKEN.search(markdown_strip.visible_text(body)) is not None)
 
 
 def _classify(body: str) -> tuple[str, str] | None:
