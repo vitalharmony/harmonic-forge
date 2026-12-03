@@ -104,12 +104,17 @@ class ReportTests(unittest.TestCase):
 
     def test_a_renumbered_invocation_never_lingers_at_an_older_version(self):
         """An older version's `verdict:1` on a comment that the newer version
-        numbers 2 is dropped with its whole reading."""
-        old = [{**e, "extractor_version": "threads-5",
-                "subject_id": e["subject_id"].replace(se.eras.EXTRACTOR_VERSION, "threads-5")}
-               for e in se.thread_events([gate(1), gate(2), gate(3), verdict(5)], **WHERE)]
-        emit.emit(old)
+        numbers 2 is dropped with its whole reading, even when that older
+        reading is written AFTER the newer one and carries no snapshot (main's
+        daily extractor running after a newer extraction). Dropping the
+        newest-version filter keeps it."""
         self.write([gate(1), c4(), gate(3), verdict(5)])
+        stale = []
+        for e in se.thread_events([gate(1), gate(2), gate(3), verdict(5)], **WHERE):
+            attrs = {k: v for k, v in e["attrs"].items() if k not in ("snapshot", "extracted_at")}
+            stale.append({**e, "attrs": attrs, "extractor_version": "threads-5",
+                          "subject_id": e["subject_id"].replace(se.eras.EXTRACTOR_VERSION, "threads-5")})
+        emit.emit(stale)
         self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 2)
 
     def test_the_split_is_the_commits_utc_instant(self):
