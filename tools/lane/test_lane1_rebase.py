@@ -758,8 +758,8 @@ class SpecAndRetestAdmissionTests(_Fixture):
                           "updated_at": "2026-11-30T01:00:00Z" if n in edited else self.AT}
                          for n, b in enumerate(bodies)]
 
-    def marker_of(self, *bodies):
-        self.thread(*bodies)
+    def marker_of(self, *bodies, edited=()):
+        self.thread(*bodies, edited=edited)
         return lane1_rebase.newest_lane_marker("/x", ISSUE)
 
     def run_captured(self):
@@ -908,13 +908,21 @@ class SpecAndRetestAdmissionTests(_Fixture):
         self.advance_main()
         self.thread(L2D, gate("FAIL", self.branch_sha), SPEC)
         err = stderr_of()
-        self.assertIn("follows gate report 101", err)
+        self.assertIn("gate report 101 is a non-PASS (or edited) verdict no ruling has answered", err)
         self.assertIn("--kind retest --gate-result 101", err)
         self.assertIn("rework", err)
-        self.thread(L2D, gate("FAIL", self.branch_sha))
-        err = stderr_of()
-        self.assertIn("newest lane marker on #", err)
-        self.assertNotIn("follows gate report", err)
+
+    def test_an_unretestable_report_names_rework_as_the_only_way_out(self):
+        """F1694 reforge (AC3): an edited FAIL cannot be retested, so the
+        exit-4 message offers only a rework or a later Lane 2 completion."""
+        self.advance_main()
+        self.thread(L2D, gate("FAIL", self.branch_sha), SPEC, edited=(1,))
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), 4)
+        self.assertIn("gate report 101", err.getvalue())
+        self.assertIn("It cannot be retested", err.getvalue())
+        self.assertNotIn("--kind retest", err.getvalue())
 
     def test_a_spec_after_a_ruled_fail_is_admitted(self):
         """D's control: FAIL, retest naming it, then a spec."""
@@ -927,9 +935,83 @@ class SpecAndRetestAdmissionTests(_Fixture):
         self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), SPEC,
                                         retest(101, self.branch_sha)), "l1.retest")
 
-    def test_a_spec_after_a_rework_then_l2d_is_admitted(self):
-        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), REWORK_V, L2D, SPEC),
+    def test_a_spec_after_a_rework_alone_is_admitted(self):
+        """Pass-2 finding K, split: a granting Lane 1 rework clears the
+        unruled report on its own. A clear that honors only `l2.done` exits 4."""
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), REWORK_V, SPEC),
                          "l3.spec")
+
+    def test_a_spec_after_an_l2d_alone_is_admitted(self):
+        """Pass-2 finding K, split: a granting Lane 2 completion clears the
+        unruled report on its own. A clear that honors only a rework exits 4."""
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), L2D, SPEC),
+                         "l3.spec")
+
+    def test_an_edited_rework_does_not_clear(self):
+        """A clear reads `grants`: GitHub shows the rework edited."""
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), REWORK_V, SPEC,
+                                        edited=(2,)), "l3.gate-result")
+
+    def test_a_legacy_l2d_heading_does_not_clear(self):
+        """A markerless `## L2D` heading never grants, so it leaves the
+        report unruled (fail-closed)."""
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), "## L2D\n\nDone."),
+                         "l3.gate-result")
+
+    # F1694 reforge (D146): a block reads `may_be` ----------------------------
+    def test_an_edited_fail_then_a_spec_exits_4(self):
+        """Pass-2 finding I-1: the edited FAIL is no longer invisible."""
+        self.thread(L2D, gate("FAIL", self.branch_sha), SPEC, edited=(1,))
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.gate-result")
+        self.advance_main()
+        self.assertEqual(self.run_captured()[0], 4)
+        self.assertEqual(self.origin_branch(), self.branch_sha)
+
+    def test_a_fail_whose_digest_breaks_then_a_spec_exits_4(self):
+        body = gate("FAIL", self.branch_sha,
+                    footer="kind=gate-result; posted-by=LANE3; body-sha256=" + "0" * 64)
+        self.assertEqual(self.marker_of(L2D, body, SPEC), "l3.gate-result")
+
+    def test_a_markerless_fail_then_a_spec_exits_4(self):
+        body = f"## Lane 3 Gate Results — FAIL\n\nHead-SHA: `{self.branch_sha}`\n"
+        self.assertEqual(self.marker_of(L2D, body, SPEC), "l3.gate-result")
+
+    def test_a_discussion_footer_fail_after_l2d_exits_4(self):
+        """Pass-2 finding I-2: the lane-comment default footer. Base 3ae58703
+        exited 4 here; the discussion skip admitted it as `l2.done`."""
+        self.thread(L2D, gate("FAIL", self.branch_sha, footer="kind=discussion; posted-by=LANE3"))
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.gate-result")
+        self.advance_main()
+        self.assertEqual(self.run_captured()[0], 4)
+
+    def test_a_discussion_footer_fail_then_a_spec_exits_4(self):
+        self.assertEqual(self.marker_of(
+            L2D, gate("FAIL", self.branch_sha, footer="kind=discussion; posted-by=LANE3"), SPEC),
+            "l3.gate-result")
+
+    def test_a_retest_naming_a_discussion_footer_fail_is_admitted(self):
+        """D147: the named report grants as a gate report."""
+        self.assertEqual(self.marker_of(
+            L2D, gate("FAIL", self.branch_sha, footer="kind=discussion; posted-by=LANE3"),
+            retest(101, self.branch_sha)), "l1.retest")
+
+    def test_a_digestless_discussion_footer_pass_after_l2d_is_admitted(self):
+        """Pitch change 2: an unedited PASS of any shape never blocks, so
+        L2D, PASS (posted with lane-comment) stays rebaseable."""
+        self.assertEqual(self.marker_of(
+            L2D, gate("PASS", self.branch_sha, footer="kind=discussion; posted-by=LANE3")),
+            "l2.done")
+
+    def test_an_edited_pass_of_another_shape_blocks(self):
+        self.assertEqual(self.marker_of(
+            L2D, gate("PASS", self.branch_sha, footer="kind=discussion; posted-by=LANE3"),
+            edited=(1,)), "l3.gate-result")
+
+    def test_a_lane1_discussion_quoting_a_gate_heading_does_not_block(self):
+        """`may_be` ignores a Lane 1 post: its markers carry no `posted-by`."""
+        quoted = (f"## Note\n\n## Lane 3 Gate Results — FAIL\n\n"
+                  "<!-- l1-post v1; kind=discussion -->")
+        self.assertEqual(self.marker_of(L2D, quoted), "l2.done")
 
     def test_a_spec_after_a_pass_is_admitted(self):
         self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha),

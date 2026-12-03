@@ -50,12 +50,19 @@ def _watch():
     return watch_lane_posts
 
 
-def is_lane3_gate_report(body: str) -> bool:
-    return _watch()._classify(body or "") == ("l3", "gate-result")
+def is_lane3_gate_report(comment: dict) -> bool:
+    """The named report GRANTS as a Lane 3 gate report (`watch_lane_posts.grants`:
+    own marker `kind=gate-result`, or `kind=discussion` with a gate-report body
+    (D147), `posted-by=LANE3`, GitHub showing it unedited). harmonic-forge#1694
+    reforge (operator D146): an admit decision reads the strict reader."""
+    return _watch().grants(comment, "l3", "gate-result")
 
 
 def newest_gate_report(comments: list[dict]) -> dict | None:
-    found = [c for c in comments if is_lane3_gate_report(c.get("body") or "")]
+    """The newest comment that MAY BE a gate report (`watch_lane_posts.may_be`),
+    so a retest naming an older FAIL is refused while a newer one of any shape
+    stands. A block decision reads the permissive reader."""
+    found = [c for c in comments if _watch().may_be(c, "gate-result")]
     return max(found, key=lambda c: int(c["id"])) if found else None
 
 
@@ -69,17 +76,17 @@ def validate(comments: list[dict] | None, gate_result_id: int, sha: str) -> list
         return [f"comment {gate_result_id} is not a comment on this issue"]
     body = report.get("body") or ""
     out: list[str] = []
-    if not is_lane3_gate_report(body):
-        out.append(f"comment {gate_result_id} is not a Lane 3 gate report "
-                   "(footer kind=gate-result, posted-by=LANE3)")
+    if not is_lane3_gate_report(report):
+        out.append(f"comment {gate_result_id} is not an unedited Lane 3 gate report "
+                   "(own footer kind=gate-result, or kind=discussion on a gate report, "
+                   "posted-by=LANE3)")
     newest = newest_gate_report(comments)
     if newest is not None and int(newest["id"]) != gate_result_id:
         out.append(f"comment {gate_result_id} is not the issue's newest Lane 3 gate report "
                    f"({newest['id']} is)")
-    if not clr.FOOTER_BODY_SHA.search(body):
-        out.append(f"comment {gate_result_id} carries no body-sha256 marker, "
-                   "so it cannot be shown unedited")
-    elif not clr.verify_body_sha256(report):
+    # D147: a discussion-footer report carries no digest; one that is present
+    # must verify.
+    if clr.FOOTER_BODY_SHA.search(body) and not clr.verify_body_sha256(report):
         out.append(f"comment {gate_result_id} was edited after it was posted (body-sha256 mismatch)")
     # Pitch-inspection item 1 (R-0419): the producer checks what the consumer
     # checks. `lane1_rebase` admits a retest only when GitHub shows the named

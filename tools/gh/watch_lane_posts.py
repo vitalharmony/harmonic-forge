@@ -1042,6 +1042,76 @@ def unverified_marker(body: str) -> str | None:
     return markers[-1].group(0) if markers else None
 
 
+def _comment_unedited(comment: dict) -> bool:
+    """GitHub's own record shows the comment unedited (`_carry_forward.unedited`,
+    harmonic-forge#1694 D108). Fails closed. The one signal an author cannot
+    forge: a `body-sha256` is computed by the author."""
+    import _carry_forward  # noqa: PLC0415 -- a sibling; lazy, it imports the gate readers
+    return _carry_forward.unedited(comment)
+
+
+def grants(comment: dict, lane: str, kind: str) -> bool:
+    """harmonic-forge#1694 reforge (operator D146): may this comment GRANT,
+    i.e. admit a branch or clear a block, as a `kind` post by `lane`? Strict.
+
+    THE RULE (sticky-wicket issuecomment-7368139134): every admit or clear
+    decision reads `grants`; every block decision reads `may_be`. One strict
+    reader for both made every block fail open. The one named exception is
+    `check_lane3_ready`'s AC5 gate-ran test, which keeps its own stricter
+    `kind=gate-result` reader and fails closed (a fresh AE at the head).
+
+    True only when the comment's OWN marker (`_own_marker`: visible, walked
+    back until one verifies; the last may carry no digest, as `l2_post` and
+    `post_lane_discussion` write, but a digest present must verify) names
+    `kind` with a `posted-by` that maps to `lane`, never the heading fallback,
+    and GitHub shows the comment unedited. For `kind="gate-result"` (D147) an
+    own `kind=discussion; posted-by=LANE3` marker counts too when the body is
+    a gate report (`_is_gate_report`): 74 of 98 real gate reports carry it."""
+    body = comment.get("body") or ""
+    marker = _own_marker(body)
+    if not marker:
+        return False
+    kind_match = _KIND_RE.search(marker)
+    if not kind_match:
+        return False
+    posted_by_match = _POSTED_BY_RE.search(marker)
+    own_lane = _POSTED_BY_LANE.get(posted_by_match.group(1) if posted_by_match else None, "l1")
+    own_kind = kind_match.group(1)
+    if own_lane != lane:
+        return False
+    if own_kind != kind and not (
+            kind == "gate-result" and lane == "l3" and own_kind == "discussion"
+            and _is_gate_report(own_kind, body)):
+        return False
+    return _comment_unedited(comment)
+
+
+def may_be(comment: dict, kind: str) -> bool:
+    """harmonic-forge#1694 reforge (operator D146): MIGHT this comment be a
+    `kind` post? Permissive; every block decision reads it (see `grants`).
+
+    True when any visible marker (`_visible_markers`: not fenced, indented or
+    quoted; verified or not, edited or not) names `kind`. For
+    `kind="gate-result"` it is also true for a gate report the belt recognizes
+    by footer, heading or body (`_is_gate_report`) whose visible markers say
+    `posted-by=LANE3`, or that carries no visible marker at all (the
+    historical corpus). Lane 1's own posts stamp no `posted-by`, so a Lane 1
+    report quoting a gate heading never blocks."""
+    body = comment.get("body") or ""
+    markers = [m.group(0) for m in _visible_markers(body)]
+    for marker in markers:
+        found = _KIND_RE.search(marker)
+        if found and found.group(1) == kind:
+            return True
+    if kind != "gate-result":
+        return False
+    if markers and not any(
+            (pb := _POSTED_BY_RE.search(marker)) and pb.group(1) == "LANE3" for marker in markers):
+        return False
+    found = _classify(body)
+    return _is_gate_report(found[1] if found else "", body)
+
+
 def _classify(body: str) -> tuple[str, str] | None:
     """Returns `(lane, detail)` -- `detail` is the `kind=` value when a
     marker is present, or the matched heading text for a markerless l2/l3

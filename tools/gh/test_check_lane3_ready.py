@@ -1359,8 +1359,16 @@ class GateRanUnderAuthorityTests(unittest.TestCase):
                                        _comment(14, "ready-for-l3", self.T, sha=self.Y)])
 
     def test_an_edited_gate_report_does_not_count(self):
-        """Kill check 6 (body-sha256 intact)."""
-        self._refused(self.APPROVED + [_gate(13, "FAIL", self.X, edited=True),
+        """Kill check 6 (body-sha256 intact). Pass-2 finding J: text appended
+        after a valid footer, so the classifier still reads the footer as the
+        comment's own and only `verify_body_sha256` rejects it. Dropping that
+        check carries the AE (the control below)."""
+        report = _gate(13, "FAIL", self.X)
+        report["body"] += "Appended after posting.\n"
+        self.assertEqual(c._own_kind(report), ("l3", "gate-result"))
+        self.assertFalse(c.verify_body_sha256(report))
+        self._refused(self.APPROVED + [report, _comment(14, "ready-for-l3", self.T, sha=self.Y)])
+        self._carried(self.APPROVED + [_gate(13, "FAIL", self.X),
                                        _comment(14, "ready-for-l3", self.T, sha=self.Y)])
 
     def test_a_gate_report_without_a_digest_does_not_count(self):
@@ -1492,6 +1500,33 @@ class RetestRoundTests(unittest.TestCase):
         message = self._refused(self.APPROVED + [_comment(14, "ready-for-l3", self.T, sha=self.Y),
                                                  retest], self.Y)
         self.assertIn(retest["html_url"], message)
+
+    def test_an_edited_retest_still_ends_the_ae(self):
+        """Pass-2 finding I-3 (cross-family A6): a retest whose body was edited
+        after posting (its digest no longer verifies, so `_own_kind` is None)
+        still ends the authority, on the carry path and at its own SHA. Reading
+        the strict classifier there carried the AE."""
+        import hashlib  # noqa: PLC0415
+        prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
+        digest = hashlib.sha256(prefix.encode()).hexdigest()
+        body = (f"{prefix.replace('TC3', 'TC4')}\n\n<!-- l1-post v1; kind=retest; sha={self.X}; "
+                f"gate-result=13; body-sha256={digest} -->")
+        retest = {**self._retest(15), "body": body}
+        self.assertIsNone(c._own_kind(retest))
+        message = self._refused(self.APPROVED + [_comment(14, "ready-for-l3", self.T, sha=self.Y),
+                                                 retest], self.Y)
+        self.assertIn(retest["html_url"], message)
+        self._refused(self.APPROVED + [{**retest, "id": 14}], self.X)
+
+    def test_an_edited_retest_ends_a_tier_r_sweep(self):
+        import hashlib  # noqa: PLC0415
+        prefix = "## Retest\n\n**Finding:** TC3"
+        body = (f"{prefix} edited\n\n<!-- l1-post v1; kind=retest; sha={self.X}; gate-result=13; "
+                f"body-sha256={hashlib.sha256(prefix.encode()).hexdigest()} -->")
+        sweep = _comment(12, "sweep", self.T, sha=self.X, tier="R")
+        retest = {**self._retest(15), "body": body}
+        self._refused([sweep, _gate(13, "FAIL", self.X),
+                       _comment(14, "ready-for-l3", self.T, sha=self.Y), retest], self.Y)
 
     def test_a_retest_before_the_authority_does_not_matter(self):
         thread = [self._retest(5)] + self.APPROVED + [_comment(14, "ready-for-l3", self.T, sha=self.Y)]

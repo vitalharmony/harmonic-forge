@@ -58,6 +58,15 @@ def gate(comment_id, verdict, sha=SHA, *, poster="LANE3", digest=True, edited=Fa
     return {"id": comment_id, "body": body, "created_at": AT, "updated_at": updated}
 
 
+def discussion_gate(comment_id, verdict, sha=SHA, *, poster="LANE3"):
+    """A gate report posted with `mise run lane-comment`'s default footer,
+    `kind=discussion; posted-by=<poster>`, no digest (harmonic-forge#1694 D147)."""
+    body = (f"## Lane 3 Gate Results — {verdict}\n\n**Verdict:** {verdict}\n"
+            f"Head-SHA: `{sha}`\nCI: green\n\nTCs ran.\n\n"
+            f"<!-- l1-post v1; kind=discussion; posted-by={poster} -->\n")
+    return {"id": comment_id, "body": body, "created_at": AT, "updated_at": AT}
+
+
 RETEST_BODY = ("## Retest: F7 -- TC3's expectation was wrong\n\n"
                "**Finding:** TC3 asserted the old wording; the code is right.\n"
                "**Ruling:** Retest (operator, R-0222)\n"
@@ -86,20 +95,46 @@ class ValidateTests(unittest.TestCase):
         found = self.refusals([gate(10, "FAIL"), gate(12, "FAIL")])
         self.assertTrue(any("not the issue's newest" in r and "12" in r for r in found), found)
 
-    def test_a_newer_non_lane3_report_does_not_supersede(self):
-        self.assertEqual(self.refusals([gate(10, "FAIL"), gate(12, "FAIL", poster="LANE-unset")]), [])
+    def test_a_newer_possible_report_of_any_poster_supersedes(self):
+        """F1694 reforge (D146): the newest-report check is a block, so it
+        reads `may_be`. A newer report stamped `LANE-unset` may be a gate
+        report, so a retest naming the older one is refused. Reading the
+        strict classifier there accepts it."""
+        found = self.refusals([gate(10, "FAIL"), gate(12, "FAIL", poster="LANE-unset")])
+        self.assertTrue(any("not the issue's newest" in r and "12" in r for r in found), found)
+
+    def test_a_newer_discussion_footer_fail_supersedes(self):
+        """Pitch change 3: a retest naming an older FAIL while a newer
+        discussion-footer FAIL stands is refused."""
+        found = self.refusals([gate(10, "FAIL"), discussion_gate(12, "FAIL")])
+        self.assertTrue(any("not the issue's newest" in r and "12" in r for r in found), found)
 
     def test_a_report_not_posted_by_lane3_is_refused(self):
         found = self.refusals([gate(10, "FAIL", poster="LANE1")])
-        self.assertTrue(any("not a Lane 3 gate report" in r for r in found), found)
+        self.assertTrue(any("not an unedited Lane 3 gate report" in r for r in found), found)
 
-    def test_a_report_without_a_digest_is_refused(self):
-        found = self.refusals([gate(10, "FAIL", digest=False)])
-        self.assertTrue(any("no body-sha256" in r for r in found), found)
+    def test_a_report_without_a_digest_is_accepted(self):
+        """D147: a digest is not grant evidence (the author computes it);
+        absence is not a mismatch."""
+        self.assertEqual(self.refusals([gate(10, "FAIL", digest=False)]), [])
+
+    def test_a_discussion_footer_lane3_report_is_accepted(self):
+        """D147: the shape `mise run lane-comment` writes by default (74 of 98
+        real gate reports). Dropping the widening refuses it."""
+        self.assertEqual(self.refusals([discussion_gate(10, "FAIL")]), [])
+
+    def test_a_discussion_footer_report_not_by_lane3_is_refused(self):
+        found = self.refusals([discussion_gate(10, "FAIL", poster="LANE2")])
+        self.assertTrue(any("not an unedited Lane 3 gate report" in r for r in found), found)
 
     def test_an_edited_report_is_refused(self):
-        found = self.refusals([gate(10, "FAIL", edited=True)])
-        self.assertTrue(any("edited" in r or "not a Lane 3 gate report" in r for r in found), found)
+        """Pass-2 finding J: text appended after a valid footer. The footer is
+        still the comment's own (so `grants` passes), and only the digest
+        check rejects it. Disabling that branch leaves no refusal."""
+        report = gate(10, "FAIL")
+        report["body"] += "Appended after posting.\n"
+        found = self.refusals([report])
+        self.assertEqual(found, ["comment 10 was edited after it was posted (body-sha256 mismatch)"])
 
     def test_a_report_github_shows_edited_is_refused(self):
         """Pitch-inspection item 1 (R-0419): the producer refuses what

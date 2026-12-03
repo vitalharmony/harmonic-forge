@@ -362,11 +362,13 @@ the ordering above actually removes it.
 action** (harmonic-forge#1018): run `mise run lane1-rebase -- <repo-dir>
 <issue> <branch>`. It also applies to a branch whose newest lane comment is
 a Lane 3 PASS on its current head (harmonic-forge#1034), a Lane 3 spec
-(`l3.spec`, with or without Lane 1's AE and sweep after it, unless a non-PASS
-gate report since the last L2D, Lane 1 rework or PASS has no retest naming
-it), or a non-PASS gate report followed by an intact, unedited
+(`l3.spec`, with or without Lane 1's AE and sweep after it, unless a gate
+report of any shape, edited or not, other than an unedited PASS stands since
+the last unedited L2D, Lane 1 rework or PASS with no retest naming it), or an
+unedited Lane 3 non-PASS gate report followed by an intact, unedited
 `l1-post --kind retest` naming it (`l1.retest`, harmonic-forge#1694); any
-other gate result exits 4, and a discussion from any lane is no transition. On exit 0, post `ready-for-l3` on the printed SHA in the
+other gate result exits 4 (an edited one only a rework answers), and a
+discussion is no transition unless it is a gate report. On exit 0, post `ready-for-l3` on the printed SHA in the
 same action (R-0338). On exit 2 or 3, post `--kind rework --rework-kind rebase` naming the
 conflicting paths or the two SHAs. A conflict confined to `package.json`'s
 top-level `"version"` is not exit 2: the tool sets it to `origin/main`'s

@@ -230,6 +230,10 @@ def _is_round_artifact(comment: dict) -> bool:
     kind = kind_match.group(1).lower() if kind_match else None
     if kind in ROUND_KINDS:
         return True
+    # harmonic-forge#1694 reforge (D146): a possible retest is a round
+    # boundary whatever footer the first-match reader above saw.
+    if _watch().may_be(comment, "retest"):
+        return True
     if kind == "rework":
         return not TC_UNCHANGED.search(body)
     return bool(ROUND_HEADING.search(body))
@@ -283,7 +287,11 @@ def _is_lane3_gate_report(comment: dict) -> bool:
     """harmonic-forge#1694 AC5: a Lane 3 gate report that can show a gate ran.
     The belt's classifier reads its own footer as `('l3', 'gate-result')`
     (`kind=gate-result` + `posted-by=LANE3`), and its `body-sha256` is present
-    and verifies (the body is unedited)."""
+    and verifies (the body is unedited).
+
+    The one named exception to `watch_lane_posts.grants` (reforge, D146): this
+    grant keeps its own stricter reader -- `kind=gate-result` only, digest
+    required -- and fails closed (a fresh AE at the head)."""
     body = comment.get("body", "") or ""
     if FOOTER_BODY_SHA.search(body) is None or not verify_body_sha256(comment):
         return False
@@ -323,13 +331,14 @@ def _gate_ran_under(comments: list[dict], authority: dict, candidate: dict) -> b
 
 
 def _retest_after(comments: list[dict], authority: dict) -> dict | None:
-    """harmonic-forge#1694 AC6: the oldest Lane 1 `retest` posted after
-    `authority`, wherever it sits relative to any carrying `ready-for-l3`.
-    Read with `_own_kind`, the reader `lane1_rebase` admits a retest with
-    (mechanism C); no digest is required here, so an edited retest still ends
-    the authority (fail-closed)."""
+    """harmonic-forge#1694 AC6: the oldest comment that MAY BE a `retest`
+    (`watch_lane_posts.may_be`: any visible marker naming it, verified or not,
+    edited or not) posted after `authority`, wherever it sits relative to any
+    carrying `ready-for-l3`. Reforge (operator D146): ending an authority is a
+    block decision, so it reads the permissive reader; an edited or
+    decoy-footered retest still ends the authority (fail-closed)."""
     found = [c for c in comments
-             if c["id"] > authority["id"] and _own_kind(c) == ("l1", "retest")]
+             if c["id"] > authority["id"] and _watch().may_be(c, "retest")]
     return min(found, key=lambda c: c["id"]) if found else None
 
 
