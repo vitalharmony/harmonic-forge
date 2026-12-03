@@ -218,6 +218,7 @@ class ReoweRecordIsNeverJudgedByTheTolerance(_Store):
         code, message = handoff_owed.clear(KEY, "stale",
                                            read=_issue(state="closed", created=self.OLD))
         self.assertEqual(code, 0, message)
+        self.assertIn("the issue is closed", message)
         self.assertEqual(self.owed(), 0)
 
     def test_s1e_a_posted_handoff_still_clears_a_re_owed_record(self):
@@ -225,7 +226,8 @@ class ReoweRecordIsNeverJudgedByTheTolerance(_Store):
         code, message = handoff_owed.clear(KEY, "stale",
                                            read=_issue(created=self.OLD, comments=[HANDOFF]))
         self.assertEqual(code, 0, message)
-        self.assertIn("posted handoff", message)
+        self.assertIn("the issue already carries a posted handoff", message)
+        self.assertNotIn("re-owed by the UI plan grant", message)
         self.assertEqual(self.owed(), 0)
 
     def test_s1e_the_real_reader_fetches_comments_for_a_re_owed_record(self):
