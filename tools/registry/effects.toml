@@ -270,7 +270,7 @@ mise_tasks = [{task = "kill-check", prefix = []}]
   match = ["run", "--validate"]
   class = "local-write"
   note = "preflight receipt (rule step 3)"
-  cite = ["tools/gh/kill_check.py:403", "tools/gh/kill_check.py:326"]
+  cite = ["tools/gh/kill_check.py:475", "tools/gh/kill_check.py:326"]
   [[tool.mode]]
   name = "run"
   match = ["run"]
@@ -294,7 +294,13 @@ mise_tasks = [{task = "kill-check", prefix = []}]
   match = ["waive"]
   class = "shared-state"
   gap = "writes a waived kill-check receipt"
-  cite = ["tools/gh/kill_check.py:376"]
+  cite = ["tools/gh/kill_check.py:438"]
+  [[tool.mode]]
+  name = "probe"
+  match = ["probe"]
+  class = "local-write"
+  note = "scratch copies only; writes no receipt (harmonic-forge#1737)"
+  cite = ["tools/gh/kill_check.py:413", "tools/gh/kill_check.py:474"]
 
 [[tool]]
 path = "tools/gh/l1_post.py"

@@ -33,6 +33,11 @@ not proof against a session that can write files.
    Keep the checks file and patches outside the tracked tree; `--plan`
    refuses without a covering passing receipt unless the operator uses
    `--force`.
+   Order of work (harmonic-forge#1737, R-0424): try each new or changed
+   check with `mise run kill-check -- probe --checks <file> --only
+   <mechanism-prefix> --worktree` until it kills (it runs against the
+   uncommitted tree and writes no receipt, so it proves nothing to the
+   gate), then commit, then one `run` at the final head.
 
 2. **Plan the panel**, run from the repo under review (the receipt is written
    to a user-level store, `~/.claude/state/preclose/`, shared across

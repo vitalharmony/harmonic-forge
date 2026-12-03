@@ -503,7 +503,7 @@ fi
 [tasks.kill-check]
 description = "Run AC-bearing mutation kill checks in disposable scratch copies before a Tooling Exception preclose plan (F846)."
 usage = '''
-arg "args" var=#true help="tools/gh/kill_check.py run|waive plus its flags"
+arg "args" var=#true help="tools/gh/kill_check.py run|waive|probe plus its flags"
 '''
 run = '''
 eval HF_CALLER_CWD='"$MISE_ORIGINAL_CWD"' python3 tools/gh/kill_check.py $usage_args

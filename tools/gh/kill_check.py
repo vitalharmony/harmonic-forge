@@ -368,6 +368,100 @@ def run(args: argparse.Namespace) -> int:
     return 0 if status == "pass" else 1
 
 
+#: harmonic-forge#1737 AC3: printed on every probe run.
+PROBE_NOTICE = "probe: proves nothing to the preclose gate; commit, then kill_check run"
+
+
+def snapshot_sha(worktree: bool) -> str:
+    """harmonic-forge#1737 AC2: the full SHA of HEAD, or, with `worktree`, of a
+    throwaway commit of the working tree, untracked files included. A private
+    `GIT_INDEX_FILE` is passed only in each snapshot subprocess's own env, so
+    the real index, the working tree, the stash list and every ref are left
+    as they were, and `materialize`'s git calls never inherit it."""
+    head = git_value("rev-parse", "--verify", "HEAD^{commit}")
+    if not worktree:
+        return head
+    with tempfile.TemporaryDirectory(prefix="kill-check-probe-") as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        steps = (["git", "read-tree", head], ["git", "add", "-A"], ["git", "write-tree"])
+        tree = ""
+        for argv in steps:
+            done = run_command(argv, env=env)
+            if done.returncode:
+                raise SystemExit(f"kill-check: {' '.join(argv)} failed: "
+                                 f"{done.stderr.decode(errors='replace').strip()}")
+            tree = done.stdout.decode().strip()
+        done = run_command(["git", "-c", "user.name=kill-check", "-c", "user.email=kill-check@localhost",
+                            "commit-tree", tree, "-p", head, "-m", "kill-check probe"], env=env)
+        if done.returncode:
+            raise SystemExit(f"kill-check: commit-tree failed: {done.stderr.decode(errors='replace').strip()}")
+        return done.stdout.decode().strip()
+
+
+def selected(checks: list[dict], only: str | None) -> list[dict]:
+    """harmonic-forge#1737 AC1: the checks whose mechanism starts with one of
+    the comma-separated prefixes; an unmatched prefix refuses."""
+    if only is None:
+        return checks
+    prefixes = [p.strip() for p in only.split(",") if p.strip()]
+    # Pass-1 finding: an --only that names no prefix (`,`, ` `, an empty
+    # variable) refuses; it never selects nothing and exits 0.
+    if not prefixes:
+        raise SystemExit(f"kill-check: --only {only!r} names no mechanism prefix")
+    unmatched = [p for p in prefixes if not any(c["mechanism"].startswith(p) for c in checks)]
+    if unmatched:
+        raise SystemExit(f"kill-check: --only names no check: {', '.join(unmatched)}")
+    return [c for c in checks if any(c["mechanism"].startswith(p) for p in prefixes)]
+
+
+def _clear_local_git_env() -> None:
+    """Remove from this process's environment every name git lists as
+    repository-local (`git rev-parse --local-env-vars`: GIT_DIR, GIT_WORK_TREE,
+    GIT_INDEX_FILE, GIT_COMMON_DIR, ...), so no git run after it can reach the
+    caller's repository. A git that cannot list them refuses: probe never runs
+    scratch git with an environment it could not clear."""
+    done = run_command(["git", "rev-parse", "--local-env-vars"])
+    names = done.stdout.decode().split() if done.returncode == 0 else []
+    if not names:
+        raise SystemExit("kill-check: probe cannot list git's repository-local variables "
+                         "(`git rev-parse --local-env-vars`); refusing to run scratch git")
+    for name in names:
+        os.environ.pop(name, None)
+
+
+def probe(args: argparse.Namespace) -> int:
+    """harmonic-forge#1737: run chosen checks with `run`'s own `one_check`,
+    writing no receipt and touching no precheck record (AC3)."""
+    checks = selected(checked_inputs(args.checks), args.only)
+    if not checks:
+        raise SystemExit("kill-check: probe selected no check")
+    if args.timeout <= 0:
+        raise SystemExit("kill-check: --timeout must be positive")
+    # Pass-1 finding (AC5): the repo resolves as `run`'s identity() resolves
+    # it, through the onboarded registry; an origin it cannot resolve refuses.
+    found = preclose.origin_repo()
+    if found is None:
+        raise SystemExit("kill-check: probe cannot resolve this checkout's origin to a repo; "
+                         "`run` would refuse it too")
+    repo = preclose.registered_repo(found)
+    sha = snapshot_sha(args.worktree)
+    origin = git_value("remote", "get-url", "origin")
+    # Sticky-wicket PATCH (issuecomment-7385788255): every read of the caller's
+    # repository is done, so drop every repository-local git variable a caller
+    # can pass down (a hook in a linked worktree exports GIT_DIR and
+    # GIT_INDEX_FILE) before any scratch git, test command or `git apply` runs.
+    _clear_local_git_env()
+    print(f"kill-check probe at {sha} ({'working tree' if args.worktree else 'HEAD'})")
+    with _scratch.scratch_dir(f"kill-check probe {repo}", prefix="kill-check-") as parent:
+        results = [one_check(check, sha=sha, origin=origin, repo=repo,
+                             parent=parent, timeout=args.timeout) for check in checks]
+    print("AC | Mechanism | Verdict")
+    for item in results:
+        print(f"{item['ac']} | {item['mechanism']} | {item['verdict']}")
+    print(PROBE_NOTICE)
+    return 0 if all(item["verdict"] == "killed" for item in results) else 1
+
+
 def waive(args: argparse.Namespace) -> int:
     if not args.reason or not args.reason.strip():
         raise SystemExit("kill-check: waive needs --reason quoting the operator's instruction")
@@ -398,8 +492,18 @@ def main() -> None:
                                       "(harmonic-forge#1215); unlocks `run` with the same arguments")
         else:
             command.add_argument("--reason", required=True)
+    # harmonic-forge#1737: try chosen checks before a commit; no receipt.
+    command = commands.add_parser("probe", help="run chosen checks at HEAD or the working tree; "
+                                                "writes no receipt and proves nothing to the gate")
+    command.add_argument("--checks", required=True)
+    command.add_argument("--only", help="comma-separated mechanism prefixes")
+    command.add_argument("--worktree", action="store_true",
+                         help="snapshot the working tree, untracked files included")
+    command.add_argument("--timeout", type=int, default=300)
     args = parser.parse_args()
     _caller_path.resolve_args(args, 'checks')  # harmonic-forge#1117 AC2
+    if args.command == "probe":
+        raise SystemExit(probe(args))
     if args.command == "run" and args.validate:
         raise SystemExit(validate(args))
     raise SystemExit(run(args) if args.command == "run" else waive(args))
