@@ -605,6 +605,47 @@ class ProbeTests(_RepoFixture):
         self.two_checks()
         self.assertIn(kill.PROBE_NOTICE, self.probe()[1])
 
+    def test_an_only_that_names_no_prefix_refuses(self) -> None:
+        """Pass-1 finding (three lenses and cross-family): `,`, blanks or an
+        empty variable never select nothing and exit 0."""
+        for only in (",", "   ", " , ", ""):
+            with self.assertRaises(SystemExit) as caught:
+                self.probe(only=only)
+            self.assertIn("names no mechanism prefix", str(caught.exception))
+
+    def test_an_unresolvable_origin_refuses(self) -> None:
+        """Pass-1 finding (AC5): probe refuses where `run`'s identity() would,
+        and never runs with repo=None."""
+        git(self.repo, "remote", "set-url", "origin", "/x/not/a/github/remote")
+        with self.assertRaises(SystemExit) as caught:
+            self.probe()
+        self.assertIn("cannot resolve this checkout's origin", str(caught.exception))
+
+    def test_an_inherited_index_file_is_never_written(self) -> None:
+        """Pass-1 cross-family finding: a caller's GIT_INDEX_FILE (a git hook)
+        never reaches the snapshot or the scratch repos."""
+        index = self.root / "caller-index"
+        with patch.dict(os.environ, {"GIT_INDEX_FILE": str(index)}):
+            code, out = self.probe(worktree=True)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(index.exists())
+
+    def test_the_snapshot_commits_as_kill_check_with_no_identity_configured(self) -> None:
+        """Pass-1 test-honesty finding (AC2): commit-tree carries the
+        kill-check identity, so a checkout with no user identity (and
+        useConfigOnly) still snapshots. Dropping the -c pairs fails here."""
+        git(self.repo, "config", "--unset", "user.name")
+        git(self.repo, "config", "--unset", "user.email")
+        git(self.repo, "config", "user.useConfigOnly", "true")
+        (self.repo / "dirty.txt").write_text("x\n")
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
+                        "GIT_COMMITTER_EMAIL", "EMAIL"):
+                os.environ.pop(var, None)
+            sha = kill.snapshot_sha(True)
+            committer = git(self.repo, "log", "-1", "--format=%cn <%ce>", sha)
+        self.assertEqual(committer, "kill-check <kill-check@localhost>")
+
     def test_forge_root_is_the_scratch_tree(self) -> None:
         """Kill check 6 (mirrors test_forge_import_root_points_to_mutated_scratch)."""
         git(self.repo, "remote", "set-url", "origin",

@@ -401,9 +401,13 @@ def snapshot_sha(worktree: bool) -> str:
 def selected(checks: list[dict], only: str | None) -> list[dict]:
     """harmonic-forge#1737 AC1: the checks whose mechanism starts with one of
     the comma-separated prefixes; an unmatched prefix refuses."""
-    if not only:
+    if only is None:
         return checks
     prefixes = [p.strip() for p in only.split(",") if p.strip()]
+    # Pass-1 finding: an --only that names no prefix (`,`, ` `, an empty
+    # variable) refuses; it never selects nothing and exits 0.
+    if not prefixes:
+        raise SystemExit(f"kill-check: --only {only!r} names no mechanism prefix")
     unmatched = [p for p in prefixes if not any(c["mechanism"].startswith(p) for c in checks)]
     if unmatched:
         raise SystemExit(f"kill-check: --only names no check: {', '.join(unmatched)}")
@@ -414,10 +418,21 @@ def probe(args: argparse.Namespace) -> int:
     """harmonic-forge#1737: run chosen checks with `run`'s own `one_check`,
     writing no receipt and touching no precheck record (AC3)."""
     checks = selected(checked_inputs(args.checks), args.only)
+    if not checks:
+        raise SystemExit("kill-check: probe selected no check")
     if args.timeout <= 0:
         raise SystemExit("kill-check: --timeout must be positive")
+    # Pass-1 finding: an inherited GIT_INDEX_FILE (a caller inside a git hook)
+    # never reaches the snapshot's or the scratch repos' git.
+    os.environ.pop("GIT_INDEX_FILE", None)
+    # Pass-1 finding (AC5): the repo resolves as `run`'s identity() resolves
+    # it, through the onboarded registry; an origin it cannot resolve refuses.
+    found = preclose.origin_repo()
+    if found is None:
+        raise SystemExit("kill-check: probe cannot resolve this checkout's origin to a repo; "
+                         "`run` would refuse it too")
+    repo = preclose.registered_repo(found)
     sha = snapshot_sha(args.worktree)
-    repo = preclose.origin_repo()
     origin = git_value("remote", "get-url", "origin")
     print(f"kill-check probe at {sha} ({'working tree' if args.worktree else 'HEAD'})")
     with _scratch.scratch_dir(f"kill-check probe {repo}", prefix="kill-check-") as parent:
