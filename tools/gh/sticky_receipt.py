@@ -350,17 +350,19 @@ def refusal(repo: str, issue: int, comments: list[dict], *, kind: str | None = N
 
 
 def repeat_refusal(repo: str, issue: int, rounds_named: str, newer: int) -> str:
-    """AC2: the refusal text for a repeat fire names the cross-family step."""
-    sticky = (f"python3 ~/harmonic-forge/tools/lane/build_cross_family_brief.py --sticky --repo {repo} "
+    """AC2: the refusal text for a repeat fire names the cross-family step,
+    with the tools named from this checkout's own root."""
+    tools = Path(__file__).resolve().parents[1]
+    sticky = (f"python3 {tools / 'lane' / 'build_cross_family_brief.py'} --sticky --repo {repo} "
               f"--issue {issue} --head <PR head> --through {newer} --repo-dir <checkout> --out <brief>")
-    call = ("CROSS_FAMILY_VERIFY_MODEL=$(python3 ~/harmonic-forge/tools/models/resolve_model.py astra) "
-            "~/harmonic-forge/tools/lane/cross_family_call.sh --caller claude --families 2 --posture verify "
+    call = (f"CROSS_FAMILY_VERIFY_MODEL=$(python3 {tools / 'models' / 'resolve_model.py'} astra) "
+            f"{tools / 'lane' / 'cross_family_call.sh'} --caller claude --families 2 --posture verify "
             f"--brief <brief> --cwd <checkout> --out <envelope> --issue {repo}#{issue}")
     return (f"{repo}#{issue}: two consecutive non-PASS rounds ({rounds_named}) fired sticky-wicket "
             "again on an issue that already holds a verdict, so this repeat is decided by Astra's "
             "binding cross-family verdict, never the same family (harmonic-forge#1736). Run the "
             f"sticky-wicket agent for its verdict, then build the brief:\n  {sticky}\nmake the call:\n"
-            f"  {call}\npost Astra's verdict, then:\n  python3 ~/harmonic-forge/tools/gh/sticky_receipt.py "
+            f"  {call}\npost Astra's verdict, then:\n  python3 {Path(__file__).resolve()} "
             f"record --repo {repo} --issue {issue} --through {newer} --pr <PR number> --repo-dir <checkout> "
             "--envelope <envelope> --brief <brief> --same-family-verdict <PATCH|REFORGE> "
             "--comment-url <the posted verdict's URL>")

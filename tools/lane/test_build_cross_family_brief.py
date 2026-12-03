@@ -369,7 +369,8 @@ class TestStickyBrief(unittest.TestCase):
     def test_dates_ids_and_vitalharmony_urls_are_clean(self):
         clean = ("on 2026-12-03 see issuecomment-7386741163 at "
                  "https://github.com/vitalharmony/harmonic-forge/issues/1736")
-        self.assertEqual(m.redaction_matches(clean), [])
+        self.assertEqual(m.redaction_matches(clean, "vitalharmony"), [])
+        self.assertEqual([k for _n, k, _m in m.redaction_matches(clean, "someone-else")], ["url"])
 
 
 if __name__ == "__main__":

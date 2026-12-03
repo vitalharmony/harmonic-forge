@@ -274,18 +274,20 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 #: (four-two-two) or a bare comment id never matches.
 _PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])")
 _URL = re.compile(r"https?://[^\s)>\]`'\"]+", re.I)
-_ALLOWED_URL = re.compile(r"^https://github\.com/vitalharmony(/|$)", re.I)
 
 
-def redaction_matches(text: str) -> list[tuple[int, str, str]]:
+def redaction_matches(text: str, owner: str) -> list[tuple[int, str, str]]:
     """`(line number, kind, match)` for every email, phone number or URL
-    outside github.com/vitalharmony in ``text``; empty means clean."""
+    outside ``https://github.com/<owner>`` (the issue's own account, D148's
+    github.com/vitalharmony for every vitalharmony repo) in ``text``; empty
+    means clean."""
+    allowed = re.compile(rf"^https://github\.com/{re.escape(owner)}(/|$)", re.I)
     found = []
     for number, line in enumerate(text.splitlines(), start=1):
         for kind, pattern in (("email", _EMAIL), ("phone", _PHONE)):
             found.extend((number, kind, m.group(0)) for m in pattern.finditer(line))
         found.extend((number, "url", m.group(0)) for m in _URL.finditer(line)
-                     if not _ALLOWED_URL.match(m.group(0)))
+                     if not allowed.match(m.group(0)))
     return found
 
 
@@ -352,7 +354,7 @@ def build_sticky(comments: list[dict], *, repo: str, issue: int, head: str, thro
               "## Changed files", ""]
     lines += [f"- `{path}`" for path in paths] or ["(none)"]
     text = "\n".join(lines).rstrip() + "\n"
-    found = redaction_matches(text)
+    found = redaction_matches(text, repo.split("/", 1)[0])
     if found:
         raise ValueError("the sticky brief is not redaction-clean (AC5); nothing written: "
                          + "; ".join(f"line {n}: {kind} {match!r}" for n, kind, match in found))
