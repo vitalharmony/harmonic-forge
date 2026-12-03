@@ -363,8 +363,8 @@ action** (harmonic-forge#1018): run `mise run lane1-rebase -- <repo-dir>
 <issue> <branch>`. It also applies to a branch whose newest lane comment is
 a Lane 3 PASS on its current head (harmonic-forge#1034), a Lane 3 spec
 (`l3.spec`, with or without Lane 1's AE and sweep after it, unless a gate
-report of any shape, edited or not, other than an unedited PASS stands since
-the last unedited L2D, Lane 1 rework or PASS with no retest naming it), or an
+report of any shape, edited or not, other than a granting Lane 3 PASS stands
+since the last unedited L2D, Lane 1 rework or granting PASS with no retest naming it), or an
 unedited Lane 3 non-PASS gate report followed by an intact, unedited
 `l1-post --kind retest` naming it (`l1.retest`, harmonic-forge#1694); any
 other gate result exits 4 (an edited one only a rework answers), and a

@@ -697,7 +697,11 @@ class SecondRebaseTests(unittest.TestCase):
 
     def marker(self, *bodies):
         w = lane1_rebase._watch()
-        with mock.patch.object(w, "_fetch_all_comments", return_value=[{"body": b} for b in bodies]), \
+        # harmonic-forge#1694 reforge: a fetched comment carries an id and both
+        # timestamps, which `watch_lane_posts.grants` requires of a PASS.
+        comments = [{"id": 100 + n, "body": b, "created_at": "2026-11-30T00:00:00Z",
+                     "updated_at": "2026-11-30T00:00:00Z"} for n, b in enumerate(bodies)]
+        with mock.patch.object(w, "_fetch_all_comments", return_value=comments), \
                 mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
             return lane1_rebase.newest_lane_marker("/x", 7)
 
@@ -736,7 +740,11 @@ class SecondRebaseTests(unittest.TestCase):
     def test_preconditions_accept_the_carried_head(self):
         bodies = [self.L2D, gate_body("PASS", self.GATED), cf_body(self.FIRST, self.GATED)]
         w = lane1_rebase._watch()
-        with mock.patch.object(w, "_fetch_all_comments", return_value=[{"body": b} for b in bodies]), \
+        # harmonic-forge#1694 reforge: a fetched comment carries an id and both
+        # timestamps, which `watch_lane_posts.grants` requires of a PASS.
+        comments = [{"id": 100 + n, "body": b, "created_at": "2026-11-30T00:00:00Z",
+                     "updated_at": "2026-11-30T00:00:00Z"} for n, b in enumerate(bodies)]
+        with mock.patch.object(w, "_fetch_all_comments", return_value=comments), \
                 mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"), \
                 mock.patch.object(lane1_rebase, "issue_labels", return_value={"bug"}), \
                 mock.patch.object(lane1_rebase, "lane3_open_on", return_value=None):

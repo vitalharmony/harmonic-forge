@@ -400,6 +400,13 @@ def gate(verdict, sha, footer="kind=gate-result; posted-by=LANE3", in_heading=Fa
 REWORK = "## x\n\n<!-- l1-post v1; kind=rework; sha=a; body-sha256=b -->"
 
 
+def _c(n, body):
+    """A fetched comment: GitHub always returns an id and both timestamps, and
+    `watch_lane_posts.grants` requires them (harmonic-forge#1694 reforge)."""
+    return {"id": 100 + n, "body": body, "created_at": "2026-11-30T00:00:00Z",
+            "updated_at": "2026-11-30T00:00:00Z"}
+
+
 class PassPreconditionTests(_Fixture):
     """harmonic-forge#1034: a Lane 3 PASS on the branch head is rebaseable.
     The setUp marker stub is lifted; real bodies run the verdict/SHA readers."""
@@ -410,7 +417,7 @@ class PassPreconditionTests(_Fixture):
         self.bodies = []
         watch = lane1_rebase._watch()
         for patcher in (mock.patch.object(watch, "_fetch_all_comments",
-                                          side_effect=lambda *a: [{"body": b} for b in self.bodies]),
+                                          side_effect=lambda *a: [_c(n, b) for n, b in enumerate(self.bodies)]),
                         mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r")):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -996,11 +1003,39 @@ class SpecAndRetestAdmissionTests(_Fixture):
             retest(101, self.branch_sha)), "l1.retest")
 
     def test_a_digestless_discussion_footer_pass_after_l2d_is_admitted(self):
-        """Pitch change 2: an unedited PASS of any shape never blocks, so
-        L2D, PASS (posted with lane-comment) stays rebaseable."""
+        """Pitch change 2, then the cluster PATCH: D147's lane-comment PASS
+        grants, so L2D, PASS reads as that PASS and stays rebaseable."""
         self.assertEqual(self.marker_of(
             L2D, gate("PASS", self.branch_sha, footer="kind=discussion; posted-by=LANE3")),
-            "l2.done")
+            f"l3.pass:{self.branch_sha}")
+
+    def test_an_edited_gate_result_pass_does_not_clear_a_fail(self):
+        """Reforge pass 1, P (B1): an edited `kind=gate-result` PASS after a
+        FAIL, then a spec, exits 4. The allowlist read alone cleared it."""
+        self.thread(L2D, gate("FAIL", self.branch_sha), gate("PASS", self.branch_sha), SPEC,
+                    edited=(2,))
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.gate-result")
+        self.advance_main()
+        self.assertEqual(self.run_captured()[0], 4)
+        self.assertEqual(self.origin_branch(), self.branch_sha)
+
+    def test_a_fail_edited_into_a_pass_is_not_a_pass(self):
+        marker = self.marker_of(L2D, gate("PASS", self.branch_sha), edited=(1,))
+        self.assertEqual(marker, "l3.gate-result")
+
+    def test_a_discussion_footer_pass_after_a_fail_clears_it(self):
+        """Reforge pass 1, P (B2): D147's shape grants, so its PASS clears the
+        FAIL and the PASS path admits the rebase at the head."""
+        self.thread(L2D, gate("FAIL", self.branch_sha),
+                    gate("PASS", self.branch_sha, footer="kind=discussion; posted-by=LANE3"))
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE),
+                         f"l3.pass:{self.branch_sha}")
+        self.advance_main()
+        self.assertEqual(self.run_captured()[0], 0)
+
+    def test_an_edited_spec_does_not_admit(self):
+        """Reforge pass 1, S: `l3.spec` is set only by a granting spec."""
+        self.assertEqual(self.marker_of(L2D, SPEC, edited=(1,)), "l2.done")
 
     def test_an_edited_pass_of_another_shape_blocks(self):
         self.assertEqual(self.marker_of(

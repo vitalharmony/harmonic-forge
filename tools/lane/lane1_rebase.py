@@ -57,8 +57,8 @@ resolution exits 3 (fail-closed); recover by resetting the local branch to
      `tooling-exception`). Admitted markers: `l2.done`, a Lane 3 PASS on the
      branch head, `l3.spec` (a Lane 3 spec, with or without Lane 1's AE and
      sweep after it, unless a gate report of any shape, edited or not, other
-     than an unedited PASS stands since the last granting `l2.done`, Lane 1
-     rework or PASS with no retest naming it), and `l1.retest` (an unedited
+     than a granting Lane 3 PASS stands since the last granting `l2.done`,
+     Lane 1 rework or PASS with no retest naming it), and `l1.retest` (an unedited
      Lane 3 non-PASS gate report followed by an intact, unedited Lane 1
      `retest` naming it, harmonic-forge#1694). Any other gate result exits 4;
      an edited one only a rework answers. A `discussion` is no transition
@@ -193,7 +193,7 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
     gate report no ruling has answered. It is read the way the belt's
     `watch_lane_posts.grants`/`may_be` rule says: SET by any comment that
     `may_be` a gate report (footer, heading or body; from Lane 3 or with no
-    marker; edited or not) unless it is an unedited PASS; CLEARED only by
+    marker; edited or not) unless it grants as a PASS; CLEARED only by
     comments that `grants`: an `l2` completion, a Lane 1 rework, an
     allowlisted PASS, or a retest naming the report when the report itself
     `grants` (AC3). While it is set the fold returns `l3.gate-result`,
@@ -215,20 +215,23 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
         body = comment.get("body") or ""
         found = watch._classify(body)
         # harmonic-forge#1034 (reforge r2, operator ruling): a PASS is
-        # recognized by ALLOWLIST only -- the belt's own classifier reading a
-        # `kind=gate-result` footer stamped `posted-by=LANE3`. It clears the
-        # unruled report.
-        if found == ("l3", "gate-result") and gate_ci.verdict_of(body) == "PASS":
+        # recognized by ALLOWLIST only. harmonic-forge#1694 reforge (D146,
+        # cluster PATCH issuecomment-7369233054): the allowlist is `grants` --
+        # an own `kind=gate-result` footer, or D147's `kind=discussion` on a
+        # gate report, `posted-by=LANE3`, GitHub showing it unedited. A PASS
+        # that does not grant (edited, unreadable timestamps) falls through to
+        # the `may_be` block below. A granting PASS clears the unruled report.
+        if watch.grants(comment, "l3", "gate-result") and gate_ci.verdict_of(body) == "PASS":
             gated_from = None
             unruled = None
             newest = f"l3.pass:{gate_ci.gated_sha(body) or ''}"
             continue
         # harmonic-forge#1694 reforge: a block reads the permissive reader. Any
-        # possible gate report that is not an unedited PASS is unruled until a
-        # granting comment answers it.
+        # possible gate report that did not grant as a PASS above (a FAIL or
+        # BLOCKED of any shape; an edited, footerless or non-Lane-3 PASS, which
+        # #1034's allowlist never counted) is unruled until a granting comment
+        # answers it.
         if watch.may_be(comment, "gate-result"):
-            if gate_ci.verdict_of(body) == "PASS" and _unedited(comment):
-                continue  # an unedited PASS of another shape never blocks
             gated_from = None
             newest = "l3.gate-result"
             unruled = comment
@@ -279,6 +282,10 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
         # preclose F1018-1: l2_post stamps `kind=completion`, and a legacy
         # heading classifies as `## L2D ...`; both are the belt's own
         # completion test, so the two cannot drift.
+        # harmonic-forge#1694 reforge (cluster PATCH, survivor S): `l3.spec` is
+        # an admitted marker, so it is set only by a spec that grants.
+        if lane == "l3" and detail == "spec" and not watch.grants(comment, "l3", "spec"):
+            continue
         completion = watch._is_l2_completion(lane, detail)
         if completion or (lane == "l2" and detail.lstrip("# ").startswith("L2D")):
             detail = "done"
@@ -306,15 +313,6 @@ def _retest_names(body: str) -> int | None:
     sys.path.insert(0, str(_GH))
     import _retest  # noqa: PLC0415
     return _retest.footer_gate_result(body)
-
-
-def _unedited(comment: dict) -> bool:
-    """harmonic-forge#1694 mechanism B (operator ruling D108): GitHub's own
-    record shows the comment unedited (`_carry_forward.unedited`, the reader
-    `_retest.validate` also uses). Fails closed."""
-    sys.path.insert(0, str(_GH))
-    import _carry_forward  # noqa: PLC0415
-    return _carry_forward.unedited(comment)
 
 
 def _carry_forward_intact(comment: dict) -> bool:
