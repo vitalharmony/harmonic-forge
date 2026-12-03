@@ -322,10 +322,6 @@ class _FakeCompletedProcess:
         self.stderr = stderr
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _gate(cid, verdict, finding="x"):
     return {"id": cid, "body": (f"## Lane 3 Gate Results — O35\n\n**Verdict:** {verdict} at `abc1234`.\n"
                                 f"**Finding:** {finding}\n**Next:** y\n\nHead-SHA: abc1234\n\n"
@@ -374,3 +370,7 @@ class TestStickyBrief(unittest.TestCase):
         clean = ("on 2026-12-03 see issuecomment-7386741163 at "
                  "https://github.com/vitalharmony/harmonic-forge/issues/1736")
         self.assertEqual(m.redaction_matches(clean), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

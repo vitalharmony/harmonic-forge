@@ -760,10 +760,6 @@ def tearDownModule():  # noqa: N802
     _NO_SESSION_PATCH.stop()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 ASTRA = "gpt-6.2-astra"
 HEAD = "a" * 40
 BRIEF = "# Sticky-wicket repeat-fire brief\n\nfixture\n"
@@ -966,3 +962,7 @@ class RepeatFireTests(ReceiptHome):
         reason = sr.refusal(REPO, ISSUE, self.THREAD)
         self.assertIn("Astra", reason)
         self.assertIn("--envelope", reason)
+
+
+if __name__ == "__main__":
+    unittest.main()
