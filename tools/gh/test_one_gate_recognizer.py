@@ -184,7 +184,9 @@ class OneRecognizerTests(unittest.TestCase):
         """eras.py's docstring: parsing changes bump EXTRACTOR_VERSION, so
         rows scored by the old lane-3 recognizer are not mixed with new."""
         src = (HERE / ".." / "telemetry" / "eras.py").resolve().read_text()
-        self.assertIn('EXTRACTOR_VERSION = "threads-5"', src)
+        # harmonic-forge#1735 bumped it again (threads-6: gate SHAs and sticky
+        # events; threads-7: the verdict-detection fixes).
+        self.assertIn('EXTRACTOR_VERSION = "threads-7"', src)
 
 
 if __name__ == "__main__":
