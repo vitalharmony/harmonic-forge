@@ -180,6 +180,9 @@ def run_task(prep: Path, task: str,
         return subprocess.CompletedProcess(["mise", "run", task], 127, "", str(exc))
 
 
+_NO_REPORT = object()  # harmonic-forge#1694: a retest that names no unruled report
+
+
 def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) -> str | None:
     """`lane.detail` of the issue's newest classified comment, e.g.
     `l2.done`, read with the belt's own classifier so the two cannot drift.
@@ -189,20 +192,23 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
     `verdict_of`/`gated_sha`.
 
     harmonic-forge#1694 reforge (operator D146, sticky-wicket
-    issuecomment-7368139134): the fold carries a second fact, `unruled` -- a
-    gate report no ruling has answered. It is read the way the belt's
-    `watch_lane_posts.grants`/`may_be` rule says: SET by any comment that
-    `may_be` a gate report (footer, heading or body; from Lane 3 or with no
-    marker; edited or not) unless it grants as a PASS; CLEARED only by
-    comments that `grants`: an `l2` completion, a Lane 1 rework, an
-    allowlisted PASS, or a retest naming the report when the report itself
-    `grants` (AC3). While it is set the fold returns `l3.gate-result`,
+    issuecomment-7368139134): the fold carries a second fact, `unruled` --
+    every gate report no ruling has answered (epoch-1 sticky-wicket PATCH:
+    a set, not one slot). It is read the way the belt's
+    `watch_lane_posts.grants`/`may_be` rule says: a report joins it when
+    `may_be` says it might be one (marker, heading or `## L3P`/`## L3F`
+    token; any poster; edited or not) unless it grants as a PASS; the set is
+    EMPTIED only by comments that `grants`: an `l2` completion, a Lane 1
+    rework or an allowlisted PASS. A retest removes only the report it names,
+    and only when that report itself `grants` (AC3). While the set is not
+    empty the fold returns `l3.gate-result`,
     whatever came after (a Lane 3 spec, a legacy completion heading that does
     not grant), so every admitted marker implies no unruled report. A
     `discussion` is skipped only when it is not a possible gate report.
 
-    `hidden`, when given, receives the unruled report when that is why the
-    result is `l3.gate-result`, so the exit-4 message can name it."""
+    `hidden`, when given, receives every unruled report, oldest first, when
+    that is why the result is `l3.gate-result`, so the exit-4 message can
+    name them."""
     watch = _watch()
     gate_ci = _gate_ci()
     comments = watch._fetch_all_comments(repo_slug(repo_dir), issue)
@@ -210,7 +216,10 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
         raise Exit(4, f"cannot read the comments of #{issue}")
     newest = None
     gated_from = None  # the SHA the newest PASS gated, once a carry-forward moved it
-    unruled = None  # harmonic-forge#1694: the newest gate report no ruling answered
+    # harmonic-forge#1694 (epoch-1 sticky-wicket PATCH, survivor U): EVERY
+    # gate report no ruling has answered, oldest first, keyed by comment id.
+    # One slot let a later report overwrite an un-retestable one.
+    unruled: dict = {}
     for comment in comments:
         body = comment.get("body") or ""
         found = watch._classify(body)
@@ -223,7 +232,7 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
         # the `may_be` block below. A granting PASS clears the unruled report.
         if watch.grants(comment, "l3", "gate-result") and gate_ci.verdict_of(body) == "PASS":
             gated_from = None
-            unruled = None
+            unruled.clear()
             newest = f"l3.pass:{gate_ci.gated_sha(body) or ''}"
             continue
         # harmonic-forge#1694 reforge: a block reads the permissive reader. Any
@@ -234,7 +243,7 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
         if watch.may_be(comment, "gate-result"):
             gated_from = None
             newest = "l3.gate-result"
-            unruled = comment
+            unruled[comment.get("id") if comment.get("id") is not None else id(comment)] = comment
             continue
         if not found:
             continue
@@ -261,15 +270,18 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
         # `l1_post.py --kind retest`, clears the unruled report only when the
         # retest grants (own marker, unedited) with an intact body-sha256 and
         # names that report, and the report itself grants as a gate report
-        # (D108, D146, D147). Any other retest changes nothing.
+        # (D108, D146, D147). It clears ONLY the report it names (amended
+        # AC3); any other unruled report still exits 4. Any other retest
+        # changes nothing.
         if found == ("l1", "retest"):
-            if (unruled is not None
-                    and _retest_names(body) == int(unruled.get("id", -1))
+            named = next((key for key, report in unruled.items()
+                          if _retest_names(body) == int(report.get("id", -1))), _NO_REPORT)
+            if (named is not _NO_REPORT
                     and _carry_forward_intact(comment)
                     and watch.grants(comment, "l1", "retest")
-                    and watch.grants(unruled, "l3", "gate-result")):
+                    and watch.grants(unruled[named], "l3", "gate-result")):
                 newest = "l1.retest"
-                unruled = None
+                del unruled[named]
             continue
         # A Lane 3 spec after an unruled report does not hide it (AC1): the
         # fold's return reads `unruled`, not the newest marker.
@@ -295,10 +307,10 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
         if ((newest == "l1.rework" and watch.grants(comment, "l1", "rework"))
                 or (newest == "l2.done" and completion
                     and watch.grants(comment, "l2", found[1]))):
-            unruled = None
-    if unruled is not None:
+            unruled.clear()
+    if unruled:
         if hidden is not None:
-            hidden.append(unruled)
+            hidden.extend(unruled.values())
         return "l3.gate-result"
     return newest
 
@@ -443,8 +455,10 @@ def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str
         # report and the ways out. A report that does not grant as a gate
         # report (edited, or a shape no tool writes) cannot be retested (AC3).
         report = hidden[0].get("id")
+        others = [str(c.get("id")) for c in hidden[1:]]
         prefix = (f"newest lane marker on #{issue} is 'l3.gate-result': gate report {report} "
-                  f"is a non-PASS (or edited) verdict no ruling has answered. ")
+                  f"is a non-PASS (or edited) verdict no ruling has answered"
+                  + (f" (also unanswered: {', '.join(others)})" if others else "") + ". ")
         if _watch().grants(hidden[0], "l3", "gate-result"):
             raise Exit(4, prefix + f"Either record the operator's Retest ruling "
                                    f"(`l1_post.py --kind retest --gate-result {report}`) or send "

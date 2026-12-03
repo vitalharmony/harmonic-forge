@@ -506,13 +506,16 @@ class PassPreconditionTests(_Fixture):
     # Reforge r2 (operator ruling, F1034): a gate report is recognized by
     # ALLOWLIST only -- footer kind=gate-result AND posted-by=LANE3.
 
-    def test_e_l2d_then_lane_unset_fail_is_not_a_gate_report(self):
-        # Allowlist reality (replaces handoff test e): a FAIL stamped
-        # posted-by=LANE-unset is a Lane 1 discussion, so the L2D stands.
-        self.bodies = [L2D, gate("FAIL", self.branch_sha,
-                                 footer="kind=discussion; posted-by=LANE-unset")]
+    def test_e_l2d_then_lane_unset_fail_blocks(self):
+        # F1694 epoch-1 sticky-wicket PATCH (survivor R, amended AC1): a FAIL
+        # stamped posted-by=LANE-unset or LANE1 is a gate report whatever its
+        # poster, as gate_ci and _fail_owed_to_l1 read it, so it blocks.
         self.advance_main()
-        self.assertEqual(self.run_main(), 0)
+        for poster in ("LANE-unset", "LANE1"):
+            with self.subTest(poster=poster):
+                self.bodies = [L2D, gate("FAIL", self.branch_sha,
+                                         footer=f"kind=discussion; posted-by={poster}")]
+                self.assertEqual(self.run_main(), 4)
 
     def test_e2_footerless_fail_exits_4(self):
         # A footer-less FAIL classifies by its heading as an l3 marker that
@@ -1049,15 +1052,79 @@ class SpecAndRetestAdmissionTests(_Fixture):
             L2D, gate("PASS", self.branch_sha, footer="kind=discussion; posted-by=LANE3"),
             edited=(1,)), "l3.gate-result")
 
+    def test_a_lane1_discussion_with_a_visible_gate_heading_blocks(self):
+        """Amended AC1 (epoch-1 sticky-wicket PATCH): a visible gate heading
+        is a possible gate report whatever its poster; a Lane 1 discussion
+        is not a granting kind, so precedence does not exempt it."""
+        visible = ("## Note\n\n## Lane 3 Gate Results — FAIL\n\n"
+                   "<!-- l1-post v1; kind=discussion -->")
+        self.assertEqual(self.marker_of(L2D, visible), "l3.gate-result")
+
     def test_a_lane1_discussion_quoting_a_gate_heading_does_not_block(self):
-        """`may_be` ignores a Lane 1 post: its markers carry no `posted-by`."""
-        quoted = (f"## Note\n\n## Lane 3 Gate Results — FAIL\n\n"
+        """A `>`-quoted heading is evidence, not a report (visible text only)."""
+        quoted = ("## Note\n\n> ## Lane 3 Gate Results — FAIL\n\n"
                   "<!-- l1-post v1; kind=discussion -->")
         self.assertEqual(self.marker_of(L2D, quoted), "l2.done")
 
     def test_a_spec_after_a_pass_is_admitted(self):
         self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha),
                                         gate("PASS", self.branch_sha), SPEC), "l3.spec")
+
+    # Epoch-1 sticky-wicket PATCH (issuecomment-7370347246) -------------------
+    def test_an_l3f_token_with_a_lane3_discussion_footer_then_a_spec_exits_4(self):
+        """Survivor R: a `## L3F` token report is a possible gate report
+        (`gate_ci.GATE_TOKEN` on visible text), footer or not."""
+        token = "## L3F\n\nTC2 failed.\n\n<!-- l1-post v1; kind=discussion; posted-by=LANE3 -->"
+        self.assertEqual(self.marker_of(L2D, token, SPEC), "l3.gate-result")
+
+    def test_a_footerless_l3f_token_then_a_spec_exits_4(self):
+        self.assertEqual(self.marker_of(L2D, "## L3F\n\nTC2 failed.\n", SPEC), "l3.gate-result")
+
+    def test_a_granting_l2d_quoting_a_gate_heading_clears(self):
+        """Precedence: a comment whose own marker grants as another kind is
+        read as that kind. Dropping precedence blocks on the L2D."""
+        l2d = ("## L2D\n\nFixed what `## Lane 3 Gate Results — FAIL` found.\n\n"
+               "## Lane 3 Gate Results — FAIL\n\n"
+               "<!-- l1-post v1; kind=completion; posted-by=LANE2 -->")
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), l2d, SPEC), "l3.spec")
+
+    def test_a_granting_rework_quoting_a_gate_heading_clears(self):
+        rework = ("## Rework\n\n## Lane 3 Gate Results — FAIL\n\n**Finding:** x\n\n"
+                  "<!-- l1-post v1; kind=rework; sha=a -->")
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), rework, SPEC),
+                         "l3.spec")
+
+    def test_a_retest_clears_only_the_report_it_names(self):
+        """Survivor U: FAIL A (101), FAIL B (102), a retest naming 102, then a
+        spec: A is still unruled. One slot let B overwrite A."""
+        self.thread(L2D, gate("FAIL", self.branch_sha), gate("FAIL", self.branch_sha),
+                    retest(102, self.branch_sha), SPEC, edited=(1,))
+        hidden = []
+        self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE, hidden), "l3.gate-result")
+        self.assertEqual([c["id"] for c in hidden], [101])
+
+    def test_the_exit_4_message_names_every_unanswered_report(self):
+        self.advance_main()
+        self.thread(L2D, gate("FAIL", self.branch_sha), gate("FAIL", self.branch_sha), SPEC,
+                    edited=(1, 2))
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), 4)
+        self.assertIn("gate report 101", err.getvalue())
+        self.assertIn("(also unanswered: 102)", err.getvalue())
+
+    def test_a_retest_naming_a_lane_unset_fail_does_not_clear(self):
+        """Survivor G: a report with no `posted-by` blocks but does not grant,
+        so a retest naming it rules nothing."""
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha, footer="kind=gate-result"),
+                                        retest(101, self.branch_sha)), "l3.gate-result")
+
+    def test_an_l3p_token_discussion_after_a_fail_then_a_spec_exits_4(self):
+        """Survivor H: a `## L3P` discussion is a possible gate report that
+        is not an allowlisted PASS, so it does not clear the FAIL."""
+        l3p = "## L3P\n\nAll green.\n\n<!-- l1-post v1; kind=discussion; posted-by=LANE3 -->"
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), l3p, SPEC),
+                         "l3.gate-result")
 
     # Mechanism E ---------------------------------------------------------
     def test_a_lane3_discussion_after_a_retest_is_no_transition(self):

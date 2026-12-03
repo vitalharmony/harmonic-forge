@@ -1091,13 +1091,26 @@ def may_be(comment: dict, kind: str) -> bool:
     `kind` post? Permissive; every block decision reads it (see `grants`).
 
     True when any visible marker (`_visible_markers`: not fenced, indented or
-    quoted; verified or not, edited or not) names `kind`. For
-    `kind="gate-result"` it is also true for a gate report the belt recognizes
-    by footer, heading or body (`_is_gate_report`) whose visible markers say
-    `posted-by=LANE3`, or that carries no visible marker at all (the
-    historical corpus). Lane 1's own posts stamp no `posted-by`, so a Lane 1
-    report quoting a gate heading never blocks."""
+    quoted; verified or not, edited or not) names `kind`.
+
+    For `kind="gate-result"` (epoch-1 sticky-wicket PATCH,
+    issuecomment-7370347246, amended AC1) it is also true for any body the
+    platform's own visible-text recognizer calls a gate report: a `Lane 3
+    Gate Results` heading (`_is_gate_report`, `gate_ci.looks_like_a_gate_report`)
+    or a `## L3P`/`## L3F` token (`gate_ci.GATE_TOKEN`), whatever its
+    `posted-by` or none, so `may_be` is never narrower than the platform.
+    Precedence: a comment whose own marker GRANTS as another kind (not
+    `gate-result` or `discussion`) is read as that kind, so a granting L2D,
+    rework or retest quoting a gate heading clears rather than blocks."""
     body = comment.get("body") or ""
+    if kind == "gate-result":
+        own = _own_marker(body)
+        own_kind = _KIND_RE.search(own) if own else None
+        if own_kind and own_kind.group(1) not in ("gate-result", "discussion"):
+            posted_by = _POSTED_BY_RE.search(own)
+            own_lane = _POSTED_BY_LANE.get(posted_by.group(1) if posted_by else None, "l1")
+            if grants(comment, own_lane, own_kind.group(1)):
+                return False
     markers = [m.group(0) for m in _visible_markers(body)]
     for marker in markers:
         found = _KIND_RE.search(marker)
@@ -1105,11 +1118,10 @@ def may_be(comment: dict, kind: str) -> bool:
             return True
     if kind != "gate-result":
         return False
-    if markers and not any(
-            (pb := _POSTED_BY_RE.search(marker)) and pb.group(1) == "LANE3" for marker in markers):
-        return False
     found = _classify(body)
-    return _is_gate_report(found[1] if found else "", body)
+    return (_is_gate_report(found[1] if found else "", body)
+            or gate_ci.looks_like_a_gate_report(body)
+            or gate_ci.GATE_TOKEN.search(markdown_strip.visible_text(body)) is not None)
 
 
 def _classify(body: str) -> tuple[str, str] | None:

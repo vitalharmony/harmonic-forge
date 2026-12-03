@@ -66,6 +66,13 @@ def newest_gate_report(comments: list[dict]) -> dict | None:
     return max(found, key=lambda c: int(c["id"])) if found else None
 
 
+def _intact(comment: dict) -> bool:
+    """The comment carries a body-sha256 marker and it verifies (the test
+    `lane1_rebase` applies to a retest before it clears a report)."""
+    body = comment.get("body") or ""
+    return bool(_carry_forward._BODY_SHA_MARKER.search(body)) and clr.verify_body_sha256(comment)
+
+
 def validate(comments: list[dict] | None, gate_result_id: int, sha: str) -> list[str]:
     """Every refusal for a retest naming `gate_result_id` at `sha` (AC2)."""
     if comments is None:
@@ -84,6 +91,15 @@ def validate(comments: list[dict] | None, gate_result_id: int, sha: str) -> list
     if newest is not None and int(newest["id"]) != gate_result_id:
         out.append(f"comment {gate_result_id} is not the issue's newest Lane 3 gate report "
                    f"({newest['id']} is)")
+    # Epoch-1 sticky-wicket PATCH (survivor D, amended AC2): a report already
+    # ruled by an intact, granting Lane 1 retest is not ruled twice; a second
+    # one would end an AE approved after the first (AC6).
+    earlier = next((c for c in comments
+                    if int(c.get("id", -1)) > gate_result_id
+                    and footer_gate_result(c.get("body") or "") == gate_result_id
+                    and _intact(c) and _watch().grants(c, "l1", KIND)), None)
+    if earlier is not None:
+        out.append(f"comment {gate_result_id} is already ruled by retest {earlier['id']}")
     # D147: a discussion-footer report carries no digest; one that is present
     # must verify.
     if clr.FOOTER_BODY_SHA.search(body) and not clr.verify_body_sha256(report):

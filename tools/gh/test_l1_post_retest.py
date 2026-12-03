@@ -166,6 +166,29 @@ class ValidateTests(unittest.TestCase):
     def test_unreadable_comments_refuse(self):
         self.assertTrue(self.refusals(None))
 
+    def test_a_report_already_ruled_by_an_intact_retest_is_refused(self):
+        """Epoch-1 sticky-wicket PATCH, survivor D (amended AC2): a second
+        retest naming a report an intact, granting retest already ruled is
+        refused. Dropping the `earlier` check accepts it."""
+        prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
+        digest = hashlib.sha256(prefix.encode()).hexdigest()
+        ruled = {"id": 11, "created_at": AT, "updated_at": AT,
+                 "body": (f"{prefix}\n\n<!-- l1-post v1; kind=retest; sha={SHA}; "
+                          f"gate-result=10; body-sha256={digest}; -->")}
+        found = self.refusals([gate(10, "FAIL"), ruled])
+        self.assertIn("comment 10 is already ruled by retest 11", found)
+
+    def test_an_edited_earlier_retest_does_not_count_as_a_ruling(self):
+        """The `_intact` half of the check: a retest whose digest no longer
+        verifies has ruled nothing, so a fresh one is accepted."""
+        prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
+        digest = hashlib.sha256(prefix.encode()).hexdigest()
+        broken = {"id": 11, "created_at": AT, "updated_at": AT,
+                  "body": (f"{prefix} (edited)\n\n<!-- l1-post v1; kind=retest; sha={SHA}; "
+                           f"gate-result=10; body-sha256={digest}; -->")}
+        found = self.refusals([gate(10, "FAIL"), broken])
+        self.assertFalse(any("already ruled" in r for r in found), found)
+
 
 class RulingLeadTests(unittest.TestCase):
     def test_retest_is_a_kind_with_its_lead_fields(self):
