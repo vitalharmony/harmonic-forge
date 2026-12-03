@@ -89,11 +89,16 @@ class ReportTests(unittest.TestCase):
         numbers 2 is dropped with its whole reading, even when that older
         reading is written AFTER the newer one and carries no snapshot (main's
         daily extractor running after a newer extraction). Dropping the
-        newest-version filter keeps it."""
+        newest-version filter keeps it. The stale rows carry the current
+        snapshot digest (the digest is content-only, so an older version's
+        reading can share it), so the snapshot filter alone cannot drop them."""
         self.write([gate(1), c4(), gate(3), verdict(5)])
+        current = se.newest_markers(self.store)[(WHERE["repo"], WHERE["issue"])]
         stale = []
         for e in se.thread_events([gate(1), gate(2), gate(3), verdict(5)], **WHERE):
-            attrs = {k: v for k, v in e["attrs"].items() if k not in ("snapshot", "extracted_at")}
+            if e["event_type"] == "sticky.snapshot":
+                continue
+            attrs = {**e["attrs"], "snapshot": current}
             stale.append({**e, "attrs": attrs, "extractor_version": "threads-5",
                           "subject_id": e["subject_id"].replace(se.eras.EXTRACTOR_VERSION, "threads-5")})
         emit.emit(stale)
@@ -180,7 +185,8 @@ class ReportTests(unittest.TestCase):
         self.write([gate(1), gate(2), verdict(3)])
         stray = dict(se.thread_events([gate(1), gate(2), verdict(9)], **WHERE)[-2])
         self.assertEqual(stray["event_type"], "sticky.verdict")
-        stray = {**stray, "source": "advisory", "attrs": {**stray["attrs"], "snapshot": None}}
+        current = se.newest_markers(self.store)[(WHERE["repo"], WHERE["issue"])]
+        stray = {**stray, "source": "advisory", "attrs": {**stray["attrs"], "snapshot": current}}
         emit.emit([stray])
         self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 1)
 
