@@ -409,7 +409,10 @@ class ExtractorStampsOneMeasurement(unittest.TestCase):
     def test_a_lane_1_recap_is_not_a_gate(self):
         recap = "## Lane 1 — closing\n### Lane 3 Gate Results — H1 — PASS\n**Verdict:** PASS\n"
         events = self.events([self.gate("", body=recap, kind="discussion", by="LANE1")])
-        self.assertEqual([e["event_type"] for e in events], ["l1.discussion"])
+        # Lane-flow events only: harmonic-forge#1735's sticky.round reports what
+        # the breaker (sticky_receipt.rounds) counts, which is not this test's subject.
+        self.assertEqual([e["event_type"] for e in events
+                          if not e["event_type"].startswith("sticky.")], ["l1.discussion"])
 
     def test_a_spec_posted_as_discussion_pairs_and_resets(self):
         # Epoch-1 finding 1.

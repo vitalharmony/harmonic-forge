@@ -350,9 +350,10 @@ def record(repo: str, issue: int, verdict: str, through: int, comment_url: str) 
     canonical = _verify_comment(repo, issue, comment_url, through, verdict)
     directory = receipt_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    payload = {"repo": repo, "issue": issue, "verdict": verdict, "through": through,
-               "comment_url": canonical,
-               "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    entry = {"verdict": verdict, "through": through, "comment_url": canonical,
+             "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+             "family": "claude"}
+    payload = with_invocation(read(repo, issue), repo, issue, entry)
     handle = tempfile.NamedTemporaryFile("w", dir=directory, delete=False, suffix=".tmp")
     try:
         json.dump(payload, handle, indent=2)
@@ -363,6 +364,30 @@ def record(repo: str, issue: int, verdict: str, through: int, comment_url: str) 
     path = receipt_path(repo, issue)
     os.replace(handle.name, path)
     return path
+
+
+def with_invocation(prior: dict | None, repo: str, issue: int, entry: dict) -> dict:
+    """harmonic-forge#1735 AC3: the receipt with `entry` appended to its
+    `invocations` history (idempotent on `comment_url`; a legacy receipt with no
+    history becomes the first entry), and today's top-level fields written from
+    the newest entry, so `covered()`, the belt and `l1_post` read it unchanged."""
+    history: list[dict] = []
+    if prior:
+        listed = prior.get("invocations")
+        if isinstance(listed, list):
+            history = [e for e in listed if isinstance(e, dict)]
+        elif prior.get("comment_url"):
+            history = [{key: prior.get(key) for key in
+                        ("verdict", "through", "comment_url", "recorded_at")} | {"family": "claude"}]
+    # Pass-1 finding: a record for a URL already held replaces that entry (as
+    # main's whole-receipt overwrite did), so a corrected --verdict or --through
+    # is never dropped while the CLI reports success, and an older, higher
+    # through never outlives a newer record. Still one entry per URL.
+    history = [e for e in history if e.get("comment_url") != entry["comment_url"]] + [entry]
+    newest = history[-1]
+    return {"repo": repo, "issue": issue, "verdict": newest["verdict"],
+            "through": newest["through"], "comment_url": newest["comment_url"],
+            "recorded_at": newest["recorded_at"], "invocations": history}
 
 
 def main() -> None:

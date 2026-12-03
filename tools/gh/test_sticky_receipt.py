@@ -118,6 +118,76 @@ class RecordTests(ReceiptHome):
         self.assertTrue(sr.covered(REPO, ISSUE, 3))
 
 
+class InvocationHistoryTests(ReceiptHome):
+    """harmonic-forge#1735 AC3: the receipt keeps every verdict."""
+
+    def setUp(self):
+        super().setUp()
+        store = tempfile.TemporaryDirectory()
+        self.addCleanup(store.cleanup)
+        self.store = Path(store.name)
+        patcher = mock.patch.dict("os.environ", {"HARMONIC_FORGE_TELEMETRY_STORE": store.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _record(self, comments, through, cid):
+        def fake(path):
+            if path.endswith("/comments"):
+                return comments
+            return {"id": cid, "body": "## Sticky-wicket verdict: PATCH\n\nnarrow",
+                    "issue_url": f"https://api.github.com/repos/{REPO}/issues/{ISSUE}",
+                    "html_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-{cid}"}
+        with mock.patch.object(sr, "_gh_json", side_effect=fake):
+            return sr.record(REPO, ISSUE, "PATCH", through, f"https://github.com/x#issuecomment-{cid}")
+
+    def test_a_second_record_keeps_the_first_and_covers_with_the_newest(self):
+        """Kill check 4: a payload without `invocations` loses the first."""
+        self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
+        self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 80)
+        receipt = sr.read(REPO, ISSUE)
+        self.assertEqual([e["through"] for e in receipt["invocations"]], [3, 70])
+        self.assertEqual((receipt["through"], receipt["verdict"]), (70, "PATCH"))
+        self.assertTrue(receipt["comment_url"].endswith("issuecomment-80"))
+        self.assertTrue(sr.covered(REPO, ISSUE, 70))
+
+    def test_record_writes_no_telemetry(self):
+        """Sticky-wicket PATCH (AC3 narrowed): record writes the receipt only;
+        the extractor reads its verdicts through rule 3."""
+        self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
+        self.assertEqual(list(self.store.rglob("*.jsonl")), [])
+        self.assertFalse(hasattr(sr, "emit_verdict"))
+
+    def test_rerecording_a_url_replaces_its_entry(self):
+        """Pass-1 finding: a corrected --verdict for the same comment replaces
+        the entry (main overwrote), never a silent no-op keeping the old one."""
+        def fake(path, word):
+            if path.endswith("/comments"):
+                return [gate(1, "FAIL"), gate(3, "FAIL")]
+            return {"id": 50, "body": "## Sticky-wicket verdict: PATCH, not REFORGE",
+                    "issue_url": f"https://api.github.com/repos/{REPO}/issues/{ISSUE}",
+                    "html_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-50"}
+        for word in ("REFORGE", "PATCH"):
+            with mock.patch.object(sr, "_gh_json", side_effect=lambda p, w=word: fake(p, w)):
+                sr.record(REPO, ISSUE, word, 3, "https://github.com/x#issuecomment-50")
+        receipt = sr.read(REPO, ISSUE)
+        self.assertEqual(receipt["verdict"], "PATCH")
+        self.assertEqual([e["verdict"] for e in receipt["invocations"]], ["PATCH"])
+
+    def test_recording_the_same_verdict_twice_appends_once(self):
+        """Kill check 10: idempotent on comment_url."""
+        self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
+        self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
+        self.assertEqual(len(sr.read(REPO, ISSUE)["invocations"]), 1)
+
+    def test_a_legacy_receipt_becomes_the_first_entry(self):
+        sr.receipt_path(REPO, ISSUE).write_text(json.dumps(
+            {"repo": REPO, "issue": ISSUE, "verdict": "REFORGE", "through": 3,
+             "comment_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-40",
+             "recorded_at": "2026-11-01T00:00:00+00:00"}))
+        self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 80)
+        receipt = sr.read(REPO, ISSUE)
+        self.assertEqual([e["verdict"] for e in receipt["invocations"]], ["REFORGE", "PATCH"])
+
 class ReworkRefusalTests(ReceiptHome):
     """The call site: `l1_post --kind rework` reads the thread and refuses."""
 

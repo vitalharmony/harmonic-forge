@@ -46,6 +46,10 @@ class ExtractTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.addCleanup(self._tmp.cleanup)
         self.calls: list[str] = []
+        # harmonic-forge#1735: never read the operator's real receipts.
+        receipt = mock.patch.object(xt, "_receipt", return_value=None)
+        receipt.start()
+        self.addCleanup(receipt.stop)
 
     def _rows(self):
         return [json.loads(l) for p in sorted(self.store.rglob("*.jsonl")) for l in p.read_text().splitlines()]
@@ -56,9 +60,33 @@ class ExtractTests(unittest.TestCase):
         out = xt.run(projects, fake_get(issues, self.calls), identity, quota)
         return out, identity
 
-    def _thread(self, issue):
-        return sorted((r for r in self._rows() if r["issue"] == issue and r["source"] == "gh-thread"),
+    def _thread(self, issue, sticky=False):
+        """Lane-flow events; the harmonic-forge#1735 sticky events only when asked."""
+        return sorted((r for r in self._rows() if r["issue"] == issue and r["source"] == "gh-thread"
+                       and r["event_type"].startswith("sticky.") == sticky),
                       key=lambda r: r["ts"])
+
+    def test_a_gate_event_carries_the_gated_sha(self):
+        """harmonic-forge#1735 AC1 (kill check 1): `gate_ci.gated_sha`, and
+        no key at all when the report names none (1866's captured bodies)."""
+        body = ("## Lane 3 Gate Results — FAIL\n\n**Verdict:** FAIL\nHead-SHA: `abc1234def5678`\n\n"
+                "<!-- l1-post v1; kind=gate-result; posted-by=LANE3 -->")
+        events = xt.eras.comment_events({"id": 5, "body": body, "created_at": "2026-11-01T00:00:00Z"},
+                                        account="a", org="o", repo="o/h", issue=1)
+        self.assertEqual([(e["event_type"], e["attrs"].get("sha")) for e in events],
+                         [("gate.fail", "abc1234def5678")])
+        self._run([SimpleNamespace(name="h", repo="o/h", account="acct")], ("1866",))
+        gates = [r for r in self._thread(1866) if r["event_type"].startswith("gate.")]
+        self.assertEqual([("sha" in r["attrs"], r["extractor_version"]) for r in gates],
+                         [(False, xt.eras.EXTRACTOR_VERSION), (False, xt.eras.EXTRACTOR_VERSION)])
+
+    def test_1866_rounds_come_from_the_same_comments(self):
+        """harmonic-forge#1735 AC2: the FAIL, its answering rework (no round)
+        and the PASS are two sticky rounds; nothing is owed."""
+        self._run([SimpleNamespace(name="h", repo="o/h", account="acct")], ("1866",))
+        sticky = [r for r in self._thread(1866, sticky=True) if r["event_type"] == "sticky.round"]
+        self.assertEqual([(r["event_type"], r["attrs"]["is_pass"]) for r in sticky],
+                         [("sticky.round", False), ("sticky.round", True)])
 
     def test_1866_yields_the_14_observed_events_with_a_fail_then_pass_round(self):
         self._run([SimpleNamespace(name="h", repo="o/h", account="acct")], ("1866",))
