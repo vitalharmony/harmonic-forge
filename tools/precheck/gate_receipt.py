@@ -536,6 +536,12 @@ def spend_gate_grant(tool: dict, mode: dict, argv: list[str], fp: str) -> bool:
 
 #: harmonic-forge#1738 AC2: how many ancestors `_caller` walks before stopping.
 CALLER_DEPTH = 12
+#: Every stored caller string is capped here, as the tick caps it when printed
+#: (sticky-wicket PATCH, issuecomment-7385905043), so a backstop row stays bounded.
+CALLER_STR_MAX = 32
+#: A parent with one of these names reaps orphans on this host (pid 1, or the
+#: user's systemd manager acting as a subreaper).
+_REAPERS = ("systemd", "init")
 PROC = Path("/proc")
 
 
@@ -569,24 +575,31 @@ def _caller() -> dict:
     orphaned: bool | None = None
     with contextlib.suppress(Exception):
         pid: int | None = os.getppid()
-        orphaned = pid == 1
+        # Amended AC2 (sticky-wicket PATCH): judged once, from the caller's own
+        # parent, never overwritten by the walk. Every complete chain ends at
+        # init, so only the first hop says whether the launcher was reaped.
+        if pid == 1:
+            orphaned = True
         while pid and pid > 1 and len(chain) < CALLER_DEPTH:
             comm = _proc_read(pid, "comm")
             environ = _proc_read(pid, "environ")
+            name = comm.decode(errors="replace").strip()[:CALLER_STR_MAX] if comm is not None else None
+            if not chain and orphaned is None:
+                orphaned = None if name is None else name in _REAPERS
             chain.append({
-                "comm": comm.decode(errors="replace").strip() if comm is not None else None,
+                "comm": name,
                 "sid": (None if environ is None else any(
                     entry.startswith(b"CLAUDE_CODE_SESSION_ID=") for entry in environ.split(b"\0")))})
             parent = _ppid(pid)
             if parent is None:
-                orphaned = None
                 break
-            orphaned = parent == 1
             pid = parent
     cwd = None
     with contextlib.suppress(Exception):
-        cwd = Path.cwd().name
-    return {"chain": chain, "orphaned": orphaned, "lane": os.environ.get("LANE"), "cwd": cwd}
+        cwd = Path.cwd().name[:CALLER_STR_MAX]
+    lane = os.environ.get("LANE")
+    return {"chain": chain, "orphaned": orphaned,
+            "lane": lane[:CALLER_STR_MAX] if lane is not None else None, "cwd": cwd}
 
 
 def _log_backstop(tool: dict, mode: dict | None, fp: str | None, sid: str, reason: str) -> None:
@@ -634,7 +647,7 @@ def consume(tool_path: str, argv: list[str], preflight_cmd: str | None = None,
     # harmonic-forge#1738 AC1: a refusal in a process with no session id says so.
     sessionless = sid == NO_SESSION
     _log_backstop(tool, mode, fp, sid,
-                  "extra-moved" if moved else "no-session" if sessionless else "no-receipt")
+                  "no-session" if sessionless else "extra-moved" if moved else "no-receipt")
     command = preflight_cmd or " ".join(["python3", str(FORGE_ROOT / tool["path"]),
                                          *precheck_argv(tool, mode, list(argv))])
     unset = ("CLAUDE_CODE_SESSION_ID is unset in this process, so receipts are looked up "

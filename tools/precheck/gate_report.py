@@ -209,9 +209,9 @@ def case_key(row: dict) -> str:
     AC3): keyed by tool, mode and caller (its ancestors' names and LANE), so a
     recurring sessionless caller is one case, not one per fingerprint."""
     if row.get("outcome") == "refused-backstop" and row.get("reason") == "no-session":
-        caller = row.get("caller") or {}
-        comms = tuple(link.get("comm") for link in caller.get("chain") or [])
-        raw = f"no-session|{row.get('tool')}|{row.get('mode')}|{comms!r}|{caller.get('lane')!r}"
+        # Sticky-wicket PATCH: the key is the same normalized caller the tick
+        # prints, so two callers that print differently are never one case.
+        raw = f"no-session|{row.get('tool')}|{row.get('mode')}|{caller_text(row.get('caller'))}"
     else:
         raw = f"{row.get('session')}|{row.get('tuid')}|{row.get('outcome')}|{row.get('ts')!r}"
     return hashlib.sha256(raw.encode()).hexdigest()[:16]

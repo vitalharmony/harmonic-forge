@@ -240,6 +240,27 @@ class Report(unittest.TestCase):
         self.sessionless("ef7418d1050e0000", caller={**self.CALLER, "lane": "2"})
         self.assertEqual(len(self.run_report("--new-cases").splitlines()), 2)
 
+    def test_callers_that_print_differently_are_different_cases(self) -> None:
+        """Sticky-wicket PATCH (AC3): the key is the printed caller, so a
+        caller differing only in a sid flag, cwd or orphaned is its own case
+        and is never hidden by another being marked seen."""
+        variants = [
+            {**self.CALLER, "chain": [{"comm": "python3", "sid": False}, {"comm": "bash", "sid": True}]},
+            {**self.CALLER, "cwd": "hrse"},
+            {**self.CALLER, "orphaned": False},
+        ]
+        for variant in variants:
+            self.store_reset()
+            self.seed()
+            self.sessionless("a98843d7e6ef0000")
+            self.run_report("--new-cases", "--mark-seen")
+            self.sessionless("b98843d7e6ef0000", caller=variant, ts=self.now + 60)
+            self.assertEqual(len(self.run_report("--new-cases").splitlines()), 1, variant)
+
+    def store_reset(self) -> None:
+        import shutil  # noqa: PLC0415
+        shutil.rmtree(self.store, ignore_errors=True)
+
     def test_a_malformed_caller_is_absent_and_never_crashes(self) -> None:
         """Kill check 6."""
         self.seed()

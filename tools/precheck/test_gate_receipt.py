@@ -259,6 +259,28 @@ class SessionlessBackstop(Store):
         self.assertIn("shared no-session bucket", text)
         self.assertEqual([r["reason"] for r in self.rows()], ["no-session"])
 
+    def test_a_sessionless_refusal_whose_extra_moved_is_still_no_session(self) -> None:
+        """Sticky-wicket PATCH (amended AC1): a no-session receipt whose extra
+        binding moved still logs reason no-session."""
+        argv = ["--check", str(self.repo), "1", "main"]
+        with mock.patch.dict(os.environ, {}), \
+                mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            self.record(self.TOOL, argv, extra="old|main")
+            text = R.consume(self.TOOL, argv[1:], cwd=self.repo, extra="new|main")
+        self.assertIn("CLAUDE_CODE_SESSION_ID is unset", text)
+        self.assertEqual([r["reason"] for r in self.rows()], ["no-session"])
+
+    def test_an_oversized_lane_never_hides_the_refusal(self) -> None:
+        import sys as _sys  # noqa: PLC0415
+        _sys.path.insert(0, str(HERE))
+        import gate_report  # noqa: PLC0415
+        with mock.patch.dict(os.environ, {"LANE": "L" * 70000}):
+            self.refuse(session=None)
+        self.refuse(session=None)
+        found = [r for r in gate_report.rows() if r.get("outcome") == "refused-backstop"]
+        self.assertEqual(len(found), 2)
+
     def test_a_refusal_with_a_session_is_unchanged(self) -> None:
         text = self.refuse(session=SESSION)
         self.assertNotIn("CLAUDE_CODE_SESSION_ID", text)
@@ -300,16 +322,33 @@ class CallerWalk(unittest.TestCase):
         with mock.patch.object(R, "PROC", root), mock.patch.object(R.os, "getppid", return_value=first):
             return R._caller()
 
-    def test_a_seven_deep_chain_ending_at_ppid_1(self) -> None:
-        """Kill check 8: every link recorded, an unreadable environ is null,
-        and the walk that ends at ppid 1 is orphaned."""
+    def test_a_seven_deep_chain_with_a_live_launcher_is_not_orphaned(self) -> None:
+        """Kill check 8 as amended (sticky-wicket PATCH): every link recorded,
+        an unreadable environ is null, and a chain whose top is parented by
+        init but whose first hop is a live launcher is NOT orphaned. Judging
+        the flag per hop (the old behavior) makes this True."""
         chain = [(100 + i, 101 + i if i < 6 else 1, f"p{i}", b"A=1\0") for i in range(7)]
         chain[2] = (102, 103, "p2", None)
         found = self.walk(self.fake_proc(chain), 100)
         self.assertEqual([link["comm"] for link in found["chain"]], [f"p{i}" for i in range(7)])
         self.assertEqual(found["chain"][2]["sid"], None)
         self.assertEqual(found["chain"][0]["sid"], False)
+        self.assertIs(found["orphaned"], False)
+
+    def test_a_reaper_parent_is_orphaned(self) -> None:
+        """A direct parent of pid 1, or a direct parent that is the user's
+        systemd manager (a subreaper), is an orphan or a unit launch."""
+        self.assertIs(self.walk(self.fake_proc([]), 1)["orphaned"], True)
+        found = self.walk(self.fake_proc([(100, 1, "systemd", b"")]), 100)
         self.assertIs(found["orphaned"], True)
+
+    def test_stored_caller_strings_are_capped(self) -> None:
+        """Sticky-wicket PATCH: LANE, cwd and comm are capped when stored, so
+        an oversized LANE never makes a row the reader drops."""
+        with mock.patch.dict(os.environ, {"LANE": "L" * 70000}):
+            found = self.walk(self.fake_proc([(100, 1, "c" * 40, b"")]), 100)
+        self.assertEqual(found["lane"], "L" * R.CALLER_STR_MAX)
+        self.assertEqual(len(found["chain"][0]["comm"]), R.CALLER_STR_MAX)
 
     def test_the_walk_is_capped(self) -> None:
         chain = [(100 + i, 101 + i, f"p{i}", b"") for i in range(20)]
