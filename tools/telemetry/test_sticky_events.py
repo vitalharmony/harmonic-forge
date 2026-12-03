@@ -123,6 +123,15 @@ class VerdictDetectionTests(unittest.TestCase):
         self.assertEqual([(e["attrs"]["verdict"], e["attrs"]["detected_by"]) for e in found],
                          [("PATCH", "receipt")])
 
+    def test_the_family_comes_from_the_receipt(self):
+        """Post-verdict finding (amended AC3): the receipt entry's family is
+        the verdict's family; a verdict with no receipt entry reads claude."""
+        receipt = {"invocations": [{"verdict": "PATCH", "through": 2, "family": "astra",
+                                    "comment_url": "https://github.com/o/r/issues/7#issuecomment-3"}]}
+        found = of(run([gate(1), gate(2), verdict(3), gate(4), gate(5), verdict(6)], receipt),
+                   "sticky.verdict")
+        self.assertEqual([e["attrs"]["family"] for e in found], ["astra", "claude"])
+
     def test_a_legacy_receipt_with_no_history_is_one_entry(self):
         odd = c(3, "## Lane 1 decision\n\nWe patch it.")
         receipt = {"verdict": "PATCH", "through": 2,

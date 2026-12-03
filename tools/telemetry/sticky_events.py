@@ -148,7 +148,7 @@ def newest_markers(store: Path) -> dict[tuple[str, int], str]:
     root = Path(store) / "events"
     for path in sorted(root.rglob("*.jsonl")) if root.is_dir() else []:
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
         for line in lines:
@@ -226,7 +226,8 @@ def thread_events(comments: list[dict], *, account: Optional[str], org: Optional
         open_ids, _ = sticky_receipt._open_rounds(before, through)
         derived = _derived_through(round_ids, vid)
         recorded = by_receipt.get(vid, {}).get("through")
-        attrs = {"invocation_n": n, "family": "claude", "verdict": word,
+        family = str(by_receipt.get(vid, {}).get("family") or "claude")
+        attrs = {"invocation_n": n, "family": family, "verdict": word,
                  "round_count_at_invocation": len(open_ids), "detected_by": how,
                  "through": str(recorded if recorded is not None else (derived or "")),
                  "through_source": "receipt" if recorded is not None else "derived"}
