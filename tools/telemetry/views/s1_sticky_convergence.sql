@@ -19,7 +19,7 @@
 -- `reforge.epoch_started`.
 --
 -- AC6 reconciliation (the 52 receipt issues, extracted per issue at threads-7
--- on 2026-12-03 with `extract_threads.py --repo R --issue N`; the issue-list
+-- and again at threads-8, both on 2026-12-03, with the same result with `extract_threads.py --repo R --issue N`; the issue-list
 -- scan `--since` needs is refused by the session's gh shim, and the daily
 -- `thread_extract_job.py` covers the rolling 30 days):
 --   52 of 52 issues match the amendment's reset-aware open tail at each
