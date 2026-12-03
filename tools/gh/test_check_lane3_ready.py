@@ -1369,11 +1369,14 @@ class GateRanUnderAuthorityTests(unittest.TestCase):
                                        _comment(14, "ready-for-l3", self.T, sha=self.Y)])
 
     def test_a_blocked_report_does_not_count(self):
-        """Kill check 7: a refused ready-for-l3 at Y, Lane 3's BLOCKED (the gate
-        could not run) naming Y, and a re-posted ready-for-l3 at Y."""
-        self._refused(self.APPROVED + [_comment(13, "ready-for-l3", self.T, sha=self.Y),
-                                       _gate(14, "BLOCKED", self.Y),
-                                       _comment(15, "ready-for-l3", self.T, sha=self.Y)])
+        """Kill check 7 (K10): Lane 3's BLOCKED (the gate could not run) on the
+        authority's own SHA X, then a ready-for-l3 at Y. Since D109 only a
+        report on X can count, so the BLOCKED must sit on X for the verdict
+        filter to be what refuses; the FAIL control on X carries."""
+        self._refused(self.APPROVED + [_gate(13, "BLOCKED", self.X),
+                                       _comment(14, "ready-for-l3", self.T, sha=self.Y)])
+        self._carried(self.APPROVED + [_gate(13, "FAIL", self.X),
+                                       _comment(14, "ready-for-l3", self.T, sha=self.Y)])
 
     def test_a_report_for_another_sha_does_not_count(self):
         """Kill check 8: a FAIL naming Z, with no ready-for-l3 at Z."""
