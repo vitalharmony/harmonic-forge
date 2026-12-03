@@ -827,8 +827,14 @@ class SpecAndRetestAdmissionTests(_Fixture):
         self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), l1("discussion"),
                                         retest(101, self.branch_sha)), "l1.retest")
 
+    def test_retest_naming_no_unruled_report_does_not_clear(self):
+        # Kill check 2 (epoch-1 PATCH): the retest names 999, which is no
+        # unruled report; dropping the `gate-result=` id match clears 101.
+        self.assertEqual(self.marker_of(L2D, gate("FAIL", self.branch_sha), retest(999, self.branch_sha)),
+                         "l3.gate-result")
+
     def test_retest_naming_an_older_gate_report_exits_4(self):
-        # Kill check 2: dropping the `gate-result=` id match admits it.
+        # Since the epoch-1 PATCH the retest clears 101 and 102 still blocks.
         self.thread(L2D, gate("FAIL", self.branch_sha), gate("FAIL", self.branch_sha),
                     retest(101, self.branch_sha))
         self.assertEqual(lane1_rebase.newest_lane_marker("/x", ISSUE), "l3.gate-result")
