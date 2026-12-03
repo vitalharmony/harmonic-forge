@@ -29,14 +29,19 @@ def digest(value: str | None) -> str | None:
 
 def row(outcome: str, *, tool: str | None = None, mode: str | None = None, klass: str | None = None,
         fp: str | None = None, sid: str = "", tuid: str | None = None, exit: int | None = None,
-        reason: str | None = None, now: float | None = None, hashed: bool = False) -> dict:
+        reason: str | None = None, now: float | None = None, hashed: bool = False,
+        caller: dict | None = None) -> dict:
     """`hashed`: `sid` and `tuid` are already digests (the recorder copies them
-    from the gate row it joins)."""
-    return {"ts": time.time() if now is None else now, "outcome": outcome, "tool": tool,
-            "mode": mode, "class": klass, "fp": fp[:12] if fp else None,
-            "session": (sid or None) if hashed else digest(sid),
-            "tuid": (tuid or None) if hashed else digest(tuid),
-            "exit": exit, "reason": reason}
+    from the gate row it joins). `caller` (harmonic-forge#1738 AC2): a backstop
+    refusal's process ancestry, included only when given."""
+    out = {"ts": time.time() if now is None else now, "outcome": outcome, "tool": tool,
+           "mode": mode, "class": klass, "fp": fp[:12] if fp else None,
+           "session": (sid or None) if hashed else digest(sid),
+           "tuid": (tuid or None) if hashed else digest(tuid),
+           "exit": exit, "reason": reason}
+    if caller is not None:
+        out["caller"] = caller
+    return out
 
 
 def append(path: Path, data: dict) -> None:
