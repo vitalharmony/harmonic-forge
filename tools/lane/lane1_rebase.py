@@ -268,9 +268,8 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None) ->
                 newest = "l1.retest"
                 unruled = None
             continue
-        # A Lane 3 spec after an unruled report does not hide it (AC1).
-        if lane == "l3" and detail == "spec" and unruled is not None:
-            continue
+        # A Lane 3 spec after an unruled report does not hide it (AC1): the
+        # fold's return reads `unruled`, not the newest marker.
         # sticky-wicket PATCH (F1018 pass 2): Lane 1's own posts after the
         # L2D (ready-for-l3, AE, sweep, discussion) do not change the
         # branch's state -- an AE on the old SHA carries forward (R-0209,

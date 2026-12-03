@@ -1518,6 +1518,17 @@ class RetestRoundTests(unittest.TestCase):
         self.assertIn(retest["html_url"], message)
         self._refused(self.APPROVED + [{**retest, "id": 14}], self.X)
 
+    def test_a_retest_behind_a_fenced_footer_ends_the_ae_at_its_own_sha(self):
+        """The round-artifact check's first-match `FOOTER_KIND` reads an
+        earlier fenced `kind=discussion` footer; `may_be(retest)` still sees
+        the retest's own visible footer, so the AE at its own SHA ends."""
+        body = ("## Retest\n\nQuoted:\n\n```\n<!-- l1-post v1; kind=discussion -->\n```\n\n"
+                f"<!-- l1-post v1; kind=retest; sha={self.X}; gate-result=13 -->")
+        retest = {**self._retest(14), "body": body}
+        self.assertEqual(c.FOOTER_KIND.search(body).group(1), "discussion")
+        message = self._refused(self.APPROVED + [retest], self.X)
+        self.assertIn(retest["html_url"], message)
+
     def test_an_edited_retest_ends_a_tier_r_sweep(self):
         import hashlib  # noqa: PLC0415
         prefix = "## Retest\n\n**Finding:** TC3"
