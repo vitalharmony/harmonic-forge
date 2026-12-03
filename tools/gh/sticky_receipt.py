@@ -286,10 +286,41 @@ def gate_pair(comments: list[dict], pair: tuple[int, int]) -> bool:
     return pair[0] in gates and pair[1] in gates
 
 
+#: harmonic-forge#1736 AC2: the families whose verdict clears a repeat fire.
+XF_FAMILIES = ("astra", "operator")
+
+
+def invocations(receipt: dict | None) -> list[dict]:
+    """The receipt's recorded verdicts, oldest first (harmonic-forge#1735's
+    `invocations`; a legacy single-verdict receipt is one entry)."""
+    if not receipt:
+        return []
+    listed = receipt.get("invocations")
+    if isinstance(listed, list):
+        return [e for e in listed if isinstance(e, dict) and e.get("verdict") in VERDICTS]
+    if receipt.get("verdict") in VERDICTS:
+        return [{key: receipt.get(key) for key in
+                 ("verdict", "through", "comment_url", "recorded_at")} | {"family": "claude"}]
+    return []
+
+
+def is_repeat(receipt: dict | None, newer: int) -> bool:
+    """harmonic-forge#1736 AC1: the pair ending at round ``newer`` is a repeat
+    fire when the receipt already holds a verdict recorded through an earlier
+    round. A first fire, and the record that answers it, are unchanged."""
+    return any(int(e.get("through") or 0) < newer for e in invocations(receipt))
+
+
 def covered(repo: str, issue: int, newer: int) -> bool:
+    """A verdict through ``newer`` exists; on a repeat fire (AC2) the newest
+    such verdict must be Astra's or the operator's, never same-family."""
     receipt = read(repo, issue)
-    return bool(receipt and receipt.get("verdict") in VERDICTS
-                and int(receipt.get("through") or 0) >= newer)
+    covering = [e for e in invocations(receipt) if int(e.get("through") or 0) >= newer]
+    if not covering:
+        return False
+    if is_repeat(receipt, newer):
+        return covering[-1].get("family") in XF_FAMILIES
+    return True
 
 
 def refusal(repo: str, issue: int, comments: list[dict], *, kind: str | None = None,
@@ -308,11 +339,30 @@ def refusal(repo: str, issue: int, comments: list[dict], *, kind: str | None = N
     older, newer = pair
     rounds_named = (f"issuecomment-{older} and this {kind}" if older == newer
                     else f"issuecomment-{older}, issuecomment-{newer}")
+    if is_repeat(receipt, newer):
+        return repeat_refusal(repo, issue, rounds_named, newer)
     return (f"{repo}#{issue}: two consecutive non-PASS rounds (gate results or Lane 1 "
             f"reworks: {rounds_named}), so sticky-wicket is owed first "
             "(3-lane-protocol.md's countable trigger). Run the sticky-wicket agent, post its "
             "verdict, then:\n  python3 ~/harmonic-forge/tools/gh/sticky_receipt.py record "
             f"--repo {repo} --issue {issue} --verdict <PATCH|REFORGE> --through {newer} "
+            "--comment-url <the posted verdict's URL>")
+
+
+def repeat_refusal(repo: str, issue: int, rounds_named: str, newer: int) -> str:
+    """AC2: the refusal text for a repeat fire names the cross-family step."""
+    sticky = (f"python3 ~/harmonic-forge/tools/lane/build_cross_family_brief.py --sticky --repo {repo} "
+              f"--issue {issue} --head <PR head> --through {newer} --repo-dir <checkout> --out <brief>")
+    call = ("CROSS_FAMILY_VERIFY_MODEL=$(python3 ~/harmonic-forge/tools/models/resolve_model.py astra) "
+            "~/harmonic-forge/tools/lane/cross_family_call.sh --caller claude --families 2 --posture verify "
+            f"--brief <brief> --cwd <checkout> --out <envelope> --issue {repo}#{issue}")
+    return (f"{repo}#{issue}: two consecutive non-PASS rounds ({rounds_named}) fired sticky-wicket "
+            "again on an issue that already holds a verdict, so this repeat is decided by Astra's "
+            "binding cross-family verdict, never the same family (harmonic-forge#1736). Run the "
+            f"sticky-wicket agent for its verdict, then build the brief:\n  {sticky}\nmake the call:\n"
+            f"  {call}\npost Astra's verdict, then:\n  python3 ~/harmonic-forge/tools/gh/sticky_receipt.py "
+            f"record --repo {repo} --issue {issue} --through {newer} --pr <PR number> --repo-dir <checkout> "
+            "--envelope <envelope> --brief <brief> --same-family-verdict <PATCH|REFORGE> "
             "--comment-url <the posted verdict's URL>")
 
 
@@ -347,13 +397,25 @@ def record(repo: str, issue: int, verdict: str, through: int, comment_url: str) 
     if open_ids and through != open_ids[-1]:
         raise SystemExit(f"sticky-receipt: --through must be the newest round, "
                          f"issuecomment-{open_ids[-1]}, not issuecomment-{through}")
+    if is_repeat(read(repo, issue), through):
+        # AC1/AC3: a repeat is recorded only from Astra's envelope or the
+        # operator's ruling; a same-family record would also rewrite history.
+        raise SystemExit(f"sticky-receipt: {repo}#{issue} already holds a sticky-wicket verdict through "
+                         f"an earlier round, so issuecomment-{through} is a repeat fire: record it with "
+                         "--envelope/--brief (Astra, harmonic-forge#1736), never a same-family --verdict")
     canonical = _verify_comment(repo, issue, comment_url, through, verdict)
+    entry = {"verdict": verdict, "through": through, "comment_url": canonical,
+             "recorded_at": _now(), "family": "claude"}
+    return _write(repo, issue, with_invocation(read(repo, issue), repo, issue, entry))
+
+
+def _now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _write(repo: str, issue: int, payload: dict) -> Path:
     directory = receipt_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    entry = {"verdict": verdict, "through": through, "comment_url": canonical,
-             "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-             "family": "claude"}
-    payload = with_invocation(read(repo, issue), repo, issue, entry)
     handle = tempfile.NamedTemporaryFile("w", dir=directory, delete=False, suffix=".tmp")
     try:
         json.dump(payload, handle, indent=2)
@@ -385,9 +447,225 @@ def with_invocation(prior: dict | None, repo: str, issue: int, entry: dict) -> d
     # through never outlives a newer record. Still one entry per URL.
     history = [e for e in history if e.get("comment_url") != entry["comment_url"]] + [entry]
     newest = history[-1]
-    return {"repo": repo, "issue": issue, "verdict": newest["verdict"],
-            "through": newest["through"], "comment_url": newest["comment_url"],
-            "recorded_at": newest["recorded_at"], "invocations": history}
+    payload = {"repo": repo, "issue": issue, "verdict": newest["verdict"],
+               "through": newest["through"], "comment_url": newest["comment_url"],
+               "recorded_at": newest["recorded_at"], "invocations": history}
+    if prior and isinstance(prior.get("refused"), list):
+        payload["refused"] = prior["refused"]
+    return payload
+
+
+#: AC3: the one decisive assumption's verdict maps to the sticky verdict;
+#: `uncheckable` (or anything else) is no verdict and goes to AC6.
+XF_VERDICT = {"refuted": "PATCH", "confirmed": "REFORGE"}
+TOOL_PATH = "tools/gh/sticky_receipt.py"
+
+
+def _lane_path() -> None:
+    lane = str(Path(__file__).resolve().parent.parent / "lane")
+    if lane not in sys.path:
+        sys.path.insert(0, lane)
+
+
+def emit_event(repo: str, issue: int, event_type: str, subject: str, attrs: dict) -> None:
+    """AC4/AC6: one best-effort telemetry event, ids and words only. Any
+    exception but KeyboardInterrupt is printed and never changes the outcome."""
+    try:
+        telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
+        if telemetry not in sys.path:
+            sys.path.insert(0, telemetry)
+        import archive  # noqa: PLC0415
+        import emit as telemetry_emit  # noqa: PLC0415
+        origin = archive.origin_for_repo(repo)
+        event = {
+            "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "source": "advisory", "repo": repo, "issue": issue,
+            "account": origin.account, "org": origin.org, "actor": "advisory:sticky-wicket",
+            "event_type": event_type, "subject_kind": "issue",
+            "subject_id": f"{event_type}:{repo}#{issue}:{subject}", "provenance": "manual",
+            "attrs": attrs,
+        }
+        counts = telemetry_emit.emit([event])
+        if counts.get("rejected"):
+            print(f"sticky-receipt: {event_type} telemetry rejected: {counts['rejected']}", file=sys.stderr)
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # noqa: BLE001 - telemetry never changes the outcome
+        print(f"sticky-receipt: {event_type} telemetry not written: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+
+
+def _comment_epoch(listed: list[dict], cid: int) -> float:
+    for comment in listed:
+        if int(comment.get("id") or 0) == cid:
+            stamp = str(comment.get("created_at") or "")
+            try:
+                return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=datetime.timezone.utc).timestamp()
+            except ValueError:
+                break
+    raise SystemExit(f"sticky-receipt: issuecomment-{cid}'s time cannot be read")
+
+
+def pr_head(repo: str, issue: int, pr: int) -> str:
+    """AC3: the head an envelope must match is the issue's open PR branch head,
+    read from the PR itself, never typed: the PR is open on ``repo`` and its
+    title or body names the issue."""
+    data = _gh_json(f"repos/{repo}/pulls/{pr}")
+    if not isinstance(data, dict) or data.get("state") != "open":
+        raise SystemExit(f"sticky-receipt: {repo} PR #{pr} is not an open pull request")
+    base = (data.get("base") or {}).get("repo") or {}
+    if str(base.get("full_name") or "").lower() != repo.lower():
+        raise SystemExit(f"sticky-receipt: PR #{pr} is not on {repo}")
+    name = repo.split("/", 1)[1]
+    text = f"{data.get('title') or ''}\n{data.get('body') or ''}"
+    if not re.search(rf"(?<![\w/#-])(?:{re.escape(name)})?#{issue}\b", text):
+        raise SystemExit(f"sticky-receipt: PR #{pr}'s title and body do not name {repo}#{issue}")
+    head = str((data.get("head") or {}).get("sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise SystemExit(f"sticky-receipt: PR #{pr} has no readable head SHA")
+    return head
+
+
+def _preclose_call_ids(repo: str, issue: int) -> set[str]:
+    """Every cross-family call id the preclose ledger holds for this issue."""
+    import preclose_check  # noqa: PLC0415
+    import preclose_passes  # noqa: PLC0415
+    prior = preclose_check.find_receipt(repo, issue) or {}
+    ids = {str(e.get("cross_family_call_id")) for e in preclose_passes.history(prior)
+           if e.get("cross_family_call_id")}
+    check = prior.get("post_verdict_check") if isinstance(prior.get("post_verdict_check"), dict) else {}
+    ids |= {str(check.get("call_id"))} if check.get("call_id") else set()
+    ids |= {str(c) for c in (check.get("superseded_call_ids") or []) if c}
+    return ids
+
+
+def known_call_ids(receipt: dict | None, repo: str, issue: int) -> set[str]:
+    ids = {str(e.get("call_id")) for e in invocations(receipt) if e.get("call_id")}
+    ids |= {str(e.get("call_id")) for e in (receipt or {}).get("refused") or []
+            if isinstance(e, dict) and e.get("call_id")}
+    return ids | _preclose_call_ids(repo, issue)
+
+
+def _repeat_round(repo: str, issue: int, through: int) -> tuple[list[dict], dict | None]:
+    """The checks every repeat-fire record shares: ``through`` is the newest
+    open round, and the receipt holds a verdict through an earlier round."""
+    comments = _gh_json(f"repos/{repo}/issues/{issue}/comments")
+    listed = comments if isinstance(comments, list) else []
+    if through not in {cid for cid, _, _ in rounds(listed)}:
+        raise SystemExit(f"sticky-receipt: issuecomment-{through} is not a round on {repo}#{issue}")
+    open_ids, _ = _open_rounds(listed, None)
+    if open_ids and through != open_ids[-1]:
+        raise SystemExit(f"sticky-receipt: --through must be the newest round, "
+                         f"issuecomment-{open_ids[-1]}, not issuecomment-{through}")
+    receipt = read(repo, issue)
+    if not is_repeat(receipt, through):
+        raise SystemExit(f"sticky-receipt: issuecomment-{through} is a first sticky-wicket fire on "
+                         f"{repo}#{issue}; record it with the same-family --verdict (harmonic-forge#1736 AC1)")
+    return listed, receipt
+
+
+def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str, envelope: str,
+              brief: str, same_family: str, comment_url: str | None) -> tuple[int, str]:
+    """AC3/AC4/AC6: record a repeat fire from Astra's envelope. Returns
+    (exit status, message): 0 recorded, 2 a `refused` entry written."""
+    _lane_path()
+    import build_cross_family_brief as builder  # noqa: PLC0415
+    import xf_envelope  # noqa: PLC0415
+    listed, receipt = _repeat_round(repo, issue, through)
+    head = pr_head(repo, issue, pr)
+    given = Path(brief).read_bytes()
+    try:
+        rebuilt = builder.sticky_brief(repo, issue, head, through, repo_dir).encode("utf-8")
+    except (ValueError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"sticky-receipt: the brief cannot be rebuilt: {exc}")
+    if rebuilt != given:
+        raise SystemExit(f"sticky-receipt: {brief} is not the brief build_cross_family_brief.py --sticky "
+                         f"builds for {repo}#{issue} at {head[:12]} through issuecomment-{through}")
+    models = str(Path(__file__).resolve().parent.parent / "models")
+    if models not in sys.path:
+        sys.path.insert(0, models)
+    import resolve_model  # noqa: PLC0415
+    try:
+        astra = resolve_model.resolve("astra")
+    except (KeyError, LookupError, OSError) as exc:
+        raise SystemExit(f"sticky-receipt: the Astra model cannot be resolved: {exc}")
+    item = xf_envelope.require_sticky_envelope(
+        envelope, repo=repo, issue=issue, head_sha=head, after=_comment_epoch(listed, through),
+        known_call_ids=known_call_ids(receipt, repo, issue), astra_model=astra,
+        brief_sha256=xf_envelope.file_sha256(brief))
+    call = str(item["binding"]["call_id"])
+    word = (item.get("report") or {}).get("assumptions", [{}])[0].get("verdict") \
+        if item.get("status") == "ok" else None
+    verdict = XF_VERDICT.get(str(word or ""))
+    if verdict is None:
+        return record_refused(repo, issue, through, call, str(item.get("status")), str(word or ""))
+    canonical = _verify_comment(repo, issue, str(comment_url), through, verdict)
+    report = item.get("report") or {}
+    entry = {"verdict": verdict, "through": through, "comment_url": canonical,
+             "recorded_at": _now(), "family": "astra", "call_id": call,
+             "envelope_sha256": xf_envelope.digest(envelope, "sticky-receipt"),
+             "verify_model": astra, "same_family_verdict": same_family,
+             "summary": str(report.get("summary") or ""),
+             "findings": report.get("findings") if isinstance(report.get("findings"), list) else []}
+    payload = with_invocation(receipt, repo, issue, entry)
+    path = _write(repo, issue, payload)
+    n = len(payload["invocations"])
+    if same_family != verdict:
+        emit_event(repo, issue, "sticky.disagreement", str(n),
+                   {"invocation_n": n, "claude_verdict": same_family, "astra_verdict": verdict})
+    return 0, (f"sticky-receipt: Astra's {verdict} recorded for {repo}#{issue} through "
+               f"issuecomment-{through} (call {call}; same-family {same_family})\n  {path}")
+
+
+def record_refused(repo: str, issue: int, through: int, call: str, status: str,
+                   word: str) -> tuple[int, str]:
+    """AC6: the call yielded no usable verdict. Writes a `refused` entry and
+    never falls back to a same-family verdict; only the operator passes it."""
+    receipt = read(repo, issue) or {"repo": repo, "issue": issue}
+    refused = [e for e in receipt.get("refused") or [] if isinstance(e, dict)]
+    refused.append({"through": through, "call_id": call, "status": status,
+                    "verdict_word": word, "recorded_at": _now()})
+    _write(repo, issue, {**receipt, "refused": refused})
+    emit_event(repo, issue, "sticky.xf_refused", call,
+               {"through": str(through), "call_id": call, "status": status, "verdict_word": word})
+    key = f"#{issue}"
+    return 2, (f"sticky-receipt: Astra's call {call} gave no usable verdict (status {status!r}, "
+               f"assumption verdict {word or 'none'!r}); a refused entry is recorded for {repo}{key} "
+               f"through issuecomment-{through}. It never falls back to the same family. The "
+               "operator decides it: run `sticky_receipt.py record --operator-ruling --repo "
+               f"{repo} --issue {issue} --through {through} --verdict <PATCH|REFORGE> --comment-url "
+               "<posted ruling>`; the precheck gate refuses it with a refusal id, which only the "
+               "operator's `FORCE <KEY> gate <refusal-id>` line releases (harmonic-forge#1736 AC6).")
+
+
+def record_operator(repo: str, issue: int, through: int, verdict: str | None,
+                    comment_url: str | None, *, dry_run: bool) -> tuple[int, str]:
+    """AC6: the operator's ruling on a repeat fire whose call was refused.
+    Precheck-gated: the real run proceeds only on the operator's FORCE gate
+    grant for this exact call; no precheck form writes a receipt."""
+    if not verdict or not comment_url:
+        raise SystemExit("sticky-receipt: --operator-ruling needs --verdict and --comment-url")
+    _listed, receipt = _repeat_round(repo, issue, through)
+    refused = [e for e in (receipt or {}).get("refused") or []
+               if isinstance(e, dict) and int(e.get("through") or 0) == through]
+    if not refused:
+        raise SystemExit(f"sticky-receipt: no refused cross-family call is recorded for {repo}#{issue} "
+                         f"through issuecomment-{through}; the operator's ruling follows one (AC6)")
+    canonical = _verify_comment(repo, issue, comment_url, through, verdict)
+    if dry_run:
+        return 0, (f"sticky-receipt: --operator-ruling preconditions hold for {repo}#{issue} through "
+                   f"issuecomment-{through} ({len(refused)} refused call(s)); nothing written")
+    import _preflight  # noqa: PLC0415
+    refusal = _preflight.require(TOOL_PATH, sys.argv[1:])
+    if refusal:
+        raise SystemExit(f"sticky-receipt: {refusal}")
+    entry = {"verdict": verdict, "through": through, "comment_url": canonical,
+             "recorded_at": _now(), "family": "operator",
+             "refused_call_ids": [str(e.get("call_id")) for e in refused]}
+    path = _write(repo, issue, with_invocation(receipt, repo, issue, entry))
+    return 0, (f"sticky-receipt: the operator's {verdict} recorded for {repo}#{issue} through "
+               f"issuecomment-{through}\n  {path}")
 
 
 def main() -> None:
@@ -396,15 +674,51 @@ def main() -> None:
     rec = sub.add_parser("record", help="Record the sticky-wicket verdict through a round.")
     rec.add_argument("--repo", required=True)
     rec.add_argument("--issue", type=int, required=True)
-    rec.add_argument("--verdict", required=True, choices=VERDICTS)
+    rec.add_argument("--verdict", choices=VERDICTS,
+                     help="A first fire's same-family verdict, or the operator's ruling.")
     rec.add_argument("--through", type=int, required=True,
                      help="The newest round's comment id (a gate result or a Lane 1 rework) the verdict covers.")
-    rec.add_argument("--comment-url", required=True,
+    rec.add_argument("--comment-url",
                      help="The posted sticky-wicket report on the same issue.")
+    xf = rec.add_argument_group("repeat fire (harmonic-forge#1736)")
+    xf.add_argument("--envelope", help="Astra's cross_family_call.sh envelope (AC3).")
+    xf.add_argument("--brief", help="The build_cross_family_brief.py --sticky brief it read.")
+    xf.add_argument("--same-family-verdict", choices=VERDICTS,
+                    help="The same-family agent's verdict for this repeat (AC4).")
+    xf.add_argument("--pr", type=int, help="The issue's open PR, whose head the envelope must match.")
+    xf.add_argument("--repo-dir", help="A checkout holding the PR head, to rebuild the brief.")
+    xf.add_argument("--operator-ruling", action="store_true",
+                    help="AC6: record the operator's ruling after a refused call; released only by "
+                         "the operator's FORCE <KEY> gate <refusal-id> line.")
+    xf.add_argument("--dry-run", action="store_true",
+                    help="With --operator-ruling: check its preconditions and write nothing.")
     args = parser.parse_args()
-    path = record(args.repo, args.issue, args.verdict, args.through, args.comment_url)
-    print(f"sticky-receipt: {args.verdict} recorded for {args.repo}#{args.issue} through "
-          f"issuecomment-{args.through}\n  {path}")
+    if args.operator_ruling:
+        status, message = record_operator(args.repo, args.issue, args.through, args.verdict,
+                                          args.comment_url, dry_run=args.dry_run)
+    elif args.envelope or args.brief:
+        if args.verdict:
+            raise SystemExit("sticky-receipt: a repeat fire's verdict is read from the envelope, "
+                             "never typed; drop --verdict")
+        missing = [flag for flag, value in (("--envelope", args.envelope), ("--brief", args.brief),
+                                            ("--pr", args.pr), ("--repo-dir", args.repo_dir),
+                                            ("--same-family-verdict", args.same_family_verdict),
+                                            ("--comment-url", args.comment_url)) if not value]
+        if missing:
+            raise SystemExit(f"sticky-receipt: a repeat-fire record needs {', '.join(missing)}")
+        status, message = record_xf(args.repo, args.issue, args.through, pr=args.pr,
+                                    repo_dir=args.repo_dir, envelope=args.envelope, brief=args.brief,
+                                    same_family=args.same_family_verdict, comment_url=args.comment_url)
+    else:
+        if args.dry_run:
+            raise SystemExit("sticky-receipt: --dry-run applies only with --operator-ruling")
+        if not args.verdict or not args.comment_url:
+            raise SystemExit("sticky-receipt: record needs --verdict and --comment-url")
+        path = record(args.repo, args.issue, args.verdict, args.through, args.comment_url)
+        status, message = 0, (f"sticky-receipt: {args.verdict} recorded for {args.repo}#{args.issue} "
+                              f"through issuecomment-{args.through}\n  {path}")
+    print(message, file=sys.stderr if status else sys.stdout)
+    raise SystemExit(status)
 
 
 if __name__ == "__main__":

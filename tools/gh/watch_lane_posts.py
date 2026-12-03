@@ -629,6 +629,9 @@ PLAN_FIRST_OWES = "plan"
 #: The value a Lane 1 `gate-result` renders instead of `OWES["l1"]["gate-result"]`
 #: when `_sticky_wicket_owed` holds (harmonic-forge#997, #1099).
 STICKY_OWES = "sticky-wicket"
+#: harmonic-forge#1736 AC2: a repeat fire (the receipt already holds a verdict
+#: through an earlier round) is decided by Astra's binding cross-family verdict.
+STICKY_XF_OWES = "sticky-wicket-xf"
 
 #: harmonic-forge#1564. A recorded R-0352 deferral whose trigger an operator
 #: comment may have fired: a Lane 1 queue item like the sticky-wicket one, not
@@ -654,6 +657,20 @@ RELEASE_RE = re.compile(r"(?i)^go(\s+(?:[a-z]\d*|#?\d+))?[.!]?$")
 #: thread shows no deferral comment yet is kept this long: a just-filed issue
 #: can read as an empty thread before its comment count catches up.
 DEFERRAL_NO_ANCHOR_GRACE = dt.timedelta(seconds=300)
+
+
+def _sticky_owes(repo: str, issue: int, comments: list[dict]) -> str | None:
+    """The owed value for an uncovered sticky-wicket trigger, or None:
+    `sticky-wicket-xf` on a repeat fire (harmonic-forge#1736 AC2), else
+    `sticky-wicket`."""
+    if not _sticky_wicket_owed(repo, issue, comments):
+        return None
+    import sticky_receipt  # noqa: PLC0415 -- imports this module; deferred to break the cycle
+
+    # An owed pair always lies after the receipt's `through`, so any recorded
+    # verdict is through an earlier round: the pair is a repeat fire.
+    receipt = sticky_receipt.read(repo, issue)
+    return STICKY_XF_OWES if sticky_receipt.invocations(receipt) else STICKY_OWES
 
 
 def _sticky_wicket_owed(repo: str, issue: int, comments: list[dict]) -> bool:
@@ -1885,7 +1902,7 @@ def discover_queue(repo: str, lane: str,
             fetch_failed = True
             failed_issues.add(issue)
             continue
-        sticky = lane == "l1" and _sticky_wicket_owed(repo, issue, comments)
+        sticky = _sticky_owes(repo, issue, comments) if lane == "l1" else None
         for comment in comments:
             # harmonic-forge#579 introduced the `None` (failed) vs `[]`
             # (genuinely zero) distinction this loop now depends on; #602
@@ -1919,7 +1936,7 @@ def discover_queue(repo: str, lane: str,
                     marker_ids[issue] = trigger_id
         if not last_kind:
             if sticky:
-                queued[issue] = f"gate-result owes={STICKY_OWES}"
+                queued[issue] = f"gate-result owes={sticky}"
                 if marker_ids is not None:
                     marker_ids[issue] = newest_id
             continue
@@ -1935,7 +1952,7 @@ def discover_queue(repo: str, lane: str,
             # every tick until a receipt covers it. Owed plan/spec reviews win, so
             # the trigger never hides them.
             if sticky:
-                queued[issue] = f"gate-result owes={STICKY_OWES}"
+                queued[issue] = f"gate-result owes={sticky}"
                 if marker_ids is not None:
                     marker_ids[issue] = newest_id
             continue
@@ -1945,11 +1962,11 @@ def discover_queue(repo: str, lane: str,
             # An uncovered sticky-wicket trigger still does (F1099 preclose
             # survivor 1: a BLOCKED newest after a FAIL must not drop it).
             if sticky:
-                queued[issue] = f"gate-result owes={STICKY_OWES}"
+                queued[issue] = f"gate-result owes={sticky}"
                 if marker_ids is not None:
                     marker_ids[issue] = newest_id
             continue
-        owes = (STICKY_OWES if kind == "gate-result" and sticky
+        owes = (sticky if kind == "gate-result" and sticky
                 else _queue_owes(lane, kind, last_body))
         queued[issue] = f"{kind} owes={owes}"
         if marker_ids is not None:

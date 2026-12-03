@@ -141,14 +141,35 @@ class InvocationHistoryTests(ReceiptHome):
             return sr.record(REPO, ISSUE, "PATCH", through, f"https://github.com/x#issuecomment-{cid}")
 
     def test_a_second_record_keeps_the_first_and_covers_with_the_newest(self):
-        """Kill check 4: a payload without `invocations` loses the first."""
+        """Kill check 4: a payload without `invocations` loses the first. The
+        second verdict is a repeat fire, so it is Astra's (harmonic-forge#1736)."""
         self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
-        self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 80)
+        entry = {"verdict": "PATCH", "through": 70, "family": "astra",
+                 "comment_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-80",
+                 "recorded_at": "2026-12-03T00:00:00+00:00"}
+        sr._write(REPO, ISSUE, sr.with_invocation(sr.read(REPO, ISSUE), REPO, ISSUE, entry))
         receipt = sr.read(REPO, ISSUE)
         self.assertEqual([e["through"] for e in receipt["invocations"]], [3, 70])
         self.assertEqual((receipt["through"], receipt["verdict"]), (70, "PATCH"))
         self.assertTrue(receipt["comment_url"].endswith("issuecomment-80"))
         self.assertTrue(sr.covered(REPO, ISSUE, 70))
+
+    def test_a_same_family_record_of_a_repeat_fire_is_refused(self):
+        """harmonic-forge#1736 AC1: a second fire is recorded only from Astra's
+        envelope or the operator's ruling, never a same-family --verdict."""
+        self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
+        with self.assertRaises(SystemExit) as raised:
+            self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 80)
+        self.assertIn("repeat fire", str(raised.exception))
+        self.assertEqual(len(sr.read(REPO, ISSUE)["invocations"]), 1)
+
+    def test_reusing_the_first_url_cannot_rewrite_a_repeat_as_a_first_fire(self):
+        """Hostile-author: re-recording the first fire's URL through the new
+        round would replace the only entry and erase the history."""
+        self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
+        with self.assertRaises(SystemExit):
+            self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 50)
+        self.assertEqual([e["through"] for e in sr.read(REPO, ISSUE)["invocations"]], [3])
 
     def test_record_writes_no_telemetry(self):
         """Sticky-wicket PATCH (AC3 narrowed): record writes the receipt only;
@@ -184,9 +205,11 @@ class InvocationHistoryTests(ReceiptHome):
             {"repo": REPO, "issue": ISSUE, "verdict": "REFORGE", "through": 3,
              "comment_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-40",
              "recorded_at": "2026-11-01T00:00:00+00:00"}))
-        self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 80)
         receipt = sr.read(REPO, ISSUE)
-        self.assertEqual([e["verdict"] for e in receipt["invocations"]], ["REFORGE", "PATCH"])
+        self.assertEqual([e["verdict"] for e in sr.invocations(receipt)], ["REFORGE"])
+        self.assertTrue(sr.is_repeat(receipt, 70))
+        with self.assertRaises(SystemExit):
+            self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 80)
 
 class ReworkRefusalTests(ReceiptHome):
     """The call site: `l1_post --kind rework` reads the thread and refuses."""
