@@ -51,6 +51,7 @@ for _p in (str(HERE), str(HERE.parent / "onboard")):
 
 import emit  # noqa: E402
 import eras  # noqa: E402
+import sticky_events  # noqa: E402  (harmonic-forge#1735)
 
 #: path -> list of decoded JSON pages. Injected in tests.
 RestGet = Callable[[str], list[Any]]
@@ -226,8 +227,14 @@ def pair_gates_with_specs(comments: list[dict[str, Any]], events: list[dict[str,
             attrs[f"blocked_{cls}"] = sum(1 for k in ids if results.get(k) == "blocked")
 
 
+def _receipt(repo: str, number: int) -> Optional[dict]:
+    """The local sticky-wicket receipt, read for its `comment_url`s (AC2 rule 3)."""
+    return sticky_events.sticky_receipt.read(repo, number)
+
+
 def issue_events(repo: str, number: int, get: RestGet, *, account: Optional[str],
-                 org: Optional[str]) -> list[dict[str, Any]]:
+                 org: Optional[str], receipt: Callable[[str, int], Optional[dict]] = _receipt,
+                 ) -> list[dict[str, Any]]:
     where = {"account": account, "org": org, "repo": repo, "issue": number}
     events: list[dict[str, Any]] = []
     comments: list[dict[str, Any]] = []
@@ -236,6 +243,9 @@ def issue_events(repo: str, number: int, get: RestGet, *, account: Optional[str]
             comments.append(comment)
             events.extend(eras.comment_events(comment, **where))
     pair_gates_with_specs(comments, events)
+    # harmonic-forge#1735 AC2: thread-level sticky-wicket events, counted with
+    # sticky_receipt's own rounds/owed from the comments already fetched.
+    events.extend(sticky_events.thread_events(comments, receipt=receipt(repo, number), **where))
     for page in get(f"repos/{repo}/issues/{number}/timeline?per_page=100"):
         for item in page:
             events.extend(eras.timeline_events(item, **where))

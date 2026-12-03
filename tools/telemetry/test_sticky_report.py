@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Tests for the sticky-wicket convergence report (harmonic-forge#1735 AC5)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import emit  # noqa: E402
+import sticky_events as se  # noqa: E402
+import sticky_report as report  # noqa: E402
+from test_sticky_events import gate, verdict, WHERE  # noqa: E402
+
+try:
+    import duckdb  # noqa: F401
+    HAVE_DUCKDB = True
+except ImportError:
+    HAVE_DUCKDB = False
+
+
+@unittest.skipUnless(HAVE_DUCKDB, "duckdb not installed")
+class ReportTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {emit.STORE_ENV: tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def write(self, comments, receipt=None, **where):
+        events = se.thread_events(comments, receipt=receipt, **{**WHERE, **where})
+        self.assertFalse(emit.emit(events)["rejected"])
+
+    def derive(self, split=None):
+        rows, malformed = report.read_events(self.store)
+        self.assertEqual(malformed, 0)
+        out = report.derive(rows, split)
+        return {k: [dict(zip(c, r)) for r in rs] for k, (c, rs) in out.items()}
+
+    def test_per_issue_and_per_invocation(self):
+        # FAIL FAIL V1 FAIL FAIL FAIL V2 FAIL PASS
+        self.write([gate(1), gate(2), verdict(3), gate(4), gate(5), gate(6), verdict(7),
+                    gate(8), gate(9, "PASS")])
+        out = self.derive()
+        issue = out["s1_sticky_convergence"][0]
+        self.assertEqual((issue["invocations"], issue["repeat_fires"], issue["pre_verdict_rounds"],
+                          issue["rounds_after_first_verdict"], issue["converged"]),
+                         (2, 1, 2, 4, True))
+        self.assertEqual(issue["open_tail_at_last_verdict"], 3)
+        invs = out["s1_sticky_invocations"]
+        self.assertEqual([(i["invocation_n"], i["open_tail"], i["rounds_after"], i["lag_rounds"])
+                          for i in invs], [(1, 2, 3, 0), (2, 3, 1, 1)])
+        self.assertEqual(issue["hours_first_fail_to_pass"], 8.0)
+
+    def test_split_at_labels_two_periods(self):
+        """Kill check 7: dropping the split leaves one period."""
+        self.write([gate(1), gate(2), verdict(3)], issue=7)
+        self.write([gate(30), gate(31), verdict(32)], issue=8)
+        periods = {row["issue"]: row["period"] for row in self.derive("2026-11-02T00:00:00Z")
+                   ["s1_sticky_convergence"]}
+        self.assertEqual(periods, {7: "before", 8: "after"})
+        self.assertEqual({row["period"] for row in self.derive()["s1_sticky_convergence"]}, {"all"})
+
+    def test_a_thread_and_an_advisory_verdict_for_one_comment_count_once(self):
+        """Kill check 11."""
+        self.write([gate(1), gate(2), verdict(3)])
+        emit.emit([{"ts": "2026-11-01T05:00:00Z", "source": "advisory", "repo": WHERE["repo"],
+                    "issue": 7, "account": WHERE["account"], "org": WHERE["org"],
+                    "actor": "advisory:sticky-wicket", "event_type": "sticky.verdict",
+                    "subject_kind": "comment", "subject_id": "sticky-receipt:3", "provenance": "manual",
+                    "attrs": {"comment_id": "3", "verdict": "PATCH", "through": "2", "family": "claude",
+                              "invocation_n": 1}}])
+        self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 1)
+
+    def test_an_advisory_verdict_the_extractor_has_not_read_is_counted(self):
+        self.write([gate(1), gate(2)])
+        emit.emit([{"ts": "2026-11-01T05:00:00Z", "source": "advisory", "repo": WHERE["repo"],
+                    "issue": 7, "account": WHERE["account"], "org": WHERE["org"],
+                    "actor": "advisory:sticky-wicket", "event_type": "sticky.verdict",
+                    "subject_kind": "comment", "subject_id": "sticky-receipt:5", "provenance": "manual",
+                    "attrs": {"comment_id": "5", "verdict": "PATCH", "through": "2", "family": "claude",
+                              "invocation_n": 1}}])
+        self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 1)
+
+    def test_the_newest_extractor_version_wins(self):
+        self.write([gate(1), gate(2), verdict(3)])
+        stale = [{**e, "extractor_version": "threads-5",
+                  "subject_id": e["subject_id"].replace("threads-6", "threads-5")}
+                 for e in se.thread_events([gate(1), gate(2), gate(3), verdict(4)], **WHERE)]
+        emit.emit(stale)
+        self.assertEqual(self.derive()["s1_sticky_convergence"][0]["pre_verdict_rounds"], 2)
+
+    def test_commit_time_resolves_a_real_sha(self):
+        """Live probe 2: `git show -s --format=%cI` on this checkout's HEAD."""
+        stamp = report.commit_time("HEAD", cwd=HERE)
+        self.assertRegex(stamp, r"^\d{4}-\d\d-\d\dT")
+
+
+if __name__ == "__main__":
+    unittest.main()

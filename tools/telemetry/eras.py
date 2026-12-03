@@ -56,7 +56,9 @@ if str(_GH) not in sys.path:
 
 import gate_ci  # noqa: E402
 
-EXTRACTOR_VERSION = "threads-5"
+#: threads-6 (harmonic-forge#1735): gate events carry `attrs.sha`; sticky-wicket
+#: thread events (`sticky_events.py`) are emitted beside them.
+EXTRACTOR_VERSION = "threads-6"
 #: `post_lane_discussion.py` stamps `posted-by=LANE-unset` when LANE is unset.
 _POSTED_BY = re.compile(r"posted-by=LANE(\d|-unset)\b", re.I)
 #: A comment's own footer stands on a line of its own; the last one is l1_post's.
@@ -272,6 +274,11 @@ def comment_events(comment: dict[str, Any], *, account: Optional[str], org: Opti
                                  "measurement": gate_measurement(footer, verdict), **counts}
         if counts:
             extra["map_agrees"] = map_agrees(counts, verdict, body)
+        # harmonic-forge#1735 AC1: the SHA the report gated, so a round can be
+        # tied to a head. Absent when the report names none.
+        gated = gate_ci.gated_sha(body)
+        if gated:
+            extra["sha"] = gated
         add(key or lane_state.KEY_UNKNOWN, provenance, validated,
             str(comment.get("created_at") or comment.get("createdAt") or ""),
             str(comment.get("id") or ""), extra)
