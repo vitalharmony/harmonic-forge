@@ -178,15 +178,17 @@ class ValidateTests(unittest.TestCase):
         found = self.refusals([gate(10, "FAIL"), ruled])
         self.assertIn("comment 10 is already ruled by retest 11", found)
 
-    def test_an_edited_earlier_retest_does_not_count_as_a_ruling(self):
-        """The `_intact` half of the check: a retest whose digest no longer
-        verifies has ruled nothing, so a fresh one is accepted."""
+    def test_a_digestless_earlier_retest_does_not_count_as_a_ruling(self):
+        """The `_intact` half of the check: a retest that carries no
+        body-sha256 still grants (D147: a digest is not grant evidence) but
+        `lane1_rebase` never lets it clear a report, so it has ruled nothing
+        and a fresh one is accepted. Stubbing `_intact` to True refuses it."""
         prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
-        digest = hashlib.sha256(prefix.encode()).hexdigest()
-        broken = {"id": 11, "created_at": AT, "updated_at": AT,
-                  "body": (f"{prefix} (edited)\n\n<!-- l1-post v1; kind=retest; sha={SHA}; "
-                           f"gate-result=10; body-sha256={digest}; -->")}
-        found = self.refusals([gate(10, "FAIL"), broken])
+        bare = {"id": 11, "created_at": AT, "updated_at": AT,
+                "body": (f"{prefix}\n\n<!-- l1-post v1; kind=retest; sha={SHA}; "
+                         f"gate-result=10; -->")}
+        self.assertTrue(watch.grants(bare, "l1", "retest"))
+        found = self.refusals([gate(10, "FAIL"), bare])
         self.assertFalse(any("already ruled" in r for r in found), found)
 
 
