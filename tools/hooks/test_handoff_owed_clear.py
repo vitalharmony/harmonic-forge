@@ -184,6 +184,74 @@ class StalenessMovedToClear(_Store):
         self.assertIn("recorded_at 2026-11-29T10:00:00Z", message)
 
 
+class ReoweRecordIsNeverJudgedByTheTolerance(_Store):
+    """harmonic-forge#1680 pass-2 survivor 1 (sticky-wicket PATCH, operator
+    D142): `ui_grant.py record` re-owes an awaiting-ui-grant handoff long after
+    the issue was created, tagged with `REOWE_ROUTE`. The stale clear never reads
+    that lateness as staleness; a closed issue or a posted handoff still clears."""
+
+    OLD = "2026-11-28T08:00:00Z"  # created a day before the records
+
+    def tag(self, key="filer") -> None:
+        handoff_owed.record(REPO, 2615, "u", key=key, now=RECORDED,
+                            route={"kind": handoff_owed.REOWE_ROUTE, "grant": "g"})
+
+    def test_s1c_a_re_owed_record_on_an_old_open_issue_is_not_stale(self):
+        for keys in (("filer", "other"), ("filer",)):  # all tagged, and mixed
+            with self.subTest(tagged=keys):
+                handoff_owed.record(REPO, 2615, "u", key="other", now=RECORDED)  # untagged
+                for k in keys:
+                    self.tag(k)
+                code, message = handoff_owed.clear(KEY, "stale", read=_issue(created=self.OLD))
+                self.assertEqual(code, 1, message)
+                self.assertIn("not stale", message)
+                self.assertIn("re-owed by the UI plan grant", message)
+                self.assertEqual(self.owed(), 2)
+
+    def test_s1c_the_untagged_control_is_stale(self):
+        """The same old issue with no tag clears: the tag is what decides."""
+        code, message = handoff_owed.clear(KEY, "stale", read=_issue(created=self.OLD))
+        self.assertEqual(code, 0, message)
+
+    def test_s1d_a_closed_issue_still_clears_a_re_owed_record(self):
+        self.tag()
+        code, message = handoff_owed.clear(KEY, "stale",
+                                           read=_issue(state="closed", created=self.OLD))
+        self.assertEqual(code, 0, message)
+        self.assertIn("the issue is closed", message)
+        self.assertEqual(self.owed(), 0)
+
+    def test_s1e_a_posted_handoff_still_clears_a_re_owed_record(self):
+        self.tag()
+        code, message = handoff_owed.clear(KEY, "stale",
+                                           read=_issue(created=self.OLD, comments=[HANDOFF]))
+        self.assertEqual(code, 0, message)
+        self.assertIn("the issue already carries a posted handoff", message)
+        self.assertNotIn("re-owed by the UI plan grant", message)
+        self.assertEqual(self.owed(), 0)
+
+    def test_s1e_the_real_reader_fetches_comments_for_a_re_owed_record(self):
+        """`read_issue` skips the comments only when the metadata alone is stale;
+        with the tolerance off for a re-owe, an old open issue's comments are read."""
+        self.tag()
+        calls: list[list[str]] = []
+
+        def gh_json(argv, repo, end):
+            calls.append(argv)
+            if "comments" in argv[-1]:
+                return [[{"body": "chatter"}]], ""
+            return {"state": "open", "created_at": self.OLD}, ""
+
+        with mock.patch.object(handoff_owed, "_gh_json", side_effect=gh_json):
+            code, message = handoff_owed.clear(KEY, "stale")
+        self.assertEqual(code, 1, message)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_re_owed_record_names_the_handoff_post(self):
+        route = {"kind": handoff_owed.REOWE_ROUTE, "grant": "g"}
+        self.assertIn("l1-post", handoff_owed.discharge_command(REPO, 2615, route))
+
+
 class ClearLogOrdering(_Store):
     """P2-8: `cleared` is logged only after the removal succeeded, and an
     argparse rejection is logged like any other refusal."""

@@ -390,7 +390,50 @@ def _discharged(repo: str, issue: int, repair: str) -> bool:
     return False
 
 
-def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | None = None) -> bool:
+def _refuse_awaiting_ui_grant(repo: str, issue: int, comments=None) -> str | None:
+    """harmonic-forge#1680: why `awaiting-ui-grant` does not apply to `repo#issue`, or
+    None. Off a home repo no UI line is owed; once the plan grant is recorded the
+    handoff is owed now. A comment read that fails refuses (fail closed). `comments`
+    is a thread already read by `ui_grant.issue_comments`. Lazy import, as
+    `is_parking_milestone` does with `l1_post`."""
+    import ui_grant  # noqa: PLC0415
+    if not ui_grant.imc_waiver.is_home_repo(repo):
+        return f"no UI line is owed in {repo}; this exception does not apply"
+    key = ui_grant.imc_waiver.issue_key(repo, issue) or f"{repo}#{issue}"
+    try:
+        thread = comments if comments is not None else ui_grant.issue_comments(repo, issue)
+    # Sticky-wicket PATCH M1: any read error fails closed, gh failing to
+    # start (an OSError) included.
+    except (ui_grant.RecordRefused, OSError) as exc:
+        return f"cannot read {repo}#{issue}'s comments to check for a UI plan grant: {exc}"
+    recorded = ui_grant.find_record(thread, key, "plan")
+    if recorded is not None:
+        return (f"the UI plan grant is already recorded on {recorded.get('html_url') or repo}; "
+                "post the handoff")
+    return None
+
+
+def ui_change_refusal(reason: str | None) -> str | None:
+    """Why `reason` does not declare a UI change, or None (harmonic-forge#1680,
+    operator D60, good faith). Sticky-wicket PATCH M2: one classifier, l1_post's.
+    The line is extracted and read exactly as `l1_post.validate_ui_brand` reads a
+    handoff's, so a value this claims as a UI change is one the handoff check
+    sends to the plan grant, and `none` here is `none` there. Lazy import, as
+    `is_parking_milestone` does with `l1_post`."""
+    import l1_post  # noqa: PLC0415
+    import ui_grant  # noqa: PLC0415
+    match = ui_grant.UI_CHANGE_RE.search(reason or "")
+    value = match.group("text").strip().strip("*").strip() if match else ""
+    if not value or not l1_post.is_substantive(value) or re.fullmatch(r"<[^<>]*>", value):
+        return ("--handoff-exception-reason must carry the draft handoff's filled "
+                "`**UI change:** <what is replaced and what goes away>` line")
+    if l1_post._UI_NONE.match(value):
+        return ("the reason's `**UI change:**` is `none`; a handoff with no UI change "
+                "is not waiting on a UI plan grant, so post it")
+    return None
+
+
+def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | None = None):
     """Apply an R-0039 filing-bar exception, if one was claimed. True on OK.
 
     AC3: the reason is posted to the ISSUE and only then is the obligation
@@ -406,6 +449,14 @@ def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | No
     if not getattr(args, "handoff_exception", None):
         return True
     u, step = (unfinished if unfinished is not None else []), "R-0039 exception record"
+    awaiting_ui = args.handoff_exception == handoff_owed.AWAITING_UI_GRANT
+    if awaiting_ui and (refusal := _refuse_awaiting_ui_grant(args.repo, issue)) is not None:
+        # harmonic-forge#1680: the issue exists, so the obligation standing is correct.
+        print(f"[GH] ERROR: --handoff-exception {args.handoff_exception} refused: {refusal}\n"
+              f"[GH] The handoff obligation on {issue_url} therefore STANDS.", file=sys.stderr)
+        u.append(f"{step}: {args.handoff_exception} refused ({refusal}), so the obligation "
+                 "stands; post the handoff")
+        return False
     clear = _repair(lambda: _discharge_repair(args.repo, issue))
     watch_words = (f"run record_deferral.py --repo {args.repo} --issue {issue} --operator-login "
                    "with the login that posted the comment")
@@ -432,8 +483,18 @@ def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | No
         f"No Lane 1 handoff accompanies this filing. R-0039 permits that for "
         f"this case, and requires the claim to be recorded rather than "
         f"assumed — this comment is that record (R-0352's deferral shape).\n\n"
-        f"**Reason given at filing time:** {reason}\n"
+        + ("**Reason given:** " if getattr(args, "defer_existing", None) is not None
+           else "**Reason given at filing time:** ") + f"{reason}\n"
     )
+    if awaiting_ui:
+        # harmonic-forge#1680 step 4a: R-0352's trigger and owner, fixed.
+        import ui_grant  # noqa: PLC0415 - the guard above already imported it
+        ui_key = ui_grant.imc_waiver.issue_key(args.repo, issue) or f"{args.repo}#{issue}"
+        comment += (
+            f"**Trigger:** the operator's UI plan grant recorded on this issue "
+            f"(`## UI plan grant — {ui_key}`), after which the handoff is owed again\n"
+            f"**Owner:** the operator (the `UI {ui_key}` line), then Lane 1 (the handoff)\n"
+        )
     if recorded_kind:
         # harmonic-forge#1564: the release grammar, where the operator reads it.
         comment += f"\n{deferral_store.RELEASE_SENTENCE}\n"
@@ -463,6 +524,10 @@ def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | No
             print(f"[GH] ERROR: {what}; the belt will not watch {args.repo}#{issue} for a "
                   f"release until you {watch if login is None else 'run: ' + watch}", file=sys.stderr)
             u.append(f"deferral watch record: {what}, so the belt does not watch it; {watch}")
+    # Operator D139 (sticky-wicket PATCH, epoch-1 pass 2): no reread after the
+    # clear. The guard read above is the check; a grant recorded between it and
+    # the clear in another session is the accepted race, and `ui_grant.py
+    # record` re-owes the handoff when it lands after the clear.
     cleared = _contained(u, "obligation clear", clear, _discharged, args.repo, issue, clear)
     if not cleared:
         if cleared is False:
@@ -557,6 +622,49 @@ def _defer_existing(args) -> int:
         return 0
     args.milestone = milestone
     return 0 if _post_deferral(args, issue, issue_url) else 1
+
+
+def _defer_existing_ui(args) -> int:
+    """harmonic-forge#1680: claim `awaiting-ui-grant` for an issue that already
+    exists. Refuses a parking milestone (its route is the R-0352 deferral), then
+    runs the guard BEFORE the idempotency shortcut, so a re-run after
+    `ui_grant.py record` re-owed the handoff refuses instead of clearing it
+    again. An exception comment already on the issue discharges without a
+    second post. 0 on discharge, 1 otherwise."""
+    import ui_grant  # noqa: PLC0415
+    issue = args.defer_existing
+    got = _run(["gh", "api", f"repos/{args.repo}/issues/{issue}", "--jq",
+                "[.html_url, (.milestone.title // \"\")] | @tsv"], check=False)
+    if got.returncode != 0 or not got.stdout.strip():
+        print(f"[GH] ERROR: cannot read {args.repo}#{issue}: {got.stderr.strip()}",
+              file=sys.stderr)
+        return 1
+    issue_url, _, milestone = got.stdout.strip().partition("\t")
+    titles = fetch_milestones(args.repo)
+    if milestone and titles and is_parking_milestone(args.repo, milestone, titles):
+        print(f"[GH] ERROR: {args.repo}#{issue} is in the parking milestone {milestone!r}; "
+              "its route is the R-0352 deferral (--deferral-trigger/--deferral-owner), not "
+              f"--handoff-exception {args.handoff_exception}.", file=sys.stderr)
+        return 1
+    try:
+        thread = ui_grant.issue_comments(args.repo, issue)
+    except (ui_grant.RecordRefused, OSError) as exc:  # M1: gh failing to start refuses too
+        thread, read_error = None, exc
+    refusal = (_refuse_awaiting_ui_grant(args.repo, issue, thread) if thread is not None
+               else f"cannot read {args.repo}#{issue}'s comments: {read_error}")
+    if refusal is not None:
+        print(f"[GH] ERROR: --handoff-exception {args.handoff_exception} refused: {refusal}\n"
+              f"[GH] The handoff obligation on {issue_url}, if any, STANDS.", file=sys.stderr)
+        return 1
+    heading = f"{deferral_store.DEFERRAL_HEADING} `{args.handoff_exception}`"
+    if any((c.get("body") or "").replace("\r\n", "\n").split("\n", 1)[0] == heading
+           for c in thread):
+        if not _discharged(args.repo, issue, _discharge_repair(args.repo, issue)):
+            return 1
+        print(f"[GH] the {args.handoff_exception} exception is already on {issue_url}; "
+              "obligation cleared.")
+        return 0
+    return 0 if _discharge_exception(args, issue, issue_url) is True else 1
 
 
 def create_issue(repo: str, title: str, body: str, labels: list[str],
@@ -1068,7 +1176,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--handoff-exception", default=None, choices=handoff_owed.EXCEPTIONS,
-        help="Claim one of R-0039's three filing-bar exceptions, so this "
+        help="Claim one of R-0039's four filing-bar exceptions, so this "
              "filing owes no Lane 1 handoff (harmonic-forge#687). REQUIRES "
              "--handoff-exception-reason, which is posted to the issue as a "
              "comment — an exception claimed is an exception recorded "
@@ -1107,7 +1215,10 @@ def main() -> int:
         "--defer-existing", type=int, default=None, metavar="N",
         help="Retry the R-0352 deferral for existing issue N in a parking "
              "milestone (no new filing); clears its handoff obligation "
-             "(harmonic-forge#1382).",
+             "(harmonic-forge#1382). With --handoff-exception awaiting-ui-grant "
+             "and --handoff-exception-reason instead of the deferral pair, "
+             "records that exception on N while its handoff waits on the "
+             "operator's UI plan grant (harmonic-forge#1680).",
     )
     parser.add_argument(
         "--deferral-owner", default=None, metavar="TEXT",
@@ -1129,6 +1240,21 @@ def main() -> int:
     args = parser.parse_args()
     # harmonic-forge#1382 C2: the deferral retry for an existing issue.
     if args.defer_existing is not None:
+        # harmonic-forge#1680: awaiting-ui-grant is the one exception claimable
+        # after filing; it takes a reason and no deferral pair.
+        if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT:
+            if not (args.handoff_exception_reason or "").strip():
+                parser.error("--handoff-exception awaiting-ui-grant requires "
+                             "--handoff-exception-reason.")
+            if (why := ui_change_refusal(args.handoff_exception_reason)) is not None:
+                parser.error(f"--handoff-exception awaiting-ui-grant: {why}.")
+            if args.deferral_trigger or args.deferral_owner:
+                parser.error("--handoff-exception awaiting-ui-grant takes no "
+                             "--deferral-trigger/--deferral-owner.")
+            if args.title:
+                parser.error("--defer-existing files nothing: drop --title.")
+            apply_project_identity(args.repo)
+            return _defer_existing_ui(args)
         if not all((v or "").strip() for v in (args.deferral_trigger, args.deferral_owner)):
             parser.error("--defer-existing requires --deferral-trigger and --deferral-owner.")
         if args.title or args.handoff_exception:
@@ -1160,6 +1286,15 @@ def main() -> int:
         parser.error(
             "--handoff-exception-reason without --handoff-exception names no "
             "rule. Pass one of: " + ", ".join(handoff_owed.EXCEPTIONS))
+    # harmonic-forge#1680: the guard's home-repo half needs no network, so it
+    # refuses here, before the issue is created.
+    if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT:
+        import ui_grant  # noqa: PLC0415
+        if not ui_grant.imc_waiver.is_home_repo(args.repo):
+            parser.error(f"--handoff-exception awaiting-ui-grant: no UI line is owed in "
+                         f"{args.repo}; this exception does not apply.")
+        if (why := ui_change_refusal(args.handoff_exception_reason)) is not None:
+            parser.error(f"--handoff-exception awaiting-ui-grant: {why}.")
     # harmonic-forge#1381 AC1: a deferral that names a blocker must link it,
     # refused here, before anything is created.
     if args.handoff_exception == BLOCKED_ON_PREREQUISITE and not args.blocked_by:

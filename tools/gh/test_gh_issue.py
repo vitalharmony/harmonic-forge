@@ -26,6 +26,8 @@ NUMBERED_URL = "https://github.com/o/r/issues/1"
 #: gh_issue's own functions, read before `setUpModule` swaps any for a mock.
 _GH_ISSUE_FUNCTIONS = frozenset(k for k, v in vars(gh_issue).items() if inspect.isfunction(v)
                                 and v.__module__ == gh_issue.__name__)
+#: harmonic-forge#1680: the real-store test uses the unstubbed `record`.
+_REAL_RECORD = gh_issue.handoff_owed.record
 _PATCHERS = (patch("gh_issue.find_prior_owners", return_value=[]),
              patch("gh_issue.handoff_owed.record", return_value=True),
              patch("gh_issue._route_at_filing", return_value=None))
@@ -450,6 +452,295 @@ class TestDeferExisting(unittest.TestCase):
         code, _created, discharge, posts = self._defer(post_rc=1)
         self.assertEqual(code, 1)
         self.assertEqual(len(posts), 1)
+        discharge.assert_not_called()
+
+
+HRSE = "vitalharmony/hrse"
+HRSE_MILESTONES = {"3.3": 1, "3.4": 2, "Later": 3, "Platform": 4}
+UI_EXCEPTION_HEADING = "## R-0039 filing-bar exception: `awaiting-ui-grant`"
+#: harmonic-forge#1680 (D60): the reason carries the draft handoff's UI-change line.
+UI_REASON = "**UI change:** the board header is replaced; the old banner goes away"
+
+
+def _plan_record(key="H2933", repo=HRSE, issue=2933):
+    import ui_grant  # noqa: PLC0415
+    grant = {"key": key, "repo": repo, "issue": issue,
+             "plan": {"reason": "r", "granted_at": "t", "session_id": "s", "digest": None}}
+    return {"login": "vitalharmony", "body": ui_grant.comment_body(grant, "plan", "x"),
+            "html_url": f"https://github.com/{repo}/issues/{issue}#issuecomment-9"}
+
+
+class TestAwaitingUiGrant(unittest.TestCase):
+    """harmonic-forge#1680: the `awaiting-ui-grant` exception, claimable at filing
+    or on an existing issue with `--defer-existing`, refused off a home repo or
+    once the UI plan grant is recorded."""
+
+    def _defer(self, *, repo=HRSE, milestone="3.3", thread=(), extra=None, read_error=False,
+               rereads=None, store=None):
+        """`rereads`: the threads later reads return, in order (the read after the
+        clear), or a `RecordRefused` to raise. `store`: a temp owed-handoff dir used
+        for real, with no discharge stub."""
+        import ui_grant  # noqa: PLC0415
+        calls: list[list[str]] = []
+        later = list(rereads or [])
+        reads = {"n": 0}
+
+        def run(cmd, check=False):
+            calls.append(cmd)
+            if "/comments" in " ".join(cmd):
+                return _completed("{}")
+            return _completed(f"https://github.com/{repo}/issues/2933\t{milestone}\n")
+
+        def comments(_repo, _issue, *_a):
+            reads["n"] += 1
+            if read_error:
+                raise ui_grant.RecordRefused("`gh api` failed: 502")
+            if reads["n"] > 1 and later:
+                nxt = later.pop(0)
+                if isinstance(nxt, BaseException):
+                    raise nxt
+                return list(nxt)
+            return list(thread)
+
+        argv = (["gh_issue.py", "--repo", repo, "--defer-existing", "2933"]
+                + (extra if extra is not None else
+                   ["--handoff-exception", "awaiting-ui-grant",
+                    "--handoff-exception-reason", UI_REASON]))
+        real = gh_issue.handoff_owed.discharge
+        store_patch = (patch.object(gh_issue.handoff_owed, "OWED_DIR", store) if store is not None
+                       else contextlib.nullcontext())
+        record_patch = (patch.object(gh_issue.handoff_owed, "record", _REAL_RECORD)
+                        if store is not None else contextlib.nullcontext())
+        with patch.object(sys, "argv", argv), store_patch, record_patch, \
+             patch("gh_issue.fetch_milestones", return_value=HRSE_MILESTONES), \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue.create_issue") as created, \
+             patch("gh_issue._run", side_effect=run), \
+             patch.object(ui_grant, "issue_comments", side_effect=comments), \
+             patch("gh_issue.handoff_owed.discharge",
+                   **({"side_effect": real} if store is not None else {"return_value": 1})) as discharge, \
+             contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                code = gh_issue.main()
+            except SystemExit as exc:
+                code = exc.code
+        posts = [c for c in calls if "-X" in c and "POST" in c]
+        created.assert_not_called()
+        return code, discharge, posts, err.getvalue()
+
+    def test_defer_existing_posts_the_exception_and_clears_the_obligation(self):
+        """AC2/AC3 (kill check 2): a current-release issue takes the exception."""
+        code, discharge, posts, _ = self._defer()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(posts), 1)
+        body = next(a for a in posts[0] if a.startswith("body="))[len("body="):]
+        self.assertEqual(body.split("\n", 1)[0], UI_EXCEPTION_HEADING)
+        self.assertIn(f"**Reason given:** {UI_REASON}", body)
+        self.assertNotIn("at filing time", body)
+        self.assertIn("**Trigger:** the operator's UI plan grant recorded on this issue "
+                      "(`## UI plan grant — H2933`)", body)
+        self.assertIn("**Owner:** the operator (the `UI H2933` line), then Lane 1", body)
+        discharge.assert_called_once_with(HRSE, 2933)
+
+    def test_another_exception_with_defer_existing_is_still_refused(self):
+        """AC3 negative (kill checks 3 and 3b). The deferral pair is supplied, so
+        the run gets past the missing-pair error and reaches the guard that
+        refuses any other exception (preclose pass 1, survivor 4)."""
+        code, discharge, posts, err = self._defer(
+            extra=["--handoff-exception", "deferred-design-record",
+                   "--handoff-exception-reason", "x"] + DEFER)
+        self.assertEqual(code, 2)
+        self.assertIn("--defer-existing files nothing: drop --title and --handoff-exception.", err)
+        self.assertNotIn("requires --deferral-trigger and --deferral-owner", err)
+        self.assertEqual(posts, [])
+        discharge.assert_not_called()
+
+    def test_awaiting_ui_grant_takes_a_reason_and_no_deferral_pair(self):
+        for extra in (["--handoff-exception", "awaiting-ui-grant"],
+                      ["--handoff-exception", "awaiting-ui-grant",
+                       "--handoff-exception-reason", UI_REASON] + DEFER):
+            with self.subTest(extra=extra):
+                code, discharge, posts, _ = self._defer(extra=extra)
+                self.assertEqual(code, 2)
+                self.assertEqual(posts, [])
+                discharge.assert_not_called()
+
+    def test_a_non_home_repo_is_refused_and_the_obligation_stands(self):
+        """AC4 (kill check 4a)."""
+        code, discharge, posts, err = self._defer(repo="kenekted/kenekted-platform")
+        self.assertEqual(code, 1)
+        self.assertEqual(posts, [])
+        discharge.assert_not_called()
+        self.assertIn("no UI line is owed", err)
+
+    def test_a_recorded_plan_grant_refuses_naming_the_handoff(self):
+        """AC4 (kill check 4b)."""
+        code, discharge, posts, err = self._defer(thread=[_plan_record()])
+        self.assertEqual(code, 1)
+        self.assertEqual(posts, [])
+        discharge.assert_not_called()
+        self.assertIn("post the handoff", err)
+
+    def test_the_guard_runs_before_the_already_posted_shortcut(self):
+        """AC4 guard order (kill check 4b'): once the grant is recorded, a re-run
+        refuses rather than clearing the re-owed handoff again."""
+        thread = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"},
+                  _plan_record()]
+        code, discharge, posts, err = self._defer(thread=thread)
+        self.assertEqual(code, 1)
+        self.assertEqual(posts, [])
+        discharge.assert_not_called()
+        self.assertIn("post the handoff", err)
+
+    def test_an_exception_already_posted_clears_without_a_second_post(self):
+        thread = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
+        code, discharge, posts, _ = self._defer(thread=thread)
+        self.assertEqual(code, 0)
+        self.assertEqual(posts, [])
+        discharge.assert_called_once_with(HRSE, 2933)
+
+    def test_a_parking_milestone_is_refused(self):
+        """AC3 parking (kill check 4c)."""
+        code, discharge, posts, err = self._defer(milestone="Later")
+        self.assertEqual(code, 1)
+        self.assertEqual(posts, [])
+        discharge.assert_not_called()
+        self.assertIn("parking milestone", err)
+
+    def test_an_unreadable_thread_refuses(self):
+        code, discharge, posts, _ = self._defer(read_error=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(posts, [])
+        discharge.assert_not_called()
+
+    def test_filing_path_guard_leaves_the_obligation_standing(self):
+        """Step 4: at filing, a recorded plan grant refuses after the issue exists;
+        nothing is posted and the obligation stands."""
+        import argparse  # noqa: PLC0415
+        import ui_grant  # noqa: PLC0415
+        args = argparse.Namespace(repo=HRSE, handoff_exception="awaiting-ui-grant",
+                                  handoff_exception_reason=UI_REASON, blocked_by=None,
+                                  defer_existing=None)
+        unfinished: list[str] = []
+        with patch.object(ui_grant, "issue_comments", return_value=[_plan_record()]), \
+             patch("gh_issue._run") as run, \
+             patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            ok = gh_issue._discharge_exception(
+                args, 2933, f"https://github.com/{HRSE}/issues/2933", unfinished)
+        self.assertFalse(ok)
+        run.assert_not_called()
+        discharge.assert_not_called()
+        self.assertIn("STANDS", err.getvalue())
+        self.assertEqual(len(unfinished), 1)
+
+    def test_filing_off_a_home_repo_is_refused_before_create(self):
+        with patch.object(sys, "argv", ["gh_issue.py", "--title", "t", "--repo",
+                                        "kenekted/kenekted-platform", "--handoff-exception",
+                                        "awaiting-ui-grant", "--handoff-exception-reason",
+                                        UI_REASON]), \
+             patch("gh_issue.create_issue") as created, \
+             patch("gh_issue.fetch_milestones") as milestones, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as caught:
+                gh_issue.main()
+        self.assertEqual(caught.exception.code, 2)
+        created.assert_not_called()
+        milestones.assert_not_called()
+        self.assertIn("no UI line is owed", err.getvalue())
+
+    # harmonic-forge#1680 (operator D60): the reason declares the UI change.
+    def test_a_reason_with_no_ui_change_line_is_refused(self):
+        for reason in ("x", "**UI change:** none", "**UI change:** `none`", "**UI change:**   "):
+            with self.subTest(reason=reason):
+                code, discharge, posts, err = self._defer(
+                    extra=["--handoff-exception", "awaiting-ui-grant",
+                           "--handoff-exception-reason", reason])
+                self.assertEqual(code, 2)
+                self.assertEqual(posts, [])
+                discharge.assert_not_called()
+                self.assertIn("UI change", err)
+
+    def test_filing_with_no_ui_change_line_is_refused_before_create(self):
+        with patch.object(sys, "argv", ["gh_issue.py", "--title", "t", "--repo", HRSE,
+                                        "--handoff-exception", "awaiting-ui-grant",
+                                        "--handoff-exception-reason", "**UI change:** none"]), \
+             patch("gh_issue.create_issue") as created, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as caught:
+                gh_issue.main()
+        self.assertEqual(caught.exception.code, 2)
+        created.assert_not_called()
+        self.assertIn("is `none`", err.getvalue())
+
+    # Operator D139 (sticky-wicket PATCH, epoch-1 pass 2): no reread after the
+    # clear. A grant recorded after the guard's read is the accepted race;
+    # `ui_grant.py record` re-owes the handoff when it lands.
+    def test_d139a_no_comments_read_follows_the_clear(self):
+        """D139a: the guard read is the only check. A later read that would show
+        the grant (or fail) is never made, on the already-posted shortcut and on
+        a first claim: exit 0, one discharge, and no re-owe record."""
+        import ui_grant  # noqa: PLC0415
+        posted = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
+        for name, thread, rereads, posts_expected in (
+                ("already posted", posted, [[_plan_record()]], 0),
+                ("already posted, later read fails", posted,
+                 [ui_grant.RecordRefused("`gh api` failed: 502")], 0),
+                ("first claim", (), [[], [_plan_record()]], 1),
+                ("first claim, later read fails", (),
+                 [[], UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")], 1)):
+            with self.subTest(path=name), \
+                    patch("gh_issue.handoff_owed.record", return_value=True) as record:
+                code, discharge, posts, err = self._defer(thread=thread, rereads=rereads)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(len(posts), posts_expected)
+                discharge.assert_called_once_with(HRSE, 2933)
+                record.assert_not_called()
+
+    def test_real_store_a_fresh_claim_clears(self):
+        """The verdict's real-store test: no store stub."""
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "handoff_owed"
+            with patch.object(gh_issue.handoff_owed, "OWED_DIR", store):
+                _REAL_RECORD(HRSE, 2933, "u", key="s1")
+            code, _d, _p, _e = self._defer(store=store)
+            self.assertEqual(code, 0)
+            with patch.object(gh_issue.handoff_owed, "OWED_DIR", store):
+                self.assertEqual(gh_issue.handoff_owed.outstanding("s1"), [])
+
+    def test_reowed_is_gone(self):
+        """D139a: the re-owe result and its exit 3 are deleted, not dormant."""
+        self.assertFalse(hasattr(gh_issue, "REOWED"))
+        self.assertFalse(hasattr(gh_issue, "_clear_ui_deferral"))
+
+    def test_m2_the_reason_classifier_agrees_with_the_handoff_check(self):
+        """Sticky-wicket PATCH M2 parity: a reason value is claimable exactly when
+        l1_post's handoff check, with an empty thread, sends it to the plan grant."""
+        import l1_post  # noqa: PLC0415
+        corpus = ("none", "None.", "**none**", "`none`.", "<what changes>",
+                  "{what is replaced}", "the board header is replaced; the old banner goes away")
+        for value in corpus:
+            with self.subTest(value=value):
+                claimable = gh_issue.ui_change_refusal(f"**UI change:** {value}") is None
+                body = f"## Handoff\n\n**UI change:** {value}\n\n### Issue\nx\n"
+                with patch.object(l1_post.ui_grant.imc_waiver, "is_home_repo", return_value=True):
+                    try:
+                        l1_post.validate_ui_brand(body, HRSE, 2933, comments=[])
+                        reason = ""
+                    except SystemExit as exc:  # l1_post.fail's refusal
+                        reason = str(exc.code)
+                self.assertEqual(claimable, "no recorded UI plan grant" in reason, reason)
+
+    def test_m3_defer_existing_with_title_is_refused(self):
+        """Sticky-wicket PATCH M3: --defer-existing with the awaiting-ui-grant
+        exception and --title exits 2 naming `drop --title`, with no gh call."""
+        code, discharge, posts, err = self._defer(
+            extra=["--title", "t", "--handoff-exception", "awaiting-ui-grant",
+                   "--handoff-exception-reason", UI_REASON])
+        self.assertEqual(code, 2)
+        self.assertIn("drop --title", err)
+        self.assertEqual(posts, [])
         discharge.assert_not_called()
 
 

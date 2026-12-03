@@ -33,7 +33,9 @@ re-checks it, so a wrong one here only produces a record that never matches.
 as it does FORCE (`force_grant.py`, whose shape this copies). Local state is
 only that pending entry, one per mode, so each mode is independent; `record`
 posts it, refetches it, and moves it to `recorded`. An expired pending entry
-is dropped with a note and never blocks the other mode.
+is dropped with a note and never blocks the other mode. A recorded plan entry
+also carries `reowe` (harmonic-forge#1680): `pending` until the handoff re-owe
+has run, so a failed re-owe exits 1 and the next `record` retries it.
 
 Like FORCE, this trusts the operator-typed line and the session. The grant file and the
 public comment are an audit trail, not proof against a session that writes this directory.
@@ -58,6 +60,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import imc_waiver  # noqa: E402  (key, time and atomic-write helpers, one copy)
+sys.path.insert(0, str(HERE.parent / "hooks"))
+import handoff_owed  # noqa: E402  (harmonic-forge#1680: re-owes an awaiting-ui-grant handoff)
 
 #: `None` means `~/.claude/state/ui-grant` at call time: a test patching it or `HOME` never reaches it.
 UI_STATE_DIR: Path | None = None
@@ -345,6 +349,64 @@ def _finish(key: str, mode: str, entry: dict, moment: datetime, url: str, extra:
         imc_waiver.write_json_atomic(grant_path(key), current)
 
 
+# harmonic-forge#1680: a recorded plan entry carries `reowe` until its handoff
+# re-owe has run. `pending` survives a failed or interrupted re-owe, and the
+# next `record --key` retries it (preclose pass 1, survivor 1).
+REOWE_PENDING, REOWE_DONE = "pending", "done"
+REOWE_FAILED = "NOT RE-OWED"  # `main` exits 1 on a line carrying this
+
+
+def _pending_reowes(grant: dict | None) -> list[str]:
+    """The comment URLs of recorded plan entries whose re-owe has not run."""
+    return [str(done.get("comment_url")) for done in (grant or {}).get("recorded") or []
+            if done.get("mode") == "plan" and done.get("reowe") == REOWE_PENDING]
+
+
+def _mark_reowe_done(key: str, comment_url: str) -> None:
+    with grant_lock(key):
+        current = read_grant(key) or {}
+        for done in current.get("recorded") or []:
+            if done.get("mode") == "plan" and done.get("comment_url") == comment_url:
+                done["reowe"] = REOWE_DONE
+        imc_waiver.write_json_atomic(grant_path(key), current)
+
+
+def _reowe(key: str, repo: str, issue: int, comment_url: str, runner) -> list[str]:
+    """The recorded grant releases an open `awaiting-ui-grant` exception, so
+    the handoff is owed again. Open means the newest exception comment exists
+    and no `## Handoff:` is newer. A failure never un-records the grant: it
+    returns a `NOT RE-OWED` line (exit 1) and leaves the entry's marker
+    `pending`, so the next `record --key` retries it."""
+    lines = []
+    try:
+        exception_heading = f"## R-0039 filing-bar exception: `{handoff_owed.AWAITING_UI_GRANT}`"
+        still_open = False
+        for comment in issue_comments(repo, issue, runner):
+            first = (comment.get("body") or "").replace("\r\n", "\n").split("\n", 1)[0]
+            if first == exception_heading:
+                still_open = True
+            elif first.startswith("## Handoff:"):
+                still_open = False
+        if still_open:
+            # harmonic-forge#1680 (D142): tagged, so #1691's stale clear does not
+            # read this deliberately late record as stale.
+            if not handoff_owed.record(repo, issue, url=f"https://github.com/{repo}/issues/{issue}",
+                                       route={"kind": handoff_owed.REOWE_ROUTE,
+                                              "grant": comment_url}):
+                raise OSError("the owed-handoff store could not be written")
+            lines.append(f"ui-grant: {key} plan: handoff owed again for {repo}#{issue} "
+                         "(awaiting-ui-grant released)")
+    except Exception as exc:  # noqa: BLE001 - the grant is posted; report and keep the retry
+        return [f"ui-grant: {key} plan: handoff for {repo}#{issue} {REOWE_FAILED}: {exc}; "
+                f"the grant stays recorded, retry with `python3 tools/gh/ui_grant.py record --key {key}`"]
+    try:
+        _mark_reowe_done(key, comment_url)
+    except (OSError, SystemExit) as exc:  # the re-owe ran; a retry re-records idempotently
+        lines.append(f"ui-grant: {key} plan: re-owe marker not cleared ({exc}); "
+                     "the next record re-checks the thread")
+    return lines
+
+
 def record(key: str, *, now: datetime | None = None, runner=subprocess.run) -> list[str]:
     """Post each pending entry for the key and refetch it; returns one line per
     entry (recorded, dropped as expired, or refused). Raises SystemExit only
@@ -355,7 +417,8 @@ def record(key: str, *, now: datetime | None = None, runner=subprocess.run) -> l
         raise SystemExit(f"ui-grant: LANE is {lane!r}; a UI grant is recorded only in a "
                          "LANE=1 session.")
     grant = read_grant(key)
-    if grant is None or not any(grant.get(m) for m in MODES):
+    retries = _pending_reowes(grant)
+    if grant is None or not (any(grant.get(m) for m in MODES) or retries):
         raise SystemExit(f"ui-grant: no pending UI grant for {key}. Only an operator-typed "
                          f"`UI {key}: <reason>` or `UI {key} <digest>: <reason>` line creates one.")
     moment = now or imc_waiver._now()
@@ -363,6 +426,11 @@ def record(key: str, *, now: datetime | None = None, runner=subprocess.run) -> l
     if not imc_waiver.is_home_repo(repo):  # harmonic-forge#1596: re-checked before any post
         raise SystemExit(f"ui-grant: {key} is on {repo}, no longer a home repo in projects.toml.")
     lines = []
+    # harmonic-forge#1680: a plan grant already recorded whose handoff re-owe
+    # failed is retried first, posting nothing.
+    for comment_url in retries:
+        lines.append(f"ui-grant: {key} plan: retrying the handoff re-owe for the grant at {comment_url}")
+        lines.extend(_reowe(key, repo, issue, comment_url, runner))
     ui_change = None
     for mode in MODES:
         entry = grant.get(mode)
@@ -380,8 +448,12 @@ def record(key: str, *, now: datetime | None = None, runner=subprocess.run) -> l
         ui_change = ui_change if ui_change is not None else (fetch_ui_change(repo, issue, runner) or "")
         if mode == "plan":
             url = imc_waiver.post_and_confirm(repo, issue, comment_body(grant, mode, ui_change), runner)
-            _finish(key, mode, entry, moment, url, {})
+            # The re-owe marker lands in the same atomic write that consumes the
+            # pending entry, so a crash or failure after this point leaves a
+            # retry for the next `record` (preclose pass 1, survivor 1).
+            _finish(key, mode, entry, moment, url, {"reowe": REOWE_PENDING})
             lines.append(f"ui-grant: {key} plan: recorded on {repo}#{issue} -- {url}")
+            lines.extend(_reowe(key, repo, issue, url, runner))
             continue
         try:
             pr_repo, pr, digest, sha = find_merge_pr(key, repo, issue, str(entry["digest"]), runner)
@@ -407,7 +479,8 @@ def _status_line(key: str) -> str:
             bound = f" at {str(entry.get('digest'))[:12]}" if mode == "merge" else ""
             parts.append(f"{mode} pending{bound}, expires {entry.get('expires_at')}")
     for done in grant.get("recorded") or []:
-        parts.append(f"{done.get('mode')} recorded {done.get('comment_url')}")
+        retry = " (handoff re-owe pending; run record)" if done.get("reowe") == REOWE_PENDING else ""
+        parts.append(f"{done.get('mode')} recorded {done.get('comment_url')}{retry}")
     return f"ui-grant: {key} ({grant.get('repo')}#{grant.get('issue')}): " + ("; ".join(parts) or "none")
 
 
@@ -425,7 +498,8 @@ def main(argv: list[str] | None = None) -> int:
     lines = record(key, runner=subprocess.run)
     for line in lines:
         print(line)
-    return 1 if any("REFUSED" in line or "DROPPED" in line for line in lines) else 0
+    return 1 if any(word in line for line in lines
+                    for word in ("REFUSED", "DROPPED", REOWE_FAILED)) else 0
 
 
 if __name__ == "__main__":

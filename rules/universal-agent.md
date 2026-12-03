@@ -537,7 +537,7 @@ An issue nobody can characterise well enough to hand off is the issue that
 later gets folded or closed unactioned, which is the failure the bar was
 measured against in the first place.
 
-**Three exceptions, and each states its reason on the issue.** An exception
+**Four exceptions, and each states its reason on the issue.** An exception
 claimed but not written down is indistinguishable from an artifact nobody got
 around to:
 
@@ -553,6 +553,14 @@ around to:
    `blocked_by` link (`gh_issue.py --blocked-by OWNER/REPO#N`, required with
    this exception), so closing the blocker reports this issue as owed
    (harmonic-forge#1381).
+4. **An issue whose handoff declares a UI change and waits on the operator's
+   UI plan grant** (harmonic-forge#1274). This one is a **deferral, not a
+   waiver**: the handoff is owed again as soon as `ui_grant.py record` records
+   the grant, which re-records the obligation (harmonic-forge#1680). It may be
+   claimed at filing or later with `gh_issue.py --defer-existing N
+   --handoff-exception awaiting-ui-grant`, whose reason carries the draft
+   handoff's `**UI change:**` line (not `none`), and is refused off a home
+   repo or once the grant is recorded.
 
 No other exception exists. In particular, "I am not the lane that writes
 handoffs" is not one — see below.

@@ -30,6 +30,7 @@ Kill checks (each a single-line guard):
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import re
@@ -107,8 +108,13 @@ class _Store(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # harmonic-forge#1680: every record test also isolates the owed-handoff
+        # store and the session id, so no re-owe ever reaches the real
+        # ~/.cache/harmonic-forge/handoff_owed/ of the session running the suite.
         for patcher in (mock.patch.object(G, "UI_STATE_DIR", Path(tmp.name)),
-                        mock.patch.dict(os.environ, {"LANE": "1"})):
+                        mock.patch.object(G.handoff_owed, "OWED_DIR", Path(tmp.name) / "owed"),
+                        mock.patch.dict(os.environ, {"LANE": "1",
+                                                     "CLAUDE_CODE_SESSION_ID": "sess-ui"})):
             patcher.start()
             self.addCleanup(patcher.stop)
         import batch_auth  # noqa: PLC0415
@@ -181,6 +187,126 @@ class RecordPlan(_Store):
         self.assertIn("plan: DROPPED, expired", lines[0])
         self.assertIn("merge: recorded on vitalharmony/hrse#2620", lines[1])
         self.assertIsNone(G.read_grant(KEY)["plan"])
+
+
+class RecordPlanReOwes(_Store):
+    """harmonic-forge#1680 AC5 (kill check 5): a recorded plan grant releases an
+    open `awaiting-ui-grant` exception, so the handoff is owed again."""
+
+    EXCEPTION = {"login": "vitalharmony", "html_url": "e",
+                 "body": "## R-0039 filing-bar exception: `awaiting-ui-grant`\n\nx"}
+    HANDOFF = {"login": "vitalharmony", "html_url": "h", "body": "## Handoff: H2615 — logo\n\nx"}
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for patcher in (mock.patch.object(G.handoff_owed, "OWED_DIR", Path(tmp.name) / "owed"),
+                        mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "sess-ui"})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_record(self, thread):
+        self.pending("plan")
+        gh = FakeGitHub()
+        real = gh.__call__
+
+        def runner(argv, **kw):
+            path = next((a for a in argv[2:] if a.startswith("repos/")), "")
+            if path.endswith("/comments?per_page=100"):
+                return _done(_lines(thread))
+            return real(argv, **kw)
+
+        return G.record(KEY, now=NOW, runner=runner)
+
+    def owed(self):
+        return [(e["repo"], e["issue"]) for e in G.handoff_owed.outstanding("sess-ui")]
+
+    def test_an_open_exception_makes_the_handoff_owed_again(self):
+        lines = self.run_record([self.EXCEPTION])
+        self.assertEqual(self.owed(), [(HRSE, ISSUE)])
+        self.assertIn(f"ui-grant: {KEY} plan: handoff owed again for {HRSE}#{ISSUE} "
+                      "(awaiting-ui-grant released)", lines)
+
+    def test_s1a_the_re_owe_record_carries_the_re_owe_route(self):
+        """harmonic-forge#1680 pass-2 survivor 1 (D142): the record is tagged so
+        harmonic-forge#1691's stale clear does not judge it by its lateness."""
+        self.run_record([self.EXCEPTION])
+        [entry] = G.handoff_owed.outstanding("sess-ui")
+        self.assertEqual(entry["route"]["kind"], G.handoff_owed.REOWE_ROUTE)
+        self.assertTrue(entry["route"]["grant"])
+
+    def test_s1b_a_re_owe_on_an_old_issue_survives_the_stale_clear(self):
+        """End to end: an issue filed a day before its grant is re-owed, and
+        `clear --reason stale` on the open issue with no handoff refuses."""
+        self.run_record([self.EXCEPTION])
+        old_open = lambda repo, issue, timeout, **_kw: (  # noqa: E731
+            {"state": "open", "created_at": "2020-01-01T00:00:00Z", "comments": []}, "")
+        code, message = G.handoff_owed.clear(f"{HRSE}#{ISSUE}", "stale", read=old_open)
+        self.assertEqual(code, 1, message)
+        self.assertEqual(self.owed(), [(HRSE, ISSUE)])
+
+    def test_no_exception_comment_re_owes_nothing(self):
+        lines = self.run_record([])
+        self.assertEqual(self.owed(), [])
+        self.assertEqual(len(lines), 1)
+
+    def test_a_handoff_newer_than_the_exception_re_owes_nothing(self):
+        self.run_record([self.EXCEPTION, self.HANDOFF])
+        self.assertEqual(self.owed(), [])
+
+    def test_an_exception_newer_than_a_handoff_is_open(self):
+        self.run_record([self.HANDOFF, self.EXCEPTION])
+        self.assertEqual(self.owed(), [(HRSE, ISSUE)])
+
+    def test_a_failed_re_owe_never_un_records_the_grant(self):
+        with mock.patch.object(G.handoff_owed, "record", return_value=False):
+            lines = self.run_record([self.EXCEPTION])
+        self.assertTrue(any("NOT RE-OWED:" in line and f"record --key {KEY}" in line for line in lines))
+        recorded = G.read_grant(KEY)["recorded"][0]
+        self.assertEqual((recorded["mode"], recorded["reowe"]), ("plan", "pending"))
+
+    def test_a_failed_re_owe_exits_non_zero_and_the_next_record_retries_it(self):
+        """Preclose pass 1, survivor 1 (kill checks 7 and 8): the re-owe read
+        fails after the grant is posted and the pending entry consumed. `main`
+        exits 1 with a named line, and the next `record --key` re-owes the
+        handoff without posting again; a third run has nothing left to do."""
+        self.pending("plan")
+        gh = FakeGitHub()
+        real = gh.__call__
+        state = {"fail": True}
+
+        def runner(argv, **kw):
+            path = next((a for a in argv[2:] if a.startswith("repos/")), "")
+            if path.endswith("/comments?per_page=100"):
+                if gh.posts and state["fail"]:  # the re-owe read, after the post
+                    return _done("", 1, "gh: Server Error (HTTP 502)")
+                return _done(_lines([self.EXCEPTION]))
+            return real(argv, **kw)
+
+        clock = mock.patch.object(G.imc_waiver, "_now", return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+        out = io.StringIO()
+        with mock.patch.object(G.subprocess, "run", runner), contextlib.redirect_stdout(out):
+            first = G.main(["record", "--key", KEY])
+        self.assertEqual(first, 1)
+        self.assertIn(f"ui-grant: {KEY} plan: handoff for {HRSE}#{ISSUE} NOT RE-OWED:", out.getvalue())
+        self.assertEqual(self.owed(), [])
+        self.assertIsNone(G.read_grant(KEY)["plan"])
+
+        state["fail"] = False
+        out = io.StringIO()
+        with mock.patch.object(G.subprocess, "run", runner), contextlib.redirect_stdout(out):
+            second = G.main(["record", "--key", KEY])
+        self.assertEqual(second, 0)
+        self.assertIn("(awaiting-ui-grant released)", out.getvalue())
+        self.assertEqual(self.owed(), [(HRSE, ISSUE)])
+        self.assertEqual(len(gh.posts), 1)
+        self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], "done")
+        with mock.patch.object(G.subprocess, "run", runner), \
+                self.assertRaisesRegex(SystemExit, "no pending UI grant"):
+            G.record(KEY, now=NOW, runner=runner)
 
 
 class RecordMerge(_Store):
@@ -345,6 +471,21 @@ class BrandHandoff(unittest.TestCase):
         self.assertIn("no recorded UI plan grant",
                       self.refused(body, comments=[{"login": "kytxii", "body": record}]))
         self.assertIsNone(self.check(body, comments=[{"login": "vitalharmony", "body": record}]))
+
+    def test_the_refusal_names_the_awaiting_ui_grant_discharge(self):
+        """harmonic-forge#1680 AC6 (kill check 6)."""
+        body = self.body("| frontend/src/assets/logo.svg | 1 | Replace |",
+                         ui_change="the dark logo is replaced; the old mark goes away")
+        message = self.refused(body, comments=[])
+        self.assertIn(f"--repo {HRSE} --defer-existing {ISSUE} "
+                      "--handoff-exception awaiting-ui-grant", message)
+        # harmonic-forge#1680 (D60): the printed repair passes gh_issue's declaration check.
+        import shlex  # noqa: PLC0415
+        self.assertIn(shlex.quote("**UI change:** the dark logo is replaced; the old mark goes away"),
+                      message)
+        import gh_issue  # noqa: PLC0415
+        self.assertIsNone(gh_issue.ui_change_refusal(
+            "**UI change:** the dark logo is replaced; the old mark goes away"))
 
     def test_none_passes_on_the_declaration_alone(self):
         """The Affected Files scanner was deleted (sticky-wicket 6702216500,
