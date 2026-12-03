@@ -171,7 +171,8 @@ class Telemetry(Store):
         self.assertEqual(back["session"], rows[0]["session"])
         self.assertEqual((back["tool"], back["reason"], back["tuid"]), (L1, "no-receipt", None))
         self.assertEqual(len(back["fp"]), 12)
-        self.assertEqual(set(back), ROW_KEYS)
+        # harmonic-forge#1738 AC2: a backstop row also names its caller.
+        self.assertEqual(set(back), ROW_KEYS | {"caller"})
 
     def test_extra_moved_reason(self) -> None:
         argv = ["--check", str(self.repo), "1", "main"]
