@@ -139,8 +139,39 @@ def _derived_through(round_ids: list[int], verdict_id: int) -> Optional[int]:
     return below[-1] if below else None
 
 
+def newest_markers(store: Path) -> dict[tuple[str, int], str]:
+    """`{(repo, issue): snapshot}` of each issue's newest sticky.snapshot marker
+    at this EXTRACTOR_VERSION, read once per extraction run, so a run whose
+    thread is unchanged writes no new marker (a re-run stays byte-identical,
+    harmonic-forge#829 AC1). Unreadable lines are skipped."""
+    newest: dict[tuple[str, int], tuple[str, str]] = {}
+    root = Path(store) / "events"
+    for path in sorted(root.rglob("*.jsonl")) if root.is_dir() else []:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if '"sticky.snapshot"' not in line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            attrs = event.get("attrs") if isinstance(event, dict) else None
+            if (not isinstance(attrs, dict) or event.get("event_type") != "sticky.snapshot"
+                    or event.get("extractor_version") != eras.EXTRACTOR_VERSION):
+                continue
+            key = (str(event.get("repo")), event.get("issue"))
+            stamp = str(attrs.get("extracted_at") or "")
+            if key not in newest or stamp > newest[key][0]:
+                newest[key] = (stamp, str(attrs.get("snapshot") or ""))
+    return {key: snap for key, (_, snap) in newest.items()}
+
+
 def thread_events(comments: list[dict], *, account: Optional[str], org: Optional[str],
-                  repo: str, issue: int, receipt: Optional[dict] = None) -> list[dict[str, Any]]:
+                  repo: str, issue: int, receipt: Optional[dict] = None,
+                  current_snapshot: Optional[str] = None) -> list[dict[str, Any]]:
     """Every sticky event the thread supports. Never includes a body."""
     comments = sorted(comments, key=lambda c: int(c.get("id") or 0))
     by_id = {int(c.get("id") or 0): c for c in comments}
@@ -206,10 +237,12 @@ def thread_events(comments: list[dict], *, account: Optional[str], org: Optional
         add("sticky.verdict", comment, f"verdict:{n}", provenance, dict(attrs))
         through = int(recorded) if recorded is not None else derived
         previous_verdict_id = vid
-    return _snapshot(events)
+    return _snapshot(events, account=account, org=org, repo=repo, issue=issue,
+                     current=current_snapshot)
 
 
-def _snapshot(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _snapshot(events: list[dict[str, Any]], *, account: Optional[str], org: Optional[str],
+              repo: str, issue: int, current: Optional[str] = None) -> list[dict[str, Any]]:
     """Pass-1 finding: tag one extraction's sticky events with a digest of what
     it found (event types, suffixes, attrs; no clock) and the extraction time.
     An unchanged thread re-extracts to the same subject_ids, so the store
@@ -225,4 +258,20 @@ def _snapshot(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         event["subject_id"] = f"{head}/snap:{digest}/{suffix}"
         event["attrs"]["snapshot"] = digest
         event["attrs"]["extracted_at"] = stamp
+    # Sticky-wicket PATCH (issuecomment-7386741163): one marker per extraction,
+    # unique to the run (its ts and subject_id are the extraction time), even
+    # when the thread has no sticky events. The view takes the current snapshot
+    # from the newest marker, so a thread that returns to an earlier state, or
+    # loses every sticky event, reads as it now is. No marker when the store's
+    # current marker already names this snapshot: an unchanged re-run writes
+    # nothing (harmonic-forge#829 AC1).
+    if current == digest:
+        return events
+    events.append({
+        "ts": stamp, "source": "gh-thread", "account": account, "org": org, "repo": repo,
+        "issue": issue, "actor": "unset", "event_type": "sticky.snapshot", "subject_kind": "issue",
+        "subject_id": f"snapshot:{repo}#{issue}@{stamp}/{eras.EXTRACTOR_VERSION}",
+        "attrs": {"snapshot": digest, "extracted_at": stamp}, "provenance": "manual",
+        "validated": False, "extractor_version": eras.EXTRACTOR_VERSION,
+    })
     return events

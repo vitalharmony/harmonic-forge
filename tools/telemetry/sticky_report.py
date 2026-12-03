@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Sticky-wicket convergence report (harmonic-forge#1735 AC5).
 
-Derive only: reads the sticky-wicket events (`sticky_events.py`, and the
-`advisory` verdict `sticky_receipt.record` writes) from the store into an
-in-memory DuckDB and runs `views/s1_sticky_convergence.sql`. It writes nothing.
+Derive only: reads the sticky-wicket events `sticky_events.py` writes (the
+extractor's thread pass and its per-extraction snapshot marker) from the store
+into an in-memory DuckDB and runs `views/s1_sticky_convergence.sql`. It writes nothing.
 
     python3 tools/telemetry/sticky_report.py [--store DIR] [--repo OWNER/NAME]
                                              [--split-at <sha>]
@@ -29,7 +29,7 @@ import emit  # noqa: E402
 
 INSTALL_HINT = "pip install --user duckdb==1.5.6"
 VIEW = HERE / "views" / "s1_sticky_convergence.sql"
-EVENT_TYPES = ("sticky.round", "sticky.due", "sticky.invoked", "sticky.verdict")
+EVENT_TYPES = ("sticky.round", "sticky.due", "sticky.invoked", "sticky.verdict", "sticky.snapshot")
 COLUMNS = ("event_type", "source", "repo", "issue", "ts", "version_n", "suffix", "comment_id",
            "round_kind", "is_pass", "invocation_n", "verdict", "round_count_at_invocation",
            "snapshot", "extracted_at")

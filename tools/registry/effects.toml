@@ -566,8 +566,8 @@ path = "tools/gh/sticky_receipt.py"
   name = "record"
   match = ["record"]
   class = "shared-state"
-  gap = "writes the sticky-wicket receipt and a best-effort sticky.verdict to the telemetry store"
-  cite = ["tools/gh/sticky_receipt.py:365", "tools/gh/sticky_receipt.py:414"]
+  gap = "writes the sticky-wicket receipt"
+  cite = ["tools/gh/sticky_receipt.py:321"]
 
 [[tool]]
 path = "tools/gh/bounded_scan.py"

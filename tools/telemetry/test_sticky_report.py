@@ -73,27 +73,6 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(periods, {7: "before", 8: "after"})
         self.assertEqual({row["period"] for row in self.derive()["s1_sticky_convergence"]}, {"all"})
 
-    def test_a_thread_and_an_advisory_verdict_for_one_comment_count_once(self):
-        """Kill check 11."""
-        self.write([gate(1), gate(2), verdict(3)])
-        emit.emit([{"ts": "2026-11-01T05:00:00Z", "source": "advisory", "repo": WHERE["repo"],
-                    "issue": 7, "account": WHERE["account"], "org": WHERE["org"],
-                    "actor": "advisory:sticky-wicket", "event_type": "sticky.verdict",
-                    "subject_kind": "comment", "subject_id": "sticky-receipt:3", "provenance": "manual",
-                    "attrs": {"comment_id": "3", "verdict": "PATCH", "through": "2", "family": "claude",
-                              "invocation_n": 1}}])
-        self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 1)
-
-    def test_an_advisory_verdict_the_extractor_has_not_read_is_counted(self):
-        self.write([gate(1), gate(2)])
-        emit.emit([{"ts": "2026-11-01T05:00:00Z", "source": "advisory", "repo": WHERE["repo"],
-                    "issue": 7, "account": WHERE["account"], "org": WHERE["org"],
-                    "actor": "advisory:sticky-wicket", "event_type": "sticky.verdict",
-                    "subject_kind": "comment", "subject_id": "sticky-receipt:5", "provenance": "manual",
-                    "attrs": {"comment_id": "5", "verdict": "PATCH", "through": "2", "family": "claude",
-                              "invocation_n": 1}}])
-        self.assertEqual(self.derive()["s1_sticky_convergence"][0]["invocations"], 1)
-
     def test_the_newest_extractor_version_wins(self):
         self.write([gate(1), gate(2), verdict(3)])
         stale = [{**e, "extractor_version": "threads-5",
@@ -153,20 +132,29 @@ class ReportTests(unittest.TestCase):
         invs = self.derive()["s1_sticky_invocations"]
         self.assertEqual([i["verdict"] for i in invs], ["REFORGE"])
 
-    def test_an_advisory_verdict_joins_its_own_epochs_due(self):
-        """Pass-1 finding: the view numbers verdicts in thread order, so an
-        advisory carrying invocation_n=1 (a legacy receipt's count) for the
-        thread's second verdict joins epoch 2's due, not epoch 1's."""
-        self.write([gate(1), gate(2), verdict(3), gate(4), gate(5)])
-        emit.emit([{"ts": "2026-11-01T06:00:00Z", "source": "advisory", "repo": WHERE["repo"],
-                    "issue": 7, "account": WHERE["account"], "org": WHERE["org"],
-                    "actor": "advisory:sticky-wicket", "event_type": "sticky.verdict",
-                    "subject_kind": "comment", "subject_id": "sticky-receipt:6", "provenance": "manual",
-                    "attrs": {"comment_id": "6", "verdict": "PATCH", "through": "5", "family": "claude",
-                              "invocation_n": 1}}])
-        invs = self.derive()["s1_sticky_invocations"]
-        second = [i for i in invs if i["verdict_comment_id"] == 6][0]
-        self.assertEqual((second["invocation_n"], second["due_comment_id"], second["lag_rounds"]), (2, 5, 0))
+    def test_a_thread_back_to_an_earlier_state_reads_as_it_now_is(self):
+        """Sticky-wicket PATCH: A, then A with FAIL 4, then A again (FAIL 4
+        deleted). The third extraction's events dedupe, but its marker is
+        new, so the deleted round is not counted. Choosing the snapshot by
+        the events' own extracted_at counts it (rounds_after_first_verdict 1)."""
+        a = [gate(1), gate(2), verdict(3)]
+        with mock.patch.object(se.eras, "_now", return_value="2026-11-05T00:00:01Z"):
+            self.write(a)
+        with mock.patch.object(se.eras, "_now", return_value="2026-11-05T00:00:02Z"):
+            self.write(a + [gate(4)])
+        with mock.patch.object(se.eras, "_now", return_value="2026-11-05T00:00:03Z"):
+            self.write(a)
+        issue = self.derive()["s1_sticky_convergence"][0]
+        self.assertEqual(issue["rounds_after_first_verdict"], 0)
+
+    def test_a_thread_with_no_sticky_events_left_reads_empty(self):
+        """The marker is written even when the thread has no sticky events,
+        so an emptied thread is no longer reported."""
+        with mock.patch.object(se.eras, "_now", return_value="2026-11-05T00:00:01Z"):
+            self.write([gate(1), gate(2), verdict(3)])
+        with mock.patch.object(se.eras, "_now", return_value="2026-11-05T00:00:02Z"):
+            self.write([c(1, "## Note\n\nnothing here")])
+        self.assertEqual(self.derive()["s1_sticky_convergence"], [])
 
     def test_commit_time_resolves_a_real_sha(self):
         """Live probe 2: `git show -s --format=%cI` on this checkout's HEAD."""

@@ -84,7 +84,7 @@ class ExtractTests(unittest.TestCase):
         """harmonic-forge#1735 AC2: the FAIL, its answering rework (no round)
         and the PASS are two sticky rounds; nothing is owed."""
         self._run([SimpleNamespace(name="h", repo="o/h", account="acct")], ("1866",))
-        sticky = self._thread(1866, sticky=True)
+        sticky = [r for r in self._thread(1866, sticky=True) if r["event_type"] == "sticky.round"]
         self.assertEqual([(r["event_type"], r["attrs"]["is_pass"]) for r in sticky],
                          [("sticky.round", False), ("sticky.round", True)])
 

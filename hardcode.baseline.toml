@@ -748,18 +748,6 @@ count = 1
 
 [[finding]]
 rule = "import"
-path = "tools/gh/sticky_receipt.py"
-text = "tools/telemetry/archive.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/gh/sticky_receipt.py"
-text = "tools/telemetry/emit.py"
-count = 1
-
-[[finding]]
-rule = "import"
 path = "tools/gh/verification_report.py"
 text = "tools/telemetry/emit.py"
 count = 1

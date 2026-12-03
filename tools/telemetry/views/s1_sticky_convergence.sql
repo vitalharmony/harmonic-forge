@@ -1,15 +1,15 @@
 -- S1: sticky-wicket convergence baseline (harmonic-forge#1735 AC5).
 --
--- Input: `events` (sticky.round, sticky.due, sticky.invoked, sticky.verdict,
--- registered by tools/telemetry/sticky_report.py) and `split` (one row: the
--- --split-at commit time, or NULL).
+-- Input: `events` (sticky.round, sticky.due, sticky.invoked, sticky.verdict and
+-- the per-extraction sticky.snapshot marker, registered by
+-- tools/telemetry/sticky_report.py) and `split` (one row: the --split-at
+-- commit's UTC instant, or NULL).
 --
--- Readings: per (repo, issue, source) only the newest EXTRACTOR_VERSION is
--- kept, so a version bump is a new reading and every older one drops out
--- (an invocation renumbered by a detection fix never lingers beside its new
--- number); within it, the newest reading per comment, event type and suffix. Verdicts: the thread-derived (`gh-thread`) verdict is counted; an
--- `advisory` verdict written by `sticky_receipt.record` is used only for a
--- comment the extractor has not read yet (joined on comment_id).
+-- Readings: per (repo, issue) only the newest EXTRACTOR_VERSION is kept, so a
+-- version bump is a new reading and every older one drops out; within it, only
+-- the snapshot the newest marker names. Verdicts are thread-derived
+-- (`gh-thread`) only: sticky_receipt.record writes no telemetry, and its
+-- recorded verdicts reach the extractor through rule 3 (comment_url).
 --
 -- Unmeasured: a breaker that came due only through an `l1_post` refusal leaves
 -- no thread trace, so its invocation has no sticky.due row and its lag is NULL.
@@ -33,50 +33,40 @@
 -- 92-round open tail) and the 2026-12-02 check's rows.json (133 / 56). The
 -- bar is the amendment's reset-aware open tail (79).
 
--- Pass-1 finding: within the newest version, a gh-thread issue keeps only its
--- newest extraction snapshot (sticky_events._snapshot), so a verdict a later
--- extraction no longer emits (deleted, renumbered, edited) is never counted.
+-- Within the newest version, an issue keeps only the events of the snapshot its
+-- newest sticky.snapshot marker names (one marker per extraction, sticky-wicket
+-- PATCH issuecomment-7386741163), so a verdict or round a later extraction no
+-- longer finds (deleted, renumbered, edited, or a thread back to an earlier
+-- state) is never counted.
 CREATE OR REPLACE VIEW sticky_latest AS
 WITH v AS (
     SELECT *, max(version_n) OVER (PARTITION BY repo, issue, source) AS newest_n FROM events
 ),
 cur AS (SELECT * FROM v WHERE version_n = newest_n),
-snap AS (
-    SELECT repo, issue, source, arg_max(snapshot, extracted_at) AS newest_snap
-    FROM cur WHERE snapshot IS NOT NULL GROUP BY repo, issue, source
+marker AS (
+    SELECT repo, issue, arg_max(snapshot, extracted_at) AS newest_snap
+    FROM cur WHERE event_type = 'sticky.snapshot' GROUP BY repo, issue
 )
 SELECT * FROM (
     SELECT c.*,
            row_number() OVER (
                PARTITION BY c.repo, c.issue, c.comment_id, c.event_type, c.suffix, c.source
                ORDER BY c.ts DESC) AS rn
-    FROM cur c LEFT JOIN snap s ON s.repo = c.repo AND s.issue = c.issue AND s.source = c.source
-    WHERE c.snapshot IS NULL OR c.snapshot = s.newest_snap
+    FROM cur c LEFT JOIN marker m ON m.repo = c.repo AND m.issue = c.issue
+    WHERE c.event_type <> 'sticky.snapshot'
+      AND (m.newest_snap IS NULL OR c.snapshot = m.newest_snap)
 ) WHERE rn = 1;
 
 CREATE OR REPLACE VIEW sticky_rounds AS
 SELECT repo, issue, comment_id, ts, round_kind, is_pass
 FROM sticky_latest WHERE event_type = 'sticky.round' AND source = 'gh-thread';
 
--- Pass-1 finding: invocations are numbered here, in thread order across both
--- sources, never by an advisory's own count (the receipt's history length),
--- so an advisory verdict joins its own epoch's due or none.
+-- Sticky-wicket PATCH: verdicts come from the thread only. The receipt's
+-- recorded verdicts reach the extractor through rule 3 (its comment_url), so
+-- no advisory source is needed, and invocations keep the extractor's numbering.
 CREATE OR REPLACE VIEW sticky_verdicts AS
-SELECT repo, issue, comment_id, ts,
-       row_number() OVER (PARTITION BY repo, issue ORDER BY comment_id) AS invocation_n,
-       verdict, round_count_at_invocation, source
-FROM (
-SELECT repo, issue, comment_id, ts, verdict, round_count_at_invocation, source
-FROM sticky_latest WHERE event_type = 'sticky.verdict' AND source = 'gh-thread'
-UNION ALL
-SELECT a.repo, a.issue, a.comment_id, a.ts, a.verdict,
-       a.round_count_at_invocation, a.source
-FROM sticky_latest a
-WHERE a.event_type = 'sticky.verdict' AND a.source = 'advisory'
-  AND NOT EXISTS (SELECT 1 FROM sticky_latest t
-                  WHERE t.event_type = 'sticky.verdict' AND t.source = 'gh-thread'
-                    AND t.repo = a.repo AND t.issue = a.issue AND t.comment_id = a.comment_id)
-);
+SELECT repo, issue, comment_id, ts, invocation_n, verdict, round_count_at_invocation, source
+FROM sticky_latest WHERE event_type = 'sticky.verdict' AND source = 'gh-thread';
 
 CREATE OR REPLACE VIEW sticky_due AS
 SELECT repo, issue, invocation_n, comment_id AS due_comment_id, ts AS due_ts

@@ -60,7 +60,8 @@ import gate_ci  # noqa: E402
 #: thread events (`sticky_events.py`) are emitted beside them. threads-7: the
 #: verdict rules read `**Verdict: X**` and a wordless first-line verdict.
 #: threads-8: sticky events carry an extraction snapshot (pass-1 finding).
-EXTRACTOR_VERSION = "threads-8"
+#: threads-9: a sticky.snapshot marker per extraction (sticky-wicket PATCH).
+EXTRACTOR_VERSION = "threads-9"
 #: `post_lane_discussion.py` stamps `posted-by=LANE-unset` when LANE is unset.
 _POSTED_BY = re.compile(r"posted-by=LANE(\d|-unset)\b", re.I)
 #: A comment's own footer stands on a line of its own; the last one is l1_post's.

@@ -363,7 +363,6 @@ def record(repo: str, issue: int, verdict: str, through: int, comment_url: str) 
         handle.close()
     path = receipt_path(repo, issue)
     os.replace(handle.name, path)
-    emit_verdict(repo, issue, payload["invocations"][-1], len(payload["invocations"]))
     return path
 
 
@@ -389,39 +388,6 @@ def with_invocation(prior: dict | None, repo: str, issue: int, entry: dict) -> d
     return {"repo": repo, "issue": issue, "verdict": newest["verdict"],
             "through": newest["through"], "comment_url": newest["comment_url"],
             "recorded_at": newest["recorded_at"], "invocations": history}
-
-
-def emit_verdict(repo: str, issue: int, entry: dict, invocation_n: int) -> None:
-    """harmonic-forge#1735 AC3: one `sticky.verdict` (source `advisory`) per
-    record, ids only. Best-effort, as `preclose_check.emit_force` is: any
-    exception but KeyboardInterrupt is printed and never changes the outcome."""
-    try:
-        telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
-        if telemetry not in sys.path:
-            sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
-        import emit as telemetry_emit  # noqa: PLC0415
-        origin = archive.origin_for_repo(repo)
-        found = re.search(r"(?:issuecomment-|/issues/comments/)(\d+)", str(entry.get("comment_url") or ""))
-        comment_id = found.group(1) if found else ""
-        moment = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        event = {
-            "ts": moment, "source": "advisory", "repo": repo, "issue": issue,
-            "account": origin.account, "org": origin.org, "actor": "advisory:sticky-wicket",
-            "event_type": "sticky.verdict", "subject_kind": "comment",
-            "subject_id": f"sticky-receipt:{comment_id}", "provenance": "manual",
-            "attrs": {"comment_id": comment_id, "verdict": str(entry.get("verdict") or ""),
-                      "through": str(entry.get("through") or ""), "family": "claude",
-                      "invocation_n": int(invocation_n)},
-        }
-        counts = telemetry_emit.emit([event])
-        if counts.get("rejected"):
-            print(f"sticky-receipt: verdict telemetry rejected: {counts['rejected']}", file=sys.stderr)
-    except KeyboardInterrupt:
-        raise
-    except BaseException as exc:  # noqa: BLE001 - telemetry never changes the outcome
-        print(f"sticky-receipt: verdict telemetry not written: {type(exc).__name__}: {exc}",
-              file=sys.stderr)
 
 
 def main() -> None:

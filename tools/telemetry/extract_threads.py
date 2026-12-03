@@ -234,7 +234,7 @@ def _receipt(repo: str, number: int) -> Optional[dict]:
 
 def issue_events(repo: str, number: int, get: RestGet, *, account: Optional[str],
                  org: Optional[str], receipt: Callable[[str, int], Optional[dict]] = _receipt,
-                 ) -> list[dict[str, Any]]:
+                 current_snapshot: Optional[str] = None) -> list[dict[str, Any]]:
     where = {"account": account, "org": org, "repo": repo, "issue": number}
     events: list[dict[str, Any]] = []
     comments: list[dict[str, Any]] = []
@@ -245,7 +245,8 @@ def issue_events(repo: str, number: int, get: RestGet, *, account: Optional[str]
     pair_gates_with_specs(comments, events)
     # harmonic-forge#1735 AC2: thread-level sticky-wicket events, counted with
     # sticky_receipt's own rounds/owed from the comments already fetched.
-    events.extend(sticky_events.thread_events(comments, receipt=receipt(repo, number), **where))
+    events.extend(sticky_events.thread_events(comments, receipt=receipt(repo, number),
+                                              current_snapshot=current_snapshot, **where))
     for page in get(f"repos/{repo}/issues/{number}/timeline?per_page=100"):
         for item in page:
             events.extend(eras.timeline_events(item, **where))
@@ -258,8 +259,12 @@ def extract_repo(repo: str, account: Optional[str], get: RestGet, *, since: Opti
     numbers = [only] if only else issues_with_comments(repo, get, since)
     summary: dict[str, Any] = {"repo": repo, "account": account, "issues": len(numbers),
                                "events": 0, "written": 0, "duplicate": 0, "rejected": 0}
+    # harmonic-forge#1735 (sticky-wicket PATCH): each issue's current snapshot
+    # marker, read once, so an unchanged thread writes no new marker.
+    markers = sticky_events.newest_markers(emit.store_root())
     for number in numbers:
-        events = issue_events(repo, number, get, account=account, org=org)
+        events = issue_events(repo, number, get, account=account, org=org,
+                              current_snapshot=markers.get((repo, number)))
         summary["events"] += len(events)
         if dry_run:
             continue

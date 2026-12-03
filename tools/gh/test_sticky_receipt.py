@@ -150,6 +150,13 @@ class InvocationHistoryTests(ReceiptHome):
         self.assertTrue(receipt["comment_url"].endswith("issuecomment-80"))
         self.assertTrue(sr.covered(REPO, ISSUE, 70))
 
+    def test_record_writes_no_telemetry(self):
+        """Sticky-wicket PATCH (AC3 narrowed): record writes the receipt only;
+        the extractor reads its verdicts through rule 3."""
+        self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
+        self.assertEqual(list(self.store.rglob("*.jsonl")), [])
+        self.assertFalse(hasattr(sr, "emit_verdict"))
+
     def test_rerecording_a_url_replaces_its_entry(self):
         """Pass-1 finding: a corrected --verdict for the same comment replaces
         the entry (main overwrote), never a silent no-op keeping the old one."""
@@ -180,27 +187,6 @@ class InvocationHistoryTests(ReceiptHome):
         self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 80)
         receipt = sr.read(REPO, ISSUE)
         self.assertEqual([e["verdict"] for e in receipt["invocations"]], ["REFORGE", "PATCH"])
-
-    def test_the_verdict_is_emitted_to_the_store(self):
-        self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
-        lines = [json.loads(line) for path in self.store.rglob("*.jsonl")
-                 for line in path.read_text().splitlines() if line.strip()]
-        self.assertEqual([(e["event_type"], e["source"], e["attrs"]["comment_id"]) for e in lines],
-                         [("sticky.verdict", "advisory", "50")])
-        self.assertNotIn("narrow", json.dumps(lines))
-
-    def test_an_emit_that_raises_never_changes_the_outcome(self):
-        """Kill check 5."""
-        with mock.patch.dict(sys.modules, {"emit": mock.Mock(emit=mock.Mock(side_effect=RuntimeError("x")))}):
-            path = self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
-        self.assertTrue(path.exists())
-        self.assertTrue(sr.covered(REPO, ISSUE, 3))
-
-    def test_keyboard_interrupt_is_not_swallowed(self):
-        with mock.patch.dict(sys.modules, {"emit": mock.Mock(emit=mock.Mock(side_effect=KeyboardInterrupt))}):
-            with self.assertRaises(KeyboardInterrupt):
-                self._record([gate(1, "FAIL"), gate(3, "FAIL")], 3, 50)
-
 
 class ReworkRefusalTests(ReceiptHome):
     """The call site: `l1_post --kind rework` reads the thread and refuses."""
