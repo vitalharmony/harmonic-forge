@@ -28,7 +28,9 @@ def git(cwd: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-class KillCheckTests(unittest.TestCase):
+class _RepoFixture(unittest.TestCase):
+    """The throwaway repo, checks file and helpers (shared with ProbeTests)."""
+
     def setUp(self) -> None:
         # harmonic-forge#1215: these exercise `run`, not its preflight gate, so
         # an inherited session id must not make them depend on live receipts.
@@ -121,6 +123,8 @@ class KillCheckTests(unittest.TestCase):
         self.addCleanup(session.stop)
         self._preflight_stub.stop()  # these test the precheck itself
 
+
+class KillCheckTests(_RepoFixture):
     def test_run_needs_validate_in_a_session(self) -> None:
         self._in_session()
         with contextlib.redirect_stderr(io.StringIO()) as err:
@@ -515,6 +519,104 @@ class KillCheckTests(unittest.TestCase):
             self.assertEqual(preclose.plan(args), 0)
 
 
+class ProbeTests(_RepoFixture):
+    """harmonic-forge#1737: `probe` reuses `one_check`, writes no receipt."""
+
+    def probe(self, *, only: str | None = None, worktree: bool = False) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = kill.probe(argparse.Namespace(checks=str(self.checks_file), only=only,
+                                                 worktree=worktree, timeout=300))
+        return code, out.getvalue()
+
+    def two_checks(self) -> None:
+        checks = json.loads(self.checks_file.read_text())
+        checks.append({**checks[0], "ac": "AC2", "mechanism": "second: vacuous",
+                       "test": ["python3", "-c", "assert True"]})
+        self.checks_file.write_text(json.dumps(checks))
+
+    def test_only_runs_the_named_checks(self) -> None:
+        """Kill check 1."""
+        self.two_checks()
+        code, out = self.probe(only="f returns")
+        self.assertEqual(code, 0)
+        self.assertIn("AC1 | f returns 1 | killed", out)
+        self.assertNotIn("second", out)
+
+    def test_an_unmatched_prefix_refuses(self) -> None:
+        with self.assertRaises(SystemExit) as caught:
+            self.probe(only="nope")
+        self.assertIn("--only names no check: nope", str(caught.exception))
+
+    def test_every_selected_check_must_kill(self) -> None:
+        self.two_checks()
+        code, out = self.probe()
+        self.assertEqual(code, 1)
+        self.assertIn("AC2 | second: vacuous | vacuous", out)
+
+    def test_worktree_includes_an_untracked_test_file(self) -> None:
+        """Kill check 2: an untracked check file exists only in the working
+        tree; without the snapshot (or with `git stash create`) the baseline
+        cannot find it."""
+        (self.repo / "new_check.py").write_text("from f import f\nassert f() == 1\n")
+        self.write_checks(test=["python3", "new_check.py"])
+        code, out = self.probe(worktree=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn("working tree", out)
+        code, out = self.probe(worktree=False)
+        self.assertEqual(code, 1)
+        self.assertIn("broken-test", out)
+
+    def test_worktree_snapshot_leaves_the_repo_untouched(self) -> None:
+        """Kill check 3: index, status, refs and stash list are unchanged."""
+        (self.repo / "seed.txt").write_text("staged\n")
+        git(self.repo, "add", "seed.txt")
+        (self.repo / "untracked.py").write_text("x = 1\n")
+        (self.repo / "f.py").write_text("def f():\n    return 1\n# dirty\n")
+        git(self.repo, "stash", "create")  # no-op on the stash list, but exercises it
+        before = [git(self.repo, *argv) for argv in (["status", "--porcelain"], ["for-each-ref"],
+                                                       ["stash", "list"], ["diff", "--cached"])]
+        self.probe(worktree=True)
+        after = [git(self.repo, *argv) for argv in (["status", "--porcelain"], ["for-each-ref"],
+                                                      ["stash", "list"], ["diff", "--cached"])]
+        self.assertEqual(before, after)
+
+    def test_the_probed_sha_is_printed_in_full(self) -> None:
+        head = git(self.repo, "rev-parse", "HEAD")
+        self.assertIn(f"probe at {head} (HEAD)", self.probe()[1])
+        snap = self.probe(worktree=True)[1]
+        self.assertRegex(snap, r"probe at [0-9a-f]{40} \(working tree\)")
+
+    def test_no_receipt_and_no_preflight_call(self) -> None:
+        """Kill check 4: a prior receipt's bytes survive; neither precheck
+        call runs."""
+        self.assertEqual(self.execute(), 0)
+        path = kill.receipt_path(REPO, ISSUE)
+        before = path.read_bytes()
+        with patch("_preflight.record") as record, patch("_preflight.require") as require:
+            self.probe()
+        self.assertEqual(path.read_bytes(), before)
+        record.assert_not_called()
+        require.assert_not_called()
+
+    def test_the_notice_is_printed_every_run(self) -> None:
+        """Kill check 5."""
+        self.assertIn(kill.PROBE_NOTICE, self.probe()[1])
+        self.two_checks()
+        self.assertIn(kill.PROBE_NOTICE, self.probe()[1])
+
+    def test_forge_root_is_the_scratch_tree(self) -> None:
+        """Kill check 6 (mirrors test_forge_import_root_points_to_mutated_scratch)."""
+        git(self.repo, "remote", "set-url", "origin",
+            "https://github.com/vitalharmony/harmonic-forge.git")
+        (self.repo / "forge_check.py").write_text(
+            "import os\nfrom f import f\n"
+            "assert os.environ['HARMONIC_FORGE_ROOT'] == os.getcwd()\n"
+            "assert f() == 1\n")
+        self.write_checks(test=["python3", "forge_check.py"])
+        code, out = self.probe(worktree=True)
+        self.assertEqual(code, 0, out)
+
 
 class MaterializeDisablesMaintenanceTests(unittest.TestCase):
     """harmonic-forge#871: `materialize()`'s commit must not start git's
@@ -522,7 +624,7 @@ class MaterializeDisablesMaintenanceTests(unittest.TestCase):
     repo's loose objects while `one_check` copied the tree. The fixture needs
     600+ files: on git 2.55.0, 20 and 100 never repack and 300 and 600 do, and
     `gc.auto` samples one `objects/NN` directory, so stay well above the line.
-    Same cwd/HOME isolation as `KillCheckTests.setUp`, without inheriting its
+    Same cwd/HOME isolation as `_RepoFixture.setUp`, without inheriting its
     tests: `materialize()` runs `git archive` in the process cwd. The keys are
     read with `--local`: an effective-value read is satisfied by a system or
     XDG git config that already disables maintenance, which would pass the
