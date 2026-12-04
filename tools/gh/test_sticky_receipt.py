@@ -1095,9 +1095,9 @@ class RepeatFireTests(ReceiptHome):
         `--operator-ruling`, which the precheck gate matches literally. R3:
         the retired `--envelope` is rejected too."""
         import subprocess  # noqa: PLC0415
-        for flag in ("--op", "--operator", "--operator-rul", "--envelope"):
+        for flag in (["--op"], ["--operator"], ["--operator-rul"], ["--envelope", "e.jsonl"]):
             with self.subTest(flag=flag):
-                run = subprocess.run([sys.executable, sr.__file__, "record", flag, "x", "--repo", REPO,
+                run = subprocess.run([sys.executable, sr.__file__, "record", *flag, "--repo", REPO,
                                       "--issue", str(ISSUE), "--through", "70", "--verdict", "PATCH",
                                       "--comment-url", "https://github.com/x#issuecomment-99"],
                                      capture_output=True, text=True)
