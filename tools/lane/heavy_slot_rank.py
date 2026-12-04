@@ -20,9 +20,18 @@ a non-git directory.
 
 **The ticket name is the only carrier.** A ticket is named
 `<arrival ns, 20 digits>-<pid>-<class>.ticket` and has no body: nothing writes
-one and nothing reads one. Within a class the order is the name order, the same
-order origin/main and every old-code reader use, so mixed versions never wait on
-each other. A name whose third part is not a known class (an old-format
+one and nothing reads one. Within a class the order is the name order.
+
+**Mixed versions can deadlock; one version runs at a time instead.** Admission
+needs every live waiter to pick the same head. The pre-#1679 ranking aged a
+`normal` ticket past a later `high` one, and this one never does, so an aged
+`normal` ticket ahead of a `high` one leaves an old-code waiter and a new-code
+waiter each waiting on the other. Two things keep a second version off the
+queue: every entry point loads the deployed copy (harmonic-forge#1682), and
+this change is deployed with the queue empty (operator D36). A forge worktree
+based before #1682 runs its own copy until it is rebased.
+
+A name whose third part is not a known class (an old-format
 `<ns>-<pid>.ticket`, or any other shape) is `normal`, so it cannot jump the
 queue. Only `_admit` creates
 live tickets, and it always writes a 20-digit prefix.
