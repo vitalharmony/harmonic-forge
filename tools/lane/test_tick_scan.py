@@ -172,9 +172,12 @@ class Scan(unittest.TestCase):
         self.assertEqual(out.getvalue(), "owed-own-queue F9 todo\n")
 
 
-def catalog_event(ts: str, family: str = "sol", reason: str = "exit", used: str = "gpt-c") -> dict:
-    return {"source": "model-catalog", "ts": ts, "event_type": "model-catalog.fallback",
-            "attrs": {"family": family, "reason": reason, "model_used": used, "detail": "exited 3"}}
+def catalog_event(ts: str, family: str = "sol", reason: str = "exit", used: str = "gpt-c",
+                  event_at: str | None = None) -> dict:
+    attrs = {"family": family, "reason": reason, "model_used": used, "detail": "exited 3"}
+    if event_at is not None:
+        attrs["event_at"] = event_at
+    return {"source": "model-catalog", "ts": ts, "event_type": "model-catalog.fallback", "attrs": attrs}
 
 
 class ModelCatalog(unittest.TestCase):
@@ -229,10 +232,51 @@ class ModelCatalog(unittest.TestCase):
         self.record(catalog_event("2026-12-04T03:00:00Z"))
         self.assertEqual(len(self.tick()), 1, "a later outage is raised again")
 
-    def test_a_failure_before_the_last_success_is_history(self) -> None:
-        self.succeed("2026-12-04T02:00:00+00:00")
+    def test_an_unraised_failure_followed_by_a_success_is_still_raised(self) -> None:
+        """Preclose pass 1, row 1: an intermittent failure whose next lookup
+        succeeds before the tick is raised; a success never hides a failure
+        the operator was not told about."""
         self.record(catalog_event("2026-12-04T01:00:00Z"))
-        self.assertEqual(self.tick(), [])
+        self.succeed("2026-12-04T02:00:00+00:00")
+        self.assertEqual(len(self.tick()), 1)
+
+    def test_a_failure_inside_the_raised_outage_is_not_raised_again(self) -> None:
+        """A second failure after the raise, before any success, is the same
+        outage."""
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        self.assertEqual(len(self.tick()), 1)
+        self.record(catalog_event("2026-12-04T01:30:00Z"))
+        self.succeed("2026-12-04T02:00:00+00:00")
+        self.assertEqual(self.tick(), [], "a failure before the re-arming success is the raised outage")
+
+    def test_a_same_second_failure_after_a_success_rearms_by_precise_time(self) -> None:
+        """Preclose pass 1, row 2: event_at keeps microseconds, so a failure
+        in the same second as, but after, a success re-arms the key."""
+        self.record(catalog_event("2026-12-04T01:00:00Z", event_at="2026-12-04T01:00:00.100000+00:00"))
+        self.assertEqual(len(self.tick()), 1)
+        self.succeed("2026-12-04T01:00:08.248406+00:00")
+        self.record(catalog_event("2026-12-04T01:00:08Z", event_at="2026-12-04T01:00:08.600000+00:00"))
+        self.assertEqual(len(self.tick()), 1)
+
+    def test_two_ticks_at_once_raise_one_line(self) -> None:
+        """Preclose pass 1, row 7: the seen state is read and written under
+        one lock, so a tick waits while another holds it."""
+        import fcntl  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+        import time  # noqa: PLC0415
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        cache = self.root / "cache"
+        cache.mkdir(exist_ok=True)
+        result = []
+        with open(cache / ".operator-seen.lock", "a", encoding="utf-8") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            worker = threading.Thread(target=lambda: result.append(self.tick()))
+            worker.start()
+            time.sleep(0.3)
+            self.assertTrue(worker.is_alive(), "the tick did not wait for the lock")
+            fcntl.flock(held, fcntl.LOCK_UN)
+        worker.join(5)
+        self.assertEqual(len(result[0]), 1)
 
     def test_no_cached_model_says_calls_refuse(self) -> None:
         self.record(catalog_event("2026-12-04T01:00:00Z", reason="codex-missing", used=""))

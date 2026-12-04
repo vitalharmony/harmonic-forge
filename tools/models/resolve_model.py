@@ -201,14 +201,22 @@ def emit_fallback(family: str, cached: dict | None, exc: BaseException) -> None:
     """One `model-catalog` event per failed lookup, best effort: telemetry
     never changes the resolve's outcome."""
     detail = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:DETAIL_MAX]
-    moment = _now().strftime("%Y-%m-%dT%H:%M:%SZ")
-    event = {"ts": moment, "source": "model-catalog", "actor": "hook:resolve_model",
+    now = _now()
+    reason = reason_class(exc)
+    # Preclose pass 1: the telemetry ts is cut to the second, so the precise
+    # time rides in attrs (`event_at`) for the tick to compare against a
+    # success's microsecond `resolved_at`, and the subject id carries the
+    # reason and that precise time, so two failures in one second are two
+    # events, never one deduplicated id.
+    event_at = now.isoformat()
+    event = {"ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "model-catalog",
+             "actor": "hook:resolve_model",
              "event_type": "model-catalog.fallback" if cached else "model-catalog.unresolved",
-             "subject_kind": "model-family", "subject_id": f"{family}@{moment}",
+             "subject_kind": "model-family", "subject_id": f"{family}|{reason}@{event_at}",
              "provenance": "manual",
              "attrs": {"family": family, "model_used": (cached or {}).get("model") or "",
-                       "cache_age_s": _age_s(cached), "reason": reason_class(exc),
-                       "detail": detail}}
+                       "cache_age_s": _age_s(cached), "reason": reason,
+                       "detail": detail, "event_at": event_at}}
     try:
         telemetry = str(Path(__file__).resolve().parents[1] / "telemetry")
         if telemetry not in sys.path:

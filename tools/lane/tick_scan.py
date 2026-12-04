@@ -119,27 +119,36 @@ def _seen_path() -> Path:
     return resolve_model.cache_dir() / ".operator-seen.json"
 
 
+def _event_at(event: dict) -> datetime.datetime | None:
+    """The failure's precise time (`attrs.event_at`), else its telemetry ts."""
+    return _when(event["attrs"].get("event_at")) or _when(event.get("ts"))
+
+
 def catalog_lines(events: list[dict], seen: dict, successes: dict) -> tuple[list[str], dict]:
     """The operator lines owed for ``events`` and the seen state after them.
-    ``seen`` maps `family|reason` to the ts it was raised; ``successes`` maps a
-    family to its last good lookup. A key is armed when never raised or when a
-    success followed its raise; an event older than the family's last success
-    is history and never raised."""
+    ``seen`` maps `family|reason` to the precise time it was last raised;
+    ``successes`` maps a family to its last good lookup.
+
+    A key never raised is raised on its first failure, whatever came after it:
+    a success between the failure and this tick never hides a failure the
+    operator was not told about (preclose pass 1, row 1). A raised key is
+    raised again only for a failure after a success that itself followed the
+    raise, so the outage that was raised stays one line and a second outage
+    after a fix is a new one."""
     raised = dict(seen)
     lines = []
-    for event in events:
-        attrs, at = event["attrs"], _when(event.get("ts"))
+    for event in sorted(events, key=lambda e: _event_at(e) or datetime.datetime.min.replace(
+            tzinfo=datetime.timezone.utc)):
+        attrs, at = event["attrs"], _event_at(event)
         family, reason = str(attrs.get("family") or ""), str(attrs.get("reason") or "")
         if not family or at is None:
             continue
         success = successes.get(family)
-        if success is not None and at <= success:
-            continue
         key = f"{family}|{reason}"
         before = _when(raised.get(key))
-        if before is not None and (success is None or success <= before):
+        if before is not None and not (success is not None and success > before and at > success):
             continue
-        raised[key] = event["ts"]
+        raised[key] = at.isoformat()
         used = str(attrs.get("model_used") or "")
         state = (f"cross-family calls run the cached {used}" if used else
                  "no cached model, so cross-family Codex calls refuse")

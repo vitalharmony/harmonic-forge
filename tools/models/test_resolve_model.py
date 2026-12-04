@@ -163,6 +163,44 @@ class CacheTests(_Base):
         self.assertTrue(all(isinstance(e["attrs"]["detail"], str) and len(e["attrs"]["detail"]) < 200
                             for e in self.events()))
 
+    def test_ac5_the_event_carries_the_cache_age_and_the_first_detail_line(self):
+        """Preclose pass 1, rows 4 and 5."""
+        self.cache.mkdir()
+        then = (rm._now() - rm.datetime.timedelta(seconds=100)).isoformat()
+        (self.cache / "sol.json").write_text(json.dumps(
+            {"family": "sol", "model": "gpt-old", "resolved_at": then}))
+        self.fail_next()
+        self.run_mock.return_value = subprocess.CompletedProcess(
+            ["codex"], 3, "", "auth expired\nsecond line")
+        self.cli("sol")
+        (event,) = self.events()
+        self.assertTrue(100 <= event["attrs"]["cache_age_s"] <= 110, event["attrs"])
+        self.assertEqual(event["attrs"]["detail"], "codex debug models exited 3: auth expired")
+        self.assertIn("event_at", event["attrs"])
+
+    def test_two_failures_in_one_second_are_two_events(self):
+        """Preclose pass 1, row 9: the subject id carries the reason and the
+        precise time, so neither event is deduplicated away."""
+        self.cli("sol")
+        for side in (FileNotFoundError("codex"), subprocess.TimeoutExpired("codex", 30)):
+            self.fail_next()
+            self.run_mock.side_effect = side
+            self.cli("sol")
+        self.assertEqual(sorted(e["attrs"]["reason"] for e in self.events()), ["codex-missing", "hung"])
+
+    def test_ac1_the_cache_is_replaced_atomically(self):
+        """Preclose pass 1, row 6: written to a temporary file in the cache
+        directory and moved into place with os.replace."""
+        seen = []
+        real = rm.os.replace
+
+        def spy(src, dst):
+            seen.append((Path(src).parent, Path(dst)))
+            return real(src, dst)
+        with mock.patch.object(rm.os, "replace", side_effect=spy):
+            self.cli("sol")
+        self.assertEqual(seen, [(self.cache, self.cache / "sol.json")])
+
     def test_the_reason_class_comes_from_the_exception_type(self):
         cases = {"codex-missing": FileNotFoundError("codex"),
                  "hung": subprocess.TimeoutExpired("codex", 30), "exit": RuntimeError("exited 3"),

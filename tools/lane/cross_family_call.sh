@@ -837,7 +837,7 @@ if [ -n "$out" ]; then
     :
   else
     rm -f "$tmp_out_record"
-    write_process_error 2 >"$out"
+    write_process_error "the result envelope could not be written to --out" >"$out"
     exit 2
   fi
 fi

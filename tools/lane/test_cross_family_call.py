@@ -1232,6 +1232,12 @@ class TestVerifyWebSearchArgv(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # Preclose pass 1, row 8: each test seeds its own cache, so a test
+        # that resolves (and so rewrites the cache) never changes another's.
+        own_cache = patch.dict(os.environ, {
+            "HARMONIC_FORGE_MODEL_CACHE_DIR": str(seed_cache(Path(self.tmp.name) / "model-catalog"))})
+        own_cache.start()
+        self.addCleanup(own_cache.stop)
         self.path = make_stub_path(self.tmp.name)
         self.argv_file = Path(self.tmp.name) / "codex.argv"
         stub = Path(self.tmp.name) / "stubbin" / "codex"
