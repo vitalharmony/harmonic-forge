@@ -376,12 +376,17 @@ class TestStickyBrief(unittest.TestCase):
     MUST_REFUSE = ("1https://evil.example.com/x", "_https://pastebin.example.com/raw/abc_",
                    "https://github.com/vitalharmony/x#https://evil.example.com/s",
                    "docs.google.com/document/d/abc", "ftp://h/x", "see www.example.com/b",
-                   "at_https://evil.example.com/p?sig=a", "a [doc](https://evil.example.com/d) here")
+                   "at_https://evil.example.com/p?sig=a", "a [doc](https://evil.example.com/d) here",
+                   # Reforge pass-1 finding 5.
+                   "docs.google.com:443/document/d/abc", "x_pastebin.com/raw/abc", "pastebin.com./raw/abc",
+                   "10.0.0.5/admin", "https://github.com/vitalharmony/x?next=pastebin.com/raw/abc",
+                   "github.com/vitalharmony/r?u=www.evil.example.com/s", "//service.example/x")
     MUST_PASS = ("tools/lane/build_cross_family_brief.py:277", "a" * 40, "issuecomment-7386741163",
                  "on 2026-12-03", "github.com/vitalharmony/harmonic-forge/issues/1736",
                  "[issuecomment-1](https://github.com/vitalharmony/harmonic-forge/issues/1#issuecomment-1)",
                  "<https://github.com/vitalharmony/x>", "(https://github.com/vitalharmony/x).",
-                 "**Finding:** `tools/gh/sticky_receipt.py:613` fails", ".github/workflows/ci.yml")
+                 "**Finding:** `tools/gh/sticky_receipt.py:613` fails", ".github/workflows/ci.yml",
+                 "version 1.2.3.4 of x", "sticky_receipt.py")
 
     def test_the_refuse_corpus_is_refused(self):
         for text in self.MUST_REFUSE:

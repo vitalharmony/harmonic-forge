@@ -368,9 +368,11 @@ def repeat_refusal(repo: str, issue: int, rounds_named: str, newer: int) -> str:
             f"--attach --repo {repo} --issue {issue} --through {newer} --comment-url <the posted verdict>")
 
 
-def _verify_comment(repo: str, issue: int, url: str, through: int, verdict: str) -> str:
+def _verify_comment(repo: str, issue: int, url: str, through: int, verdict: str,
+                    also: str | None = None) -> str:
     """The report must be a comment on this issue, posted after the gate result it
-    covers, that names sticky-wicket and states the recorded verdict."""
+    covers, that names sticky-wicket and states the recorded verdict (and
+    ``also``, when given, in the same fetch of the same body)."""
     match = re.search(r"(?:issuecomment-|/issues/comments/)(\d+)", url or "")
     if not match:
         raise SystemExit("sticky-receipt: --comment-url must name an issue comment")
@@ -382,6 +384,8 @@ def _verify_comment(repo: str, issue: int, url: str, through: int, verdict: str)
     body = str(data.get("body") or "")
     if not re.search(r"sticky[- ]wicket", body, re.I) or not re.search(rf"\b{verdict}\b", body):
         raise SystemExit(f"sticky-receipt: {url} does not name sticky-wicket and the verdict {verdict}")
+    if also is not None and (not also or also not in body):
+        raise SystemExit(f"sticky-receipt: {url} does not name {also!r}")
     return str(data.get("html_url") or url)
 
 
@@ -461,12 +465,22 @@ def with_invocation(prior: dict | None, repo: str, issue: int, entry: dict) -> d
     url = entry.get("comment_url")
     history = [e for e in history if not url or e.get("comment_url") != url
                or e.get("family") in XF_FAMILIES] + [entry]
-    newest = history[-1]
-    payload = {"repo": repo, "issue": issue, "verdict": newest["verdict"],
-               "through": newest["through"], "comment_url": newest["comment_url"],
-               "recorded_at": newest["recorded_at"], "invocations": history}
-    if prior and isinstance(prior.get("refused"), list):
-        payload["refused"] = prior["refused"]
+    return with_history(prior, repo, issue, history)
+
+
+def with_history(prior: dict | None, repo: str, issue: int, history: list[dict]) -> dict:
+    """The receipt with ``history`` as its invocations. Every other key the
+    prior receipt holds (`refused`, `xf_history`) is carried, and the
+    top-level fields (which `refusal()` and the belt read as the round cutoff)
+    come from the newest entry that can cover a round: an Astra verdict not yet
+    attached never moves the cutoff, so its round stays owed until --attach
+    (reforge pass-1 findings 1 and 4)."""
+    payload = {**(prior or {}), "repo": repo, "issue": issue, "invocations": history}
+    standing = [e for e in history if e.get("family") != "astra" or e.get("comment_url")]
+    if standing:
+        top = standing[-1]
+        payload.update(verdict=top["verdict"], through=top["through"],
+                       comment_url=top.get("comment_url"), recorded_at=top.get("recorded_at"))
     return payload
 
 
@@ -556,10 +570,16 @@ def _proc_start(pid: int) -> str | None:
     return fields[19] if len(fields) > 19 else None
 
 
+def _pid_alive(pid: object, start: object) -> bool:
+    return isinstance(pid, int) and _proc_start(pid) is not None and _proc_start(pid) == start
+
+
 def _alive(pending: dict) -> bool:
-    pid = pending.get("pid")
-    return isinstance(pid, int) and _proc_start(pid) is not None \
-        and _proc_start(pid) == pending.get("pid_start")
+    """The round's call is still running: the record --xf wrapper, or the
+    cross_family_call.sh process it started (reforge pass-1 finding 3: killing
+    only the wrapper must not read as a dead call)."""
+    return (_pid_alive(pending.get("pid"), pending.get("pid_start"))
+            or _pid_alive(pending.get("call_pid"), pending.get("call_pid_start")))
 
 
 def _round_state(receipt: dict | None, through: int) -> tuple[str, dict | None]:
@@ -602,7 +622,7 @@ def _refuse_reused_url(receipt: dict | None, url: str) -> None:
                          "post the verdict as its own comment")
 
 
-def _xf_outcome(out: str, astra: str) -> dict:
+def _xf_outcome(out: str, astra: str, head: str | None = None) -> dict:
     """AC3 step 5: the outcome is the envelope at the fresh --out path, never
     the exit code. A failed reviewer exits 0 with process-error; an interrupted
     call leaves no file; the fallback can leave it empty. Only one parseable
@@ -622,14 +642,22 @@ def _xf_outcome(out: str, astra: str) -> dict:
         and isinstance(assumptions[0], dict) else ""
     verdict = XF_VERDICT.get(word) if (status == "ok" and item.get("verify_model") == astra
                                        and len(assumptions) == 1) else None
+    bound = (item.get("binding") or {}).get("head_sha") if isinstance(item.get("binding"), dict) else None
+    if verdict and head and bound != head:
+        # Reforge pass-1 finding 2: the call must have read the PR head.
+        verdict, status = None, "head-mismatch"
     return {"status": status, "verdict": verdict, "word": word, "call_id": call, "item": item,
             "sha256": xf_envelope.digest(out, "sticky-receipt") if records else None}
 
 
 def _finalize(repo: str, issue: int, through: int, nonce: str, out: str, astra: str,
-              same_family: str | None) -> tuple[int, str]:
+              same_family: str | None, head: str | None = None,
+              drift: str | None = None) -> tuple[int, str]:
     """AC3 step 5, under the lock: replace only this run's pending entry."""
-    outcome = _xf_outcome(out, astra)
+    outcome = _xf_outcome(out, astra, head)
+    if drift and outcome["verdict"]:
+        # Reforge pass-1 finding 2: the checkout moved during the call.
+        outcome = {**outcome, "verdict": None, "status": drift}
     with receipt_lock():
         receipt = read(repo, issue) or {"repo": repo, "issue": issue}
         refused = [e for e in receipt.get("refused") or [] if isinstance(e, dict)]
@@ -638,7 +666,10 @@ def _finalize(repo: str, issue: int, through: int, nonce: str, out: str, astra: 
                        for e in invocations(receipt))
         record = {"through": through, "call_id": outcome["call_id"], "status": outcome["status"],
                   "verdict_word": outcome["word"], "verdict": outcome["verdict"],
-                  "envelope_sha256": outcome.get("sha256"), "recorded_at": _now()}
+                  "envelope_sha256": outcome.get("sha256"), "recorded_at": _now(),
+                  # Reforge pass-1 finding 3: a refusal keeps where the call writes,
+                  # so a late envelope is still shown to the operator.
+                  "out": out, "astra": astra}
         if not mine or operator:
             # N4: never append after the operator's ruling for this round.
             history = [e for e in receipt.get("xf_history") or [] if isinstance(e, dict)]
@@ -686,20 +717,27 @@ def _finalize(repo: str, issue: int, through: int, nonce: str, out: str, astra: 
 XF_TIMEOUT_S = 900
 
 
-def _run_call(script: Path, args: list[str], astra: str) -> None:
-    """Run cross_family_call.sh; a timeout is SIGTERM to the script, which
-    kills its reviewer tree (pitch N1), never a SIGKILL."""
+def _run_call(script: Path, args: list[str], astra: str, on_start=None) -> None:
+    """Run cross_family_call.sh in its own process group. A timeout is SIGTERM
+    to the group (the script then kills its reviewer tree, pitch N1); only if
+    the group outlives 60 s more is it killed, so finalize never runs while
+    the call can still write (reforge pass-1 finding 3)."""
     env = {**os.environ, "CROSS_FAMILY_VERIFY_MODEL": astra}
     proc = subprocess.Popen([str(script), *args], env=env, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    if on_start:
+        on_start(proc.pid)
     try:
         proc.wait(timeout=XF_TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        proc.send_signal(signal.SIGTERM)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM)
         try:
             proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            pass
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
 
 
 def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
@@ -712,7 +750,8 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
         # D161: a dead writer's round is finalized from the envelope its
         # first call left, never from a new call.
         return _finalize(repo, issue, through, str(entry.get("nonce")), str(entry.get("out") or ""),
-                         str(entry.get("astra") or ""), entry.get("same_family_verdict"))
+                         str(entry.get("astra") or ""), entry.get("same_family_verdict"),
+                         head=entry.get("head"))
     if state != "empty":
         raise SystemExit(f"sticky-receipt: issuecomment-{through} already holds a {state} cross-family "
                          "entry; a round takes one Astra call"
@@ -743,7 +782,6 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
         raise SystemExit(f"sticky-receipt: the Astra model cannot be resolved, nothing written: {exc}")
     work = Path(tempfile.mkdtemp(prefix=f"xf-{issue}-{through}-", dir=_xf_dir()))
     brief_path, out = work / "brief.md", work / "envelope.jsonl"
-    brief_path.write_text(brief, encoding="utf-8")
     nonce = uuid.uuid4().hex
     with receipt_lock():
         receipt = read(repo, issue)
@@ -754,13 +792,40 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
         refused = [e for e in (receipt or {}).get("refused") or [] if isinstance(e, dict)]
         pending = {"through": through, "status": "pending", "nonce": nonce, "pid": os.getpid(),
                    "pid_start": _proc_start(os.getpid()), "out": str(out), "brief": str(brief_path),
-                   "astra": astra, "same_family_verdict": same_family, "recorded_at": _now()}
+                   "astra": astra, "head": head, "same_family_verdict": same_family,
+                   "recorded_at": _now()}
         _write(repo, issue, {**receipt, "refused": refused + [pending]})
+    brief_path.write_text(brief, encoding="utf-8")
     script = Path(__file__).resolve().parents[1] / "lane" / "cross_family_call.sh"
     _run_call(script, ["--caller", "claude", "--families", "2", "--posture", "verify",
                        "--brief", str(brief_path), "--cwd", repo_dir, "--out", str(out),
-                       "--issue", f"{repo}#{issue}"], astra)
-    return _finalize(repo, issue, through, nonce, str(out), astra, same_family)
+                       "--issue", f"{repo}#{issue}"], astra,
+              on_start=lambda pid: _note_call(repo, issue, nonce, pid))
+    return _finalize(repo, issue, through, nonce, str(out), astra, same_family, head=head,
+                     drift=_checkout_drift(repo_dir, head))
+
+
+def _note_call(repo: str, issue: int, nonce: str, pid: int) -> None:
+    """Record the call's own pid on this run's pending entry (finding 3)."""
+    with receipt_lock():
+        receipt = read(repo, issue) or {}
+        for entry in receipt.get("refused") or []:
+            if isinstance(entry, dict) and entry.get("nonce") == nonce and entry.get("status") == "pending":
+                entry["call_pid"], entry["call_pid_start"] = pid, _proc_start(pid)
+                _write(repo, issue, receipt)
+                return
+
+
+def _checkout_drift(repo_dir: str, head: str) -> str | None:
+    """Reforge pass-1 finding 2: the checkout Astra read must still be the PR
+    head, clean, after the call."""
+    at = subprocess.run(["git", "-C", repo_dir, "rev-parse", "HEAD"], capture_output=True, text=True)
+    if at.returncode != 0 or at.stdout.strip() != head:
+        return "checkout-moved"
+    dirty = subprocess.run(["git", "-C", repo_dir, "status", "--porcelain"], capture_output=True, text=True)
+    if dirty.returncode != 0 or dirty.stdout.strip():
+        return "checkout-dirtied"
+    return None
 
 
 def _xf_dir() -> Path:
@@ -780,10 +845,10 @@ def record_attach(repo: str, issue: int, through: int, comment_url: str) -> tupl
         raise SystemExit(f"sticky-receipt: no unattached Astra verdict through issuecomment-{through} "
                          f"on {repo}#{issue}")
     entry = waiting[-1]
-    canonical = _verify_comment(repo, issue, comment_url, through, str(entry["verdict"]))
-    data = _gh_json(f"repos/{repo}/issues/comments/{_comment_number(canonical)}")
-    if str(entry.get("call_id") or "") not in str((data or {}).get("body") or ""):
-        raise SystemExit(f"sticky-receipt: {comment_url} does not name Astra's call id {entry.get('call_id')}")
+    if not entry.get("call_id"):
+        raise SystemExit("sticky-receipt: the Astra verdict carries no call id; the operator decides it")
+    canonical = _verify_comment(repo, issue, comment_url, through, str(entry["verdict"]),
+                                also=str(entry["call_id"]))
     with receipt_lock():
         receipt = read(repo, issue)
         _refuse_reused_url(receipt, canonical)
@@ -795,18 +860,9 @@ def record_attach(repo: str, issue: int, through: int, comment_url: str) -> tupl
                 break
         else:
             raise SystemExit("sticky-receipt: the Astra verdict changed while attaching; nothing written")
-        newest = history[-1]
-        payload = {**receipt, "invocations": history, "verdict": newest["verdict"],
-                   "through": newest["through"], "comment_url": newest.get("comment_url"),
-                   "recorded_at": newest["recorded_at"]}
-        path = _write(repo, issue, payload)
+        path = _write(repo, issue, with_history(receipt, repo, issue, history))
     return 0, (f"sticky-receipt: Astra's {entry['verdict']} for {repo}#{issue} through issuecomment-{through} "
                f"is attached to {canonical} and now covers the round\n  {path}")
-
-
-def _comment_number(url: str) -> str:
-    found = re.search(r"(?:issuecomment-|/issues/comments/)(\d+)", url or "")
-    return found.group(1) if found else ""
 
 
 def record_operator(repo: str, issue: int, through: int, verdict: str | None,

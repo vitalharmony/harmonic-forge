@@ -770,14 +770,14 @@ def gate_at(cid, verdict, at="2026-12-03T10:00:00Z"):
 
 
 def write_envelope(out, *, verdict="refuted", status="ok", model=ASTRA, call="call-1",
-                   assumptions=None, records=1):
+                   assumptions=None, records=1, head=None):
     record = {"family": "codex", "posture": "verify", "status": status,
               "exit_code": 0 if status == "ok" else 1, "caller_family": "claude",
               "target_family": "codex", "verify_model": model,
               "report": {"summary": "s", "findings": [],
                          "assumptions": assumptions if assumptions is not None
                          else [{"id": "1", "verdict": verdict, "evidence": "e"}]},
-              "binding": {"call_id": call}}
+              "binding": {"call_id": call, "head_sha": head}}
     Path(out).write_text("\n".join(json.dumps(record) for _ in range(records)) + "\n")
 
 
@@ -823,13 +823,15 @@ class RepeatFireTests(ReceiptHome):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _fake_call(self, script, args, astra):
+    def _fake_call(self, script, args, astra, on_start=None):
         self.calls += 1
         self.assertEqual(astra, ASTRA)
+        if on_start:
+            on_start(os.getpid())
         if self.during_call:
             self.during_call()
         if self.next_envelope is not None:
-            write_envelope(args[args.index("--out") + 1], **self.next_envelope)
+            write_envelope(args[args.index("--out") + 1], **{"head": self.head, **self.next_envelope})
 
     def _gh(self, path):
         if path.endswith("/comments"):
@@ -978,6 +980,95 @@ class RepeatFireTests(ReceiptHome):
         self.assertIn("is not at PR", str(raised.exception))
         self.assertEqual((self.calls, self.refused()), (0, []))
 
+    def test_an_unattached_verdict_keeps_the_round_owed(self):
+        """Reforge pass-1 finding 1: until --attach, l1_post's refusal and the
+        belt's real owed check (not mocked) still hold the round."""
+        self.assertIsNotNone(sr.refusal(REPO, ISSUE, self.THREAD, kind="rework"))
+        self.next_envelope = {"verdict": "confirmed"}
+        self.xf(same="PATCH")
+        self.assertIsNotNone(sr.refusal(REPO, ISSUE, self.THREAD, kind="rework"))
+        self.assertEqual(belt._sticky_owes(REPO, ISSUE, self.THREAD), "sticky-wicket-xf")
+        self.comment_body = "## Sticky-wicket verdict (Astra): REFORGE, call call-1"
+        self.attach()
+        self.assertIsNone(sr.refusal(REPO, ISSUE, self.THREAD, kind="rework"))
+
+    def test_a_checkout_changed_during_the_call_is_refused(self):
+        """Reforge pass-1 finding 2: the tree is rechecked after the call."""
+        import subprocess  # noqa: PLC0415
+        cases = {"checkout-dirtied": lambda: (self.repo / "steer.txt").write_text("x"),
+                 "checkout-moved": lambda: subprocess.run(
+                     ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                      "-m", "steer"], cwd=self.repo, check=True, capture_output=True)}
+        for status, steer in cases.items():
+            with self.subTest(status):
+                self.setUp()
+                self.during_call = steer
+                self.assertEqual(self.xf()[0], 2)
+                self.assertEqual(self.refused()[-1]["status"], status)
+                self.assertEqual(len(sr.invocations(sr.read(REPO, ISSUE))), 1)
+
+    def test_an_envelope_off_the_pr_head_is_refused(self):
+        self.next_envelope = {"head": "f" * 40}
+        self.assertEqual(self.xf()[0], 2)
+        self.assertEqual(self.refused()[-1]["status"], "head-mismatch")
+
+    def test_a_running_call_keeps_the_round_pending_after_the_wrapper_dies(self):
+        """Reforge pass-1 finding 3: liveness counts the call's own process."""
+        receipt = sr.read(REPO, ISSUE)
+        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "pid": 2 ** 22 + 7,
+                               "pid_start": "1", "call_pid": os.getpid(),
+                               "call_pid_start": sr._proc_start(os.getpid()),
+                               "out": str(self.tmp / "none.jsonl"), "astra": ASTRA}]
+        sr._write(REPO, ISSUE, receipt)
+        with self.assertRaises(SystemExit) as raised:
+            self.xf()
+        self.assertIn("call in progress", str(raised.exception))
+        self.assertEqual(self.calls, 0)
+
+    def test_a_refusal_keeps_where_the_call_writes(self):
+        """Reforge pass-1 finding 3: a late envelope is still shown to the operator."""
+        self.next_envelope = {"verdict": "uncheckable"}
+        self.xf()
+        entry = self.refused()[-1]
+        self.assertTrue(entry["out"].endswith("envelope.jsonl"))
+        write_envelope(entry["out"], verdict="confirmed", head=self.head)
+        self.comment_body = "## Sticky-wicket ruling: PATCH"
+        status, message = self._operator(dry_run=True)
+        self.assertIn("REFORGE", message)
+
+    def test_history_survives_the_next_write(self):
+        """Reforge pass-1 finding 4: xf_history and refused are carried."""
+        receipt = sr.read(REPO, ISSUE)
+        receipt["xf_history"] = [{"through": 70, "verdict": "PATCH"}]
+        receipt["refused"] = [{"through": 60, "status": "unusable"}]
+        entry = {"verdict": "REFORGE", "through": 70, "family": "operator",
+                 "comment_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-120",
+                 "recorded_at": "x"}
+        after = sr.with_invocation(receipt, REPO, ISSUE, entry)
+        self.assertEqual(after["xf_history"], receipt["xf_history"])
+        self.assertEqual(after["refused"], receipt["refused"])
+
+    def test_attach_refuses_a_verdict_with_no_call_id(self):
+        self.next_envelope = {"call": None}
+        self.xf()
+        with self.assertRaises(SystemExit) as raised:
+            self.attach()
+        self.assertIn("no call id", str(raised.exception))
+
+    def test_a_refusal_at_the_lock_leaves_no_brief(self):
+        """Reforge pass-1 finding 7: the brief is written only after the round
+        is reserved."""
+        def taken(*_a, **_k):
+            receipt = sr.read(REPO, ISSUE)
+            receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "other",
+                                   "pid": os.getpid(), "pid_start": sr._proc_start(os.getpid())}]
+            sr._write(REPO, ISSUE, receipt)
+            return BRIEF
+        with mock.patch.object(self.builder, "sticky_brief", side_effect=taken):
+            with self.assertRaises(SystemExit):
+                self.xf()
+        self.assertEqual(list((sr.receipt_dir() / "xf").rglob("brief.md")), [])
+
     def test_r1_r12_a_dead_pending_is_finalized_from_its_envelope(self):
         """D161: a crash after the call leaves the pending entry and its
         envelope; the next --xf finalizes from it and never calls again."""
@@ -1120,6 +1211,28 @@ class RepeatFireTests(ReceiptHome):
         self.assertIn("record --xf", reason)
         self.assertIn("BACKGROUND", reason)
         self.assertIn("--attach", reason)
+
+
+class RunCallTests(unittest.TestCase):
+    def test_the_call_runs_in_its_own_process_group(self):
+        """Reforge pass-1 finding 3: a new session (process group) so a timeout
+        or kill ends the whole call tree, and the call's pid reaches on_start."""
+        seen, started = {}, []
+
+        class Proc:
+            pid = 4242
+
+            def wait(self, timeout=None):
+                return 0
+
+        def popen(argv, **kwargs):
+            seen.update(kwargs)
+            return Proc()
+        with mock.patch.object(sr.subprocess, "Popen", side_effect=popen):
+            sr._run_call(Path("/bin/true"), [], ASTRA, on_start=started.append)
+        self.assertTrue(seen.get("start_new_session"))
+        self.assertEqual(seen["env"]["CROSS_FAMILY_VERIFY_MODEL"], ASTRA)
+        self.assertEqual(started, [4242])
 
 
 if __name__ == "__main__":

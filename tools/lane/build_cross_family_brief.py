@@ -272,7 +272,7 @@ _FAILING_TC = re.compile(r"^\s*\|.*\bFAIL\b.*\|\s*$")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 #: Date-safe: three-three-four digit groups with separators, so an ISO date
 #: (four-two-two) or a bare comment id never matches.
-_PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])")
+_PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])")
 #: Reforge epoch 1 (AC5 amended): a whole-token scan, not a URL regex. A
 #: line is split on whitespace and on the markdown link delimiters below; a
 #: token is refused when it holds a scheme (`://`), a `www.` host, or a
@@ -282,11 +282,14 @@ _PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?
 #: mark bare `host.tld/` text, so no GitHub signal finds every URL.
 _SPLIT = re.compile(r"\s+|\]\(|[()<>]")
 _TRIM = "`'\".,;:!?*_[]{}"
-_HOST_PATH = re.compile(r"(?<![\w-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/", re.I)
+#: Reforge pass-1 finding 5: a host with a port or a trailing dot, an IPv4
+#: host, a host joined to a word by `_`, or a protocol-relative `//host`.
+_HOST_PATH = re.compile(r"(?<![a-z0-9-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\.?(?::\d+)?/"
+                        r"|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+/?|/)|^//[a-z0-9]", re.I)
 
 
 def _url_tokens(line: str, owner: str) -> list[str]:
-    allowed = re.compile(rf"(?:https://)?github\.com/{re.escape(owner)}(?:/\S*)?", re.I)
+    allowed = re.compile(rf"(?:https://)?github\.com/{re.escape(owner)}(/\S*)?", re.I)
     found = []
     for raw in _SPLIT.split(line):
         token = raw.strip(_TRIM)
@@ -294,8 +297,12 @@ def _url_tokens(line: str, owner: str) -> list[str]:
             continue
         if not ("://" in token or "www." in token.lower() or _HOST_PATH.search(token)):
             continue
-        if token.count("://") <= 1 and allowed.fullmatch(token):
-            continue
+        owned = allowed.fullmatch(token)
+        if owned and token.count("://") <= 1:
+            # Finding 5: nothing after the owner link may name another host.
+            rest = token[owned.start(1):] if owned.lastindex else ""
+            if not ("www." in rest.lower() or _HOST_PATH.search(rest)):
+                continue
         found.append(token)
     return found
 
