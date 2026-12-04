@@ -404,9 +404,13 @@ class TestPluginMonitorFallback(unittest.TestCase):
         self.assertIn("runs `belt_plan.py --fallback` with the same arguments", text)
         self.assertIn("taking the belt's task id from `TaskList`", text)
 
-    def test_the_heartbeat_scope_follows_the_printed_monitor(self):
+    def test_the_heartbeat_is_the_printed_command(self):
+        """Sticky-wicket PATCH (issuecomment-7426011539): the skill runs
+        `belt_plan.py`'s `heartbeat` field as given, never a `--scope` it
+        derives from display text or a typed `--repo`."""
         text = SKILL.read_text(encoding="utf-8")
-        self.assertIn("whenever the `monitor` description `belt_plan.py` printed names a repo", text)
+        self.assertIn("run the `heartbeat` command `belt_plan.py` printed, exactly as given", text)
+        self.assertNotIn("--scope <owner/repo>", text)
 
 
 if __name__ == "__main__":
