@@ -106,7 +106,9 @@ def receipt_dir() -> Path:
 
 
 def receipt_path(repo: str, issue: int) -> Path:
-    return receipt_dir() / f"{repo.replace('/', '_')}_{issue}.json"
+    # Epoch-1 sticky PATCH: GitHub repo names are case-insensitive, so the
+    # receipt is keyed on the lowercased slug; two spellings share one receipt.
+    return receipt_dir() / f"{repo.lower().replace('/', '_')}_{issue}.json"
 
 
 def read(repo: str, issue: int) -> dict | None:
@@ -115,7 +117,10 @@ def read(repo: str, issue: int) -> dict | None:
         data = json.loads(receipt_path(repo, issue).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("repo") != repo or data.get("issue") != issue:
+    # Epoch-1 sticky PATCH: the slug is compared case-insensitively, as the
+    # path is keyed, so a mixed-case spelling reads the one receipt.
+    if (not isinstance(data, dict) or str(data.get("repo") or "").lower() != repo.lower()
+            or data.get("issue") != issue):
         return None
     return data
 
@@ -408,7 +413,7 @@ def record(repo: str, issue: int, verdict: str, through: int, comment_url: str) 
         # operator's ruling; a same-family record would also rewrite history.
         raise SystemExit(f"sticky-receipt: {repo}#{issue} already holds a sticky-wicket verdict through "
                          f"an earlier round, so issuecomment-{through} is a repeat fire: record it with "
-                         "--envelope/--brief (Astra, harmonic-forge#1736), never a same-family --verdict")
+                         "`record --xf` (Astra's call, harmonic-forge#1736), never a same-family --verdict")
     canonical = _verify_comment(repo, issue, comment_url, through, verdict)
     entry = {"verdict": verdict, "through": through, "comment_url": canonical,
              "recorded_at": _now(), "family": "claude"}
@@ -475,7 +480,7 @@ def with_history(prior: dict | None, repo: str, issue: int, history: list[dict])
     come from the newest entry that can cover a round: an Astra verdict not yet
     attached never moves the cutoff, so its round stays owed until --attach
     (reforge pass-1 findings 1 and 4)."""
-    payload = {**(prior or {}), "repo": repo, "issue": issue, "invocations": history}
+    payload = {**(prior or {}), "repo": repo.lower(), "issue": issue, "invocations": history}
     standing = [e for e in history if e.get("family") != "astra" or e.get("comment_url")]
     if standing:
         top = standing[-1]
@@ -524,7 +529,7 @@ def emit_event(repo: str, issue: int, event_type: str, subject: str, attrs: dict
               file=sys.stderr)
 
 
-def pr_head(repo: str, issue: int, pr: int) -> str:
+def pr_head(repo: str, issue: int, pr: int) -> tuple[str, str]:
     """AC3: the head the call reads is the issue's open PR branch head, read
     from the PR itself, never typed: the PR is open on ``repo`` and its title
     or body names the issue."""
@@ -539,9 +544,10 @@ def pr_head(repo: str, issue: int, pr: int) -> str:
     if not re.search(rf"(?<![\w/#-])(?:{re.escape(name)})?#{issue}\b", text):
         raise SystemExit(f"sticky-receipt: PR #{pr}'s title and body do not name {repo}#{issue}")
     head = str((data.get("head") or {}).get("sha") or "")
-    if not re.fullmatch(r"[0-9a-f]{40}", head):
-        raise SystemExit(f"sticky-receipt: PR #{pr} has no readable head SHA")
-    return head
+    base_sha = str((data.get("base") or {}).get("sha") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", head) or not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        raise SystemExit(f"sticky-receipt: PR #{pr} has no readable head or base SHA")
+    return head, base_sha
 
 
 @contextlib.contextmanager
@@ -559,27 +565,20 @@ def receipt_lock():
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def _proc_start(pid: int) -> str | None:
-    """A process's start time (field 22 of /proc/<pid>/stat), so a reused pid
-    never reads as the pending writer."""
+def _running(pending: dict) -> bool:
+    """The round's call may still be running: until ``recorded_at`` plus the
+    call's timeout and its kill grace. Epoch-1 sticky PATCH: no pid is read, so
+    no window exists before one is recorded; killing the wrapper only delays
+    the round to its deadline, after which the next ``--xf`` finalizes it from
+    its recorded envelope (D161) or the operator rules on it."""
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError:
-        return None
-    fields = stat.rsplit(")", 1)[-1].split()
-    return fields[19] if len(fields) > 19 else None
-
-
-def _pid_alive(pid: object, start: object) -> bool:
-    return isinstance(pid, int) and _proc_start(pid) is not None and _proc_start(pid) == start
-
-
-def _alive(pending: dict) -> bool:
-    """The round's call is still running: the record --xf wrapper, or the
-    cross_family_call.sh process it started (reforge pass-1 finding 3: killing
-    only the wrapper must not read as a dead call)."""
-    return (_pid_alive(pending.get("pid"), pending.get("pid_start"))
-            or _pid_alive(pending.get("call_pid"), pending.get("call_pid_start")))
+        start = datetime.datetime.fromisoformat(str(pending.get("recorded_at")))
+    except ValueError:
+        return False
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=datetime.timezone.utc)
+    deadline = start + datetime.timedelta(seconds=XF_TIMEOUT_S + XF_KILL_GRACE_S)
+    return datetime.datetime.now(datetime.timezone.utc) < deadline
 
 
 def _round_state(receipt: dict | None, through: int) -> tuple[str, dict | None]:
@@ -651,15 +650,11 @@ def _xf_outcome(out: str, astra: str, head: str | None = None) -> dict:
 
 
 def _finalize(repo: str, issue: int, through: int, nonce: str, out: str, astra: str,
-              same_family: str | None, head: str | None = None,
-              drift: str | None = None) -> tuple[int, str]:
+              same_family: str | None, head: str | None = None) -> tuple[int, str]:
     """AC3 step 5, under the lock: replace only this run's pending entry."""
     outcome = _xf_outcome(out, astra, head)
-    if drift and outcome["verdict"]:
-        # Reforge pass-1 finding 2: the checkout moved during the call.
-        outcome = {**outcome, "verdict": None, "status": drift}
     with receipt_lock():
-        receipt = read(repo, issue) or {"repo": repo, "issue": issue}
+        receipt = read(repo, issue) or {"repo": repo.lower(), "issue": issue}
         refused = [e for e in receipt.get("refused") or [] if isinstance(e, dict)]
         mine = [e for e in refused if e.get("status") == "pending" and e.get("nonce") == nonce]
         operator = any(e.get("family") == "operator" and int(e.get("through") or 0) >= through
@@ -713,27 +708,27 @@ def _finalize(repo: str, issue: int, through: int, nonce: str, out: str, astra: 
 
 
 #: How long `record --xf` lets the Astra call run before SIGTERM (calls on
-#: harmonic-forge#1736 took 176 to 180 s).
+#: harmonic-forge#1736 took 176 to 180 s), and how long after SIGTERM before
+#: SIGKILL. Their sum after a pending entry's recorded_at is its deadline.
 XF_TIMEOUT_S = 900
+XF_KILL_GRACE_S = 60
 
 
-def _run_call(script: Path, args: list[str], astra: str, on_start=None) -> None:
+def _run_call(script: Path, args: list[str], astra: str) -> None:
     """Run cross_family_call.sh in its own process group. A timeout is SIGTERM
     to the group (the script then kills its reviewer tree, pitch N1); only if
-    the group outlives 60 s more is it killed, so finalize never runs while
-    the call can still write (reforge pass-1 finding 3)."""
+    the group outlives the kill grace is it killed, so finalize never runs
+    while the call can still write (reforge pass-1 finding 3)."""
     env = {**os.environ, "CROSS_FAMILY_VERIFY_MODEL": astra}
     proc = subprocess.Popen([str(script), *args], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)
-    if on_start:
-        on_start(proc.pid)
     try:
         proc.wait(timeout=XF_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGTERM)
         try:
-            proc.wait(timeout=60)
+            proc.wait(timeout=XF_KILL_GRACE_S)
         except subprocess.TimeoutExpired:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -746,7 +741,7 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
     here, after a pending entry binds the round to this first call."""
     _listed, receipt = _repeat_round(repo, issue, through)
     state, entry = _round_state(receipt, through)
-    if state == "pending" and entry and not _alive(entry):
+    if state == "pending" and entry and not _running(entry):
         # D161: a dead writer's round is finalized from the envelope its
         # first call left, never from a new call.
         return _finalize(repo, issue, through, str(entry.get("nonce")), str(entry.get("out") or ""),
@@ -758,18 +753,11 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
                          + (" (call in progress)" if state == "pending" else
                             "; the operator decides a refused round (--operator-ruling)"
                             if state == "refused" else ""))
-    head = pr_head(repo, issue, pr)
-    at = subprocess.run(["git", "-C", repo_dir, "rev-parse", "HEAD"], capture_output=True, text=True)
-    if at.returncode != 0 or at.stdout.strip() != head:
-        raise SystemExit(f"sticky-receipt: {repo_dir} is not at PR #{pr}'s head {head[:12]}")
-    dirty = subprocess.run(["git", "-C", repo_dir, "status", "--porcelain"], capture_output=True, text=True)
-    if dirty.returncode != 0 or dirty.stdout.strip():
-        raise SystemExit(f"sticky-receipt: {repo_dir} has uncommitted changes; the reviewer reads "
-                         "the working tree, so it must be clean (pitch N5)")
+    head, base = pr_head(repo, issue, pr)
     _lane_path()
     import build_cross_family_brief as builder  # noqa: PLC0415
     try:
-        brief = builder.sticky_brief(repo, issue, head, through, repo_dir)
+        brief = builder.sticky_brief(repo, issue, head, through, repo_dir, base=base)
     except (ValueError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"sticky-receipt: no brief, nothing written: {exc}")
     models = str(Path(__file__).resolve().parent.parent / "models")
@@ -790,42 +778,30 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
             raise SystemExit(f"sticky-receipt: issuecomment-{through} changed while the brief was built "
                              f"({state}); nothing written")
         refused = [e for e in (receipt or {}).get("refused") or [] if isinstance(e, dict)]
-        pending = {"through": through, "status": "pending", "nonce": nonce, "pid": os.getpid(),
-                   "pid_start": _proc_start(os.getpid()), "out": str(out), "brief": str(brief_path),
-                   "astra": astra, "head": head, "same_family_verdict": same_family,
-                   "recorded_at": _now()}
+        pending = {"through": through, "status": "pending", "nonce": nonce, "out": str(out),
+                   "brief": str(brief_path), "astra": astra, "head": head,
+                   "same_family_verdict": same_family, "recorded_at": _now()}
         _write(repo, issue, {**receipt, "refused": refused + [pending]})
     brief_path.write_text(brief, encoding="utf-8")
-    script = Path(__file__).resolve().parents[1] / "lane" / "cross_family_call.sh"
-    _run_call(script, ["--caller", "claude", "--families", "2", "--posture", "verify",
-                       "--brief", str(brief_path), "--cwd", repo_dir, "--out", str(out),
-                       "--issue", f"{repo}#{issue}"], astra,
-              on_start=lambda pid: _note_call(repo, issue, nonce, pid))
-    return _finalize(repo, issue, through, nonce, str(out), astra, same_family, head=head,
-                     drift=_checkout_drift(repo_dir, head))
-
-
-def _note_call(repo: str, issue: int, nonce: str, pid: int) -> None:
-    """Record the call's own pid on this run's pending entry (finding 3)."""
-    with receipt_lock():
-        receipt = read(repo, issue) or {}
-        for entry in receipt.get("refused") or []:
-            if isinstance(entry, dict) and entry.get("nonce") == nonce and entry.get("status") == "pending":
-                entry["call_pid"], entry["call_pid_start"] = pid, _proc_start(pid)
-                _write(repo, issue, receipt)
-                return
-
-
-def _checkout_drift(repo_dir: str, head: str) -> str | None:
-    """Reforge pass-1 finding 2: the checkout Astra read must still be the PR
-    head, clean, after the call."""
-    at = subprocess.run(["git", "-C", repo_dir, "rev-parse", "HEAD"], capture_output=True, text=True)
-    if at.returncode != 0 or at.stdout.strip() != head:
-        return "checkout-moved"
-    dirty = subprocess.run(["git", "-C", repo_dir, "status", "--porcelain"], capture_output=True, text=True)
-    if dirty.returncode != 0 or dirty.stdout.strip():
-        return "checkout-dirtied"
-    return None
+    # Epoch-1 sticky PATCH (D165): Astra reads a detached worktree of the PR
+    # head that this run creates, never the caller's checkout, so nothing the
+    # session writes there (tracked, untracked, ignored or skip-worktree)
+    # reaches the reviewer. A failed snapshot runs no call; the round is then
+    # refused (no envelope) and the operator decides it.
+    tree = work / "tree"
+    made = subprocess.run(["git", "-C", repo_dir, "worktree", "add", "--detach", str(tree), head],
+                          capture_output=True, text=True)
+    try:
+        if made.returncode == 0:
+            script = Path(__file__).resolve().parents[1] / "lane" / "cross_family_call.sh"
+            _run_call(script, ["--caller", "claude", "--families", "2", "--posture", "verify",
+                               "--brief", str(brief_path), "--cwd", str(tree), "--out", str(out),
+                               "--issue", f"{repo}#{issue}"], astra)
+        return _finalize(repo, issue, through, nonce, str(out), astra, same_family, head=head)
+    finally:
+        if made.returncode == 0:
+            subprocess.run(["git", "-C", repo_dir, "worktree", "remove", "--force", str(tree)],
+                           capture_output=True, text=True)
 
 
 def _xf_dir() -> Path:
@@ -875,15 +851,17 @@ def record_operator(repo: str, issue: int, through: int, verdict: str | None,
         raise SystemExit("sticky-receipt: --operator-ruling needs --verdict and --comment-url")
     _listed, receipt = _repeat_round(repo, issue, through)
     state, entry = _round_state(receipt, through)
-    if state == "pending" and entry and _alive(entry):
-        raise SystemExit(f"sticky-receipt: issuecomment-{through} has an Astra call in progress")
+    if state == "pending" and entry and _running(entry):
+        raise SystemExit(f"sticky-receipt: issuecomment-{through} has an Astra call in progress "
+                         "until its deadline")
     if state not in ("refused", "pending"):
         raise SystemExit(f"sticky-receipt: no refused cross-family call is recorded for {repo}#{issue} "
                          f"through issuecomment-{through}; the operator's ruling follows one (AC6)")
     shown = ""
     if entry and entry.get("out"):
-        seen = _xf_outcome(str(entry["out"]), str(entry.get("astra") or ""))
-        shown = (f"; Astra's recorded envelope says {seen['verdict'] or seen['status']}"
+        seen = _xf_outcome(str(entry["out"]), str(entry.get("astra") or ""), entry.get("head"))
+        shown = ("; no envelope yet" if seen["status"] == "no-envelope" else
+                 f"; Astra's recorded envelope says {seen['verdict'] or seen['status']}"
                  f" (assumption verdict {seen['word'] or 'none'})")
     canonical = _verify_comment(repo, issue, comment_url, through, verdict)
     if dry_run:

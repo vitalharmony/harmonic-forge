@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Tests for the sticky-wicket receipt (harmonic-forge#997)."""
+import datetime
 import json
 import os
+import signal
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -162,6 +165,10 @@ class InvocationHistoryTests(ReceiptHome):
         with self.assertRaises(SystemExit) as raised:
             self._record([gate(1, "FAIL"), gate(3, "FAIL"), gate(60, "FAIL"), gate(70, "FAIL")], 70, 80)
         self.assertIn("repeat fire", str(raised.exception))
+        # Pass-2 row 5: the refusal names the command that exists, not the
+        # retired --envelope/--brief.
+        self.assertIn("`record --xf`", str(raised.exception))
+        self.assertNotIn("--envelope", str(raised.exception))
         self.assertEqual(len(sr.read(REPO, ISSUE)["invocations"]), 1)
 
     def test_reusing_the_first_url_cannot_rewrite_a_repeat_as_a_first_fire(self):
@@ -763,6 +770,8 @@ def tearDownModule():  # noqa: N802
 
 ASTRA = "gpt-6.2-astra"
 BRIEF = "# Sticky-wicket repeat-fire brief\n\nfixture\n"
+#: A pending entry recorded long before its deadline (timeout + kill grace).
+STALE = "2026-12-01T00:00:00+00:00"
 
 
 def gate_at(cid, verdict, at="2026-12-03T10:00:00Z"):
@@ -823,11 +832,10 @@ class RepeatFireTests(ReceiptHome):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _fake_call(self, script, args, astra, on_start=None):
+    def _fake_call(self, script, args, astra):
         self.calls += 1
         self.assertEqual(astra, ASTRA)
-        if on_start:
-            on_start(os.getpid())
+        self.call_cwd = args[args.index("--cwd") + 1]
         if self.during_call:
             self.during_call()
         if self.next_envelope is not None:
@@ -837,8 +845,9 @@ class RepeatFireTests(ReceiptHome):
         if path.endswith("/comments"):
             return self.THREAD
         if "/pulls/" in path:
-            return {"state": "open", "base": {"repo": {"full_name": REPO}},
-                    "title": f"Fix it (openclaw-projects#{ISSUE})", "body": "", "head": {"sha": self.head}}
+            return {"state": "open",
+                    "title": f"Fix it (openclaw-projects#{ISSUE})", "body": "", "head": {"sha": self.head},
+                    "base": {"repo": {"full_name": REPO}, "sha": "0" * 40}}
         body = self.comment_body or "## Sticky-wicket verdict (Astra): PATCH, call call-1"
         return {"id": 99, "body": body,
                 "issue_url": f"https://api.github.com/repos/{REPO}/issues/{ISSUE}",
@@ -962,7 +971,7 @@ class RepeatFireTests(ReceiptHome):
         def taken(*_a, **_k):
             receipt = sr.read(REPO, ISSUE)
             receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "other",
-                                   "pid": os.getpid(), "pid_start": sr._proc_start(os.getpid())}]
+                                   "recorded_at": sr._now()}]
             sr._write(REPO, ISSUE, receipt)
             return BRIEF
         with mock.patch.object(self.builder, "sticky_brief", side_effect=taken):
@@ -971,14 +980,48 @@ class RepeatFireTests(ReceiptHome):
         self.assertIn("changed while the brief was built", str(raised.exception))
         self.assertEqual(self.calls, 0)
 
-    def test_a_checkout_off_the_pr_head_is_refused(self):
+    def test_astra_reads_a_detached_snapshot_of_the_pr_head(self):
+        """Epoch-1 sticky PATCH (D165): the call's --cwd is a detached worktree
+        at the PR head made by this run, so the caller's checkout being off
+        the head, dirty (tracked or untracked) or changed during the call never
+        reaches the reviewer; the snapshot is removed afterwards."""
         import subprocess  # noqa: PLC0415
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
-                        "-m", "n"], cwd=self.repo, check=True, capture_output=True)
-        with self.assertRaises(SystemExit) as raised:
-            self.xf()
-        self.assertIn("is not at PR", str(raised.exception))
-        self.assertEqual((self.calls, self.refused()), (0, []))
+
+        def git(*argv, cwd=None):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *argv],
+                                  cwd=cwd or self.repo, check=True, capture_output=True, text=True).stdout
+        (self.repo / "tracked.txt").write_text("pr\n")
+        git("add", "tracked.txt")
+        git("commit", "-q", "-m", "pr head")
+        self.head = git("rev-parse", "HEAD").strip()
+        git("commit", "-q", "--allow-empty", "-m", "off the head")
+        (self.repo / "tracked.txt").write_text("steered\n")
+        (self.repo / "steer.txt").write_text("x")
+        seen = {}
+
+        def look():
+            tree = Path(self.call_cwd)
+            seen["head"] = git("rev-parse", "HEAD", cwd=tree).strip()
+            seen["detached"] = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=tree,
+                                              capture_output=True).returncode != 0
+            seen["tracked"] = (tree / "tracked.txt").read_text()
+            seen["steer"] = (tree / "steer.txt").exists()
+            seen["status"] = git("status", "--porcelain", cwd=tree)
+            (self.repo / "late.txt").write_text("during the call")
+            seen["late"] = (tree / "late.txt").exists()
+        self.during_call = look
+        self.assertEqual(self.xf()[0], 0)
+        self.assertNotEqual(Path(self.call_cwd).resolve(), self.repo.resolve())
+        self.assertEqual(seen, {"head": self.head, "detached": True, "tracked": "pr\n", "steer": False,
+                                "status": "", "late": False})
+        self.assertFalse(Path(self.call_cwd).exists(), "the snapshot is removed")
+        self.assertNotIn(self.call_cwd, git("worktree", "list"))
+
+    def test_a_failed_snapshot_makes_no_call_and_refuses_the_round(self):
+        self.head = "e" * 40
+        self.assertEqual(self.xf()[0], 2)
+        self.assertEqual(self.calls, 0)
+        self.assertEqual(self.refused()[-1]["status"], "no-envelope")
 
     def test_an_unattached_verdict_keeps_the_round_owed(self):
         """Reforge pass-1 finding 1: until --attach, l1_post's refusal and the
@@ -992,32 +1035,27 @@ class RepeatFireTests(ReceiptHome):
         self.attach()
         self.assertIsNone(sr.refusal(REPO, ISSUE, self.THREAD, kind="rework"))
 
-    def test_a_checkout_changed_during_the_call_is_refused(self):
-        """Reforge pass-1 finding 2: the tree is rechecked after the call."""
-        import subprocess  # noqa: PLC0415
-        cases = {"checkout-dirtied": lambda: (self.repo / "steer.txt").write_text("x"),
-                 "checkout-moved": lambda: subprocess.run(
-                     ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
-                      "-m", "steer"], cwd=self.repo, check=True, capture_output=True)}
-        for status, steer in cases.items():
-            with self.subTest(status):
-                self.setUp()
-                self.during_call = steer
-                self.assertEqual(self.xf()[0], 2)
-                self.assertEqual(self.refused()[-1]["status"], status)
-                self.assertEqual(len(sr.invocations(sr.read(REPO, ISSUE))), 1)
-
     def test_an_envelope_off_the_pr_head_is_refused(self):
         self.next_envelope = {"head": "f" * 40}
         self.assertEqual(self.xf()[0], 2)
         self.assertEqual(self.refused()[-1]["status"], "head-mismatch")
 
-    def test_a_running_call_keeps_the_round_pending_after_the_wrapper_dies(self):
-        """Reforge pass-1 finding 3: liveness counts the call's own process."""
+    def test_a_pending_round_is_live_until_its_deadline(self):
+        """Epoch-1 sticky PATCH: liveness is recorded_at + XF_TIMEOUT_S +
+        XF_KILL_GRACE_S, never a pid, so a killed wrapper still holds the
+        round until the call's own deadline has passed."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        span = sr.XF_TIMEOUT_S + sr.XF_KILL_GRACE_S
+        cases = {"just recorded": (now, True),
+                 "inside the kill grace": (now - datetime.timedelta(seconds=span - 5), True),
+                 "past the deadline": (now - datetime.timedelta(seconds=span + 5), False),
+                 "naive timestamp read as UTC": (now.replace(tzinfo=None), True)}
+        for name, (at, live) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(sr._running({"recorded_at": at.isoformat()}), live)
+        self.assertFalse(sr._running({"recorded_at": "garbage"}))
         receipt = sr.read(REPO, ISSUE)
-        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "pid": 2 ** 22 + 7,
-                               "pid_start": "1", "call_pid": os.getpid(),
-                               "call_pid_start": sr._proc_start(os.getpid()),
+        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "recorded_at": sr._now(),
                                "out": str(self.tmp / "none.jsonl"), "astra": ASTRA}]
         sr._write(REPO, ISSUE, receipt)
         with self.assertRaises(SystemExit) as raised:
@@ -1061,7 +1099,7 @@ class RepeatFireTests(ReceiptHome):
         def taken(*_a, **_k):
             receipt = sr.read(REPO, ISSUE)
             receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "other",
-                                   "pid": os.getpid(), "pid_start": sr._proc_start(os.getpid())}]
+                                   "recorded_at": sr._now()}]
             sr._write(REPO, ISSUE, receipt)
             return BRIEF
         with mock.patch.object(self.builder, "sticky_brief", side_effect=taken):
@@ -1075,8 +1113,8 @@ class RepeatFireTests(ReceiptHome):
         out = self.tmp / "left.jsonl"
         write_envelope(out, verdict="confirmed", call="call-9")
         receipt = sr.read(REPO, ISSUE)
-        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "pid": 2 ** 22 + 7,
-                               "pid_start": "1", "out": str(out), "astra": ASTRA,
+        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "recorded_at": STALE,
+                               "out": str(out), "astra": ASTRA,
                                "same_family_verdict": "PATCH"}]
         sr._write(REPO, ISSUE, receipt)
         status, _ = self.xf()
@@ -1087,8 +1125,8 @@ class RepeatFireTests(ReceiptHome):
 
     def test_a_dead_pending_with_no_envelope_is_refused(self):
         receipt = sr.read(REPO, ISSUE)
-        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "pid": 2 ** 22 + 7,
-                               "pid_start": "1", "out": str(self.tmp / "none.jsonl"), "astra": ASTRA}]
+        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "recorded_at": STALE,
+                               "out": str(self.tmp / "none.jsonl"), "astra": ASTRA}]
         sr._write(REPO, ISSUE, receipt)
         self.assertEqual(self.xf()[0], 2)
         self.assertEqual(self.calls, 0)
@@ -1107,12 +1145,31 @@ class RepeatFireTests(ReceiptHome):
         self.assertEqual(receipt["invocations"][-1]["family"], "operator")
         self.assertEqual(receipt["xf_history"][-1]["verdict"], "PATCH")
 
-    def test_r8_a_dirty_checkout_is_refused_before_anything_is_written(self):
-        (self.repo / "steer.txt").write_text("x")
-        with self.assertRaises(SystemExit) as raised:
+    def test_two_spellings_of_the_slug_share_one_receipt(self):
+        """Epoch-1 sticky PATCH: GitHub slugs are case-insensitive."""
+        self.assertEqual(sr.receipt_path(REPO.upper(), ISSUE), sr.receipt_path(REPO, ISSUE))
+        self.assertIsNotNone(sr.read(REPO.upper(), ISSUE))
+        self.assertTrue(sr.receipt_path(REPO.upper(), ISSUE).name.islower())
+
+    def test_the_brief_diffs_against_the_pr_base_commit(self):
+        seen = []
+        with mock.patch.object(self.builder, "sticky_brief",
+                               side_effect=lambda *a, **k: seen.append(k.get("base")) or BRIEF):
             self.xf()
-        self.assertIn("uncommitted", str(raised.exception))
-        self.assertEqual((self.calls, self.refused()), (0, []))
+        self.assertEqual(seen, ["0" * 40])
+
+    def test_a_pr_with_no_base_sha_is_refused(self):
+        real = self._gh
+
+        def no_base(path):
+            got = real(path)
+            if "/pulls/" in path:
+                got["base"].pop("sha")
+            return got
+        with mock.patch.object(sr, "_gh_json", side_effect=no_base), self.assertRaises(SystemExit) as raised:
+            sr.record_xf(REPO, ISSUE, 70, pr=7, repo_dir=str(self.repo), same_family="PATCH")
+        self.assertIn("base SHA", str(raised.exception))
+        self.assertEqual(self.calls, 0)
 
     def test_r9_a_brief_refusal_writes_no_pending(self):
         with mock.patch.object(self.builder, "sticky_brief", side_effect=ValueError("line 3: url")):
@@ -1168,8 +1225,7 @@ class RepeatFireTests(ReceiptHome):
 
     def test_the_operator_never_rules_over_a_live_call(self):
         receipt = sr.read(REPO, ISSUE)
-        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n", "pid": os.getpid(),
-                               "pid_start": sr._proc_start(os.getpid())}]
+        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n", "recorded_at": sr._now()}]
         sr._write(REPO, ISSUE, receipt)
         with self.assertRaises(SystemExit) as raised:
             self._operator(dry_run=True)
@@ -1216,8 +1272,8 @@ class RepeatFireTests(ReceiptHome):
 class RunCallTests(unittest.TestCase):
     def test_the_call_runs_in_its_own_process_group(self):
         """Reforge pass-1 finding 3: a new session (process group) so a timeout
-        or kill ends the whole call tree, and the call's pid reaches on_start."""
-        seen, started = {}, []
+        or kill ends the whole call tree."""
+        seen = {}
 
         class Proc:
             pid = 4242
@@ -1229,10 +1285,34 @@ class RunCallTests(unittest.TestCase):
             seen.update(kwargs)
             return Proc()
         with mock.patch.object(sr.subprocess, "Popen", side_effect=popen):
-            sr._run_call(Path("/bin/true"), [], ASTRA, on_start=started.append)
+            sr._run_call(Path("/bin/true"), [], ASTRA)
         self.assertTrue(seen.get("start_new_session"))
         self.assertEqual(seen["env"]["CROSS_FAMILY_VERIFY_MODEL"], ASTRA)
-        self.assertEqual(started, [4242])
+
+    def test_a_call_that_ignores_term_is_killed_after_the_grace(self):
+        """Timeout: SIGTERM to the group, then SIGKILL once the kill grace has
+        passed, so _run_call never returns while the call can still write."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "stub.sh"
+            marker = Path(tmp) / "alive"
+            # Bounded (about 6 s) so a mutant that never sends SIGKILL
+            # cannot leave the stub running after the test.
+            stub.write_text(f"#!/bin/sh\ntrap '' TERM\ni=0\nwhile [ $i -lt 60 ]; do touch {marker}; "
+                            "sleep 0.1; i=$((i+1)); done\n")
+            stub.chmod(0o755)
+            sent = []
+            real = os.killpg
+
+            def killpg(pid, sig):
+                sent.append(sig)
+                real(pid, sig)
+            with mock.patch.object(sr, "XF_TIMEOUT_S", 1), mock.patch.object(sr, "XF_KILL_GRACE_S", 1), \
+                    mock.patch.object(sr.os, "killpg", side_effect=killpg):
+                sr._run_call(stub, [], ASTRA)
+            self.assertEqual(sent, [signal.SIGTERM, signal.SIGKILL])
+            marker.unlink(missing_ok=True)
+            time.sleep(0.3)
+            self.assertFalse(marker.exists(), "the call tree is dead when _run_call returns")
 
 
 if __name__ == "__main__":

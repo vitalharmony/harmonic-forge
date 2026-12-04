@@ -386,17 +386,46 @@ class TestStickyBrief(unittest.TestCase):
                  "[issuecomment-1](https://github.com/vitalharmony/harmonic-forge/issues/1#issuecomment-1)",
                  "<https://github.com/vitalharmony/x>", "(https://github.com/vitalharmony/x).",
                  "**Finding:** `tools/gh/sticky_receipt.py:613` fails", ".github/workflows/ci.yml",
-                 "version 1.2.3.4 of x", "sticky_receipt.py")
+                 "version 1.2.3.4 of x", "sticky_receipt.py", "AC1/AC3 hold", "vitalharmony/hrse#12",
+                 "R-0381/D164")
+    #: Epoch-1 sticky PATCH: the allowlist reads the repository's own paths
+    #: at the PR base and head (`git ls-tree`); a path not in it is refused.
+    KNOWN = frozenset({"tools/lane/build_cross_family_brief.py", "tools/gh/sticky_receipt.py",
+                       ".github/workflows/ci.yml"})
+    #: Reforge epoch 1 pass 2, rows 3 and 4: every shape the denylist missed.
+    MUST_REFUSE_PASS_2 = ("example.xn--p1ai/share", "[2001:db8::5]/admin", "https:\\\\evil.example.com\\raw",
+                          "https://github.com/vitalharmony/x?u=evil.example.com%2Fs",
+                          "github.com/vitalharmony/../evil/x", "github.com/vitalharmony/x//evil.example.com/s",
+                          "evil.example.com?q=1", "user@host", "tools/not/in/the/tree.py",
+                          "tools/gh/sticky_receipt.py/../../etc/passwd")
+    PHONES = ("+44 20 7946 0958", "+49 30 901820", "+33(1)42.68.53.00")
 
     def test_the_refuse_corpus_is_refused(self):
-        for text in self.MUST_REFUSE:
+        for text in self.MUST_REFUSE + self.MUST_REFUSE_PASS_2:
             with self.subTest(text=text):
-                self.assertIn("url", [k for _n, k, _m in m.redaction_matches(text, "vitalharmony")])
+                found = m.redaction_matches(text, "vitalharmony", self.KNOWN)
+                self.assertTrue({"url", "email"} & {k for _n, k, _m in found}, found)
+
+    def test_international_phones_are_refused(self):
+        for text in self.PHONES:
+            with self.subTest(text=text):
+                self.assertIn("phone", [k for _n, k, _m in m.redaction_matches(f"call {text}", "vitalharmony")])
 
     def test_the_pass_corpus_passes(self):
         for text in self.MUST_PASS:
             with self.subTest(text=text):
-                self.assertEqual(m.redaction_matches(text, "vitalharmony"), [])
+                self.assertEqual(m.redaction_matches(text, "vitalharmony", self.KNOWN), [])
+
+    def test_a_repository_path_passes_only_when_known(self):
+        text = "`tools/gh/sticky_receipt.py:613` fails"
+        self.assertEqual(m.redaction_matches(text, "vitalharmony", self.KNOWN), [])
+        self.assertEqual([k for _n, k, _m in m.redaction_matches(text, "vitalharmony")], ["url"])
+
+    def test_build_sticky_allows_its_own_changed_paths(self):
+        """The changed paths it lists are always known, with or without ls-tree."""
+        text = m.build_sticky([], repo="vitalharmony/harmonic-forge", issue=1, head="a" * 40, through=0,
+                              previous=None, paths=["tools/new/file.py"], base="b" * 40)
+        self.assertIn("tools/new/file.py", text)
 
 
 if __name__ == "__main__":

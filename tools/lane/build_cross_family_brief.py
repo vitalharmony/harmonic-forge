@@ -271,52 +271,55 @@ _FAILING_TC = re.compile(r"^\s*\|.*\bFAIL\b.*\|\s*$")
 #: AC5 redaction backstop (operator D148, option b): refuse, never redact.
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 #: Date-safe: three-three-four digit groups with separators, so an ISO date
-#: (four-two-two) or a bare comment id never matches.
-_PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])")
-#: Reforge epoch 1 (AC5 amended): a whole-token scan, not a URL regex. A
-#: line is split on whitespace and on the markdown link delimiters below; a
-#: token is refused when it holds a scheme (`://`), a `www.` host, or a
-#: scheme-less `host.tld/` shape. Why a prose scan at all: the only
-#: authoritative option is to refuse the input class (no free-text lead
-#: fields), which AC5/D148 rules out, and GitHub's own autolinking does not
-#: mark bare `host.tld/` text, so no GitHub signal finds every URL.
+#: (four-two-two) or a bare comment id never matches; or, epoch-1 sticky
+#: PATCH, any `+` followed by seven or more digits with separators.
+_PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])"
+                    r"|(?<![\w+])\+\d(?:[ .()-]*\d){6,}")
+#: Epoch-1 sticky PATCH: an allowlist, not a denylist of host shapes. A line
+#: is split on whitespace and markdown link delimiters; a token holding any of
+#: `/ \ @ % ?` (or a `www.` host) is refused unless it is a path in the
+#: repository at the PR's base or head (with an optional `:line`), a
+#: github.com/<owner> link with no `..`, `?`, `%` or second `//`, or plain
+#: words joined by `/` (`AC1/AC3`, `owner/repo#12`) with no `.` or `:`, which
+#: no host has. Named residual (AC5): a bare host or IP with no path.
 _SPLIT = re.compile(r"\s+|\]\(|[()<>]")
 _TRIM = "`'\".,;:!?*_[]{}"
-#: Reforge pass-1 finding 5: a host with a port or a trailing dot, an IPv4
-#: host, a host joined to a word by `_`, or a protocol-relative `//host`.
-_HOST_PATH = re.compile(r"(?<![a-z0-9-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\.?(?::\d+)?/"
-                        r"|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+/?|/)|^//[a-z0-9]", re.I)
+_SUSPECT = re.compile(r"[/\\@%?]|www\.", re.I)
+_WORDS = re.compile(r"[A-Za-z0-9_#-]+(?:/[A-Za-z0-9_#-]+)+")
+_LINE = re.compile(r"(?::\d+(?:-\d+)?)?")
 
 
-def _url_tokens(line: str, owner: str) -> list[str]:
-    allowed = re.compile(rf"(?:https://)?github\.com/{re.escape(owner)}(/\S*)?", re.I)
+def _owner_link(token: str, owner: str) -> bool:
+    found = re.fullmatch(rf"(?:https://)?github\.com/{re.escape(owner)}(/[A-Za-z0-9._/#-]*)?", token, re.I)
+    rest = (found.group(1) or "") if found else ""
+    return bool(found) and ".." not in rest and "//" not in rest
+
+
+def _url_tokens(line: str, owner: str, known: frozenset[str]) -> list[str]:
     found = []
     for raw in _SPLIT.split(line):
-        token = raw.strip(_TRIM)
-        if not token:
+        # A leading `.` is kept: `.github/...` is a repository path.
+        token = raw.lstrip(_TRIM.replace(".", "")).rstrip(_TRIM)
+        if not token or not _SUSPECT.search(token):
             continue
-        if not ("://" in token or "www." in token.lower() or _HOST_PATH.search(token)):
+        path = re.sub(r":\d+(?:-\d+)?$", "", token)
+        if path in known or _owner_link(token, owner) or _WORDS.fullmatch(token):
             continue
-        owned = allowed.fullmatch(token)
-        if owned and token.count("://") <= 1:
-            # Finding 5: nothing after the owner link may name another host.
-            rest = token[owned.start(1):] if owned.lastindex else ""
-            if not ("www." in rest.lower() or _HOST_PATH.search(rest)):
-                continue
         found.append(token)
     return found
 
 
-def redaction_matches(text: str, owner: str) -> list[tuple[int, str, str]]:
+def redaction_matches(text: str, owner: str,
+                      known: frozenset[str] = frozenset()) -> list[tuple[int, str, str]]:
     """`(line number, kind, match)` for every email, separated phone number,
-    or URL or host outside ``github.com/<owner>`` (the issue's own account,
-    D148's github.com/vitalharmony for every vitalharmony repo) in ``text``;
-    empty means clean."""
+    or token naming a location that is not a repository path in ``known`` or
+    a ``github.com/<owner>`` link (the issue's own account, D148's
+    github.com/vitalharmony for every vitalharmony repo); empty means clean."""
     found = []
     for number, line in enumerate(text.splitlines(), start=1):
         for kind, pattern in (("email", _EMAIL), ("phone", _PHONE)):
             found.extend((number, kind, m.group(0)) for m in pattern.finditer(line))
-        found.extend((number, "url", token) for token in _url_tokens(line, owner))
+        found.extend((number, "url", token) for token in _url_tokens(line, owner, known))
     return found
 
 
@@ -333,7 +336,8 @@ def _comment_id(url: str) -> int | None:
 
 
 def build_sticky(comments: list[dict], *, repo: str, issue: int, head: str, through: int,
-                 previous: dict | None, paths: list[str], base: str) -> str:
+                 previous: dict | None, paths: list[str], base: str,
+                 known: frozenset[str] = frozenset()) -> str:
     """The repeat-fire brief, a pure function of its inputs so `record` can
     rebuild it byte for byte (AC3). Only comments up to ``through`` are read.
     Raises ValueError naming every redaction match (AC5); nothing is written."""
@@ -383,16 +387,20 @@ def build_sticky(comments: list[dict], *, repo: str, issue: int, head: str, thro
               "## Changed files", ""]
     lines += [f"- `{path}`" for path in paths] or ["(none)"]
     text = "\n".join(lines).rstrip() + "\n"
-    found = redaction_matches(text, repo.split("/", 1)[0])
+    found = redaction_matches(text, repo.split("/", 1)[0], known | frozenset(paths))
     if found:
         raise ValueError("the sticky brief is not redaction-clean (AC5); nothing written: "
                          + "; ".join(f"line {n}: {kind} {match!r}" for n, kind, match in found))
     return text
 
 
-def sticky_inputs(repo: str, issue: int, head: str, through: int, repo_dir: str) -> dict:
+def sticky_inputs(repo: str, issue: int, head: str, through: int, repo_dir: str,
+                  base: str | None = None) -> dict:
     """Everything `build_sticky` reads, fetched live: the thread, the receipt's
-    newest verdict through an earlier round, the merge base and changed paths."""
+    newest verdict through an earlier round, the merge base, the changed paths
+    and every path at the base and head commits. ``base`` is the PR's base
+    commit (epoch-1 sticky PATCH: an immutable commit, never the caller's
+    mutable ``origin/main`` ref); without it the CLI falls back to that ref."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
     import sticky_receipt  # noqa: PLC0415
 
@@ -401,18 +409,24 @@ def sticky_inputs(repo: str, issue: int, head: str, through: int, repo_dir: str)
     receipt = sticky_receipt.read(repo, issue) or {}
     earlier = [e for e in sticky_receipt.invocations(receipt)
                if int(e.get("through") or 0) < through]
-    base = subprocess.run(["git", "-C", repo_dir, "merge-base", "origin/main", head],
+    base = subprocess.run(["git", "-C", repo_dir, "merge-base", base or "origin/main", head],
                           capture_output=True, text=True, check=True).stdout.strip()
     paths = subprocess.run(["git", "-C", repo_dir, "diff", "--name-only", f"{base}...{head}"],
                            capture_output=True, text=True, check=True).stdout.split()
+    known: set[str] = set()
+    for commit in (base, head):
+        known.update(subprocess.run(["git", "-C", repo_dir, "ls-tree", "-r", "--name-only", commit],
+                                    capture_output=True, text=True, check=True).stdout.splitlines())
     return {"comments": comments, "previous": earlier[-1] if earlier else None,
-            "base": base, "paths": sorted(paths)}
+            "base": base, "paths": sorted(paths), "known": frozenset(known)}
 
 
-def sticky_brief(repo: str, issue: int, head: str, through: int, repo_dir: str) -> str:
-    got = sticky_inputs(repo, issue, head, through, repo_dir)
+def sticky_brief(repo: str, issue: int, head: str, through: int, repo_dir: str,
+                 base: str | None = None) -> str:
+    got = sticky_inputs(repo, issue, head, through, repo_dir, base)
     return build_sticky(got["comments"], repo=repo, issue=issue, head=head, through=through,
-                        previous=got["previous"], paths=got["paths"], base=got["base"])
+                        previous=got["previous"], paths=got["paths"], base=got["base"],
+                        known=got["known"])
 
 
 def _read_artifacts(paths: list[str]) -> list[tuple[str, str]]:
