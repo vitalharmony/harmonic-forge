@@ -12,16 +12,35 @@ enforces at write (`tools/hooks/tasklist_hold.py`), never parsed from the
 subject (sticky-wicket REFORGE: no subject grammar survived two preclose
 passes). Every failure to read is named on one `tick-scan: …` line; the scan
 never exits non-zero, because a tick must not crash.
+
+Model-catalog fallbacks (harmonic-forge#1744): before anything else, and in
+every session whether or not LANE is set, one `operator-owed: model catalog …`
+line per distinct (family, reason) failure that `resolve_model.py` recorded
+as a `model-catalog` telemetry event. A key is raised once, and re-armed by a
+later successful lookup for that family (its cache's `resolved_at`), so a
+second outage after a fix is raised again. The seen state is one file for the
+machine, beside the cache, so two Lane 1 sessions raise a failure once.
 """
 from __future__ import annotations
 
+import contextlib
+import datetime
+import fcntl
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
+_TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_TOOLS / "hooks"))
 import tasklist_owed as owed  # noqa: E402
+
+for _sub in ("models", "telemetry"):
+    if str(_TOOLS / _sub) not in sys.path:
+        sys.path.insert(0, str(_TOOLS / _sub))
+import emit as telemetry_emit  # noqa: E402
+import resolve_model  # noqa: E402
 
 OPEN = ("pending", "in_progress")
 #: The owners `tools/hooks/tasklist_hold.py` enforces as `metadata.owner`.
@@ -70,7 +89,105 @@ def scan(store: Path, lane: str) -> list[str]:
     return lines
 
 
+CATALOG_SOURCE = "model-catalog"
+CATALOG_FIX = ("Fix: update or re-authenticate the codex binary; check with "
+               "`codex --version` and `codex debug models`")
+
+
+def _when(value: object) -> datetime.datetime | None:
+    try:
+        moment = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)
+
+
+def catalog_events() -> list[dict]:
+    """Every `model-catalog` event in the telemetry store, oldest first."""
+    root = telemetry_emit.store_root() / "events"
+    events = []
+    for part in sorted(root.glob(f"*/*/{CATALOG_SOURCE}/*.jsonl")):
+        for line in part.read_text(encoding="utf-8", errors="replace").splitlines():
+            with contextlib.suppress(ValueError):
+                event = json.loads(line)
+                if isinstance(event, dict) and isinstance(event.get("attrs"), dict):
+                    events.append(event)
+    return sorted(events, key=lambda e: str(e.get("ts")))
+
+
+def _seen_path() -> Path:
+    return resolve_model.cache_dir() / ".operator-seen.json"
+
+
+def catalog_lines(events: list[dict], seen: dict, successes: dict) -> tuple[list[str], dict]:
+    """The operator lines owed for ``events`` and the seen state after them.
+    ``seen`` maps `family|reason` to the ts it was raised; ``successes`` maps a
+    family to its last good lookup. A key is armed when never raised or when a
+    success followed its raise; an event older than the family's last success
+    is history and never raised."""
+    raised = dict(seen)
+    lines = []
+    for event in events:
+        attrs, at = event["attrs"], _when(event.get("ts"))
+        family, reason = str(attrs.get("family") or ""), str(attrs.get("reason") or "")
+        if not family or at is None:
+            continue
+        success = successes.get(family)
+        if success is not None and at <= success:
+            continue
+        key = f"{family}|{reason}"
+        before = _when(raised.get(key))
+        if before is not None and (success is None or success <= before):
+            continue
+        raised[key] = event["ts"]
+        used = str(attrs.get("model_used") or "")
+        state = (f"cross-family calls run the cached {used}" if used else
+                 "no cached model, so cross-family Codex calls refuse")
+        lines.append(f"operator-owed: model catalog {family}: {reason} "
+                     f"({str(attrs.get('detail') or '')[:120]}); {state}. {CATALOG_FIX}")
+    return lines, raised
+
+
+def raise_catalog_failures() -> list[str]:
+    """The tick's model-catalog lines, with the seen state read and written
+    under one lock so two sessions raise a failure once. Never raises."""
+    try:
+        events = catalog_events()
+        if not events:
+            return []
+        root = resolve_model.cache_dir()
+        if resolve_model._refuses_real_cache(root):
+            return ["tick-scan: test process: model-catalog seen state not read from the real "
+                    f"cache (set {resolve_model.CACHE_ENV})"]
+        root.mkdir(parents=True, exist_ok=True)
+        successes = {}
+        for family in {str(e["attrs"].get("family") or "") for e in events}:
+            cached = resolve_model.read_cache(family) if family in resolve_model.FAMILIES else None
+            moment = _when((cached or {}).get("resolved_at"))
+            if moment is not None:
+                successes[family] = moment
+        with open(root / ".operator-seen.lock", "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                seen = json.loads(_seen_path().read_text(encoding="utf-8")).get("raised") or {}
+            except (OSError, ValueError, AttributeError):
+                seen = {}
+            lines, raised = catalog_lines(events, seen, successes)
+            if raised != seen:
+                with tempfile.NamedTemporaryFile("w", dir=root, prefix=".operator-seen.",
+                                                 delete=False, encoding="utf-8") as handle:
+                    json.dump({"raised": raised}, handle)
+                os.replace(handle.name, _seen_path())
+        return lines
+    except Exception as exc:  # noqa: BLE001 -- a tick never crashes
+        return [f"tick-scan: model-catalog state unreadable: {exc}"]
+
+
 def main(argv: list[str] | None = None) -> int:
+    # harmonic-forge#1744 (pitch N5): before every early return, so a session
+    # with no LANE or no task list still raises a catalog fallback.
+    for line in raise_catalog_failures():
+        print(line)
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
     lane = os.environ.get("LANE", "").strip()
     # One resolver with the hold hook (sticky-wicket PATCH): a shared or team

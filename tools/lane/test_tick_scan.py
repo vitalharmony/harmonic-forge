@@ -16,6 +16,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tick_scan  # noqa: E402
 
+#: harmonic-forge#1744 (pitch N3): the tick reads a temporary telemetry store
+#: and model cache in every test here, never the operator's.
+_FIXTURE = tempfile.TemporaryDirectory()
+_ENV_PATCH = mock.patch.dict(os.environ)
+
+
+def setUpModule() -> None:  # noqa: N802
+    _ENV_PATCH.start()
+    os.environ["HARMONIC_FORGE_TELEMETRY_STORE"] = str(Path(_FIXTURE.name) / "telemetry")
+    os.environ[tick_scan.resolve_model.CACHE_ENV] = str(Path(_FIXTURE.name) / "model-catalog")
+
+
+def tearDownModule() -> None:  # noqa: N802
+    _ENV_PATCH.stop()
+    _FIXTURE.cleanup()
+
 #: Every subject a preclose pass used to break the old prose parser.
 ADVERSARIAL = (
     "F1 — reviewed · waiting on nothing push/PR",
@@ -154,6 +170,97 @@ class Scan(unittest.TestCase):
                 contextlib.redirect_stdout(out):
             self.assertEqual(tick_scan.main([]), 0)
         self.assertEqual(out.getvalue(), "owed-own-queue F9 todo\n")
+
+
+def catalog_event(ts: str, family: str = "sol", reason: str = "exit", used: str = "gpt-c") -> dict:
+    return {"source": "model-catalog", "ts": ts, "event_type": "model-catalog.fallback",
+            "attrs": {"family": family, "reason": reason, "model_used": used, "detail": "exited 3"}}
+
+
+class ModelCatalog(unittest.TestCase):
+    """harmonic-forge#1744 AC5: one operator line per distinct failure,
+    re-armed by a later success, printed before main's early returns."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {
+            "HARMONIC_FORGE_TELEMETRY_STORE": str(self.root / "telemetry"),
+            tick_scan.resolve_model.CACHE_ENV: str(self.root / "cache")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def record(self, *events: dict) -> None:
+        part = self.root / "telemetry" / "events" / "unresolved" / "unresolved" / "model-catalog"
+        part.mkdir(parents=True, exist_ok=True)
+        with (part / "2026-12.jsonl").open("a") as handle:
+            for event in events:
+                handle.write(json.dumps(event) + "\n")
+
+    def succeed(self, at: str) -> None:
+        (self.root / "cache").mkdir(exist_ok=True)
+        (self.root / "cache" / "sol.json").write_text(
+            json.dumps({"family": "sol", "model": "gpt-c", "resolved_at": at}))
+
+    def tick(self) -> list[str]:
+        return [ln for ln in tick_scan.raise_catalog_failures() if ln.startswith("operator-owed:")]
+
+    def test_a_failure_is_raised_once_with_its_fix(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        lines = self.tick()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("model catalog sol: exit", lines[0])
+        self.assertIn("codex --version", lines[0])
+        self.assertIn("cached gpt-c", lines[0])
+        self.record(catalog_event("2026-12-04T01:05:00Z"))
+        self.assertEqual(self.tick(), [], "a repeated identical failure is not raised again")
+
+    def test_a_distinct_reason_is_raised_on_its_own(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"),
+                    catalog_event("2026-12-04T01:01:00Z", reason="hung"))
+        self.assertEqual(len(self.tick()), 2)
+
+    def test_a_success_rearms_the_key(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        self.assertEqual(len(self.tick()), 1)
+        self.succeed("2026-12-04T02:00:00+00:00")
+        self.assertEqual(self.tick(), [], "the success itself raises nothing")
+        self.record(catalog_event("2026-12-04T03:00:00Z"))
+        self.assertEqual(len(self.tick()), 1, "a later outage is raised again")
+
+    def test_a_failure_before_the_last_success_is_history(self) -> None:
+        self.succeed("2026-12-04T02:00:00+00:00")
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        self.assertEqual(self.tick(), [])
+
+    def test_no_cached_model_says_calls_refuse(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z", reason="codex-missing", used=""))
+        self.assertIn("cross-family Codex calls refuse", self.tick()[0])
+
+    def test_n5_the_line_prints_with_lane_unset(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ), contextlib.redirect_stdout(out):
+            os.environ.pop("LANE", None)
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            self.assertEqual(tick_scan.main([]), 0)
+        self.assertTrue(out.getvalue().startswith("operator-owed: model catalog sol"), out.getvalue())
+
+    def test_a_test_process_never_reads_or_writes_the_real_seen_state(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        real = self.root / "real"
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(tick_scan.resolve_model, "REAL_CACHE_DIR", real):
+            os.environ.pop(tick_scan.resolve_model.CACHE_ENV, None)
+            lines = tick_scan.raise_catalog_failures()
+        self.assertFalse(real.exists())
+        self.assertTrue(lines and lines[0].startswith("tick-scan: test process"), lines)
+
+    def test_an_unreadable_store_never_crashes_the_tick(self) -> None:
+        with mock.patch.object(tick_scan, "catalog_events", side_effect=OSError("denied")):
+            self.assertEqual(tick_scan.raise_catalog_failures(),
+                             ["tick-scan: model-catalog state unreadable: denied"])
 
 
 if __name__ == "__main__":

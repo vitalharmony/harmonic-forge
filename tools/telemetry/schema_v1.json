@@ -40,7 +40,8 @@
       "orphan-reap",
       "llm-usage",
       "operator-attention",
-      "route"
+      "route",
+      "model-catalog"
     ],
     "account": "string: registry account, or 'unresolved'",
     "org": "string: owner segment of the normalized repo, or 'unresolved'",

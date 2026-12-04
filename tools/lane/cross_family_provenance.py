@@ -121,7 +121,7 @@ class CallerMismatch(Exception):
     PATCH item 3, harmonic-forge#848 preclose pass 2 survivor 3)."""
 
 
-def classify(envelope: dict, model: str, own_model: str) -> str:
+def classify(envelope: dict, model: str | None, own_model: str) -> str:
     """The provenance line for one envelope."""
     own_family = model_family(own_model)
     caller_family = envelope.get("caller_family")
@@ -187,10 +187,12 @@ def classify(envelope: dict, model: str, own_model: str) -> str:
                    f"family that implemented the diff",
         )
     # harmonic-forge#848: the envelope records the model that actually ran,
-    # for every family. `model` (the Codex default) is only the fallback for a
-    # Codex envelope written before Codex verify calls carried `verify_model`;
-    # it is never put in another family's label.
-    reviewer_model = envelope.get("verify_model") or (model if family == "codex" else "unknown")
+    # for every family. `model` is only the caller-named fallback for a Codex
+    # envelope written before Codex verify calls carried `verify_model`; it is
+    # never put in another family's label, and with none named the label says
+    # "unknown" rather than assume a model (harmonic-forge#1744).
+    reviewer_model = envelope.get("verify_model") or (
+        (model or "unknown") if family == "codex" else "unknown")
     label = CROSS_FAMILY.format(family=family, model=reviewer_model)
     unchecked = len(assumptions) - len(checked)
     return (f"{label} — {len(checked)} of {len(assumptions)} assumption(s) "
@@ -202,9 +204,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--envelope", required=True,
                         help="path to the JSON-lines envelope cross_family_call.sh wrote")
-    parser.add_argument("--model", default="gpt-6-sol",
+    parser.add_argument("--model", default=None,
                         help="fallback reviewer model, used only when the envelope "
-                             "carries no verify_model (envelopes from before harmonic-forge#848)")
+                             "carries no verify_model (envelopes from before harmonic-forge#848); "
+                             "omitted, such a label reads `unknown` (harmonic-forge#1744)")
     # harmonic-forge#848 preclose pass 2 survivor 1: required, never defaulted.
     # A default named one family, so an omitted flag certified that family's
     # self-review as cross-family.

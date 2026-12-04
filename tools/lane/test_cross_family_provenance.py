@@ -52,7 +52,9 @@ class ClassifyTests(unittest.TestCase):
         envelope = _ok([_a("confirmed")]) | {"family": "codex"}
         self.assertIn("gpt-fallback-x", m.classify(envelope, "gpt-fallback-x", _OWN))
 
-    def test_model_flag_default_is_gpt_6_sol(self):
+    def test_no_model_is_assumed_for_a_legacy_codex_envelope(self):
+        """harmonic-forge#1744: with no recorded verify_model and no --model,
+        the label says `unknown`, never a hard-coded model."""
         import contextlib, io, json as _json, tempfile as _tf
         with _tf.TemporaryDirectory() as tmp:
             path = Path(tmp) / "envelope.jsonl"
@@ -60,7 +62,8 @@ class ClassifyTests(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 m.main(["--envelope", str(path), "--own-model", _OWN])
-        self.assertIn("gpt-6-sol", out.getvalue())
+        self.assertIn("unknown", out.getvalue())
+        self.assertNotIn("gpt-6-sol", out.getvalue())
 
     def test_same_family_review_is_not_labelled_cross_family(self):
         """Preclose finding 1: a Claude session that passes `--caller codex`
