@@ -3544,9 +3544,6 @@ _BRANCH_AHEAD_LINE_RE = re.compile(
     r"^(?P<repo>\S+)#(?P<issue>\d+) branch \S+ (?:is \d+ commits? ahead of origin/main "
     r"with no completion posted|has (?:\d+ commits? after|rework since) its last completion)$")
 _ISSUE_PREFIX_RE = re.compile(r"^(?P<repo>\S+)#(?P<issue>\d+) ")
-#: harmonic-forge#1713 pass-2 #7: `comment_watch_cycle`'s first-arm diagnostic.
-#: Nothing is owed on it, so it goes to stderr and never streams.
-_PRIMED_LINE_RE = re.compile(r"^\S+#\d+ PRIMED at first arm, not announced: ")
 _OWNER_LANE_RE = re.compile(r"^(?:lane|l)([123])$", re.IGNORECASE)
 #: The `kind` `route_owed_lines` takes for `branch_ahead_lines`' output.
 BRANCH_AHEAD = "branch-ahead"
@@ -3665,22 +3662,12 @@ def route_owed_lines(lines: list[str], lane: str, tick: "TickLog | None" = None,
     `session` None it is the verified current session's (`verified_session_id`).
     `kind` and `held` are `line_streams`'.
 
-    A priming diagnostic (`PRIMED at first arm`, any lane) never streams: it is
-    not an owed line, so it must not wake the session (pass-2 #7)."""
+    The first-arm `PRIMED` line is never routed here: it names owed markers
+    (harmonic-forge#697 AC4), so it reaches stdout as on main (pitch-inspection
+    of the epoch-2 scope cut; epoch-0 pass-2 #7 objected only under the dropped
+    one-shot watcher)."""
     if not lines:
         return []
-    if kind != BRANCH_AHEAD and any(_PRIMED_LINE_RE.match(text) for text in lines):
-        owed: list[str] = []
-        for line in lines:
-            if not _PRIMED_LINE_RE.match(line):
-                owed.append(line)
-                continue
-            print(f"[watch_lane_posts] to log, priming diagnostic: {line}", file=sys.stderr)
-            if tick is not None:
-                tick.actions_taken.append(f"line-to-log {line.split(' ', 1)[0]}")
-        lines = owed
-        if not lines:
-            return []
     if kind != BRANCH_AHEAD and not any(
             _LEFT_QUEUE_LINE_RE.match(text) or _BRANCH_AHEAD_LINE_RE.match(text) for text in lines):
         return list(lines)
@@ -4295,9 +4282,6 @@ def _main() -> int:
             now, watermarks, seen, primed_targets, tick,
             allow_priming=allow_priming, deferred_advances=deferred_advances,
             self_lane=args.queue_for, live_candidates=live_candidates)
-        # harmonic-forge#1713 pass-2 #7: the first-arm priming diagnostic is not
-        # an owed line, so it goes to stderr and never wakes the session.
-        comment_lines = route_owed_lines(comment_lines, serving_lane, tick)
         # harmonic-forge#697: flush, then promote, then advance -- in that
         # order, inside one tested function.
         deliver_comment_lines(comment_lines, seen, watermarks, deferred_advances)

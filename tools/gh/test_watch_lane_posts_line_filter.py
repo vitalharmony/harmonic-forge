@@ -169,13 +169,14 @@ class NeverSuppressed(_TaskListCase):
                 lines = [QUEUED, COMMENT]
                 self.assertEqual(self.route(lines, lane=lane)[0], lines)
 
-    def test_a_priming_diagnostic_goes_to_the_log_in_every_lane(self):
-        """Pass-2 #7: nothing is owed on the first-arm diagnostic."""
+    def test_a_priming_line_is_never_filtered(self):
+        """AC3: the first-arm PRIMED line names owed markers (harmonic-forge#697
+        AC4), so no lane's filter routes it to the log."""
         for lane in ("l1", "l2", "l3"):
             with self.subTest(lane=lane):
                 streamed, err = self.route([QUEUED, PRIMED, COMMENT], lane=lane)
-                self.assertEqual(streamed, [QUEUED, COMMENT])
-                self.assertIn(f"priming diagnostic: {PRIMED}", err)
+                self.assertEqual(streamed, [QUEUED, PRIMED, COMMENT])
+                self.assertNotIn(PRIMED, err)
 
     def test_an_in_progress_entry_streams_a_branch_ahead_line(self):
         self.entry(status="in_progress", owner="lane2")
@@ -465,14 +466,14 @@ class MainLoopWiring(unittest.TestCase):
         outcome, out, err = self._run(queue_lines=[QUEUED], entries=[])
         self.assertEqual(out.splitlines(), [QUEUED], err)
 
-    def test_a_priming_diagnostic_goes_to_stderr(self):
-        """Pass-2 #7: the first-arm diagnostic is not an owed line."""
+    def test_a_priming_line_reaches_stdout(self):
+        """AC3 through main(): the first-arm PRIMED line, which names owed
+        markers, reaches the stream as on main."""
         extra = (patch.object(wlp, "comment_watch_cycle", return_value=([PRIMED], False)),
                  patch.object(wlp, "deliver_comment_lines",
                               side_effect=lambda lines, *a, **k: [print(l) for l in lines]))
         outcome, out, err = self._run(extra=extra, entries=[])
-        self.assertNotIn("PRIMED", out)
-        self.assertIn(f"priming diagnostic: {PRIMED}", err)
+        self.assertIn(PRIMED, out.splitlines(), err)
 
     def test_main_seeds_the_per_belt_store_from_the_legacy_one(self):
         """Epoch-1 P2 #3: `main()` passes the per-lane store as `legacy_path`
