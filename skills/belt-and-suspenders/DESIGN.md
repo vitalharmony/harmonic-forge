@@ -67,8 +67,9 @@ watcher's module docstring; `test_belt_skill_matches_table.py` enforces it.
 
 **The upgrade to scoped belts is a one-time, visible cost, deliberately not
 handled in code** (harmonic-forge#917 sticky-wicket). A scoped belt's state is
-keyed `…@<ws>`, so its first arm primes once and prints `PRIMED at first arm,
-not announced` for what it suppressed (harmonic-forge#697), each marker with
+keyed `…@<ws>`, so its first arm primes once and logs `PRIMED at first arm,
+not announced` to stderr for what it suppressed (harmonic-forge#697; on
+stderr since harmonic-forge#1713, so it never wakes the session), each marker with
 its comment URL; those markers are not re-announced, so read them from the
 thread (harmonic-forge#921). A belt armed before #917 keeps the unscoped
 `belt-lane<N>.lock` until its Monitor expires, so for that one lifetime a
@@ -85,6 +86,17 @@ the whole job. That happened three times in one session, once per lane
 something this skill already names, and **that re-derivation is the defect**,
 the same one `belt_mechanics.py`'s existence already eliminated one level
 down.
+
+**Which lines wake a lane (harmonic-forge#1713).** The belt stays a `Monitor`
+with main's lifecycle; it filters only what it streams. For Lanes 2 and 3 a
+`left-queue-for-<lane>` line streams only while the session's task list holds an
+open entry for the issue (or it was offered within the re-offer window), and a
+branch-ahead line only while an open entry for it names another lane as owner
+(or is `in_progress`); the rest goes to stderr. An unreadable task list
+streams, and no other line kind is ever filtered. Ending the 30-minute expiry
+wake (the issue's original AC1) moved to a follow-up that adopts a plugin
+monitor; the epoch-1 one-shot watcher was dropped (operator D5, sticky-wicket
+scope cut).
 
 **Arming is one mechanism per half, never four.** The belt is a `Monitor` on
 the command below; the suspenders are `/loop` (further down). `CronCreate` and
