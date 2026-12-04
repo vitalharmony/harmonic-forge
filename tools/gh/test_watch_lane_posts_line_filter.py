@@ -108,8 +108,25 @@ class LeftQueueRule(_TaskListCase):
         self.entry(status="pending", owner="lane3")
         self.assertEqual(self.route([line], lane="l3")[0], [line])
 
-    def test_lane_1_is_not_governed(self):
+    def test_lane_1_left_queue_is_not_governed(self):
+        """Lane 1's retractions go to stderr upstream (harmonic-forge#1393)."""
         self.assertTrue(wlp.line_streams(f"{REPO}#12 left-queue-for-l1", "l1", []))
+
+
+class BranchAheadRuleLane1(_TaskListCase):
+    """Epoch-2 pass-1 #1: AC2 names no lane exemption, so Lane 1's
+    branch-ahead lines follow the same rule as Lanes 2 and 3."""
+
+    def test_lane_1_branch_ahead_with_no_entry_goes_to_the_log(self):
+        self.assertEqual(self.route([AHEAD], lane="l1")[0], [])
+
+    def test_lane_1_branch_ahead_waiting_on_lane_2_streams(self):
+        self.entry(status="pending", owner="lane2")
+        self.assertEqual(self.route([AHEAD], lane="l1")[0], [AHEAD])
+
+    def test_lane_1_branch_ahead_on_its_own_entry_goes_to_the_log(self):
+        self.entry(status="pending", owner="lane1")
+        self.assertEqual(self.route([AHEAD], lane="l1")[0], [])
 
 
 class BranchAheadRule(_TaskListCase):

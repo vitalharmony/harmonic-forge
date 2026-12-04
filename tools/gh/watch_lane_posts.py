@@ -3615,8 +3615,10 @@ def line_streams(line: str, lane: str, entries: list[dict] | None,
                  held: "set[tuple[str, int]] | frozenset" = frozenset()) -> bool:
     """harmonic-forge#1713 AC2/AC3: whether one stdout line reaches the stream.
 
-    Only Lanes 2 and 3, and only two line kinds, are judged (Lane 1's
-    retractions already go to stderr, harmonic-forge#1393). A
+    Only two line kinds are judged. A branch-ahead line is judged in every
+    lane; a left-queue line only in Lanes 2 and 3, since Lane 1's retractions
+    already go to stderr upstream (harmonic-forge#1393; epoch-2 pass-1 #1:
+    that reason never covered Lane 1's branch-ahead lines). A
     `left-queue-for-<lane>` line streams when `entries` holds an open entry for
     its issue, or when its `(repo, issue)` is in `held` (offered recently, so
     the lane may not have written its entry yet: preclose 3); a branch-ahead
@@ -3627,7 +3629,7 @@ def line_streams(line: str, lane: str, entries: list[dict] | None,
     `in_progress` entry, and any line when `entries` is None (unreadable) or its
     key cannot be resolved."""
     digit = re.fullmatch(r"[lL]?([123])", (lane or "").strip())
-    if not digit or digit.group(1) == "1" or entries is None or _tasklist_owed is None:
+    if not digit or entries is None or _tasklist_owed is None:
         return True
     if kind == BRANCH_AHEAD:
         left = None
@@ -3635,7 +3637,7 @@ def line_streams(line: str, lane: str, entries: list[dict] | None,
     else:
         left = _LEFT_QUEUE_LINE_RE.match(line)
         match = left or _BRANCH_AHEAD_LINE_RE.match(line)
-    if match is None:
+    if match is None or (left and digit.group(1) == "1"):
         return True
     if left and (match.group("repo"), int(match.group("issue"))) in held:
         return True
