@@ -62,7 +62,9 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `record_deferral.py` | record | shared-state | gap: no precheck; the belt re-verifies the deferral comment each tick |
 | `repo_hygiene.py` | --prune-worktrees | irreversible | precheck: `--prune-worktrees --dry-run` |
 | `sticky_receipt.py` | record --operator-ruling | shared-state | precheck: `record --operator-ruling --dry-run` |
-| `sticky_receipt.py` | record | shared-state | gap: writes the sticky-wicket receipt: a first fire's same-family verdict, Astra's repeat-fire verdict read from a bound envelope, or a refused entry |
+| `sticky_receipt.py` | record --xf | shared-state | gap: writes a pending entry, runs Astra's cross-family call (cross_family_call.sh) and records its verdict or a refused entry in the sticky-wicket receipt (harmonic-forge#1736 AC3) |
+| `sticky_receipt.py` | record --attach | shared-state | gap: attaches Astra's posted verdict comment to its receipt entry, which makes it cover the round (harmonic-forge#1736 D160) |
+| `sticky_receipt.py` | record | shared-state | gap: writes the sticky-wicket receipt: a first fire's same-family verdict |
 | `bounded_scan.py` | scan | shared-state | guard (operator grant): SCAN line: refuses with no live grant for this session, repo and scope (tools/gh/bounded_scan.py:152) |
 | `ui_grant.py` | record | external-publish | guard (operator grant): UI line: record refuses with no hook-written pending grant (tools/gh/ui_grant.py:356) |
 | `watch_lane_posts.py` | belt run | shared-state | gap: writes the belt's seen, offer and tick state under ~/.claude/state/belt |

@@ -7,13 +7,9 @@ behavior is unchanged: it imports these names back. Every refusal names its
 caller through ``who`` ("preclose-check" by default, so preclose's messages
 read exactly as before).
 
-`require_sticky_envelope` is the repeat-fire check. It is tighter than
-preclose's binding check, because a sticky verdict is read from the envelope
-and clears a mechanical refusal (R-0371 `review-waiver`): one verify record,
-`status: ok`, the Astra model, exactly one assumption verdict, a non-null
-issue binding naming this issue, the issue's PR branch head, a call after the
-round it covers, a call id never recorded before, and the sha256 of the brief
-it read.
+`sticky_receipt.py record --xf` reads its own call's envelope through
+`records` and `digest` (reforge epoch 1: the record owns the call, so no
+caller-supplied envelope is vetted here).
 """
 from __future__ import annotations
 
@@ -183,65 +179,3 @@ def normalized_issue(value: object) -> str | None:
         key.group(1).upper(), ("", ""))
     repo = els.STRIP_MARKDOWN.sub("", repo).strip()
     return f"{repo}#{int(key.group(2))}".lower() if "/" in repo else None
-
-
-def file_sha256(path: str) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def require_sticky_envelope(path: str, *, repo: str, issue: int, head_sha: str, after: float,
-                            known_call_ids: set[str], astra_model: str, brief_sha256: str,
-                            who: str = "sticky-receipt") -> dict:
-    """harmonic-forge#1736 AC3: the one record a repeat-fire verdict is read
-    from. Refuses anything but exactly one verify record with `status: ok`
-    whose binding names this issue (never null), ``head_sha``, a call at or
-    after ``after`` (epoch seconds of the round it covers), a call id not in
-    ``known_call_ids``, and ``brief_sha256``; whose model is ``astra_model``;
-    and whose report holds exactly one assumption verdict. A non-`ok` record is
-    returned unjudged, so the caller can write AC6's `refused` entry for it."""
-    envelopes = records(path, who)
-    if len(envelopes) != 1:
-        raise SystemExit(f"{who}: the envelope holds {len(envelopes)} records; a repeat-fire "
-                         "verdict is one verify call (--families 2). Nothing recorded.")
-    item = envelopes[0]
-    binding = item.get("binding")
-    if not isinstance(binding, dict):
-        raise SystemExit(f"{who}: the envelope carries no `binding`; it was not written by "
-                         "cross_family_call.sh with --out and --issue. Nothing recorded.")
-    bound_issue = binding.get("issue")
-    if bound_issue is None or normalized_issue(bound_issue) != normalized_issue(f"{repo}#{issue}"):
-        raise SystemExit(f"{who}: the envelope is bound to issue {bound_issue!r}, not {repo}#{issue}; "
-                         "run the call with --issue naming this issue. Nothing recorded.")
-    if binding.get("head_sha") != head_sha:
-        raise SystemExit(f"{who}: the envelope was made at head {str(binding.get('head_sha'))[:12]}, "
-                         f"not this issue's PR branch head {head_sha[:12]}. Nothing recorded.")
-    call = binding.get("call_id")
-    if not isinstance(call, str) or not call.strip():
-        raise SystemExit(f"{who}: the envelope carries no `binding.call_id`. Nothing recorded.")
-    if call in known_call_ids:
-        raise SystemExit(f"{who}: call {call} is already recorded (a sticky invocation or a "
-                         "preclose pass); a repeat-fire verdict needs its own call. Nothing recorded.")
-    called = stamp_epoch(binding.get("called_at"))
-    if called is None or called < after:
-        raise SystemExit(f"{who}: the envelope's call time {binding.get('called_at')!r} is missing, "
-                         "unparsable, or before the round it covers. Nothing recorded.")
-    if binding.get("brief_sha256") != brief_sha256:
-        raise SystemExit(f"{who}: the envelope read a brief with sha256 "
-                         f"{str(binding.get('brief_sha256'))[:12]}, not the given brief "
-                         f"({brief_sha256[:12]}). Nothing recorded.")
-    if item.get("status") != "ok":
-        if not isinstance(item.get("status"), str) or not isinstance(item.get("exit_code"), int):
-            raise SystemExit(f"{who}: cross-family envelope is missing or unparsable")
-        return item
-    if item.get("caller_family") != "claude" or not _verify_record_ok(item):
-        raise SystemExit(f"{who}: the envelope is not a `--posture verify --caller claude` call "
-                         "record. Nothing recorded.")
-    if item.get("verify_model") != astra_model:
-        raise SystemExit(f"{who}: the verdict came from {item.get('verify_model')!r}, not Astra "
-                         f"({astra_model}); set CROSS_FAMILY_VERIFY_MODEL from "
-                         "`resolve_model.py astra`. Nothing recorded.")
-    assumptions = item["report"]["assumptions"]
-    if len(assumptions) != 1 or not isinstance(assumptions[0], dict):
-        raise SystemExit(f"{who}: the report holds {len(assumptions)} assumption verdicts; the "
-                         "repeat-fire brief asks exactly one. Nothing recorded.")
-    return item

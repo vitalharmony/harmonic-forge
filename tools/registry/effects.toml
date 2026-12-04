@@ -572,7 +572,7 @@ path = "tools/gh/sticky_receipt.py"
   name = "record --operator-ruling --dry-run"
   match = ["record", "--operator-ruling", "--dry-run"]
   class = "read"
-  cite = ["tools/gh/sticky_receipt.py:656-658"]
+  cite = ["tools/gh/sticky_receipt.py:833-835"]
   [[tool.mode]]
   name = "record --operator-ruling"
   match = ["record", "--operator-ruling"]
@@ -584,13 +584,25 @@ path = "tools/gh/sticky_receipt.py"
   bind_args = {}
   receipt_writer = false
   prefix = false
-  cite = ["tools/gh/sticky_receipt.py:660", "tools/gh/sticky_receipt.py:666"]
+  cite = ["tools/gh/sticky_receipt.py:837", "tools/gh/sticky_receipt.py:848"]
+  [[tool.mode]]
+  name = "record --xf"
+  match = ["record", "--xf"]
+  class = "shared-state"
+  gap = "writes a pending entry, runs Astra's cross-family call (cross_family_call.sh) and records its verdict or a refused entry in the sticky-wicket receipt (harmonic-forge#1736 AC3)"
+  cite = ["tools/gh/sticky_receipt.py:758", "tools/gh/sticky_receipt.py:760", "tools/gh/sticky_receipt.py:652", "tools/gh/sticky_receipt.py:662"]
+  [[tool.mode]]
+  name = "record --attach"
+  match = ["record", "--attach"]
+  class = "shared-state"
+  gap = "attaches Astra's posted verdict comment to its receipt entry, which makes it cover the round (harmonic-forge#1736 D160)"
+  cite = ["tools/gh/sticky_receipt.py:802"]
   [[tool.mode]]
   name = "record"
   match = ["record"]
   class = "shared-state"
-  gap = "writes the sticky-wicket receipt: a first fire's same-family verdict, Astra's repeat-fire verdict read from a bound envelope, or a refused entry"
-  cite = ["tools/gh/sticky_receipt.py:409", "tools/gh/sticky_receipt.py:612", "tools/gh/sticky_receipt.py:629"]
+  gap = "writes the sticky-wicket receipt: a first fire's same-family verdict"
+  cite = ["tools/gh/sticky_receipt.py:420"]
 
 [[tool]]
 path = "tools/gh/bounded_scan.py"

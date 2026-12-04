@@ -273,22 +273,43 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 #: Date-safe: three-three-four digit groups with separators, so an ISO date
 #: (four-two-two) or a bare comment id never matches.
 _PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])")
-#: Any scheme or a bare `www.` host (pass-1 finding: not only http and https).
-_URL = re.compile(r"(?<![\w.-])(?:[a-z][a-z0-9+.-]*://|www\.)[^\s)>\]`'\"]+", re.I)
+#: Reforge epoch 1 (AC5 amended): a whole-token scan, not a URL regex. A
+#: line is split on whitespace and on the markdown link delimiters below; a
+#: token is refused when it holds a scheme (`://`), a `www.` host, or a
+#: scheme-less `host.tld/` shape. Why a prose scan at all: the only
+#: authoritative option is to refuse the input class (no free-text lead
+#: fields), which AC5/D148 rules out, and GitHub's own autolinking does not
+#: mark bare `host.tld/` text, so no GitHub signal finds every URL.
+_SPLIT = re.compile(r"\s+|\]\(|[()<>]")
+_TRIM = "`'\".,;:!?*_[]{}"
+_HOST_PATH = re.compile(r"(?<![\w-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/", re.I)
+
+
+def _url_tokens(line: str, owner: str) -> list[str]:
+    allowed = re.compile(rf"(?:https://)?github\.com/{re.escape(owner)}(?:/\S*)?", re.I)
+    found = []
+    for raw in _SPLIT.split(line):
+        token = raw.strip(_TRIM)
+        if not token:
+            continue
+        if not ("://" in token or "www." in token.lower() or _HOST_PATH.search(token)):
+            continue
+        if token.count("://") <= 1 and allowed.fullmatch(token):
+            continue
+        found.append(token)
+    return found
 
 
 def redaction_matches(text: str, owner: str) -> list[tuple[int, str, str]]:
-    """`(line number, kind, match)` for every email, phone number or URL
-    outside ``https://github.com/<owner>`` (the issue's own account, D148's
-    github.com/vitalharmony for every vitalharmony repo) in ``text``; empty
-    means clean."""
-    allowed = re.compile(rf"^https://github\.com/{re.escape(owner)}(/|$)", re.I)
+    """`(line number, kind, match)` for every email, separated phone number,
+    or URL or host outside ``github.com/<owner>`` (the issue's own account,
+    D148's github.com/vitalharmony for every vitalharmony repo) in ``text``;
+    empty means clean."""
     found = []
     for number, line in enumerate(text.splitlines(), start=1):
         for kind, pattern in (("email", _EMAIL), ("phone", _PHONE)):
             found.extend((number, kind, m.group(0)) for m in pattern.finditer(line))
-        found.extend((number, "url", m.group(0)) for m in _URL.finditer(line)
-                     if not allowed.match(m.group(0)))
+        found.extend((number, "url", token) for token in _url_tokens(line, owner))
     return found
 
 

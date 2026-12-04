@@ -1700,10 +1700,11 @@ handoff or ready-for-l3 after them still refuses.
 already holds a verdict through an earlier round, the new pair is a repeat: the
 belt emits `owes=sticky-wicket-xf`, and only Astra's binding cross-family
 verdict or the operator's ruling covers it, never a second same-family verdict.
-Lane 1 runs the sticky-wicket agent for its own read, builds the brief with
-`build_cross_family_brief.py --sticky`, makes the verify call with
-`CROSS_FAMILY_VERIFY_MODEL` set to `resolve_model.py astra`, posts the verdict,
-and records it with `sticky_receipt.py record --envelope --brief`. The one
+Lane 1 runs the sticky-wicket agent for its own read, then runs
+`sticky_receipt.py record --xf` in the background: it builds the brief, binds
+the round with a pending entry, and makes Astra's verify call itself, so the
+round's first call is its verdict. Lane 1 posts that verdict and attaches it
+with `record --attach`, and only then does it cover the round. The one
 decisive assumption's `refuted` is PATCH and `confirmed` is REFORGE; a failed
 call or `uncheckable` writes a `refused` entry, and only the operator's
 `FORCE <KEY> gate <refusal-id>` line releases `record --operator-ruling`.

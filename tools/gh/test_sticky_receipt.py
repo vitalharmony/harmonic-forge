@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the sticky-wicket receipt (harmonic-forge#997)."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -761,7 +762,6 @@ def tearDownModule():  # noqa: N802
 
 
 ASTRA = "gpt-6.2-astra"
-HEAD = "a" * 40
 BRIEF = "# Sticky-wicket repeat-fire brief\n\nfixture\n"
 
 
@@ -769,75 +769,89 @@ def gate_at(cid, verdict, at="2026-12-03T10:00:00Z"):
     return {**gate(cid, verdict), "created_at": at}
 
 
-def envelope(path, *, verdict="refuted", status="ok", model=ASTRA, issue=f"{REPO}#{ISSUE}",
-             head=HEAD, call="call-1", called_at="2026-12-03T12:00:00Z", brief_sha=None,
-             assumptions=None, records=1):
-    import hashlib  # noqa: PLC0415
-    binding = {"head_sha": head, "cwd": "/w", "issue": issue, "called_at": called_at, "call_id": call,
-               "brief_sha256": brief_sha or hashlib.sha256(BRIEF.encode()).hexdigest()}
-    record = {"family": "codex", "posture": "verify", "status": status, "exit_code": 0 if status == "ok" else 1,
-              "caller_family": "claude", "target_family": "codex", "verify_model": model,
-              "native": [{"type": "thread.started"},
-                         {"type": "item.completed", "item": {"type": "agent_message"}}],
+def write_envelope(out, *, verdict="refuted", status="ok", model=ASTRA, call="call-1",
+                   assumptions=None, records=1):
+    record = {"family": "codex", "posture": "verify", "status": status,
+              "exit_code": 0 if status == "ok" else 1, "caller_family": "claude",
+              "target_family": "codex", "verify_model": model,
               "report": {"summary": "s", "findings": [],
                          "assumptions": assumptions if assumptions is not None
                          else [{"id": "1", "verdict": verdict, "evidence": "e"}]},
-              "binding": binding}
-    Path(path).write_text("\n".join(json.dumps(record) for _ in range(records)) + "\n")
-    return path
+              "binding": {"call_id": call}}
+    Path(out).write_text("\n".join(json.dumps(record) for _ in range(records)) + "\n")
 
 
 class RepeatFireTests(ReceiptHome):
-    """harmonic-forge#1736: a repeat fire is Astra's binding verdict."""
+    """harmonic-forge#1736 reforge epoch 1: `record --xf` owns Astra's call."""
 
     THREAD = [gate_at(1, "FAIL"), gate_at(3, "FAIL"), gate_at(60, "FAIL"),
               gate_at(70, "FAIL", "2026-12-03T11:00:00Z")]
 
     def setUp(self):
         super().setUp()
+        import subprocess  # noqa: PLC0415
         store = tempfile.TemporaryDirectory()
         self.addCleanup(store.cleanup)
-        self.store = Path(store.name)
         self.tmp = Path(store.name)
-        env = mock.patch.dict("os.environ", {"HARMONIC_FORGE_TELEMETRY_STORE": str(self.store / "tel")})
+        env = mock.patch.dict("os.environ", {"HARMONIC_FORGE_TELEMETRY_STORE": str(self.tmp / "tel")})
         env.start()
         self.addCleanup(env.stop)
-        # A first fire, recorded same-family through round 3.
+        self.repo = self.tmp / "checkout"
+        self.repo.mkdir()
+        for argv in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                                      "--allow-empty", "-m", "m"]):
+            subprocess.run(["git", *argv], cwd=self.repo, check=True, capture_output=True)
+        self.head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, check=True,
+                                   capture_output=True, text=True).stdout.strip()
         first = {"verdict": "PATCH", "through": 3, "family": "claude",
                  "comment_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-50",
                  "recorded_at": "2026-12-01T00:00:00+00:00"}
         sr._write(REPO, ISSUE, sr.with_invocation(None, REPO, ISSUE, first))
-        self.brief = self.tmp / "brief.md"
-        self.brief.write_text(BRIEF)
-        self.report_word = "PATCH"
+        self.next_envelope = {}
+        self.calls = 0
+        self.during_call = None
+        self.comment_body = None
         sr._lane_path()
         import build_cross_family_brief as builder  # noqa: PLC0415
+        self.builder = builder
+        sys.path.insert(0, str(Path(sr.__file__).resolve().parent.parent / "models"))
+        import resolve_model  # noqa: PLC0415
         for target, attr, value in ((builder, "sticky_brief", lambda *a, **k: BRIEF),
-                                    (sr, "_preclose_call_ids", lambda *a: set())):
+                                    (resolve_model, "resolve", lambda family: ASTRA),
+                                    (sr, "_run_call", self._fake_call)):
             patcher = mock.patch.object(target, attr, side_effect=value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        sys.path.insert(0, str(Path(sr.__file__).resolve().parent.parent / "models"))
-        import resolve_model  # noqa: PLC0415
-        patcher = mock.patch.object(resolve_model, "resolve", return_value=ASTRA)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+
+    def _fake_call(self, script, args, astra):
+        self.calls += 1
+        self.assertEqual(astra, ASTRA)
+        if self.during_call:
+            self.during_call()
+        if self.next_envelope is not None:
+            write_envelope(args[args.index("--out") + 1], **self.next_envelope)
 
     def _gh(self, path):
         if path.endswith("/comments"):
             return self.THREAD
         if "/pulls/" in path:
             return {"state": "open", "base": {"repo": {"full_name": REPO}},
-                    "title": f"Fix it (openclaw-projects#{ISSUE})", "body": "", "head": {"sha": HEAD}}
-        return {"id": 99, "body": f"## Sticky-wicket verdict (Astra): {self.report_word}",
+                    "title": f"Fix it (openclaw-projects#{ISSUE})", "body": "", "head": {"sha": self.head}}
+        body = self.comment_body or "## Sticky-wicket verdict (Astra): PATCH, call call-1"
+        return {"id": 99, "body": body,
                 "issue_url": f"https://api.github.com/repos/{REPO}/issues/{ISSUE}",
                 "html_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-99"}
 
-    def xf(self, env_path, same="PATCH"):
+    def xf(self, same="PATCH"):
         with mock.patch.object(sr, "_gh_json", side_effect=self._gh):
-            return sr.record_xf(REPO, ISSUE, 70, pr=7, repo_dir="/w", envelope=str(env_path),
-                                brief=str(self.brief), same_family=same,
-                                comment_url="https://github.com/x#issuecomment-99")
+            return sr.record_xf(REPO, ISSUE, 70, pr=7, repo_dir=str(self.repo), same_family=same)
+
+    def attach(self):
+        with mock.patch.object(sr, "_gh_json", side_effect=self._gh):
+            return sr.record_attach(REPO, ISSUE, 70, "https://github.com/x#issuecomment-99")
+
+    def refused(self):
+        return [e for e in sr.read(REPO, ISSUE).get("refused") or [] if e.get("through") == 70]
 
     def test_kc1_a_same_family_verdict_never_covers_a_repeat(self):
         entry = {"verdict": "PATCH", "through": 70, "family": "claude",
@@ -847,93 +861,170 @@ class RepeatFireTests(ReceiptHome):
         self.assertFalse(sr.covered(REPO, ISSUE, 70))
         self.assertTrue(sr.covered(REPO, ISSUE, 3), "a first fire is unchanged")
 
-    def test_astras_refuted_records_patch_and_covers(self):
-        status, _ = self.xf(envelope(self.tmp / "e.jsonl"))
-        self.assertEqual(status, 0)
-        receipt = sr.read(REPO, ISSUE)
-        self.assertEqual((receipt["invocations"][-1]["family"], receipt["verdict"]), ("astra", "PATCH"))
-        self.assertEqual(receipt["invocations"][-1]["call_id"], "call-1")
+    def test_r10_astras_verdict_covers_only_once_attached(self):
+        status, message = self.xf()
+        self.assertEqual(status, 0, message)
+        entry = sr.invocations(sr.read(REPO, ISSUE))[-1]
+        self.assertEqual((entry["family"], entry["verdict"], entry["call_id"]), ("astra", "PATCH", "call-1"))
+        self.assertFalse(sr.covered(REPO, ISSUE, 70))
+        self.assertEqual(self.attach()[0], 0)
         self.assertTrue(sr.covered(REPO, ISSUE, 70))
+        self.assertEqual(self.calls, 1)
 
-    def test_astras_confirmed_records_reforge(self):
-        self.report_word = "REFORGE"
-        self.xf(envelope(self.tmp / "e.jsonl", verdict="confirmed"), same="REFORGE")
-        self.assertEqual(sr.read(REPO, ISSUE)["verdict"], "REFORGE")
+    def test_confirmed_records_reforge(self):
+        self.next_envelope = {"verdict": "confirmed"}
+        self.xf(same="REFORGE")
+        self.assertEqual(sr.invocations(sr.read(REPO, ISSUE))[-1]["verdict"], "REFORGE")
 
-    def test_kc2_another_model_is_refused(self):
-        with self.assertRaises(SystemExit) as raised:
-            self.xf(envelope(self.tmp / "e.jsonl", model="gpt-6-sol"))
-        self.assertIn("not Astra", str(raised.exception))
-
-    def test_kc3_another_issue_is_refused(self):
-        with self.assertRaises(SystemExit):
-            self.xf(envelope(self.tmp / "e.jsonl", issue=f"{REPO}#{ISSUE + 1}"))
-
-    def test_kc9_a_null_issue_is_refused(self):
-        with self.assertRaises(SystemExit):
-            self.xf(envelope(self.tmp / "e.jsonl", issue=None))
-
-    def test_kc10_another_brief_is_refused(self):
-        with self.assertRaises(SystemExit) as raised:
-            self.xf(envelope(self.tmp / "e.jsonl", brief_sha="b" * 64))
-        self.assertIn("brief", str(raised.exception))
-
-    def test_kc11_two_assumptions_are_refused(self):
-        two = [{"id": "1", "verdict": "refuted"}, {"id": "2", "verdict": "refuted"}]
-        with self.assertRaises(SystemExit):
-            self.xf(envelope(self.tmp / "e.jsonl", assumptions=two))
-
-    def test_kc12_a_recorded_call_id_is_refused(self):
-        """A call id the preclose ledger or a sticky entry already holds."""
-        with self.assertRaises(SystemExit) as raised:
-            with mock.patch.object(sr, "_preclose_call_ids", return_value={"call-2"}):
-                self.xf(envelope(self.tmp / "f.jsonl", call="call-2"))
-        self.assertIn("already recorded", str(raised.exception))
-        receipt = sr.read(REPO, ISSUE)
-        receipt["refused"] = [{"through": 70, "call_id": "call-3", "status": "process-error"}]
-        sr._write(REPO, ISSUE, receipt)
-        with self.assertRaises(SystemExit) as raised:
-            self.xf(envelope(self.tmp / "g.jsonl", call="call-3"))
-        self.assertIn("already recorded", str(raised.exception))
-
-    def test_another_head_and_an_early_call_are_refused(self):
-        for kwargs in ({"head": "c" * 40}, {"called_at": "2026-12-03T10:30:00Z"}):
-            with self.subTest(**kwargs), self.assertRaises(SystemExit):
-                self.xf(envelope(self.tmp / "e.jsonl", **kwargs))
-
-    def test_a_brief_that_does_not_rebuild_is_refused(self):
-        self.brief.write_text(BRIEF + "edited\n")
-        with self.assertRaises(SystemExit) as raised:
-            self.xf(envelope(self.tmp / "e.jsonl"))
-        self.assertIn("is not the brief", str(raised.exception))
-
-    def test_kc4_uncheckable_writes_a_refused_entry(self):
-        status, message = self.xf(envelope(self.tmp / "e.jsonl", verdict="uncheckable"))
-        self.assertEqual(status, 2)
-        self.assertIn("--operator-ruling", message)
-        receipt = sr.read(REPO, ISSUE)
-        self.assertEqual(receipt["refused"][-1]["through"], 70)
+    def test_r11_attach_needs_the_verdict_word_and_call_id(self):
+        self.xf()
+        for body in ("## Sticky-wicket verdict (Astra): PATCH", "## Sticky-wicket verdict: REFORGE, call call-1"):
+            with self.subTest(body=body):
+                self.comment_body = body
+                with self.assertRaises(SystemExit):
+                    self.attach()
         self.assertFalse(sr.covered(REPO, ISSUE, 70))
 
-    def test_kc7_a_failed_call_never_falls_back_to_the_same_family(self):
-        status, _ = self.xf(envelope(self.tmp / "e.jsonl", status="process-error"))
-        self.assertEqual(status, 2)
-        self.assertEqual(len(sr.invocations(sr.read(REPO, ISSUE))), 1)
-        self.assertFalse(sr.covered(REPO, ISSUE, 70))
+    def test_unusable_envelopes_are_refused(self):
+        cases = {"another model": {"model": "gpt-6-sol"},
+                 "two assumptions": {"assumptions": [{"verdict": "refuted"}, {"verdict": "refuted"}]},
+                 "kc4 uncheckable": {"verdict": "uncheckable"},
+                 "r6 failed reviewer, exit 0": {"status": "process-error"},
+                 "two records": {"records": 2}}
+        for name, kwargs in cases.items():
+            with self.subTest(name):
+                receipt = sr.read(REPO, ISSUE)
+                receipt.pop("refused", None)
+                sr._write(REPO, ISSUE, receipt)
+                self.next_envelope = kwargs
+                status, message = self.xf()
+                self.assertEqual(status, 2, message)
+                self.assertIn("--operator-ruling", message)
+                self.assertEqual(len(self.refused()), 1)
+                self.assertFalse(sr.covered(REPO, ISSUE, 70))
+                self.assertEqual(len(sr.invocations(sr.read(REPO, ISSUE))), 1)
+
+    def test_r7_a_missing_or_empty_envelope_is_refused(self):
+        self.next_envelope = None
+        self.assertEqual(self.xf()[0], 2)
+        self.assertEqual(self.refused()[-1]["status"], "no-envelope")
 
     def test_kc5_a_disagreement_is_emitted(self):
-        self.xf(envelope(self.tmp / "e.jsonl"), same="REFORGE")
-        events = [json.loads(line) for f in (self.store / "tel").rglob("*.jsonl")
+        self.xf(same="REFORGE")
+        events = [json.loads(line) for f in (self.tmp / "tel").rglob("*.jsonl")
                   for line in f.read_text().splitlines()]
         found = [e for e in events if e["event_type"] == "sticky.disagreement"]
         self.assertEqual([(e["attrs"]["claude_verdict"], e["attrs"]["astra_verdict"]) for e in found],
                          [("REFORGE", "PATCH")])
 
-    def test_a_first_fire_is_not_recorded_through_an_envelope(self):
+    def test_a_first_fire_is_not_recorded_through_xf(self):
         sr.receipt_path(REPO, ISSUE).unlink()
         with self.assertRaises(SystemExit) as raised:
-            self.xf(envelope(self.tmp / "e.jsonl"))
+            self.xf()
         self.assertIn("first sticky-wicket fire", str(raised.exception))
+        self.assertEqual(self.calls, 0)
+
+    def test_r2_a_round_takes_one_call(self):
+        """Decided, refused or pending: a second --xf never makes a call."""
+        self.xf()
+        with self.assertRaises(SystemExit):
+            self.xf()
+        receipt = sr.read(REPO, ISSUE)
+        receipt["invocations"] = receipt["invocations"][:1]
+        receipt["refused"] = [{"through": 70, "status": "unusable", "call_id": "c"}]
+        sr._write(REPO, ISSUE, receipt)
+        with self.assertRaises(SystemExit) as raised:
+            self.xf()
+        self.assertIn("--operator-ruling", str(raised.exception))
+        self.assertEqual(self.calls, 1)
+
+    def test_r4_a_second_xf_during_the_call_is_refused(self):
+        """The pending entry is written under the lock before the call, so a
+        concurrent --xf on the round finds it and makes no call."""
+        seen = []
+
+        def second():
+            self.during_call = None
+            try:
+                self.xf()
+            except SystemExit as exc:
+                seen.append(str(exc))
+        self.during_call = second
+        self.assertEqual(self.xf()[0], 0)
+        self.assertEqual(self.calls, 1)
+        self.assertTrue(seen and "call in progress" in seen[0], seen)
+
+    def test_r1_r12_a_dead_pending_is_finalized_from_its_envelope(self):
+        """D161: a crash after the call leaves the pending entry and its
+        envelope; the next --xf finalizes from it and never calls again."""
+        out = self.tmp / "left.jsonl"
+        write_envelope(out, verdict="confirmed", call="call-9")
+        receipt = sr.read(REPO, ISSUE)
+        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "pid": 2 ** 22 + 7,
+                               "pid_start": "1", "out": str(out), "astra": ASTRA,
+                               "same_family_verdict": "PATCH"}]
+        sr._write(REPO, ISSUE, receipt)
+        status, _ = self.xf()
+        self.assertEqual(status, 0)
+        self.assertEqual(self.calls, 0)
+        self.assertEqual(sr.invocations(sr.read(REPO, ISSUE))[-1]["call_id"], "call-9")
+        self.assertEqual(self.refused(), [])
+
+    def test_a_dead_pending_with_no_envelope_is_refused(self):
+        receipt = sr.read(REPO, ISSUE)
+        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n1", "pid": 2 ** 22 + 7,
+                               "pid_start": "1", "out": str(self.tmp / "none.jsonl"), "astra": ASTRA}]
+        sr._write(REPO, ISSUE, receipt)
+        self.assertEqual(self.xf()[0], 2)
+        self.assertEqual(self.calls, 0)
+
+    def test_r5_finalize_never_follows_an_operator_ruling(self):
+        def operator_rules():
+            receipt = sr.read(REPO, ISSUE)
+            entry = {"verdict": "REFORGE", "through": 70, "family": "operator",
+                     "comment_url": f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-120",
+                     "recorded_at": "2026-12-03T12:00:00+00:00"}
+            sr._write(REPO, ISSUE, sr.with_invocation(receipt, REPO, ISSUE, entry))
+        self.during_call = operator_rules
+        status, _ = self.xf()
+        self.assertEqual(status, 1)
+        receipt = sr.read(REPO, ISSUE)
+        self.assertEqual(receipt["invocations"][-1]["family"], "operator")
+        self.assertEqual(receipt["xf_history"][-1]["verdict"], "PATCH")
+
+    def test_r8_a_dirty_checkout_is_refused_before_anything_is_written(self):
+        (self.repo / "steer.txt").write_text("x")
+        with self.assertRaises(SystemExit) as raised:
+            self.xf()
+        self.assertIn("uncommitted", str(raised.exception))
+        self.assertEqual((self.calls, self.refused()), (0, []))
+
+    def test_r9_a_brief_refusal_writes_no_pending(self):
+        with mock.patch.object(self.builder, "sticky_brief", side_effect=ValueError("line 3: url")):
+            with self.assertRaises(SystemExit) as raised:
+                self.xf()
+        self.assertIn("nothing written", str(raised.exception))
+        self.assertEqual((self.calls, self.refused()), (0, []))
+
+    def test_the_lock_is_exclusive(self):
+        import fcntl  # noqa: PLC0415
+        with sr.receipt_lock():
+            with open(sr.receipt_dir() / ".lock", "a", encoding="utf-8") as other:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_a_same_family_record_never_erases_astras_entry(self):
+        """Pass-2 finding: reusing Astra's comment URL is refused and the
+        dedup keeps an astra entry."""
+        self.xf()
+        self.attach()
+        url = f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-99"
+        receipt = sr.read(REPO, ISSUE)
+        kept = sr.with_invocation(receipt, REPO, ISSUE, {"verdict": "PATCH", "through": 3, "family": "claude",
+                                                         "comment_url": url, "recorded_at": "x"})
+        self.assertIn("astra", [e["family"] for e in kept["invocations"]])
+        with self.assertRaises(SystemExit):
+            sr._refuse_reused_url(receipt, url)
 
     def _operator(self, dry_run=False):
         with mock.patch.object(sr, "_gh_json", side_effect=self._gh):
@@ -946,7 +1037,9 @@ class RepeatFireTests(ReceiptHome):
         self.assertIn("no refused cross-family call", str(raised.exception))
 
     def test_kc13_the_operator_ruling_needs_the_gate_grant(self):
-        self.xf(envelope(self.tmp / "e.jsonl", verdict="uncheckable"))
+        self.next_envelope = {"verdict": "uncheckable"}
+        self.xf()
+        self.comment_body = "## Sticky-wicket ruling: PATCH"
         self.assertEqual(self._operator(dry_run=True)[0], 0)
         import _preflight  # noqa: PLC0415
         with mock.patch.object(_preflight, "require", return_value="no live precheck receipt"), \
@@ -958,6 +1051,15 @@ class RepeatFireTests(ReceiptHome):
         self.assertEqual(receipt["invocations"][-1]["family"], "operator")
         self.assertTrue(sr.covered(REPO, ISSUE, 70))
 
+    def test_the_operator_never_rules_over_a_live_call(self):
+        receipt = sr.read(REPO, ISSUE)
+        receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "n", "pid": os.getpid(),
+                               "pid_start": sr._proc_start(os.getpid())}]
+        sr._write(REPO, ISSUE, receipt)
+        with self.assertRaises(SystemExit) as raised:
+            self._operator(dry_run=True)
+        self.assertIn("in progress", str(raised.exception))
+
     def test_kc8_the_belt_owes_the_cross_family_step_on_a_repeat(self):
         with mock.patch.object(belt, "_sticky_wicket_owed", return_value=True):
             self.assertEqual(belt._sticky_owes(REPO, ISSUE, []), "sticky-wicket-xf")
@@ -966,11 +1068,12 @@ class RepeatFireTests(ReceiptHome):
 
     def test_an_abbreviated_operator_flag_never_parses(self):
         """Pass-1 finding: argparse must not expand `--op` to the gated
-        `--operator-ruling`, which the precheck gate matches literally."""
+        `--operator-ruling`, which the precheck gate matches literally. R3:
+        the retired `--envelope` is rejected too."""
         import subprocess  # noqa: PLC0415
-        for flag in ("--op", "--operator", "--operator-rul"):
+        for flag in ("--op", "--operator", "--operator-rul", "--envelope"):
             with self.subTest(flag=flag):
-                run = subprocess.run([sys.executable, sr.__file__, "record", flag, "--repo", REPO,
+                run = subprocess.run([sys.executable, sr.__file__, "record", flag, "x", "--repo", REPO,
                                       "--issue", str(ISSUE), "--through", "70", "--verdict", "PATCH",
                                       "--comment-url", "https://github.com/x#issuecomment-99"],
                                      capture_output=True, text=True)
@@ -978,8 +1081,7 @@ class RepeatFireTests(ReceiptHome):
                 self.assertIn("unrecognized arguments", run.stderr)
 
     def test_the_gate_classifies_the_operator_ruling_as_its_gated_mode(self):
-        """The real registry and classifier, no mock: the spelling argparse
-        accepts is the one the gate holds, and its precheck form is not a run."""
+        """The real registry and classifier, no mock."""
         sys.path.insert(0, str(Path(sr.__file__).resolve().parent.parent / "precheck"))
         import gate_receipt  # noqa: PLC0415
         tool = gate_receipt.precheck_tool(sr.TOOL_PATH)
@@ -989,31 +1091,11 @@ class RepeatFireTests(ReceiptHome):
         self.assertEqual((mode["name"], real, mode["receipt_writer"]), ("record --operator-ruling", True, False))
         self.assertFalse(gate_receipt.classify(tool, argv + ["--dry-run"])[1])
 
-    def test_a_decided_round_takes_no_second_verdict(self):
-        """Pass-1 finding: once Astra has decided a round, a later call with a
-        fresh call id is refused, whatever it says."""
-        self.report_word = "REFORGE"
-        self.xf(envelope(self.tmp / "e.jsonl", verdict="confirmed"), same="REFORGE")
-        self.report_word = "PATCH"
-        with self.assertRaises(SystemExit) as raised:
-            self.xf(envelope(self.tmp / "f.jsonl", call="call-2"))
-        self.assertIn("recorded once", str(raised.exception))
-        self.assertEqual(sr.read(REPO, ISSUE)["verdict"], "REFORGE")
-
-    def test_a_verdict_comment_already_recorded_is_refused(self):
-        """Pass-1 finding: the comment_url dedup can never erase a verdict."""
-        receipt = sr.read(REPO, ISSUE)
-        receipt["invocations"][0]["comment_url"] = f"https://github.com/{REPO}/issues/{ISSUE}#issuecomment-99"
-        sr._write(REPO, ISSUE, receipt)
-        with self.assertRaises(SystemExit) as raised:
-            self.xf(envelope(self.tmp / "e.jsonl"))
-        self.assertIn("already records a verdict", str(raised.exception))
-        self.assertEqual(len(sr.invocations(sr.read(REPO, ISSUE))), 1)
-
-    def test_the_refusal_names_the_cross_family_step(self):
+    def test_the_refusal_names_record_xf(self):
         reason = sr.refusal(REPO, ISSUE, self.THREAD)
-        self.assertIn("Astra", reason)
-        self.assertIn("--envelope", reason)
+        self.assertIn("record --xf", reason)
+        self.assertIn("BACKGROUND", reason)
+        self.assertIn("--attach", reason)
 
 
 if __name__ == "__main__":

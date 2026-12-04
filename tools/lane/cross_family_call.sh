@@ -192,9 +192,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # posture whose caller is not codex), and at top level: invoke_codex runs in a
 # backgrounded subshell, so a value set there never reaches the envelope.
 # CROSS_FAMILY_VERIFY_MODEL is for an operator-directed experiment, and is the
-# sanctioned Astra selection for a sticky-wicket repeat fire
-# (`CROSS_FAMILY_VERIFY_MODEL=$(resolve_model.py astra)`, harmonic-forge#1736),
-# which `sticky_receipt.py record` checks against the envelope's verify_model.
+# sanctioned Astra selection for a sticky-wicket repeat fire: its production
+# caller is `sticky_receipt.py record --xf`, which sets it from
+# `resolve_model.py astra` and runs this script itself (harmonic-forge#1736).
 if [ -n "${CROSS_FAMILY_VERIFY_MODEL:-}" ]; then
   VERIFY_MODEL="$CROSS_FAMILY_VERIFY_MODEL"
 elif [ "$posture" = verify ] && [ "$caller" != codex ]; then

@@ -372,10 +372,26 @@ class TestStickyBrief(unittest.TestCase):
         self.assertEqual(m.redaction_matches(clean, "vitalharmony"), [])
         self.assertEqual([k for _n, k, _m in m.redaction_matches(clean, "someone-else")], ["url"])
 
-    def test_any_scheme_or_a_bare_www_host_is_a_url(self):
-        """Pass-1 finding: not only http and https."""
-        found = m.redaction_matches("see ftp://files.example.org/a and www.example.com/b", "vitalharmony")
-        self.assertEqual([k for _n, k, _m in found], ["url", "url"])
+    #: Reforge epoch 1 (AC5 amended): every shape the two passes raised.
+    MUST_REFUSE = ("1https://evil.example.com/x", "_https://pastebin.example.com/raw/abc_",
+                   "https://github.com/vitalharmony/x#https://evil.example.com/s",
+                   "docs.google.com/document/d/abc", "ftp://h/x", "see www.example.com/b",
+                   "at_https://evil.example.com/p?sig=a", "a [doc](https://evil.example.com/d) here")
+    MUST_PASS = ("tools/lane/build_cross_family_brief.py:277", "a" * 40, "issuecomment-7386741163",
+                 "on 2026-12-03", "github.com/vitalharmony/harmonic-forge/issues/1736",
+                 "[issuecomment-1](https://github.com/vitalharmony/harmonic-forge/issues/1#issuecomment-1)",
+                 "<https://github.com/vitalharmony/x>", "(https://github.com/vitalharmony/x).",
+                 "**Finding:** `tools/gh/sticky_receipt.py:613` fails", ".github/workflows/ci.yml")
+
+    def test_the_refuse_corpus_is_refused(self):
+        for text in self.MUST_REFUSE:
+            with self.subTest(text=text):
+                self.assertIn("url", [k for _n, k, _m in m.redaction_matches(text, "vitalharmony")])
+
+    def test_the_pass_corpus_passes(self):
+        for text in self.MUST_PASS:
+            with self.subTest(text=text):
+                self.assertEqual(m.redaction_matches(text, "vitalharmony"), [])
 
 
 if __name__ == "__main__":

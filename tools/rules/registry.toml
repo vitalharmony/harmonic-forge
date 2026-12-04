@@ -2003,7 +2003,7 @@ id = "R-0236"
 file = "3-lane-protocol.md"
 anchor = "Cross-lane thrashing — the \"sticky wicket\" circuit breaker"
 statement = "Two consecutive FAIL/declined-completion verdicts on the same issue trigger the sticky-wicket subagent — countable, not a vibe check."
-text_sha = "392bce8609f58aa9"
+text_sha = "fbee1895d4646f02"
 hooks = []
 
 [[rule]]
