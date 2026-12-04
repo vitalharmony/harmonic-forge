@@ -197,9 +197,13 @@ def reason_class(exc: BaseException) -> str:
     return "other"
 
 
-def emit_fallback(family: str, cached: dict | None, exc: BaseException) -> None:
+def emit_fallback(family: str, cached: dict | None, exc: BaseException,
+                  since: str = "none") -> None:
     """One `model-catalog` event per failed lookup, best effort: telemetry
-    never changes the resolve's outcome."""
+    never changes the resolve's outcome. ``since`` is the family's last good
+    lookup (`resolved_at`) as read before this lookup began, or "none": the
+    outage this failure belongs to, which the Lane 1 tick keys on
+    (sticky-wicket PATCH, harmonic-forge#1744)."""
     detail = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:DETAIL_MAX]
     now = _now()
     reason = reason_class(exc)
@@ -216,7 +220,7 @@ def emit_fallback(family: str, cached: dict | None, exc: BaseException) -> None:
              "provenance": "manual",
              "attrs": {"family": family, "model_used": (cached or {}).get("model") or "",
                        "cache_age_s": _age_s(cached), "reason": reason,
-                       "detail": detail, "event_at": event_at}}
+                       "detail": detail, "event_at": event_at, "since": since}}
     try:
         telemetry = str(Path(__file__).resolve().parents[1] / "telemetry")
         if telemetry not in sys.path:
@@ -232,13 +236,19 @@ def emit_fallback(family: str, cached: dict | None, exc: BaseException) -> None:
 def resolve_cli(family: str) -> tuple[str | None, str | None]:
     """The CLI's resolve: (model, stderr note). A success refreshes the cache;
     a failure falls back to the cached answer, or (None, reason) with none."""
+    # Sticky-wicket PATCH: the outage a failure belongs to is the last good
+    # lookup as it stood when this lookup began, read before resolve() runs,
+    # so a lookup that hangs while another session succeeds stays in the
+    # outage it started in. A cache missing the field stamps "none".
+    since = (str((read_cache(family) or {}).get("resolved_at") or "none")
+             if _cached_family(family) else "none")
     try:
         model = resolve(family)
     except Exception as exc:  # lister failure or no current model
         if not _cached_family(family):
             return None, f"resolve_model: cannot resolve {family!r}: {exc}"
         cached = read_cache(family)
-        emit_fallback(family, cached, exc)
+        emit_fallback(family, cached, exc, since)
         if cached is None:
             return None, (f"resolve_model: cannot resolve {family!r}: {exc}; "
                           "no cached answer to fall back to")

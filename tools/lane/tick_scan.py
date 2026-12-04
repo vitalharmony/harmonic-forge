@@ -15,21 +15,20 @@ never exits non-zero, because a tick must not crash.
 
 Model-catalog fallbacks (harmonic-forge#1744): before anything else, and in
 every session whether or not LANE is set, one `operator-owed: model catalog …`
-line per distinct (family, reason) failure that `resolve_model.py` recorded
-as a `model-catalog` telemetry event. A key is raised once, and re-armed by a
-later successful lookup for that family (its cache's `resolved_at`), so a
-second outage after a fix is raised again. The seen state is one file for the
-machine, beside the cache, so two Lane 1 sessions raise a failure once.
+line per outage that `resolve_model.py` recorded as `model-catalog` telemetry
+events. An outage is keyed `family|reason|since`, where `since` is the
+family's last good lookup when the failing lookup began, so it is raised once
+per outage, and repeated only alongside a `tick-scan:` diagnostic saying its
+marker could not be recorded. Raised outages are marker files beside the
+cache, created exclusively, so two Lane 1 sessions raise an outage once.
 """
 from __future__ import annotations
 
 import contextlib
-import datetime
-import fcntl
+import hashlib
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 _TOOLS = Path(__file__).resolve().parents[1]
@@ -94,14 +93,6 @@ CATALOG_FIX = ("Fix: update or re-authenticate the codex binary; check with "
                "`codex --version` and `codex debug models`")
 
 
-def _when(value: object) -> datetime.datetime | None:
-    try:
-        moment = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)
-
-
 def catalog_events() -> list[dict]:
     """Every `model-catalog` event in the telemetry store, oldest first."""
     root = telemetry_emit.store_root() / "events"
@@ -112,84 +103,78 @@ def catalog_events() -> list[dict]:
                 event = json.loads(line)
                 if isinstance(event, dict) and isinstance(event.get("attrs"), dict):
                     events.append(event)
-    return sorted(events, key=lambda e: str(e.get("ts")))
+    return sorted(events, key=lambda e: str(e["attrs"].get("event_at") or e.get("ts")))
 
 
-def _seen_path() -> Path:
-    return resolve_model.cache_dir() / ".operator-seen.json"
+def outage_key(attrs: dict) -> str:
+    """One outage of a (family, reason): the failure's `since`, the family's
+    last good lookup when the failing lookup began (sticky-wicket PATCH)."""
+    return f"{attrs.get('family') or ''}|{attrs.get('reason') or ''}|{attrs.get('since') or 'none'}"
 
 
-def _event_at(event: dict) -> datetime.datetime | None:
-    """The failure's precise time (`attrs.event_at`), else its telemetry ts."""
-    return _when(event["attrs"].get("event_at")) or _when(event.get("ts"))
-
-
-def catalog_lines(events: list[dict], seen: dict, successes: dict) -> tuple[list[str], dict]:
-    """The operator lines owed for ``events`` and the seen state after them.
-    ``seen`` maps `family|reason` to the precise time it was last raised;
-    ``successes`` maps a family to its last good lookup.
-
-    A key never raised is raised on its first failure, whatever came after it:
-    a success between the failure and this tick never hides a failure the
-    operator was not told about (preclose pass 1, row 1). A raised key is
-    raised again only for a failure after a success that itself followed the
-    raise, so the outage that was raised stays one line and a second outage
-    after a fix is a new one."""
-    raised = dict(seen)
-    lines = []
-    for event in sorted(events, key=lambda e: _event_at(e) or datetime.datetime.min.replace(
-            tzinfo=datetime.timezone.utc)):
-        attrs, at = event["attrs"], _event_at(event)
+def catalog_lines(events: list[dict]) -> list[tuple[str, str]]:
+    """``(outage key, operator line)`` for each distinct outage in
+    ``events``, oldest first. No times are compared: two failures with no
+    good lookup between them share a `since`, so they are one outage, and a
+    failure after a good lookup carries a new `since`, so it is a new one."""
+    seen: set[str] = set()
+    owed = []
+    for event in events:
+        attrs = event["attrs"]
         family, reason = str(attrs.get("family") or ""), str(attrs.get("reason") or "")
-        if not family or at is None:
+        key = outage_key(attrs)
+        if not family or key in seen:
             continue
-        success = successes.get(family)
-        key = f"{family}|{reason}"
-        before = _when(raised.get(key))
-        if before is not None and not (success is not None and success > before and at > success):
-            continue
-        raised[key] = at.isoformat()
+        seen.add(key)
         used = str(attrs.get("model_used") or "")
         state = (f"cross-family calls run the cached {used}" if used else
                  "no cached model, so cross-family Codex calls refuse")
-        lines.append(f"operator-owed: model catalog {family}: {reason} "
-                     f"({str(attrs.get('detail') or '')[:120]}); {state}. {CATALOG_FIX}")
-    return lines, raised
+        owed.append((key, f"operator-owed: model catalog {family}: {reason} "
+                          f"({str(attrs.get('detail') or '')[:120]}); {state}. {CATALOG_FIX}"))
+    return owed
+
+
+def _marker_dir() -> Path:
+    return resolve_model.cache_dir() / ".raised"
 
 
 def raise_catalog_failures() -> list[str]:
-    """The tick's model-catalog lines, with the seen state read and written
-    under one lock so two sessions raise a failure once. Never raises."""
+    """The tick's model-catalog lines. A raised outage is recorded as one
+    marker file created exclusively (`O_CREAT|O_EXCL`), so two Lane 1
+    sessions raise it once with no lock: an existing marker means already
+    raised. Any other error recording it still prints the line, with one
+    `tick-scan:` diagnostic, so an unwritable state directory repeats a line
+    rather than hiding it. Never raises."""
     try:
-        events = catalog_events()
-        if not events:
-            return []
-        root = resolve_model.cache_dir()
-        if resolve_model._refuses_real_cache(root):
-            return ["tick-scan: test process: model-catalog seen state not read from the real "
-                    f"cache (set {resolve_model.CACHE_ENV})"]
-        root.mkdir(parents=True, exist_ok=True)
-        successes = {}
-        for family in {str(e["attrs"].get("family") or "") for e in events}:
-            cached = resolve_model.read_cache(family) if family in resolve_model.FAMILIES else None
-            moment = _when((cached or {}).get("resolved_at"))
-            if moment is not None:
-                successes[family] = moment
-        with open(root / ".operator-seen.lock", "a", encoding="utf-8") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                seen = json.loads(_seen_path().read_text(encoding="utf-8")).get("raised") or {}
-            except (OSError, ValueError, AttributeError):
-                seen = {}
-            lines, raised = catalog_lines(events, seen, successes)
-            if raised != seen:
-                with tempfile.NamedTemporaryFile("w", dir=root, prefix=".operator-seen.",
-                                                 delete=False, encoding="utf-8") as handle:
-                    json.dump({"raised": raised}, handle)
-                os.replace(handle.name, _seen_path())
-        return lines
+        owed = catalog_lines(catalog_events())
     except Exception as exc:  # noqa: BLE001 -- a tick never crashes
-        return [f"tick-scan: model-catalog state unreadable: {exc}"]
+        return [f"tick-scan: model-catalog events unreadable: {exc}"]
+    if not owed:
+        return []
+    if resolve_model._refuses_real_cache(resolve_model.cache_dir()):
+        # Ahead of every mkdir and marker create (pitch-inspection change 3).
+        return ["tick-scan: test process: model-catalog raised state not read from the real "
+                f"cache (set {resolve_model.CACHE_ENV})"]
+    lines: list[str] = []
+    problem: OSError | None = None
+    try:
+        os.makedirs(_marker_dir(), exist_ok=True)
+    except OSError as exc:
+        problem = exc
+    for key, line in owed:
+        if problem is None:
+            marker = _marker_dir() / hashlib.sha256(key.encode("utf-8")).hexdigest()
+            try:
+                os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            except FileExistsError:
+                continue
+            except OSError as exc:
+                problem = exc
+        lines.append(line)
+    if problem is not None:
+        lines.append(f"tick-scan: model-catalog raised state not recorded ({problem}); "
+                     "these lines repeat on every tick until it is")
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:

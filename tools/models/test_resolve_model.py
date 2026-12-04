@@ -188,6 +188,44 @@ class CacheTests(_Base):
             self.cli("sol")
         self.assertEqual(sorted(e["attrs"]["reason"] for e in self.events()), ["codex-missing", "hung"])
 
+    def test_since_is_the_last_good_lookup_read_before_the_lookup(self):
+        """Sticky-wicket PATCH: the failure is stamped with the outage it
+        began in, even if another session succeeds during the lookup."""
+        self.cli("sol")
+        before = json.loads((self.cache / "sol.json").read_text())["resolved_at"]
+
+        def other_session_succeeds_then_this_lookup_fails(*_a, **_k):
+            rm.write_cache("sol", "gpt-other")
+            raise RuntimeError("codex debug models exited 3: boom")
+        rm.list_codex.cache_clear()
+        with mock.patch.dict(rm.PROVIDERS["codex"], {"lister": other_session_succeeds_then_this_lookup_fails}):
+            self.cli("sol")
+        self.assertEqual([e["attrs"]["since"] for e in self.events()], [before])
+
+    def test_since_is_none_with_no_cache_or_no_resolved_at(self):
+        """Pitch-inspection change 1: a cache missing resolved_at stamps "none"
+        and never raises out of the fallback."""
+        self.fail_next()
+        self.cli("sol")
+        self.cache.mkdir(exist_ok=True)
+        (self.cache / "sol.json").write_text(json.dumps({"family": "sol", "model": "gpt-old"}))
+        self.fail_next()
+        code, out, _err = self.cli("sol")
+        self.assertEqual((code, out), (0, "gpt-old\n"))
+        self.assertEqual([e["attrs"]["since"] for e in self.events()], ["none", "none"])
+
+    def test_two_same_reason_failures_in_one_second_are_two_events(self):
+        """Pass 2 row 5: the precise time keeps them apart even with one
+        reason."""
+        self.cli("sol")
+        moments = iter([rm.datetime.datetime(2026, 12, 4, 1, 0, 0, n, tzinfo=rm.datetime.timezone.utc)
+                        for n in range(1, 100)])
+        with mock.patch.object(rm, "_now", side_effect=lambda: next(moments)):
+            for _ in range(2):
+                self.fail_next()
+                self.cli("sol")
+        self.assertEqual([e["attrs"]["reason"] for e in self.events()], ["exit", "exit"])
+
     def test_ac1_the_cache_is_replaced_atomically(self):
         """Preclose pass 1, row 6: written to a temporary file in the cache
         directory and moved into place with os.replace."""
