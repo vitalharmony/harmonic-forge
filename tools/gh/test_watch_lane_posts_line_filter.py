@@ -377,6 +377,40 @@ class LoggedNoticeIsNotAnnounced(unittest.TestCase):
             self.assertEqual(third, [], "a streamed notice is announced once")
 
 
+class OneLinePerNoticeKey(unittest.TestCase):
+    """harmonic-forge#1745: two worktree paths sharing one notice key print
+    the branch-ahead line once per poll, and the key is recorded for every
+    sharing path only after routing. `_run_git` and `_worktree_branch` are
+    stubbed so the key is `repo#issue|branch|head`, never the report text."""
+
+    PATHS = [("/wt/a", (REPO, 12), "ok"), ("/wt/b", (REPO, 12), "ok")]
+
+    def _poll(self, resolutions, last_ahead, route):
+        with patch.object(wlp, "branch_ahead_without_completion", return_value=AHEAD_REWORK), \
+                patch.object(wlp, "_run_git", return_value="abc123"), \
+                patch.object(wlp, "_worktree_branch", return_value="feat/12-x"):
+            return wlp.branch_ahead_lines(resolutions, last_ahead, None, route=route)
+
+    def test_two_paths_with_one_key_print_one_line(self):
+        last_ahead: dict = {}
+        self.assertEqual(self._poll(self.PATHS, last_ahead, lambda ls: list(ls)), [AHEAD_REWORK])
+        key = f"{REPO}#12|feat/12-x|abc123"
+        self.assertEqual(last_ahead, {"/wt/a": key, "/wt/b": key})
+        self.assertEqual(self._poll(self.PATHS, last_ahead, lambda ls: list(ls)), [])
+
+    def test_a_logged_key_records_neither_path(self):
+        last_ahead: dict = {}
+        self.assertEqual(self._poll(self.PATHS, last_ahead, lambda ls: []), [])
+        self.assertEqual(last_ahead, {})
+
+    def test_a_logged_key_streams_later_from_one_path(self):
+        """AC3: logged with both paths, then only path B resolves and
+        streams: exactly one line."""
+        last_ahead: dict = {}
+        self.assertEqual(self._poll(self.PATHS, last_ahead, lambda ls: []), [])
+        self.assertEqual(self._poll(self.PATHS[1:], last_ahead, lambda ls: list(ls)), [AHEAD_REWORK])
+
+
 class MainLoopWiring(unittest.TestCase):
     """Preclose 5: `main()` itself, over a fake poll source, for a Lane 2 belt.
     `sleep_before_next_poll` raises `_Slept` after the first poll, so no test

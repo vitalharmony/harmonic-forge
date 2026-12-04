@@ -2168,6 +2168,10 @@ def branch_ahead_lines(
         changed = True
     current_paths: set[str] = set()
     candidates: list[tuple[str, str, str]] = []
+    # harmonic-forge#1745: one candidate per notice key per poll. Every other
+    # path sharing a key is held in `extra[key]` and recorded (or forgotten)
+    # with the candidate only after routing, never before (pitch finding 1).
+    extra: dict[str, list[str]] = {}
     for path, pair, _reason in resolutions:
         current_paths.add(path)
         if pair is None:
@@ -2183,6 +2187,10 @@ def branch_ahead_lines(
         if last_ahead.get(path) == key or key in notified:
             last_ahead[path] = key
             continue
+        if key in extra:
+            extra[key].append(path)
+            continue
+        extra[key] = []
         candidates.append((report, path, key))
     reports = [report for report, _path, _key in candidates]
     streamed = route(reports) if route is not None else reports
@@ -2190,12 +2198,15 @@ def branch_ahead_lines(
     for report, path, key in candidates:
         if report not in remaining:
             # Routed to the log: not announced. Forget any earlier key for this
-            # path so the next poll judges it again.
-            last_ahead.pop(path, None)
+            # path, and for every path sharing its key, so the next poll judges
+            # them again.
+            for shared in [path, *extra[key]]:
+                last_ahead.pop(shared, None)
             continue
         remaining.remove(report)
         lines.append(report)
-        last_ahead[path] = key
+        for shared in [path, *extra[key]]:
+            last_ahead[shared] = key
         if notices_path is not None:
             notified[key] = path
             changed = True
