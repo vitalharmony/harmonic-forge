@@ -954,6 +954,30 @@ class RepeatFireTests(ReceiptHome):
         self.assertEqual(self.calls, 1)
         self.assertTrue(seen and "call in progress" in seen[0], seen)
 
+    def test_r4b_a_round_taken_after_the_reads_is_rechecked_under_the_lock(self):
+        """Two runs both pass the unlocked reads; the one that writes second
+        finds the round taken inside the lock and makes no call."""
+        def taken(*_a, **_k):
+            receipt = sr.read(REPO, ISSUE)
+            receipt["refused"] = [{"through": 70, "status": "pending", "nonce": "other",
+                                   "pid": os.getpid(), "pid_start": sr._proc_start(os.getpid())}]
+            sr._write(REPO, ISSUE, receipt)
+            return BRIEF
+        with mock.patch.object(self.builder, "sticky_brief", side_effect=taken):
+            with self.assertRaises(SystemExit) as raised:
+                self.xf()
+        self.assertIn("changed while the brief was built", str(raised.exception))
+        self.assertEqual(self.calls, 0)
+
+    def test_a_checkout_off_the_pr_head_is_refused(self):
+        import subprocess  # noqa: PLC0415
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                        "-m", "n"], cwd=self.repo, check=True, capture_output=True)
+        with self.assertRaises(SystemExit) as raised:
+            self.xf()
+        self.assertIn("is not at PR", str(raised.exception))
+        self.assertEqual((self.calls, self.refused()), (0, []))
+
     def test_r1_r12_a_dead_pending_is_finalized_from_its_envelope(self):
         """D161: a crash after the call leaves the pending entry and its
         envelope; the next --xf finalizes from it and never calls again."""
