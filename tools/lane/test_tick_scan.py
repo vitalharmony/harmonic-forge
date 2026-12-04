@@ -270,6 +270,15 @@ class ModelCatalog(unittest.TestCase):
         self.assertEqual(len([ln for ln in lines if ln.startswith("operator-owed:")]), 1)
         self.assertTrue(lines[-1].startswith("tick-scan: model-catalog raised state not recorded"))
 
+    def test_an_unrecordable_outage_prints_once_per_tick(self) -> None:
+        """With markers unwritable, the tick's own key dedup keeps one outage
+        to one line per tick (the repeat across ticks comes with its
+        diagnostic)."""
+        self.record(catalog_event("2026-12-04T01:00:00Z"), catalog_event("2026-12-04T01:05:00Z"))
+        with mock.patch.object(tick_scan.os, "open", side_effect=PermissionError("denied")):
+            lines = tick_scan.raise_catalog_failures()
+        self.assertEqual(len([ln for ln in lines if ln.startswith("operator-owed:")]), 1)
+
     def test_an_uncreatable_marker_directory_still_prints_the_line(self) -> None:
         """Pitch-inspection change 3."""
         self.record(catalog_event("2026-12-04T01:00:00Z"))
