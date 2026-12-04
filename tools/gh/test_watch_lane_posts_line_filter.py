@@ -399,7 +399,9 @@ class OneLinePerNoticeKey(unittest.TestCase):
         self.assertEqual(self._poll(self.PATHS, last_ahead, lambda ls: list(ls)), [])
 
     def test_a_logged_key_records_neither_path(self):
-        last_ahead: dict = {}
+        """Both paths held an earlier key; a logged key forgets it on every
+        sharing path, so the next poll judges both again."""
+        last_ahead: dict = {"/wt/a": "older", "/wt/b": "older"}
         self.assertEqual(self._poll(self.PATHS, last_ahead, lambda ls: []), [])
         self.assertEqual(last_ahead, {})
 
