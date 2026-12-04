@@ -12,16 +12,34 @@ enforces at write (`tools/hooks/tasklist_hold.py`), never parsed from the
 subject (sticky-wicket REFORGE: no subject grammar survived two preclose
 passes). Every failure to read is named on one `tick-scan: …` line; the scan
 never exits non-zero, because a tick must not crash.
+
+Model-catalog fallbacks (harmonic-forge#1744): before anything else, and in
+every session whether or not LANE is set, one `operator-owed: model catalog …`
+line per outage that `resolve_model.py` recorded as `model-catalog` telemetry
+events. An outage is keyed `family|reason|since`, where `since` is the
+family's last good lookup when the failing lookup began, so it is raised once
+per outage, and repeated only alongside a `tick-scan:` diagnostic saying its
+marker could not be recorded. Raised outages are marker files beside the
+cache, created exclusively, so two Lane 1 sessions raise an outage once.
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
+_TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(_TOOLS / "hooks"))
 import tasklist_owed as owed  # noqa: E402
+
+for _sub in ("models", "telemetry"):
+    if str(_TOOLS / _sub) not in sys.path:
+        sys.path.insert(0, str(_TOOLS / _sub))
+import emit as telemetry_emit  # noqa: E402
+import resolve_model  # noqa: E402
 
 OPEN = ("pending", "in_progress")
 #: The owners `tools/hooks/tasklist_hold.py` enforces as `metadata.owner`.
@@ -70,7 +88,101 @@ def scan(store: Path, lane: str) -> list[str]:
     return lines
 
 
+CATALOG_SOURCE = "model-catalog"
+CATALOG_FIX = ("Fix: update or re-authenticate the codex binary; check with "
+               "`codex --version` and `codex debug models`")
+
+
+def catalog_events() -> list[dict]:
+    """Every `model-catalog` event in the telemetry store, oldest first."""
+    root = telemetry_emit.store_root() / "events"
+    events = []
+    for part in sorted(root.glob(f"*/*/{CATALOG_SOURCE}/*.jsonl")):
+        for line in part.read_text(encoding="utf-8", errors="replace").splitlines():
+            with contextlib.suppress(ValueError):
+                event = json.loads(line)
+                if isinstance(event, dict) and isinstance(event.get("attrs"), dict):
+                    events.append(event)
+    return sorted(events, key=lambda e: str(e["attrs"].get("event_at") or e.get("ts")))
+
+
+def outage_key(attrs: dict) -> str:
+    """One outage of a (family, reason): the failure's `since`, the family's
+    last good lookup when the failing lookup began (sticky-wicket PATCH)."""
+    return f"{attrs.get('family') or ''}|{attrs.get('reason') or ''}|{attrs.get('since') or 'none'}"
+
+
+def catalog_lines(events: list[dict]) -> list[tuple[str, str]]:
+    """``(outage key, operator line)`` for each distinct outage in
+    ``events``, oldest first. No times are compared: two failures with no
+    good lookup between them share a `since`, so they are one outage, and a
+    failure after a good lookup carries a new `since`, so it is a new one."""
+    seen: set[str] = set()
+    owed = []
+    for event in events:
+        attrs = event["attrs"]
+        family, reason = str(attrs.get("family") or ""), str(attrs.get("reason") or "")
+        key = outage_key(attrs)
+        if not family or key in seen:
+            continue
+        seen.add(key)
+        used = str(attrs.get("model_used") or "")
+        state = (f"cross-family calls run the cached {used}" if used else
+                 "no cached model, so cross-family Codex calls refuse")
+        owed.append((key, f"operator-owed: model catalog {family}: {reason} "
+                          f"({str(attrs.get('detail') or '')[:120]}); {state}. {CATALOG_FIX}"))
+    return owed
+
+
+def _marker_dir() -> Path:
+    return resolve_model.cache_dir() / ".raised"
+
+
+def raise_catalog_failures() -> list[str]:
+    """The tick's model-catalog lines. A raised outage is recorded as one
+    marker file created exclusively (`O_CREAT|O_EXCL`), so two Lane 1
+    sessions raise it once with no lock: an existing marker means already
+    raised. Any other error recording it still prints the line, with one
+    `tick-scan:` diagnostic, so an unwritable state directory repeats a line
+    rather than hiding it. Never raises."""
+    try:
+        owed = catalog_lines(catalog_events())
+    except Exception as exc:  # noqa: BLE001 -- a tick never crashes
+        return [f"tick-scan: model-catalog events unreadable: {exc}"]
+    if not owed:
+        return []
+    if resolve_model._refuses_real_cache(resolve_model.cache_dir()):
+        # Ahead of every mkdir and marker create (pitch-inspection change 3).
+        return ["tick-scan: test process: model-catalog raised state not read from the real "
+                f"cache (set {resolve_model.CACHE_ENV})"]
+    lines: list[str] = []
+    problem: OSError | None = None
+    try:
+        os.makedirs(_marker_dir(), exist_ok=True)
+    except OSError as exc:
+        problem = exc
+    for key, line in owed:
+        # Post-verdict survivor: every outage tries its own marker, so an
+        # error on one never lets an outage already raised print again.
+        marker = _marker_dir() / hashlib.sha256(key.encode("utf-8")).hexdigest()
+        try:
+            os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            problem = exc
+        lines.append(line)
+    if problem is not None:
+        lines.append(f"tick-scan: model-catalog raised state not recorded ({problem}); "
+                     "these lines repeat on every tick until it is")
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
+    # harmonic-forge#1744 (pitch N5): before every early return, so a session
+    # with no LANE or no task list still raises a catalog fallback.
+    for line in raise_catalog_failures():
+        print(line)
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
     lane = os.environ.get("LANE", "").strip()
     # One resolver with the hold hook (sticky-wicket PATCH): a shared or team

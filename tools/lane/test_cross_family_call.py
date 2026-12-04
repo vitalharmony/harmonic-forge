@@ -37,6 +37,37 @@ from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent / "cross_family_call.sh"
 
+#: harmonic-forge#1744: the script resolves the Codex model for every posture
+#: and refuses when neither the catalog nor the cache answers. A stub `codex`
+#: serves no catalog, so every test runs against a seeded last-good cache in a
+#: temporary directory (pitch N3: never the operator's real cache or
+#: telemetry store).
+CACHED_SOL = "gpt-cached-sol"
+_FIXTURE = tempfile.TemporaryDirectory()
+_ENV_PATCH = patch.dict(os.environ)
+
+
+def seed_cache(root: Path, model: str = CACHED_SOL) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "sol.json").write_text(json.dumps(
+        {"family": "sol", "model": model,
+         "resolved_at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())}))
+    return root
+
+
+def setUpModule() -> None:  # noqa: N802
+    _ENV_PATCH.start()
+    root = Path(_FIXTURE.name)
+    os.environ["HARMONIC_FORGE_MODEL_CACHE_DIR"] = str(seed_cache(root / "model-catalog"))
+    os.environ["HARMONIC_FORGE_TELEMETRY_STORE"] = str(root / "telemetry")
+    os.environ["HARMONIC_FORGE_TESTING"] = "1"
+    os.environ.pop("CROSS_FAMILY_VERIFY_MODEL", None)
+
+
+def tearDownModule() -> None:  # noqa: N802
+    _ENV_PATCH.stop()
+    _FIXTURE.cleanup()
+
 
 def make_stub_path(tmpdir: str) -> str:
     """A PATH whose `codex`/`claude` are inert stubs.
@@ -1201,6 +1232,12 @@ class TestVerifyWebSearchArgv(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # Preclose pass 1, row 8: each test seeds its own cache, so a test
+        # that resolves (and so rewrites the cache) never changes another's.
+        own_cache = patch.dict(os.environ, {
+            "HARMONIC_FORGE_MODEL_CACHE_DIR": str(seed_cache(Path(self.tmp.name) / "model-catalog"))})
+        own_cache.start()
+        self.addCleanup(own_cache.stop)
         self.path = make_stub_path(self.tmp.name)
         self.argv_file = Path(self.tmp.name) / "codex.argv"
         stub = Path(self.tmp.name) / "stubbin" / "codex"
@@ -1276,14 +1313,66 @@ class TestVerifyWebSearchArgv(unittest.TestCase):
             os.environ.pop("CROSS_FAMILY_VERIFY_MODEL", None)
             self.assertEqual(self._verify_model(), ("gpt-6.1-sol", "gpt-6.1-sol"))
 
-    def test_codex_verify_falls_back_when_the_resolver_fails(self) -> None:
+    def test_codex_verify_falls_back_to_the_cached_model_when_the_resolver_fails(self) -> None:
+        """harmonic-forge#1744 AC1/AC3: the last good catalog answer, never a
+        hard-coded id, runs and is recorded."""
         self._codex_stub("exit 1")
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("CROSS_FAMILY_VERIFY_MODEL", None)
-            self.assertEqual(self._verify_model(), ("gpt-6-sol", "gpt-6-sol"))
+        self.assertEqual(self._verify_model(), (CACHED_SOL, CACHED_SOL))
 
-    def test_codex_verify_falls_back_when_the_resolver_prints_nothing(self) -> None:
-        """A resolver that exits 0 with no output must not leave `-m ""`."""
+    def _no_cache(self) -> dict:
+        empty = Path(self.tmp.name) / "no-cache"
+        empty.mkdir(exist_ok=True)
+        return {"HARMONIC_FORGE_MODEL_CACHE_DIR": str(empty)}
+
+    def test_no_model_and_no_cache_refuses_before_codex_runs(self) -> None:
+        """harmonic-forge#1744 (pitch N2): for every posture that runs Codex,
+        a failed lookup with no cache writes a process-error envelope naming
+        why, and `codex exec` never runs."""
+        self._codex_stub("exit 1")
+        for posture in ("read-only", "probe", "verify"):
+            with self.subTest(posture), patch.dict(os.environ, self._no_cache()):
+                out = Path(self.tmp.name) / f"{posture}.jsonl"
+                self.argv_file.unlink(missing_ok=True)
+                result = run_script("--caller", "claude", "--families", "2", "--posture", posture,
+                                    "--cwd", self.tmp.name, "--brief", str(self.brief),
+                                    "--out", str(out), path=self.path)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(self.argv_file.exists(), "codex exec ran with no model")
+                record = json.loads(out.read_text().splitlines()[-1])
+                self.assertEqual(record["status"], "process-error")
+                self.assertIn("no Codex model resolvable", record["error"])
+
+    def test_every_codex_posture_passes_the_resolved_model(self) -> None:
+        """harmonic-forge#1744 AC2: read-only and probe pin `-m` as verify
+        does, so no posture runs the user config's model."""
+        catalog_file = Path(self.tmp.name) / "catalog.json"
+        catalog_file.write_text(json.dumps({"models": [
+            {"slug": "gpt-6.3-sol", "visibility": "list", "priority": 1, "upgrade": None}]}))
+        self._codex_stub(f'cat "{catalog_file}"; exit 0')
+        for posture in ("read-only", "probe", "verify"):
+            with self.subTest(posture):
+                argv = self.codex_argv("--caller", "claude", "--families", "2", "--posture", posture,
+                                       "--cwd", self.tmp.name)
+                self.assertEqual(argv[argv.index("-m") + 1], "gpt-6.3-sol")
+
+    def test_a_cached_fallback_says_so_and_records_one_event(self) -> None:
+        """harmonic-forge#1744 AC5: the fallback is on stderr and in one
+        `model-catalog` telemetry event, in the test store."""
+        store = Path(self.tmp.name) / "telemetry"
+        self._codex_stub("exit 1")
+        with patch.dict(os.environ, {"HARMONIC_FORGE_TELEMETRY_STORE": str(store)}):
+            result = run_script("--caller", "claude", "--families", "2", "--posture", "read-only",
+                                "--brief", str(self.brief), path=self.path)
+        self.assertIn(f"using cached {CACHED_SOL}", result.stderr)
+        events = [json.loads(line) for part in store.rglob("*.jsonl")
+                  for line in part.read_text().splitlines()]
+        self.assertEqual([(e["source"], e["attrs"]["family"], e["attrs"]["reason"],
+                           e["attrs"]["model_used"]) for e in events],
+                         [("model-catalog", "sol", "exit", CACHED_SOL)])
+
+    def test_a_resolver_that_prints_nothing_refuses(self) -> None:
+        """A resolver that exits 0 with no output must not leave `-m ""`:
+        harmonic-forge#1744, the call refuses rather than pick a model."""
         fake_root = Path(self.tmp.name) / "fakeforge"
         (fake_root / "lane").mkdir(parents=True)
         (fake_root / "models").mkdir()
@@ -1299,8 +1388,9 @@ class TestVerifyWebSearchArgv(unittest.TestCase):
                                  "--posture", "verify", "--cwd", self.tmp.name,
                                  "--brief", str(self.brief)],
                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
-        argv = self.argv_file.read_text().splitlines()
-        self.assertEqual(argv[argv.index("-m") + 1], "gpt-6-sol", result.stderr)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("no Codex model resolvable", result.stderr)
+        self.assertFalse(self.argv_file.exists(), "codex ran with an empty model")
 
     def test_codex_verify_pins_the_reasoning_effort(self) -> None:
         """harmonic-forge#939 preclose: `--ignore-user-config` drops the user's
@@ -1639,7 +1729,10 @@ class PromptFileHygieneTests(unittest.TestCase):
 
     def _run(self) -> subprocess.CompletedProcess:
         env = dict(os.environ, PATH=f"{self.stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-                   TMPDIR=str(self.tmpdir))
+                   TMPDIR=str(self.tmpdir),
+                   # harmonic-forge#1744: model choice is not under test here; pinned so
+                   # no `debug models` call runs before the reviewer.
+                   CROSS_FAMILY_VERIFY_MODEL="gpt-test-pinned")
         return subprocess.run(
             ["bash", str(SCRIPT), "--caller", "claude", "--families", "2", "--posture", "read-only",
              "--brief", str(self.brief), "--cwd", str(self.cwd)],
@@ -1789,7 +1882,10 @@ class SignalForwardingTests(PromptFileHygieneTests):
 
     def _start(self, families: str) -> subprocess.Popen:
         env = dict(os.environ, PATH=f"{self.stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-                   TMPDIR=str(self.tmpdir))
+                   TMPDIR=str(self.tmpdir),
+                   # harmonic-forge#1744: model choice is not under test here; pinned so
+                   # no `debug models` call runs before the reviewer.
+                   CROSS_FAMILY_VERIFY_MODEL="gpt-test-pinned")
         return subprocess.Popen(
             ["bash", str(SCRIPT), "--caller", "claude", "--families", families, "--posture", "read-only",
              "--brief", str(self.brief), "--cwd", str(self.cwd)],
@@ -1871,7 +1967,9 @@ class DurationEdges(unittest.TestCase):
             ["bash", str(script), "--caller", "claude", "--families", "2", "--posture", "read-only",
              "--brief", str(self.brief), "--out", str(self.out)],
             capture_output=True, text=True, stdin=subprocess.DEVNULL,
-            env=dict(os.environ, PATH=path))
+            # harmonic-forge#1744: the copy has no `../models` beside it, and
+            # model choice is not under test, so the model is pinned.
+            env=dict(os.environ, PATH=path, CROSS_FAMILY_VERIFY_MODEL="gpt-test-pinned"))
         self.assertEqual(result.returncode, 0, result.stderr)
         return parse_envelopes(self.out.read_text())[-1]["duration_ms"]
 
@@ -1901,8 +1999,8 @@ class DurationEdges(unittest.TestCase):
         subprocess.run(
             ["bash", str(copy), "--caller", "claude", "--families", "2", "--posture", "read-only",
              "--brief", str(self.brief), "--out", str(self.out)],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=path),
-            check=True)
+            capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            env=dict(os.environ, PATH=path, CROSS_FAMILY_VERIFY_MODEL="gpt-test-pinned"), check=True)
         self.assertIsNone(parse_envelopes(self.out.read_text())[-1]["duration_ms"])
 
     @unittest.skipUnless(Path("/proc/uptime").exists(), "needs procfs")

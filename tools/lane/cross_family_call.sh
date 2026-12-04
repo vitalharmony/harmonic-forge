@@ -129,19 +129,24 @@ now_ms() {
   echo $(( 10#${up/./} * 10 ))
 }
 
+# `$1`, when given, is the refusal's reason, recorded as the envelope's
+# `error` (harmonic-forge#1744: "no Codex model resolvable" must be readable
+# from the envelope, not only from a stderr nobody reads). Escaped here, not
+# with `json_escape`, which is defined below this point in the script.
 write_process_error() {
   [ -n "$out" ] || return 0
   mkdir -p "$(dirname "$out")" 2>/dev/null || return 0
-  local tmp
+  local tmp error=null
+  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')\""
   tmp="$(mktemp "${out}.tmp.XXXXXX")" || return 0
-  printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s}\n' \
-    "${duration_ms:-null}" "${binding_json:-null}" >"$tmp"
+  printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s,"error":%s}\n' \
+    "${duration_ms:-null}" "${binding_json:-null}" "$error" >"$tmp"
   mv -f "$tmp" "$out"
 }
 
 abort_preflight() {
   echo "cross_family_call: $1" >&2
-  write_process_error
+  write_process_error "$1"
   exit 2
 }
 
@@ -183,26 +188,31 @@ targets=("${order[0]}")
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Set here, not inherited from `~/.codex/config.toml` -- `verify` passes
-# `--ignore-user-config`, so without an explicit `-m` the reviewer would fall
-# back to a packaged default. The latest Sol, by operator decision 2026-10-07
-# (harmonic-forge#939), replacing the repeatability pin of #448/#848: resolved
-# through tools/models/resolve_model.py, falling back to gpt-6-sol when it
-# fails or prints nothing. Resolved only when the Codex arm can run (a verify
-# posture whose caller is not codex), and at top level: invoke_codex runs in a
-# backgrounded subshell, so a value set there never reaches the envelope.
+# The Codex model is set here for every posture, never inherited from
+# `~/.codex/config.toml` (`verify` passes `--ignore-user-config`, and an
+# unpinned read-only or probe call ran whatever the config named). The latest
+# Sol, by operator decision 2026-10-07 (harmonic-forge#939), resolved through
+# tools/models/resolve_model.py, which falls back to its cached last good
+# answer when the catalog lookup fails and says so on stderr
+# (harmonic-forge#1744, operator D163). There is no hard-coded model: with no
+# answer and no cache the call refuses before Codex runs and records why.
+# Resolved only when the Codex arm can run (the caller is not codex), and at
+# top level: invoke_codex runs in a backgrounded subshell, so a value set there
+# never reaches the envelope. Bound first, never inside `-m "$(...)"`, where an
+# exit 1 is discarded (resolve_model.py's docstring).
 # CROSS_FAMILY_VERIFY_MODEL is for an operator-directed experiment, and is the
 # sanctioned Astra selection for a sticky-wicket repeat fire: its production
-# caller is `sticky_receipt.py record --xf`, which sets it from
-# `resolve_model.py astra` and runs this script itself (harmonic-forge#1736).
-if [ -n "${CROSS_FAMILY_VERIFY_MODEL:-}" ]; then
-  VERIFY_MODEL="$CROSS_FAMILY_VERIFY_MODEL"
-elif [ "$posture" = verify ] && [ "$caller" != codex ]; then
-  VERIFY_MODEL="$(python3 "$script_dir/../models/resolve_model.py" sol 2>/dev/null)" \
-    || VERIFY_MODEL=gpt-6-sol
-  [ -n "$VERIFY_MODEL" ] || VERIFY_MODEL=gpt-6-sol
-else
-  VERIFY_MODEL=gpt-6-sol
+# caller is `sticky_receipt.py record --xf`, which sets it from an in-process,
+# strict `resolve_model.resolve("astra")` and runs this script itself
+# (harmonic-forge#1736); the cached fallback never applies to it.
+CODEX_MODEL=""
+if [ "$caller" != codex ]; then
+  if [ -n "${CROSS_FAMILY_VERIFY_MODEL:-}" ]; then
+    CODEX_MODEL="$CROSS_FAMILY_VERIFY_MODEL"
+  else
+    CODEX_MODEL="$(python3 "$script_dir/../models/resolve_model.py" sol)" || CODEX_MODEL=""
+  fi
+  [ -n "$CODEX_MODEL" ] || abort_preflight "no Codex model resolvable: the sol catalog lookup failed and no last good answer is cached (harmonic-forge#1744); Codex was not run"
 fi
 
 # Appended to every brief, for every family, regardless of what the caller
@@ -403,6 +413,9 @@ invoke_codex() {
   # not work: measured live, `-c projects."$cwd".trust_level="trusted"` still
   # exits 1 with the same message. Trust level and the git-repo check are
   # separate gates, and only this flag clears the second.
+  # harmonic-forge#1744: every posture runs the resolved model, never the
+  # config's; `verify` also drops the user config below.
+  model_args=(-m "$CODEX_MODEL")
   if [ "$posture" = probe ]; then
     sandbox="workspace-write"
     [ -n "$cwd" ] && cd_args=(-C "$cwd" --skip-git-repo-check)
@@ -421,7 +434,7 @@ invoke_codex() {
     env_args=(env TMPDIR="$cwd/.tmp" "GIT_CEILING_DIRECTORIES=$cwd/.tmp")
   elif [ "$posture" = verify ]; then
     cd_args=(-C "$cwd" --skip-git-repo-check)
-    model_args=(--ignore-user-config -m "$VERIFY_MODEL")
+    model_args=(--ignore-user-config -m "$CODEX_MODEL")
     # harmonic-forge#939 preclose: the effort is pinned, not the model's
     # default. `--ignore-user-config` drops the user's `model_reasoning_effort`,
     # and the catalog default varies by model (gpt-6.1-sol `low`, gpt-6-sol
@@ -752,7 +765,7 @@ for family in "${targets[@]}"; do
   envelope_err="$(mktemp -p "$scratch")"
   if emit_envelope "$family" "$posture" "$exit_code" "$tmp_out" "$tmp_err" \
        | jq -c --arg caller "$caller" --arg target "$family" \
-           --arg codex_model "$VERIFY_MODEL" --argjson duration_ms "$duration_ms" \
+           --arg codex_model "$CODEX_MODEL" --argjson duration_ms "$duration_ms" \
            --argjson binding "$binding_json" \
            '. + {caller_family:$caller, target_family:$target, duration_ms:$duration_ms,
                  binding:$binding} +
@@ -824,7 +837,7 @@ if [ -n "$out" ]; then
     :
   else
     rm -f "$tmp_out_record"
-    write_process_error 2 >"$out"
+    write_process_error "the result envelope could not be written to --out" >"$out"
     exit 2
   fi
 fi

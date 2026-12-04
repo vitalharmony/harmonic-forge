@@ -2443,3 +2443,15 @@ rule = "timezone"
 path = "tools/settings/instance.py"
 text = "DEFAULT_TIMEZONE = \"America/Los_Angeles\""
 count = 1
+
+[[finding]]
+rule = "import"
+path = "tools/lane/tick_scan.py"
+text = "tools/telemetry/emit.py"
+count = 1
+
+[[finding]]
+rule = "import"
+path = "tools/models/resolve_model.py"
+text = "tools/telemetry/emit.py"
+count = 1

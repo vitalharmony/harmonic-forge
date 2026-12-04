@@ -16,6 +16,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tick_scan  # noqa: E402
 
+#: harmonic-forge#1744 (pitch N3): the tick reads a temporary telemetry store
+#: and model cache in every test here, never the operator's.
+_FIXTURE = tempfile.TemporaryDirectory()
+_ENV_PATCH = mock.patch.dict(os.environ)
+
+
+def setUpModule() -> None:  # noqa: N802
+    _ENV_PATCH.start()
+    os.environ["HARMONIC_FORGE_TELEMETRY_STORE"] = str(Path(_FIXTURE.name) / "telemetry")
+    os.environ[tick_scan.resolve_model.CACHE_ENV] = str(Path(_FIXTURE.name) / "model-catalog")
+
+
+def tearDownModule() -> None:  # noqa: N802
+    _ENV_PATCH.stop()
+    _FIXTURE.cleanup()
+
 #: Every subject a preclose pass used to break the old prose parser.
 ADVERSARIAL = (
     "F1 — reviewed · waiting on nothing push/PR",
@@ -154,6 +170,165 @@ class Scan(unittest.TestCase):
                 contextlib.redirect_stdout(out):
             self.assertEqual(tick_scan.main([]), 0)
         self.assertEqual(out.getvalue(), "owed-own-queue F9 todo\n")
+
+
+def catalog_event(ts: str, family: str = "sol", reason: str = "exit", used: str = "gpt-c",
+                  since: str = "none") -> dict:
+    return {"source": "model-catalog", "ts": ts, "event_type": "model-catalog.fallback",
+            "attrs": {"family": family, "reason": reason, "model_used": used, "detail": "exited 3",
+                      "event_at": ts.replace("Z", "+00:00"), "since": since}}
+
+
+class ModelCatalog(unittest.TestCase):
+    """harmonic-forge#1744 AC5 (sticky-wicket PATCH): one operator line per
+    outage, keyed family|reason|since, recorded as an exclusive marker."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = mock.patch.dict(os.environ, {
+            "HARMONIC_FORGE_TELEMETRY_STORE": str(self.root / "telemetry"),
+            tick_scan.resolve_model.CACHE_ENV: str(self.root / "cache")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def record(self, *events: dict) -> None:
+        part = self.root / "telemetry" / "events" / "unresolved" / "unresolved" / "model-catalog"
+        part.mkdir(parents=True, exist_ok=True)
+        with (part / "2026-12.jsonl").open("a") as handle:
+            for event in events:
+                handle.write(json.dumps(event) + "\n")
+
+    def tick(self) -> list[str]:
+        return [ln for ln in tick_scan.raise_catalog_failures() if ln.startswith("operator-owed:")]
+
+    def test_a_failure_is_raised_once_with_its_fix(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        lines = self.tick()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("model catalog sol: exit", lines[0])
+        self.assertIn("codex --version", lines[0])
+        self.assertIn("cached gpt-c", lines[0])
+        self.assertEqual(self.tick(), [], "a later tick never repeats a raised outage")
+
+    def test_failures_with_no_success_between_them_are_one_outage(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"), catalog_event("2026-12-04T01:05:00Z"))
+        self.assertEqual(len(self.tick()), 1)
+        self.record(catalog_event("2026-12-04T01:10:00Z"))
+        self.assertEqual(self.tick(), [])
+
+    def test_a_distinct_reason_is_raised_on_its_own(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"),
+                    catalog_event("2026-12-04T01:01:00Z", reason="hung"))
+        self.assertEqual(len(self.tick()), 2)
+
+    def test_a_new_since_is_a_new_outage(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        self.assertEqual(len(self.tick()), 1)
+        self.record(catalog_event("2026-12-04T03:00:00Z", since="2026-12-04T02:00:00+00:00"))
+        self.assertEqual(len(self.tick()), 1)
+        self.assertEqual(self.tick(), [])
+
+    def _resolve_sequence(self, outcomes: list[bool]) -> None:
+        """Drive the real resolve_cli through a stub lister: True succeeds,
+        False fails. The clock advances one second per call, so every success
+        writes a distinct resolved_at."""
+        import datetime  # noqa: PLC0415
+        rm = tick_scan.resolve_model
+        clock = iter(datetime.datetime(2026, 12, 4, 1, 0, tzinfo=datetime.timezone.utc)
+                     + datetime.timedelta(seconds=n) for n in range(10_000))
+        plan = iter(outcomes)
+
+        def lister():
+            if next(plan):
+                return ({"id": "gpt-6.2-sol", "family": "sol", "rank": 1},)
+            raise RuntimeError("codex debug models exited 3: boom")
+        with mock.patch.dict(rm.PROVIDERS["codex"], {"lister": lister}), \
+                mock.patch.object(rm, "_now", side_effect=lambda: next(clock)), \
+                contextlib.redirect_stderr(io.StringIO()):
+            for _ in outcomes:
+                rm.resolve_cli("sol")
+
+    def test_two_outages_that_each_recover_before_the_tick_are_two_lines(self) -> None:
+        """Sticky-wicket kill check 1: fail, succeed, fail, succeed, then one
+        tick, through the real resolve_cli: two outages, two lines."""
+        self._resolve_sequence([True, False, True, False, True])
+        self.assertEqual(len(self.tick()), 2)
+        self.assertEqual(self.tick(), [])
+
+    def test_no_cached_model_says_calls_refuse(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z", reason="codex-missing", used=""))
+        self.assertIn("cross-family Codex calls refuse", self.tick()[0])
+
+    def test_a_marker_that_cannot_be_written_still_prints_the_line(self) -> None:
+        """Pass 2 row 2: a non-EEXIST error records nothing but prints the
+        line with one diagnostic."""
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        with mock.patch.object(tick_scan.os, "open", side_effect=PermissionError("denied")):
+            lines = tick_scan.raise_catalog_failures()
+        self.assertEqual(len([ln for ln in lines if ln.startswith("operator-owed:")]), 1)
+        self.assertTrue(lines[-1].startswith("tick-scan: model-catalog raised state not recorded"))
+
+    def test_an_unrecordable_outage_prints_once_per_tick(self) -> None:
+        """With markers unwritable, the tick's own key dedup keeps one outage
+        to one line per tick (the repeat across ticks comes with its
+        diagnostic)."""
+        self.record(catalog_event("2026-12-04T01:00:00Z"), catalog_event("2026-12-04T01:05:00Z"))
+        with mock.patch.object(tick_scan.os, "open", side_effect=PermissionError("denied")):
+            lines = tick_scan.raise_catalog_failures()
+        self.assertEqual(len([ln for ln in lines if ln.startswith("operator-owed:")]), 1)
+
+    def test_a_marker_error_never_reprints_a_raised_outage(self) -> None:
+        """Post-verdict survivor: an outage already raised stays silent even
+        when another outage's marker cannot be written in the same tick."""
+        self.record(catalog_event("2026-12-04T05:00:00Z"))
+        self.assertEqual(len(self.tick()), 1)
+        # The new outage sorts first, so its marker error comes before the
+        # raised outage's check in the same tick.
+        self.record(catalog_event("2026-12-04T01:00:00Z", reason="hung"))
+        real = os.open
+
+        def fail_new(path, flags, mode=0o777):
+            if flags & os.O_EXCL and not Path(path).exists():
+                raise PermissionError("denied")
+            return real(path, flags, mode)
+        with mock.patch.object(tick_scan.os, "open", side_effect=fail_new):
+            lines = [ln for ln in tick_scan.raise_catalog_failures() if ln.startswith("operator-owed:")]
+        self.assertEqual(len(lines), 1)
+        self.assertIn(": hung", lines[0])
+
+    def test_an_uncreatable_marker_directory_still_prints_the_line(self) -> None:
+        """Pitch-inspection change 3."""
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        with mock.patch.object(tick_scan.os, "makedirs", side_effect=PermissionError("denied")):
+            lines = tick_scan.raise_catalog_failures()
+        self.assertEqual(len([ln for ln in lines if ln.startswith("operator-owed:")]), 1)
+        self.assertIn("raised state not recorded", lines[-1])
+
+    def test_n5_the_line_prints_with_lane_unset(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ), contextlib.redirect_stdout(out):
+            os.environ.pop("LANE", None)
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            self.assertEqual(tick_scan.main([]), 0)
+        self.assertTrue(out.getvalue().startswith("operator-owed: model catalog sol"), out.getvalue())
+
+    def test_a_test_process_never_writes_the_real_raised_state(self) -> None:
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        real = self.root / "real"
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(tick_scan.resolve_model, "REAL_CACHE_DIR", real):
+            os.environ.pop(tick_scan.resolve_model.CACHE_ENV, None)
+            lines = tick_scan.raise_catalog_failures()
+        self.assertFalse(real.exists())
+        self.assertTrue(lines and lines[0].startswith("tick-scan: test process"), lines)
+
+    def test_an_unreadable_store_never_crashes_the_tick(self) -> None:
+        with mock.patch.object(tick_scan, "catalog_events", side_effect=OSError("denied")):
+            self.assertEqual(tick_scan.raise_catalog_failures(),
+                             ["tick-scan: model-catalog events unreadable: denied"])
 
 
 if __name__ == "__main__":
