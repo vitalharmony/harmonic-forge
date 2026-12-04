@@ -5647,6 +5647,53 @@ class PluginBelts(unittest.TestCase):
                 watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, poll)
         self.assertEqual(stale.call_count, 2)
 
+    def test_the_periodic_fast_forward_reexecs_through_belt_plan(self):
+        """Sticky-wicket PATCH (issuecomment-7426011539): the sixth-poll
+        staleness check that fast-forwards must re-enter through
+        `belt_plan.py --exec-plugin-monitor`, never replay this process's argv
+        (a changed canonical argv would refuse the replayed one)."""
+        parser = watch_lane_posts._build_parser()
+
+        def git(argv, **_kw):
+            out = {"--show-toplevel": "/repo\n", "HEAD": "a" * 40 + "\n",
+                   "origin/main": "b" * 40 + "\n", "--count": "1\n"}
+            for flag, text in out.items():
+                if flag in argv:
+                    return subprocess.CompletedProcess(argv, 0, text, "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        def fast_forward(_root, head, reexec=None):
+            (reexec or watch_lane_posts.staleness_ff._reexec)("/repo", head)
+            return "re-exec returned"
+
+        with patch.object(watch_lane_posts.subprocess, "run", side_effect=git), \
+                patch.object(watch_lane_posts.staleness_ff, "fast_forward_or_reason",
+                             side_effect=fast_forward), \
+                patch.object(watch_lane_posts.staleness_ff, "_reexec") as replay, \
+                patch.object(watch_lane_posts, "_checkout_head", return_value=None), \
+                patch.object(watch_lane_posts.os, "execv") as execv, \
+                patch.object(parser, "error"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            watch_lane_posts.pick_up_deployed_code(parser, "a" * 40,
+                                                   watch_lane_posts.STALENESS_EVERY_POLLS,
+                                                   script_dir=Path("/repo"))
+        replay.assert_not_called()
+        execv.assert_called_once_with(sys.executable, [
+            sys.executable, str(watch_lane_posts.BELT_PLAN), "--exec-plugin-monitor"])
+
+    def test_fast_forward_or_reason_uses_the_reexec_it_is_given(self):
+        ff = watch_lane_posts.staleness_ff
+        calls = []
+        ok = subprocess.CompletedProcess([], 0, "refs/heads/main\n", "")
+        with patch.object(ff, "_in_progress", return_value=None), \
+                patch.object(ff, "_git", side_effect=lambda root, *a: (
+                    subprocess.CompletedProcess([], 0, "", "") if a[0] == "status" else ok)), \
+                patch.object(ff, "_merge_ff", return_value=(0, "")), \
+                patch.object(ff, "_reexec") as replay:
+            ff.fast_forward_or_reason("/repo", "a" * 40, lambda root, old: calls.append((root, old)))
+        replay.assert_not_called()
+        self.assertEqual(calls, [("/repo", "a" * 40)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3719,7 +3719,7 @@ def route_owed_lines(lines: list[str], lane: str, tick: "TickLog | None" = None,
 
 
 def _check_git_staleness(
-    parser: argparse.ArgumentParser, script_dir: Path | None = None
+    parser: argparse.ArgumentParser, script_dir: Path | None = None, reexec=None
 ) -> None:
     """harmonic-forge#651 AC3. Local-git-only, no REST budget cost: fetch the
     remote-tracking ref (`git fetch --quiet origin main`), then refuse belt
@@ -3757,7 +3757,7 @@ def _check_git_staleness(
         # harmonic-forge#1075: clean, on main, strictly behind -> fast-forward
         # and re-exec (does not return); otherwise refuse, naming the state.
         try:
-            reason = staleness_ff.fast_forward_or_reason(repo_root, head)
+            reason = staleness_ff.fast_forward_or_reason(repo_root, head, reexec)
         except (subprocess.SubprocessError, OSError) as exc:  # fail open, as above
             print(f"[watch_lane_posts] fast-forward check failed ({exc}) -- "
                   "continuing (fail-open)", file=sys.stderr)
@@ -3811,7 +3811,9 @@ def pick_up_deployed_code(parser: argparse.ArgumentParser, start_head: str | Non
     startup (a deploy fast-forwarded it) re-execs the belt on the new code.
     A git failure fails open."""
     if polls % STALENESS_EVERY_POLLS == 0:
-        _check_git_staleness(parser, script_dir)
+        # The sticky-wicket PATCH (issuecomment-7426011539): a fast-forward here
+        # re-enters through belt_plan.py, never by replaying this argv.
+        _check_git_staleness(parser, script_dir, reexec=lambda _root, _old: _reexec_belt())
     head = _checkout_head(script_dir)
     if start_head and head and head != start_head:
         print(f"[watch_lane_posts] checkout moved {start_head[:12]} -> {head[:12]}; "

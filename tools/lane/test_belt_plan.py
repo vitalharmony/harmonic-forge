@@ -152,6 +152,27 @@ class PlanOutput(unittest.TestCase):
         for lane in ("2", "3"):
             self.assertNotIn("tick", json.loads(_run_vh(lane).stdout))
 
+    def test_heartbeat_follows_the_monitor_scope(self):
+        """harmonic-forge#1746 sticky-wicket PATCH: the skill runs `heartbeat`
+        as given, so its `--scope` must be the armed belt's own repo, and
+        absent for an unscoped belt."""
+        unscoped = belt_plan.canonical_calls("2", "vh")["heartbeat"]
+        self.assertEqual(unscoped, "python3 ~/harmonic-forge/tools/lane/belt_heartbeat.py "
+                                   "read --lane 2 --workspace vh")
+        scoped = [e for e in belt_plan.CANONICAL_BELTS["1"]
+                  if e["workspace"] == "vh" and e.get("repo")]
+        self.assertTrue(scoped)
+        repo = scoped[0]["repo"]
+        calls = belt_plan.canonical_calls("1", "vh", repo)
+        self.assertTrue(calls["heartbeat"].endswith(f"--workspace vh --scope {repo}"))
+        self.assertIn(repo, calls["monitor"]["description"])
+
+    def test_the_skill_runs_the_printed_heartbeat(self):
+        skill = (Path(belt_plan.__file__).resolve().parents[2]
+                 / "skills" / "belt-and-suspenders" / "SKILL.md").read_text()
+        self.assertIn("run the `heartbeat` command `belt_plan.py` printed, exactly as given", skill)
+        self.assertNotIn("--scope <owner/repo>", skill)
+
     def test_no_lane_3_sweep_in_the_plan(self):
         self.assertNotIn("--sweep-for", _run_vh("3").stdout)
 

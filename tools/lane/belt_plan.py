@@ -208,9 +208,21 @@ def canonical_calls(lane: str, workspace: str, repo: str | None = None) -> dict[
             "same Monitor call unchanged. Never ask the operator whether to stop."
         ),
     }
+    # Sticky-wicket PATCH (harmonic-forge#1746, issuecomment-7426011539): the
+    # suspenders tick's staleness read, built from the same lane, workspace and
+    # scope as the monitor, so the skill runs it as given and never derives
+    # `--scope` from a typed `--repo` or from the description's display text.
+    calls["heartbeat"] = heartbeat_command(lane, workspace, repo)
     if lane == "1":
         calls["tick"] = TICK_COMMAND
     return calls
+
+
+def heartbeat_command(lane: str, workspace: str, repo: str | None = None) -> str:
+    """The `belt_heartbeat.py read` command for this belt (exit 1 is stale)."""
+    command = (f"python3 ~/harmonic-forge/tools/lane/belt_heartbeat.py read "
+               f"--lane {lane} --workspace {workspace}")
+    return command + (f" --scope {repo}" if repo else "")
 
 
 def main(argv: list[str] | None = None) -> int:

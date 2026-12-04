@@ -41,12 +41,15 @@ def _reexec(repo_root: str, old: str) -> None:
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
-def fast_forward_or_reason(repo_root: str, head: str) -> str:
+def fast_forward_or_reason(repo_root: str, head: str, reexec=None) -> str:
     """Fast-forward and re-exec (never returns), or return why it refused.
 
     The read-only checks may raise; the caller fails open on those. From
     `merge --ff-only` on, the checkout may have changed, so an exception there
-    is a refusal, never a fail-open start on pre-merge code."""
+    is a refusal, never a fail-open start on pre-merge code.
+
+    `reexec(repo_root, old_head)` replaces the default argv replay; the plugin
+    belt passes one that re-enters through `belt_plan.py` (harmonic-forge#1746)."""
     # A rebase detaches HEAD, so this runs first to name it (AC4).
     reason = _in_progress(repo_root)
     if reason:
@@ -69,7 +72,7 @@ def fast_forward_or_reason(repo_root: str, head: str) -> str:
             recount = _git(repo_root, "rev-list", "--count", "HEAD..origin/main")
             if recount.returncode != 0 or recount.stdout.strip() != "0":
                 return f"merge --ff-only failed: {msg}"
-        _reexec(repo_root, head)
+        (reexec or _reexec)(repo_root, head)
     except (subprocess.SubprocessError, OSError) as exc:
         return f"fast-forwarded but re-exec failed: {exc}"
     return "re-exec returned"  # only reachable when os.execv is patched out
