@@ -282,9 +282,11 @@ class ModelCatalog(unittest.TestCase):
     def test_a_marker_error_never_reprints_a_raised_outage(self) -> None:
         """Post-verdict survivor: an outage already raised stays silent even
         when another outage's marker cannot be written in the same tick."""
-        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        self.record(catalog_event("2026-12-04T05:00:00Z"))
         self.assertEqual(len(self.tick()), 1)
-        self.record(catalog_event("2026-12-04T03:00:00Z", reason="hung"))
+        # The new outage sorts first, so its marker error comes before the
+        # raised outage's check in the same tick.
+        self.record(catalog_event("2026-12-04T01:00:00Z", reason="hung"))
         real = os.open
 
         def fail_new(path, flags, mode=0o777):
