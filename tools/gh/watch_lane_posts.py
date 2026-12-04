@@ -3222,6 +3222,28 @@ def _workspace_repos(workspace: str) -> list[str]:
 CANONICAL_BELTS: dict[str, list[dict[str, Any]]] = _build_canonical_belts(manifest_workspaces())
 
 
+def _build_plugin_belts(canonical: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    """harmonic-forge#1746: the belts the lane plugin's monitor runs, one per
+    `CANONICAL_BELTS` entry: the same argv without `--deadline-seconds <n>`
+    (a plugin monitor has no deadline, so the watcher must not end itself),
+    and the same `lock`/`workspace_lock`, so a plugin belt and its harness
+    fallback for one scope exclude each other. Kept out of `CANONICAL_BELTS`
+    so that table's other readers (`belt_plan.monitor_command`, the arming
+    hook) never see a second entry per scope; only the argv matcher reads it."""
+    plugin: dict[str, list[dict[str, Any]]] = {}
+    for lane, entries in canonical.items():
+        plugin[lane] = []
+        for entry in entries:
+            argv = list(entry["argv"])
+            at = argv.index("--deadline-seconds")
+            del argv[at:at + 2]
+            plugin[lane].append({**entry, "argv": argv, "plugin": True})
+    return plugin
+
+
+PLUGIN_BELTS: dict[str, list[dict[str, Any]]] = _build_plugin_belts(CANONICAL_BELTS)
+
+
 #: Overridable in tests (`patch("watch_lane_posts.BELT_LOCK_DIR", tmp_path)`)
 #: so a unit test never touches the operator's real cache directory.
 BELT_LOCK_DIR = Path.home() / ".cache" / "harmonic-forge"
@@ -3239,7 +3261,7 @@ def _matching_canonical_entry(
 ) -> dict[str, Any] | None:
     actual = vars(args).copy()
     actual["watch"] = sorted(actual.get("watch") or [])
-    for entry in CANONICAL_BELTS.get(lane, []):
+    for entry in CANONICAL_BELTS.get(lane, []) + PLUGIN_BELTS.get(lane, []):
         if actual == _canonical_vars(parser, entry["argv"]):
             return entry
     return None
@@ -3746,6 +3768,50 @@ def _check_git_staleness(
             "relaunch via lane1/lane2/lane3 to pick up the pull (harmonic-forge#651)")
 
 
+#: harmonic-forge#1746 (operator D16a): a deadline-free belt (the plugin
+#: monitor's) runs one process for the whole session, where a harness belt
+#: re-ran `_check_git_staleness` at every 30-minute re-arm. It re-runs that check
+#: every this-many polls (30 minutes at the 300 s base) instead.
+STALENESS_EVERY_POLLS = 6
+
+
+def _checkout_head(script_dir: Path | None = None) -> str | None:
+    """The forge checkout's HEAD, local git only; None on any git failure."""
+    script_dir = script_dir or Path(__file__).resolve().parent
+    try:
+        proc = subprocess.run(["git", "-C", str(script_dir), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=7)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return proc.stdout.strip() or None if proc.returncode == 0 else None
+
+
+def _reexec_belt() -> None:
+    """Replace this process with a fresh run of the same command: same pid and
+    the same stdout pipe, so the harness keeps one task. The belt lock's file
+    is opened close-on-exec, so the new image takes the lock again at startup."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+
+def pick_up_deployed_code(parser: argparse.ArgumentParser, start_head: str | None,
+                          polls: int, script_dir: Path | None = None) -> None:
+    """harmonic-forge#1746 (D16a). Called after each poll of a deadline-free
+    belt. Every `STALENESS_EVERY_POLLS` polls it runs the startup staleness
+    check, which fetches and, when behind, fast-forwards and re-execs (or
+    refuses, as at startup). On every poll, a checkout HEAD that moved since
+    startup (a deploy fast-forwarded it) re-execs the belt on the new code.
+    A git failure fails open."""
+    if polls % STALENESS_EVERY_POLLS == 0:
+        _check_git_staleness(parser, script_dir)
+    head = _checkout_head(script_dir)
+    if start_head and head and head != start_head:
+        print(f"[watch_lane_posts] checkout moved {start_head[:12]} -> {head[:12]}; "
+              "re-exec on the deployed code (harmonic-forge#1746)", file=sys.stderr)
+        _reexec_belt()
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Split out of `main()` (harmonic-forge#651) so `CANONICAL_BELTS`
     enforcement -- both at runtime (`_enforce_canonical_belt`) and in
@@ -4167,6 +4233,9 @@ def _main() -> int:
     #: deadline. `None` keeps the pre-#680 unbounded loop.
     deadline = (_monotonic() + args.deadline_seconds
                 if args.deadline_seconds else None)
+    #: harmonic-forge#1746: a deadline-free belt re-execs when a deploy moves
+    #: the checkout; the HEAD it started on is the baseline.
+    start_head = _checkout_head() if deadline is None else None
     #: The interval actually used last cycle, so a CHANGE (not every cycle)
     #: gets a stderr line -- AC5's measured-saving record, not silent tuning.
     last_reported_interval = args.interval
@@ -4408,6 +4477,8 @@ def _main() -> int:
         _end_tick_reads()  # harmonic-forge#958: nothing cached outlives its tick
         quiet_streak = 0 if not quiet else quiet_streak + 1
         polls_this_window += 1
+        if deadline is None:
+            pick_up_deployed_code(parser, start_head, polls_this_window)
         sleep_for = sleep_before_next_poll(
             args.interval, quiet_streak, deadline, _monotonic())
         if sleep_for is None:

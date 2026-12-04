@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,12 +29,13 @@ PROTOCOL = (
     'lane3_end_task = "lane3-end"\ngate_task = "check"\nruns_lane3 = true\n')
 
 
-def _run(lane, cwd=REPO, env_extra=None):
-    env = {k: v for k, v in os.environ.items() if k != "LANE"}
+def _run(lane, cwd=REPO, env_extra=None, args=()):
+    # harmonic-forge#1746: LANE_ROUTE_MOD is scrubbed too; a lane session exports it.
+    env = {k: v for k, v in os.environ.items() if k not in ("LANE", "LANE_ROUTE_MOD")}
     if lane is not None:
         env["LANE"] = lane
     env.update(env_extra or {})
-    return subprocess.run([sys.executable, str(SCRIPT)], env=env, cwd=str(cwd),
+    return subprocess.run([sys.executable, str(SCRIPT), *args], env=env, cwd=str(cwd),
                           capture_output=True, text=True)
 
 
@@ -195,6 +197,80 @@ class RefusesWithoutALane(unittest.TestCase):
             belt_plan.canonical_calls("4", "vh")
         with self.assertRaises(KeyError):
             belt_plan.canonical_calls("2", "no-such-workspace")
+
+
+
+class PluginMonitor(unittest.TestCase):
+    """harmonic-forge#1746: the lane plugin's monitor serves the belt."""
+
+    def _plugin_run(self, lane, *args, cwd=None):
+        env = {**FIXTURE.env, "LANE_ROUTE_MOD": "1"}
+        return _run(lane, cwd=cwd or FIXTURE.checkouts["alpha"], env_extra=env, args=args)
+
+    def test_lane1_serves_the_checkouts_repo_from_the_plugin(self):
+        out = self._plugin_run("1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        plan = json.loads(out.stdout)
+        self.assertEqual(plan["plugin_monitor"], belt_plan.PLUGIN_MONITOR_DESCRIPTION)
+        self.assertEqual(plan["monitor"]["description"], "Lane 1 belt (vh, o/alpha)")
+        self.assertIn("TaskList", plan["report"])
+
+    def test_fallback_prints_the_scoped_harness_call_alone(self):
+        out = self._plugin_run("1", "--fallback")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        plan = json.loads(out.stdout)
+        self.assertNotIn("plugin_monitor", plan)
+        self.assertEqual(plan["monitor"]["description"], "Lane 1 belt (vh, o/alpha)")
+
+    def test_lanes_2_and_3_refuse_a_repo_scope(self):
+        for lane in ("2", "3"):
+            with self.subTest(lane=lane):
+                out = self._plugin_run(lane, "--repo", "o/alpha")
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("harmonic-forge#1746", out.stderr)
+
+    def test_lanes_2_and_3_serve_the_unscoped_belt(self):
+        for lane in ("2", "3"):
+            with self.subTest(lane=lane):
+                plan = json.loads(self._plugin_run(lane).stdout)
+                self.assertEqual(plan["plugin_monitor"], belt_plan.PLUGIN_MONITOR_DESCRIPTION)
+                self.assertEqual(plan["monitor"]["description"], f"Lane {lane} belt (vh)")
+
+    def test_without_the_plugin_nothing_changes(self):
+        plan = json.loads(_run_vh("1").stdout)
+        self.assertNotIn("plugin_monitor", plan)
+        self.assertEqual(plan["monitor"]["description"], "Lane 1 belt (vh)")
+
+    def test_exec_outside_a_checkout_says_not_started_and_fails(self):
+        out = self._plugin_run("1", "--exec-plugin-monitor", cwd=FIXTURE.outside)
+        self.assertEqual(out.returncode, 1)
+        self.assertTrue(out.stdout.startswith("belt-plugin-monitor: not started:"), out.stdout)
+
+    def test_exec_sends_stderr_to_a_log_before_the_watcher(self):
+        entry = {"argv": ["--x"], "repo": "o/alpha"}
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(belt_plan, "PLUGIN_LOG_DIR", Path(tmp)), \
+                unittest.mock.patch.object(belt_plan, "workspace_for", return_value="vh"), \
+                unittest.mock.patch.object(belt_plan, "plugin_belt", return_value=entry), \
+                unittest.mock.patch.object(belt_plan.os, "dup2") as dup2, \
+                unittest.mock.patch.object(belt_plan.os, "execv") as execv, \
+                unittest.mock.patch.dict(os.environ, {"LANE": "1"}):
+            belt_plan.exec_plugin_monitor(tmp)
+            self.assertEqual(dup2.call_args.args[1], 2)
+            self.assertTrue((Path(tmp) / "plugin-l1-vh-o__alpha.log").exists())
+        execv.assert_called_once()
+        self.assertEqual(execv.call_args.args[1][1:], [str(belt_plan.WATCHER_PATH), "--x"])
+
+    def test_plugin_json_declares_the_belt_monitor(self):
+        manifest = json.loads((REPO / "tools/routing/mod/.claude-plugin/plugin.json")
+                              .read_text(encoding="utf-8"))
+        monitors = manifest["experimental"]["monitors"]
+        self.assertEqual(len(monitors), 1)
+        belt = monitors[0]
+        self.assertEqual(belt["when"], "on-skill-invoke:belt-and-suspenders")
+        self.assertEqual(belt["description"], belt_plan.PLUGIN_MONITOR_DESCRIPTION)
+        self.assertIn("belt_plan.py --exec-plugin-monitor", belt["command"])
+        self.assertTrue(belt["command"].startswith('LANE="${LANE}" '))
 
 
 if __name__ == "__main__":

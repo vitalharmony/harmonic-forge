@@ -115,8 +115,9 @@ class BeltSkillMatchesCanonicalTableTests(unittest.TestCase):
                 'runs_lane3 = true\n', encoding="utf-8")
             for lane in ("1", "2", "3"):
                 with self.subTest(lane=lane):
-                    env = {**os.environ, "LANE": lane,
-                           "FORGE_PROJECTS_MANIFEST": str(manifest)}
+                    # harmonic-forge#1746: a lane session exports LANE_ROUTE_MOD.
+                    env = {**{k: v for k, v in os.environ.items() if k != "LANE_ROUTE_MOD"},
+                           "LANE": lane, "FORGE_PROJECTS_MANIFEST": str(manifest)}
                     out = subprocess.run([sys.executable, str(_BELT_PLAN)], env=env,
                                          cwd=str(checkout), capture_output=True,
                                          text=True, check=True)

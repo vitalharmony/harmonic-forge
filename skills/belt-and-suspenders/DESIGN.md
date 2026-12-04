@@ -65,6 +65,22 @@ checkout; the arming hook and the watcher itself deny any other. A new
 workspace in `projects.toml` needs its three commands added here and in the
 watcher's module docstring; `test_belt_skill_matches_table.py` enforces it.
 
+**The lane plugin's monitor runs the belt with no deadline (harmonic-forge#1746).**
+The launcher loads `tools/routing/mod` into every Claude lane session
+(`LANE_ROUTE_MOD=1`), and its `experimental.monitors` entry starts
+`belt_plan.py --exec-plugin-monitor` the first time this skill runs. That execs
+the watcher with a `PLUGIN_BELTS` argv: the canonical one without
+`--deadline-seconds`, with the same locks, so a plugin belt and its harness
+fallback never run together. Lane 1's plugin belt is scoped to the checkout's
+own repo (operator D15a); Lanes 2/3 run the unscoped one. The harness `Monitor`
+is the fallback: the plugin monitor is never restarted (not after a crash, a
+`TaskStop`, or a later run of this skill), so the skill checks `TaskList` and
+`belt_plan.py --fallback` prints the harness call. The plugin belt is one
+process for the session, so it picks up deployed code itself (operator D16a):
+every sixth poll it runs the startup staleness check, which fast-forwards and
+re-execs, and a checkout HEAD that moved since startup re-execs it at once.
+Its stderr goes to `~/.claude/state/belt/plugin-l<N>-<ws>-<scope>.log`.
+
 **The upgrade to scoped belts is a one-time, visible cost, deliberately not
 handled in code** (harmonic-forge#917 sticky-wicket). A scoped belt's state is
 keyed `…@<ws>`, so its first arm primes once and prints `PRIMED at first arm,

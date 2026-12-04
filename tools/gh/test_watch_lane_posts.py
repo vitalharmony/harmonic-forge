@@ -5562,5 +5562,63 @@ class DeferralTriggerPureTests(unittest.TestCase):
             f"{deferral_store.DEFERRAL_HEADING} `deferred-design-record`"))
 
 
+class PluginBelts(unittest.TestCase):
+    """harmonic-forge#1746: the lane plugin's deadline-free belt."""
+
+    CANON = {"1": [{"argv": [*watch_lane_posts._BELT_ARGV["1"], "--workspace", "vh"],
+                    "lock": "belt-lane1-vh.lock", "workspace": "vh"},
+                   {"argv": [*watch_lane_posts._BELT_ARGV["1"], "--workspace", "vh",
+                             "--scope-repo", "o/a"],
+                    "lock": "belt-lane1-vh~o__a.lock", "workspace": "vh", "repo": "o/a",
+                    "workspace_lock": "belt-lane1-vh.lock"}]}
+
+    def test_plugin_argv_drops_only_the_deadline(self):
+        plugin = watch_lane_posts._build_plugin_belts(self.CANON)
+        for canon, entry in zip(self.CANON["1"], plugin["1"]):
+            self.assertNotIn("--deadline-seconds", entry["argv"])
+            at = canon["argv"].index("--deadline-seconds")
+            self.assertEqual(entry["argv"], canon["argv"][:at] + canon["argv"][at + 2:])
+            self.assertEqual({k: v for k, v in entry.items() if k not in ("argv", "plugin")},
+                             {k: v for k, v in canon.items() if k != "argv"})
+            self.assertTrue(entry["plugin"])
+
+    def test_matcher_accepts_a_plugin_argv(self):
+        plugin = watch_lane_posts._build_plugin_belts(self.CANON)
+        parser = watch_lane_posts._build_parser()
+        with patch.object(watch_lane_posts, "CANONICAL_BELTS", self.CANON), \
+                patch.object(watch_lane_posts, "PLUGIN_BELTS", plugin):
+            args = parser.parse_args(plugin["1"][1]["argv"])
+            self.assertIs(watch_lane_posts._matching_canonical_entry(parser, args, "1"),
+                          plugin["1"][1])
+
+    def test_a_moved_checkout_reexecs_on_the_deployed_code(self):
+        parser = watch_lane_posts._build_parser()
+        with patch.object(watch_lane_posts, "_check_git_staleness") as stale, \
+                patch.object(watch_lane_posts, "_checkout_head", return_value="b" * 40), \
+                patch.object(watch_lane_posts.os, "execv") as execv, \
+                contextlib.redirect_stderr(io.StringIO()):
+            watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, 1)
+        stale.assert_not_called()
+        execv.assert_called_once_with(sys.executable, [sys.executable, *sys.argv])
+
+    def test_an_unmoved_checkout_runs_on(self):
+        parser = watch_lane_posts._build_parser()
+        with patch.object(watch_lane_posts, "_check_git_staleness"), \
+                patch.object(watch_lane_posts, "_checkout_head", return_value="a" * 40), \
+                patch.object(watch_lane_posts.os, "execv") as execv:
+            for poll in range(1, 13):
+                watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, poll)
+        execv.assert_not_called()
+
+    def test_every_sixth_poll_runs_the_staleness_check(self):
+        parser = watch_lane_posts._build_parser()
+        with patch.object(watch_lane_posts, "_check_git_staleness") as stale, \
+                patch.object(watch_lane_posts, "_checkout_head", return_value=None), \
+                patch.object(watch_lane_posts.os, "execv"):
+            for poll in range(1, 13):
+                watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, poll)
+        self.assertEqual(stale.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

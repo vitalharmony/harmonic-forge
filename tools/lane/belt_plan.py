@@ -36,9 +36,9 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-from watch_lane_posts import CANONICAL_BELTS, MONITOR_LIFETIME_S  # noqa: E402
+from watch_lane_posts import CANONICAL_BELTS, MONITOR_LIFETIME_S, PLUGIN_BELTS  # noqa: E402
 from manifest import ManifestError  # noqa: E402  (on sys.path via watch_lane_posts)
-from manifest_identity import workspace_for  # noqa: E402
+from manifest_identity import repo_for_path_or_none, workspace_for  # noqa: E402
 
 LANES = ("1", "2", "3")
 
@@ -66,6 +66,84 @@ TICK_COMMAND = ("python3 ~/harmonic-forge/tools/precheck/gate_report.py --new-ca
                 " ; python3 ~/harmonic-forge/tools/lane/tick_scan.py"
                 " ; python3 ~/harmonic-forge/tools/lane/tmp_sweep.py"
                 " ; python3 ~/harmonic-forge/tools/gh/ui_grant.py sweep")
+
+
+#: harmonic-forge#1746: the lane plugin's belt monitor, as `tools/routing/mod/
+#: .claude-plugin/plugin.json` declares it (a test pins the two together). The
+#: launcher loads that plugin for every Claude lane session and exports
+#: `LANE_ROUTE_MOD=1`, so that variable says the plugin monitor exists.
+PLUGIN_MONITOR_DESCRIPTION = "Lane belt"
+WATCHER_PATH = Path(__file__).resolve().parent.parent / "gh" / "watch_lane_posts.py"
+PLUGIN_LOG_DIR = Path.home() / ".claude" / "state" / "belt"
+
+
+def route_mod_loaded() -> bool:
+    return os.environ.get("LANE_ROUTE_MOD") == "1"
+
+
+def resolve_repo(lane: str, repo: str | None, cwd: str | Path) -> str | None:
+    """The belt scope this session arms, under the plugin (harmonic-forge#1746).
+
+    Without the plugin, `repo` as given. With it: Lane 1 with no `--repo` is the
+    checkout's own repo (operator D15a: an unscoped Lane 1 belt would contend for
+    the workspace lock the plugin's scoped belt holds shared); Lanes 2/3 refuse
+    `--repo` (the plugin holds their unscoped belt's exclusive workspace lock).
+    Raises ValueError naming the refusal.
+    """
+    if not route_mod_loaded():
+        return repo
+    if lane == "1":
+        if repo is not None:
+            return repo
+        own = repo_for_path_or_none(cwd)
+        if own is None:
+            raise ValueError("this checkout has no registered repo, and a Lane 1 belt "
+                             "under the lane plugin is always repo-scoped (harmonic-forge#1746)")
+        return own
+    if repo is not None:
+        raise ValueError(f"Lane {lane}'s belt runs unscoped as the lane plugin's monitor, "
+                         "so --repo would contend for its workspace lock (harmonic-forge#1746)")
+    return None
+
+
+def plugin_belt(lane: str, workspace: str, cwd: str | Path) -> dict[str, Any] | None:
+    """The `PLUGIN_BELTS` entry the plugin monitor runs in this checkout: Lane 1
+    the checkout's own repo (D15a), Lanes 2/3 the unscoped workspace belt."""
+    repo = repo_for_path_or_none(cwd) if lane == "1" else None
+    if lane == "1" and repo is None:
+        return None
+    for entry in PLUGIN_BELTS.get(lane, []):
+        if entry["workspace"] == workspace and entry.get("repo") == repo:
+            return entry
+    return None
+
+
+def exec_plugin_monitor(cwd: str | Path) -> int:
+    """`--exec-plugin-monitor`: become the plugin monitor's watcher, or say why not.
+
+    A miss prints one stdout line (which reaches the session) and exits 1 (the
+    harness's failure notice), so the skill arms the harness fallback. Stderr goes
+    to a log before the exec: the watcher writes there every poll, and that must
+    never become a wake, whatever the plugin monitor does with stderr."""
+    lane = os.environ.get("LANE", "")
+    try:
+        workspace = workspace_for(Path(cwd))
+        entry = plugin_belt(lane, workspace, cwd)
+        reason = None if entry else f"no plugin belt for LANE={lane!r} in this checkout"
+    except (ManifestError, KeyError) as exc:
+        entry, reason = None, str(exc)
+    if entry is None:
+        print(f"belt-plugin-monitor: not started: {reason}; arm with belt_plan.py --fallback",
+              flush=True)
+        return 1
+    scope = (entry.get("repo") or "all").replace("/", "__")
+    PLUGIN_LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_fd = os.open(PLUGIN_LOG_DIR / f"plugin-l{lane}-{workspace}-{scope}.log",
+                     os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    os.dup2(log_fd, 2)
+    os.close(log_fd)
+    os.execv(sys.executable, [sys.executable, str(WATCHER_PATH), *entry["argv"]])
+    return 1  # not reached
 
 
 def monitor_command(lane: str, workspace: str, repo: str | None = None) -> str:
@@ -117,7 +195,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Print the canonical belt arming calls.")
     parser.add_argument("--repo", metavar="OWNER/REPO", default=None,
                         help="scope the belt to one repo in this workspace (harmonic-forge#1199)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fallback", action="store_true",
+                      help="print the harness Monitor call even when the lane plugin's "
+                           "monitor serves this belt (harmonic-forge#1746)")
+    mode.add_argument("--exec-plugin-monitor", action="store_true",
+                      help="the lane plugin's monitor command: exec the watcher for this "
+                           "checkout's plugin belt (harmonic-forge#1746)")
     args = parser.parse_args(argv)
+    if args.exec_plugin_monitor:
+        return exec_plugin_monitor(Path.cwd())
     lane = os.environ.get("LANE", "")
     if lane not in LANES or lane not in CANONICAL_BELTS:
         print(
@@ -128,8 +215,23 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     try:
+        repo = resolve_repo(lane, args.repo, Path.cwd())
+    except ValueError as exc:
+        print(f"belt_plan: {exc}.", file=sys.stderr)
+        return 2
+    try:
         workspace = workspace_for(Path.cwd())
-        calls = canonical_calls(lane, workspace, args.repo)
+        calls = canonical_calls(lane, workspace, repo)
+        served = plugin_belt(lane, workspace, Path.cwd()) if route_mod_loaded() else None
+        if (not args.fallback and served is not None
+                and served.get("repo") == repo):
+            calls["plugin_monitor"] = PLUGIN_MONITOR_DESCRIPTION
+            calls["report"] = (
+                f"LANE={lane}: run TaskList. If the plugin monitor \"{PLUGIN_MONITOR_DESCRIPTION}\" "
+                "is running, it serves this belt: make no Monitor call, and report its task id "
+                "and the loop job id. Otherwise make the Monitor call above. Every re-arm runs "
+                "belt_plan.py --fallback with the same arguments. Never ask the operator "
+                "whether to stop (harmonic-forge#1746).")
     except (ManifestError, KeyError) as exc:
         print(f"belt_plan: {exc}. A belt arms from inside an onboarded checkout or "
               "one of its worktrees, so it can be scoped to that checkout's workspace "
