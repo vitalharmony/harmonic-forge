@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -77,6 +78,23 @@ WATCHER_PATH = Path(__file__).resolve().parent.parent / "gh" / "watch_lane_posts
 PLUGIN_LOG_DIR = Path.home() / ".claude" / "state" / "belt"
 
 
+def checkout_repo(cwd: str | Path) -> str | None:
+    """The registered repo owning `cwd`, resolved the way `workspace_for` resolves
+    a workspace: a checkout or lane worktree directly, a per-issue worktree
+    through git's common dir (its parent is the main checkout). None on a miss."""
+    repo = repo_for_path_or_none(cwd)
+    if repo is not None:
+        return repo
+    try:
+        result = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return repo_for_path_or_none(Path(result.stdout.strip()).parent)
+
+
 def route_mod_loaded() -> bool:
     return os.environ.get("LANE_ROUTE_MOD") == "1"
 
@@ -95,7 +113,7 @@ def resolve_repo(lane: str, repo: str | None, cwd: str | Path) -> str | None:
     if lane == "1":
         if repo is not None:
             return repo
-        own = repo_for_path_or_none(cwd)
+        own = checkout_repo(cwd)
         if own is None:
             raise ValueError("this checkout has no registered repo, and a Lane 1 belt "
                              "under the lane plugin is always repo-scoped (harmonic-forge#1746)")
@@ -109,7 +127,7 @@ def resolve_repo(lane: str, repo: str | None, cwd: str | Path) -> str | None:
 def plugin_belt(lane: str, workspace: str, cwd: str | Path) -> dict[str, Any] | None:
     """The `PLUGIN_BELTS` entry the plugin monitor runs in this checkout: Lane 1
     the checkout's own repo (D15a), Lanes 2/3 the unscoped workspace belt."""
-    repo = repo_for_path_or_none(cwd) if lane == "1" else None
+    repo = checkout_repo(cwd) if lane == "1" else None
     if lane == "1" and repo is None:
         return None
     for entry in PLUGIN_BELTS.get(lane, []):

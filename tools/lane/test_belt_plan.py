@@ -215,6 +215,12 @@ class PluginMonitor(unittest.TestCase):
         self.assertEqual(plan["monitor"]["description"], "Lane 1 belt (vh, o/alpha)")
         self.assertIn("TaskList", plan["report"])
 
+    def test_a_per_issue_worktree_resolves_to_its_checkouts_repo(self):
+        out = self._plugin_run("1", cwd=FIXTURE.impl)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout)["monitor"]["description"],
+                         "Lane 1 belt (leasepal, o/beta)")
+
     def test_fallback_prints_the_scoped_harness_call_alone(self):
         out = self._plugin_run("1", "--fallback")
         self.assertEqual(out.returncode, 0, out.stderr)
