@@ -3786,13 +3786,20 @@ def _checkout_head(script_dir: Path | None = None) -> str | None:
     return proc.stdout.strip() or None if proc.returncode == 0 else None
 
 
+#: The plugin monitor's entry point, which resolves the belt from the code on disk.
+BELT_PLAN = Path(__file__).resolve().parent.parent / "lane" / "belt_plan.py"
+
+
 def _reexec_belt() -> None:
-    """Replace this process with a fresh run of the same command: same pid and
-    the same stdout pipe, so the harness keeps one task. The belt lock's file
-    is opened close-on-exec, so the new image takes the lock again at startup."""
+    """Replace this process with a fresh run of the plugin monitor's command:
+    same pid, same stdout pipe, so the harness keeps one task. It re-enters
+    through `belt_plan.py --exec-plugin-monitor` rather than replaying this
+    process's argv, so a deploy that changed the canonical argv starts the new
+    one (a replayed old argv would be refused by the new table). The belt lock's
+    file is opened close-on-exec, so the new image takes the lock again."""
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execv(sys.executable, [sys.executable, *sys.argv])
+    os.execv(sys.executable, [sys.executable, str(BELT_PLAN), "--exec-plugin-monitor"])
 
 
 def pick_up_deployed_code(parser: argparse.ArgumentParser, start_head: str | None,

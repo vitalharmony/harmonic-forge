@@ -404,6 +404,10 @@ class TestPluginMonitorFallback(unittest.TestCase):
         self.assertIn("runs `belt_plan.py --fallback` with the same arguments", text)
         self.assertIn("taking the belt's task id from `TaskList`", text)
 
+    def test_the_heartbeat_scope_follows_the_printed_monitor(self):
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("whenever the `monitor` description `belt_plan.py` printed names a repo", text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

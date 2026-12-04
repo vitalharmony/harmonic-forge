@@ -5,6 +5,8 @@ checkout `belt_plan.py` runs from, a lane worktree resolves to its main
 checkout's workspace, a per-issue worktree resolves through git, and a
 directory outside every onboarded checkout is refused.
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -266,6 +268,35 @@ class PluginMonitor(unittest.TestCase):
             self.assertTrue((Path(tmp) / "plugin-l1-vh-o__alpha.log").exists())
         execv.assert_called_once()
         self.assertEqual(execv.call_args.args[1][1:], [str(belt_plan.WATCHER_PATH), "--x"])
+
+    def test_another_repos_belt_is_never_marked_plugin_served(self):
+        served = {"workspace": "vh", "repo": "o/alpha", "argv": []}
+        with unittest.mock.patch.object(belt_plan, "workspace_for", return_value="vh"), \
+                unittest.mock.patch.object(belt_plan, "plugin_belt", return_value=served), \
+                unittest.mock.patch.object(belt_plan, "canonical_calls",
+                                           return_value={"monitor": {}, "loop": {}, "report": ""}), \
+                unittest.mock.patch.dict(os.environ, {"LANE": "1", "LANE_ROUTE_MOD": "1"}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(belt_plan.main(["--repo", "o/delta"]), 0)
+        self.assertNotIn("plugin_monitor", json.loads(out.getvalue()))
+
+    def test_plugin_belt_stays_in_its_workspace(self):
+        table = {"2": [{"workspace": "kenekted", "argv": ["k"]},
+                       {"workspace": "vh", "argv": ["v"]}]}
+        with unittest.mock.patch.object(belt_plan, "PLUGIN_BELTS", table):
+            self.assertEqual(belt_plan.plugin_belt("2", "vh", "/nowhere")["argv"], ["v"])
+            self.assertIsNone(belt_plan.plugin_belt("2", "leasepal", "/nowhere"))
+
+    def test_lane1_without_a_scoped_entry_takes_the_unscoped_belt(self):
+        """A workspace off the belt's accounts (leasepal) has no scoped entries."""
+        table = {"1": [{"workspace": "leasepal", "argv": ["u"]}]}
+        with unittest.mock.patch.object(belt_plan, "PLUGIN_BELTS", table), \
+                unittest.mock.patch.object(belt_plan, "checkout_repo",
+                                           return_value="leasepal-ml/app"), \
+                unittest.mock.patch.dict(os.environ, {"LANE_ROUTE_MOD": "1"}):
+            self.assertIsNone(belt_plan.lane1_scope("/x"))
+            self.assertIsNone(belt_plan.resolve_repo("1", None, "/x"))
+            self.assertEqual(belt_plan.plugin_belt("1", "leasepal", "/x")["argv"], ["u"])
 
     def test_plugin_json_declares_the_belt_monitor(self):
         manifest = json.loads((REPO / "tools/routing/mod/.claude-plugin/plugin.json")

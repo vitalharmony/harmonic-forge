@@ -95,6 +95,18 @@ def checkout_repo(cwd: str | Path) -> str | None:
     return repo_for_path_or_none(Path(result.stdout.strip()).parent)
 
 
+def lane1_scope(cwd: str | Path) -> str | None:
+    """Lane 1's plugin belt scope (D15a): the checkout's own repo when the belt table
+    has a scoped entry for it; otherwise None, the unscoped workspace belt. A
+    workspace whose repos are on an account outside the belt's `--account-repos`
+    (leasepal) has no scoped entries, and its only belt is the unscoped one, which
+    contends with nothing there."""
+    own = checkout_repo(cwd)
+    if own is not None and any(e.get("repo") == own for e in PLUGIN_BELTS.get("1", [])):
+        return own
+    return None
+
+
 def route_mod_loaded() -> bool:
     return os.environ.get("LANE_ROUTE_MOD") == "1"
 
@@ -103,21 +115,15 @@ def resolve_repo(lane: str, repo: str | None, cwd: str | Path) -> str | None:
     """The belt scope this session arms, under the plugin (harmonic-forge#1746).
 
     Without the plugin, `repo` as given. With it: Lane 1 with no `--repo` is the
-    checkout's own repo (operator D15a: an unscoped Lane 1 belt would contend for
-    the workspace lock the plugin's scoped belt holds shared); Lanes 2/3 refuse
-    `--repo` (the plugin holds their unscoped belt's exclusive workspace lock).
+    plugin belt's own scope (`lane1_scope`: operator D15a, an unscoped Lane 1 belt
+    beside the plugin's scoped one would contend for the workspace lock); Lanes 2/3
+    refuse `--repo` (the plugin holds their unscoped belt's exclusive workspace lock).
     Raises ValueError naming the refusal.
     """
     if not route_mod_loaded():
         return repo
     if lane == "1":
-        if repo is not None:
-            return repo
-        own = checkout_repo(cwd)
-        if own is None:
-            raise ValueError("this checkout has no registered repo, and a Lane 1 belt "
-                             "under the lane plugin is always repo-scoped (harmonic-forge#1746)")
-        return own
+        return repo if repo is not None else lane1_scope(cwd)
     if repo is not None:
         raise ValueError(f"Lane {lane}'s belt runs unscoped as the lane plugin's monitor, "
                          "so --repo would contend for its workspace lock (harmonic-forge#1746)")
@@ -127,9 +133,7 @@ def resolve_repo(lane: str, repo: str | None, cwd: str | Path) -> str | None:
 def plugin_belt(lane: str, workspace: str, cwd: str | Path) -> dict[str, Any] | None:
     """The `PLUGIN_BELTS` entry the plugin monitor runs in this checkout: Lane 1
     the checkout's own repo (D15a), Lanes 2/3 the unscoped workspace belt."""
-    repo = checkout_repo(cwd) if lane == "1" else None
-    if lane == "1" and repo is None:
-        return None
+    repo = lane1_scope(cwd) if lane == "1" else None
     for entry in PLUGIN_BELTS.get(lane, []):
         if entry["workspace"] == workspace and entry.get("repo") == repo:
             return entry

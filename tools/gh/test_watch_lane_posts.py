@@ -5599,7 +5599,8 @@ class PluginBelts(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, 1)
         stale.assert_not_called()
-        execv.assert_called_once_with(sys.executable, [sys.executable, *sys.argv])
+        execv.assert_called_once_with(sys.executable, [
+            sys.executable, str(watch_lane_posts.BELT_PLAN), "--exec-plugin-monitor"])
 
     def test_an_unmoved_checkout_runs_on(self):
         parser = watch_lane_posts._build_parser()
@@ -5609,6 +5610,33 @@ class PluginBelts(unittest.TestCase):
             for poll in range(1, 13):
                 watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, poll)
         execv.assert_not_called()
+
+    def test_the_loop_runs_the_pickup_only_without_a_deadline(self):
+        """The poll loop in `_main` calls `pick_up_deployed_code` under
+        `if deadline is None`, and seeds `start_head` from `_checkout_head()`."""
+        import ast
+        import inspect
+        tree = ast.parse(inspect.getsource(watch_lane_posts._main).lstrip())
+        guarded = [node for node in ast.walk(tree)
+                   if isinstance(node, ast.If) and ast.unparse(node.test) == "deadline is None"
+                   and "pick_up_deployed_code(parser, start_head, polls_this_window)"
+                   in ast.unparse(node)]
+        self.assertEqual(len(guarded), 1)
+        seeds = [ast.unparse(node) for node in ast.walk(tree)
+                 if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "start_head"]
+        self.assertEqual(seeds, ["start_head = _checkout_head() if deadline is None else None"])
+
+    def test_the_belt_lock_is_released_by_an_exec(self):
+        """The re-exec relies on it: an inherited lock would leave the new image
+        unable to take its own lock."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(watch_lane_posts, "BELT_LOCK_DIR", Path(tmp)):
+            held = watch_lane_posts._acquire_belt_lock("belt-lane1-vh.lock")
+            handles = held if isinstance(held, tuple) else (held,)
+            self.assertTrue(handles)
+            for handle in handles:
+                self.assertFalse(os.get_inheritable(handle.fileno()))
+                handle.close()
 
     def test_every_sixth_poll_runs_the_staleness_check(self):
         parser = watch_lane_posts._build_parser()
