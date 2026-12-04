@@ -279,6 +279,23 @@ class ModelCatalog(unittest.TestCase):
             lines = tick_scan.raise_catalog_failures()
         self.assertEqual(len([ln for ln in lines if ln.startswith("operator-owed:")]), 1)
 
+    def test_a_marker_error_never_reprints_a_raised_outage(self) -> None:
+        """Post-verdict survivor: an outage already raised stays silent even
+        when another outage's marker cannot be written in the same tick."""
+        self.record(catalog_event("2026-12-04T01:00:00Z"))
+        self.assertEqual(len(self.tick()), 1)
+        self.record(catalog_event("2026-12-04T03:00:00Z", reason="hung"))
+        real = os.open
+
+        def fail_new(path, flags, mode=0o777):
+            if flags & os.O_EXCL and not Path(path).exists():
+                raise PermissionError("denied")
+            return real(path, flags, mode)
+        with mock.patch.object(tick_scan.os, "open", side_effect=fail_new):
+            lines = [ln for ln in tick_scan.raise_catalog_failures() if ln.startswith("operator-owed:")]
+        self.assertEqual(len(lines), 1)
+        self.assertIn(": hung", lines[0])
+
     def test_an_uncreatable_marker_directory_still_prints_the_line(self) -> None:
         """Pitch-inspection change 3."""
         self.record(catalog_event("2026-12-04T01:00:00Z"))

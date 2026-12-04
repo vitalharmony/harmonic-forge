@@ -162,14 +162,15 @@ def raise_catalog_failures() -> list[str]:
     except OSError as exc:
         problem = exc
     for key, line in owed:
-        if problem is None:
-            marker = _marker_dir() / hashlib.sha256(key.encode("utf-8")).hexdigest()
-            try:
-                os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            except FileExistsError:
-                continue
-            except OSError as exc:
-                problem = exc
+        # Post-verdict survivor: every outage tries its own marker, so an
+        # error on one never lets an outage already raised print again.
+        marker = _marker_dir() / hashlib.sha256(key.encode("utf-8")).hexdigest()
+        try:
+            os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            problem = exc
         lines.append(line)
     if problem is not None:
         lines.append(f"tick-scan: model-catalog raised state not recorded ({problem}); "
