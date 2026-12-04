@@ -86,6 +86,17 @@ something this skill already names, and **that re-derivation is the defect**,
 the same one `belt_mechanics.py`'s existence already eliminated one level
 down.
 
+**Which lines wake a lane (harmonic-forge#1713).** The belt stays a `Monitor`
+with main's lifecycle; it filters only what it streams. For Lanes 2 and 3 a
+`left-queue-for-<lane>` line streams only while the session's task list holds an
+open entry for the issue (or it was offered within the re-offer window), and a
+branch-ahead line only while an open entry for it names another lane as owner
+(or is `in_progress`); the rest goes to stderr. An unreadable task list
+streams, and no other line kind is ever filtered. Ending the 30-minute expiry
+wake (the issue's original AC1) moved to a follow-up that adopts a plugin
+monitor; the epoch-1 one-shot watcher was dropped (operator D5, sticky-wicket
+scope cut).
+
 **Arming is one mechanism per half, never four.** The belt is a `Monitor` on
 the command below; the suspenders are `/loop` (further down). `CronCreate` and
 a hand-written poller script are neither — arming either of them alongside a

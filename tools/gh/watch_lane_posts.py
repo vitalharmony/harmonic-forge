@@ -189,6 +189,15 @@ The exact tool calls a lane makes to arm (this Monitor command, plus the
 PreToolUse hook (`tools/hooks/enforce_belt_arming.py`) denies any other
 arming call (harmonic-forge#659).
 
+**Line-kind filter (harmonic-forge#1713 AC2/AC3).** For Lanes 2 and 3 a
+`left-queue-for-<lane>` line streams only while the session's task list holds
+an open entry for the issue (or the issue was offered within the re-offer
+window), and a branch-ahead line only while an open entry for it names another
+lane as owner (or is `in_progress`); otherwise both go to stderr. An unreadable
+task list streams the line, and every other line kind is never filtered. A
+branch-ahead notice routed to stderr is not recorded as announced, and each
+belt keeps its own notice store, seeded once from the per-lane one.
+
 `--queue-for`, `--worktrees`/`--all-worktrees`, and `--repo`/`--issues` may
 be combined; the watched set is their union, re-derived every cycle. The one
 rejected combination is `--issues` with more than one repo -- an issue number
@@ -226,7 +235,7 @@ import sys
 import time
 from time import monotonic as _monotonic
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -2072,10 +2081,32 @@ def _notice_lane(queue_for: str | None) -> str:
     return f"l{digit.group(1)}" if digit else (queue_for or "none")
 
 
-def _branch_notices_path(lane: str) -> Path:
-    """One notice store per lane: every lane's watcher reads and writes its own, so
-    Lane 1's belt announcing a HEAD never silences Lane 2's."""
+def _branch_notices_path(lane: str, workspace: str | None = None, scope: str = "all") -> Path:
+    """One notice store per belt (lane, workspace, scope), named by
+    `belt_heartbeat.key`, so Lane 1's belt announcing a HEAD never silences Lane 2's,
+    and two repo-scoped belts of one lane never prune each other's keys as out of
+    scope (harmonic-forge#1713 pass-2 #2)."""
+    if _belt_heartbeat is not None:
+        name = _belt_heartbeat.key(lane, workspace or "none", scope)
+    else:
+        name = re.sub(r"[^A-Za-z0-9_-]", "_", f"{lane}-{workspace or 'none'}-{scope}")
+    return _BELT_STATE / f"branch-ahead-notified-{name}.json"
+
+
+def _legacy_notices_path(lane: str) -> Path:
+    """The per-lane store main used before per-belt stores (#1713 fix C). Read
+    only, to seed a belt's first store; never written or removed here, since a
+    sibling scoped belt seeds from it too."""
     return _BELT_STATE / f"branch-ahead-notified-{re.sub(r'[^A-Za-z0-9_-]', '_', lane) or 'none'}.json"
+
+
+def _in_scope(key: str, scope: str) -> bool:
+    """A notice key (`owner/repo#N|branch|head`) belongs to a belt of `scope`
+    (`all`, one `owner/repo`, or several joined by `+`)."""
+    if str(scope or "all").strip().lower() == "all":
+        return True
+    repo = key.split("#", 1)[0].lower()
+    return repo in {s.strip().lower() for s in str(scope).split("+")}
 
 
 def _load_notices(path: Path) -> dict[str, str]:
@@ -2097,6 +2128,9 @@ def branch_ahead_lines(
     resolutions: list[tuple[str, tuple[str, int] | None, str]],
     last_ahead: dict[str, str | None],
     notices_path: Path | None = None,
+    route: "Callable[[list[str]], list[str]] | None" = None,
+    legacy_path: Path | None = None,
+    scope: str = "all",
 ) -> list[str]:
     """One poll cycle's worth of AC4 output lines, factored out of `main()`
     (harmonic-forge#583 preclose finding) so this is directly unit-testable
@@ -2114,11 +2148,26 @@ def branch_ahead_lines(
     harmonic-forge#1393: a notice is keyed by `(repo, issue, branch, HEAD sha)` and
     emitted once per key, not once per report string. With `notices_path` the
     announced keys persist across watcher restarts and are pruned when their
-    worktree is no longer resolved (branch gone or issue closed)."""
+    worktree is no longer resolved (branch gone or issue closed).
+
+    harmonic-forge#1713 preclose 8: with `route` (`main()` passes the AC2
+    line-kind rule), the candidates are routed BEFORE anything is recorded, and
+    only the lines `route` returns (the ones that stream) are recorded as
+    announced, in `last_ahead` and in the notice store. A notice routed to the
+    log stays unannounced, so a later poll, in this run or a re-armed one,
+    streams it once the lane holds an entry that makes it owed. Returns the
+    lines to print."""
     lines: list[str] = []
     notified = _load_notices(notices_path) if notices_path is not None else {}
     changed = False
+    # Epoch-1 sticky-wicket PATCH fix C: a belt's first store is seeded from
+    # the per-lane store main wrote, keeping only this belt's keys, and written
+    # once, so a HEAD announced before the rename is not announced again.
+    if notices_path is not None and legacy_path is not None and not notices_path.exists():
+        notified = {k: v for k, v in _load_notices(legacy_path).items() if _in_scope(k, scope)}
+        changed = True
     current_paths: set[str] = set()
+    candidates: list[tuple[str, str, str]] = []
     for path, pair, _reason in resolutions:
         current_paths.add(path)
         if pair is None:
@@ -2134,6 +2183,17 @@ def branch_ahead_lines(
         if last_ahead.get(path) == key or key in notified:
             last_ahead[path] = key
             continue
+        candidates.append((report, path, key))
+    reports = [report for report, _path, _key in candidates]
+    streamed = route(reports) if route is not None else reports
+    remaining = list(streamed)
+    for report, path, key in candidates:
+        if report not in remaining:
+            # Routed to the log: not announced. Forget any earlier key for this
+            # path so the next poll judges it again.
+            last_ahead.pop(path, None)
+            continue
+        remaining.remove(report)
         lines.append(report)
         last_ahead[path] = key
         if notices_path is not None:
@@ -2844,8 +2904,15 @@ def queue_cycle(
     session: "tuple[int | None, int | None]" = (None, None),
     tick: "TickLog | None" = None,
     now_ts: float | None = None,
+    recent_retracted: "set[tuple[str, int]] | None" = None,
 ) -> tuple[dict[tuple[str, int], str], list[str], set[str]]:
     """One `--queue-for` poll across every repo: `(queue, lines, ok_repos)`.
+
+    harmonic-forge#1713 preclose 3: with `recent_retracted` (a set the caller
+    owns), every retracted item whose offer record was written less than
+    `REOFFER_INTERVAL_S` ago is added to it, read before the record is removed,
+    so the caller can route that retraction as held: the lane was told about the
+    item recently and may not have written its task entry yet.
 
     Extracted from `main()`'s loop by harmonic-forge#596's preclose finding.
     Every runtime behavior below was previously reachable only through the
@@ -3051,6 +3118,13 @@ def queue_cycle(
         else:
             lines.append(retraction)
         if offers is not None:
+            if recent_retracted is not None and lane != "l1":
+                # Read before the record is consumed (preclose 3): a malformed or
+                # future-dated `offered_at` counts as recent, the waking direction.
+                record = offers.get((repo, issue))
+                offered = OfferState._ts((record or {}).get("offered_at")) if record else None
+                if record is not None and (offered is None or when - offered < REOFFER_INTERVAL_S):
+                    recent_retracted.add((repo, issue))
             offers.remove((repo, issue))
 
     # harmonic-forge#600 AC1. A belt event that lands during a live batch used
@@ -3453,6 +3527,164 @@ def _acquire_belt_lock(lock_name: str, workspace_lock: str | None = None):
     return fh
 
 
+def current_session_id() -> str:
+    """This lane session's Claude Code session id (`CLAUDE_CODE_SESSION_ID`),
+    or "" when unknown. The same value `tasklist_owed.session_id` reads."""
+    return (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
+
+
+#: harmonic-forge#1713 AC2: the two line kinds the task-list rule governs.
+#: `queue_cycle` writes the first; `branch_ahead_without_completion` writes the
+#: second in every shape `_since_completion` returns, and `main()` routes that
+#: function's output by kind (`kind=BRANCH_AHEAD`), not by this pattern, so a
+#: new wording there can only ever stream (preclose 1). The pattern serves a
+#: caller that passes no kind.
+_LEFT_QUEUE_LINE_RE = re.compile(r"^(?P<repo>\S+)#(?P<issue>\d+) left-queue-for-l[123]$")
+_BRANCH_AHEAD_LINE_RE = re.compile(
+    r"^(?P<repo>\S+)#(?P<issue>\d+) branch \S+ (?:is \d+ commits? ahead of origin/main "
+    r"with no completion posted|has (?:\d+ commits? after|rework since) its last completion)$")
+_ISSUE_PREFIX_RE = re.compile(r"^(?P<repo>\S+)#(?P<issue>\d+) ")
+_OWNER_LANE_RE = re.compile(r"^(?:lane|l)([123])$", re.IGNORECASE)
+#: The `kind` `route_owed_lines` takes for `branch_ahead_lines`' output.
+BRANCH_AHEAD = "branch-ahead"
+
+#: harmonic-forge#1713 preclose 7: Claude Code's per-process session record,
+#: `<pid>.json` holding `pid` and `sessionId`.
+CLAUDE_SESSIONS_DIR = Path.home() / ".claude" / "sessions"
+
+
+def verified_session_id() -> str | None:
+    """The lane session whose task list a run may judge AC2 against, or None.
+
+    harmonic-forge#1713 preclose 7. A belt process inherits
+    `CLAUDE_CODE_SESSION_ID` once, at launch, and a `/clear` moves the
+    conversation to a new session id under the same `claude` process, so the
+    launch id can name a task directory (`~/.claude/tasks/<launch id>`) that
+    still exists but is no longer the lane's list. Mechanism: the nearest
+    `claude` ancestor's own session record (`CLAUDE_SESSIONS_DIR/<pid>.json`),
+    which Claude Code rewrites with the current `sessionId` when the session
+    changes (checked live: a running process's record names a transcript begun
+    hours after the process started). The launch id is used only while that
+    record names it. A missing ancestor, a missing, unparseable or foreign
+    record, or a record naming another session returns None, which the caller
+    reads as an unreadable list and streams (AC2: fail toward waking). Read on
+    every routing call, so a `/clear` mid-run takes effect at the next poll."""
+    launch = current_session_id()
+    if not launch:
+        return None
+    pid = _nearest_session_pid()
+    if pid is None:
+        return None
+    try:
+        record = json.loads((CLAUDE_SESSIONS_DIR / f"{pid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("pid") != pid:
+        return None
+    return launch if str(record.get("sessionId") or "") == launch else None
+
+
+def _session_task_entries(session: str | None = None) -> list[dict] | None:
+    """The lane session's task entries through `tasklist_owed`'s own reader, or
+    None when they cannot be judged: no module, no verified current session
+    (`verified_session_id`, used when `session` is None), no store
+    (`task_store` -> None: no session id, or a shared list), or any read error."""
+    if _tasklist_owed is None:
+        return None
+    try:
+        sid = verified_session_id() if session is None else session
+        if not sid:
+            return None
+        store, _why = _tasklist_owed.task_store(sid)
+        if store is None:
+            return None
+        return _tasklist_owed.read_entries(store.name, store.parent)
+    except Exception:  # noqa: BLE001 -- unreadable streams the line (AC2)
+        return None
+
+
+def _owner_lane(entry: dict) -> str | None:
+    metadata = entry.get("metadata")
+    owner = metadata.get("owner") if isinstance(metadata, dict) else None
+    match = _OWNER_LANE_RE.match(str(owner or "").strip())
+    return match.group(1) if match else None
+
+
+def line_streams(line: str, lane: str, entries: list[dict] | None,
+                 kind: str | None = None,
+                 held: "set[tuple[str, int]] | frozenset" = frozenset()) -> bool:
+    """harmonic-forge#1713 AC2/AC3: whether one stdout line reaches the stream.
+
+    Only two line kinds are judged. A branch-ahead line is judged in every
+    lane; a left-queue line only in Lanes 2 and 3, since Lane 1's retractions
+    already go to stderr upstream (harmonic-forge#1393; epoch-2 pass-1 #1:
+    that reason never covered Lane 1's branch-ahead lines). A
+    `left-queue-for-<lane>` line streams when `entries` holds an open entry for
+    its issue, or when its `(repo, issue)` is in `held` (offered recently, so
+    the lane may not have written its entry yet: preclose 3); a branch-ahead
+    line when an open entry for it names another lane as `metadata.owner` (`l1`
+    and `lane1` alike). `kind=BRANCH_AHEAD` marks the line a branch-ahead line
+    whatever its wording. Never filtered: any other line (`queued-for-*`,
+    comment-watch, `afk-idle-cutoff`), any line for an issue with an
+    `in_progress` entry, and any line when `entries` is None (unreadable) or its
+    key cannot be resolved."""
+    digit = re.fullmatch(r"[lL]?([123])", (lane or "").strip())
+    if not digit or entries is None or _tasklist_owed is None:
+        return True
+    if kind == BRANCH_AHEAD:
+        left = None
+        match = _ISSUE_PREFIX_RE.match(line)
+    else:
+        left = _LEFT_QUEUE_LINE_RE.match(line)
+        match = left or _BRANCH_AHEAD_LINE_RE.match(line)
+    if match is None or (left and digit.group(1) == "1"):
+        return True
+    if left and (match.group("repo"), int(match.group("issue"))) in held:
+        return True
+    try:
+        key = _tasklist_owed.key_for(match.group("repo"), int(match.group("issue")))
+        held = _tasklist_owed.open_entries(entries, key) if key else None
+    except Exception:  # noqa: BLE001 -- cannot judge: stream
+        return True
+    if held is None:
+        return True
+    if any(e.get("status") == "in_progress" for e in held):
+        return True
+    if left:
+        return bool(held)
+    return any(_owner_lane(e) not in (None, digit.group(1)) for e in held)
+
+
+def route_owed_lines(lines: list[str], lane: str, tick: "TickLog | None" = None,
+                     session: str | None = None, kind: str | None = None,
+                     held: "set[tuple[str, int]] | frozenset" = frozenset()) -> list[str]:
+    """The lines that stream; every other line goes to stderr and the tick
+    record (harmonic-forge#1713 AC2). The task
+    list is read once per call, and only when a governed line is present; with
+    `session` None it is the verified current session's (`verified_session_id`).
+    `kind` and `held` are `line_streams`'.
+
+    The first-arm `PRIMED` line is never routed here: it names owed markers
+    (harmonic-forge#697 AC4), so it reaches stdout as on main (pitch-inspection
+    of the epoch-2 scope cut; epoch-0 pass-2 #7 objected only under the dropped
+    one-shot watcher)."""
+    if not lines:
+        return []
+    if kind != BRANCH_AHEAD and not any(
+            _LEFT_QUEUE_LINE_RE.match(text) or _BRANCH_AHEAD_LINE_RE.match(text) for text in lines):
+        return list(lines)
+    entries = _session_task_entries(session)
+    streamed: list[str] = []
+    for line in lines:
+        if line_streams(line, lane, entries, kind=kind, held=held):
+            streamed.append(line)
+            continue
+        print(f"[watch_lane_posts] to log, no owed task entry: {line}", file=sys.stderr)
+        if tick is not None:
+            tick.actions_taken.append(f"line-to-log {line.split(' ', 1)[0]}")
+    return streamed
+
+
 def _check_git_staleness(
     parser: argparse.ArgumentParser, script_dir: Path | None = None
 ) -> None:
@@ -3753,6 +3985,8 @@ def _main() -> int:
         parser.error("--queue-for requires --repo or --account-repos")
     _belt_lock_entry = _enforce_canonical_belt(parser, args)
     _check_git_staleness(parser)
+    serving_lane = belt_lane(args.queue_for)
+    belt_scope = heartbeat_scope(args.repo, args.scope_repo)
     _belt_lock_handle = _acquire_belt_lock(  # noqa: F841
         _belt_lock_entry["lock"], _belt_lock_entry.get("workspace_lock"))
     # Union, not replacement: an explicitly named --worktrees path stays
@@ -4007,11 +4241,17 @@ def _main() -> int:
             #: likewise a local file read, never a GitHub call.
             store_read_at = dt.datetime.now(dt.timezone.utc)
             posted_candidates = read_queue_candidates(repos, mode)
+            recent_retracted: set[tuple[str, int]] = set()
             queue, lines, ok_repos = queue_cycle(
                 repos, mode, last_queue, now,
                 candidate_pairs=discovered | static_pairs | posted_candidates,
                 recorded_only=recorded_only, store_read_at=store_read_at,
-                offers=offers, session=offer_session, tick=tick)
+                offers=offers, session=offer_session, tick=tick,
+                recent_retracted=recent_retracted)
+            # harmonic-forge#1713 AC2: Lanes 2 and 3 hear a retraction only for
+            # an issue their task list holds, or one offered within the re-offer
+            # window (preclose 3); the rest goes to stderr.
+            lines = route_owed_lines(lines, serving_lane, tick, held=recent_retracted)
             if first_queue_report:
                 # Reports repos that ACTUALLY REPORTED, not len(argv). A run
                 # where every search failed used to print a line byte-identical
@@ -4065,7 +4305,16 @@ def _main() -> int:
         #: permanently "ahead" (main squash-merged their work). That is why
         #: `resolutions` is filtered through `drop_closed_targets` above --
         #: the filter, not an empty list, is what keeps this honest now.
-        ahead_lines = branch_ahead_lines(resolutions, last_ahead, _branch_notices_path(_notice_lane(args.queue_for)))
+        # harmonic-forge#1713 AC2: a branch-ahead line streams to Lanes 2 and 3
+        # only when an open entry for the issue waits on another lane. Routed by
+        # kind inside `branch_ahead_lines`, so a logged notice is not recorded as
+        # announced (preclose 1, 8). The per-belt store is seeded once from the
+        # per-lane one (`legacy_path`).
+        ahead_lines = branch_ahead_lines(
+            resolutions, last_ahead,
+            _branch_notices_path(_notice_lane(args.queue_for), args.workspace, belt_scope),
+            route=lambda found: route_owed_lines(found, serving_lane, tick, kind=BRANCH_AHEAD),
+            legacy_path=_legacy_notices_path(_notice_lane(args.queue_for)), scope=belt_scope)
         for line in ahead_lines:
             print(line)
             sys.stdout.flush()
@@ -4141,7 +4390,6 @@ def _main() -> int:
             #: one failure this protocol cannot tolerate (DESIGN.md).
             print(f"[watch_lane_posts] tick log write failed: {exc}",
                   file=sys.stderr)
-        serving_lane = belt_lane(args.queue_for)
         write_poll_heartbeat(serving_lane, args.workspace, args.repo, args.deadline_seconds,
                              args.scope_repo)
         announce_afk_idle_cutoff(serving_lane, heartbeat_scope(args.repo, args.scope_repo),
