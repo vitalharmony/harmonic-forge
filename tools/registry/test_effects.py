@@ -559,7 +559,8 @@ class TestGateInputs(unittest.TestCase):
 
     def test_every_precheck_mode_carries_the_gate_fields(self):
         modes = list(effects.precheck_modes(REGISTRY))
-        self.assertEqual(len(modes), 6)
+        # harmonic-forge#1736 AC6: sticky_receipt.py record --operator-ruling is the seventh.
+        self.assertEqual(len(modes), 7)
         for tool, mode in modes:
             self.assertIn("precheck_form", mode, tool["path"])
         # Operator ruling 2026-11-19: preclose's FORCE modes are grant-guarded only.

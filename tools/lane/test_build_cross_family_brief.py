@@ -322,5 +322,113 @@ class _FakeCompletedProcess:
         self.stderr = stderr
 
 
+def _gate(cid, verdict, finding="x"):
+    return {"id": cid, "body": (f"## Lane 3 Gate Results — O35\n\n**Verdict:** {verdict} at `abc1234`.\n"
+                                f"**Finding:** {finding}\n**Next:** y\n\nHead-SHA: abc1234\n\n"
+                                "| TC1 | AC1 | FAIL | detail |\n| TC2 | AC2 | PASS | ok |\n\n"
+                                "Long narrative that must never be carried.\n\n"
+                                "<!-- l1-post v1; kind=gate-result; posted-by=LANE3 -->")}
+
+
+class TestStickyBrief(unittest.TestCase):
+    """harmonic-forge#1736 AC3/AC5: the repeat-fire brief."""
+
+    PREVIOUS = {"verdict": "PATCH", "through": 3,
+                "comment_url": "https://github.com/vitalharmony/x/issues/7#issuecomment-4"}
+
+    def _build(self, comments, **kw):
+        args = {"repo": "vitalharmony/x", "issue": 7, "head": "a" * 40, "through": 70,
+                "previous": self.PREVIOUS, "paths": ["tools/a.py"], "base": "b" * 40} | kw
+        return m.build_sticky(comments, **args)
+
+    def _thread(self):
+        return [_gate(1, "FAIL"), _gate(3, "FAIL"),
+                {"id": 4, "body": "## Sticky-wicket verdict\n\n**Verdict:** PATCH.\nnarrative"},
+                _gate(60, "FAIL"), _gate(70, "FAIL")]
+
+    def test_it_carries_lead_fields_and_failing_rows_only(self):
+        brief = self._build(self._thread())
+        self.assertIn(m.STICKY_ASSUMPTION, brief)
+        self.assertIn("**Finding:** x", brief)
+        self.assertIn("| TC1 | AC1 | FAIL | detail |", brief)
+        self.assertNotIn("| TC2 |", brief)
+        self.assertNotIn("Long narrative", brief)
+        self.assertIn("**Verdict:** PATCH.", brief)
+        self.assertIn("| 70 | gate | FAIL", brief)
+
+    def test_it_is_deterministic_and_stops_at_through(self):
+        later = self._thread() + [_gate(90, "FAIL", finding="later")]
+        self.assertEqual(self._build(self._thread()), self._build(list(reversed(later))))
+
+    def test_kc6_an_email_phone_or_foreign_url_refuses_the_brief(self):
+        for leak in ("someone@example.com", "call 503-555-0142", "https://example.com/x"):
+            with self.subTest(leak=leak), self.assertRaises(ValueError) as raised:
+                self._build(self._thread()[:-1] + [_gate(70, "FAIL", finding=leak)])
+            self.assertIn("line ", str(raised.exception))
+
+    def test_dates_ids_and_vitalharmony_urls_are_clean(self):
+        clean = ("on 2026-12-03 see issuecomment-7386741163 at "
+                 "https://github.com/vitalharmony/harmonic-forge/issues/1736")
+        self.assertEqual(m.redaction_matches(clean, "vitalharmony"), [])
+        self.assertEqual([k for _n, k, _m in m.redaction_matches(clean, "someone-else")], ["url"])
+
+    #: Reforge epoch 1 (AC5 amended): every shape the two passes raised.
+    MUST_REFUSE = ("1https://evil.example.com/x", "_https://pastebin.example.com/raw/abc_",
+                   "https://github.com/vitalharmony/x#https://evil.example.com/s",
+                   "docs.google.com/document/d/abc", "ftp://h/x", "see www.example.com/b",
+                   "at_https://evil.example.com/p?sig=a", "a [doc](https://evil.example.com/d) here",
+                   # Reforge pass-1 finding 5.
+                   "docs.google.com:443/document/d/abc", "x_pastebin.com/raw/abc", "pastebin.com./raw/abc",
+                   "10.0.0.5/admin", "https://github.com/vitalharmony/x?next=pastebin.com/raw/abc",
+                   "github.com/vitalharmony/r?u=www.evil.example.com/s", "//service.example/x")
+    MUST_PASS = ("tools/lane/build_cross_family_brief.py:277", "a" * 40, "issuecomment-7386741163",
+                 "on 2026-12-03", "github.com/vitalharmony/harmonic-forge/issues/1736",
+                 "[issuecomment-1](https://github.com/vitalharmony/harmonic-forge/issues/1#issuecomment-1)",
+                 "<https://github.com/vitalharmony/x>", "(https://github.com/vitalharmony/x).",
+                 "**Finding:** `tools/gh/sticky_receipt.py:613` fails", ".github/workflows/ci.yml",
+                 "version 1.2.3.4 of x", "sticky_receipt.py", "AC1/AC3 hold", "vitalharmony/hrse#12",
+                 "R-0381/D164")
+    #: Epoch-1 sticky PATCH: the allowlist reads the repository's own paths
+    #: at the PR base and head (`git ls-tree`); a path not in it is refused.
+    KNOWN = frozenset({"tools/lane/build_cross_family_brief.py", "tools/gh/sticky_receipt.py",
+                       ".github/workflows/ci.yml"})
+    #: Reforge epoch 1 pass 2, rows 3 and 4: every shape the denylist missed.
+    MUST_REFUSE_PASS_2 = ("example.xn--p1ai/share", "[2001:db8::5]/admin", "https:\\\\evil.example.com\\raw",
+                          "https://github.com/vitalharmony/x?u=evil.example.com%2Fs",
+                          "github.com/vitalharmony/../evil/x", "github.com/vitalharmony/x//evil.example.com/s",
+                          "evil.example.com?q=1", "user@host", "tools/not/in/the/tree.py",
+                          "tools/gh/sticky_receipt.py/../../etc/passwd")
+    PHONES = ("+44 20 7946 0958", "+49 30 901820", "+33(1)42.68.53.00")
+
+    def test_the_refuse_corpus_is_refused(self):
+        for text in self.MUST_REFUSE + self.MUST_REFUSE_PASS_2:
+            with self.subTest(text=text):
+                found = m.redaction_matches(text, "vitalharmony", self.KNOWN)
+                self.assertTrue({"url", "email"} & {k for _n, k, _m in found}, found)
+
+    def test_international_phones_are_refused(self):
+        for text in self.PHONES:
+            with self.subTest(text=text):
+                self.assertIn("phone", [k for _n, k, _m in m.redaction_matches(f"call {text}", "vitalharmony")])
+        # Post-verdict row 3: a + number joined to a word is refused too.
+        self.assertIn("phone", [k for _n, k, _m in m.redaction_matches("call+1234567", "vitalharmony")])
+
+    def test_the_pass_corpus_passes(self):
+        for text in self.MUST_PASS:
+            with self.subTest(text=text):
+                self.assertEqual(m.redaction_matches(text, "vitalharmony", self.KNOWN), [])
+
+    def test_a_repository_path_passes_only_when_known(self):
+        text = "`tools/gh/sticky_receipt.py:613` fails"
+        self.assertEqual(m.redaction_matches(text, "vitalharmony", self.KNOWN), [])
+        self.assertEqual([k for _n, k, _m in m.redaction_matches(text, "vitalharmony")], ["url"])
+
+    def test_build_sticky_allows_its_own_changed_paths(self):
+        """The changed paths it lists are always known, with or without ls-tree."""
+        text = m.build_sticky([], repo="vitalharmony/harmonic-forge", issue=1, head="a" * 40, through=0,
+                              previous=None, paths=["tools/new/file.py"], base="b" * 40)
+        self.assertIn("tools/new/file.py", text)
+
+
 if __name__ == "__main__":
     unittest.main()

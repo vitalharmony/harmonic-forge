@@ -213,6 +213,10 @@ these is fatal to your pass.
    mechanism: it converts a known gap into a false assurance.
 4. **Do not retry.** The call does not get its own retry budget and does not
    extend your ONE pass.
+
+One exception: a sticky-wicket repeat fire (harmonic-forge#1736) has no
+in-family fallback. A call that does not return a usable verdict writes a
+`refused` entry, and the operator's ruling is the only way past it.
 <!-- /R-0360 -->
 
 The fallback model is the one you are already running as. There is no second
@@ -220,7 +224,10 @@ process to launch; the fallback is your own read, correctly labelled.
 
 ## What the branch never becomes
 
-Advisory only. No cross-family result authorizes a closure, a merge, or a
-PASS. You post nothing yourself — the calling session posts one comment
+Advisory only, with one exception. No cross-family result authorizes a
+closure, a merge, or a PASS. The exception is the sticky-wicket repeat fire
+(harmonic-forge#1736): Lane 1's main session makes that call, and Astra's
+verdict binds the receipt that clears the refusal, with the operator as its
+only fallback. You post nothing yourself — the calling session posts one comment
 carrying your verdict and the cross-family evidence together, and there is no
 channel by which anyone requests a re-run.

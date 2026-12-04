@@ -1982,6 +1982,14 @@ class TestEnvelopeBinding(unittest.TestCase):
         self.assertRegex(binding["called_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertRegex(binding["call_id"], self.UUID)
 
+    def test_the_binding_carries_the_briefs_sha256(self):
+        """harmonic-forge#1736 AC3: the brief's sha256 is stamped, argv unchanged."""
+        import hashlib  # noqa: PLC0415
+        result = self._run("--cwd", str(self.repo), "--issue", "F1736")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        binding = parse_envelopes(result.stdout)[-1]["binding"]
+        self.assertEqual(binding["brief_sha256"], hashlib.sha256(self.brief.read_bytes()).hexdigest())
+
     def test_two_calls_get_two_call_ids(self):
         ids = {parse_envelopes(self._run("--cwd", str(self.repo)).stdout)[-1]["binding"]["call_id"]
                for _ in range(2)}

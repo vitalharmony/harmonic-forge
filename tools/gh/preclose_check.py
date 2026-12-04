@@ -74,6 +74,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 # gate's reviewed family allowlist, not a second pin of its own.
 from model_tier_gate import claude_model_is_high  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lane"))
+# harmonic-forge#1736 AC3: the envelope validators live in one shared module,
+# read back here under their old names, so preclose's behavior is unchanged.
+from xf_envelope import (  # noqa: E402
+    claude_blocks as _claude_blocks,
+    claude_verify_trace as _claude_verify_trace,
+    codex_verify_trace as _codex_verify_trace,
+    digest as envelope_digest,
+    normalized_issue as _normalized_issue,
+    records as _envelope_records,
+    require_recorded as require_recorded_envelope,
+    stamp_epoch as _stamp_epoch,
+)
+
 # A change under any of these runs on every session, every commit, or every
 # gate -- so its failure mode is silent and total rather than local.
 HIGH_BLAST_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -524,114 +538,7 @@ def compute_provenance(envelope: str | None, not_triggered: bool,
     return label
 
 
-def _envelope_records(path: str) -> list[dict]:
-    """Every JSON object in the envelope file, in order (one per call record).
-    Refuses an unreadable, empty or unparsable file."""
-    try:
-        text = Path(path).read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise SystemExit(f"preclose-check: cross-family envelope is unreadable: {exc}")
-    if not text:
-        raise SystemExit("preclose-check: cross-family envelope is empty")
-    decoder = json.JSONDecoder()
-    envelopes = []
-    index = 0
-    while index < len(text):
-        while index < len(text) and text[index].isspace():
-            index += 1
-        if index >= len(text):
-            break
-        try:
-            value, index = decoder.raw_decode(text, index)
-        except ValueError:
-            raise SystemExit("preclose-check: cross-family envelope is missing or unparsable")
-        if not isinstance(value, dict):
-            raise SystemExit("preclose-check: cross-family envelope is missing or unparsable")
-        envelopes.append(value)
-    return envelopes
-
-
-def require_recorded_envelope(path: str) -> None:
-    """A recorded envelope must match a real call record, a fallback included
-    (required, or run though not required: harmonic-forge#1641)."""
-    envelopes = _envelope_records(path)
-    valid = True
-    for item in envelopes:
-        status = item.get("status")
-        if not isinstance(status, str):
-            valid = False
-            break
-        if status == "ok":
-            report = item.get("report")
-            if not isinstance(report, dict) or not isinstance(report.get("assumptions"), list) or not report["assumptions"]:
-                valid = False
-                break
-            native = item.get("native")
-            if (item.get("posture") != "verify" or item.get("exit_code") != 0
-                    or item.get("caller_family") == item.get("target_family")
-                    or item.get("target_family") != item.get("family")
-                    or not ((item.get("family") == "codex" and _codex_verify_trace(native))
-                            or (item.get("family") == "claude" and _claude_verify_trace(native, item.get("verify_model"))))):
-                valid = False
-                break
-        elif not isinstance(item.get("exit_code"), int):
-            valid = False
-            break
-    if not envelopes or not valid:
-        raise SystemExit("preclose-check: cross-family envelope is missing or unparsable")
-
-
-def envelope_digest(path: str) -> str:
-    """The sha256 of the envelope's canonical form (harmonic-forge#1641; made
-    canonical by harmonic-forge#1699 AC4): each record as sorted, compact JSON,
-    joined by newlines, so a whitespace-only change does not alter it."""
-    canonical = "\n".join(json.dumps(record, sort_keys=True, separators=(",", ":"))
-                          for record in _envelope_records(path))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 _BINDING_FIX = "re-run the cross-family call with `--cwd` at the implementation worktree at {head}"
-
-
-def _stamp_epoch(value: object) -> float | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
-            tzinfo=timezone.utc).timestamp()
-    except ValueError:
-        return None
-
-
-_ISSUE_KEY = re.compile(r"^([A-Za-z])(\d{1,9})$")
-_ISSUE_QUALIFIED = re.compile(r"^([\w.-]+/[\w.-]+)#(\d{1,9})$")
-
-
-def _normalized_issue(value: object) -> str | None:
-    """`owner/repo#N` lowercased, or None: the same forms `attrib.normalize_issue`
-    accepts (a qualified ref, or a prefix key resolved through
-    `rules/lane-shorthand.md`), read here through the core shorthand parser so
-    this core module imports no operator file (harmonic-forge#1524)."""
-    if value is None or value == "":
-        return None
-    text = str(value).strip()
-    # The number is compared as an integer, so `F001699` and `...#001699` are
-    # issue 1699 (harmonic-forge#1699 pass 1).
-    qualified = _ISSUE_QUALIFIED.match(text)
-    if qualified:
-        return f"{qualified.group(1)}#{int(qualified.group(2))}".lower()
-    key = _ISSUE_KEY.match(text)
-    if not key:
-        return None
-    hooks = str(Path(__file__).resolve().parent.parent / "hooks")
-    if hooks not in sys.path:
-        sys.path.insert(0, hooks)
-    import expand_lane_shorthand as els  # noqa: PLC0415
-    doc = Path(__file__).resolve().parents[2] / "rules" / "lane-shorthand.md"
-    repo, _account = els.parse_repo_prefixes(doc.read_text(encoding="utf-8")).get(
-        key.group(1).upper(), ("", ""))
-    repo = els.STRIP_MARKDOWN.sub("", repo).strip()
-    return f"{repo}#{int(key.group(2))}".lower() if "/" in repo else None
 
 
 def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: dict | None, *,
@@ -750,53 +657,6 @@ def refuse_reused_envelope(prior: dict | None, digest: str, skip: bool = False) 
                 f"preclose-check: this cross-family envelope (sha256 {digest[:12]}) was already "
                 f"recorded on pass {number} at {str(entry.get('sha'))[:12]}; a pass needs its own "
                 "cross-family call. Nothing recorded.")
-
-
-def _codex_verify_trace(native: object) -> bool:
-    return (isinstance(native, list)
-            and any(record.get("type") == "thread.started" for record in native if isinstance(record, dict))
-            and any(isinstance(record, dict) and record.get("type") == "item.completed"
-                    and isinstance(record.get("item"), dict)
-                    and record["item"].get("type") == "agent_message" for record in native))
-
-
-def _claude_blocks(event: dict, kind: str) -> list[dict]:
-    message = event.get("message")
-    blocks = message.get("content") if isinstance(message, dict) else []
-    return [block for block in blocks if isinstance(block, dict) and block.get("type") == kind] if isinstance(blocks, list) else []
-
-
-def _claude_verify_trace(native: object, verify_model: object) -> bool:
-    # harmonic-forge#939: any high-tier Claude reviewer (Opus or Fable), since
-    # the run passes `--model opus` and records the model its init reports.
-    if (not isinstance(native, list) or not isinstance(verify_model, str)
-            or not verify_model.startswith("claude-") or not claude_model_is_high(verify_model)):
-        return False
-    inits = [event for event in native if isinstance(event, dict)
-             and event.get("type") == "system" and event.get("subtype") == "init"]
-    if len(inits) != 1:
-        return False
-    init = inits[0]
-    if (not isinstance(init.get("tools"), list) or init["tools"] != ["Glob", "Grep", "Read"]
-            or init.get("mcp_servers") != [] or init.get("model") != verify_model):
-        return False
-    uses: set[str] = set()
-    results: set[str] = set()
-    for event in native:
-        if not isinstance(event, dict):
-            continue
-        use_blocks = _claude_blocks(event, "tool_use")
-        for block in use_blocks:
-            if block.get("name") in {"Read", "Grep"} and isinstance(block.get("id"), str):
-                uses.add(block["id"])
-        result_blocks = _claude_blocks(event, "tool_result")
-        for block in result_blocks:
-            ident = block.get("tool_use_id")
-            if isinstance(ident, str) and not block.get("is_error", False):
-                results.add(ident)
-    return bool(uses & results) and any(isinstance(event, dict) and event.get("type") == "result"
-                                        and event.get("subtype") == "success"
-                                        and isinstance(event.get("result"), str) for event in native)
 
 
 def load_findings(path: str) -> list:

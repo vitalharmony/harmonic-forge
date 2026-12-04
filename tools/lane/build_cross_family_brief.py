@@ -43,10 +43,13 @@ caller obligation stated in the agent prose -- not a guarantee claimed here.
 from __future__ import annotations
 
 import argparse
+import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
 
 _HEADER = """# Cross-family review brief
 
@@ -256,6 +259,177 @@ def build(
     return "".join(parts)
 
 
+# --- harmonic-forge#1736: the sticky-wicket repeat-fire brief ------------------
+
+#: The one decisive assumption a repeat-fire call is asked (AC3). `refuted` is
+#: PATCH, `confirmed` is REFORGE, `uncheckable` goes to the operator (AC6).
+STICKY_ASSUMPTION = ("The non-PASS rounds since the previous sticky-wicket verdict share a root "
+                     "cause with the rounds before it.")
+
+_LEAD = re.compile(r"^\s*\*\*(Finding|Summary|Ruling|Verdict)\b[^*\n]*\*\*.*$")
+_FAILING_TC = re.compile(r"^\s*\|.*\bFAIL\b.*\|\s*$")
+#: AC5 redaction backstop (operator D148, option b): refuse, never redact.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+#: Date-safe: three-three-four digit groups with separators, so an ISO date
+#: (four-two-two) or a bare comment id never matches; or, epoch-1 sticky
+#: PATCH, any `+` followed by seven or more digits with separators, wherever
+#: it stands (post-verdict row 3: `call+1234567` is refused too).
+_PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])"
+                    r"|\+\d(?:[ .()-]*\d){6,}")
+#: Epoch-1 sticky PATCH: an allowlist, not a denylist of host shapes. A line
+#: is split on whitespace and markdown link delimiters; a token holding any of
+#: `/ \ @ % ?` (or a `www.` host) is refused unless it is a path in the
+#: repository at the PR's base or head (with an optional `:line`), a
+#: github.com/<owner> link with no `..`, `?`, `%` or second `//`, or plain
+#: words joined by `/` (`AC1/AC3`, `owner/repo#12`) with no `.` or `:`, which
+#: no host has. Named residual (AC5): a bare host or IP with no path.
+_SPLIT = re.compile(r"\s+|\]\(|[()<>]")
+_TRIM = "`'\".,;:!?*_[]{}"
+_SUSPECT = re.compile(r"[/\\@%?]|www\.", re.I)
+_WORDS = re.compile(r"[A-Za-z0-9_#-]+(?:/[A-Za-z0-9_#-]+)+")
+_LINE = re.compile(r"(?::\d+(?:-\d+)?)?")
+
+
+def _owner_link(token: str, owner: str) -> bool:
+    found = re.fullmatch(rf"(?:https://)?github\.com/{re.escape(owner)}(/[A-Za-z0-9._/#-]*)?", token, re.I)
+    rest = (found.group(1) or "") if found else ""
+    return bool(found) and ".." not in rest and "//" not in rest
+
+
+def _url_tokens(line: str, owner: str, known: frozenset[str]) -> list[str]:
+    found = []
+    for raw in _SPLIT.split(line):
+        # A leading `.` is kept: `.github/...` is a repository path.
+        token = raw.lstrip(_TRIM.replace(".", "")).rstrip(_TRIM)
+        if not token or not _SUSPECT.search(token):
+            continue
+        path = re.sub(r":\d+(?:-\d+)?$", "", token)
+        if path in known or _owner_link(token, owner) or _WORDS.fullmatch(token):
+            continue
+        found.append(token)
+    return found
+
+
+def redaction_matches(text: str, owner: str,
+                      known: frozenset[str] = frozenset()) -> list[tuple[int, str, str]]:
+    """`(line number, kind, match)` for every email, separated phone number,
+    or token naming a location that is not a repository path in ``known`` or
+    a ``github.com/<owner>`` link (the issue's own account, D148's
+    github.com/vitalharmony for every vitalharmony repo); empty means clean."""
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        for kind, pattern in (("email", _EMAIL), ("phone", _PHONE)):
+            found.extend((number, kind, m.group(0)) for m in pattern.finditer(line))
+        found.extend((number, "url", token) for token in _url_tokens(line, owner, known))
+    return found
+
+
+def lead_lines(body: str) -> list[str]:
+    """A lane post's lead fields (Finding, Summary, Ruling, Verdict) and a gate
+    report's failing test-case rows; never the rest of the comment (AC5)."""
+    return [line.rstrip() for line in (body or "").splitlines()
+            if _LEAD.match(line) or _FAILING_TC.match(line)]
+
+
+def _comment_id(url: str) -> int | None:
+    found = re.search(r"(?:issuecomment-|/issues/comments/)(\d+)", url or "")
+    return int(found.group(1)) if found else None
+
+
+def build_sticky(comments: list[dict], *, repo: str, issue: int, head: str, through: int,
+                 previous: dict | None, paths: list[str], base: str,
+                 known: frozenset[str] = frozenset()) -> str:
+    """The repeat-fire brief, a pure function of its inputs so `record` can
+    rebuild it byte for byte (AC3). Only comments up to ``through`` are read.
+    Raises ValueError naming every redaction match (AC5); nothing is written."""
+    import sticky_receipt  # noqa: PLC0415
+
+    window = sorted((c for c in comments if int(c.get("id") or 0) <= through),
+                    key=lambda c: int(c["id"]))
+    by_id = {int(c["id"]): c for c in window}
+    details = {cid: (verdict, sha) for cid, verdict, sha in sticky_receipt.gate_details(window)}
+    prev_through = int(previous.get("through") or 0) if previous else 0
+    prev_id = _comment_id(str(previous.get("comment_url") or "")) if previous else None
+    lines = ["# Sticky-wicket repeat-fire brief", "",
+             f"Issue {repo}#{issue}, PR branch head {head}, rounds through issuecomment-{through}.",
+             "You are reviewing this cold. Everything you need is below or in the repository at your",
+             "working directory.", "",
+             "## Design intent", "",
+             "Two consecutive non-PASS rounds fired the sticky-wicket breaker again on an issue that",
+             "already drew a sticky-wicket verdict. Decide whether the work keeps failing for the",
+             "same underlying reason (the approach is wrong) or for new, unrelated reasons.", "",
+             "## The question", "",
+             "Is the one assumption below true? Answer `confirmed`, `refuted` or `uncheckable`,",
+             "with the round ids and lines that decide it.", "",
+             "## Asserted assumptions -- one verdict each", "", f"1. {STICKY_ASSUMPTION}", "",
+             "## Rounds (oldest first)", "",
+             "| Comment | Kind | Result | Gated SHA | Since the previous verdict |",
+             "|---|---|---|---|---|"]
+    for cid, is_pass, kind in sticky_receipt.rounds(window):
+        verdict, sha = details.get(cid, (None, None))
+        result = verdict or ("PASS" if is_pass else "non-PASS")
+        lines.append(f"| {cid} | {kind} | {result} | {sha or '-'} | "
+                     f"{'yes' if cid > prev_through else 'no'} |")
+    lines += ["", "## The previous sticky-wicket verdict", ""]
+    if previous:
+        lines.append(f"Recorded {previous.get('verdict')} through issuecomment-{prev_through} "
+                     f"(issuecomment-{prev_id}).")
+        lines += lead_lines(str((by_id.get(prev_id) or {}).get("body") or ""))
+    else:
+        lines.append("None recorded.")
+    lines += ["", "## Lead fields of each round's post", ""]
+    for cid, _is_pass, _kind in sticky_receipt.rounds(window):
+        lead = lead_lines(str(by_id[cid].get("body") or ""))
+        lines += [f"### issuecomment-{cid}", ""] + (lead or ["(no lead fields)"]) + [""]
+    lines += ["## Where the evidence is", "",
+              "Resolve these from your working directory. A verdict without executed output is",
+              "discarded.", "",
+              f"- `git diff {base}...{head}`", f"- `git log --oneline {base}..{head}`", "",
+              "## Changed files", ""]
+    lines += [f"- `{path}`" for path in paths] or ["(none)"]
+    text = "\n".join(lines).rstrip() + "\n"
+    found = redaction_matches(text, repo.split("/", 1)[0], known | frozenset(paths))
+    if found:
+        raise ValueError("the sticky brief is not redaction-clean (AC5); nothing written: "
+                         + "; ".join(f"line {n}: {kind} {match!r}" for n, kind, match in found))
+    return text
+
+
+def sticky_inputs(repo: str, issue: int, head: str, through: int, repo_dir: str,
+                  base: str | None = None) -> dict:
+    """Everything `build_sticky` reads, fetched live: the thread, the receipt's
+    newest verdict through an earlier round, the merge base, the changed paths
+    and every path at the base and head commits. ``base`` is the PR's base
+    commit (epoch-1 sticky PATCH: an immutable commit, never the caller's
+    mutable ``origin/main`` ref); without it the CLI falls back to that ref."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
+    import sticky_receipt  # noqa: PLC0415
+
+    listed = sticky_receipt._gh_json(f"repos/{repo}/issues/{issue}/comments")
+    comments = listed if isinstance(listed, list) else []
+    receipt = sticky_receipt.read(repo, issue) or {}
+    earlier = [e for e in sticky_receipt.invocations(receipt)
+               if int(e.get("through") or 0) < through]
+    base = subprocess.run(["git", "-C", repo_dir, "merge-base", base or "origin/main", head],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    paths = subprocess.run(["git", "-C", repo_dir, "diff", "--name-only", f"{base}...{head}"],
+                           capture_output=True, text=True, check=True).stdout.split()
+    known: set[str] = set()
+    for commit in (base, head):
+        known.update(subprocess.run(["git", "-C", repo_dir, "ls-tree", "-r", "--name-only", commit],
+                                    capture_output=True, text=True, check=True).stdout.splitlines())
+    return {"comments": comments, "previous": earlier[-1] if earlier else None,
+            "base": base, "paths": sorted(paths), "known": frozenset(known)}
+
+
+def sticky_brief(repo: str, issue: int, head: str, through: int, repo_dir: str,
+                 base: str | None = None) -> str:
+    got = sticky_inputs(repo, issue, head, through, repo_dir, base)
+    return build_sticky(got["comments"], repo=repo, issue=issue, head=head, through=through,
+                        previous=got["previous"], paths=got["paths"], base=got["base"],
+                        known=got["known"])
+
+
 def _read_artifacts(paths: list[str]) -> list[tuple[str, str]]:
     artifacts = []
     for raw in paths:
@@ -284,7 +458,31 @@ def main(argv: list[str] | None = None) -> int:
                              "repeatable. Refused if it is not on the positive "
                              "allowlist, in which case no brief is written.")
     parser.add_argument("--out", required=True, help="path to write the brief to")
+    parser.add_argument("--sticky", action="store_true",
+                        help="build the sticky-wicket repeat-fire brief (harmonic-forge#1736) "
+                             "from --repo/--issue/--head/--through instead of the flags above")
+    parser.add_argument("--repo", help="--sticky: owner/repo")
+    parser.add_argument("--issue", type=int, help="--sticky: the issue number")
+    parser.add_argument("--head", help="--sticky: the issue's PR branch head SHA")
+    parser.add_argument("--through", type=int, help="--sticky: the newest round's comment id")
+    parser.add_argument("--repo-dir", default=".", help="--sticky: a checkout holding --head")
     args = parser.parse_args(argv)
+
+    if args.sticky:
+        missing = [flag for flag, value in (("--repo", args.repo), ("--issue", args.issue),
+                                            ("--head", args.head), ("--through", args.through))
+                   if not value]
+        if missing:
+            print(f"build_cross_family_brief: --sticky needs {', '.join(missing)}", file=sys.stderr)
+            return 2
+        try:
+            brief = sticky_brief(args.repo, args.issue, args.head, args.through, args.repo_dir)
+        except (ValueError, subprocess.CalledProcessError) as exc:
+            print(f"build_cross_family_brief: {exc}", file=sys.stderr)
+            return 2
+        Path(args.out).write_text(brief)
+        print(args.out)
+        return 0
 
     evidence_run_results = []
     for cmd in args.evidence_run:

@@ -2003,7 +2003,7 @@ id = "R-0236"
 file = "3-lane-protocol.md"
 anchor = "Cross-lane thrashing — the \"sticky wicket\" circuit breaker"
 statement = "Two consecutive FAIL/declined-completion verdicts on the same issue trigger the sticky-wicket subagent — countable, not a vibe check."
-text_sha = "4d045c934a2c714d"
+text_sha = "fbee1895d4646f02"
 hooks = []
 
 [[rule]]
@@ -2397,7 +2397,7 @@ id = "R-0360"
 file = "rules/cross-family-review.md"
 anchor = "when-the-call-does-not-run"
 statement = "When the cross-family call does not run, the review completes on the in-family read, says so with the failure quoted, is labelled in-family fallback rather than cross-family, and is not retried."
-text_sha = "780ce3f5516c086d"
+text_sha = "32fc55f6ef2ca89c"
 hooks = []
 
 [[rule]]

@@ -1696,6 +1696,18 @@ count. One exemption (harmonic-forge#1019):
 two BLOCKED results at one Head-SHA, the third-newest not also BLOCKED there, do
 not refuse an AE or sweep on that same SHA and do not wake the belt; a rework,
 handoff or ready-for-l3 after them still refuses.
+**A repeat fire is Astra's to decide (harmonic-forge#1736).** When the receipt
+already holds a verdict through an earlier round, the new pair is a repeat: the
+belt emits `owes=sticky-wicket-xf`, and only Astra's binding cross-family
+verdict or the operator's ruling covers it, never a second same-family verdict.
+Lane 1 runs the sticky-wicket agent for its own read, then runs
+`sticky_receipt.py record --xf` in the background: it builds the brief, binds
+the round with a pending entry, and makes Astra's verify call itself, so the
+round's first call is its verdict. Lane 1 posts that verdict and attaches it
+with `record --attach`, and only then does it cover the round. The one
+decisive assumption's `refuted` is PATCH and `confirmed` is REFORGE; a failed
+call or `uncheckable` writes a `refused` entry, and only the operator's
+`FORCE <KEY> gate <refusal-id>` line releases `record --operator-ruling`.
 <!-- /R-0236 -->
 
 <!-- R-0237 -->
