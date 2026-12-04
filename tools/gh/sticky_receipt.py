@@ -44,6 +44,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -727,12 +728,14 @@ def _run_call(script: Path, args: list[str], astra: str) -> None:
     except subprocess.TimeoutExpired:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGTERM)
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=XF_KILL_GRACE_S)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+        # Post-verdict row 5: the group is killed after the grace whether or
+        # not its leader exited on SIGTERM, so no descendant that ignored the
+        # TERM is left able to write the envelope.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
 
 
 def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
@@ -789,10 +792,14 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
     # reaches the reviewer. A failed snapshot runs no call; the round is then
     # refused (no envelope) and the operator decides it.
     tree = work / "tree"
-    made = subprocess.run(["git", "-C", repo_dir, "worktree", "add", "--detach", str(tree), head],
-                          capture_output=True, text=True)
+    made = _snapshot(repo_dir, tree, head)
     try:
         if made.returncode == 0:
+            if not _claim_call(repo, issue, nonce):
+                # Post-verdict row 2: the snapshot outlived the deadline and
+                # another run finalized this round; no call is made after it.
+                return 1, (f"sticky-receipt: issuecomment-{through} was finalized while the snapshot "
+                           "was made; no Astra call was run")
             script = Path(__file__).resolve().parents[1] / "lane" / "cross_family_call.sh"
             _run_call(script, ["--caller", "claude", "--families", "2", "--posture", "verify",
                                "--brief", str(brief_path), "--cwd", str(tree), "--out", str(out),
@@ -800,8 +807,45 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
         return _finalize(repo, issue, through, nonce, str(out), astra, same_family, head=head)
     finally:
         if made.returncode == 0:
-            subprocess.run(["git", "-C", repo_dir, "worktree", "remove", "--force", str(tree)],
-                           capture_output=True, text=True)
+            _remove_snapshot(repo_dir, tree)
+
+
+def _snapshot(repo_dir: str, tree: Path, head: str) -> subprocess.CompletedProcess:
+    """The detached worktree of the PR head that Astra reads (D165)."""
+    return subprocess.run(["git", "-C", repo_dir, "worktree", "add", "--detach", str(tree), head],
+                          capture_output=True, text=True)
+
+
+def _claim_call(repo: str, issue: int, nonce: str) -> bool:
+    """Post-verdict row 2: under the lock, confirm this run's pending entry is
+    still pending and restart its deadline at the call, so the call's whole
+    timeout and kill grace lie inside it. False when another run finalized
+    the round while the snapshot was made."""
+    with receipt_lock():
+        receipt = read(repo, issue) or {}
+        for entry in receipt.get("refused") or []:
+            if isinstance(entry, dict) and entry.get("nonce") == nonce and entry.get("status") == "pending":
+                entry["recorded_at"] = _now()
+                _write(repo, issue, receipt)
+                return True
+    return False
+
+
+def _remove_snapshot(repo_dir: str, tree: Path) -> None:
+    """Post-verdict row 1: a failed `worktree remove` is never ignored. The
+    snapshot is this tool's own, so it is removed even when locked (`--force`
+    twice); if that still fails the tree is deleted by hand and its
+    registration pruned, and anything left is named on stderr."""
+    gone = subprocess.run(["git", "-C", repo_dir, "worktree", "remove", "--force", "--force", str(tree)],
+                          capture_output=True, text=True)
+    if gone.returncode == 0:
+        return
+    shutil.rmtree(tree, ignore_errors=True)
+    subprocess.run(["git", "-C", repo_dir, "worktree", "prune"], capture_output=True, text=True)
+    if tree.exists():
+        print(f"sticky-receipt: the snapshot {tree} could not be removed "
+              f"({gone.stderr.strip() or gone.returncode}); delete it and run `git worktree prune`",
+              file=sys.stderr)
 
 
 def _xf_dir() -> Path:

@@ -410,6 +410,8 @@ class TestStickyBrief(unittest.TestCase):
         for text in self.PHONES:
             with self.subTest(text=text):
                 self.assertIn("phone", [k for _n, k, _m in m.redaction_matches(f"call {text}", "vitalharmony")])
+        # Post-verdict row 3: a + number joined to a word is refused too.
+        self.assertIn("phone", [k for _n, k, _m in m.redaction_matches("call+1234567", "vitalharmony")])
 
     def test_the_pass_corpus_passes(self):
         for text in self.MUST_PASS:

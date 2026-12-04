@@ -272,9 +272,10 @@ _FAILING_TC = re.compile(r"^\s*\|.*\bFAIL\b.*\|\s*$")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 #: Date-safe: three-three-four digit groups with separators, so an ISO date
 #: (four-two-two) or a bare comment id never matches; or, epoch-1 sticky
-#: PATCH, any `+` followed by seven or more digits with separators.
+#: PATCH, any `+` followed by seven or more digits with separators, wherever
+#: it stands (post-verdict row 3: `call+1234567` is refused too).
 _PHONE = re.compile(r"(?<![\w-])(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])"
-                    r"|(?<![\w+])\+\d(?:[ .()-]*\d){6,}")
+                    r"|\+\d(?:[ .()-]*\d){6,}")
 #: Epoch-1 sticky PATCH: an allowlist, not a denylist of host shapes. A line
 #: is split on whitespace and markdown link delimiters; a token holding any of
 #: `/ \ @ % ?` (or a `www.` host) is refused unless it is a path in the

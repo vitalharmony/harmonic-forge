@@ -1017,6 +1017,61 @@ class RepeatFireTests(ReceiptHome):
         self.assertFalse(Path(self.call_cwd).exists(), "the snapshot is removed")
         self.assertNotIn(self.call_cwd, git("worktree", "list"))
 
+    def test_a_failed_snapshot_removal_is_cleaned_up_by_hand(self):
+        """Post-verdict row 1: a `worktree remove` that fails (here, a locked
+        worktree) never leaves the snapshot or its registration behind."""
+        import subprocess  # noqa: PLC0415
+
+        def lock():
+            subprocess.run(["git", "worktree", "lock", self.call_cwd], cwd=self.repo, check=True,
+                           capture_output=True)
+        self.during_call = lock
+        self.assertEqual(self.xf()[0], 0)
+        self.assertFalse(Path(self.call_cwd).exists())
+        listed = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=self.repo,
+                                capture_output=True, text=True).stdout
+        self.assertNotIn(self.call_cwd, listed)
+
+    def test_a_round_finalized_during_the_snapshot_gets_no_call(self):
+        """Post-verdict row 2: when another run finalizes the round while the
+        snapshot is made, this run makes no Astra call."""
+        real = sr._snapshot
+
+        def slow(repo_dir, tree, head):
+            made = real(repo_dir, tree, head)
+            receipt = sr.read(REPO, ISSUE)
+            for entry in receipt["refused"]:
+                if entry.get("through") == 70:
+                    entry["status"] = "no-envelope"
+            sr._write(REPO, ISSUE, receipt)
+            self.snapshot = tree
+            return made
+        with mock.patch.object(sr, "_snapshot", side_effect=slow):
+            status, message = self.xf()
+        self.assertEqual((status, self.calls), (1, 0), message)
+        self.assertIn("no Astra call was run", message)
+        self.assertFalse(self.snapshot.exists(), "the snapshot is still removed")
+
+    def test_the_deadline_restarts_when_the_call_starts(self):
+        """Post-verdict row 2: the call's timeout and grace lie inside the
+        pending entry's deadline, however long the snapshot took."""
+        real = sr._snapshot
+        seen = {}
+
+        def slow(repo_dir, tree, head):
+            receipt = sr.read(REPO, ISSUE)
+            for entry in receipt["refused"]:
+                entry["recorded_at"] = STALE
+            sr._write(REPO, ISSUE, receipt)
+            return real(repo_dir, tree, head)
+
+        def look():
+            seen["running"] = sr._running(self.refused()[-1])
+        self.during_call = look
+        with mock.patch.object(sr, "_snapshot", side_effect=slow):
+            self.assertEqual(self.xf()[0], 0)
+        self.assertEqual(seen, {"running": True})
+
     def test_a_failed_snapshot_makes_no_call_and_refuses_the_round(self):
         self.head = "e" * 40
         self.assertEqual(self.xf()[0], 2)
@@ -1313,6 +1368,23 @@ class RunCallTests(unittest.TestCase):
             marker.unlink(missing_ok=True)
             time.sleep(0.3)
             self.assertFalse(marker.exists(), "the call tree is dead when _run_call returns")
+
+    def test_a_descendant_ignoring_term_dies_when_its_leader_exits(self):
+        """Post-verdict row 5: the leader exits on SIGTERM, but a descendant
+        in its group ignores it; the group is still killed after the grace."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "stub.sh"
+            marker = Path(tmp) / "alive"
+            stub.write_text("#!/bin/bash\n"
+                            f"( trap '' TERM; i=0; while [ $i -lt 60 ]; do touch {marker}; sleep 0.1; "
+                            "i=$((i+1)); done ) &\n"
+                            "trap 'exit 0' TERM\nwhile :; do sleep 0.1; done\n")
+            stub.chmod(0o755)
+            with mock.patch.object(sr, "XF_TIMEOUT_S", 1), mock.patch.object(sr, "XF_KILL_GRACE_S", 1):
+                sr._run_call(stub, [], ASTRA)
+            marker.unlink(missing_ok=True)
+            time.sleep(0.4)
+            self.assertFalse(marker.exists(), "a descendant outlived _run_call")
 
 
 if __name__ == "__main__":
