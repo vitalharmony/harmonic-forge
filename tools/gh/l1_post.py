@@ -4137,6 +4137,9 @@ def _dry_run_clean(kind: str, repo: str, issue: int, sha: str) -> None:
 
 
 def main() -> None:
+    # harmonic-forge#1453: the pending plan keys are per run; a run that stopped
+    # before its post must not hand its keys to the next run in this process.
+    _UI_PLAN_TO_SETTLE.clear()
     parser = argparse.ArgumentParser(description="Validate and atomically post a Lane 1 claim")
     parser.add_argument("--repo")
     parser.add_argument("--issue", type=int, required=True)

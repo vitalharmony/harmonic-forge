@@ -665,7 +665,7 @@ def record(key: str, *, now: datetime | None = None, runner=None) -> list[str]:
         lines.append(f"ui-grant: {key} plan: retrying the handoff re-owe for the grant at {comment_url}")
         lines.extend(_reowe(key, repo, issue, comment_url, runner))
     if grant.get("plan"):
-        lines.append(settle_plan(key, now=moment, runner=runner)[1])
+        lines.extend(settle_plan(key, now=moment, runner=runner)[1].split("\n"))
     entry = grant.get("merge")
     if not entry:
         return lines
