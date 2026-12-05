@@ -1845,7 +1845,7 @@ def main() -> None:
     parser.add_argument("--allow-repo-mismatch", action="store_true",
                         help="Permit --repo to differ from this checkout's origin remote.")
     args = parser.parse_args()
-    _caller_path.resolve_args(args, 'findings', 'envelope')  # harmonic-forge#1117 AC2
+    _caller_path.resolve_args(args, 'findings', 'envelope', 'brief')  # harmonic-forge#1117 AC2, #1756
     # harmonic-forge#1076: the preflight receipt is recorded (or required) only
     # once main()'s own argument validation has passed, just before dispatch, so
     # a no-force run this tool rejects never counts as the preflight.
