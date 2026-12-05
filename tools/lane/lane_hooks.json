@@ -349,6 +349,11 @@
             "type": "command",
             "command": "python3 \"@FORGE_ROOT@/tools/hooks/lane_launch_notice.py\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/tmp_pressure_notice.py\"",
+            "timeout": 10
           }
         ]
       }
