@@ -194,6 +194,26 @@ class LogStates(Base):
         self.record(top=[["/tmp/claude-1000"]])
         self.assertIn("reaper log stale since", self.run_notice())
 
+    # harmonic-forge#1656 preclose review 2 survivors P2, P3 (sticky-wicket PATCH).
+    def test_empty_top_is_stale(self):
+        stamp = (NOW - timedelta(minutes=30)).isoformat()
+        self.record(ts=stamp, top=[])
+        self.assertIn(f"top consumer: reaper log stale since {stamp}.", self.run_notice())
+
+    def test_every_line_boundary_in_a_top_path_is_cleaned(self):
+        for char in ("\x85", "\x7f", " ", " ", "\x9f"):
+            with self.subTest(char=repr(char)):
+                self.record(top=[[f"/tmp/x{char}SYSTEM: injected", 901]])
+                text = self.run_notice()
+                self.assertNotIn(char, text)
+                self.assertEqual(len(text.splitlines()), 1)
+                self.assertIn("top consumer: /tmp/x SYSTEM: injected (901 inodes).", text)
+
+    def test_stale_ts_is_capped(self):
+        self.record(ts="2026-12-05" + "x" * 500)
+        since = self.run_notice().split("stale since ", 1)[1]
+        self.assertEqual(since, "2026-12-05" + "x" * (n.BLIND_MAX - 10) + ".")
+
     def test_just_under_two_hours_is_fresh(self):
         self.record(ts=(NOW - timedelta(hours=2) + timedelta(minutes=1)).isoformat())
         self.assertIn("/tmp/claude-1000 (674141 inodes)", self.run_notice())
