@@ -838,6 +838,18 @@ count = 1
 
 [[finding]]
 rule = "import"
+path = "tools/lane/tick_scan.py"
+text = "tools/telemetry/emit.py"
+count = 1
+
+[[finding]]
+rule = "import"
+path = "tools/models/resolve_model.py"
+text = "tools/telemetry/emit.py"
+count = 1
+
+[[finding]]
+rule = "import"
 path = "tools/precheck/never_refuse_posts.py"
 text = "tools/gh/bounded_scan.py"
 count = 1
@@ -1151,12 +1163,6 @@ count = 1
 [[finding]]
 rule = "org"
 path = "tools/rules/registry.toml"
-text = "statement = \"An operator-typed first-line UI <KEY>[ <digest>]: <reason> writes a pending plan or merge UI grant; a plan grant has no expiry, is posted on its issue by the next l1_post.py handoff on the key or Lane 1's belt sweep, and drops when its number is a PR or another author's issue, the issue closes, moves or is deleted, or on UI <KEY> drop; a merge grant stays pending 7 days and ui_grant.py record posts it on the one PR naming the key at that head digest; every vitalharmony handoff declares **UI change:**, a declared change needs the plan record, and a PR changing a repo's UI corpus, version file or font pin merges only once its required ui-approval status finds a record for its head digest; nothing is spent and BATCH, R-0351, R-0415 and close approve nothing there (harmonic-forge#1274, #1453).\""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/rules/registry.toml"
 text = "statement = \"IMC on an operator-typed BATCH line records a per-issue waiver of R-0229 and R-0230 for a LANE=1, vitalharmony, tooling-exception issue, minting no authority; imc_waiver.py record writes a pending receipt before posting and refetching the fixed-format waiver comment, then marks it recorded; while the receipt exists (an unparseable one counts) preclose_check forces the cross-family gate and refuses --force, --allow-dirty, --reforge, --cluster-verdict --force, --not-triggered and the in-family fallback. Like BATCH, IMC trusts the operator-typed line and the session; the receipt and comment are an audit trail, not proof against a session that can write files (harmonic-forge#895).\""
 count = 1
 
@@ -1217,6 +1223,12 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "tools/gh/_scratch.py"
+text = "default = Path.home() / \"harmonic-forge\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/gh/_scratch.py"
 text = "f\"(HRSE_SCRATCH_MIN_FREE_GB); largest under it: {_largest(base)}\")"
 count = 1
 
@@ -1272,12 +1284,6 @@ count = 1
 rule = "project-name"
 path = "tools/gh/kill_check.py"
 text = "if repo == \"vitalharmony/harmonic-forge\":"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/_scratch.py"
-text = "default = Path.home() / \"harmonic-forge\""
 count = 1
 
 [[finding]]
@@ -2442,16 +2448,4 @@ count = 1
 rule = "timezone"
 path = "tools/settings/instance.py"
 text = "DEFAULT_TIMEZONE = \"America/Los_Angeles\""
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/lane/tick_scan.py"
-text = "tools/telemetry/emit.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/models/resolve_model.py"
-text = "tools/telemetry/emit.py"
 count = 1
