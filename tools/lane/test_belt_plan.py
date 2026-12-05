@@ -60,10 +60,8 @@ class _Fixture:
         root = self.root = Path(self._tmp.name)
         self.checkouts = {}
         rows = []
-        # delta shares alpha's workspace, so vh has two scoped Lane 1 entries
-        # (epoch-2 E3's coverage notice).
         for name, ws, prefix in (("alpha", "vh", "A"), ("beta", "leasepal", "B"),
-                                 ("gamma", "kenekted", "C"), ("delta", "vh", "D")):
+                                 ("gamma", "kenekted", "C")):
             checkout = root / name
             checkout.mkdir()
             _git("-C", str(checkout), "init", "-q", "-b", "main")
@@ -350,30 +348,6 @@ class PluginMonitor(unittest.TestCase):
             self.assertEqual(belt_plan.main(["--repo", "o/delta"]), 0)
         self.assertNotIn("plugin_monitor", json.loads(out.getvalue()))
 
-    def test_a_scoped_lane1_plan_names_the_workspaces_other_repos(self):
-        """epoch-2 E3: D15a scopes the plugin belt to the checkout's repo; the
-        workspace's other scoped repos are named with the command arming each."""
-        cmd = "python3 ~/harmonic-forge/tools/lane/belt_plan.py --repo "
-        for args in ((), ("--fallback",)):
-            with self.subTest(args=args):
-                plan = json.loads(self._plugin_run("1", *args).stdout)
-                self.assertEqual(plan["coverage"]["watched"], "o/alpha")
-                self.assertEqual(plan["coverage"]["unwatched"],
-                                 [{"repo": "o/delta", "command": cmd + "o/delta"}])
-        plan = json.loads(self._plugin_run("1", "--repo", "o/delta").stdout)
-        self.assertEqual(plan["coverage"]["unwatched"],
-                         [{"repo": "o/alpha", "command": cmd + "o/alpha"}])
-        # The named command arms that repo's own harness belt.
-        self.assertEqual(plan["monitor"]["description"], "Lane 1 belt (vh, o/delta)")
-        self.assertNotIn("plugin_monitor", plan)
-
-    def test_no_coverage_when_nothing_is_left_out(self):
-        self.assertNotIn("coverage", json.loads(
-            self._plugin_run("1", cwd=FIXTURE.checkouts["beta"]).stdout))
-        for lane in ("2", "3"):
-            self.assertNotIn("coverage", json.loads(self._plugin_run(lane).stdout))
-        self.assertNotIn("coverage", json.loads(_run_vh("1").stdout))
-
     def test_plugin_belt_stays_in_its_workspace(self):
         table = {"2": [{"workspace": "kenekted", "argv": ["k"]},
                        {"workspace": "vh", "argv": ["v"]}]}
@@ -515,7 +489,7 @@ class SupervisorClaim(unittest.TestCase):
 
 class ParserTakesNoAbbreviation(unittest.TestCase):
     """harmonic-forge#1746 point 6 (N6): `--exec-p` must not reach
-    `--exec-plugin-monitor` past the hook's exact-flag deny."""
+    `--exec-plugin-monitor` past the hook's substring deny."""
 
     def test_an_abbreviated_exec_flag_is_refused(self):
         for flag in ("--exec-p", "--exec", "--fall"):
@@ -530,9 +504,8 @@ class ParserTakesNoAbbreviation(unittest.TestCase):
 
 class SupervisorLoop(unittest.TestCase):
     """harmonic-forge#1746 point 1: the plugin monitor's command is a POSIX `sh`
-    loop that restarts the belt at once on exit 75, passes 0, 3, 4 and 143
-    through, retries any other status after `sleep 60` (epoch-2 E2), and trips a
-    storm guard after more than 5 restarts of either kind in 10 minutes."""
+    loop that restarts the belt on exit 75, passes any other status through, and
+    trips a storm guard after more than 5 restarts in 10 minutes."""
 
     FAKE_PLAN = (
         "import json, os, sys\n"
@@ -549,8 +522,7 @@ class SupervisorLoop(unittest.TestCase):
     def _run(self, codes, times=None):
         """Run the supervisor over a fake `belt_plan.py` exiting `codes` in turn.
         `date +%s` answers `times` (seconds from 1000000) in turn, one per
-        restart, and `sleep` only records its argument. Returns (process, runs,
-        head, plugin root, sleeps)."""
+        restart. Returns (process, runs, head, plugin root)."""
         command = json.loads((REPO / "tools/routing/mod/.claude-plugin/plugin.json")
                              .read_text(encoding="utf-8"))["experimental"]["monitors"][0]["command"]
         times = list(range(0, 3000, 1)) if times is None else list(times)
@@ -578,68 +550,37 @@ class SupervisorLoop(unittest.TestCase):
                             f"tail -n +2 {root}/times > {root}/times.next\n"
                             f"mv {root}/times.next {root}/times\n")
             fake.chmod(0o755)
-            sleep = bin_dir / "sleep"
-            sleep.write_text(f"#!/bin/sh\necho \"$1\" >> {root}/sleeps\n")
-            sleep.chmod(0o755)
             env["PATH"] = f"{bin_dir}:{env['PATH']}"
             out = subprocess.run(["sh", "-c", command], env=env, capture_output=True,
                                  text=True, timeout=60)
             runs = [json.loads(line) for line in (root / "log").read_text().splitlines()]
-            sleeps = ((root / "sleeps").read_text().split()
-                      if (root / "sleeps").exists() else [])
-        return out, runs, head, str(plugin_root), sleeps
+        return out, runs, head, str(plugin_root)
 
-    def test_exit_75_restarts_at_once_silently_with_the_plugin_environment(self):
-        out, runs, head, _root, sleeps = self._run([75, 75, 0])
+    def test_exit_75_restarts_silently_with_the_plugin_environment(self):
+        out, runs, head, _root = self._run([75, 75, 0])
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout, "")
-        self.assertEqual(sleeps, [])
         self.assertEqual(len(runs), 3)
         for run in runs:
             self.assertEqual(run, {"monitor": "1", "head": head,
                                    "argv": ["--exec-plugin-monitor"]})
 
-    def test_lock_held_storm_and_sigterm_statuses_pass_through(self):
-        """Exit 4 (the lock is held by another belt), 3 and a SIGTERM (143: the
-        lock's dead-session reclaim, or a TaskStop) end the loop with that status."""
-        for code in (3, 4, 143):
+    def test_any_other_status_ends_the_loop_with_it(self):
+        for code in (1, 2, 4):
             with self.subTest(code=code):
-                out, runs, _head, _root, sleeps = self._run([code, 0])
+                out, runs, _head, _root = self._run([code, 0])
                 self.assertEqual(out.returncode, code)
                 self.assertEqual(len(runs), 1)
                 self.assertEqual(out.stdout, "")
-                self.assertEqual(sleeps, [])
-
-    def test_any_other_failure_retries_after_a_minute(self):
-        """epoch-2 E2: a transient exit 2 (a sixth-poll staleness refusal) or 1
-        no longer ends the plugin belt for the session's life."""
-        out, runs, _head, _root, sleeps = self._run([2, 1, 75, 0], times=[0, 60, 120])
-        self.assertEqual(out.returncode, 0, out.stdout)
-        self.assertEqual(len(runs), 4)
-        self.assertEqual(sleeps, ["60", "60"])
-        self.assertEqual(out.stdout, "")
-
-    def test_a_persistent_failure_surfaces_within_six_minutes(self):
-        out, runs, _head, _root, sleeps = self._run(
-            [2] * 20, times=[0, 60, 120, 180, 240, 300])
-        self.assertEqual(out.returncode, 3)
-        self.assertEqual(len(runs), 6)
-        self.assertEqual(sleeps, ["60"] * 5)
-        lines = out.stdout.splitlines()
-        self.assertEqual(len(lines), 1, out.stdout)
-        self.assertTrue(lines[0].startswith("belt-plugin-monitor: not started: storm guard"),
-                        lines[0])
-        self.assertIn("last exit 2", lines[0])
 
     def test_the_storm_guard_trips_after_five_restarts_in_ten_minutes(self):
-        out, runs, _head, _root, _sleeps = self._run([75] * 20)
+        out, runs, _head, _root = self._run([75] * 20)
         self.assertEqual(out.returncode, 3)
         self.assertEqual(len(runs), 6)
         lines = out.stdout.splitlines()
         self.assertEqual(len(lines), 1, out.stdout)
         self.assertTrue(lines[0].startswith("belt-plugin-monitor: not started: storm guard"),
                         lines[0])
-        self.assertIn("last exit 75", lines[0])
         self.assertIn("/.claude/state/belt/plugin-l1-", lines[0])
         self.assertIn("belt_plan.py --fallback", lines[0])
 
@@ -647,7 +588,7 @@ class SupervisorLoop(unittest.TestCase):
         """epoch-2 E5: the window is 600 s, not anything shorter."""
         for times in ([0, 110, 220, 330, 440, 550], [0, 1, 2, 3, 4, 599]):
             with self.subTest(times=times):
-                out, runs, _head, _root, _sleeps = self._run([75] * 20, times=times)
+                out, runs, _head, _root = self._run([75] * 20, times=times)
                 self.assertEqual(out.returncode, 3, out.stdout)
                 self.assertEqual(len(runs), 6)
 
@@ -655,14 +596,13 @@ class SupervisorLoop(unittest.TestCase):
         """... and not anything longer."""
         for times in ([0, 120, 240, 360, 480, 601], [0, 1, 2, 3, 4, 600]):
             with self.subTest(times=times):
-                out, runs, _head, _root, _sleeps = self._run([75] * 6 + [0], times=times)
+                out, runs, _head, _root = self._run([75] * 6 + [0], times=times)
                 self.assertEqual(out.returncode, 0, out.stdout)
                 self.assertEqual(len(runs), 7)
 
     def test_restarts_older_than_ten_minutes_do_not_count(self):
         """At one restart per 200 s at most three fall inside any 10 minutes."""
-        out, runs, _head, _root, _sleeps = self._run([75] * 12 + [0],
-                                                     times=range(0, 2600, 200))
+        out, runs, _head, _root = self._run([75] * 12 + [0], times=range(0, 2600, 200))
         self.assertEqual(out.returncode, 0, out.stdout)
         self.assertEqual(len(runs), 13)
 

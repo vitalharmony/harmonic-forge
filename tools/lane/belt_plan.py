@@ -20,9 +20,6 @@ Prints a JSON object:
     loop     -- the `Skill` tool input: {"skill": "loop", "args": ...}, i.e.
                 the literal `/loop 30m proactively find work to do`.
     report   -- what to report once both are armed.
-    coverage -- Lane 1 scoped to one repo only: the workspace's other repos
-                with scoped entries, each with the `belt_plan.py --repo`
-                command that arms it (harmonic-forge#1746 epoch-2 E3).
 
 Exits 2 when `LANE` is not 1, 2 or 3: no lane means no protocols. Exits 2 too
 when the current directory belongs to no onboarded project: the Monitor command
@@ -136,34 +133,6 @@ def resolve_repo(lane: str, repo: str | None, cwd: str | Path) -> str | None:
         raise ValueError(f"Lane {lane}'s belt runs unscoped as the lane plugin's monitor, "
                          "so --repo would contend for its workspace lock (harmonic-forge#1746)")
     return None
-
-
-BELT_PLAN_COMMAND = "python3 ~/harmonic-forge/tools/lane/belt_plan.py"
-
-
-def coverage(lane: str, workspace: str, repo: str | None) -> dict[str, Any] | None:
-    """epoch-2 E3: what a Lane 1 belt scoped to `repo` leaves unwatched in its
-    workspace -- every other repo with a scoped entry, each with the exact
-    command that arms its belt -- or None when nothing is left out.
-
-    D15a scopes a Lane 1 plugin belt to the checkout's own repo, so from one
-    checkout a workspace's other repos get no Lane 1 belt unless armed one by
-    one. This names them instead of leaving the gap silent."""
-    if lane != "1" or repo is None:
-        return None
-    others = [entry["repo"] for entry in CANONICAL_BELTS.get(lane, [])
-              if entry["workspace"] == workspace and entry.get("repo")
-              and entry["repo"] != repo]
-    if not others:
-        return None
-    return {
-        "watched": repo,
-        "unwatched": [{"repo": other, "command": f"{BELT_PLAN_COMMAND} --repo {other}"}
-                      for other in others],
-        "note": (f"This Lane 1 belt watches {repo} only. Each other repo of workspace "
-                 f"{workspace} this session owns is armed by running its command and making "
-                 "the calls it prints (harmonic-forge#1746)."),
-    }
 
 
 def plugin_belt(lane: str, workspace: str, cwd: str | Path) -> dict[str, Any] | None:
@@ -342,7 +311,7 @@ def heartbeat_command(lane: str, workspace: str, repo: str | None = None) -> str
 
 def main(argv: list[str] | None = None) -> int:
     # allow_abbrev=False: `--exec-p` must not reach `--exec-plugin-monitor` past
-    # the arming hook, which matches the flag exactly (harmonic-forge#1746, N6).
+    # the arming hook's substring deny (harmonic-forge#1746, N6).
     parser = argparse.ArgumentParser(description="Print the canonical belt arming calls.",
                                      allow_abbrev=False)
     parser.add_argument("--repo", metavar="OWNER/REPO", default=None,
@@ -386,9 +355,6 @@ def main(argv: list[str] | None = None) -> int:
                 "this belt (its supervisor is live in this session): make no Monitor call, and "
                 "report the loop job id. Every re-arm runs belt_plan.py --fallback with the same "
                 "arguments. Never ask the operator whether to stop (harmonic-forge#1746).")
-        gap = coverage(lane, workspace, repo)
-        if gap is not None:
-            calls["coverage"] = gap
     except (ManifestError, KeyError) as exc:
         print(f"belt_plan: {exc}. A belt arms from inside an onboarded checkout or "
               "one of its worktrees, so it can be scoped to that checkout's workspace "
