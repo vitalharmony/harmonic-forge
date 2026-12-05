@@ -45,6 +45,8 @@ data = [
   "tools/lane/systemd/forge-cli-update.timer",
   "tools/lane/systemd/forge-orphan-reap.service",
   "tools/lane/systemd/forge-orphan-reap.timer",
+  "tools/lane/systemd/forge-tmp-reap.service",
+  "tools/lane/systemd/forge-tmp-reap.timer",
 ]
 
 # --------------------------------------------------------------------------
@@ -1029,13 +1031,14 @@ path = "tools/lane/tmp_sweep.py"
   match = ["--dry-run"]
   exact = true
   class = "read"
-  cite = ["tools/lane/tmp_sweep.py:65", "tools/lane/tmp_sweep.py:77-79"]
+  note = "lists each match with its rule; removes nothing and writes no run log"
+  cite = ["tools/lane/tmp_sweep.py:487-493", "tools/lane/tmp_sweep.py:624-633"]
   [[tool.mode]]
   name = "sweep"
   match = []
-  class = "local-write"
-  note = "temp: removes the current user's stale top-level tmpXXXXXXXX dirs (rule step 1)"
-  cite = ["tools/lane/tmp_sweep.py:65-67"]
+  class = "shared-state"
+  gap = "no precheck; removes the current user's stale temp trees under four age rules (harmonic-forge#1653) and appends the locked run log harmonic-forge#1656 reads; an hourly user timer runs it"
+  cite = ["tools/lane/tmp_sweep.py:494-520", "tools/lane/tmp_sweep.py:644-646"]
 
 # --------------------------------------------------------------------------
 # Libraries: imported or sourced only, no process entry point.

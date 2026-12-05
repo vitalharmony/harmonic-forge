@@ -2441,6 +2441,18 @@ count = 1
 [[finding]]
 rule = "systemd"
 path = "tools/registry/effects.toml"
+text = "\"tools/lane/systemd/forge-tmp-reap.service\","
+count = 1
+
+[[finding]]
+rule = "systemd"
+path = "tools/registry/effects.toml"
+text = "\"tools/lane/systemd/forge-tmp-reap.timer\","
+count = 1
+
+[[finding]]
+rule = "systemd"
+path = "tools/registry/effects.toml"
 text = "gap = \"no dry run; runs each CLI's update command and appends the shared log; forge-cli-update.timer runs it\""
 count = 1
 

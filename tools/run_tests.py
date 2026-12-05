@@ -50,6 +50,7 @@ in the same `contained_tempdir()`. Accepted gaps, not covered:
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -119,6 +120,10 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
     """
     real = real_tmpdir()
     root = tempfile.mkdtemp(prefix=prefix)
+    # harmonic-forge#1653: a LOCK_SH lease for the run's whole life. The temp
+    # reaper (and systemd-tmpfiles) keeps a directory someone has flocked.
+    lease = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(lease, fcntl.LOCK_SH)
     old_env = {name: os.environ.get(name) for name in (*TMP_ENV_VARS, REAL_TMPDIR_ENV)}
     old_cache = tempfile.tempdir
     os.environ[REAL_TMPDIR_ENV] = real
@@ -136,6 +141,7 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
                 os.environ[name] = value
         tempfile.tempdir = old_cache
         shutil.rmtree(root, ignore_errors=True)
+        os.close(lease)
 
 
 @contextlib.contextmanager
@@ -304,6 +310,10 @@ def _run(root: Path) -> int:
     # ... and failures go to a throwaway state dir, never the real failure log.
     # Forced, not setdefault: XDG_STATE_HOME is commonly already exported.
     os.environ["XDG_STATE_HOME"] = str(archive_root / "state")
+    # harmonic-forge#1653: a suite calling tmp_sweep.main() never sweeps the real
+    # ~/.cache/claude-tmp nor appends to the real reap log. Forced, like the above.
+    os.environ["HF_TMP_REAP_LOG"] = str(archive_root / "tmp-reap" / "tmp-reap.jsonl")
+    os.environ["HF_CLAUDE_TMP_ROOT"] = str(archive_root / "claude-tmp")
     # harmonic-forge#892: and every emitted event to a throwaway store. Forced,
     # not setdefault: before this, any test reaching `telemetry/emit.py` wrote
     # the operator's real store.
