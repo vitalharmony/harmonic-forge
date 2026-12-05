@@ -3839,11 +3839,23 @@ def pick_up_deployed_code(parser: argparse.ArgumentParser, baseline: str | None,
     which fetches and, when behind, fast-forwards and exits 75 (in
     `staleness_ff._reexec`), or refuses as at startup. On every poll, a checkout
     HEAD that differs from `baseline` (a deploy fast-forwarded it) exits 75. A
-    git failure fails open."""
+    git failure fails open.
+
+    epoch-2 (cross-family): a missing baseline (no `BELT_CODE_HEAD` and a failed
+    startup re-sample) is re-sampled on every later poll until one read
+    succeeds, kept in the environment like `code_baseline`'s, so one failed read
+    never switches the pickup off for the process's life."""
     if polls % STALENESS_EVERY_POLLS == 0:
         _check_git_staleness(parser, script_dir)
+    baseline = baseline or (os.environ.get(CODE_HEAD_ENV) or "").strip() or None
     head = _checkout_head(script_dir)
-    if baseline and head and head != baseline:
+    if not baseline:
+        if head:
+            os.environ[CODE_HEAD_ENV] = head
+            print(f"[watch_lane_posts] code-pickup baseline re-sampled at poll {polls} "
+                  f"({head[:12]}) (harmonic-forge#1746)", file=sys.stderr)
+        return
+    if head and head != baseline:
         _restart_on_new_code(f"checkout moved {baseline[:12]} -> {head[:12]}")
 
 
@@ -3991,6 +4003,28 @@ def _verified_accounts(account_repos: str, primary: str) -> tuple[list[str], lis
     return verified, skipped
 
 
+#: Set once `announce_dropped_accounts` has printed, so the line is once per process.
+_DROPPED_ACCOUNTS_ANNOUNCED = False
+
+
+def announce_dropped_accounts(accounts: list[str]) -> bool:
+    """epoch-2 (cross-family): one stdout line naming the secondary accounts
+    this belt left out, once per process. The stderr WARNING alone reached only
+    the plugin belt's log, so a transient identity failure at a restart dropped
+    an account's repos with nothing in the session. Never raises."""
+    global _DROPPED_ACCOUNTS_ANNOUNCED
+    if not accounts or _DROPPED_ACCOUNTS_ANNOUNCED:
+        return False
+    _DROPPED_ACCOUNTS_ANNOUNCED = True
+    try:
+        print(f"belt-accounts-dropped: {', '.join(accounts)} NOT polled by this belt (identity "
+              "check failed); their repos get no events until the belt restarts with the "
+              "login fixed (harmonic-forge#1746)", flush=True)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def belt_lane(queue_for: str | None) -> str:
     """The lane this belt serves, for the heartbeat and the afk cutoff (harmonic-forge#1398).
 
@@ -4028,6 +4062,10 @@ def write_poll_heartbeat(lane: str, workspace: str | None, repos: list[str] | No
         return False
 
 
+#: (lane, workspace, scope, episode) cutoffs this process has printed.
+_AFK_CUTOFFS_PRINTED: set[tuple[str, str, str, str]] = set()
+
+
 def announce_afk_idle_cutoff(lane: str, scope: str = "all", workspace: str | None = None) -> bool:
     """Print the afk idle-cutoff line, once per afk episode per belt (harmonic-forge#1398).
 
@@ -4035,10 +4073,15 @@ def announce_afk_idle_cutoff(lane: str, scope: str = "all", workspace: str | Non
     on, this lane has recorded no action (`afk_toggle.record_lane_action`, called
     by the posting tools, never by the heartbeat) for `IDLE_CUTOFF_SECONDS`, and
     the cutoff was not already announced for this episode. The belt is the same
-    (lane, workspace, scope) the heartbeat names. The marker is written BEFORE the
-    line prints and the line prints only when the write succeeded: a failed write
-    announces nothing, so no run can announce an episode twice (it may skip one on
-    a crash between the two, which the next afk episode recovers). Never raises."""
+    (lane, workspace, scope) the heartbeat names.
+
+    epoch-2 (cross-family): the line is printed and flushed BEFORE the marker is
+    written. Marker first lost the line for good when the watcher died between
+    the two (the marker said announced; nothing reached the session). Now a
+    crash between them can only announce the episode again from the next
+    process, the safe direction for a stop instruction. Within one process the
+    episode is remembered, so a marker that cannot be written never repeats the
+    line every poll. Never raises."""
     if _afk_toggle is None or _belt_heartbeat is None:
         return False
     try:
@@ -4046,13 +4089,17 @@ def announce_afk_idle_cutoff(lane: str, scope: str = "all", workspace: str | Non
         since = _belt_heartbeat.idle_cutoff_due(lane, workspace=workspace, scope=scope)
         if since is None:
             return False
-        if not _belt_heartbeat.mark_cutoff_announced(lane, since, workspace=workspace, scope=scope):
-            print("[watch_lane_posts] afk cutoff marker not written; not announcing", file=sys.stderr)
+        key = (lane, workspace, scope, since)
+        if key in _AFK_CUTOFFS_PRINTED:
             return False
         print(f"afk-idle-cutoff {lane}: no lane action for "
               f"{_afk_toggle.IDLE_CUTOFF_SECONDS // 60} minutes while afk is on "
               f"(since {since}); stop this Monitor and the loop (skills/afk/SKILL.md)",
               flush=True)
+        _AFK_CUTOFFS_PRINTED.add(key)
+        if not _belt_heartbeat.mark_cutoff_announced(lane, since, workspace=workspace, scope=scope):
+            print("[watch_lane_posts] afk cutoff marker not written; a restarted belt may "
+                  "announce this episode again", file=sys.stderr)
         return True
     except Exception as exc:  # noqa: BLE001 - the belt must outlive a bad state file
         print(f"[watch_lane_posts] afk cutoff check failed: {exc}", file=sys.stderr)
@@ -4093,6 +4140,7 @@ def _main() -> int:
             print(f"[watch_lane_posts] WARNING: account {account} is NOT polled by this belt "
                   f"({why}); its repos are left out rather than polled as the wrong login",
                   file=sys.stderr)
+        announce_dropped_accounts([account for account, _why in skipped])
         effective_account_repos = ",".join(verified)
 
     if args.issues and not args.repo:

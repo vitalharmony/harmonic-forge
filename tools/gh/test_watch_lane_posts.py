@@ -2307,6 +2307,31 @@ class CanonicalBeltEnforcementTests(unittest.TestCase):
         self.assertNotIn("canonical command", err)
         self.assertIn("harmonicarchitect is NOT polled", err)
 
+    def test_a_dead_extra_account_is_named_on_stdout_once_per_process(self):
+        """epoch-2 (cross-family): the stderr warning reached only the plugin
+        belt's log; one stdout line now names the dropped account(s), once."""
+        argv = next(e for e in watch_lane_posts.CANONICAL_BELTS["1"]
+                    if e["workspace"] == "vh")["argv"]
+        dead = (["vitalharmony"], [("harmonicarchitect", "slot missing")])
+        out = io.StringIO()
+        with patch.object(watch_lane_posts, "_DROPPED_ACCOUNTS_ANNOUNCED", False), \
+                patch.object(watch_lane_posts, "_verified_accounts", return_value=dead), \
+                contextlib.redirect_stdout(out):
+            for _ in range(2):
+                outcome, err = self._run(list(argv), {"LANE": "1"})
+                self.assertEqual(outcome, "looped", err)
+        lines = [line for line in out.getvalue().splitlines()
+                 if line.startswith("belt-accounts-dropped:")]
+        self.assertEqual(lines, ["belt-accounts-dropped: harmonicarchitect NOT polled by this "
+                                 "belt (identity check failed); their repos get no events "
+                                 "until the belt restarts with the login fixed "
+                                 "(harmonic-forge#1746)"])
+        with patch.object(watch_lane_posts, "_DROPPED_ACCOUNTS_ANNOUNCED", False), \
+                contextlib.redirect_stdout(io.StringIO()) as two:
+            self.assertFalse(watch_lane_posts.announce_dropped_accounts([]))
+            self.assertTrue(watch_lane_posts.announce_dropped_accounts(["a", "b"]))
+        self.assertIn("belt-accounts-dropped: a, b NOT polled", two.getvalue())
+
     def test_a_scoped_belt_never_inherits_the_unscoped_belts_seen_set(self):
         """harmonic-forge#917 sticky-wicket: the upgrade boundary is the #697 first-arm
         PRIMED announcement, never a copy of the account-wide seen-set (which is keyed
@@ -5740,6 +5765,27 @@ class CodeBaseline(unittest.TestCase):
             base = watch_lane_posts.code_baseline()
             watch_lane_posts.pick_up_deployed_code(parser, base, 1)
         self.assertEqual(caught.exception.code, 75)
+
+    def test_a_missing_baseline_is_resampled_on_later_polls(self):
+        """epoch-2 (cross-family): no BELT_CODE_HEAD and a failed startup
+        re-sample left the pickup off for the process's life. A later poll's
+        successful read becomes the baseline; the deploy after it exits 75."""
+        env = {k: v for k, v in os.environ.items() if k != "BELT_CODE_HEAD"}
+        parser = watch_lane_posts._build_parser()
+        heads = [None, None, None, "b" * 40, "b" * 40, "c" * 40]
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(watch_lane_posts, "_check_git_staleness"), \
+                patch.object(watch_lane_posts, "_checkout_head", side_effect=heads), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            base = watch_lane_posts.code_baseline()  # the failed startup re-sample
+            self.assertIsNone(base)
+            for poll in (1, 2, 3, 4):
+                watch_lane_posts.pick_up_deployed_code(parser, base, poll)
+            self.assertEqual(os.environ.get("BELT_CODE_HEAD"), "b" * 40)
+            with self.assertRaises(SystemExit) as caught:
+                watch_lane_posts.pick_up_deployed_code(parser, base, 5)
+        self.assertEqual(caught.exception.code, 75)
+        self.assertIn("baseline re-sampled at poll 3", err.getvalue())
 
 
 class PluginFastForwardExits75(unittest.TestCase):

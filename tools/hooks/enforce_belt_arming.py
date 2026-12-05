@@ -566,12 +566,81 @@ def record_post_tool_use(payload: dict[str, Any], lane: str | None) -> None:
         marker.unlink(missing_ok=True)
 
 
-#: harmonic-forge#1746 (S3, N6): text only the lane plugin's supervisor loop
+#: harmonic-forge#1746 (S3, N6): what only the lane plugin's supervisor loop
 #: runs. The real control is the watcher, which accepts a deadline-free
 #: `PLUGIN_BELTS` argv only with `BELT_PLUGIN_MONITOR=1`; this deny is the
-#: second layer, a raw substring match with no shell parsing, so no quoting,
-#: wrapper or variable form slips past a tokenizer.
-PLUGIN_ONLY_MARKERS = ("exec-plugin-monitor", "BELT_PLUGIN_MONITOR")
+#: second layer, a mistake-detector like the Monitor check above (R-0374).
+PLUGIN_EXEC_FLAG = "--exec-plugin-monitor"
+PLUGIN_ENV_VAR = "BELT_PLUGIN_MONITOR"
+PLUGIN_ONLY_MARKERS = (PLUGIN_EXEC_FLAG.lstrip("-"), PLUGIN_ENV_VAR)
+BELT_PLAN_NAME = "belt_plan.py"
+_PLUGIN_ASSIGNMENT = re.compile(rf"^{PLUGIN_ENV_VAR}=")
+#: Builtins that set a variable for the commands after them.
+_EXPORTERS = {"export", "declare", "typeset", "readonly", "local"}
+
+
+def _segment_runs_plugin(tokens: list[str]) -> str | None:
+    """Which plugin-only control this segment uses, or None.
+
+    epoch-2 E1: a raw substring deny also refused every read-only mention
+    (`git grep`, `git log -S`, a commit message), in every session. Only a RUN
+    is denied now: `BELT_PLUGIN_MONITOR=` as an assignment ahead of the program
+    (or through `env`, or a bare/`export` assignment for later commands), and
+    `belt_plan.py` executed (as the program, or as python's script argument)
+    with `--exec-plugin-monitor`. A marker inside an argument, a quoted
+    message or a heredoc body (masked by `command_segments`) is a mention."""
+    stripped = strip_invocation_prefix(tokens, unwrap_shells=False)
+    while stripped and stripped[0] in _SHELL_PREFIXES:
+        stripped = strip_invocation_prefix(stripped[1:], unwrap_shells=False)
+    cut = len(tokens) - len(stripped)
+    prefix = tokens[:cut] if tokens[cut:] == stripped else []
+    if any(_PLUGIN_ASSIGNMENT.match(token) for token in prefix):
+        return PLUGIN_ENV_VAR
+    if not stripped:
+        return None
+    program = Path(stripped[0]).name
+    if program in _EXPORTERS and any(_PLUGIN_ASSIGNMENT.match(t) for t in stripped[1:]):
+        return PLUGIN_ENV_VAR
+    script_args: list[str] | None = None
+    if program == BELT_PLAN_NAME:
+        script_args = stripped[1:]
+    elif _PYTHON_RE.match(program):
+        for index, arg in enumerate(stripped[1:], start=1):
+            if not arg.startswith("-"):
+                if Path(arg).name == BELT_PLAN_NAME:
+                    script_args = stripped[index + 1:]
+                break
+    if script_args is not None and any(
+            arg == PLUGIN_EXEC_FLAG or arg.startswith(PLUGIN_EXEC_FLAG + "=")
+            for arg in script_args):
+        return PLUGIN_EXEC_FLAG
+    return None
+
+
+def _command_runs_plugin(command: str, depth: int = 0) -> str | None:
+    """The plugin-only control a shell command runs, searching `sh -c` scripts
+    too; an unparseable command falls back to the substring match (the shell
+    would refuse it as well, so nothing honest is lost)."""
+    try:
+        segments = command_segments(command)
+    except ValueError:
+        return next((m for m in PLUGIN_ONLY_MARKERS if m in command), None)
+    for segment in segments:
+        hit = _segment_runs_plugin(segment)
+        if hit is not None:
+            return hit
+        tokens = _peel_prefixes(segment)
+        if depth < 4 and tokens and Path(tokens[0]).name in _SHELLS:
+            for index, token in enumerate(tokens[1:], start=1):
+                if token == "--command" or _SHELL_C_FLAG.match(token):
+                    script = next((t for t in tokens[index + 1:]
+                                   if t != "--" and not t.startswith("-")), None)
+                    if script is not None:
+                        hit = _command_runs_plugin(script, depth + 1)
+                        if hit is not None:
+                            return hit
+                    break
+    return None
 
 
 def _plugin_only_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
@@ -580,13 +649,16 @@ def _plugin_only_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
     command = tool_input.get("command")
     if not isinstance(command, str):
         return None
-    hit = next((marker for marker in PLUGIN_ONLY_MARKERS if marker in command), None)
+    if not any(marker in command for marker in PLUGIN_ONLY_MARKERS):
+        return None  # the cheap pre-filter: no marker, nothing to parse
+    hit = _command_runs_plugin(command)
     if hit is None:
         return None
-    return (f"Denied: this {tool} command contains `{hit}`, which only the lane plugin's "
+    return (f"Denied: this {tool} command runs `{hit}`, which only the lane plugin's "
             "supervisor runs: it starts the deadline-free plugin belt (harmonic-forge#1746). "
             "Arm the belt with the calls `belt_plan.py` prints; when the plugin monitor is "
-            "not serving it, run `belt_plan.py --fallback` and make the Monitor call it prints.")
+            "not serving it, run `belt_plan.py --fallback` and make the Monitor call it prints. "
+            "A command that only mentions it (grep, git log, a message) is allowed.")
 
 
 def decide(payload: dict[str, Any], lane: str | None,

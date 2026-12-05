@@ -75,8 +75,15 @@ supervisor's claim and execs the watcher with a `PLUGIN_BELTS` argv: the
 canonical one without `--deadline-seconds`, with the same locks, so a plugin
 belt and its harness fallback never run together. The watcher accepts that argv
 only with `BELT_PLUGIN_MONITOR=1`, and the arming hook denies any Bash or Monitor
-command naming the flag or the variable. Lane 1's plugin belt is scoped to the
-checkout's own repo (operator D15a); Lanes 2/3 run the unscoped one.
+command that runs either: `belt_plan.py` executed with the flag, or the variable
+assigned for a command (prefix, `env`, `export`, or inside an `sh -c` script). A
+command that only mentions them (`git grep`, `git log -S`, a commit message, a
+heredoc body, `gh … --body`) is allowed, in every session (epoch-2 E1). Lane 1's
+plugin belt is scoped to the checkout's own repo (operator D15a); Lanes 2/3 run
+the unscoped one. A scoped Lane 1 plan also prints `coverage`: every other repo
+of the workspace with a scoped entry, each with the `belt_plan.py --repo <r>`
+command that arms it, and the skill arms each one the session owns (epoch-2 E3),
+so the gap D15a leaves is named rather than silent.
 
 The plugin belt is one process for the session, so it picks up deployed code
 itself (operator D16a, reforged after the sticky-wicket verdict
@@ -84,10 +91,34 @@ issuecomment-7428197469): every sixth poll it runs the startup staleness check,
 and on every poll it compares the checkout HEAD with `BELT_CODE_HEAD`. A
 fast-forward (decided inside `staleness_ff._reexec`), a moved HEAD, or a table
 refusal at a moved HEAD exits 75, and the loop restarts it through `belt_plan.py`
-with no argv replayed (systemd's `RestartForceExitStatus=` contract). Any other
-exit ends the loop with that status. More than 5 restarts in 10 minutes (a heavy
-deploy run is about 4) prints one `belt-plugin-monitor: not started` line naming
-the plugin log and exits 3.
+with no argv replayed (systemd's `RestartForceExitStatus=` contract). Exit 4 (the
+lock is held by another belt), 3, 0 and 143 (a SIGTERM: the lock's dead-session
+reclaim, or a stop) end the loop with that status. Any other failure (a
+sixth-poll staleness refusal while the checkout is briefly off main, a failed
+identity check at a restart) is retried after `sleep 60` (epoch-2 E2), so a
+transient failure recovers. Both kinds of restart count against one storm guard:
+more than 5 in 10 minutes (a heavy deploy run is about 4) prints one
+`belt-plugin-monitor: not started` line naming the last exit code and the plugin
+log, and exits 3, so a persistent failure still surfaces within about 6 minutes.
+
+The watcher keeps its own failures visible to the session: a missing
+`BELT_CODE_HEAD` baseline is re-sampled on every later poll until one read
+succeeds, a secondary account dropped by a failed identity check is named in one
+`belt-accounts-dropped:` stdout line per process (its stderr warning reaches only
+the plugin log), and the afk cutoff line is printed and flushed before its
+announcement marker is written (a crash between them can repeat the line from a
+new process, never lose it).
+
+Accepted residuals (epoch-2): the claim and the belt lock are separate files, so
+races between them are not closed in code. A live claim can suppress the
+fallback before the plugin watcher holds the lock; if a harness watcher wins the
+lock in that gap, or in the gap of an exit-75 restart, the plugin watcher exits
+4, which the loop passes through. That exit is announced (the harness's
+`script failed` notice, on which the skill arms `belt_plan.py --fallback`), and
+the harness belt that won keeps the workspace served. A second session's
+supervisor can overwrite the first's claim for the same scope before learning
+the first holds the lock; it then exits 4 the same way, the first session's
+next `belt_plan.py` reads the claim as not its own, and it arms the fallback.
 
 Served-ness is the supervisor's claim, not `TaskList` (which never lists a
 plugin monitor): `belt_plan.py` prints `plugin_monitor` only while the claim for

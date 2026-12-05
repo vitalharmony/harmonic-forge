@@ -37,7 +37,7 @@ def _in_progress(repo_root: str) -> str | None:
 #: harmonic-forge#1746: the one variable every plugin-mode decision reads. The
 #: lane plugin's supervisor loop (`tools/routing/mod/.claude-plugin/plugin.json`)
 #: exports it before each start; nothing else sets it (an arming hook denies a
-#: Bash or Monitor command naming it).
+#: Bash or Monitor command that sets it for a command).
 PLUGIN_MONITOR_ENV = "BELT_PLUGIN_MONITOR"
 
 #: The supervisor restarts the watcher on this exit status and passes any other

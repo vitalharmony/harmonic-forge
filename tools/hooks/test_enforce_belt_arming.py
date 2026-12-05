@@ -971,16 +971,45 @@ class FailsClosedOnAnUnloadableManifest(unittest.TestCase):
 
 
 class PluginOnlyCommandsAreDenied(unittest.TestCase):
-    """harmonic-forge#1746 point 6 (N6): a Bash or Monitor command whose raw text
-    contains `exec-plugin-monitor` or `BELT_PLUGIN_MONITOR` is denied, with no
-    parsing, in a lane session and outside one."""
+    """harmonic-forge#1746 point 6 (N6), epoch-2 E1: a Bash or Monitor command
+    that RUNS a plugin-only control is denied, in a lane session and outside
+    one: `belt_plan.py --exec-plugin-monitor` executed, or `BELT_PLUGIN_MONITOR=`
+    assigned for a command. A command that only mentions either (a read-only
+    tool's argument, a message, a heredoc body) is allowed. A variable-spelled
+    flag (`x=...; belt_plan.py --$x`) is an accepted residual: without
+    `BELT_PLUGIN_MONITOR=1` belt_plan refuses to exec and the watcher refuses the
+    plugin argv."""
 
     COMMANDS = (
         "python3 ~/harmonic-forge/tools/lane/belt_plan.py --exec-plugin-monitor",
+        "cd /x && timeout 5 python3 -u tools/lane/belt_plan.py --exec-plugin-monitor",
+        "~/harmonic-forge/tools/lane/belt_plan.py --exec-plugin-monitor",
         "BELT_PLUGIN_MONITOR=1 python3 ~/harmonic-forge/tools/gh/watch_lane_posts.py --x",
         "env BELT_PLUGIN_MONITOR=1 sh -c 'python3 belt_plan.py'",
-        "export BELT_PLUGIN_MONITOR; echo hi",
-        "x=exec-plugin-monitor; python3 belt_plan.py --$x",
+        "export BELT_PLUGIN_MONITOR=1; python3 ~/harmonic-forge/tools/gh/watch_lane_posts.py",
+        "BELT_PLUGIN_MONITOR=1; export BELT_PLUGIN_MONITOR",
+        "bash -c 'cd /x; python3 belt_plan.py --exec-plugin-monitor'",
+        "sh -c 'BELT_PLUGIN_MONITOR=1 exec python3 w.py'",
+    )
+
+    #: epoch-2 E1: each was denied by the raw substring match.
+    MENTIONS = (
+        "git grep -n BELT_PLUGIN_MONITOR",
+        "git log -S exec-plugin-monitor --oneline",
+        "git show HEAD -- tools/lane/belt_plan.py | grep -n exec-plugin-monitor",
+        "git diff main -- tools | grep 'BELT_PLUGIN_MONITOR=1'",
+        "grep -rn 'BELT_PLUGIN_MONITOR=1' tools",
+        "rg -e --exec-plugin-monitor tools",
+        "cat tools/routing/mod/.claude-plugin/plugin.json | grep exec-plugin-monitor",
+        "sed -n '/BELT_PLUGIN_MONITOR/p' skills/belt-and-suspenders/DESIGN.md",
+        "echo BELT_PLUGIN_MONITOR=1",
+        "python3 ~/harmonic-forge/tools/lane/belt_plan.py --help | grep -- --exec-plugin-monitor",
+        "gh issue comment 1746 --repo vitalharmony/harmonic-forge --body "
+        "'BELT_PLUGIN_MONITOR=1 python3 belt_plan.py --exec-plugin-monitor'",
+        "gh issue comment 1746 --repo vitalharmony/harmonic-forge --body-file /t/exec-plugin-monitor.md",
+        'git commit -m "deny BELT_PLUGIN_MONITOR=1 and --exec-plugin-monitor runs"',
+        "git commit -F - <<'EOF'\nBELT_PLUGIN_MONITOR=1 python3 belt_plan.py --exec-plugin-monitor\nEOF",
+        "cat > /tmp/note.md <<'EOF'\nexport BELT_PLUGIN_MONITOR=1\nEOF",
     )
 
     def test_each_tool_and_lane_denies(self):
@@ -992,6 +1021,13 @@ class PluginOnlyCommandsAreDenied(unittest.TestCase):
                                       lane=lane)
                         self.assertEqual(_decision(result), "deny", result.stdout)
                         self.assertIn("harmonic-forge#1746", result.stdout)
+
+    def test_a_mention_is_allowed_in_every_session(self):
+        for lane in ("1", None):
+            for command in self.MENTIONS:
+                with self.subTest(lane=lane, command=command):
+                    result = _run("Bash", {"command": command}, lane=lane)
+                    self.assertIsNone(_decision(result), result.stdout)
 
     def test_the_fallback_is_not_denied(self):
         result = _run("Bash", {"command": "python3 ~/harmonic-forge/tools/lane/belt_plan.py --fallback"},

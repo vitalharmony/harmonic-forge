@@ -6,7 +6,7 @@
     "monitors": [
       {
         "name": "belt",
-        "command": "LANE=\"${LANE}\" sh -c 'r=$1; t=\"\"; while :; do BELT_CODE_HEAD=$(git -C \"$r\" rev-parse HEAD 2>/dev/null); export BELT_PLUGIN_MONITOR=1 BELT_CODE_HEAD; python3 \"$r\"/../../lane/belt_plan.py --exec-plugin-monitor; c=$?; [ \"$c\" -eq 75 ] || exit \"$c\"; now=$(date +%s); k=\"\"; n=0; for s in $t $now; do if [ $((now - s)) -lt 600 ]; then k=\"$k $s\"; n=$((n + 1)); fi; done; t=$k; if [ \"$n\" -gt 5 ]; then echo \"belt-plugin-monitor: not started: storm guard, $n restarts in 10 min (a deploy is about 4); see $HOME/.claude/state/belt/plugin-l$LANE-*.log; arm with belt_plan.py --fallback\"; exit 3; fi; done' belt-supervisor \"${CLAUDE_PLUGIN_ROOT}\"",
+        "command": "LANE=\"${LANE}\" sh -c 'r=$1; t=\"\"; while :; do BELT_CODE_HEAD=$(git -C \"$r\" rev-parse HEAD 2>/dev/null); export BELT_PLUGIN_MONITOR=1 BELT_CODE_HEAD; python3 \"$r\"/../../lane/belt_plan.py --exec-plugin-monitor; c=$?; case $c in 0|3|4|143) exit \"$c\";; esac; now=$(date +%s); k=\"\"; n=0; for s in $t $now; do if [ $((now - s)) -lt 600 ]; then k=\"$k $s\"; n=$((n + 1)); fi; done; t=$k; if [ \"$n\" -gt 5 ]; then echo \"belt-plugin-monitor: not started: storm guard, $n restarts in 10 min, last exit $c (a deploy is about 4); see $HOME/.claude/state/belt/plugin-l$LANE-*.log; arm with belt_plan.py --fallback\"; exit 3; fi; [ \"$c\" -eq 75 ] || sleep 60; done' belt-supervisor \"${CLAUDE_PLUGIN_ROOT}\"",
         "description": "Lane belt",
         "when": "on-skill-invoke:belt-and-suspenders"
       }

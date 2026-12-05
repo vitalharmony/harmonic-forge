@@ -404,6 +404,15 @@ class TestPluginMonitorFallback(unittest.TestCase):
         text = SKILL.read_text(encoding="utf-8")
         self.assertIn("runs `belt_plan.py --fallback` with the same arguments", text)
 
+    def test_coverage_arms_each_owned_repo(self):
+        """epoch-2 E3: a Lane 1 belt scoped to the checkout's repo names the
+        workspace's other repos, and the skill arms each one the session owns."""
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("**If it also prints `coverage`, this Lane 1 belt watches one repo only:**",
+                      text)
+        self.assertIn("for each `coverage.unwatched` repo this session owns, run its `command`",
+                      text)
+
     def test_the_heartbeat_is_the_printed_command(self):
         """Sticky-wicket PATCH (issuecomment-7426011539): the skill runs
         `belt_plan.py`'s `heartbeat` field as given, never a `--scope` it
