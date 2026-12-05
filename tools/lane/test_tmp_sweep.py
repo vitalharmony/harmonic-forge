@@ -716,6 +716,34 @@ class EvidenceTests(SweepBase):
             self.assertEqual(self.sweep(), [])
         self.assertTrue(stale.exists())
 
+    def test_candidate_wholly_on_foreign_device_kept(self) -> None:
+        """P3: the candidate and every entry under it share one device that is
+        not the root's. Each entry matches the candidate's own device, and no
+        mount point is listed at or under it, so only the compare against the
+        root's device keeps it."""
+        stale = self.entry("tmpab_9cdef")
+        (stale / "sub").mkdir()
+        (stale / "sub" / "out.txt").write_text("x")
+        self.age(stale, OLD)
+        real_lstat, real_fstat = tmp_sweep._lstat, os.fstat
+        inside = str(stale)
+
+        def shift(info):
+            fields = list(info[:10])
+            fields[2] = info.st_dev + 1
+            return os.stat_result(fields)
+
+        def fake_lstat(path):
+            info = real_lstat(path)
+            name = os.fspath(path)
+            return shift(info) if name == inside or name.startswith(inside + "/") else info
+
+        with patch.object(tmp_sweep, "_lstat", side_effect=fake_lstat), \
+                patch.object(tmp_sweep, "_fstat", side_effect=lambda fd: shift(real_fstat(fd))), \
+                patch.object(tmp_sweep, "read_mounts", return_value=frozenset({"/"})):
+            self.assertEqual(self.sweep(), [])
+        self.assertTrue((stale / "sub" / "out.txt").exists())
+
     def test_each_root_judged_by_its_own_device(self) -> None:
         """P3: a candidate is compared with the device of the root it was found
         under, so a session under a second root on another filesystem (/tmp is
