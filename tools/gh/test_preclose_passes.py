@@ -3811,6 +3811,165 @@ class RebaseVerdictTests(ScratchRepo):
         path.write_text(json.dumps(stored))
         self.refused("force it first, then --rebase-verdict (D28)", self.cli)
 
+    # -- mechanisms the f1756 kill build found unkilled ----------------------
+
+    def second_rebase(self) -> str:
+        """Main moves again and H' is rebased onto it by hand; returns H''."""
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("shared.txt", _lines("main 6 again"))
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 again branch 6"))
+            git("add", "shared.txt", cwd=self.repo)
+        return self.rebase_resolving(resolve=resolve)
+
+    def test_n5_a_head_whose_merge_base_is_not_the_replay_base_is_refused(self) -> None:
+        """Pitch N5: the recorded identity's merge base must be the replay
+        base. Both are `git merge-base <--main> HEAD` under one isolated git,
+        so they part only when --main moves between the replay and the
+        identity read; that move (main reset behind HEAD's base) refuses."""
+        self.reviewed_pass()
+        self.resolved_twin()
+        replay = preclose_passes.resolved_rebase
+
+        def then_main_moves(*args, **kwargs):
+            resolved = replay(*args, **kwargs)
+            git("branch", "-f", "base", "base~1", cwd=self.repo)
+            return resolved
+        with patch.object(preclose_passes, "resolved_rebase", then_main_moves):
+            self.refused("is not the replay base", self.cli)
+
+    def test_a_plan_after_the_verdict_keeps_it(self) -> None:
+        """`carried`: a non-completing write (an abandoned --plan for the
+        next pass) keeps the rebase verdict, so the gate still accepts H'."""
+        self.reviewed_pass(force=True)
+        twin = self.resolved_twin()
+        self.cli()
+        verdict = self.receipt()["rebase_verdict"]
+        self.commit("scripts/next.py")
+        self.plan(tier="fast")
+        self.assertEqual(self.receipt()["status"], "planned")
+        self.assertEqual(self.receipt().get("rebase_verdict"), verdict)
+        self.assertTrue(self.hook_ok(twin))
+
+    def test_n4_a_superseded_rebase_call_id_stays_recorded(self) -> None:
+        """Pitch N4: the first verdict's call id, kept only as the second
+        verdict's `superseded_call_ids`, is still refused as recorded."""
+        self.reviewed_pass(force=True)
+        self.resolved_twin()
+        self.cli()
+        first_call = self.receipt()["rebase_verdict"]["call_id"]
+        self.second_rebase()
+        self.cli()
+        receipt = self.receipt()
+        self.assertEqual(receipt["rebase_verdict"]["superseded_call_ids"], [first_call])
+        self.assertNotIn(first_call, [entry.get("cross_family_call_id")
+                                      for entry in preclose_passes.history(receipt)])
+        brief = self.brief(b"any")
+        reused = self.envelope(brief, call_id=first_call, called_at=self.LATER, note="edited")
+        with self.assertRaises(SystemExit) as refused:
+            preclose.require_bound_envelope(reused, REPO, ISSUE, self.head(), receipt)
+        self.assertIn("already recorded on this issue", str(refused.exception))
+
+    def test_the_stamp_floor_is_the_accepting_records_time(self) -> None:
+        """`require_bound_envelope(rebase=True)`: an envelope called after the
+        last pass but before the verdict that now accepts the head is
+        refused. The pass is backdated so the two times differ."""
+        self.reviewed_pass(force=True)
+        self.resolved_twin()
+        self.cli()
+        path = preclose.receipt_path(REPO, ISSUE)
+        stored = json.loads(path.read_text())
+        for entry in stored["pass_history"]:
+            entry["completed_at"] = "2000-01-01T00:00:00Z"
+        path.write_text(json.dumps(stored))
+        self.second_rebase()
+        brief = self.brief(self.resolution(self.head()))
+        between = self.envelope(brief, called_at="2001-01-01T00:00:00Z")
+        self.refused("before the newest recorded pass",
+                     lambda: self.cli(brief=brief, envelope=between))
+
+    def test_n4_the_carve_out_never_readmits_a_rebase_call_id(self) -> None:
+        """Pitch N4, on a receipt no writer produces (a pass at this head and
+        the rebase verdict sharing one call id; each writer refuses the second
+        record): --force's same-head carve-out still refuses that id."""
+        head, call = self.head(), "c0ffee-call"
+        receipt = {"reviewed_sha": head, "status": "complete",
+                   "pass_history": [{"sha": head, "epoch": 0, "surviving": 0,
+                                     "cross_family_call_id": call,
+                                     "completed_at": "2000-01-01T00:00:00Z",
+                                     "hostile_blocking": []}],
+                   "rebase_verdict": {"sha": "f" * 40, "pass_sha": head, "call_id": call}}
+        envelope = self.envelope(self.brief(b"any"), call_id=call, called_at=self.LATER)
+        with self.assertRaises(SystemExit) as refused:
+            preclose.require_bound_envelope(envelope, REPO, ISSUE, head, receipt, force=True)
+        self.assertIn("already recorded on this issue", str(refused.exception))
+
+    def test_a_hostile_block_on_the_last_pass_refuses_before_the_grant(self) -> None:
+        """`close_refusal` inside --rebase-verdict: a last pass whose hostile
+        survivors block the merge is never carried, even with a rebase grant,
+        which stays unspent."""
+        self.reviewed_pass(threat="hostile-author")
+        twin = self.resolved_twin()
+        self.assertIsNotNone(preclose_passes.close_refusal(self.receipt()))
+        self.grant("rebase", twin)
+        self.refused("declared hostile-author and left",
+                     lambda: self.cli(threat="hostile-author"))
+        self.assertEqual(self.grant_status(), "usable")
+
+    def test_n3_a_planned_receipt_stays_planned(self) -> None:
+        """Pitch N3: the verdict write keeps the prior status. A planned
+        receipt's reviewed_sha is the plan's target, never reviewed; flipping
+        it to complete would make that target a reviewed head."""
+        reviewed = self.reviewed_pass(force=True)
+        self.commit("scripts/next.py")
+        self.plan(tier="fast")
+        target = self.receipt()["reviewed_sha"]
+        git("reset", "-q", "--hard", reviewed, cwd=self.repo)
+        twin = self.resolved_twin()
+        self.cli()
+        after = self.receipt()
+        self.assertEqual((after["status"], after["reviewed_sha"]), ("planned", target))
+        self.assertNotIn(target, preclose_passes.reviewed_heads_of(after))
+        self.assertTrue(self.hook_ok(twin))
+
+    def test_the_flags_of_rebase_verdict(self) -> None:
+        """argparse: --rebase-verdict is its own mode, needs its inputs, and
+        --brief belongs to it alone."""
+        full = ["--rebase-verdict", "--findings", "f.json", "--envelope", "e.json",
+                "--brief", "b.md", "--own-model", "m", "--resolved-path", "shared.txt",
+                "--resolution-sha256", "0" * 64]
+
+        def drop(*flags: str) -> list[str]:
+            argv, skip = [], False
+            for token in full:
+                if skip:
+                    skip = False
+                elif token in flags:
+                    skip = True
+                else:
+                    argv.append(token)
+            return argv
+        cases = (
+            (full + ["--complete"], "--rebase-verdict is its own mode; drop --complete"),
+            (full + ["--force"], "--rebase-verdict is its own mode; drop --force"),
+            (drop("--brief"), "--rebase-verdict needs --brief"),
+            (drop("--envelope"), "--rebase-verdict needs --envelope"),
+            (drop("--resolved-path", "--resolution-sha256"),
+             "--rebase-verdict needs --resolved-path, --resolution-sha256"),
+            (["--complete", "--brief", "b.md"], "--brief applies only with --rebase-verdict"),
+        )
+        for extra, expected in cases:
+            with self.subTest(expected=expected):
+                err = io.StringIO()
+                argv = ["preclose_check.py", "--repo", REPO, "--issue", str(ISSUE), *extra]
+                with patch.object(sys, "argv", argv), contextlib.redirect_stderr(err), \
+                        self.assertRaises(SystemExit) as done:
+                    preclose.main()
+                self.assertEqual(done.exception.code, 2)
+                self.assertIn(expected, err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

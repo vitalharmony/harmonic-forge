@@ -399,6 +399,27 @@ class RebaseModeTests(Store):
         self.assertIn(f"sha={SHA} mode=rebase", body)
 
 
+class RuleTableTests(unittest.TestCase):
+    """harmonic-forge#1756: rules/lane-shorthand.md's FORCE section counts the
+    modes force_grant authorizes and gives each a table row. `ci-outage`
+    (harmonic-forge#1565) is counted but has never had a row there."""
+
+    COUNTS = {"five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
+    UNTABLED = {"ci-outage"}
+
+    def test_the_force_table_names_every_grant_mode(self):
+        import re  # noqa: PLC0415
+        text = (HERE.parent.parent / "rules" / "lane-shorthand.md").read_text(encoding="utf-8")
+        section = text.split("## `FORCE`", 1)[1].split("<!-- R-0418 -->", 1)[0]
+        count = re.search(r"\b(\w+) modes:", section)
+        self.assertIsNotNone(count, "the FORCE section no longer says how many modes")
+        self.assertEqual(self.COUNTS.get(count.group(1).lower()), len(G._AUTHORIZES))
+        rows = re.findall(r"^\| `FORCE [^`]*` \| `([a-z-]+)`", section, re.MULTILINE)
+        self.assertEqual(len(rows), len(set(rows)), rows)
+        self.assertEqual(set(rows) | self.UNTABLED, set(G._AUTHORIZES))
+        self.assertTrue(self.UNTABLED.isdisjoint(rows), "ci-outage gained a row: drop UNTABLED")
+
+
 class GateGrant(unittest.TestCase):
     """harmonic-forge#1291: a gate grant releases one call whose tool, mode and
     argument fingerprint match the refusal it was typed against."""

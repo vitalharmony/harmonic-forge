@@ -1278,6 +1278,21 @@ class RebaseVerdictAcceptanceTests(unittest.TestCase):
                 receipt["rebase_verdict"] = broken
                 self.assertFalse(self.ok(receipt, self.H2))
 
+    def test_the_deny_text_reads_the_verdict_too(self) -> None:
+        """`_deny_text`'s own `accepting_entry` read: at the verdict's head,
+        with a hostile block on the last pass, the deny is the block alone,
+        with no run-a-pass text and no cache-clone fetch. (No writer records
+        a verdict on a blocked pass; this is the hook reading any receipt.)"""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+        import preclose_passes  # noqa: PLC0415
+        receipt = self.receipt()
+        receipt["pass_history"][-1]["hostile_blocking"] = ["x.py:1"]
+        with mock.patch.object(hook, "_receipt", return_value=receipt), \
+                mock.patch.object(hook, "_cache_checkout", return_value=None) as fetch:
+            text = hook._deny_text(REPO, "1756", "9", self.H2)
+        self.assertEqual(text, preclose_passes.close_refusal(receipt))
+        fetch.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
