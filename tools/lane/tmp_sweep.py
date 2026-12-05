@@ -14,9 +14,11 @@ The REFORGE (harmonic-forge#1653, operator ruling D3): a tree goes only on a
 positive signal, the producer's released lease or a loss the operator or the
 vendor accepted. Liveness is never inferred by watching other processes: there
 is no /proc process scan. A candidate another holder has flocked is in use and
-kept (the tmpfiles.d convention); that is rule 2's lease. A run holds a flock on
-every root's dir fd. An unreadable mountinfo makes the run blind: it removes
-nothing, logs `blind` and prints one stderr line. Residuals: a long-lived
+kept (the tmpfiles.d convention); that is rule 2's lease, probed at the candidate
+and every directory under it, so a leased run root nested in an aged tree keeps
+it. A run holds a flock on every root's dir fd. An unreadable mountinfo, at the
+scan or at a candidate's locked recheck, makes the run blind: it removes nothing
+more, logs `blind` and prints one stderr line. Residuals: a long-lived
 process whose `mkdtemp` tree goes unwritten past 2 h loses it (D4); removal is
 path-based after the locked recheck (good faith); a holder of a root's flock
 delays the sweep for as long as it holds it.
@@ -35,7 +37,9 @@ delays the sweep for as long as it holds it.
 Each run that is not `--dry-run` appends one JSON line under a lock to `REAP_LOG`,
 kept to its last `LOG_MAX_LINES`, naming the top 10 inode consumers. Stdlib only,
 never probing temp space: it must run with /tmp full. Prints `tmp-sweep: removed N`
-only when N > 0; `--dry-run` lists each match with its rule and removes nothing."""
+only when N > 0; `--dry-run` lists each match a real run would remove (rule 2's
+lease probe included, its locks released at once) with its rule, removes nothing,
+and reports a blind scan on stderr instead of a match count."""
 from __future__ import annotations
 
 import argparse
@@ -217,14 +221,15 @@ def _open_dir(path: Path) -> int | None:
 
 
 def count_entries(path: Path) -> int:
-    """Inodes in the tree (the root included) by the same walk: no symlink, one device."""
+    """Distinct inodes in the tree (the root included), by (st_dev, st_ino), so
+    hard links to one inode count once; the same walk: no symlink, one device."""
     try:
         info = _lstat(path)
     except OSError:
         return 0
-    total = 1
+    seen = {(info.st_dev, info.st_ino)}
     if not stat.S_ISDIR(info.st_mode):
-        return total
+        return len(seen)
     stack = [str(path)]
     while stack:
         directory = stack.pop()
@@ -238,10 +243,10 @@ def count_entries(path: Path) -> int:
                 child_info = _lstat(child)
             except OSError:
                 continue
-            total += 1
+            seen.add((child_info.st_dev, child_info.st_ino))
             if stat.S_ISDIR(child_info.st_mode) and child_info.st_dev == info.st_dev:
                 stack.append(child)
-    return total
+    return len(seen)
 
 
 def top_level_rule(name: str) -> tuple[str, int] | None:
@@ -360,35 +365,99 @@ def _try_lock(fd: int) -> bool:
     return True
 
 
-def _remove_locked(candidate: Candidate, uid: int, errors: list[str]) -> bool:
-    """Open, flock (another holder keeps it: rule 2's lease), re-prove under
-    the lock, then remove."""
+def _lease_held(path: Path, fd: int) -> bool:
+    """Rule 2's lease, the tmpfiles.d convention: True (keep) when another holder
+    has the candidate, or any directory under it, flocked. `fd`'s LOCK_EX stays
+    with the caller's fd; each descendant is probed with a non-blocking LOCK_EX
+    released at once, so a live run's hf-test-run root nested in an aged tree
+    keeps that tree. Fails closed: any error listing, stat-ing or opening a
+    directory counts as held. Never follows a symlink."""
+    if not _try_lock(fd):
+        return True
+    stack = [str(path)]
+    while stack:
+        directory = stack.pop()
+        try:
+            names = os.listdir(directory)
+        except OSError:
+            return True
+        for name in names:
+            child = os.path.join(directory, name)
+            try:
+                child_info = _lstat(child)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return True
+            if not stat.S_ISDIR(child_info.st_mode):
+                continue
+            sub = _open_dir(Path(child))
+            if sub is None:
+                return True
+            try:
+                if not _try_lock(sub):
+                    return True
+            finally:
+                os.close(sub)
+            stack.append(child)
+    return False
+
+
+def _leased_now(path: Path) -> bool:
+    """`--dry-run`'s rule 2: the same probe, every lock released before it returns."""
+    fd = _open_dir(path)
+    if fd is None:
+        return True
+    try:
+        return _lease_held(path, fd)
+    finally:
+        os.close(fd)
+
+
+#: `_remove_locked`'s outcomes.
+REMOVED, KEPT, BLIND = "removed", "kept", "blind"
+
+
+def _remove_locked(candidate: Candidate, uid: int, errors: list[str]) -> str:
+    """Open, flock and probe the lease (a holder of it or of any dir under it
+    keeps it: rule 2), re-prove under the lock, then remove. BLIND when the
+    recheck's mountinfo read fails: kept, and the run reports it."""
     path = candidate.match.path
     fd = _open_dir(path)
     if fd is None:
-        return False
+        return KEPT
     try:
-        if not _try_lock(fd):
-            return False  # The tmpfiles.d convention: a locked dir is in use.
-        if not provably_removable(path, fd, uid, candidate.root_dev, candidate.cutoff,
-                                  read_mounts()):
-            return False
+        if _lease_held(path, fd):
+            return KEPT  # The tmpfiles.d convention: a locked dir is in use.
+        mounts = read_mounts()
+        if mounts is None:
+            return BLIND
+        if not provably_removable(path, fd, uid, candidate.root_dev, candidate.cutoff, mounts):
+            return KEPT
         removed, failures = remove_tree(path, uid)
         errors.extend(failures)
-        return removed
+        return REMOVED if removed else KEPT
     finally:
         os.close(fd)
 
 
 def sweep(roots: list[Path], now: float, uid: int, dry_run: bool) -> SweepResult | None:
-    """With `dry_run`, the scan's matches. Else, under a whole-run flock on every
+    """With `dry_run`, the scan's matches that rule 2's lease probe also passes,
+    every probe lock released at once, or `blind` when mountinfo cannot be read:
+    what a real run would remove. Else, under a whole-run flock on every
     root's own dir fd, taken in realpath order (no lock file, so a full temp dir
     still sweeps; every root, because a Codex lane's TMPDIR differs while both
     sweep the Claude temp root), each match removed and counted only when this
     process removed it. None when another holder has any root locked. An
-    unreadable mountinfo removes nothing and names the reason in `blind`."""
+    unreadable mountinfo removes nothing and names the reason in `blind`; one
+    unreadable at a candidate's locked recheck keeps it, stops the run and is
+    reported the same way."""
     if dry_run:
-        return SweepResult(stale_matches(roots, now, uid), [])
+        mounts = read_mounts()
+        if mounts is None:
+            return SweepResult([], [], BLIND_MOUNTINFO)
+        return SweepResult([candidate.match for candidate in _candidates(roots, now, uid, mounts)
+                            if not _leased_now(candidate.match.path)], [])
     if not roots:
         return SweepResult([], [])
     locks: list[int] = []
@@ -407,7 +476,10 @@ def sweep(roots: list[Path], now: float, uid: int, dry_run: bool) -> SweepResult
         removed: list[Match] = []
         errors: list[str] = []
         for candidate in _candidates(roots, now, uid, mounts):
-            if _remove_locked(candidate, uid, errors):
+            outcome = _remove_locked(candidate, uid, errors)
+            if outcome == BLIND:
+                return SweepResult(removed, errors, BLIND_MOUNTINFO)
+            if outcome == REMOVED:
                 removed.append(candidate.match)
         return SweepResult(removed, errors)
     finally:
@@ -454,28 +526,42 @@ def log_record(roots: list[Path], removed: int, uid: int, errors: int = 0,
             "top": top_consumers(roots, uid)}
 
 
+class LogTrimError(Exception):
+    """The run's line was appended; only the `LOG_MAX_LINES` trim failed."""
+
+
 def append_log(record: dict, log: Path) -> None:
-    """Append one line under an exclusive lock, then keep only the last `LOG_MAX_LINES`."""
+    """Append one line under an exclusive lock, then keep only the last
+    `LOG_MAX_LINES`. A failed append raises its own error; a failed trim after a
+    good append raises `LogTrimError`, so the caller never calls a written line
+    unwritten."""
     log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(log.parent / f"{log.name}.lock", "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             with open(log, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, sort_keys=True) + "\n")
-            lines = log.read_text(encoding="utf-8").splitlines(keepends=True)
-            if len(lines) > LOG_MAX_LINES:
-                # dir= is explicit, so mkstemp never probes the default temp dir.
-                fd, tmp = tempfile.mkstemp(dir=log.parent, prefix=f".{log.name}.")
-                try:
-                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                        handle.writelines(lines[-LOG_MAX_LINES:])
-                    os.replace(tmp, log)
-                except BaseException:
-                    if os.path.lexists(tmp):
-                        os.unlink(tmp)
-                    raise
+            try:
+                _trim_log(log)
+            except Exception as exc:  # noqa: BLE001 - the append already landed.
+                raise LogTrimError(str(exc)) from exc
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _trim_log(log: Path) -> None:
+    lines = log.read_text(encoding="utf-8").splitlines(keepends=True)
+    if len(lines) > LOG_MAX_LINES:
+        # dir= is explicit, so mkstemp never probes the default temp dir.
+        fd, tmp = tempfile.mkstemp(dir=log.parent, prefix=f".{log.name}.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.writelines(lines[-LOG_MAX_LINES:])
+            os.replace(tmp, log)
+        except BaseException:
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            raise
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -490,6 +576,9 @@ def main(argv: list[str] | None = None) -> int:
     if result is None:
         return 0  # Another run holds the sweep lock: it reports, this one does not.
     if args.dry_run:
+        if result.blind:
+            print(f"tmp-sweep --dry-run: blind, listed nothing: {result.blind}", file=sys.stderr)
+            return 0
         for match in result.removed:
             print(f"{match.rule}: {match.path}")
         where = ", ".join(str(root) for root in roots)
@@ -498,13 +587,16 @@ def main(argv: list[str] | None = None) -> int:
     if result.removed:
         print(f"tmp-sweep: removed {len(result.removed)}")
     if result.blind:
-        print(f"tmp-sweep: blind, removed nothing: {result.blind}", file=sys.stderr)
+        more = " more" if result.removed else ""
+        print(f"tmp-sweep: blind, removed nothing{more}: {result.blind}", file=sys.stderr)
     if result.errors:
         print(f"tmp-sweep: {len(result.errors)} removal error(s), first: {result.errors[0]}",
               file=sys.stderr)
     try:
         append_log(log_record(roots, len(result.removed), uid, len(result.errors), result.blind),
                    reap_log())
+    except LogTrimError as exc:
+        print(f"tmp-sweep: log written, not trimmed: {exc}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 - a log error never fails the sweep.
         print(f"tmp-sweep: log not written: {exc}", file=sys.stderr)
     return 0

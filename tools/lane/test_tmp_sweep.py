@@ -497,6 +497,32 @@ class CliAndLogTests(SweepBase):
         self.assertEqual(top[1], [str(session), 33])
         self.assertEqual(top[2], [str(self.root / "keep11"), 12])
 
+    def test_trim_error_after_append_is_distinct(self) -> None:
+        """Pass-1 fix 6: the append lands, then the 500-line trim fails (ENOSPC):
+        stderr says the log was written and not trimmed, never `log not written`."""
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text("{}\n" * tmp_sweep.LOG_MAX_LINES)
+        err = io.StringIO()
+        with patch.object(tmp_sweep.tempfile, "mkstemp",
+                          side_effect=OSError(errno.ENOSPC, "No space left on device")), \
+                contextlib.redirect_stderr(err):
+            self.run_main()
+        self.assertIn("tmp-sweep: log written, not trimmed:", err.getvalue())
+        self.assertNotIn("log not written", err.getvalue())
+        lines = self.log.read_text().splitlines()
+        self.assertEqual(len(lines), tmp_sweep.LOG_MAX_LINES + 1)
+        self.assertIn("top", json.loads(lines[-1]))
+
+    def test_hard_links_count_once(self) -> None:
+        """Pass-1 fix 7: inode counts are distinct (st_dev, st_ino), so five hard
+        links to one file count as one inode."""
+        tree = self.root / "keeplinks"
+        tree.mkdir()
+        (tree / "f0").write_text("x")
+        for i in range(1, 5):
+            os.link(tree / "f0", tree / f"f{i}")
+        self.assertEqual(tmp_sweep.count_entries(tree), 2)  # The dir and one file.
+
     def test_log_append_waits_for_the_lock(self) -> None:
         self.log.parent.mkdir(parents=True)
         lock = open(self.log.parent / "tmp-reap.jsonl.lock", "a")
@@ -601,20 +627,22 @@ class EvidenceTests(SweepBase):
         self.assertEqual(self.sweep(now=now), [])
         self.assertTrue(copied.exists())
 
-    def lease_holder(self) -> tuple[subprocess.Popen, Path]:
-        """A child process inside `contained_tempdir` under the sweep root, as a
-        live `mise run check` is; returns it and its leased run root."""
+    def lease_holder(self, parent: Path | None = None) -> tuple[subprocess.Popen, Path]:
+        """A child process inside `contained_tempdir` under `parent` (the sweep
+        root by default), as a live `mise run check` is; returns it and its
+        leased run root."""
+        parent = parent or self.root
         code = ("import sys,time; sys.path.insert(0, sys.argv[1]); import run_tests\n"
                 "with run_tests.contained_tempdir() as root:\n"
                 "    print(root, flush=True); time.sleep(60)\n")
         child = subprocess.Popen([sys.executable, "-I", "-c", code, str(_TOOLS)],
                                  stdout=subprocess.PIPE, text=True,
-                                 env={**os.environ, "TMPDIR": str(self.root)})
+                                 env={**os.environ, "TMPDIR": str(parent)})
         self.addCleanup(child.wait)
         self.addCleanup(child.kill)
         root = Path(child.stdout.readline().strip())
         child.stdout.close()
-        self.assertEqual(root.parent, self.root)
+        self.assertEqual(root.parent, parent)
         self.assertTrue(root.name.startswith(tmp_sweep.HF_TEST_RUN_PREFIX), root)
         return child, root
 
@@ -668,7 +696,9 @@ class EvidenceTests(SweepBase):
 
     def test_mounted_candidate_kept(self) -> None:
         """P3: devices are compared with the sweep root's, so a candidate that is
-        itself another filesystem (every entry on that one device) is kept."""
+        itself on another device is kept. Only the candidate's own stat is
+        shifted: its children match the root's device, so the child-level
+        compare passes and the candidate-level compare alone keeps it."""
         stale = self.entry("tmpab_9cdef")
         real_lstat, real_fstat = tmp_sweep._lstat, os.fstat
 
@@ -679,7 +709,7 @@ class EvidenceTests(SweepBase):
 
         def fake_lstat(path):
             info = real_lstat(path)
-            return shift(info) if os.fspath(path).startswith(str(stale)) else info
+            return shift(info) if os.fspath(path) == str(stale) else info
 
         with patch.object(tmp_sweep, "_lstat", side_effect=fake_lstat), \
                 patch.object(tmp_sweep, "_fstat", side_effect=lambda fd: shift(real_fstat(fd))):
@@ -756,6 +786,82 @@ class EvidenceTests(SweepBase):
         self.assertTrue((stale / "mnt").exists())
         with patch.object(tmp_sweep, "read_mounts", return_value=frozenset({"/"})):
             self.assertEqual([m.path for m in self.sweep([link_root])], [stale])
+
+    def test_dry_run_applies_the_lease(self) -> None:
+        """Pass-1 fix 1 (AC3): `--dry-run` lists what a real run would remove, so
+        a leased hf-test-run root, aged past the floor, is not listed; the aged
+        unleased root beside it is, and the probe's lock is released at once."""
+        _child, leased = self.lease_holder()
+        (leased / "state.json").write_text("{}")
+        self.age(leased, DAY_OLD)
+        control = self.entry("hf-test-run-control", age=DAY_OLD)
+        out = self.run_main("--dry-run")
+        self.assertNotIn(str(leased), out)
+        self.assertIn(f"hf-test-run: {control}\n", out)
+        self.assertIn("tmp-sweep --dry-run: 1 stale owned match(es)", out)
+        probe = os.open(control, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # Released: no BlockingIOError.
+        finally:
+            os.close(probe)
+        self.assertEqual([m.path for m in self.sweep()], [control])
+
+    def test_dry_run_reports_blind(self) -> None:
+        """Pass-1 fix 2: an unreadable mountinfo under `--dry-run` is reported on
+        stderr as blind, never as `0 stale owned match(es)`."""
+        stale = self.entry("tmpab_9cdef")
+        err = io.StringIO()
+        with patch.object(tmp_sweep, "PROC", self.base / "noproc"), contextlib.redirect_stderr(err):
+            out = self.run_main("--dry-run")
+        self.assertEqual(out, "")
+        self.assertEqual(err.getvalue(),
+                         f"tmp-sweep --dry-run: blind, listed nothing: {tmp_sweep.BLIND_MOUNTINFO}\n")
+        self.assertTrue(stale.exists())
+        self.assertIn("tmp-sweep --dry-run: 1 stale owned match(es)", self.run_main("--dry-run"))
+
+    def test_nested_leased_root_keeps_its_candidate(self) -> None:
+        """Pass-1 fix 4: a live run's hf-test-run root inside an aged rule-1
+        candidate (TMPDIR pointed into it) keeps the candidate, under a real run
+        and `--dry-run`; a plain flocked dir nested deeper keeps it too."""
+        holder = self.entry("tmpholder01")
+        _child, leased = self.lease_holder(holder)
+        (leased / "state.json").write_text("{}")
+        self.age(holder, DAY_OLD)
+        self.assertNotIn(str(holder), self.run_main("--dry-run"))
+        self.assertEqual(self.sweep(), [])
+        self.assertTrue((leased / "state.json").exists())
+        other = self.entry("tmpholder02")
+        deep = other / "a" / "b"
+        deep.mkdir(parents=True)
+        self.age(other, DAY_OLD)
+        fd = os.open(deep, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        self.assertEqual(self.sweep(), [])
+        self.assertTrue(deep.exists())
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        self.assertEqual([m.path for m in self.sweep()], [other])
+
+    def test_recheck_blind_is_reported(self) -> None:
+        """Pass-1 fix 5: mountinfo readable at the scan, unreadable at the locked
+        recheck: the tree is kept, and the run logs and prints blind, not clean."""
+        stale = self.entry("tmpab_9cdef")
+        real = tmp_sweep.read_mounts
+        calls = []
+
+        def scan_only():
+            calls.append(1)
+            return real() if len(calls) == 1 else None
+
+        err = io.StringIO()
+        with patch.object(tmp_sweep, "read_mounts", side_effect=scan_only), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), "")
+        self.assertTrue(stale.exists())
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertEqual(err.getvalue(),
+                         f"tmp-sweep: blind, removed nothing: {tmp_sweep.BLIND_MOUNTINFO}\n")
+        self.assertEqual(self.log_lines()[-1]["blind"], tmp_sweep.BLIND_MOUNTINFO)
 
     def test_tree_freshened_after_scan_kept(self) -> None:
         """P4: the verdict is re-proved under the lock, so a write between the
