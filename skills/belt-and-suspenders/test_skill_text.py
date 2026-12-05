@@ -389,20 +389,20 @@ class TestTickOutputSilence(unittest.TestCase):
 
 
 class TestPluginMonitorFallback(unittest.TestCase):
-    """harmonic-forge#1746: a plugin monitor starts only on the session's first run
-    of this skill and is never restarted, so the skill checks `TaskList` before
-    trusting it, and every re-arm takes the harness fallback."""
+    """harmonic-forge#1746: served-ness is `belt_plan.py`'s `plugin_monitor`,
+    read from the live supervisor's claim. `TaskList` never lists a plugin
+    monitor, so the skill no longer consults it for that decision, and every
+    re-arm takes the harness fallback."""
 
-    def test_tasklist_decides_whether_the_plugin_serves_the_belt(self):
+    def test_plugin_monitor_alone_decides_the_monitor_call(self):
         text = SKILL.read_text(encoding="utf-8")
-        self.assertIn("**When it also prints `plugin_monitor`**", text)
-        self.assertIn("Run `TaskList` first. If that monitor is running, make no `Monitor` call.", text)
-        self.assertIn("If it is not (a re-run after `/clear`, compaction, the afk stop or a crash", text)
+        self.assertIn("**Make the `Monitor` call unless it also prints `plugin_monitor`**", text)
+        self.assertNotIn("Run `TaskList` first", text)
+        self.assertNotIn("from `TaskList`", text)
 
     def test_every_rearm_takes_the_fallback(self):
         text = SKILL.read_text(encoding="utf-8")
         self.assertIn("runs `belt_plan.py --fallback` with the same arguments", text)
-        self.assertIn("taking the belt's task id from `TaskList`", text)
 
     def test_the_heartbeat_is_the_printed_command(self):
         """Sticky-wicket PATCH (issuecomment-7426011539): the skill runs

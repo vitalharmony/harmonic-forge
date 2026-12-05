@@ -67,19 +67,36 @@ watcher's module docstring; `test_belt_skill_matches_table.py` enforces it.
 
 **The lane plugin's monitor runs the belt with no deadline (harmonic-forge#1746).**
 The launcher loads `tools/routing/mod` into every Claude lane session
-(`LANE_ROUTE_MOD=1`), and its `experimental.monitors` entry starts
-`belt_plan.py --exec-plugin-monitor` the first time this skill runs. That execs
-the watcher with a `PLUGIN_BELTS` argv: the canonical one without
-`--deadline-seconds`, with the same locks, so a plugin belt and its harness
-fallback never run together. Lane 1's plugin belt is scoped to the checkout's
-own repo (operator D15a); Lanes 2/3 run the unscoped one. The harness `Monitor`
-is the fallback: the plugin monitor is never restarted (not after a crash, a
-`TaskStop`, or a later run of this skill), so the skill checks `TaskList` and
-`belt_plan.py --fallback` prints the harness call. The plugin belt is one
-process for the session, so it picks up deployed code itself (operator D16a):
-every sixth poll it runs the startup staleness check, which fast-forwards and
-re-execs, and a checkout HEAD that moved since startup re-execs it at once.
-Its stderr goes to `~/.claude/state/belt/plugin-l<N>-<ws>-<scope>.log`.
+(`LANE_ROUTE_MOD=1`), and its `experimental.monitors` entry starts a POSIX `sh`
+supervisor loop the first time this skill runs. Before each start the loop
+exports `BELT_PLUGIN_MONITOR=1` and `BELT_CODE_HEAD` (the plugin checkout's
+HEAD), then runs `belt_plan.py --exec-plugin-monitor`, which writes the
+supervisor's claim and execs the watcher with a `PLUGIN_BELTS` argv: the
+canonical one without `--deadline-seconds`, with the same locks, so a plugin
+belt and its harness fallback never run together. The watcher accepts that argv
+only with `BELT_PLUGIN_MONITOR=1`, and the arming hook denies any Bash or Monitor
+command naming the flag or the variable. Lane 1's plugin belt is scoped to the
+checkout's own repo (operator D15a); Lanes 2/3 run the unscoped one.
+
+The plugin belt is one process for the session, so it picks up deployed code
+itself (operator D16a, reforged after the sticky-wicket verdict
+issuecomment-7428197469): every sixth poll it runs the startup staleness check,
+and on every poll it compares the checkout HEAD with `BELT_CODE_HEAD`. A
+fast-forward (decided inside `staleness_ff._reexec`), a moved HEAD, or a table
+refusal at a moved HEAD exits 75, and the loop restarts it through `belt_plan.py`
+with no argv replayed (systemd's `RestartForceExitStatus=` contract). Any other
+exit ends the loop with that status. More than 5 restarts in 10 minutes (a heavy
+deploy run is about 4) prints one `belt-plugin-monitor: not started` line naming
+the plugin log and exits 3.
+
+Served-ness is the supervisor's claim, not `TaskList` (which never lists a
+plugin monitor): `belt_plan.py` prints `plugin_monitor` only while the claim for
+the resolved scope names a live supervisor (pid and start time) in the caller's
+session, waiting a few seconds for it on a first arm. A plugin monitor is never
+restarted (not after a crash, a `TaskStop`, or a later run of this skill), so
+whenever `plugin_monitor` is absent the skill makes the harness `Monitor` call,
+and every re-arm takes `belt_plan.py --fallback`. Its stderr goes to
+`~/.claude/state/belt/plugin-l<N>-<ws>-<scope>.log`.
 
 **The upgrade to scoped belts is a one-time, visible cost, deliberately not
 handled in code** (harmonic-forge#917 sticky-wicket). A scoped belt's state is

@@ -969,5 +969,35 @@ class FailsClosedOnAnUnloadableManifest(unittest.TestCase):
         self.assertIsNone(_decision(result), result.stdout)
 
 
+
+class PluginOnlyCommandsAreDenied(unittest.TestCase):
+    """harmonic-forge#1746 point 6 (N6): a Bash or Monitor command whose raw text
+    contains `exec-plugin-monitor` or `BELT_PLUGIN_MONITOR` is denied, with no
+    parsing, in a lane session and outside one."""
+
+    COMMANDS = (
+        "python3 ~/harmonic-forge/tools/lane/belt_plan.py --exec-plugin-monitor",
+        "BELT_PLUGIN_MONITOR=1 python3 ~/harmonic-forge/tools/gh/watch_lane_posts.py --x",
+        "env BELT_PLUGIN_MONITOR=1 sh -c 'python3 belt_plan.py'",
+        "export BELT_PLUGIN_MONITOR; echo hi",
+        "x=exec-plugin-monitor; python3 belt_plan.py --$x",
+    )
+
+    def test_each_tool_and_lane_denies(self):
+        for tool in ("Bash", "Monitor"):
+            for lane in ("1", None):
+                for command in self.COMMANDS:
+                    with self.subTest(tool=tool, lane=lane, command=command):
+                        result = _run(tool, {"command": command, "timeout_ms": 1800000},
+                                      lane=lane)
+                        self.assertEqual(_decision(result), "deny", result.stdout)
+                        self.assertIn("harmonic-forge#1746", result.stdout)
+
+    def test_the_fallback_is_not_denied(self):
+        result = _run("Bash", {"command": "python3 ~/harmonic-forge/tools/lane/belt_plan.py --fallback"},
+                      lane="1")
+        self.assertIsNone(_decision(result), result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

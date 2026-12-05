@@ -3261,7 +3261,10 @@ def _matching_canonical_entry(
 ) -> dict[str, Any] | None:
     actual = vars(args).copy()
     actual["watch"] = sorted(actual.get("watch") or [])
-    for entry in CANONICAL_BELTS.get(lane, []) + PLUGIN_BELTS.get(lane, []):
+    # harmonic-forge#1746 (S3): a deadline-free `PLUGIN_BELTS` argv is accepted
+    # only under the lane plugin's supervisor, which alone sets the variable.
+    plugin = PLUGIN_BELTS.get(lane, []) if staleness_ff.plugin_mode() else []
+    for entry in CANONICAL_BELTS.get(lane, []) + plugin:
         if actual == _canonical_vars(parser, entry["argv"]):
             return entry
     return None
@@ -3294,6 +3297,15 @@ def _enforce_canonical_belt(
             "LANE inline")
     entry = _matching_canonical_entry(parser, args, lane)
     if entry is None:
+        if staleness_ff.plugin_mode():
+            # harmonic-forge#1746 (N4): a refusal is a restart only when the
+            # checkout moved since the supervisor sampled it (a deploy between
+            # that sample and this load, which a restart cures). At an unchanged
+            # HEAD it is the exit 2 below, so a persistent refusal never spins.
+            head, base = _checkout_head(), code_baseline()
+            if head and base and head != base:
+                _restart_on_new_code(f"the belt table refused this argv and the checkout "
+                                     f"moved {base[:12]} -> {head[:12]}")
         canonical_cmds = "\n".join(
             "  " + " ".join(["watch_lane_posts.py", *e["argv"]])
             for e in CANONICAL_BELTS[lane]
@@ -3719,7 +3731,7 @@ def route_owed_lines(lines: list[str], lane: str, tick: "TickLog | None" = None,
 
 
 def _check_git_staleness(
-    parser: argparse.ArgumentParser, script_dir: Path | None = None, reexec=None
+    parser: argparse.ArgumentParser, script_dir: Path | None = None
 ) -> None:
     """harmonic-forge#651 AC3. Local-git-only, no REST budget cost: fetch the
     remote-tracking ref (`git fetch --quiet origin main`), then refuse belt
@@ -3755,9 +3767,10 @@ def _check_git_staleness(
         return
     if behind > 0:
         # harmonic-forge#1075: clean, on main, strictly behind -> fast-forward
-        # and re-exec (does not return); otherwise refuse, naming the state.
+        # and re-exec (does not return; under the plugin's supervisor it exits 75
+        # instead, harmonic-forge#1746); otherwise refuse, naming the state.
         try:
-            reason = staleness_ff.fast_forward_or_reason(repo_root, head, reexec)
+            reason = staleness_ff.fast_forward_or_reason(repo_root, head)
         except (subprocess.SubprocessError, OSError) as exc:  # fail open, as above
             print(f"[watch_lane_posts] fast-forward check failed ({exc}) -- "
                   "continuing (fail-open)", file=sys.stderr)
@@ -3786,39 +3799,52 @@ def _checkout_head(script_dir: Path | None = None) -> str | None:
     return proc.stdout.strip() or None if proc.returncode == 0 else None
 
 
-#: The plugin monitor's entry point, which resolves the belt from the code on disk.
-BELT_PLAN = Path(__file__).resolve().parent.parent / "lane" / "belt_plan.py"
+#: harmonic-forge#1746 (S2): the HEAD the plugin's supervisor sampled from the
+#: same checkout `_checkout_head` reads, exported before each start.
+CODE_HEAD_ENV = "BELT_CODE_HEAD"
 
 
-def _reexec_belt() -> None:
-    """Replace this process with a fresh run of the plugin monitor's command:
-    same pid, same stdout pipe, so the harness keeps one task. It re-enters
-    through `belt_plan.py --exec-plugin-monitor` rather than replaying this
-    process's argv, so a deploy that changed the canonical argv starts the new
-    one (a replayed old argv would be refused by the new table). The belt lock's
-    file is opened close-on-exec, so the new image takes the lock again."""
+def code_baseline(script_dir: Path | None = None) -> str | None:
+    """The code-pickup baseline: `BELT_CODE_HEAD`, set before Python loaded. A
+    missing value is re-sampled here, with a stderr note, and kept in the
+    environment so every later read sees the same one; it never disables the
+    pickup."""
+    head = (os.environ.get(CODE_HEAD_ENV) or "").strip()
+    if head:
+        return head
+    head = _checkout_head(script_dir)
+    print(f"[watch_lane_posts] {CODE_HEAD_ENV} is not set; re-sampled the checkout "
+          f"HEAD ({(head or 'unknown')[:12]}) as the code-pickup baseline "
+          "(harmonic-forge#1746)", file=sys.stderr)
+    if head:
+        os.environ[CODE_HEAD_ENV] = head
+    return head
+
+
+def _restart_on_new_code(why: str) -> None:
+    """Exit 75: the plugin's supervisor restarts the belt through `belt_plan.py
+    --exec-plugin-monitor`, which resolves it from the code now on disk
+    (harmonic-forge#1746). Never an exec, so no argv is replayed."""
+    print(f"[watch_lane_posts] {why}; exit {staleness_ff.RESTART_EXIT} for the "
+          "supervisor to restart on the deployed code (harmonic-forge#1746)", file=sys.stderr)
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execv(sys.executable, [sys.executable, str(BELT_PLAN), "--exec-plugin-monitor"])
+    sys.exit(staleness_ff.RESTART_EXIT)
 
 
-def pick_up_deployed_code(parser: argparse.ArgumentParser, start_head: str | None,
+def pick_up_deployed_code(parser: argparse.ArgumentParser, baseline: str | None,
                           polls: int, script_dir: Path | None = None) -> None:
-    """harmonic-forge#1746 (D16a). Called after each poll of a deadline-free
-    belt. Every `STALENESS_EVERY_POLLS` polls it runs the startup staleness
-    check, which fetches and, when behind, fast-forwards and re-execs (or
-    refuses, as at startup). On every poll, a checkout HEAD that moved since
-    startup (a deploy fast-forwarded it) re-execs the belt on the new code.
-    A git failure fails open."""
+    """harmonic-forge#1746 (D16a). Called after each poll of the plugin belt.
+    Every `STALENESS_EVERY_POLLS` polls it runs the startup staleness check,
+    which fetches and, when behind, fast-forwards and exits 75 (in
+    `staleness_ff._reexec`), or refuses as at startup. On every poll, a checkout
+    HEAD that differs from `baseline` (a deploy fast-forwarded it) exits 75. A
+    git failure fails open."""
     if polls % STALENESS_EVERY_POLLS == 0:
-        # The sticky-wicket PATCH (issuecomment-7426011539): a fast-forward here
-        # re-enters through belt_plan.py, never by replaying this argv.
-        _check_git_staleness(parser, script_dir, reexec=lambda _root, _old: _reexec_belt())
+        _check_git_staleness(parser, script_dir)
     head = _checkout_head(script_dir)
-    if start_head and head and head != start_head:
-        print(f"[watch_lane_posts] checkout moved {start_head[:12]} -> {head[:12]}; "
-              "re-exec on the deployed code (harmonic-forge#1746)", file=sys.stderr)
-        _reexec_belt()
+    if baseline and head and head != baseline:
+        _restart_on_new_code(f"checkout moved {baseline[:12]} -> {head[:12]}")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -4047,6 +4073,10 @@ def _main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
 
+    #: harmonic-forge#1746 (S2): the plugin belt's code-pickup baseline, read
+    #: (or re-sampled) before anything else can refuse or fast-forward.
+    code_head = code_baseline() if staleness_ff.plugin_mode() else None
+
     _ACCOUNT = (args.account or _account_for_repo_arg(args.repo, args.account_repos)
                 or _ACCOUNT)
     try:
@@ -4242,9 +4272,6 @@ def _main() -> int:
     #: deadline. `None` keeps the pre-#680 unbounded loop.
     deadline = (_monotonic() + args.deadline_seconds
                 if args.deadline_seconds else None)
-    #: harmonic-forge#1746: a deadline-free belt re-execs when a deploy moves
-    #: the checkout; the HEAD it started on is the baseline.
-    start_head = _checkout_head() if deadline is None else None
     #: The interval actually used last cycle, so a CHANGE (not every cycle)
     #: gets a stderr line -- AC5's measured-saving record, not silent tuning.
     last_reported_interval = args.interval
@@ -4486,8 +4513,8 @@ def _main() -> int:
         _end_tick_reads()  # harmonic-forge#958: nothing cached outlives its tick
         quiet_streak = 0 if not quiet else quiet_streak + 1
         polls_this_window += 1
-        if deadline is None:
-            pick_up_deployed_code(parser, start_head, polls_this_window)
+        if staleness_ff.plugin_mode():
+            pick_up_deployed_code(parser, code_head, polls_this_window)
         sleep_for = sleep_before_next_poll(
             args.interval, quiet_streak, deadline, _monotonic())
         if sleep_for is None:

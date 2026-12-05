@@ -34,22 +34,47 @@ def _in_progress(repo_root: str) -> str | None:
     return None
 
 
+#: harmonic-forge#1746: the one variable every plugin-mode decision reads. The
+#: lane plugin's supervisor loop (`tools/routing/mod/.claude-plugin/plugin.json`)
+#: exports it before each start; nothing else sets it (an arming hook denies a
+#: Bash or Monitor command naming it).
+PLUGIN_MONITOR_ENV = "BELT_PLUGIN_MONITOR"
+
+#: The supervisor restarts the watcher on this exit status and passes any other
+#: through (systemd's `RestartForceExitStatus=` contract, systemd.service(5)).
+RESTART_EXIT = 75
+
+
+def plugin_mode() -> bool:
+    """True when this process runs under the lane plugin's supervisor loop."""
+    return os.environ.get(PLUGIN_MONITOR_ENV) == "1"
+
+
 def _reexec(repo_root: str, old: str) -> None:
     new = _git(repo_root, "rev-parse", "HEAD").stdout.strip()
     print(f"[watch_lane_posts] fast-forwarded ~/harmonic-forge "
           f"{old[:12]}..{new[:12]}", file=sys.stderr)
+    if plugin_mode():
+        # harmonic-forge#1746 (N3): under the plugin's supervisor every code
+        # pickup is an exit 75, decided here, the one argv-replay site, so no
+        # caller can replay this argv in plugin mode. The supervisor restarts
+        # through `belt_plan.py --exec-plugin-monitor`, which resolves the belt
+        # from the code now on disk. `SystemExit` is not caught below.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        sys.exit(RESTART_EXIT)
     os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
-def fast_forward_or_reason(repo_root: str, head: str, reexec=None) -> str:
+def fast_forward_or_reason(repo_root: str, head: str) -> str:
     """Fast-forward and re-exec (never returns), or return why it refused.
 
     The read-only checks may raise; the caller fails open on those. From
     `merge --ff-only` on, the checkout may have changed, so an exception there
     is a refusal, never a fail-open start on pre-merge code.
 
-    `reexec(repo_root, old_head)` replaces the default argv replay; the plugin
-    belt passes one that re-enters through `belt_plan.py` (harmonic-forge#1746)."""
+    Under the lane plugin's supervisor (`plugin_mode`) the "re-exec" is an
+    exit 75 the supervisor turns into a restart (harmonic-forge#1746)."""
     # A rebase detaches HEAD, so this runs first to name it (AC4).
     reason = _in_progress(repo_root)
     if reason:
@@ -72,7 +97,7 @@ def fast_forward_or_reason(repo_root: str, head: str, reexec=None) -> str:
             recount = _git(repo_root, "rev-list", "--count", "HEAD..origin/main")
             if recount.returncode != 0 or recount.stdout.strip() != "0":
                 return f"merge --ff-only failed: {msg}"
-        (reexec or _reexec)(repo_root, head)
+        _reexec(repo_root, head)
     except (subprocess.SubprocessError, OSError) as exc:
         return f"fast-forwarded but re-exec failed: {exc}"
     return "re-exec returned"  # only reachable when os.execv is patched out

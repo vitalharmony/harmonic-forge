@@ -33,11 +33,16 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-from watch_lane_posts import CANONICAL_BELTS, MONITOR_LIFETIME_S, PLUGIN_BELTS  # noqa: E402
+from watch_lane_posts import (  # noqa: E402
+    CANONICAL_BELTS, MONITOR_LIFETIME_S, PLUGIN_BELTS,
+    _nearest_session_pid, _process_start_time, _proc_alive)
+import staleness_ff  # noqa: E402  (on sys.path via the insert above)
 from manifest import ManifestError  # noqa: E402  (on sys.path via watch_lane_posts)
 from manifest_identity import repo_for_path_or_none, workspace_for  # noqa: E402
 
@@ -140,6 +145,73 @@ def plugin_belt(lane: str, workspace: str, cwd: str | Path) -> dict[str, Any] | 
     return None
 
 
+#: How long `belt_plan.py` waits for the plugin supervisor's claim before it
+#: prints the harness `Monitor` call (N1): on a first arm the plugin monitor
+#: starts on the same skill run, beside this script.
+PLUGIN_CLAIM_WAIT_S = 5.0
+PLUGIN_CLAIM_POLL_S = 0.2
+
+
+def claim_path(lane: str, workspace: str, repo: str | None) -> Path:
+    """The scope-keyed supervisor claim for one plugin belt."""
+    scope = (repo or "all").replace("/", "__")
+    return PLUGIN_LOG_DIR / f"plugin-claim-l{lane}-{workspace}-{scope}.json"
+
+
+def write_claim(lane: str, workspace: str, repo: str | None) -> Path:
+    """harmonic-forge#1746 (S4, N1): record the supervisor that serves this belt.
+
+    The supervisor is this process's parent (`os.getppid()`), the plugin's shell
+    loop, stable across its exit-75 restarts, with its start time so a reused
+    pid never reads as it; and its session, the nearest `claude` ancestor.
+    Atomic: a temp file renamed into place."""
+    supervisor = os.getppid()
+    body = json.dumps({"supervisor_pid": supervisor,
+                       "supervisor_start": _process_start_time(supervisor),
+                       "session_pid": _nearest_session_pid(),
+                       "lane": lane, "workspace": workspace, "repo": repo})
+    path = claim_path(lane, workspace, repo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(body)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return path
+
+
+def claim_is_live(lane: str, workspace: str, repo: str | None) -> bool:
+    """True when this scope's claim names a live supervisor (pid and start time
+    both match) in the caller's own session. Anything unreadable is not live."""
+    try:
+        claim = json.loads(claim_path(lane, workspace, repo).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(claim, dict):
+        return False
+    pid, start, session = (claim.get("supervisor_pid"), claim.get("supervisor_start"),
+                           claim.get("session_pid"))
+    if not isinstance(pid, int) or start is None or session is None:
+        return False
+    if not _proc_alive(pid) or _process_start_time(pid) != start:
+        return False
+    return session == _nearest_session_pid()
+
+
+def wait_for_claim(lane: str, workspace: str, repo: str | None) -> bool:
+    """`claim_is_live`, retried for up to `PLUGIN_CLAIM_WAIT_S`."""
+    deadline = time.monotonic() + PLUGIN_CLAIM_WAIT_S
+    while True:
+        if claim_is_live(lane, workspace, repo):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(PLUGIN_CLAIM_POLL_S)
+
+
 def exec_plugin_monitor(cwd: str | Path) -> int:
     """`--exec-plugin-monitor`: become the plugin monitor's watcher, or say why not.
 
@@ -148,12 +220,24 @@ def exec_plugin_monitor(cwd: str | Path) -> int:
     to a log before the exec: the watcher writes there every poll, and that must
     never become a wake, whatever the plugin monitor does with stderr."""
     lane = os.environ.get("LANE", "")
-    try:
-        workspace = workspace_for(Path(cwd))
-        entry = plugin_belt(lane, workspace, cwd)
-        reason = None if entry else f"no plugin belt for LANE={lane!r} in this checkout"
-    except (ManifestError, KeyError) as exc:
-        entry, reason = None, str(exc)
+    entry = workspace = None
+    if not staleness_ff.plugin_mode():
+        reason = (f"{staleness_ff.PLUGIN_MONITOR_ENV}=1 is not set; only the lane "
+                  "plugin's supervisor runs this")
+    else:
+        try:
+            workspace = workspace_for(Path(cwd))
+            entry = plugin_belt(lane, workspace, cwd)
+            reason = None if entry else f"no plugin belt for LANE={lane!r} in this checkout"
+        except (ManifestError, KeyError) as exc:
+            entry, reason = None, str(exc)
+    if entry is not None:
+        # Served-ness is this claim (S4): written before the exec, so it is in
+        # place while the watcher still fetches and takes its lock.
+        try:
+            write_claim(lane, workspace, entry.get("repo"))
+        except OSError as exc:
+            entry, reason = None, f"the supervisor claim could not be written ({exc})"
     if entry is None:
         print(f"belt-plugin-monitor: not started: {reason}; arm with belt_plan.py --fallback",
               flush=True)
@@ -226,7 +310,10 @@ def heartbeat_command(lane: str, workspace: str, repo: str | None = None) -> str
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Print the canonical belt arming calls.")
+    # allow_abbrev=False: `--exec-p` must not reach `--exec-plugin-monitor` past
+    # the arming hook's substring deny (harmonic-forge#1746, N6).
+    parser = argparse.ArgumentParser(description="Print the canonical belt arming calls.",
+                                     allow_abbrev=False)
     parser.add_argument("--repo", metavar="OWNER/REPO", default=None,
                         help="scope the belt to one repo in this workspace (harmonic-forge#1199)")
     mode = parser.add_mutually_exclusive_group()
@@ -257,15 +344,17 @@ def main(argv: list[str] | None = None) -> int:
         workspace = workspace_for(Path.cwd())
         calls = canonical_calls(lane, workspace, repo)
         served = plugin_belt(lane, workspace, Path.cwd()) if route_mod_loaded() else None
+        # harmonic-forge#1746 (S4): served only while the plugin's supervisor for
+        # this very scope is alive in this session, read from its claim.
         if (not args.fallback and served is not None
-                and served.get("repo") == repo):
+                and served.get("repo") == repo
+                and wait_for_claim(lane, workspace, repo)):
             calls["plugin_monitor"] = PLUGIN_MONITOR_DESCRIPTION
             calls["report"] = (
-                f"LANE={lane}: run TaskList. If the plugin monitor \"{PLUGIN_MONITOR_DESCRIPTION}\" "
-                "is running, it serves this belt: make no Monitor call, and report its task id "
-                "and the loop job id. Otherwise make the Monitor call above. Every re-arm runs "
-                "belt_plan.py --fallback with the same arguments. Never ask the operator "
-                "whether to stop (harmonic-forge#1746).")
+                f"LANE={lane}: the lane plugin's monitor \"{PLUGIN_MONITOR_DESCRIPTION}\" serves "
+                "this belt (its supervisor is live in this session): make no Monitor call, and "
+                "report the loop job id. Every re-arm runs belt_plan.py --fallback with the same "
+                "arguments. Never ask the operator whether to stop (harmonic-forge#1746).")
     except (ManifestError, KeyError) as exc:
         print(f"belt_plan: {exc}. A belt arms from inside an onboarded checkout or "
               "one of its worktrees, so it can be scoped to that checkout's workspace "
