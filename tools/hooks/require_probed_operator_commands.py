@@ -24,9 +24,13 @@ shell at all.
   ` --dry-run` (only on a line without `&&`).
 - **Runnable (AC2).** A line whose first token, after `os.path.expanduser`,
   is a file with no execute bit is refused whatever was probed.
-- **No directive exemption here.** A FORCE, PARK, SCAN, UI or `close` line in
-  the `operator-commands` block is a shell line like any other; when it is
-  refused, the message says it goes in its own `operator-directive` block.
+- **Directive lines (harmonic-forge#1639).** A FORCE, PARK, SCAN, UI or
+  `close` line in the `operator-commands` block needs no probe when, as
+  written (unstripped), it passes `shape_problem`, is one `&&` part, and the
+  prompt hook's own parse accepts it (`directive_problem`, below: the
+  authorizers' dry runs, or the close trigger). Any other such line is a
+  shell line like any other; its refusal says it goes in its own
+  `operator-directive` block and quotes the prompt hook's refusal.
 
 **Directive blocks (harmonic-forge#1639, sticky-wicket REFORGE, operator D71).**
 A FORCE, PARK, SCAN, UI or `close` line is typed into the prompt, never run
@@ -42,25 +46,22 @@ force/park/scan/ui`) with `dry_run=True`, the body as the prompt, the Stop
 payload's `session_id` and this process's `LANE`: exactly one of them must
 answer, and its answer must be a would-grant. The authorizers are called
 directly, never the prompt hook's `main()`, so nothing is fetched, posted or
-recorded. A body no authorizer answers must be `close <KEY>`: lowercase
-`close`, one space, a key `tasklist_owed.KEY_RE` matches whose number the
-prompt hook's close trigger reads, written nonzero with no leading zero,
-nothing after it (`close_problem`). These blocks are validated in the turn's
-final text, as the commands block is, with or without YOUR NEXT ACTIONS, and
-in a question turn too. An error while checking them, `SystemExit` included,
+recorded. A body no authorizer answers must be a `close` line as the prompt
+hook's own close trigger (`_ATTRIB_TRIGGER_RE`) parses it: `close`, the
+trigger's whitespace, a key `tasklist_owed.KEY_RE` matches, written nonzero
+with no leading zero, and nothing after it (`close_problem`). These blocks
+are validated in every main-thread assistant text record of the turn
+(`turn_texts`, not only the last), with or without YOUR NEXT ACTIONS, and in
+a question turn too. An error while checking them, `SystemExit` included,
 refuses the block; only `KeyboardInterrupt` propagates.
 
-The final text is `final_text`: this turn's newest main-thread assistant text
-record, read back from the transcript's end within `scan_turn`'s byte bound,
-skipping subagent (`isSidechain`) records and stopping at the turn's start. A
-turn with no text of its own has no final text and is allowed; the previous
-turn's text is never re-read.
-
-Accepted residual (two-pass sticky-wicket PATCH): a directive block in an
-earlier text record of the turn is not read, whatever its shape, well-formed
-or not: only the final text is checked. If the operator types such a line, the
-prompt hook judges it as it judges any typed line. A final text beyond the
-byte bound is not found, and the turn is allowed.
+Which records are read (post-verdict fixes, harmonic-forge#1639): the
+`operator-commands` block is read from `turn_question.last_assistant_text`,
+exactly as on main before this issue. Directive blocks are read from
+`turn_texts`: every main-thread text record of this turn, walked back within
+`scan_turn`'s byte bound, skipping subagent (`isSidechain`) records and
+stopping at the turn's start, so a previous turn's directive is never
+re-read. Residual: a text record beyond the byte bound is not read.
 
 Accepted residuals: the dry run binds the handing session's `session_id`,
 `LANE` and `CLAUDE_CODE_ENTRYPOINT`, and state as it is when the turn ends.
@@ -93,7 +94,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tier_model_stop_backstop as backstop  # noqa: E402
 from tier_model_stop_backstop import scan_turn  # noqa: E402
-from turn_question import asks_a_question  # noqa: E402
+from turn_question import asks_a_question, last_assistant_text  # noqa: E402
 
 PROBE_SUFFIXES = (" --help", " --dry-run")
 _ACTIONS_RE = re.compile(r"YOUR NEXT ACTIONS", re.I)
@@ -110,19 +111,15 @@ _DIRECTIVE_DECLARED_RE = re.compile(r"^[ \t]*`{3,}[ \t]*operator-directive")
 _DIRECTIVE_OPEN_RE = re.compile(r"^(?P<fence>`{4,})operator-directive[ \t]*$")
 DIRECTIVE_KINDS = "FORCE, PARK, SCAN, UI or `close <KEY>`"
 _DIRECTIVE_WORDS = ("force", "park", "scan", "ui", "close")
-_DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/close line goes in its own `operator-directive` "
-                   "block, not here")
-CLOSE_REFUSAL = ("a close line is exactly `close <KEY>`: lowercase `close`, one space, the "
-                 "key, nothing after it")
+_DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/close line needs no probe here only when the "
+                   "prompt hook accepts it as written, otherwise it goes in its own "
+                   "`operator-directive` block")
+CLOSE_REFUSAL = ("a close line is exactly `close <KEY>`: lowercase `close`, the key, "
+                 "nothing after it")
 
 
 def blocks(text: str) -> list[str]:
     return [m.group("body") for m in _BLOCK_RE.finditer(text or "")]
-
-
-def lines_of(body: str) -> list[str]:
-    return [ln.strip() for ln in body.splitlines()
-            if ln.strip() and not ln.strip().startswith("#")]
 
 
 def segments(line: str) -> tuple[list[str], set[str]] | None:
@@ -222,23 +219,24 @@ def not_runnable(line: str) -> bool:
 
 def close_problem(line: str) -> str | None:
     """The `close` directive's whole-line check (harmonic-forge#1639): its only
-    home, since `close` has no prompt authorizer. None when `line` is
-    `close <KEY>` exactly, else the refusal."""
+    home, since `close` has no prompt authorizer. The line is parsed by the
+    prompt hook's own close trigger (`_ATTRIB_TRIGGER_RE`), never a second
+    grammar (post-verdict finding 2: `close  F1639` parses there). None when
+    the trigger reads `close <KEY>` and nothing follows the key, else the
+    refusal."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tasklist_owed  # noqa: PLC0415
-
-    word, sep, key = line.partition(" ")
-    match = tasklist_owed.KEY_RE.fullmatch(key)
-    if word != "close" or sep != " " or not match:
-        return CLOSE_REFUSAL
-    # Epoch pass 1, survivor 2: the number is the one the prompt hook's own
-    # close grammar (`_ATTRIB_TRIGGER_RE`) reads off the line, written as the
-    # task-list entry writes it: nonzero, no leading zero (PARK's rule).
     from expand_lane_shorthand import _ATTRIB_TRIGGER_RE  # noqa: PLC0415
+
     trigger = _ATTRIB_TRIGGER_RE.match(line)
-    number = match.group(2)
-    if trigger is None or trigger.group(1) != "close" or trigger.group(3) != number \
-            or number != str(int(number)) or int(number) == 0:
+    if trigger is None or trigger.group(1) != "close" or line[trigger.end():].strip():
+        return CLOSE_REFUSAL
+    # The key is one the task list writes (`KEY_RE`), nonzero with no leading
+    # zero (PARK's rule; epoch pass 1, survivor 2).
+    key = trigger.group(2) + trigger.group(3)
+    number = trigger.group(3)
+    if not tasklist_owed.KEY_RE.fullmatch(key) or number != str(int(number)) \
+            or int(number) == 0:
         return CLOSE_REFUSAL
     return None
 
@@ -300,14 +298,15 @@ def directive_problem(body: str, session_id: str | None, lane: str | None,
         return "it reads as more than one directive; one directive per block"
     if answers:
         return None if answers[0].ok is True else answers[0].receipt
-    if body.split(" ", 1)[0].lower() == "close":
+    if body.split(None, 1)[0].lower() == "close":
         return close_problem(body)
     return f"an `operator-directive` block holds only a {DIRECTIVE_KINDS} line"
 
 
 def directive_problems(texts: list[str], session_id: str | None,
                        lane: str | None) -> list[str]:
-    """Every directive block in `texts` (the turn's final text), checked once each."""
+    """Every directive block in every one of `texts` (the turn's assistant text
+    records), checked once each."""
     bodies, problems = [], []
     for text in texts:
         found, wrong = directive_blocks(text)
@@ -346,12 +345,13 @@ def _hint(line: str) -> str:
     return _DIRECTIVE_HINT if line.split(None, 1)[0].lower() in _DIRECTIVE_WORDS else ""
 
 
-def final_text(transcript: str) -> str:
-    """This turn's newest main-thread assistant text, or "" (D8 re-patch,
-    post-verdict findings 1 and 2). Walks back from the end, bounded like
-    `scan_turn` (not a record count), skips subagent (`isSidechain`) records,
-    and stops at the turn's start, so a textless turn yields "" rather than
-    the previous turn's text."""
+def turn_texts(transcript: str) -> list[str]:
+    """Every main-thread assistant text record of this turn, oldest first
+    (epoch pass 1, survivor 1; restored by post-verdict finding 3): a directive
+    block in an earlier record is checked as one in the final record is.
+    Bounded like `scan_turn`; a tail that never reaches the turn's start
+    yields the records it read."""
+    texts = []
     try:
         for raw in backstop.session_model._tail_lines(
                 transcript, chunk_size=backstop._SCAN_CHUNK_BYTES,
@@ -363,30 +363,71 @@ def final_text(transcript: str) -> str:
             if not isinstance(entry, dict):
                 continue
             if backstop._is_turn_start(entry):
-                return ""
+                break
             if entry.get("type") != "assistant" or entry.get("isSidechain"):
                 continue
             content = (entry.get("message") or {}).get("content")
-            if isinstance(content, str) and content:
-                return content
-            if isinstance(content, list):
+            if isinstance(content, str):
+                texts.append(content)
+            elif isinstance(content, list):
                 parts = [b.get("text", "") for b in content
                          if isinstance(b, dict) and b.get("type") == "text"]
                 if any(parts):
-                    return "\n".join(parts)
+                    texts.append("\n".join(parts))
     except OSError:
-        return ""
-    return ""
+        return []
+    return texts[::-1]
+
+
+def raw_lines_of(body: str) -> list[tuple[str, str]]:
+    """`(raw, stripped)` for each command line of a block: the raw line is what
+    the operator would type, so the directive parse sees its placement."""
+    return [(ln, ln.strip()) for ln in body.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")]
+
+
+class _Directives:
+    """The directive parse for `operator-commands` lines (post-verdict finding
+    1): the authorizers load once, lazily, only for a line whose first word is
+    a directive word. A load failure means no line is exempt (the probe rule
+    applies), never an allow."""
+
+    def __init__(self, session_id: str | None, lane: str | None):
+        self.session_id, self.lane, self._loaded = session_id, lane, None
+
+    def problem(self, raw: str) -> str | None | bool:
+        """None when the prompt hook would honor `raw` as typed; its refusal
+        text when it would not; False when `raw` is no directive candidate or
+        the authorizers cannot load."""
+        words = raw.split(None, 1)
+        if not words or words[0].lower() not in _DIRECTIVE_WORDS:
+            return False
+        if self._loaded is None:
+            try:
+                self._loaded = _authorizers()
+            except KeyboardInterrupt:
+                raise
+            except BaseException:  # noqa: BLE001 - no exemption, never an allow
+                self._loaded = False
+        if self._loaded is False:
+            return False
+        try:
+            return directive_problem(raw, self.session_id, self.lane, self._loaded)
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - SystemExit must not exempt a line
+            return f"the directive check failed ({type(exc).__name__})"
 
 
 def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
     transcript = payload.get("transcript_path") or ""
     if not transcript:
         return "allow", ""
-    text = final_text(transcript)
+    text = last_assistant_text(Path(transcript))
+    directives = directive_problems(turn_texts(transcript), payload.get("session_id"),
+                                    os.environ.get("LANE"))
     if not text:
-        return "allow", ""
-    directives = directive_problems([text], payload.get("session_id"), os.environ.get("LANE"))
+        return _directive_block(directives) if directives else ("allow", "")
     if not _ACTIONS_RE.search(text):
         return _directive_block(directives) if directives else ("allow", "")
     # A question turn withholds only "never probed" (operator-approved
@@ -408,16 +449,23 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
         probes = [call[0] for call in calls]
     probe_set = {p.strip() for p in probes or []}
     problems = []
-    for line in lines_of(declared[0]):
+    parse = _Directives(payload.get("session_id"), os.environ.get("LANE"))
+    for raw, line in raw_lines_of(declared[0]):
         why = shape_problem(line)
         if why:
             problems.append(f"  - `{line}`: {why}{_hint(line)}")
-        elif not_runnable(line):
+            continue
+        refusal = parse.problem(raw) if len(segments(line)[0]) == 1 else False
+        if refusal is None:
+            continue  # a well-formed directive as typed: nothing to probe
+        hint = _hint(line) + (f" (the prompt hook would refuse it: {refusal})"
+                              if isinstance(refusal, str) else "")
+        if not_runnable(line):
             problems.append(f"  - `{line}`: not executable as written; prefix it with "
                             "`bash` or `python3`")
         elif complete and not probed(line, probe_set):
             problems.append(f"  - `{line}`: no Bash call this turn ran exactly this line, "
-                            f"or this line plus --help or --dry-run{_hint(line)}")
+                            f"or this line plus --help or --dry-run{hint}")
     if directives:
         verdict, reason = _directive_block(directives)
         if problems:

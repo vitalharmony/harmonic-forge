@@ -220,10 +220,11 @@ fails); 4 a bar fails; 2 refused; 3 any other error. Never 1.
     which no PreToolUse gate sees, so they are out of the registry's scope.
     They are owned by `tools/hooks/require_probed_operator_commands.py`
     (harmonic-forge#1151); its gap (waiver lines, and `--help`
-    accepted as a probe for state-bound modes) is a follow-up. FORCE, PARK,
-    SCAN, UI and `close` lines are never in that block: each goes alone in
-    an `operator-directive` block, which the same hook checks by running the
-    prompt hook's own authorizers as dry runs (harmonic-forge#1639).
+    accepted as a probe for state-bound modes) is a follow-up. A FORCE, PARK,
+    SCAN, UI or `close` line goes alone in an `operator-directive` block,
+    which the same hook checks by running the prompt hook's own authorizers
+    as dry runs; in the `operator-commands` block, such a line needs no
+    probe when the same parse accepts it as written (harmonic-forge#1639).
   - Lint's unscoped coverage includes one `operator-commands-block` slip it
     cannot refuse.
 - A claim is `*|<class>` (any tool) or `<tool>|<class>` (one tool's mode). Every

@@ -446,13 +446,22 @@ class DirectiveBlocks(DirectiveStores):
 
     def test_close_is_the_whole_line_only(self):
         """K6: `close`'s check lives in `close_problem`."""
-        for line in ("close F1639 now", "close f1639", "Close F1639", "close  F1639",
+        for line in ("close F1639 now", "close f1639", "Close F1639",
                      "close F1639 && rm -rf x", "close Z1", "close F0", "close F01639",
                      "close F1234567"):
             with self.subTest(line=line):
                 verdict, reason = self.decide(with_actions(directive(line)))
                 self.assertEqual(verdict, "block")
                 self.assertIn("a close line is exactly `close <KEY>`", reason)
+
+    def test_close_spacing_is_the_prompt_hooks_own_parse(self):
+        """Post-verdict finding 2: what the prompt hook's close trigger parses
+        is accepted; there is no second close grammar."""
+        for line in ("close  F1639", "close\tF1639", "close F1639 "):
+            with self.subTest(line=line):
+                self.assertIsNotNone(shorthand._ATTRIB_TRIGGER_RE.match(line))
+                self.assertIsNone(hook.close_problem(line))
+                self.assertEqual(self.decide(with_actions(directive(line))), ("allow", ""))
 
     def test_other_lines_are_refused_naming_the_five_kinds(self):
         for line in ("BATCH F1639", "BATCH F874 IMC F892", "Fix H2615", "AE H2615",
@@ -484,16 +493,18 @@ class DirectiveBlocks(DirectiveStores):
         self.assertEqual(verdict, "block")
         self.assertIn("could not load", reason)
 
-    def test_only_the_final_text_record_is_read(self):
-        """Two-pass sticky-wicket PATCH (P1): the accepted residual. A bad block
-        in an earlier text record of the turn is not read; only the final text
-        is, as for the commands block."""
-        t = Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
-        t.say("Here is the line.\n" + directive("FORCE F9999: x"))
-        path = t.bash("true").say("All done.")
-        self.assertEqual(hook.decide({"transcript_path": path, "session_id": SESSION}),
-                         ("allow", ""))
-        self.assertEqual(self.decide("Here.\n" + directive("FORCE F9999: x"))[0], "block")
+    def test_every_text_record_of_the_turn_is_read(self):
+        """Post-verdict finding 3 (a regression against c0446917): a bad block
+        in an earlier text record of the turn blocks, as in the final one."""
+        for bad in (directive("FORCE F1166 route abc: x"), directive("FORCE F9999: x"),
+                    FENCE + "operator-directive\nPARK H2621\n"):
+            with self.subTest(bad=bad):
+                t = Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
+                t.say("Here is the line.\n" + bad)
+                path = t.bash("true").say("All done.")
+                verdict, reason = hook.decide({"transcript_path": path, "session_id": SESSION})
+                self.assertEqual(verdict, "block")
+                self.assertIn("operator-directive", reason)
 
     def test_a_bad_directive_does_not_mask_unprobed_commands(self):
         """Two-pass PATCH S3: both refusals are named together."""
@@ -606,6 +617,44 @@ class DirectiveBlocks(DirectiveStores):
         loader.assert_not_called()
 
 
+class ForceRouteShas(DirectiveStores):
+    """Post-verdict finding 5: the parity table cannot see a mutation inside the
+    authorizer it compares against, so route SHAs are pinned outright."""
+
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def test_a_full_route_sha_is_allowed(self):
+        for line in (f"FORCE F1166 route {self.SHA}: merge it",
+                     f"FORCE F1166 route {self.SHA.upper()}: merge it"):
+            with self.subTest(line=line):
+                self.assertEqual(self.decide(with_actions(directive(line))), ("allow", ""))
+
+    def test_a_malformed_route_line_is_refused(self):
+        not_full = "not a full 40-character hex commit SHA"
+        table = {
+            "FORCE F1166 route abc: x": not_full,
+            f"FORCE F1166 route {'z' * 40}: x": not_full,
+            f"FORCE F1166 route {self.SHA[:-1]}g: x": not_full,
+            f"FORCE F1166 route {self.SHA[:12]}: x": not_full,
+            f"FORCE F1166 route {self.SHA[:39]}: x": not_full,
+            f"FORCE F1166 route {self.SHA}0: x": not_full,
+            "FORCE F1166 route: x": "a route FORCE names the head it releases",
+            f"FORCE F1166 route {self.SHA} {self.SHA}: x": "a route FORCE names the head",
+            f"FORCE F1166 route {self.SHA}:": "the reason is empty",
+            f"FORCE F1166 route {self.SHA}:   ": "the reason is empty",
+            f"FORCE F1166 route {self.SHA}": "needs a key like F1244 and a colon",
+            f"force F1166 route {self.SHA}: x": "typed unindented and uppercase",
+            f"Force F1166 route {self.SHA}: x": "typed unindented and uppercase",
+            f"FORCE F1166 ROUTE {self.SHA}: x": "unknown FORCE mode 'ROUTE'",
+        }
+        for line, fragment in table.items():
+            with self.subTest(line=line):
+                verdict, reason = self.decide(with_actions(directive(line)))
+                self.assertEqual(verdict, "block")
+                self.assertIn(fragment, reason)
+                self.assertEqual(self.files(), [])
+
+
 class DirectiveParity(DirectiveStores):
     """K3: the hook allows a line exactly when the real authorizer, run for
     real (dry_run=False) on fresh stores, writes a grant. The oracle is the
@@ -640,22 +689,84 @@ class DirectiveParity(DirectiveStores):
         self.assertEqual(kinds_allowed, {"FORCE", "PARK", "SCAN", "UI"})
 
 
-class NoDirectiveExemptionInCommands(Decide):
-    """K4 and pitch change 5: a directive line in `operator-commands` is a
-    shell line; its refusal points at the `operator-directive` block."""
+class DirectiveLinesInCommands(DirectiveStores):
+    """Post-verdict finding 1: a directive line in `operator-commands` that the
+    prompt hook's own parse accepts as written needs no probe; one it refuses
+    is a shell line, and its refusal points at the `operator-directive` block
+    and quotes the prompt hook's reason."""
 
-    LINES = ("close F1", "FORCE F1: x", "PARK H1", "SCAN H open-issues: x", "UI H1: x")
+    PARSED = ("FORCE F1166: both passes clean", "FORCE F1166 cluster: one cluster",
+              f"FORCE F1166 gate {GATE_ID}: stale receipt",
+              "FORCE F1166 reforge 0123456789ab: new approach",
+              f"FORCE F1166 route {'a' * 40}: merge", "PARK H2621", "PARK H2621: moved to 3.2",
+              "SCAN H open-issues: tune-up", "UI H2615: nav", "close F1639", "close  F1639")
+    REFUSED = ("FORCE F9999: x", "FORCE F1166 route abc: x", "force F1166: x", "PARK Z5",
+               "  PARK H2621", "SCAN H everything: x", "UI H1 zz: x", "close F0",
+               "close F1639 now")
 
-    def test_unprobed_directive_lines_block(self):
-        for line in self.LINES:
+    def commands(self, *lines: str):
+        return self.decide(with_actions(commands="\n".join(lines)))
+
+    def test_well_formed_directive_lines_need_no_probe(self):
+        for line in self.PARSED:
             with self.subTest(line=line):
-                self.assertEqual(self.decide(self.fresh().say(block(line)))[0], "block")
+                self.assertEqual(self.commands(line), ("allow", ""))
+        self.assertEqual(self.commands(*self.PARSED), ("allow", ""))
+        self.assertEqual(self.files(), [])
 
-    def test_the_refusal_points_at_the_operator_directive_block(self):
-        for line in self.LINES + ("FORCE F1: it's done", "PARK\tH1", "close\tF1"):
+    def test_a_directive_line_does_not_clear_a_shell_line(self):
+        verdict, reason = self.commands("PARK H2621", "gh pr merge 1")
+        self.assertEqual(verdict, "block")
+        self.assertIn("gh pr merge 1", reason)
+        self.assertNotIn("`PARK H2621`", reason)
+
+    def test_unparsed_directive_lines_block_with_the_prompt_hooks_reason(self):
+        for line in self.REFUSED:
             with self.subTest(line=line):
-                reason = self.decide(self.fresh().say(block(line)))[1]
+                verdict, reason = self.commands(line)
+                self.assertEqual(verdict, "block")
                 self.assertIn("own `operator-directive` block", reason)
+                self.assertIn("the prompt hook would refuse it", reason)
+
+    def test_shell_shape_is_never_exempted(self):
+        """A parsed directive with a metacharacter or an `&&` tail is a shell line."""
+        for line in ("PARK H2621: x && ls", "FORCE F1166: x && ls", "close F1639 && ls",
+                     "UI H2615: nav (old)", "FORCE F1166: it's done", "PARK H2621; ls"):
+            with self.subTest(line=line):
+                verdict, reason = self.commands(line)
+                self.assertEqual(verdict, "block")
+                self.assertIn("own `operator-directive` block", reason)
+
+    def test_unloadable_authorizers_exempt_nothing(self):
+        with mock.patch.dict(sys.modules, {"expand_lane_shorthand": None}):
+            verdict, reason = self.commands("PARK H2621")
+        self.assertEqual(verdict, "block")
+        self.assertIn("no Bash call this turn", reason)
+
+
+class CommandsRecordSelection(Decide):
+    """Post-verdict finding 4: the commands block is read from
+    `last_assistant_text`, as on main (c0446917); only directive blocks read
+    `turn_texts`."""
+
+    def test_the_commands_text_is_last_assistant_text(self):
+        path = self.t.say("No actions here.")
+        with mock.patch.object(hook, "last_assistant_text", return_value=block("git status")):
+            verdict, reason = self.decide(path)
+        self.assertEqual(verdict, "block")
+        self.assertIn("git status", reason)
+
+    def test_forty_tool_records_after_the_text_verdict_is_mains(self):
+        self.t.say(block("git status"))
+        for _ in range(40):
+            self.t.bash("true")
+        self.assertEqual(self.decide(self.t.write()), ("allow", ""))
+
+    def test_a_newest_sidechain_text_verdict_is_mains(self):
+        self.t.say("ok")
+        self.t.entries.append({"type": "assistant", "isSidechain": True, "message": {
+            "content": [{"type": "text", "text": block("git status")}]}})
+        self.assertEqual(self.decide(self.t.write())[0], "block")
 
     def test_a_shell_line_gets_no_directive_hint(self):
         self.assertNotIn("operator-directive",
