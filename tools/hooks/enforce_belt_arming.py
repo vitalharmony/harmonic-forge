@@ -566,6 +566,29 @@ def record_post_tool_use(payload: dict[str, Any], lane: str | None) -> None:
         marker.unlink(missing_ok=True)
 
 
+#: harmonic-forge#1746 (S3, N6): text only the lane plugin's supervisor loop
+#: runs. The real control is the watcher, which accepts a deadline-free
+#: `PLUGIN_BELTS` argv only with `BELT_PLUGIN_MONITOR=1`; this deny is the
+#: second layer, a raw substring match with no shell parsing, so no quoting,
+#: wrapper or variable form slips past a tokenizer.
+PLUGIN_ONLY_MARKERS = ("exec-plugin-monitor", "BELT_PLUGIN_MONITOR")
+
+
+def _plugin_only_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
+    if tool not in ("Bash", "Monitor"):
+        return None
+    command = tool_input.get("command")
+    if not isinstance(command, str):
+        return None
+    hit = next((marker for marker in PLUGIN_ONLY_MARKERS if marker in command), None)
+    if hit is None:
+        return None
+    return (f"Denied: this {tool} command contains `{hit}`, which only the lane plugin's "
+            "supervisor runs: it starts the deadline-free plugin belt (harmonic-forge#1746). "
+            "Arm the belt with the calls `belt_plan.py` prints; when the plugin monitor is "
+            "not serving it, run `belt_plan.py --fallback` and make the Monitor call it prints.")
+
+
 def decide(payload: dict[str, Any], lane: str | None,
            notes: list[str] | None = None, now: float | None = None,
            proc_root: str = "/proc") -> str | None:
@@ -584,6 +607,9 @@ def decide(payload: dict[str, Any], lane: str | None,
     write_denial = _write_guard_reason(tool, tool_input)
     if write_denial is not None:
         return write_denial
+    plugin_denial = _plugin_only_reason(tool, tool_input)
+    if plugin_denial is not None:
+        return plugin_denial
     if lane not in LANES:
         return None
     session_id = payload.get("session_id")

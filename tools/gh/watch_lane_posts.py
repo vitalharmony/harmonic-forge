@@ -3222,6 +3222,28 @@ def _workspace_repos(workspace: str) -> list[str]:
 CANONICAL_BELTS: dict[str, list[dict[str, Any]]] = _build_canonical_belts(manifest_workspaces())
 
 
+def _build_plugin_belts(canonical: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    """harmonic-forge#1746: the belts the lane plugin's monitor runs, one per
+    `CANONICAL_BELTS` entry: the same argv without `--deadline-seconds <n>`
+    (a plugin monitor has no deadline, so the watcher must not end itself),
+    and the same `lock`/`workspace_lock`, so a plugin belt and its harness
+    fallback for one scope exclude each other. Kept out of `CANONICAL_BELTS`
+    so that table's other readers (`belt_plan.monitor_command`, the arming
+    hook) never see a second entry per scope; only the argv matcher reads it."""
+    plugin: dict[str, list[dict[str, Any]]] = {}
+    for lane, entries in canonical.items():
+        plugin[lane] = []
+        for entry in entries:
+            argv = list(entry["argv"])
+            at = argv.index("--deadline-seconds")
+            del argv[at:at + 2]
+            plugin[lane].append({**entry, "argv": argv, "plugin": True})
+    return plugin
+
+
+PLUGIN_BELTS: dict[str, list[dict[str, Any]]] = _build_plugin_belts(CANONICAL_BELTS)
+
+
 #: Overridable in tests (`patch("watch_lane_posts.BELT_LOCK_DIR", tmp_path)`)
 #: so a unit test never touches the operator's real cache directory.
 BELT_LOCK_DIR = Path.home() / ".cache" / "harmonic-forge"
@@ -3239,7 +3261,10 @@ def _matching_canonical_entry(
 ) -> dict[str, Any] | None:
     actual = vars(args).copy()
     actual["watch"] = sorted(actual.get("watch") or [])
-    for entry in CANONICAL_BELTS.get(lane, []):
+    # harmonic-forge#1746 (S3): a deadline-free `PLUGIN_BELTS` argv is accepted
+    # only under the lane plugin's supervisor, which alone sets the variable.
+    plugin = PLUGIN_BELTS.get(lane, []) if staleness_ff.plugin_mode() else []
+    for entry in CANONICAL_BELTS.get(lane, []) + plugin:
         if actual == _canonical_vars(parser, entry["argv"]):
             return entry
     return None
@@ -3272,6 +3297,15 @@ def _enforce_canonical_belt(
             "LANE inline")
     entry = _matching_canonical_entry(parser, args, lane)
     if entry is None:
+        if staleness_ff.plugin_mode():
+            # harmonic-forge#1746 (N4): a refusal is a restart only when the
+            # checkout moved since the supervisor sampled it (a deploy between
+            # that sample and this load, which a restart cures). At an unchanged
+            # HEAD it is the exit 2 below, so a persistent refusal never spins.
+            head, base = _checkout_head(), code_baseline()
+            if head and base and head != base:
+                _restart_on_new_code(f"the belt table refused this argv and the checkout "
+                                     f"moved {base[:12]} -> {head[:12]}")
         canonical_cmds = "\n".join(
             "  " + " ".join(["watch_lane_posts.py", *e["argv"]])
             for e in CANONICAL_BELTS[lane]
@@ -3733,7 +3767,8 @@ def _check_git_staleness(
         return
     if behind > 0:
         # harmonic-forge#1075: clean, on main, strictly behind -> fast-forward
-        # and re-exec (does not return); otherwise refuse, naming the state.
+        # and re-exec (does not return; under the plugin's supervisor it exits 75
+        # instead, harmonic-forge#1746); otherwise refuse, naming the state.
         try:
             reason = staleness_ff.fast_forward_or_reason(repo_root, head)
         except (subprocess.SubprocessError, OSError) as exc:  # fail open, as above
@@ -3744,6 +3779,84 @@ def _check_git_staleness(
             f"~/harmonic-forge is {behind} commit(s) behind origin/main "
             f"(HEAD={head[:12]}, origin/main={remote[:12]}) and {reason} -- "
             "relaunch via lane1/lane2/lane3 to pick up the pull (harmonic-forge#651)")
+
+
+#: harmonic-forge#1746 (operator D16a): a deadline-free belt (the plugin
+#: monitor's) runs one process for the whole session, where a harness belt
+#: re-ran `_check_git_staleness` at every 30-minute re-arm. It re-runs that check
+#: every this-many polls (30 minutes at the 300 s base) instead.
+STALENESS_EVERY_POLLS = 6
+
+
+def _checkout_head(script_dir: Path | None = None) -> str | None:
+    """The forge checkout's HEAD, local git only; None on any git failure."""
+    script_dir = script_dir or Path(__file__).resolve().parent
+    try:
+        proc = subprocess.run(["git", "-C", str(script_dir), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=7)
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return proc.stdout.strip() or None if proc.returncode == 0 else None
+
+
+#: harmonic-forge#1746 (S2): the HEAD the plugin's supervisor sampled from the
+#: same checkout `_checkout_head` reads, exported before each start.
+CODE_HEAD_ENV = "BELT_CODE_HEAD"
+
+
+def code_baseline(script_dir: Path | None = None) -> str | None:
+    """The code-pickup baseline: `BELT_CODE_HEAD`, set before Python loaded. A
+    missing value is re-sampled here, with a stderr note, and kept in the
+    environment so every later read sees the same one; it never disables the
+    pickup."""
+    head = (os.environ.get(CODE_HEAD_ENV) or "").strip()
+    if head:
+        return head
+    head = _checkout_head(script_dir)
+    print(f"[watch_lane_posts] {CODE_HEAD_ENV} is not set; re-sampled the checkout "
+          f"HEAD ({(head or 'unknown')[:12]}) as the code-pickup baseline "
+          "(harmonic-forge#1746)", file=sys.stderr)
+    if head:
+        os.environ[CODE_HEAD_ENV] = head
+    return head
+
+
+def _restart_on_new_code(why: str) -> None:
+    """Exit 75: the plugin's supervisor restarts the belt through `belt_plan.py
+    --exec-plugin-monitor`, which resolves it from the code now on disk
+    (harmonic-forge#1746). Never an exec, so no argv is replayed."""
+    print(f"[watch_lane_posts] {why}; exit {staleness_ff.RESTART_EXIT} for the "
+          "supervisor to restart on the deployed code (harmonic-forge#1746)", file=sys.stderr)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    sys.exit(staleness_ff.RESTART_EXIT)
+
+
+def pick_up_deployed_code(parser: argparse.ArgumentParser, baseline: str | None,
+                          polls: int, script_dir: Path | None = None) -> None:
+    """harmonic-forge#1746 (D16a). Called after each poll of the plugin belt.
+    Every `STALENESS_EVERY_POLLS` polls it runs the startup staleness check,
+    which fetches and, when behind, fast-forwards and exits 75 (in
+    `staleness_ff._reexec`), or refuses as at startup. On every poll, a checkout
+    HEAD that differs from `baseline` (a deploy fast-forwarded it) exits 75. A
+    git failure fails open.
+
+    epoch-2 (cross-family): a missing baseline (no `BELT_CODE_HEAD` and a failed
+    startup re-sample) is re-sampled on every later poll until one read
+    succeeds, kept in the environment like `code_baseline`'s, so one failed read
+    never switches the pickup off for the process's life."""
+    if polls % STALENESS_EVERY_POLLS == 0:
+        _check_git_staleness(parser, script_dir)
+    baseline = baseline or (os.environ.get(CODE_HEAD_ENV) or "").strip() or None
+    head = _checkout_head(script_dir)
+    if not baseline:
+        if head:
+            os.environ[CODE_HEAD_ENV] = head
+            print(f"[watch_lane_posts] code-pickup baseline re-sampled at poll {polls} "
+                  f"({head[:12]}) (harmonic-forge#1746)", file=sys.stderr)
+        return
+    if head and head != baseline:
+        _restart_on_new_code(f"checkout moved {baseline[:12]} -> {head[:12]}")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -3890,6 +4003,28 @@ def _verified_accounts(account_repos: str, primary: str) -> tuple[list[str], lis
     return verified, skipped
 
 
+#: Set once `announce_dropped_accounts` has printed, so the line is once per process.
+_DROPPED_ACCOUNTS_ANNOUNCED = False
+
+
+def announce_dropped_accounts(accounts: list[str]) -> bool:
+    """epoch-2 (cross-family): one stdout line naming the secondary accounts
+    this belt left out, once per process. The stderr WARNING alone reached only
+    the plugin belt's log, so a transient identity failure at a restart dropped
+    an account's repos with nothing in the session. Never raises."""
+    global _DROPPED_ACCOUNTS_ANNOUNCED
+    if not accounts or _DROPPED_ACCOUNTS_ANNOUNCED:
+        return False
+    _DROPPED_ACCOUNTS_ANNOUNCED = True
+    try:
+        print(f"belt-accounts-dropped: {', '.join(accounts)} NOT polled by this belt (identity "
+              "check failed); their repos get no events until the belt restarts with the "
+              "login fixed (harmonic-forge#1746)", flush=True)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def belt_lane(queue_for: str | None) -> str:
     """The lane this belt serves, for the heartbeat and the afk cutoff (harmonic-forge#1398).
 
@@ -3927,6 +4062,10 @@ def write_poll_heartbeat(lane: str, workspace: str | None, repos: list[str] | No
         return False
 
 
+#: (lane, workspace, scope, episode) cutoffs this process has printed.
+_AFK_CUTOFFS_PRINTED: set[tuple[str, str, str, str]] = set()
+
+
 def announce_afk_idle_cutoff(lane: str, scope: str = "all", workspace: str | None = None) -> bool:
     """Print the afk idle-cutoff line, once per afk episode per belt (harmonic-forge#1398).
 
@@ -3934,10 +4073,15 @@ def announce_afk_idle_cutoff(lane: str, scope: str = "all", workspace: str | Non
     on, this lane has recorded no action (`afk_toggle.record_lane_action`, called
     by the posting tools, never by the heartbeat) for `IDLE_CUTOFF_SECONDS`, and
     the cutoff was not already announced for this episode. The belt is the same
-    (lane, workspace, scope) the heartbeat names. The marker is written BEFORE the
-    line prints and the line prints only when the write succeeded: a failed write
-    announces nothing, so no run can announce an episode twice (it may skip one on
-    a crash between the two, which the next afk episode recovers). Never raises."""
+    (lane, workspace, scope) the heartbeat names.
+
+    epoch-2 (cross-family): the line is printed and flushed BEFORE the marker is
+    written. Marker first lost the line for good when the watcher died between
+    the two (the marker said announced; nothing reached the session). Now a
+    crash between them can only announce the episode again from the next
+    process, the safe direction for a stop instruction. Within one process the
+    episode is remembered, so a marker that cannot be written never repeats the
+    line every poll. Never raises."""
     if _afk_toggle is None or _belt_heartbeat is None:
         return False
     try:
@@ -3945,13 +4089,17 @@ def announce_afk_idle_cutoff(lane: str, scope: str = "all", workspace: str | Non
         since = _belt_heartbeat.idle_cutoff_due(lane, workspace=workspace, scope=scope)
         if since is None:
             return False
-        if not _belt_heartbeat.mark_cutoff_announced(lane, since, workspace=workspace, scope=scope):
-            print("[watch_lane_posts] afk cutoff marker not written; not announcing", file=sys.stderr)
+        key = (lane, workspace, scope, since)
+        if key in _AFK_CUTOFFS_PRINTED:
             return False
         print(f"afk-idle-cutoff {lane}: no lane action for "
               f"{_afk_toggle.IDLE_CUTOFF_SECONDS // 60} minutes while afk is on "
               f"(since {since}); stop this Monitor and the loop (skills/afk/SKILL.md)",
               flush=True)
+        _AFK_CUTOFFS_PRINTED.add(key)
+        if not _belt_heartbeat.mark_cutoff_announced(lane, since, workspace=workspace, scope=scope):
+            print("[watch_lane_posts] afk cutoff marker not written; a restarted belt may "
+                  "announce this episode again", file=sys.stderr)
         return True
     except Exception as exc:  # noqa: BLE001 - the belt must outlive a bad state file
         print(f"[watch_lane_posts] afk cutoff check failed: {exc}", file=sys.stderr)
@@ -3972,6 +4120,10 @@ def _main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
 
+    #: harmonic-forge#1746 (S2): the plugin belt's code-pickup baseline, read
+    #: (or re-sampled) before anything else can refuse or fast-forward.
+    code_head = code_baseline() if staleness_ff.plugin_mode() else None
+
     _ACCOUNT = (args.account or _account_for_repo_arg(args.repo, args.account_repos)
                 or _ACCOUNT)
     try:
@@ -3988,6 +4140,7 @@ def _main() -> int:
             print(f"[watch_lane_posts] WARNING: account {account} is NOT polled by this belt "
                   f"({why}); its repos are left out rather than polled as the wrong login",
                   file=sys.stderr)
+        announce_dropped_accounts([account for account, _why in skipped])
         effective_account_repos = ",".join(verified)
 
     if args.issues and not args.repo:
@@ -4408,6 +4561,8 @@ def _main() -> int:
         _end_tick_reads()  # harmonic-forge#958: nothing cached outlives its tick
         quiet_streak = 0 if not quiet else quiet_streak + 1
         polls_this_window += 1
+        if staleness_ff.plugin_mode():
+            pick_up_deployed_code(parser, code_head, polls_this_window)
         sleep_for = sleep_before_next_poll(
             args.interval, quiet_streak, deadline, _monotonic())
         if sleep_for is None:

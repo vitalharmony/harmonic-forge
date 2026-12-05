@@ -2307,6 +2307,31 @@ class CanonicalBeltEnforcementTests(unittest.TestCase):
         self.assertNotIn("canonical command", err)
         self.assertIn("harmonicarchitect is NOT polled", err)
 
+    def test_a_dead_extra_account_is_named_on_stdout_once_per_process(self):
+        """epoch-2 (cross-family): the stderr warning reached only the plugin
+        belt's log; one stdout line now names the dropped account(s), once."""
+        argv = next(e for e in watch_lane_posts.CANONICAL_BELTS["1"]
+                    if e["workspace"] == "vh")["argv"]
+        dead = (["vitalharmony"], [("harmonicarchitect", "slot missing")])
+        out = io.StringIO()
+        with patch.object(watch_lane_posts, "_DROPPED_ACCOUNTS_ANNOUNCED", False), \
+                patch.object(watch_lane_posts, "_verified_accounts", return_value=dead), \
+                contextlib.redirect_stdout(out):
+            for _ in range(2):
+                outcome, err = self._run(list(argv), {"LANE": "1"})
+                self.assertEqual(outcome, "looped", err)
+        lines = [line for line in out.getvalue().splitlines()
+                 if line.startswith("belt-accounts-dropped:")]
+        self.assertEqual(lines, ["belt-accounts-dropped: harmonicarchitect NOT polled by this "
+                                 "belt (identity check failed); their repos get no events "
+                                 "until the belt restarts with the login fixed "
+                                 "(harmonic-forge#1746)"])
+        with patch.object(watch_lane_posts, "_DROPPED_ACCOUNTS_ANNOUNCED", False), \
+                contextlib.redirect_stdout(io.StringIO()) as two:
+            self.assertFalse(watch_lane_posts.announce_dropped_accounts([]))
+            self.assertTrue(watch_lane_posts.announce_dropped_accounts(["a", "b"]))
+        self.assertIn("belt-accounts-dropped: a, b NOT polled", two.getvalue())
+
     def test_a_scoped_belt_never_inherits_the_unscoped_belts_seen_set(self):
         """harmonic-forge#917 sticky-wicket: the upgrade boundary is the #697 first-arm
         PRIMED announcement, never a copy of the account-wide seen-set (which is keyed
@@ -5561,6 +5586,243 @@ class DeferralTriggerPureTests(unittest.TestCase):
         self.assertTrue(watch_lane_posts._DEFERRAL_ANCHOR_RE.fullmatch(
             f"{deferral_store.DEFERRAL_HEADING} `deferred-design-record`"))
 
+
+class PluginBelts(unittest.TestCase):
+    """harmonic-forge#1746: the lane plugin's deadline-free belt."""
+
+    CANON = {"1": [{"argv": [*watch_lane_posts._BELT_ARGV["1"], "--workspace", "vh"],
+                    "lock": "belt-lane1-vh.lock", "workspace": "vh"},
+                   {"argv": [*watch_lane_posts._BELT_ARGV["1"], "--workspace", "vh",
+                             "--scope-repo", "o/a"],
+                    "lock": "belt-lane1-vh~o__a.lock", "workspace": "vh", "repo": "o/a",
+                    "workspace_lock": "belt-lane1-vh.lock"}]}
+
+    def test_plugin_argv_drops_only_the_deadline(self):
+        plugin = watch_lane_posts._build_plugin_belts(self.CANON)
+        for canon, entry in zip(self.CANON["1"], plugin["1"]):
+            self.assertNotIn("--deadline-seconds", entry["argv"])
+            at = canon["argv"].index("--deadline-seconds")
+            self.assertEqual(entry["argv"], canon["argv"][:at] + canon["argv"][at + 2:])
+            self.assertEqual({k: v for k, v in entry.items() if k not in ("argv", "plugin")},
+                             {k: v for k, v in canon.items() if k != "argv"})
+            self.assertTrue(entry["plugin"])
+
+    def test_matcher_accepts_a_plugin_argv_only_under_the_supervisor(self):
+        """Point 6 (S3): a deadline-free argv runs only with BELT_PLUGIN_MONITOR=1."""
+        plugin = watch_lane_posts._build_plugin_belts(self.CANON)
+        parser = watch_lane_posts._build_parser()
+        with patch.object(watch_lane_posts, "CANONICAL_BELTS", self.CANON), \
+                patch.object(watch_lane_posts, "PLUGIN_BELTS", plugin):
+            args = parser.parse_args(plugin["1"][1]["argv"])
+            with patch.dict(os.environ, {"BELT_PLUGIN_MONITOR": "1"}):
+                self.assertIs(watch_lane_posts._matching_canonical_entry(parser, args, "1"),
+                              plugin["1"][1])
+            for value in (None, "0", "true"):
+                env = {k: v for k, v in os.environ.items() if k != "BELT_PLUGIN_MONITOR"}
+                if value is not None:
+                    env["BELT_PLUGIN_MONITOR"] = value
+                with self.subTest(value=value), patch.dict(os.environ, env, clear=True):
+                    self.assertIsNone(
+                        watch_lane_posts._matching_canonical_entry(parser, args, "1"))
+            # The harness argv is unaffected either way.
+            canon_args = parser.parse_args(self.CANON["1"][0]["argv"])
+            self.assertIs(watch_lane_posts._matching_canonical_entry(parser, canon_args, "1"),
+                          self.CANON["1"][0])
+
+    def test_a_moved_checkout_exits_75_and_never_execs(self):
+        """Point 2: the per-poll HEAD check against BELT_CODE_HEAD."""
+        parser = watch_lane_posts._build_parser()
+        with patch.object(watch_lane_posts, "_check_git_staleness") as stale, \
+                patch.object(watch_lane_posts, "_checkout_head", return_value="b" * 40), \
+                patch.object(watch_lane_posts.os, "execv") as execv, \
+                patch.object(watch_lane_posts.staleness_ff.os, "execv") as replay, \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as caught:
+            watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, 1)
+        self.assertEqual(caught.exception.code, 75)
+        stale.assert_not_called()
+        execv.assert_not_called()
+        replay.assert_not_called()
+
+    def test_an_unmoved_checkout_runs_on(self):
+        parser = watch_lane_posts._build_parser()
+        with patch.object(watch_lane_posts, "_check_git_staleness"), \
+                patch.object(watch_lane_posts, "_checkout_head", return_value="a" * 40):
+            for poll in range(1, 13):
+                watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, poll)
+
+    def test_the_loop_runs_the_pickup_only_in_plugin_mode(self):
+        """The poll loop in `_main` calls `pick_up_deployed_code` under the one
+        plugin-mode predicate, with the baseline `_main` read before anything
+        could refuse or fast-forward (points 2, 4 and 6)."""
+        import ast
+        import inspect
+        tree = ast.parse(inspect.getsource(watch_lane_posts._main).lstrip())
+        guarded = [node for node in ast.walk(tree)
+                   if isinstance(node, ast.If)
+                   and ast.unparse(node.test) == "staleness_ff.plugin_mode()"
+                   and "pick_up_deployed_code(parser, code_head, polls_this_window)"
+                   in ast.unparse(node)]
+        self.assertEqual(len(guarded), 1)
+        seeds = [ast.unparse(node) for node in ast.walk(tree)
+                 if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "code_head"]
+        self.assertEqual(seeds, ["code_head = code_baseline() if staleness_ff.plugin_mode() else None"])
+        source = inspect.getsource(watch_lane_posts._main)
+        self.assertLess(source.index("code_head = code_baseline()"),
+                        source.index("_enforce_canonical_belt(parser, args)"))
+
+    def test_the_belt_lock_is_released_by_an_exec(self):
+        """A harness belt's fast-forward still re-execs (argv replay outside plugin
+        mode): an inherited lock would leave the new image unable to take its own."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(watch_lane_posts, "BELT_LOCK_DIR", Path(tmp)):
+            held = watch_lane_posts._acquire_belt_lock("belt-lane1-vh.lock")
+            handles = held if isinstance(held, tuple) else (held,)
+            self.assertTrue(handles)
+            for handle in handles:
+                self.assertFalse(os.get_inheritable(handle.fileno()))
+                handle.close()
+
+    def test_every_sixth_poll_runs_the_staleness_check(self):
+        parser = watch_lane_posts._build_parser()
+        with patch.object(watch_lane_posts, "_check_git_staleness") as stale, \
+                patch.object(watch_lane_posts, "_checkout_head", return_value=None):
+            for poll in range(1, 13):
+                watch_lane_posts.pick_up_deployed_code(parser, "a" * 40, poll)
+        self.assertEqual(stale.call_count, 2)
+
+    def test_the_self_exec_and_its_callbacks_are_gone(self):
+        """The reforge deletes `_reexec_belt` and the `reexec` parameters (03a34a01)."""
+        import inspect
+        self.assertFalse(hasattr(watch_lane_posts, "_reexec_belt"))
+        self.assertNotIn("reexec", inspect.signature(watch_lane_posts._check_git_staleness).parameters)
+        self.assertNotIn("reexec", inspect.signature(
+            watch_lane_posts.staleness_ff.fast_forward_or_reason).parameters)
+        self.assertNotIn("os.execv(", inspect.getsource(watch_lane_posts))
+
+
+class PluginTableRefusal(unittest.TestCase):
+    """harmonic-forge#1746 point 3 (N4): a plugin argv the loaded table refuses
+    exits 75 only when the checkout moved since the supervisor's sample."""
+
+    def _enforce(self, head, base):
+        parser = watch_lane_posts._build_parser()
+        args = parser.parse_args(["--interval", "301"])  # in no table
+        env = {"LANE": "1", "BELT_PLUGIN_MONITOR": "1", "BELT_CODE_HEAD": base}
+        with patch.dict(os.environ, env), \
+                patch.object(watch_lane_posts, "_checkout_head", return_value=head), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as caught:
+            watch_lane_posts._enforce_canonical_belt(parser, args)
+        return caught.exception.code
+
+    def test_a_refusal_after_a_deploy_restarts(self):
+        self.assertEqual(self._enforce("b" * 40, "a" * 40), 75)
+
+    def test_a_refusal_at_an_unchanged_head_is_exit_2(self):
+        self.assertEqual(self._enforce("a" * 40, "a" * 40), 2)
+
+    def test_outside_plugin_mode_a_refusal_is_exit_2(self):
+        parser = watch_lane_posts._build_parser()
+        args = parser.parse_args(["--interval", "301"])
+        env = {k: v for k, v in os.environ.items() if k != "BELT_PLUGIN_MONITOR"}
+        env.update(LANE="1", BELT_CODE_HEAD="a" * 40)
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(watch_lane_posts, "_checkout_head", return_value="b" * 40), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as caught:
+            watch_lane_posts._enforce_canonical_belt(parser, args)
+        self.assertEqual(caught.exception.code, 2)
+
+
+class CodeBaseline(unittest.TestCase):
+    """harmonic-forge#1746 point 4 (S2): the baseline is BELT_CODE_HEAD; a missing
+    one is re-sampled with a stderr note and never disables the pickup."""
+
+    def test_the_environment_value_is_the_baseline(self):
+        with patch.dict(os.environ, {"BELT_CODE_HEAD": "a" * 40}), \
+                patch.object(watch_lane_posts, "_checkout_head") as sample:
+            self.assertEqual(watch_lane_posts.code_baseline(), "a" * 40)
+        sample.assert_not_called()
+
+    def test_a_missing_value_is_resampled_and_kept(self):
+        env = {k: v for k, v in os.environ.items() if k != "BELT_CODE_HEAD"}
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(watch_lane_posts, "_checkout_head", return_value="c" * 40), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(watch_lane_posts.code_baseline(), "c" * 40)
+            self.assertEqual(os.environ.get("BELT_CODE_HEAD"), "c" * 40)
+        self.assertIn("BELT_CODE_HEAD is not set; re-sampled", err.getvalue())
+
+    def test_a_resampled_baseline_still_picks_up_a_deploy(self):
+        env = {k: v for k, v in os.environ.items() if k != "BELT_CODE_HEAD"}
+        parser = watch_lane_posts._build_parser()
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(watch_lane_posts, "_checkout_head",
+                             side_effect=["c" * 40, "d" * 40]), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as caught:
+            base = watch_lane_posts.code_baseline()
+            watch_lane_posts.pick_up_deployed_code(parser, base, 1)
+        self.assertEqual(caught.exception.code, 75)
+
+    def test_a_missing_baseline_is_resampled_on_later_polls(self):
+        """epoch-2 (cross-family): no BELT_CODE_HEAD and a failed startup
+        re-sample left the pickup off for the process's life. A later poll's
+        successful read becomes the baseline; the deploy after it exits 75."""
+        env = {k: v for k, v in os.environ.items() if k != "BELT_CODE_HEAD"}
+        parser = watch_lane_posts._build_parser()
+        heads = [None, None, None, "b" * 40, "b" * 40, "c" * 40]
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(watch_lane_posts, "_check_git_staleness"), \
+                patch.object(watch_lane_posts, "_checkout_head", side_effect=heads), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            base = watch_lane_posts.code_baseline()  # the failed startup re-sample
+            self.assertIsNone(base)
+            for poll in (1, 2, 3, 4):
+                watch_lane_posts.pick_up_deployed_code(parser, base, poll)
+            self.assertEqual(os.environ.get("BELT_CODE_HEAD"), "b" * 40)
+            with self.assertRaises(SystemExit) as caught:
+                watch_lane_posts.pick_up_deployed_code(parser, base, 5)
+        self.assertEqual(caught.exception.code, 75)
+        self.assertIn("baseline re-sampled at poll 3", err.getvalue())
+
+
+class PluginFastForwardExits75(unittest.TestCase):
+    """harmonic-forge#1746 point 2 (N3): under BELT_PLUGIN_MONITOR=1 a fast-forward
+    exits 75 from `staleness_ff._reexec` itself, at the startup site and at the
+    sixth-poll site alike, and never replays argv. Outside plugin mode it still
+    re-execs (`GitStalenessTests` pins that)."""
+
+    _run_git = GitStalenessTests._run_git
+    _init_repos = GitStalenessTests._init_repos
+
+    def _at(self, site):
+        with tempfile.TemporaryDirectory() as tmp:
+            local = self._init_repos(Path(tmp))
+            old = self._run_git(["rev-parse", "HEAD"], cwd=local)
+            fake_file = local / "tools" / "gh" / "watch_lane_posts.py"
+            parser = argparse.ArgumentParser()
+            with patch.object(watch_lane_posts, "__file__", str(fake_file)), \
+                    patch.dict(os.environ, {"BELT_PLUGIN_MONITOR": "1", "BELT_CODE_HEAD": old}), \
+                    patch("staleness_ff.os.execv") as execv, \
+                    contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                if site == "startup":
+                    watch_lane_posts._check_git_staleness(parser)
+                else:
+                    watch_lane_posts.pick_up_deployed_code(
+                        parser, old, watch_lane_posts.STALENESS_EVERY_POLLS)
+            new = self._run_git(["rev-parse", "HEAD"], cwd=local)
+        self.assertNotEqual(old, new)  # it did fast-forward
+        execv.assert_not_called()
+        return caught.exception.code
+
+    def test_the_startup_site_exits_75(self):
+        self.assertEqual(self._at("startup"), 75)
+
+    def test_the_periodic_site_exits_75(self):
+        self.assertEqual(self._at("periodic"), 75)
 
 if __name__ == "__main__":
     unittest.main()

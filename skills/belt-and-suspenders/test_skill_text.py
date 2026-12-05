@@ -387,5 +387,31 @@ class TestTickOutputSilence(unittest.TestCase):
             self.assertIn(phrase, text)
 
 
+
+class TestPluginMonitorFallback(unittest.TestCase):
+    """harmonic-forge#1746: served-ness is `belt_plan.py`'s `plugin_monitor`,
+    read from the live supervisor's claim. `TaskList` never lists a plugin
+    monitor, so the skill no longer consults it for that decision, and every
+    re-arm takes the harness fallback."""
+
+    def test_plugin_monitor_alone_decides_the_monitor_call(self):
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("**Make the `Monitor` call unless it also prints `plugin_monitor`**", text)
+        self.assertNotIn("Run `TaskList` first", text)
+        self.assertNotIn("from `TaskList`", text)
+
+    def test_every_rearm_takes_the_fallback(self):
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("runs `belt_plan.py --fallback` with the same arguments", text)
+
+    def test_the_heartbeat_is_the_printed_command(self):
+        """Sticky-wicket PATCH (issuecomment-7426011539): the skill runs
+        `belt_plan.py`'s `heartbeat` field as given, never a `--scope` it
+        derives from display text or a typed `--repo`."""
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("run the `heartbeat` command `belt_plan.py` printed, exactly as given", text)
+        self.assertNotIn("--scope <owner/repo>", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

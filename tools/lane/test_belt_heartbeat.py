@@ -171,6 +171,10 @@ class WatcherWritesItTests(unittest.TestCase):
         sys.path.insert(0, str(HERE.parent / "gh"))
         import watch_lane_posts  # noqa: PLC0415
         self.watcher = watch_lane_posts
+        # Each test is a fresh watcher process: no cutoff printed yet.
+        printed = mock.patch.object(watch_lane_posts, "_AFK_CUTOFFS_PRINTED", set())
+        printed.start()
+        self.addCleanup(printed.stop)
 
     def test_scope_is_the_sorted_repos_or_all(self):
         self.assertEqual(self.watcher.heartbeat_scope(None), "all")
@@ -231,7 +235,9 @@ class WatcherWritesItTests(unittest.TestCase):
                 self.assertFalse(self.watcher.announce_afk_idle_cutoff("l1", "all", workspace), workspace)
         self.assertEqual(out.getvalue().count("afk-idle-cutoff l1"), 3)
 
-    def test_a_failing_marker_write_announces_nothing_and_never_twice(self):
+    def test_a_failing_marker_write_still_announces_once_per_process(self):
+        """epoch-2 (cross-family): the line goes out before the marker, so a
+        failed marker write no longer swallows it; the process does not repeat it."""
         import io  # noqa: PLC0415
         from contextlib import redirect_stdout  # noqa: PLC0415
         afk = self.watcher._afk_toggle
@@ -239,9 +245,37 @@ class WatcherWritesItTests(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out), mock.patch.object(afk.time, "time", return_value=1.0 + 3700), \
                 mock.patch.object(afk, "_atomic_write", side_effect=OSError("disk full")):
+            self.assertTrue(self.watcher.announce_afk_idle_cutoff("l1", "all", "vh"))
             self.assertFalse(self.watcher.announce_afk_idle_cutoff("l1", "all", "vh"))
-            self.assertFalse(self.watcher.announce_afk_idle_cutoff("l1", "all", "vh"))
-        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(out.getvalue().count("afk-idle-cutoff l1"), 1)
+
+    def test_the_line_is_flushed_before_the_marker_is_written(self):
+        """epoch-2 (cross-family): a watcher dying after the marker write and
+        before the flush lost the cutoff line for good."""
+        import io  # noqa: PLC0415
+        afk = self.watcher._afk_toggle
+        afk.toggle({"prompt": "/afk on", "session_id": "s", "cwd": os.getcwd()}, "cli", now=1.0)
+        delivered = io.StringIO()
+
+        class Stdout(io.StringIO):
+            def flush(self):  # what reached the pipe
+                delivered.seek(0)
+                delivered.truncate()
+                delivered.write(self.getvalue())
+
+        seen = {}
+        real = self.watcher._belt_heartbeat.mark_cutoff_announced
+
+        def mark(*args, **kwargs):
+            seen.setdefault("at_mark", delivered.getvalue())  # the first write
+            return real(*args, **kwargs)
+
+        with mock.patch.object(sys, "stdout", Stdout()), \
+                mock.patch.object(afk.time, "time", return_value=1.0 + 3700), \
+                mock.patch.object(self.watcher._belt_heartbeat, "mark_cutoff_announced",
+                                  side_effect=mark):
+            self.assertTrue(self.watcher.announce_afk_idle_cutoff("l1", "all", "vh"))
+        self.assertIn("afk-idle-cutoff l1", seen["at_mark"])
 
     def test_no_cutoff_line_before_the_hour_or_with_afk_off(self):
         import io  # noqa: PLC0415
