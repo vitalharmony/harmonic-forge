@@ -23,8 +23,8 @@ uses.
 
 Waiting is ranked, then bounded. The head of the queue is the highest class, first
 come within a class: a job taken outside the forge's own repo is `high`, a forge job
-`normal`, and a `normal` one ages to `high` after `aging_seconds`
-(`heavy_slot_rank.py`, harmonic-forge#1634). Past 10 minutes the head is admitted on
+`normal` (`heavy_slot_rank.py`, harmonic-forge#1634), and no `normal` job starts while
+a `high` one waits (harmonic-forge#1679, operator D13). Past 10 minutes the head is admitted on
 memory alone, unless another live job was admitted within the last 10 minutes, so
 overdue jobs start one at a time. **The memory floor is never bypassed.**
 
@@ -232,13 +232,12 @@ def _tickets(state: Path) -> list[Path]:
 
 
 def _queue(state: Path, now: float, config: dict) -> list[Path]:
-    """Live tickets in start order: highest effective class, then name (arrival).
+    """Live tickets in start order: highest class, then name (arrival).
     Ranking can only reorder: if it fails, the order is `_tickets`' name order,
     origin/main's first come, first served."""
     live = _tickets(state)
     try:
-        aging = rank.aging_seconds(config)
-        return sorted(live, key=lambda p: rank.rank_key(p, now, aging))
+        return sorted(live, key=rank.rank_key)
     except Exception:  # noqa: BLE001 -- a ranking failure is main's order, never an escape to slot()'s unmanaged path
         return live
 
@@ -381,7 +380,6 @@ def cmd_status(_args) -> int:
     config, state, now = load_config(), _state_dir(), time.time()
     state.mkdir(parents=True, exist_ok=True)
     reading = read_system()
-    aging = rank.aging_seconds(config)
     with _guard(state):
         holders = live_holders(state)
         waiting = [rank.parse_ticket(path.name) for path in _queue(state, now, config)]
@@ -392,9 +390,8 @@ def cmd_status(_args) -> int:
         print(f"  run {holder.get('class', '?')} {holder['lane'] or '?'} {holder['kind']} {holder['label']} "
               f"for {int(now - holder['admitted_at'])}s ({holder['cores']:g} cores {holder['gb']:g} GB)")
     for klass, arrived in waiting:
-        effective = rank.effective_class(klass, arrived, now, aging)
         age = "?" if arrived is None else int(now - arrived)
-        print(f"  wait {klass}/{effective} {age}s")
+        print(f"  wait {klass} {age}s")
     print(f"  queued: {len(waiting)}")
     return 0
 
