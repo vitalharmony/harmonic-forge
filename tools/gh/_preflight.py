@@ -66,8 +66,8 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `sticky_receipt.py` | record --attach | shared-state | gap: attaches Astra's posted verdict comment to its receipt entry, which makes it cover the round (harmonic-forge#1736 D160) |
 | `sticky_receipt.py` | record | shared-state | gap: writes the sticky-wicket receipt: a first fire's same-family verdict |
 | `bounded_scan.py` | scan | shared-state | guard (operator grant): SCAN line: refuses with no live grant for this session, repo and scope (tools/gh/bounded_scan.py:152) |
-| `ui_grant.py` | record | external-publish | guard (operator grant): UI line: record refuses with no hook-written pending grant (tools/gh/ui_grant.py:755) |
-| `ui_grant.py` | sweep | external-publish | guard (operator grant): UI line: sweep posts only a hook-written pending plan entry whose stored target equals its key's (tools/gh/ui_grant.py:699) |
+| `ui_grant.py` | record | external-publish | guard (operator grant): UI line: record refuses with no hook-written pending grant (tools/gh/ui_grant.py:825) |
+| `ui_grant.py` | sweep | external-publish | guard (operator grant): UI line: sweep posts only a hook-written pending plan entry whose stored target equals its key's (tools/gh/ui_grant.py:762) |
 | `watch_lane_posts.py` | belt run | shared-state | gap: writes the belt's seen, offer and tick state under ~/.claude/state/belt |
 | `baseline_capture.py` | --out | shared-state | gap: writes the committed comparison fixture |
 | `ci_plan.py` | plan | shared-state | gap: writes the receipt require_ci_plan.py acts on |

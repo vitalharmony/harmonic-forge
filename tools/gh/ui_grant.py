@@ -46,13 +46,24 @@ closed, deleted or transferred issue drops the entry and posts nothing; a 404
 ("not filed yet") or any other failed read keeps it pending. The sweep takes the
 least recently attempted entries first (`last_attempt_at`), so entries that never
 settle rotate through the cap. The operator's `UI <KEY> drop` line
-(`drop_pending`) removes pending entries, never a recorded one: it refuses
-while a post is in flight, and a plan entry whose record is already on the
-thread is moved to `recorded` instead of reported removed. A recorded plan's
-handoff re-owe runs only in a session whose checkout is the grant's repo; the
-sweep of that repo's Lane 1 retries one left pending elsewhere. A pending
-**merge** entry keeps its `MERGE_TTL_DAYS` expiry: its digest binding already
-limits it.
+(`drop_pending`) removes local authority only, under one lock and with no
+GitHub read: it never revokes a posted record. It refuses while a post is in
+flight. A plan entry no post was ever attempted for (no `post_attempted_at`,
+which `_claim` stamps under the lock before every post and `_release` keeps)
+is deleted: nothing was posted for it. One with the stamp is marked `dropped`,
+never posted again (`_claim`), and the next settle confirms it: a record for
+it on the thread moves it to `recorded` (the grant stands, an
+`operator-owed:` line says so), no record or a gone target deletes it, and an
+unreadable thread keeps it `dropped` (sticky-wicket PATCH P1–P3).
+
+A recorded plan's handoff re-owe runs only in a session that owns the key
+(`_owns`, P4): the session the operator typed the `UI` line into (the entry's
+`session_id`), a session whose task list holds an open `lane1` entry for the
+key, or an explicit `record --key`. Elsewhere its marker stays `pending` for
+the owner's sweep; one still unowned `REOWE_GRACE_HOURS` after recording is
+raised once across sessions as an `operator-owed: ui-grant re-owe` line
+naming `record --key` (P5). A pending **merge** entry keeps its
+`MERGE_TTL_DAYS` expiry: its digest binding already limits it.
 
 Stated residual (operator ruling D21, 2026-11-28): a plan line typed for a
 number not yet filed binds only to repo and number, and every lane files as
@@ -76,6 +87,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -89,6 +101,7 @@ sys.path.insert(0, str(HERE))
 import imc_waiver  # noqa: E402  (key, time and atomic-write helpers, one copy)
 sys.path.insert(0, str(HERE.parent / "hooks"))
 import handoff_owed  # noqa: E402  (harmonic-forge#1680: re-owes an awaiting-ui-grant handoff)
+import tasklist_owed  # noqa: E402  (sticky-wicket PATCH P4: the task list names a key's owner)
 
 #: `None` means `~/.claude/state/ui-grant` at call time: a test patching it or `HOME` never reaches it.
 UI_STATE_DIR: Path | None = None
@@ -99,6 +112,8 @@ MERGE_TTL_DAYS = 7
 SWEEP_CAP = 10
 #: A `posting` claim older than this belongs to a pass that died.
 CLAIM_STALE_SECONDS = 600
+#: A recorded plan's re-owe nobody owns is raised to the operator after this (P5).
+REOWE_GRACE_HOURS = 2
 HOOK_VERSION = "2"
 MODES = ("plan", "merge")
 #: Where a project declares its corpus; absent on `main` means not opted in.
@@ -294,18 +309,22 @@ def _fresh_claim(entry: dict | None, moment: datetime) -> bool:
 _POSTING = "a post of its plan grant is in flight; retype the drop after it settles"
 
 
-def drop_pending(key: str, *, now: datetime | None = None,
-                 runner=None) -> tuple[list[str], list[str]]:
-    """The operator's `UI <KEY> drop` (harmonic-forge#1453): remove both modes'
-    pending entries, never a recorded one. Returns `(modes removed, notes)`.
+#: A plan entry the operator dropped after a post of it was attempted (P2).
+STATUS_DROPPED = "dropped"
 
-    Preclose pass 1, S1: a plan entry being posted (a fresh `posting` claim)
-    refuses, and the thread is read before a plan entry is reported removed. If
-    that entry's record is already there (a post whose refetch failed), the entry
-    moves to `recorded` (re-owe marker `pending`, as `settle_plan` leaves it) and
-    a note says so: a recorded grant is not revocable by drop. A failed thread
-    read refuses. Every refusal raises `RecordRefused` with nothing removed."""
+
+def drop_pending(key: str, *, now: datetime | None = None) -> tuple[list[str], list[str]]:
+    """The operator's `UI <KEY> drop` (harmonic-forge#1453): remove local
+    authority, never a posted record. One lock, no GitHub read (sticky-wicket
+    PATCH P2). Returns `(modes removed, notes)`.
+
+    A fresh `posting` claim refuses (`RecordRefused`, nothing changed). A plan
+    entry with no `post_attempted_at` is deleted: no post was ever attempted,
+    and any later `_claim` finds it gone, so nothing was posted for it. One with
+    the stamp is marked `dropped` and kept: that post may have landed, and the
+    next settle confirms it (a record stays recorded) or deletes the entry."""
     key, moment = key.strip().upper(), now or imc_waiver._now()
+    removed, notes = [], []
     with grant_lock(key):
         current = read_grant(key)
         if current is None:
@@ -313,44 +332,22 @@ def drop_pending(key: str, *, now: datetime | None = None,
         plan = current.get("plan")
         if _fresh_claim(plan, moment):
             raise RecordRefused(_POSTING)
-    notes, found = [], None
-    if plan:
-        repo, issue = str(current.get("repo")), int(current.get("issue") or 0)
-        try:
-            thread = issue_comments(repo, issue, runner)
-        except Exception as exc:  # noqa: BLE001 - fail closed: whether it is recorded is unknown
-            raise RecordRefused(f"{repo}#{issue}'s thread could not be read, so whether its plan "
-                                f"grant is already recorded is unknown ({exc})") from exc
-        found = _record_for(thread, key, str(plan.get("granted_at")))
-    if found is not None:
-        url = found.get("html_url") or "(already posted)"
-        try:
-            _finish(key, "plan", plan, moment, url, {"reowe": REOWE_PENDING})
-        except SystemExit as exc:
-            raise RecordRefused("the plan grant changed during the drop; retype the drop") from exc
-        notes.append(f"{key}'s plan grant is already recorded at {url}; a recorded grant is not "
-                     "revocable by drop")
-    removed = []
-    with grant_lock(key):
-        current = read_grant(key) or {}
-        entry = current.get("plan")
-        if plan and found is None:
-            if (entry or {}).get("granted_at") != plan.get("granted_at"):
-                done = [r for r in current.get("recorded") or []
-                        if r.get("mode") == "plan" and r.get("granted_at") == plan.get("granted_at")]
-                if not done:
-                    raise RecordRefused("the plan grant was replaced during the drop; retype the drop")
-                notes.append(f"{key}'s plan grant is already recorded at "
-                             f"{done[-1].get('comment_url')}; a recorded grant is not revocable by drop")
-            elif _fresh_claim(entry, moment):
-                raise RecordRefused(_POSTING)
-            else:
-                current["plan"] = None
-                removed.append("plan")
+        if plan and plan.get("post_attempted_at"):
+            where = f"{current.get('repo')}#{current.get('issue')}"
+            current["plan"] = {**{k: v for k, v in plan.items() if k not in ("claimed_at", "claimed_by")},
+                               "status": STATUS_DROPPED,
+                               "dropped_at": plan.get("dropped_at") or imc_waiver._iso(moment)}
+            notes.append(f"{key}'s plan grant is marked dropped, not removed: a post of it attempted "
+                         f"at {plan['post_attempted_at']} may have landed on {where}; the next sweep "
+                         "confirms it, and a posted record stays recorded")
+        elif plan:
+            current["plan"] = None
+            removed.append("plan")
+            notes.append(f"nothing was posted for {key}'s plan grant")
         if current.get("merge"):
             current["merge"] = None
             removed.append("merge")
-        if removed:
+        if removed or notes:
             imc_waiver.write_json_atomic(grant_path(key), current)
     return removed, notes
 
@@ -539,24 +536,37 @@ def _mark_reowe_done(key: str, comment_url: str) -> None:
         imc_waiver.write_json_atomic(grant_path(key), current)
 
 
-def session_repo() -> str | None:
-    """The repo of this session's own checkout, else None (preclose pass 1, S4).
-    `manifest_identity.workspace_for`'s resolution, to the repo: the registered
-    checkout or lane worktree holding the cwd, else (a per-issue worktree) the
-    main checkout git names as its common dir. Never raises."""
+def _task_list_holds(key: str, session: str) -> bool:
+    """This session's task list has an open entry for `key` owned by `lane1`
+    (`tasklist_owed`'s one resolver and owner check, harmonic-forge#1477).
+    An unreadable or unnamed list holds nothing."""
+    store, _why = tasklist_owed.task_store(session)
+    if store is None:
+        return False
     try:
-        import manifest_identity  # noqa: PLC0415 - tools/onboard, on the path imc_waiver set
-        cwd = Path.cwd()
-        repo = manifest_identity.repo_for_path_or_none(cwd)
-        if repo is None:
-            found = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute",
-                                    "--git-common-dir"], capture_output=True, text=True,
-                                   timeout=10, check=False)
-            if found.returncode == 0 and found.stdout.strip():
-                repo = manifest_identity.repo_for_path_or_none(Path(found.stdout.strip()).parent)
-        return repo
-    except Exception:  # noqa: BLE001 - unresolvable: the caller re-owes nothing
-        return None
+        entries = tasklist_owed.read_entries(session, store.parent)
+    except OSError:
+        return False
+    return any(tasklist_owed.valid_owner(entry.get("metadata"))
+               and entry["metadata"].get("owner") == "lane1"
+               for entry in tasklist_owed.open_entries(entries, key.upper()))
+
+
+def _owns(key: str, entry: dict | None, *, explicit: bool = False) -> bool:
+    """Whether this session owes the key's handoff re-owe (sticky-wicket PATCH
+    P4): an explicit `record --key` claims it; otherwise the session the
+    operator typed the `UI` line into (the entry's `session_id`, R-0117
+    provenance) or one whose task list holds an open `lane1` entry for the key.
+    The owed-handoff store is per session, so a re-owe anywhere else lands in a
+    store nobody reads."""
+    if explicit:
+        return True
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+    if not session:
+        return False
+    if str((entry or {}).get("session_id") or "").strip() == session:
+        return True
+    return _task_list_holds(key, session)
 
 
 def _reowe(key: str, repo: str, issue: int, comment_url: str, runner) -> list[str]:
@@ -564,17 +574,8 @@ def _reowe(key: str, repo: str, issue: int, comment_url: str, runner) -> list[st
     the handoff is owed again. Open means the newest exception comment exists
     and no `## Handoff:` is newer. A failure never un-records the grant: it
     returns a `NOT RE-OWED` line (exit 1) and leaves the entry's marker
-    `pending`, so the next `record --key` retries it.
-
-    Preclose pass 1, S4: the owed-handoff store is per session, so the re-owe
-    runs only in a session whose own checkout is the grant's repo. Elsewhere (or
-    unresolved) the marker stays `pending` and the owning repo's Lane 1 belt
-    sweep (`_sweep_reowes`) discharges it."""
-    mine = session_repo()
-    if (mine or "").lower() != repo.lower():
-        return [f"ui-grant: {key} plan: handoff re-owe for {repo}#{issue} left pending: this "
-                f"session's checkout is {mine or 'unresolved'}, so {repo}'s Lane 1 retries it "
-                "(its belt sweep)"]
+    `pending`, so the next `record --key` retries it. The caller has checked
+    `_owns`."""
     lines = []
     try:
         exception_heading = f"## R-0039 filing-bar exception: `{handoff_owed.AWAITING_UI_GRANT}`"
@@ -625,19 +626,26 @@ def _drop_plan(key: str, granted_at: str) -> bool:
 
 def _claim(key: str, granted_at: str, moment: datetime) -> str:
     """`claimed`, `busy` (a fresh claim by another pass), `recorded` (another pass
-    finished it) or `replaced`, all under the lock (harmonic-forge#1453 change 3b)."""
+    finished it), `dropped` (the operator dropped it: never posted, P3),
+    `removed` (dropped with nothing posted) or `replaced`, all under the lock
+    (harmonic-forge#1453 change 3b). A claim stamps `post_attempted_at` in the
+    same write, before any post (P1): `drop_pending` reads it to know whether a
+    post may have landed, and nothing ever clears it."""
     with grant_lock(key):
         current = read_grant(key) or {}
         entry = current.get("plan") or {}
         if entry.get("granted_at") != granted_at:
             done = any(r.get("mode") == "plan" and r.get("granted_at") == granted_at
                        for r in current.get("recorded") or [])
-            return "recorded" if done else "replaced"
+            return "recorded" if done else ("replaced" if entry else "removed")
+        if entry.get("status") == STATUS_DROPPED:
+            return "dropped"
         if _fresh_claim(entry, moment):
             return "busy"
         current["plan"] = {**entry, "status": "posting", "claimed_at": imc_waiver._iso(moment),
                            "claimed_by": os.environ.get("CLAUDE_CODE_SESSION_ID")
-                           or f"pid {os.getpid()}"}
+                           or f"pid {os.getpid()}",
+                           "post_attempted_at": imc_waiver._iso(moment)}
         imc_waiver.write_json_atomic(grant_path(key), current)
     return "claimed"
 
@@ -653,6 +661,8 @@ def _stamp_attempt(key: str, moment: datetime) -> None:
 
 
 def _release(key: str, granted_at: str) -> None:
+    """Back to `pending` after a failed post. Only the claim is stripped:
+    `post_attempted_at` stays, since the post may have landed (P1)."""
     with grant_lock(key):
         current = read_grant(key) or {}
         entry = current.get("plan") or {}
@@ -662,13 +672,17 @@ def _release(key: str, granted_at: str) -> None:
             imc_waiver.write_json_atomic(grant_path(key), current)
 
 
-def settle_plan(key: str, *, now: datetime | None = None, runner=None) -> tuple[str, str]:
+def settle_plan(key: str, *, now: datetime | None = None, runner=None,
+                explicit: bool = False) -> tuple[str, str]:
     """Record, drop or keep the key's pending plan entry (harmonic-forge#1453).
     Returns `(outcome, line)`, outcome one of `recorded`, `dropped`, `pending`,
-    `refused`, `none`. Never raises SystemExit: a helper's exit becomes
-    `pending` with its text, so `l1_post` and the sweep decide what it means."""
+    `refused`, `none`, or `cleared` (an operator-dropped entry confirmed never
+    posted and deleted, P3). `explicit` is `record --key`'s claim to own the
+    re-owe (P4). Never raises SystemExit: a helper's exit becomes `pending`
+    with its text, so `l1_post` and the sweep decide what it means."""
     try:
-        return _settle_plan(key.strip().upper(), now or imc_waiver._now(), runner or subprocess.run)
+        return _settle_plan(key.strip().upper(), now or imc_waiver._now(), runner or subprocess.run,
+                            explicit)
     except SystemExit as exc:
         return "pending", f"ui-grant: {key.upper()} plan: pending, will post ({exc})"
     except Exception as exc:  # noqa: BLE001
@@ -676,7 +690,56 @@ def settle_plan(key: str, *, now: datetime | None = None, runner=None) -> tuple[
                            f"{type(exc).__name__}: {exc})")
 
 
-def _settle_plan(key: str, moment: datetime, runner) -> tuple[str, str]:
+def _reowe_if_owned(key: str, repo: str, issue: int, entry: dict, comment_url: str, runner,
+                    explicit: bool) -> list[str]:
+    """`_reowe` in a session that owns the key (P4); elsewhere the marker stays
+    `pending` for the owner's sweep, and one line says so."""
+    if _owns(key, entry, explicit=explicit):
+        return _reowe(key, repo, issue, comment_url, runner)
+    return [f"ui-grant: {key} plan: handoff re-owe for {repo}#{issue} left pending: this session "
+            f"does not own {key} (the UI line was typed in session "
+            f"{entry.get('session_id') or 'unknown'}, and this task list holds no open lane1 "
+            f"entry for {key}); the owning session's belt sweep runs it"]
+
+
+def _settle_dropped(key: str, repo: str, issue: int, entry: dict, verdict: str, detail: str,
+                    moment: datetime, runner, explicit: bool) -> tuple[str, str]:
+    """Reconcile an entry the operator dropped after a post of it was attempted
+    (P3). It is never claimed or posted. A record for it on the thread moves it
+    to `recorded`: the grant stands, and the line is owed to the operator. No
+    record, or a target that is gone, deletes it. A failed read keeps it."""
+    def line(text: str) -> str:
+        return f"ui-grant: {key} plan: {text}"
+
+    granted_at = str(entry.get("granted_at"))
+    changed = ("pending", line("dropped entry changed during the read; next pass"))
+    if verdict in DROP_VERDICTS or verdict == "missing":
+        if not _drop_plan(key, granted_at):
+            return changed
+        return "cleared", line(f"drop confirmed ({detail}); no record can stand, entry removed")
+    if verdict != "open":
+        return "pending", line(f"dropped, unconfirmed ({detail}); kept dropped, retried each sweep")
+    try:
+        found = _record_for(issue_comments(repo, issue, runner), key, granted_at)
+    except Exception as exc:  # noqa: BLE001 - unknown: keep it dropped and retry
+        return "pending", line(f"dropped, unconfirmed (the thread read failed: {exc}); kept "
+                               "dropped, retried each sweep")
+    if found is None:
+        if not _drop_plan(key, granted_at):
+            return changed
+        return "cleared", line(f"drop confirmed: no record on {repo}#{issue}; entry removed")
+    url = found.get("html_url") or "(already posted)"
+    try:
+        _finish(key, "plan", entry, moment, url, {"reowe": REOWE_PENDING})
+    except SystemExit:
+        return changed
+    stands = (f"operator-owed: ui-grant {key} plan: the dropped grant had already posted at {url}; "
+              f"it stands, recorded on {repo}#{issue} (a posted record is not revocable by drop)")
+    return "recorded", "\n".join([stands, *_reowe_if_owned(key, repo, issue, entry, url, runner,
+                                                          explicit)])
+
+
+def _settle_plan(key: str, moment: datetime, runner, explicit: bool = False) -> tuple[str, str]:
     def line(text: str) -> str:
         return f"ui-grant: {key} plan: {text}"
 
@@ -701,6 +764,8 @@ def _settle_plan(key: str, moment: datetime, runner) -> tuple[str, str]:
                                f"{grant.get('repo')}#{grant.get('issue')}, but {key} is {repo}#{issue}")
     granted_at = str(entry.get("granted_at"))
     verdict, detail = read_target(repo, issue, runner)
+    if entry.get("status") == STATUS_DROPPED:  # P3: reconciled, never claimed
+        return _settle_dropped(key, repo, issue, entry, verdict, detail, moment, runner, explicit)
     if verdict in DROP_VERDICTS:
         if _drop_plan(key, granted_at):
             return "dropped", line(f"DROPPED ({detail}); nothing posted")
@@ -715,6 +780,11 @@ def _settle_plan(key: str, moment: datetime, runner) -> tuple[str, str]:
             return "recorded", line(f"recorded on {repo}#{issue} by another pass")
         if claim == "replaced":
             return "pending", line("pending, will post (replaced by a newer grant; next pass)")
+        if claim == "removed":
+            return "none", line("removed by the operator's drop during the read; nothing posted")
+        if claim == "dropped":
+            return "pending", line("dropped by the operator during the read, so not posted; "
+                                   "the next pass confirms it")
         if claim == "busy":
             return "pending", line("pending, will post (claimed by another pass)")
         ui_change = ui_change_line(c.get("body") for c in thread) or ""
@@ -735,7 +805,7 @@ def _settle_plan(key: str, moment: datetime, runner) -> tuple[str, str]:
         if _record_for(issue_comments(repo, issue, runner), key, granted_at) is None:
             return "pending", line("pending, will post (the entry changed and no record was found)")
         return "recorded", line(f"recorded on {repo}#{issue} -- {url}")
-    reowe = _reowe(key, repo, issue, url, runner)
+    reowe = _reowe_if_owned(key, repo, issue, entry, url, runner, explicit)
     return "recorded", "\n".join([line(f"recorded on {repo}#{issue} -- {url}"), *reowe])
 
 
@@ -765,7 +835,7 @@ def record(key: str, *, now: datetime | None = None, runner=None) -> list[str]:
         lines.append(f"ui-grant: {key} plan: retrying the handoff re-owe for the grant at {comment_url}")
         lines.extend(_reowe(key, repo, issue, comment_url, runner))
     if grant.get("plan"):
-        lines.extend(settle_plan(key, now=moment, runner=runner)[1].split("\n"))
+        lines.extend(settle_plan(key, now=moment, runner=runner, explicit=True)[1].split("\n"))
     entry = grant.get("merge")
     if not entry:
         return lines
@@ -813,26 +883,64 @@ def _refuses_real_store() -> bool:
 _QUIET_PENDING = ("not filed yet", "claimed by another pass", "next pass")
 
 
-def _sweep_reowes(keys: list[str], runner) -> list[str]:
-    """Retry the pending handoff re-owes of grants on this session's own repo
-    (preclose pass 1, S4): a grant recorded by another repo's session left its
-    marker `pending` for this one. Each grant is re-read, so a re-owe the
-    settle pass just ran is not repeated. Silent when nothing is open."""
-    mine = (session_repo() or "").lower()
+def _raised_dir() -> Path:
+    return state_dir() / "raised"
+
+
+def _raise_once(marker_key: str, line: str) -> list[str]:
+    """`[line]` the first time `marker_key` is raised across every session, else
+    `[]` (sticky-wicket PATCH P5; `tick_scan.raise_catalog_failures`'s model,
+    harmonic-forge#1744): one marker file created exclusively, so two Lane 1
+    sessions raise it once with no lock. Any other error still prints the line,
+    with a `ui-grant:` diagnostic, so an unwritable store repeats a line rather
+    than hiding it."""
+    marker = _raised_dir() / hashlib.sha256(marker_key.encode("utf-8")).hexdigest()
+    try:
+        _raised_dir().mkdir(parents=True, exist_ok=True)
+        os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        return []
+    except OSError as exc:
+        return [line, f"ui-grant: re-owe raised state not recorded ({exc}); this line repeats on "
+                      "every tick until it is"]
+    return [line]
+
+
+def _sweep_reowes(keys: list[str], runner, moment: datetime) -> list[str]:
+    """Run the pending handoff re-owes this session owns (P4): a grant another
+    session recorded left its marker `pending` for its owner. Each grant is
+    re-read, so a re-owe the settle pass just ran is not repeated. A re-owe
+    nobody here owns, still pending `REOWE_GRACE_HOURS` after recording, is
+    raised once across sessions as an `operator-owed:` line naming the command
+    (P5). Silent otherwise."""
     lines = []
     for key in keys:
         grant = read_grant(key)
         if not isinstance(grant, dict) or not _pending_reowes(grant):
             continue
-        repo = str(grant.get("repo") or "")
-        if not mine or repo.lower() != mine:
-            continue
-        for comment_url in _pending_reowes(grant):
-            try:
-                lines.extend(_reowe(key, repo, int(grant.get("issue") or 0), comment_url, runner))
-            except Exception as exc:  # noqa: BLE001 - one key's failure never stops the next
-                lines.append(f"ui-grant: {key} plan: handoff re-owe retry failed "
-                             f"({type(exc).__name__}: {exc})")
+        repo, issue = str(grant.get("repo") or ""), int(grant.get("issue") or 0)
+        for done in grant.get("recorded") or []:
+            if done.get("mode") != "plan" or done.get("reowe") != REOWE_PENDING:
+                continue
+            comment_url = str(done.get("comment_url"))
+            if _owns(key, done):
+                try:
+                    lines.extend(_reowe(key, repo, issue, comment_url, runner))
+                except Exception as exc:  # noqa: BLE001 - one key's failure never stops the next
+                    lines.append(f"ui-grant: {key} plan: handoff re-owe retry failed "
+                                 f"({type(exc).__name__}: {exc})")
+                continue
+            recorded_at = imc_waiver._parse_time(done.get("recorded_at"))
+            if recorded_at is not None and moment - recorded_at < timedelta(hours=REOWE_GRACE_HOURS):
+                continue
+            lines.extend(_raise_once(
+                f"reowe|{key}|{comment_url}",
+                f"operator-owed: ui-grant re-owe {key}: the plan grant recorded at {comment_url} "
+                f"may release {repo}#{issue}'s awaiting-ui-grant handoff, but no live session owns "
+                f"its re-owe (the UI line was typed in session {done.get('session_id') or 'unknown'}"
+                f", and no task list here holds an open lane1 entry for {key}). Run "
+                f"`python3 tools/gh/ui_grant.py record --key {key}` in the Lane 1 session that "
+                f"owns {key}."))
     return lines
 
 
@@ -870,12 +978,12 @@ def sweep(*, now: datetime | None = None, runner=None) -> list[str]:
             continue
         if outcome == "pending" and any(q in text for q in _QUIET_PENDING):
             continue
-        if outcome != "none":
+        if outcome not in ("none", "cleared"):
             lines.append(text)
     if len(pending) > SWEEP_CAP:
         lines.append(f"ui-grant: sweep: {len(pending) - SWEEP_CAP} pending plan entries deferred "
                      f"to the next tick (cap {SWEEP_CAP})")
-    lines.extend(_sweep_reowes(keys, runner))
+    lines.extend(_sweep_reowes(keys, runner, now or imc_waiver._now()))
     return lines
 
 
@@ -890,6 +998,9 @@ def _status_line(key: str) -> str:
             if mode == "merge":
                 parts.append(f"merge pending at {str(entry.get('digest'))[:12]}, "
                              f"expires {entry.get('expires_at')}")
+            elif entry.get("status") == STATUS_DROPPED:
+                parts.append(f"plan dropped, a post attempted at {entry.get('post_attempted_at')} "
+                             "unconfirmed; the next sweep records or deletes it")
             else:
                 parts.append("plan pending (no expiry), will post")
     for done in grant.get("recorded") or []:

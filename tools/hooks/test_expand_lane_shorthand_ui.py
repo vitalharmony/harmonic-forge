@@ -30,8 +30,9 @@ class UiTrigger(unittest.TestCase):
         patcher = mock.patch.object(ui_grant, "UI_STATE_DIR", Path(tmp.name))
         patcher.start()
         self.addCleanup(patcher.stop)
-        # Preclose pass 1, S1: a plan drop reads the thread first; an empty one here.
-        thread = mock.patch.object(ui_grant, "issue_comments", return_value=[])
+        # Sticky-wicket PATCH P2: a drop makes no GitHub call; any read fails the test.
+        thread = mock.patch.object(ui_grant, "issue_comments",
+                                   side_effect=AssertionError("the drop read the thread"))
         thread.start()
         self.addCleanup(thread.stop)
         env = mock.patch.dict(os.environ, {})
@@ -124,21 +125,26 @@ class UiTrigger(unittest.TestCase):
         self.assertIn("had no pending UI grant", self.ui("UI H2615 drop"))
         self.assertEqual(len(self.grant()["recorded"]), 1)
 
-    def test_s1_a_drop_never_reports_removed_a_plan_whose_record_is_posted(self) -> None:
-        """Preclose pass 1, S1: the post landed but its refetch failed, so the
-        entry is still pending locally while the record is on the thread."""
+    def test_p2_a_drop_after_an_attempted_post_says_it_may_have_landed(self) -> None:
+        """Sticky-wicket PATCH P2: a post of the plan grant was attempted (its
+        stamp is set), so the drop marks it dropped and never says removed."""
         self.ui("UI H2615: may start")
-        record = {"login": "vitalharmony", "html_url": "u-1",
-                  "body": ui_grant.comment_body(self.grant(), "plan", "x")}
-        with mock.patch.object(ui_grant, "issue_comments", return_value=[record]):
-            receipt = self.ui("UI H2615 drop")
-        self.assertNotIn("removed H2615", receipt)
-        self.assertIn("already recorded at u-1", receipt)
-        self.assertIn("not revocable by drop", receipt)
         grant = self.grant()
-        self.assertIsNone(grant["plan"])
-        self.assertEqual([(r["comment_url"], r["reowe"]) for r in grant["recorded"]],
-                         [("u-1", "pending")])
+        grant["plan"]["post_attempted_at"] = "2026-11-06T12:00:00Z"
+        ui_grant.imc_waiver.write_json_atomic(ui_grant.grant_path("H2615"), grant)
+        receipt = self.ui("UI H2615 drop")
+        self.assertNotIn("removed H2615", receipt)
+        self.assertIn("UI DROP for H2615:", receipt)
+        self.assertIn("marked dropped, not removed", receipt)
+        self.assertIn("may have landed on vitalharmony/hrse#2615", receipt)
+        self.assertEqual(self.grant()["plan"]["status"], "dropped")
+
+    def test_p2_a_drop_of_an_unposted_plan_says_nothing_was_posted(self) -> None:
+        self.ui("UI H2615: may start")
+        receipt = self.ui("UI H2615 drop")
+        self.assertIn("UI DROP: removed H2615's pending plan grant", receipt)
+        self.assertIn("nothing was posted for H2615's plan grant", receipt)
+        self.assertIsNone(self.grant()["plan"])
 
     def test_s1_a_drop_mid_post_refuses(self) -> None:
         self.ui("UI H2615: may start")
@@ -151,15 +157,6 @@ class UiTrigger(unittest.TestCase):
         self.assertIn("in flight", receipt)
         self.assertIn("Nothing dropped", receipt)
         self.assertEqual(self.grant()["plan"]["status"], "posting")
-
-    def test_s1_an_unreadable_thread_refuses_the_drop(self) -> None:
-        self.ui("UI H2615: may start")
-        with mock.patch.object(ui_grant, "issue_comments",
-                               side_effect=ui_grant.RecordRefused("gh: Server Error (HTTP 502)")):
-            receipt = self.ui("UI H2615 drop")
-        self.assertIn("UI REFUSED for H2615", receipt)
-        self.assertIn("HTTP 502", receipt)
-        self.assertEqual(self.grant()["plan"]["status"], "pending")
 
     def test_t11_a_drop_line_not_typed_by_the_operator_changes_nothing(self) -> None:
         """Kill check K14: the provenance call removed fails the first assertion."""

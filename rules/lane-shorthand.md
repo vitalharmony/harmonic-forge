@@ -423,8 +423,10 @@ placement. Applies to a repo whose `main` has `frontend/ui-version.toml`.
 The hook writes a pending grant (`ui_grant.py`) only for an operator-typed
 first line passing R-0117 in Lane 1. A plan grant never expires: the next
 handoff on the key or Lane 1's belt posts it once the issue exists; it drops
-on a PR or another author's issue at that number, a closed or moved issue, or
-`UI <KEY> drop`. An unfiled number's grant lands on whatever issue is filed
+on a PR or another author's issue at that number, or a closed or moved issue.
+`UI <KEY> drop` removes a pending entry, never a posted record (the belt
+confirms an attempted post). The re-owe runs where the line was typed or the
+key's lane1 task is. An unfiled number's grant lands on whatever issue is filed
 there. A merge grant stays pending 7 days; `ui_grant.py record` posts
 it. Every vitalharmony handoff carries `**UI change:**` (`none`, or
 what is replaced and what goes away); a declared change needs the plan

@@ -51,9 +51,8 @@ import ui_grant as G  # noqa: E402
 HRSE, FORGE, ISSUE, KEY = "vitalharmony/hrse", "vitalharmony/harmonic-forge", 2615, "H2615"
 DIGEST = "ab" * 32
 NOW = datetime(2026, 11, 6, 12, 0, tzinfo=timezone.utc)
-PREFIXES = {HRSE: "H", FORGE: "F", "kenekted/kenekted-platform": "K"}
-#: The real `session_repo`, before `_Store` patches it (preclose pass 1, S4).
-SESSION_REPO = getattr(G, "session_repo", None)
+INFRA = "vitalharmony/cymagraph-infra"
+PREFIXES = {HRSE: "H", FORGE: "F", INFRA: "I", "kenekted/kenekted-platform": "K"}
 
 
 def _done(stdout: str = "", code: int = 0, stderr: str = "") -> subprocess.CompletedProcess:
@@ -133,11 +132,12 @@ class _Store(unittest.TestCase):
         # harmonic-forge#1680: every record test also isolates the owed-handoff
         # store and the session id, so no re-owe ever reaches the real
         # ~/.cache/harmonic-forge/handoff_owed/ of the session running the suite.
-        # Preclose pass 1, S4: the re-owe runs only in the grant repo's own session;
-        # these tests are hrse's Lane 1 unless one says otherwise.
+        # Sticky-wicket PATCH P4: the re-owe's owner is read from the session id
+        # and its task list, so both are isolated too (a temp task store).
+        self.tasks = Path(tmp.name) / "tasks"
         for patcher in (mock.patch.object(G, "UI_STATE_DIR", Path(tmp.name)),
                         mock.patch.object(G.handoff_owed, "OWED_DIR", Path(tmp.name) / "owed"),
-                        mock.patch.object(G, "session_repo", return_value=HRSE),
+                        mock.patch.object(G.tasklist_owed, "TASKS_DIR", self.tasks),
                         mock.patch.dict(os.environ, {"LANE": "1",
                                                      "CLAUDE_CODE_SESSION_ID": "sess-ui"})):
             patcher.start()
@@ -147,9 +147,19 @@ class _Store(unittest.TestCase):
         prefixes.start()
         self.addCleanup(prefixes.stop)
 
-    def pending(self, mode="merge", digest=DIGEST[:16], key=KEY, issue=ISSUE, now=NOW, repo=HRSE):
+    def pending(self, mode="merge", digest=DIGEST[:16], key=KEY, issue=ISSUE, now=NOW, repo=HRSE,
+                session="s1"):
         return G.write_pending(key, repo, issue, mode, digest if mode == "merge" else None,
-                               "logo restored", "s1", f"UI {key}: logo restored", now)
+                               "logo restored", session, f"UI {key}: logo restored", now)
+
+    def task(self, key=KEY, owner="lane1", status="in_progress", session="sess-ui"):
+        """An entry in `session`'s task list for `key` (tasklist_hold's shape)."""
+        base = self.tasks / session
+        base.mkdir(parents=True, exist_ok=True)
+        n = len(list(base.glob("*.json"))) + 1
+        (base / f"{n}.json").write_text(json.dumps({
+            "id": str(n), "subject": f"{key} logo", "status": status,
+            "metadata": {"owner": owner}}))
 
 
 class RecordPlan(_Store):
@@ -258,8 +268,8 @@ class RecordPlanReOwes(_Store):
 
         return G.record(KEY, now=NOW, runner=runner)
 
-    def owed(self):
-        return [(e["repo"], e["issue"]) for e in G.handoff_owed.outstanding("sess-ui")]
+    def owed(self, session="sess-ui"):
+        return [(e["repo"], e["issue"]) for e in G.handoff_owed.outstanding(session)]
 
     def test_an_open_exception_makes_the_handoff_owed_again(self):
         lines = self.run_record([self.EXCEPTION])
@@ -285,59 +295,99 @@ class RecordPlanReOwes(_Store):
         self.assertEqual(code, 1, message)
         self.assertEqual(self.owed(), [(HRSE, ISSUE)])
 
-    def test_s4_another_repos_session_leaves_the_re_owe_pending(self):
-        """Preclose pass 1, S4: the forge session settles an hrse grant. Nothing
-        lands in its owed-handoff store; the marker stays `pending` and a line
-        names hrse's Lane 1."""
-        with mock.patch.object(G, "session_repo", return_value=FORGE):
-            lines = self.run_record([self.EXCEPTION])
-        self.assertEqual(self.owed(), [])
-        self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], G.REOWE_PENDING)
-        self.assertTrue(any(f"{HRSE}'s Lane 1 retries it" in line for line in lines), lines)
-        self.assertFalse(any(G.REOWE_FAILED in line for line in lines))
-
-    def test_s4_an_unresolved_checkout_re_owes_nothing(self):
-        with mock.patch.object(G, "session_repo", return_value=None):
-            self.run_record([self.EXCEPTION])
-        self.assertEqual(self.owed(), [])
-        self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], G.REOWE_PENDING)
-
-    def test_s4_the_owning_repos_sweep_discharges_the_pending_re_owe(self):
-        with mock.patch.object(G, "session_repo", return_value=FORGE):
-            self.run_record([self.EXCEPTION])
+    def thread_runner(self, thread):
         gh = FakeGitHub()
         real = gh.__call__
 
-        def thread(argv, **kw):
+        def runner(argv, **kw):
             path = next((a for a in argv[2:] if a.startswith("repos/")), "")
             if path.endswith("/comments?per_page=100"):
-                return _done(_lines([self.EXCEPTION]))
+                return _done(_lines(thread))
             return real(argv, **kw)
 
+        runner.gh = gh
+        return runner
+
+    def sweep_as(self, session, runner, now=NOW):
         with mock.patch.object(G, "_refuses_real_store", return_value=False), \
-                mock.patch.object(G, "session_repo", return_value=FORGE):
-            self.assertEqual(G.sweep(now=NOW, runner=thread), [])  # not forge's grant
+                mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}):
+            return G.sweep(now=now, runner=runner)
+
+    def test_p4_a_non_owning_sweep_leaves_the_re_owe_pending(self):
+        """Sticky-wicket PATCH P4: the grant was typed in session s1, and this
+        session's task list holds nothing for the key. Its sweep records the
+        grant (D22) but re-owes nothing into its own store. Kill check: `_owns`
+        always true re-owes here, and this fails."""
+        self.pending("plan", session="s1")
+        lines = self.sweep_as("sess-ui", self.thread_runner([self.EXCEPTION]))
         self.assertEqual(self.owed(), [])
-        with mock.patch.object(G, "_refuses_real_store", return_value=False):
-            lines = G.sweep(now=NOW, runner=thread)  # hrse's own session
+        self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], G.REOWE_PENDING)
+        self.assertTrue(any(f"left pending: this session does not own {KEY}" in line
+                            for line in "\n".join(lines).split("\n")), lines)
+        self.assertFalse(any(G.REOWE_FAILED in line or line.startswith("operator-owed:")
+                             for line in lines))
+
+    def test_p4_t2_the_typing_session_re_owes_a_key_outside_its_checkout(self):
+        """Pass-2 T2: one Lane 1 session owns H, I and O, and its checkout names
+        one repo. The session the operator typed `UI I42:` into re-owes I42's
+        handoff whatever its cwd (here the forge worktree)."""
+        self.pending("plan", key="I42", issue=42, repo=INFRA, session="sess-ui")
+        lines = self.sweep_as("sess-ui", self.thread_runner([self.EXCEPTION]))
+        self.assertEqual(self.owed(), [(INFRA, 42)], lines)
+        self.assertEqual(G.read_grant("I42")["recorded"][0]["reowe"], G.REOWE_DONE)
+
+    def test_p4_an_open_lane1_task_entry_owns_the_re_owe(self):
+        """The second owner source: this session's task list holds an open
+        `lane1` entry for the key. Another owner, or a closed entry, does not."""
+        for owner, status, owns in (("lane2", "pending", False), ("lane1", "completed", False),
+                                    ("lane1", "in_progress", True)):
+            with self.subTest(owner=owner, status=status):
+                self.task(owner=owner, status=status)
+                self.pending("plan", session="s1", now=NOW + timedelta(minutes=len(owner + status)))
+                self.sweep_as("sess-ui", self.thread_runner([self.EXCEPTION]))
+                self.assertEqual(bool(self.owed()), owns)
+
+    def test_p4_the_owners_sweep_discharges_a_re_owe_another_session_left(self):
+        """The forge session's sweep records an hrse grant typed in the hrse
+        session (D22); the hrse session's next sweep re-owes it, posting nothing."""
+        self.pending("plan", session="sess-ui")
+        runner = self.thread_runner([self.EXCEPTION])
+        self.sweep_as("sess-forge", runner)
+        self.assertEqual((self.owed(), self.owed("sess-forge")), ([], []))
+        lines = self.sweep_as("sess-ui", runner)
         self.assertEqual(self.owed(), [(HRSE, ISSUE)])
         self.assertIn(f"ui-grant: {KEY} plan: handoff owed again for {HRSE}#{ISSUE} "
                       "(awaiting-ui-grant released)", lines)
         self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], G.REOWE_DONE)
-        self.assertEqual(gh.posts, [])
+        self.assertEqual(len(runner.gh.posts), 1)
 
-    def test_s4_session_repo_falls_back_to_the_worktrees_main_checkout(self):
-        import manifest_identity  # noqa: PLC0415
-        seen = []
+    def test_p5_an_unowned_re_owe_is_raised_once_across_sessions(self):
+        """Sticky-wicket PATCH P5: no session owns the re-owe (its typing session
+        was cleared). Inside the grace window nothing is raised; after it, one
+        `operator-owed:` line naming `record --key`, once across both Lane 1
+        sessions. Kill check: raising on every tick prints two lines and fails."""
+        self.pending("plan", session="s-gone")
+        runner = self.thread_runner([self.EXCEPTION])
+        raised = []
+        for session, hours in (("sess-ui", 0), ("sess-ui", 1), ("sess-ui", 3), ("sess-forge", 4),
+                               ("sess-ui", 5)):
+            lines = self.sweep_as(session, runner, now=NOW + timedelta(hours=hours))
+            raised += [(hours, line) for line in lines if line.startswith("operator-owed:")]
+        self.assertEqual([hours for hours, _ in raised], [3], raised)  # after the grace window
+        raised = [line for _, line in raised]
+        self.assertTrue(raised[0].startswith(f"operator-owed: ui-grant re-owe {KEY}:"), raised[0])
+        self.assertIn(f"`python3 tools/gh/ui_grant.py record --key {KEY}`", raised[0])
+        self.assertEqual(self.owed(), [])
+        self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], G.REOWE_PENDING)
 
-        def resolve(path):
-            seen.append(Path(path))
-            return None if len(seen) == 1 else FORGE
-
-        with mock.patch.object(manifest_identity, "repo_for_path_or_none", resolve), \
-                mock.patch.object(G.subprocess, "run", return_value=_done("/w/forge/.git\n")):
-            self.assertEqual(SESSION_REPO(), FORGE)  # the real function; _Store patches G's
-        self.assertEqual(seen[1], Path("/w/forge"))
+    def test_p5_an_unwritable_marker_repeats_the_line_with_a_diagnostic(self):
+        self.pending("plan", session="s-gone")
+        runner = self.thread_runner([self.EXCEPTION])
+        self.sweep_as("sess-ui", runner)  # records it, inside the grace window
+        with mock.patch.object(G.os, "open", side_effect=PermissionError("read-only")):
+            lines = self.sweep_as("sess-ui", runner, now=NOW + timedelta(hours=3))
+        self.assertTrue(any(line.startswith("operator-owed: ui-grant re-owe") for line in lines))
+        self.assertTrue(any("raised state not recorded" in line for line in lines), lines)
 
     def test_no_exception_comment_re_owes_nothing(self):
         lines = self.run_record([])
@@ -771,61 +821,182 @@ class SettlePlan(_Store):
         self.pending("plan")
         G.settle_plan(KEY, now=NOW, runner=FakeGitHub())
         self.pending("merge")
-        self.assertEqual(G.drop_pending(KEY, now=NOW, runner=FakeGitHub()), (["merge"], []))
+        self.assertEqual(G.drop_pending(KEY, now=NOW), (["merge"], []))
         grant = G.read_grant(KEY)
         self.assertEqual((grant["plan"], grant["merge"], len(grant["recorded"])), (None, None, 1))
 
 
 class DropPending(_Store):
-    """Preclose pass 1, S1: `UI <KEY> drop` never reports removed a plan grant
-    whose record is on the thread, never drops one mid-post, and fails closed
-    when the thread cannot be read."""
+    """Sticky-wicket PATCH P1–P3 (replacing preclose pass 1's S1 fix): `UI
+    <KEY> drop` is one lock and no GitHub read. It deletes an entry no post was
+    attempted for, marks one with `post_attempted_at` `dropped`, and the next
+    settle reconciles a `dropped` entry against the thread without posting."""
 
-    def test_s1_a_landed_record_whose_refetch_failed_is_recorded_not_dropped(self):
+    def no_network(self):
+        """Every way ui_grant reaches GitHub raises (P2's kill check)."""
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        boom = AssertionError("drop made a GitHub call")
+        stack.enter_context(mock.patch.object(G.subprocess, "run", side_effect=boom))
+        stack.enter_context(mock.patch.object(G, "issue_comments", side_effect=boom))
+        stack.enter_context(mock.patch.object(G, "read_target", side_effect=boom))
+        return stack
+
+    def failed_post_landed(self):
+        """Pass-2 T3's shape: claim, POST lands, refetch fails, release. The
+        entry is `pending` again, its record is on the thread."""
         self.pending("plan")
         gh = FakeGitHub(fail_refetch=True)
         self.assertEqual(G.settle_plan(KEY, now=NOW, runner=gh)[0], "pending")
-        self.assertEqual(len(gh.posts), 1)  # the record is on the thread
+        self.assertEqual(len(gh.posts), 1)
         gh.fail_refetch = False
-        removed, notes = G.drop_pending(KEY, now=NOW, runner=gh)
+        return gh
+
+    def sweep(self, runner, now=NOW):
+        with mock.patch.object(G, "_refuses_real_store", return_value=False):
+            return G.sweep(now=now, runner=runner)
+
+    def test_p1_a_claim_stamps_the_attempt_and_release_keeps_it(self):
+        self.pending("plan")
+        G.settle_plan(KEY, now=NOW, runner=FakeGitHub(fail_post=True))
+        entry = G.read_grant(KEY)["plan"]
+        self.assertEqual((entry["status"], entry["post_attempted_at"]),
+                         ("pending", G.imc_waiver._iso(NOW)))
+        self.assertNotIn("claimed_at", entry)
+
+    def test_p2_t1_a_drop_makes_no_github_call(self):
+        """Pass-2 T1: an unfiled number's grant (its thread reads 404). The drop
+        reads nothing, so there is no 404 to misjudge; the entry is gone and a
+        later filing at that number posts nothing."""
+        self.pending("plan", key="H9999", issue=9999)
+        self.pending("merge", key="H9999", issue=9999)
+        with self.no_network():
+            removed, notes = G.drop_pending("H9999", now=NOW)
+        self.assertEqual(removed, ["plan", "merge"])
+        self.assertEqual(notes, ["nothing was posted for H9999's plan grant"])
+        gh = FakeGitHub()
+        self.assertEqual(self.sweep(gh), [])
+        self.assertEqual(gh.posts, [])
+        self.assertEqual(G.read_grant("H9999")["plan"], None)
+
+    def test_p2_a_drop_of_a_stamped_entry_also_makes_no_github_call(self):
+        self.failed_post_landed()
+        with self.no_network():
+            G.drop_pending(KEY, now=NOW)
+        self.assertEqual(G.read_grant(KEY)["plan"]["status"], G.STATUS_DROPPED)
+
+    def test_p1_p2_t3_a_landed_post_is_marked_dropped_never_reported_removed(self):
+        """Pass-2 T3: the other pass claimed, posted (landed), failed its
+        refetch and released, all before the drop. The stamp survives the
+        release, so the drop says the post may have landed. Kill check (P1):
+        without the stamp this reports `removed` and fails."""
+        self.failed_post_landed()
+        removed, notes = G.drop_pending(KEY, now=NOW)
         self.assertEqual(removed, [])
         self.assertEqual(len(notes), 1)
-        self.assertIn("already recorded at posted-1", notes[0])
-        self.assertIn("not revocable by drop", notes[0])
-        grant = G.read_grant(KEY)
-        self.assertIsNone(grant["plan"])
-        self.assertEqual([(r["mode"], r["comment_url"], r["reowe"]) for r in grant["recorded"]],
-                         [("plan", "posted-1", G.REOWE_PENDING)])
+        self.assertIn("marked dropped, not removed", notes[0])
+        self.assertIn(f"may have landed on {HRSE}#{ISSUE}", notes[0])
+        self.assertIn("a posted record stays recorded", notes[0])
+        entry = G.read_grant(KEY)["plan"]
+        self.assertEqual(entry["status"], G.STATUS_DROPPED)
+        self.assertNotIn("claimed_at", entry)
 
-    def test_s1_a_drop_mid_post_refuses_and_keeps_the_entry(self):
+    def test_p2_a_drop_mid_post_refuses_and_keeps_the_entry(self):
         self.pending("plan")
         grant = G.read_grant(KEY)
-        grant["plan"].update(status="posting", claimed_at=G.imc_waiver._iso(NOW - timedelta(seconds=30)))
+        grant["plan"].update(status="posting", claimed_at=G.imc_waiver._iso(NOW - timedelta(seconds=30)),
+                             post_attempted_at=G.imc_waiver._iso(NOW - timedelta(seconds=30)))
         G.imc_waiver.write_json_atomic(G.grant_path(KEY), grant)
-        gh = FakeGitHub()
         with self.assertRaisesRegex(G.RecordRefused, "in flight"):
-            G.drop_pending(KEY, now=NOW, runner=gh)
+            G.drop_pending(KEY, now=NOW)
         self.assertEqual(G.read_grant(KEY)["plan"]["status"], "posting")
 
-    def test_s1_a_claim_taken_during_the_thread_read_refuses(self):
+    def test_p2_a_stale_claim_is_marked_dropped(self):
+        self.pending("plan")
+        grant = G.read_grant(KEY)
+        old = G.imc_waiver._iso(NOW - timedelta(hours=1))
+        grant["plan"].update(status="posting", claimed_at=old, post_attempted_at=old)
+        G.imc_waiver.write_json_atomic(G.grant_path(KEY), grant)
+        self.assertEqual(G.drop_pending(KEY, now=NOW)[0], [])
+        self.assertEqual(G.read_grant(KEY)["plan"]["status"], G.STATUS_DROPPED)
+
+    def test_p3_a_drop_during_the_settles_read_is_never_posted(self):
+        """The drop lands between the settle's thread read and its claim, on an
+        entry whose earlier post failed (stamped). Kill check (P3): a `_claim`
+        that ignores `dropped` posts it, and this fails."""
+        self.pending("plan")
+        G.settle_plan(KEY, now=NOW, runner=FakeGitHub(fail_post=True))
+        gh = FakeGitHub()
+        real = gh.__call__
+
+        def dropped_during_read(argv, **kw):
+            result = real(argv, **kw)
+            if any(a.endswith("/comments?per_page=100") for a in argv):
+                G.drop_pending(KEY, now=NOW)
+            return result
+
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=dropped_during_read)
+        self.assertEqual(outcome, "pending", line)
+        self.assertIn("dropped by the operator during the read", line)
+        self.assertEqual(gh.posts, [])
+        self.assertEqual(G.read_grant(KEY)["plan"]["status"], G.STATUS_DROPPED)
+
+    def test_p3_a_drop_with_no_stamp_during_the_read_posts_nothing(self):
         self.pending("plan")
         gh = FakeGitHub()
         real = gh.__call__
 
-        def sweep_claims_during_read(argv, **kw):
+        def dropped_during_read(argv, **kw):
             result = real(argv, **kw)
-            if "/comments?" in " ".join(argv):
-                self.assertEqual(G._claim(KEY, G.read_grant(KEY)["plan"]["granted_at"], NOW), "claimed")
+            if any(a.endswith("/comments?per_page=100") for a in argv):
+                self.assertEqual(G.drop_pending(KEY, now=NOW)[0], ["plan"])
             return result
 
-        with self.assertRaisesRegex(G.RecordRefused, "in flight"):
-            G.drop_pending(KEY, now=NOW, runner=sweep_claims_during_read)
-        self.assertEqual(G.read_grant(KEY)["plan"]["status"], "posting")
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=dropped_during_read)
+        self.assertEqual(outcome, "none", line)
+        self.assertEqual(gh.posts, [])
 
-    def test_s1_an_unreadable_thread_refuses_and_removes_nothing(self):
+    def test_p3_a_dropped_entry_whose_record_landed_stands_and_is_owed(self):
+        """The sweep finds the dropped grant's record: it moves to `recorded`
+        and the line is `operator-owed:`, never quiet housekeeping. It posts
+        nothing more."""
+        gh = self.failed_post_landed()
+        G.drop_pending(KEY, now=NOW)
+        lines = self.sweep(gh)
+        self.assertEqual(len(gh.posts), 1)
+        self.assertEqual(len(lines), 1, lines)
+        first = lines[0].split("\n")[0]
+        self.assertTrue(first.startswith(f"operator-owed: ui-grant {KEY} plan: the dropped grant had "
+                                         "already posted at posted-1; it stands"), first)
+        grant = G.read_grant(KEY)
+        self.assertIsNone(grant["plan"])
+        self.assertEqual([(r["comment_url"], r["reowe"]) for r in grant["recorded"]],
+                         [("posted-1", G.REOWE_PENDING)])
+
+    def test_p3_a_dropped_entry_with_no_record_is_deleted_quietly(self):
         self.pending("plan")
-        self.pending("merge")
+        G.settle_plan(KEY, now=NOW, runner=FakeGitHub(fail_post=True))  # stamped, never landed
+        G.drop_pending(KEY, now=NOW)
         gh = FakeGitHub()
+        self.assertEqual(self.sweep(gh), [])
+        self.assertEqual(gh.posts, [])
+        self.assertIsNone(G.read_grant(KEY)["plan"])
+        self.assertFalse(G.read_grant(KEY)["recorded"])
+
+    def test_p3_a_dropped_entry_on_a_gone_target_is_deleted(self):
+        for target, error in (({"state": "closed"}, None), ({}, "gh: Not Found (HTTP 404)")):
+            with self.subTest(error=error):
+                self.pending("plan")
+                G.settle_plan(KEY, now=NOW, runner=FakeGitHub(fail_post=True))
+                G.drop_pending(KEY, now=NOW)
+                outcome, line = G.settle_plan(KEY, now=NOW, runner=FakeGitHub(target=target,
+                                                                               target_error=error))
+                self.assertEqual(outcome, "cleared", line)
+                self.assertIsNone(G.read_grant(KEY)["plan"])
+
+    def test_p3_an_unreadable_thread_keeps_it_dropped_and_says_so(self):
+        gh = self.failed_post_landed()
+        G.drop_pending(KEY, now=NOW)
         real = gh.__call__
 
         def thread_fails(argv, **kw):
@@ -833,15 +1004,17 @@ class DropPending(_Store):
                 return _done("", 1, "gh: Server Error (HTTP 502)")
             return real(argv, **kw)
 
-        with self.assertRaisesRegex(G.RecordRefused, "HTTP 502"):
-            G.drop_pending(KEY, now=NOW, runner=thread_fails)
-        grant = G.read_grant(KEY)
-        self.assertEqual((grant["plan"]["status"], grant["merge"]["status"]), ("pending", "pending"))
+        lines = self.sweep(thread_fails)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("dropped, unconfirmed", lines[0])
+        self.assertIn("HTTP 502", lines[0])
+        self.assertEqual(G.read_grant(KEY)["plan"]["status"], G.STATUS_DROPPED)
+        self.assertEqual(len(gh.posts), 1)
 
-    def test_s1_an_unposted_plan_is_still_removed(self):
-        self.pending("plan")
-        self.assertEqual(G.drop_pending(KEY, now=NOW, runner=FakeGitHub()), (["plan"], []))
-        self.assertIsNone(G.read_grant(KEY)["plan"])
+    def test_p3_status_names_a_dropped_entry(self):
+        self.failed_post_landed()
+        G.drop_pending(KEY, now=NOW)
+        self.assertIn("plan dropped, a post attempted at", G._status_line(KEY))
 
 
 class Sweep(_Store):
@@ -976,6 +1149,8 @@ class MainWiring(_harness().Harness):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         stack.enter_context(mock.patch.object(G, "UI_STATE_DIR", Path(tmp.name)))
+        stack.enter_context(mock.patch.object(G.handoff_owed, "OWED_DIR", Path(tmp.name) / "owed"))
+        stack.enter_context(mock.patch.object(G.tasklist_owed, "TASKS_DIR", Path(tmp.name) / "tasks"))
         stack.enter_context(mock.patch.dict(os.environ, {"LANE": "1"}))
         G.write_pending("F1115", dry.REPO, int(dry.ISSUE), "plan", None, "logo", "s1",
                         "UI F1115: logo", NOW - timedelta(days=8))
@@ -1089,6 +1264,19 @@ class MainWiring(_harness().Harness):
                 self.assertIn(why, code)
                 self.assertEqual(gh.posts, [])
                 self.assertEqual(G.read_grant("F1115")["plan"]["status"], "pending")
+
+    def test_p3_a_dropped_plan_entry_authorizes_no_handoff(self):
+        """Sticky-wicket PATCH P3: an entry the operator dropped (a post was
+        attempted, unconfirmed) is not a pending grant: the handoff refuses as
+        if none were typed, and nothing posts."""
+        gh = self.pending_world()
+        grant = G.read_grant("F1115")
+        grant["plan"].update(status=G.STATUS_DROPPED, post_attempted_at=G.imc_waiver._iso(NOW))
+        G.imc_waiver.write_json_atomic(G.grant_path("F1115"), grant)
+        code, _, _ = self.run_declared("--dry-run")
+        self.assertIsNotNone(code)
+        self.assertIn("has no recorded UI plan grant", code)
+        self.assertEqual(gh.posts, [])
 
     def test_main_accepts_the_same_handoff_declaring_none(self):
         code, _, err = self.run_handoff("## Handoff: F1115\n\n**Scope:** x\n**Next:** Lane 2\n"

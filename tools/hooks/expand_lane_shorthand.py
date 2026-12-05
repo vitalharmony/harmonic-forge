@@ -1206,12 +1206,12 @@ def _drop_ui(prompt: str, first: int, key: str, lane) -> str:
     ui = _ui_module()
     try:
         removed, notes = ui.drop_pending(key)
-    except ui.RecordRefused as exc:  # preclose pass 1, S1: a post in flight or an unread thread
+    except ui.RecordRefused as exc:  # a post in flight; the drop makes no network call (P2)
         return f"UI REFUSED for {key}: {exc}. Nothing dropped."
     note = "".join(f" {text}." for text in notes)
     if not removed:
         if notes:
-            return f"UI DROP: nothing removed for {key}.{note}"
+            return f"UI DROP for {key}:{note}"
         return f"UI DROP: {key} had no pending UI grant; nothing changed. A recorded grant stays."
     return (f"UI DROP: removed {key}'s pending {' and '.join(removed)} grant"
             f"{'s' if len(removed) > 1 else ''}; a recorded grant stays (harmonic-forge#1453).{note}")

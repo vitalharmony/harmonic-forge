@@ -2163,7 +2163,9 @@ def validate_ui_brand(body: str, repo: str, issue: int, globs=None, comments=Non
     # harmonic-forge#1453 change 1: a pending plan entry passes here with a
     # read-only target check and is recorded only after every check, just before
     # the post (`settle_ui_plans`); a dry run therefore writes nothing.
-    if comments is None and ((ui_grant.read_grant(key) or {}).get("plan")):
+    plan = (ui_grant.read_grant(key) or {}).get("plan") if comments is None else None
+    # Sticky-wicket PATCH P3: an operator-dropped entry authorizes nothing.
+    if plan and plan.get("status") != ui_grant.STATUS_DROPPED:
         verdict, detail = ui_grant.read_target(repo, issue)
         if verdict == "open":
             print(f"[l1-post] UI plan grant for {key} is pending: it is recorded just before "
