@@ -3426,6 +3426,11 @@ class RebaseVerdictTests(ScratchRepo):
         store = patch.dict(os.environ, {"HARMONIC_FORGE_TELEMETRY_STORE": tempfile.mkdtemp()})
         store.start()
         self.addCleanup(store.stop)
+        # Operator D11: no route recorded demands the grant, so every case
+        # starts from a posted good-faith handoff's route.
+        route_store, Route, key = self._route()
+        route_store.record(key, Route(2, "te-label", "tooling-exception label"),
+                           decider="l1-post", checkpoint="handoff")
 
     # -- fixtures ---------------------------------------------------------
 
@@ -3547,6 +3552,28 @@ class RebaseVerdictTests(ScratchRepo):
         self.assertEqual(self.receipt_bytes(), before)
         return str(refusal.exception)
 
+    def refused_and_recorded(self, expected: str, run) -> str:
+        """Operator D10: a refusal for a finding naming `expected` that records
+        exactly one refused-at-head entry and changes nothing else."""
+        before = self.receipt()
+        with self.assertRaises(SystemExit) as refusal:
+            run()
+        self.assertIn(expected, str(refusal.exception))
+        self.assertIn("recorded against this head (D10)", str(refusal.exception))
+        after = self.receipt()
+        refusals = after.pop("rebase_refusals")
+        self.assertEqual(len(refusals), len(before.pop("rebase_refusals", [])) + 1)
+        self.assertEqual(refusals[-1]["sha"], self.head())
+        self.assertEqual(after, before)
+        self.assertNotIn("rebase_verdict", after)
+        return str(refusal.exception)
+
+    def clear_refusals(self) -> None:
+        path = preclose.receipt_path(REPO, ISSUE)
+        body = json.loads(path.read_text())
+        body.pop("rebase_refusals", None)
+        path.write_text(json.dumps(body))
+
     def hook_ok(self, head: str) -> bool:
         """The merge hook's decision; an exact-head acceptance needs no fetch."""
         return hook._preclose_receipt_ok(REPO, str(ISSUE), head, None)
@@ -3596,8 +3623,8 @@ class RebaseVerdictTests(ScratchRepo):
         self.reviewed_pass()
         self.resolved_twin()
         dismissed = dict(ANCHORED, source="cross-family", dismissed="not a defect")
-        self.refused("a finding on the resolution blocks (D26)",
-                     lambda: self.cli(findings=[dismissed]))
+        self.refused_and_recorded("a finding on the resolution blocks (D26)",
+                                  lambda: self.cli(findings=[dismissed]))
 
     def test_tc7_a_failed_call_envelope_is_refused(self) -> None:
         self.reviewed_pass()
@@ -3616,8 +3643,9 @@ class RebaseVerdictTests(ScratchRepo):
                        {"summary": "x", "findings": [{"claim": "c", "evidence": "e"}],
                         "assumptions": [{"verdict": "confirmed"}]}):
             with self.subTest(report=report):
-                self.refused("a finding on the resolution blocks (D26)", lambda: self.cli(
+                self.refused_and_recorded("a finding on the resolution blocks (D26)", lambda: self.cli(
                     brief=brief, envelope=self.envelope(brief, report=report)))
+                self.clear_refusals()
 
     # -- AC4 / D25 / D29 / N2 -----------------------------------------------
 
@@ -3700,8 +3728,9 @@ class RebaseVerdictTests(ScratchRepo):
                             ["confirmed"]):
             with self.subTest(assumptions=assumptions):
                 report = {"summary": "x", "findings": [], "assumptions": assumptions}
-                self.refused("does not confirm every assumption", lambda: self.cli(
+                self.refused_and_recorded("does not confirm every assumption", lambda: self.cli(
                     brief=brief, envelope=self.envelope(brief, report=report)))
+                self.clear_refusals()
         # An empty list is refused earlier by provenance; envelope_finding is
         # the second wall and is pinned directly.
         empty = self.envelope(brief, report={"summary": "x", "findings": [], "assumptions": []})
@@ -3736,6 +3765,34 @@ class RebaseVerdictTests(ScratchRepo):
         with patch.object(preclose.imc_waiver, "waiver_receipt", return_value={"key": "H1208"}):
             self.refused("holds an IMC waiver receipt", lambda: self.cli(threat="hostile-author"))
         self.assertEqual(self.grant_status(), "usable")
+
+    def test_d10_a_refused_head_stays_refused_for_a_later_clean_call(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        brief = self.brief(self.resolution(twin))
+        refuted = {"summary": "x", "findings": [],
+                   "assumptions": [{"verdict": "refuted", "evidence": "line 6"}]}
+        self.refused_and_recorded("a finding on the resolution blocks (D26)", lambda: self.cli(
+            brief=brief, envelope=self.envelope(brief, report=refuted)))
+        self.refused("was refused for a finding on its resolution", self.cli)
+        self.assertFalse(self.hook_ok(twin))
+
+    def test_d10_a_refusal_at_another_head_never_blocks_this_one(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        path = preclose.receipt_path(REPO, ISSUE)
+        body = json.loads(path.read_text())
+        body["rebase_refusals"] = [{"sha": "0" * 40, "reason": "elsewhere"}]
+        path.write_text(json.dumps(body))
+        self.cli()
+        self.assertTrue(self.hook_ok(twin))
+        self.assertEqual(self.receipt()["rebase_refusals"], [{"sha": "0" * 40, "reason": "elsewhere"}])
+
+    def test_d11_no_route_recorded_demands_the_grant(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        with patch.dict(os.environ, {"HARMONIC_FORGE_TELEMETRY_STORE": tempfile.mkdtemp()}):
+            self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
 
     def test_r4_a_missing_threat_model_is_refused(self) -> None:
         self.reviewed_pass()

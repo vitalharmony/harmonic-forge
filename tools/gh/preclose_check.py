@@ -2107,7 +2107,8 @@ def post_verdict(args: argparse.Namespace) -> int:
 
 #: harmonic-forge#1756 operator D26: any finding on the resolution blocks.
 REBASE_FINDING = ("preclose-check: --rebase-verdict: a finding on the resolution blocks (D26): "
-                  "{what}; correct the resolution and re-run. Nothing recorded.")
+                  "{what}; correct the resolution on a new head and re-run. The refusal "
+                  "is recorded against this head (D10).")
 
 
 def envelope_finding(path: str) -> str | None:
@@ -2141,7 +2142,8 @@ def route_declares_hostile(repo: str, issue: int) -> bool:
     """harmonic-forge#1756 pitch N2: True when the route store's sticky record
     of the posted handoff carries the hostile-author floor
     (`floor_gate == "authorization"`, tools/routing/gates.py `evaluate`), or
-    when the store cannot be read: an unread store demands the grant."""
+    when the store cannot be read or holds no event for the issue: an unread
+    or empty store demands the grant."""
     try:
         routing = str(Path(__file__).resolve().parents[1] / "routing")
         if routing not in sys.path:
@@ -2155,6 +2157,10 @@ def route_declares_hostile(repo: str, issue: int) -> bool:
         # there) declares the issue hostile.
         in_force = route_store.current(key)
         events = ([in_force] if in_force else []) + list(route_store.load(key))
+        if not events:
+            # Operator D11 (preclose review 1 R1): no route recorded is not a
+            # good-faith declaration; it demands the grant like an unread store.
+            return True
         return any((event.get("attrs") or {}).get(field) == "authorization"
                    for event in events for field in ("gate_id", "floor_gate"))
     except Exception:  # noqa: BLE001 -- fail closed: the grant is demanded
@@ -2182,6 +2188,20 @@ def _brief_refusal(args: argparse.Namespace, resolved: dict, head_sha: str) -> s
         return (f"--brief {args.brief} does not carry the resolution diff verbatim "
                 f"(sha256 {resolved['resolution_diff_sha256'][:12]})")
     return None
+
+
+def _record_rebase_refusal(repo: str, issue: int, prior: dict | None, head_sha: str,
+                           reason: str, call_id: str) -> None:
+    """Operator D10: append a refused-at-head record to the receipt, every
+    other field kept exactly as it was."""
+    receipt = dict(prior or {})
+    refusals = [item for item in (receipt.get("rebase_refusals") or []) if isinstance(item, dict)]
+    refusals.append({"sha": head_sha, "reason": reason, "call_id": call_id,
+                     "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    receipt["rebase_refusals"] = refusals
+    write_receipt(repo, issue, preclose_passes.reviewed_head(prior),
+                  receipt.get("refuters", 0), status=receipt.get("status", "complete"),
+                  extra=receipt)
 
 
 @serialized_receipt
@@ -2221,6 +2241,15 @@ def rebase_verdict(args: argparse.Namespace) -> int:
     blocked = preclose_passes.close_refusal(prior)
     if blocked:
         raise SystemExit(f"preclose-check: --rebase-verdict: {blocked} Nothing recorded.")
+    refused = next((item for item in ((prior or {}).get("rebase_refusals") or [])
+                    if isinstance(item, dict) and item.get("sha") == head_sha), None)
+    if refused is not None:
+        # Operator D10 (preclose review 1 R2): a finding on a resolution sticks
+        # to its head, so a later clean call cannot record the same resolution.
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict: {head_sha[:12]} was refused for a finding on "
+            f"its resolution at {refused.get('recorded_at')} ({refused.get('reason')}); "
+            "correct the resolution on a new head (D10). Nothing recorded.")
     last = preclose_passes.reviewed(prior) or {}
     pending = preclose_passes.force_head(prior)
     if pending and pending != last.get("sha") and pending != entry.get("sha"):
@@ -2266,13 +2295,12 @@ def rebase_verdict(args: argparse.Namespace) -> int:
     brief = _brief_refusal(args, resolved, head_sha)
     if brief:
         raise SystemExit(f"preclose-check: --rebase-verdict: {brief} (D30). Nothing recorded.")
-    # (f) D26 and pitch N1
-    if findings:
-        raise SystemExit(REBASE_FINDING.format(
-            what=f"the findings file holds {len(findings)} finding(s), dismissed ones included"))
-    in_envelope = envelope_finding(args.envelope)
-    if in_envelope:
-        raise SystemExit(REBASE_FINDING.format(what=in_envelope))
+    # (f) D26 and pitch N1; D10: the refusal is recorded against this head
+    what = (f"the findings file holds {len(findings)} finding(s), dismissed ones included"
+            if findings else envelope_finding(args.envelope))
+    if what:
+        _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id)
+        raise SystemExit(REBASE_FINDING.format(what=what))
     cross_ms = cross_family_ms(args)
     # (g) D25, read per D29 and pitch N2
     hostile = (args.threat_model == "hostile-author" or preclose_passes.recorded_hostile(prior)

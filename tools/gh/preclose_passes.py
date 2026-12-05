@@ -1339,8 +1339,11 @@ def carried(receipt: dict | None) -> dict:
     planned_at = (receipt or {}).get("planned_at")
     keep = (receipt or {}).get("status") == "planned" and isinstance(planned_at, str)
     # harmonic-forge#1756: a rebase verdict survives every non-completing
-    # write; ``record`` (a new pass) drops it.
+    # write; ``record`` (a new pass) drops it. So do the refused-at-head
+    # records (operator D10), so a later verdict never erases a refusal.
+    refusals = (receipt or {}).get("rebase_refusals")
     return {**fields, **_post_verdict(receipt), **_rebase_verdict(receipt),
+            **({"rebase_refusals": refusals} if isinstance(refusals, list) and refusals else {}),
             **({"mechanism_cluster": cluster} if cluster else {}),
             **({"planned_at": planned_at} if keep else {})}
 
