@@ -744,6 +744,17 @@ class DirectiveLinesInCommands(DirectiveStores):
         self.assertIn("no Bash call this turn", reason)
 
 
+class NullTextItem(Decide):
+    def test_a_null_text_item_never_unblocks_an_unprobed_command(self):
+        """A text item with `text: null` in an earlier record once raised, and the
+        hook's catch-all then allowed the turn."""
+        transcript = Transcript(self.tmp)
+        transcript.entries.append({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "note"}, {"type": "text", "text": None}]}})
+        path = transcript.say(block("git status"))
+        self.assertEqual(self.decide(path)[0], "block")
+
+
 class CommandsRecordSelection(Decide):
     """Post-verdict finding 4: the commands block is read from
     `last_assistant_text`, as on main (c0446917); only directive blocks read
@@ -809,6 +820,16 @@ class GrantWritesDryRun(unittest.TestCase):
             self.assertEqual(grant["scope"], "open-issues")
             with self.assertRaises(ValueError):
                 scan_grant.write("H", "everything", SESSION, "l", "x", dry_run=True)
+        self.empty()
+
+    def test_ui_drop(self):
+        """`UI <KEY> drop`'s write is the drop itself: a dry run keeps the grant."""
+        with mock.patch.object(ui_grant, "UI_STATE_DIR", self.root / "u"), \
+                mock.patch.object(ui_grant, "drop_pending") as drop, \
+                mock.patch.object(shorthand, "_provenance_refusal", return_value=None):
+            result = shorthand.authorize_ui("UI H2615 drop", SESSION, "1", dry_run=True)
+        self.assertTrue(result.ok, result.receipt)
+        drop.assert_not_called()
         self.empty()
 
     def test_ui(self):

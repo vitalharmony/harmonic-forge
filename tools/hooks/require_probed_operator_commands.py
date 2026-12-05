@@ -370,8 +370,9 @@ def turn_texts(transcript: str) -> list[str]:
             if isinstance(content, str):
                 texts.append(content)
             elif isinstance(content, list):
-                parts = [b.get("text", "") for b in content
-                         if isinstance(b, dict) and b.get("type") == "text"]
+                parts = [b["text"] for b in content
+                         if isinstance(b, dict) and b.get("type") == "text"
+                         and isinstance(b.get("text"), str)]
                 if any(parts):
                     texts.append("\n".join(parts))
     except OSError:

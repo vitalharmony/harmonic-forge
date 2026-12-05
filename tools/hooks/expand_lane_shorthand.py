@@ -1174,7 +1174,7 @@ def _authorize_ui(prompt, session_id, lane, now, dry_run=False):
     first = next((i for i, text in enumerate(lines) if text.strip()), None)
     drop = _UI_DROP_RE.match(lines[first]) if first is not None else None
     if drop is not None:
-        return _drop_ui(prompt, first, drop.group(1).upper(), lane)
+        return _drop_ui(prompt, first, drop.group(1).upper(), lane, dry_run)
     match = _UI_RE.match(lines[first]) if first is not None else None
     if match is None:
         return ("UI REFUSED: UI is honored only as the prompt's first line, typed unindented "
@@ -1230,7 +1230,7 @@ def _authorize_ui(prompt, session_id, lane, now, dry_run=False):
             f"{key}` posts its public record (harmonic-forge#1274).")
 
 
-def _drop_ui(prompt: str, first: int, key: str, lane) -> str:
+def _drop_ui(prompt: str, first: int, key: str, lane, dry_run: bool = False):
     """`UI <KEY> drop`: the same checks, in the same order, as a grant line."""
     if first not in dict(directive_lines(prompt)):
         return "UI REFUSED: a UI line inside a fenced block or blockquote is quotation. Nothing dropped."
@@ -1241,6 +1241,8 @@ def _drop_ui(prompt: str, first: int, key: str, lane) -> str:
         return f"UI REFUSED for {key}: LANE is {lane!r}, and UI is handled only in a LANE=1 session."
     if _imc_module().key_target(key) is None:
         return f"UI REFUSED for {key}: no repo maps to its prefix. Nothing dropped."
+    if dry_run:  # harmonic-forge#1639: the drop itself is the write, so stop before it.
+        return DryRun(True, f"UI: would drop {key}'s pending grants.")
     ui = _ui_module()
     try:
         removed, notes = ui.drop_pending(key)
