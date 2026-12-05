@@ -410,8 +410,10 @@ class GuardTests(SweepBase):
             self.assertEqual(self.sweep(), [])
         self.assertTrue(stale.exists())
 
-    def test_missing_root_is_silent(self) -> None:
-        self.assertEqual(self.sweep([self.root / "absent"]), [])
+    def test_missing_root_removes_nothing(self) -> None:
+        result = tmp_sweep.sweep([self.root / "absent"], self.now, self.uid, False)
+        self.assertEqual(result.removed, [])
+        self.assertTrue(result.blind.startswith(tmp_sweep.BLIND_ROOT))
 
 
 class CliAndLogTests(SweepBase):
@@ -890,6 +892,80 @@ class EvidenceTests(SweepBase):
         self.assertEqual(err.getvalue(),
                          f"tmp-sweep: blind, removed nothing: {tmp_sweep.BLIND_MOUNTINFO}\n")
         self.assertEqual(self.log_lines()[-1]["blind"], tmp_sweep.BLIND_MOUNTINFO)
+
+    def assert_root_blind(self, root: Path) -> None:
+        """A real run and a dry run both name `root` as unread, never clean."""
+        reason = f"{tmp_sweep.BLIND_ROOT}: {root}: "
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), "")
+        self.assertIn(f"tmp-sweep: blind, removed nothing: {reason}", err.getvalue())
+        self.assertTrue(self.log_lines()[-1]["blind"].startswith(reason))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main("--dry-run"), "")
+        self.assertIn(f"tmp-sweep --dry-run: blind, listed nothing: {reason}", err.getvalue())
+
+    def test_missing_root_is_blind(self) -> None:
+        """The open (real run) and stat (dry run) of a root that is not there."""
+        missing = self.base / "gone"
+        with patch.dict(os.environ, {tmp_sweep.REAL_TMPDIR_ENV: str(missing)}):
+            self.assert_root_blind(missing)
+
+    def test_root_stat_failure_is_blind(self) -> None:
+        stale = self.entry("tmpab_9cdef")
+        real = os.stat
+
+        def fail_root(path, *args, **kwargs):
+            if path == self.root:
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path, *args, **kwargs)
+
+        with patch.object(tmp_sweep.os, "stat", side_effect=fail_root), \
+                patch.object(tmp_sweep.os.path, "realpath", side_effect=os.path.abspath), \
+                patch.object(tmp_sweep, "root_usage", return_value={}), \
+                patch.object(tmp_sweep.os.path, "isdir", return_value=False):
+            self.assert_root_blind(self.root)
+        self.assertTrue(stale.exists())
+
+    def test_root_listing_failure_is_blind(self) -> None:
+        stale = self.entry("tmpab_9cdef")
+        real = os.listdir
+
+        def fail_root(path):
+            if path == self.root:
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path)
+
+        with patch.object(tmp_sweep.os, "listdir", side_effect=fail_root):
+            self.assert_root_blind(self.root)
+        self.assertTrue(stale.exists())
+
+    def test_recheck_blind_after_a_removal_says_nothing_more(self) -> None:
+        first, second = self.entry("tmpab_9cdef"), self.entry("tmpzz_9cdef")
+        real = tmp_sweep.read_mounts
+        calls = []
+
+        def scan_and_first_recheck():
+            calls.append(1)
+            return real() if len(calls) <= 2 else None
+
+        err = io.StringIO()
+        with patch.object(tmp_sweep, "read_mounts", side_effect=scan_and_first_recheck), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_main(), "tmp-sweep: removed 1\n")
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists())
+        self.assertEqual(err.getvalue(),
+                         f"tmp-sweep: blind, removed nothing more: {tmp_sweep.BLIND_MOUNTINFO}\n")
+
+    def test_record_after_a_truncated_line_stays_readable(self) -> None:
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text('{"ts": "cut')
+        self.run_main()
+        lines = self.log.read_text().splitlines()
+        self.assertEqual(lines[0], '{"ts": "cut')
+        self.assertIn("top", json.loads(lines[1]))
 
     def test_tree_freshened_after_scan_kept(self) -> None:
         """P4: the verdict is re-proved under the lock, so a write between the

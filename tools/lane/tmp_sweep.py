@@ -79,6 +79,15 @@ TOP_N = 10
 PROC = Path("/proc")
 #: The run log's `blind` value when the mount table cannot be read.
 BLIND_MOUNTINFO = "mountinfo unreadable or unparseable"
+#: Starts the `blind` value when a root cannot be opened, stat'ed or listed.
+BLIND_ROOT = "root unreadable"
+
+
+class RootBlind(Exception):
+    """A root could not be read, so the run saw nothing it may call clean."""
+
+    def __init__(self, root: Path, exc: OSError) -> None:
+        super().__init__(f"{BLIND_ROOT}: {root}: {exc.strerror or exc}")
 
 
 class Match(NamedTuple):
@@ -297,18 +306,20 @@ def _judged(path: Path, uid: int, root_dev: int, cutoff: float,
 def _candidates(roots: list[Path], now: float, uid: int,
                 mounts: frozenset[str] | None) -> list[Candidate]:
     """Every tree the predicate passes now. Rules 1, 2 and 4 apply under
-    `roots[0]` only; rule 3 under every root. A root whose stat fails is skipped."""
+    `roots[0]` only; rule 3 under every root. A root that cannot be stat'ed or
+    listed raises `RootBlind`: it is never skipped as if it held nothing."""
     found: list[Candidate] = []
     if not roots or mounts is None:
         return found
     for index, root in enumerate(roots):
         try:
             root_dev = os.stat(root).st_dev
-        except OSError:
-            continue
+            names = sorted(os.listdir(root))
+        except OSError as exc:
+            raise RootBlind(root, exc) from exc
         shaped: list[tuple[str, int, Path]] = []
         if index == 0:
-            for name in _listdir(root):
+            for name in names:
                 rule = top_level_rule(name)
                 if rule is not None:
                     shaped.append((rule[0], rule[1], root / name))
@@ -451,12 +462,18 @@ def sweep(roots: list[Path], now: float, uid: int, dry_run: bool) -> SweepResult
     process removed it. None when another holder has any root locked. An
     unreadable mountinfo removes nothing and names the reason in `blind`; one
     unreadable at a candidate's locked recheck keeps it, stops the run and is
-    reported the same way."""
+    reported the same way. A root that cannot be opened, stat'ed or listed
+    removes nothing and is named in `blind` too: a run reports clean only when
+    it read every root."""
     if dry_run:
         mounts = read_mounts()
         if mounts is None:
             return SweepResult([], [], BLIND_MOUNTINFO)
-        return SweepResult([candidate.match for candidate in _candidates(roots, now, uid, mounts)
+        try:
+            found = _candidates(roots, now, uid, mounts)
+        except RootBlind as exc:
+            return SweepResult([], [], str(exc))
+        return SweepResult([candidate.match for candidate in found
                             if not _leased_now(candidate.match.path)], [])
     if not roots:
         return SweepResult([], [])
@@ -465,8 +482,8 @@ def sweep(roots: list[Path], now: float, uid: int, dry_run: bool) -> SweepResult
         for root in sorted(roots, key=os.path.realpath):
             try:  # A root may be a symlink (it is stat()ed the same way); a candidate never.
                 lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-            except OSError:
-                return SweepResult([], [])  # A root that cannot be opened: remove nothing.
+            except OSError as exc:  # Remove nothing.
+                return SweepResult([], [], str(RootBlind(root, exc)))
             locks.append(lock)
             if not _try_lock(lock):
                 return None
@@ -475,7 +492,11 @@ def sweep(roots: list[Path], now: float, uid: int, dry_run: bool) -> SweepResult
             return SweepResult([], [], BLIND_MOUNTINFO)
         removed: list[Match] = []
         errors: list[str] = []
-        for candidate in _candidates(roots, now, uid, mounts):
+        try:
+            found = _candidates(roots, now, uid, mounts)
+        except RootBlind as exc:
+            return SweepResult([], [], str(exc))
+        for candidate in found:
             outcome = _remove_locked(candidate, uid, errors)
             if outcome == BLIND:
                 return SweepResult(removed, errors, BLIND_MOUNTINFO)
@@ -539,8 +560,13 @@ def append_log(record: dict, log: Path) -> None:
     with open(log.parent / f"{log.name}.lock", "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            with open(log, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, sort_keys=True) + "\n")
+            with open(log, "a+b") as handle:
+                # A truncated last line never swallows this record.
+                if handle.seek(0, os.SEEK_END):
+                    handle.seek(-1, os.SEEK_END)
+                    if handle.read(1) != b"\n":
+                        handle.write(b"\n")
+                handle.write((json.dumps(record, sort_keys=True) + "\n").encode("utf-8"))
             try:
                 _trim_log(log)
             except Exception as exc:  # noqa: BLE001 - the append already landed.
