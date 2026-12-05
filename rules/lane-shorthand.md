@@ -420,9 +420,15 @@ placement. Applies to a repo whose `main` has `frontend/ui-version.toml`.
 | `UI H2615 <digest>: <reason>` | `## UI grant — H2615` on the one open PR naming H2615 at that digest | that PR's merge at that head digest |
 
 <!-- R-0420 -->
-The hook writes a pending grant (`ui_grant.py`, 7 days) only for an
-operator-typed first line passing R-0117 in Lane 1; `ui_grant.py record`
-posts it. Every vitalharmony handoff carries `**UI change:**` (`none`, or
+The hook writes a pending grant (`ui_grant.py`) only for an operator-typed
+first line passing R-0117 in Lane 1. A plan grant never expires: the next
+handoff on the key or Lane 1's belt posts it once the issue exists; it drops
+on a PR or another author's issue at that number, or a closed or moved issue.
+`UI <KEY> drop` removes a pending entry, never a posted record (the belt
+confirms an attempted post). The re-owe runs where the line was typed or the
+key's lane1 task is. An unfiled number's grant lands on whatever issue is filed
+there. A merge grant stays pending 7 days; `ui_grant.py record` posts
+it. Every vitalharmony handoff carries `**UI change:**` (`none`, or
 what is replaced and what goes away); a declared change needs the plan
 record. The gate is the PR's required `ui-approval` status, written from
 the default branch: a PR changing the corpus, the version file or the font

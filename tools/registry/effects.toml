@@ -626,14 +626,21 @@ path = "tools/gh/ui_grant.py"
   name = "status"
   match = ["status"]
   class = "read"
-  cite = ["tools/gh/ui_grant.py:417"]
+  cite = ["tools/gh/ui_grant.py:990"]
   [[tool.mode]]
   name = "record"
   match = ["record"]
   class = "external-publish"
   guard_kind = "operator-grant"
-  guard = "UI line: record refuses with no hook-written pending grant (tools/gh/ui_grant.py:356)"
-  cite = ["tools/gh/ui_grant.py:356", "tools/gh/ui_grant.py:377", "tools/gh/ui_grant.py:387"]
+  guard = "UI line: record refuses with no hook-written pending grant (tools/gh/ui_grant.py:825)"
+  cite = ["tools/gh/ui_grant.py:825", "tools/gh/ui_grant.py:820", "tools/gh/ui_grant.py:830"]
+  [[tool.mode]]
+  name = "sweep"
+  match = ["sweep"]
+  class = "external-publish"
+  guard_kind = "operator-grant"
+  guard = "UI line: sweep posts only a hook-written pending plan entry whose stored target equals its key's (tools/gh/ui_grant.py:762)"
+  cite = ["tools/gh/ui_grant.py:762", "tools/gh/ui_grant.py:947"]
 
 [[tool]]
 path = "tools/gh/verification_report.py"

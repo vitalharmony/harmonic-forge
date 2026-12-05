@@ -276,3 +276,27 @@ Cumulative since the last baseline: 8774 (entry above) plus harmonic-forge#1382 
 foundation line now says forge carries its own `0.y` release milestones plus `Later`, replacing the
 "no release milestones" claim the cutover retires (AC5).
 """
+
+[[increase]]
+date = "2026-11-27"
+files = [".claude/rules/lane-shorthand.md", "CLAUDE.md"]
+bytes = 9101
+why = """
+Cumulative since the last baseline: 8798 (entry above) plus harmonic-forge#1453 (303): R-0420's
+UI plan grant lifetime (no expiry; posted by the next handoff or Lane 1's belt; the drop cases and
+the operator's `UI <KEY> drop` line) and the operator's D21 residual, which AC5 and the ruling put
+in the rule itself; the 7-day clause moves to the merge grant. Trimmed to the shortest wording
+that still states each case.
+"""
+
+[[increase]]
+date = "2026-12-04"
+files = [".claude/rules/lane-shorthand.md", "CLAUDE.md"]
+bytes = 9255
+why = """
+Cumulative since the last baseline: 9101 (entry above) plus harmonic-forge#1453's sticky-wicket
+PATCH (154): R-0420 now says a `UI <KEY> drop` removes a pending entry and never a posted record
+(the belt confirms an attempted post), and names who owns the handoff re-owe (the session the line
+was typed in, or the one holding the key's lane1 task). Both are behavior an operator acts on when
+typing the line, so they stay always-loaded; the mechanics are in ui_grant.py's docstring.
+"""

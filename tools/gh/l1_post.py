@@ -2121,6 +2121,9 @@ def validate_sticky_wicket(repo: str, issue: int, *, kind: str | None = None,
 
 #: A `**UI change:**` value declaring no UI change.
 _UI_NONE = re.compile(r"^`?none`?\.?$", re.IGNORECASE)
+#: harmonic-forge#1453: keys whose pending plan grant `validate_ui_brand` accepted
+#: as "would record"; `settle_ui_plans` records them after every check passes.
+_UI_PLAN_TO_SETTLE: set[str] = set()
 
 
 def validate_ui_brand(body: str, repo: str, issue: int, globs=None, comments=None) -> None:
@@ -2155,13 +2158,49 @@ def validate_ui_brand(body: str, repo: str, issue: int, globs=None, comments=Non
     except ui_grant.RecordRefused as exc:
         fail(f"cannot read {repo}#{issue}'s comments to find its UI plan grant "
              f"(harmonic-forge#1274): {exc}")
-    if ui_grant.find_record(thread, key, "plan") is None:
-        fail(f"handoff on {repo}#{issue} declares a UI change but the issue has no recorded UI "
-             f"plan grant (harmonic-forge#1274): the operator types `UI {key}: <reason>` as a "
-             f"prompt's first line, then `python3 tools/gh/ui_grant.py record --key {key}`; "
-             f"until it is recorded, discharge the owed handoff with `python3 tools/gh/gh_issue.py "
-             f"--repo {repo} --defer-existing {issue} --handoff-exception awaiting-ui-grant "
-             f"--handoff-exception-reason {shlex.quote('**UI change:** ' + value)}`")
+    if ui_grant.find_record(thread, key, "plan") is not None:
+        return
+    # harmonic-forge#1453 change 1: a pending plan entry passes here with a
+    # read-only target check and is recorded only after every check, just before
+    # the post (`settle_ui_plans`); a dry run therefore writes nothing.
+    plan = (ui_grant.read_grant(key) or {}).get("plan") if comments is None else None
+    # Sticky-wicket PATCH P3: an operator-dropped entry authorizes nothing.
+    if plan and plan.get("status") != ui_grant.STATUS_DROPPED:
+        verdict, detail = ui_grant.read_target(repo, issue)
+        if verdict == "open":
+            print(f"[l1-post] UI plan grant for {key} is pending: it is recorded just before "
+                  "this post (harmonic-forge#1453)")
+            _UI_PLAN_TO_SETTLE.add(key)
+            return
+        fail(f"handoff on {repo}#{issue} declares a UI change; its pending UI plan grant cannot "
+             f"be recorded ({detail}) (harmonic-forge#1453)")
+    fail(f"handoff on {repo}#{issue} declares a UI change but the issue has no recorded UI "
+         f"plan grant (harmonic-forge#1274): the operator types `UI {key}: <reason>` as a "
+         f"prompt's first line; the next handoff on {key} or Lane 1's belt records it; "
+         f"until then, discharge the owed handoff with `python3 tools/gh/gh_issue.py "
+         f"--repo {repo} --defer-existing {issue} --handoff-exception awaiting-ui-grant "
+         f"--handoff-exception-reason {shlex.quote('**UI change:** ' + value)}`")
+
+
+def settle_ui_plans(repo: str, issue: int) -> None:
+    """harmonic-forge#1453 change 1: record each pending plan grant the UI check
+    accepted, after every check passed and before the handoff posts; then
+    refetch and require the record. `refused` and `dropped` refuse at once; any
+    other outcome (another session's sweep may have recorded or claimed it,
+    preclose pass 1, S3) is judged by the refetch alone."""
+    for key in sorted(_UI_PLAN_TO_SETTLE):
+        outcome, line = ui_grant.settle_plan(key)
+        if outcome in ("refused", "dropped"):
+            fail(f"the pending UI plan grant for {key} was not recorded, so the handoff is not "
+                 f"posted: {line}")
+        try:
+            thread = ui_grant.issue_comments(repo, issue)
+        except ui_grant.RecordRefused as exc:
+            fail(f"cannot refetch {repo}#{issue} to confirm {key}'s UI plan grant: {exc}")
+        if ui_grant.find_record(thread, key, "plan") is None:
+            fail(f"the pending UI plan grant for {key} was not recorded, so the handoff is not "
+                 f"posted: the refetch does not find it on {repo}#{issue} ({line})")
+    _UI_PLAN_TO_SETTLE.clear()
 
 
 def validate_pitch_inspected(repo: str, issue: int, labels=None) -> None:
@@ -4102,6 +4141,9 @@ def _dry_run_clean(kind: str, repo: str, issue: int, sha: str) -> None:
 
 
 def main() -> None:
+    # harmonic-forge#1453: the pending plan keys are per run; a run that stopped
+    # before its post must not hand its keys to the next run in this process.
+    _UI_PLAN_TO_SETTLE.clear()
     parser = argparse.ArgumentParser(description="Validate and atomically post a Lane 1 claim")
     parser.add_argument("--repo")
     parser.add_argument("--issue", type=int, required=True)
@@ -4454,6 +4496,8 @@ def main() -> None:
         # harmonic-forge#1036: every live check, all named, before anything posts.
         refuse_carry_forward(_carry_forward.validate(
             repo, args.issue, args.pass_comment, args.from_sha, sha, args.branch))
+    if args.kind == "handoff":
+        settle_ui_plans(repo, args.issue)  # harmonic-forge#1453 change 1
 
     url, _ = post_kind(
         repo, args.issue, args.kind, body, sha, args.branch,
