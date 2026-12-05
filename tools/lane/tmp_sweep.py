@@ -79,15 +79,13 @@ TOP_N = 10
 PROC = Path("/proc")
 #: The run log's `blind` value when the mount table cannot be read.
 BLIND_MOUNTINFO = "mountinfo unreadable or unparseable"
-#: Starts the `blind` value when a root cannot be opened, stat'ed or listed.
+#: Starts the `blind` value when a dir the sweep lists cannot be read.
 BLIND_ROOT = "root unreadable"
+BLIND_DIR = "session dir unreadable"
 
 
-class RootBlind(Exception):
-    """A root could not be read, so the run saw nothing it may call clean."""
-
-    def __init__(self, root: Path, exc: OSError) -> None:
-        super().__init__(f"{BLIND_ROOT}: {root}: {exc.strerror or exc}")
+def _unread(kind: str, path: Path, exc: OSError) -> str:
+    return f"{kind}: {path}: {exc.strerror or exc}"
 
 
 class Match(NamedTuple):
@@ -269,19 +267,31 @@ def top_level_rule(name: str) -> tuple[str, int] | None:
     return None
 
 
-def session_dirs(root: Path, uid: int) -> list[Path]:
+def _session_level(path: Path, uid: int, unread: list[str]) -> list[str]:
+    """The names in one rule-3 level, when it is the uid's real dir. Gone or not
+    ours is silent; any other error is recorded in `unread`, never read as empty."""
+    try:
+        info = _lstat(path)
+        if not (stat.S_ISDIR(info.st_mode) and info.st_uid == uid):
+            return []
+        return sorted(os.listdir(path))
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        unread.append(_unread(BLIND_DIR, path, exc))
+        return []
+
+
+def session_dirs(root: Path, uid: int, unread: list[str] | None = None) -> list[Path]:
     """Rule 3's shape: `claude-<uid>/<-project>/<uuid>`, each level a real dir, never a symlink."""
+    unread = [] if unread is None else unread
     found: list[Path] = []
     base = root / f"claude-{uid}"
-    if _owned_dir(base, uid) is None:
-        return found
-    for project in _listdir(base):
+    for project in _session_level(base, uid, unread):
         if not project.startswith("-"):
             continue
         project_dir = base / project
-        if _owned_dir(project_dir, uid) is None:
-            continue
-        found.extend(project_dir / session for session in _listdir(project_dir)
+        found.extend(project_dir / session for session in _session_level(project_dir, uid, unread)
                      if SESSION.fullmatch(session))
     return found
 
@@ -304,19 +314,25 @@ def _judged(path: Path, uid: int, root_dev: int, cutoff: float,
 
 
 def _candidates(roots: list[Path], now: float, uid: int,
-                mounts: frozenset[str] | None) -> list[Candidate]:
+                mounts: frozenset[str] | None, unread: list[str] | None = None,
+                skip: frozenset[Path] = frozenset()) -> list[Candidate]:
     """Every tree the predicate passes now. Rules 1, 2 and 4 apply under
-    `roots[0]` only; rule 3 under every root. A root that cannot be stat'ed or
-    listed raises `RootBlind`: it is never skipped as if it held nothing."""
+    `roots[0]` only; rule 3 under every root. A root or rule-3 dir that cannot be
+    read is named in `unread`; the rest are still swept. One candidate that cannot
+    be read is just kept. `skip` holds roots already named there."""
+    unread = [] if unread is None else unread
     found: list[Candidate] = []
     if not roots or mounts is None:
         return found
     for index, root in enumerate(roots):
+        if root in skip:
+            continue
         try:
             root_dev = os.stat(root).st_dev
             names = sorted(os.listdir(root))
         except OSError as exc:
-            raise RootBlind(root, exc) from exc
+            unread.append(_unread(BLIND_ROOT, root, exc))
+            continue
         shaped: list[tuple[str, int, Path]] = []
         if index == 0:
             for name in names:
@@ -324,7 +340,7 @@ def _candidates(roots: list[Path], now: float, uid: int,
                 if rule is not None:
                     shaped.append((rule[0], rule[1], root / name))
         shaped.extend(("claude-session", SESSION_STALE_SECONDS, path)
-                      for path in session_dirs(root, uid))
+                      for path in session_dirs(root, uid, unread))
         for rule_name, seconds, path in shaped:
             cutoff = now - seconds
             if _owned_dir(path, uid) is not None and _judged(path, uid, root_dev, cutoff, mounts):
@@ -364,8 +380,10 @@ def remove_tree(directory: Path, uid: int) -> tuple[bool, list[str]]:
 class SweepResult(NamedTuple):
     removed: list[Match]
     errors: list[str]
-    #: Why this run could not see (it then removed nothing), else None.
+    #: Why this run could not see the mount table (it then stopped removing), else None.
     blind: str | None = None
+    #: Roots and rule-3 dirs that could not be read; the rest were swept.
+    unread: tuple[str, ...] = ()
 
 
 def _try_lock(fd: int) -> bool:
@@ -462,47 +480,44 @@ def sweep(roots: list[Path], now: float, uid: int, dry_run: bool) -> SweepResult
     process removed it. None when another holder has any root locked. An
     unreadable mountinfo removes nothing and names the reason in `blind`; one
     unreadable at a candidate's locked recheck keeps it, stops the run and is
-    reported the same way. A root that cannot be opened, stat'ed or listed
-    removes nothing and is named in `blind` too: a run reports clean only when
-    it read every root."""
+    reported the same way. A root or rule-3 dir that cannot be read is skipped
+    and named in `unread` while the rest are swept: a run reports clean only when
+    it read every dir it lists."""
+    unread: list[str] = []
     if dry_run:
         mounts = read_mounts()
         if mounts is None:
             return SweepResult([], [], BLIND_MOUNTINFO)
-        try:
-            found = _candidates(roots, now, uid, mounts)
-        except RootBlind as exc:
-            return SweepResult([], [], str(exc))
-        return SweepResult([candidate.match for candidate in found
-                            if not _leased_now(candidate.match.path)], [])
+        return SweepResult([candidate.match for candidate in
+                            _candidates(roots, now, uid, mounts, unread)
+                            if not _leased_now(candidate.match.path)], [], None, tuple(unread))
     if not roots:
         return SweepResult([], [])
     locks: list[int] = []
+    skip: set[Path] = set()
     try:
         for root in sorted(roots, key=os.path.realpath):
             try:  # A root may be a symlink (it is stat()ed the same way); a candidate never.
                 lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-            except OSError as exc:  # Remove nothing.
-                return SweepResult([], [], str(RootBlind(root, exc)))
+            except OSError as exc:
+                unread.append(_unread(BLIND_ROOT, root, exc))
+                skip.add(root)
+                continue
             locks.append(lock)
             if not _try_lock(lock):
                 return None
         mounts = read_mounts()
         if mounts is None:
-            return SweepResult([], [], BLIND_MOUNTINFO)
+            return SweepResult([], [], BLIND_MOUNTINFO, tuple(unread))
         removed: list[Match] = []
         errors: list[str] = []
-        try:
-            found = _candidates(roots, now, uid, mounts)
-        except RootBlind as exc:
-            return SweepResult([], [], str(exc))
-        for candidate in found:
+        for candidate in _candidates(roots, now, uid, mounts, unread, frozenset(skip)):
             outcome = _remove_locked(candidate, uid, errors)
             if outcome == BLIND:
-                return SweepResult(removed, errors, BLIND_MOUNTINFO)
+                return SweepResult(removed, errors, BLIND_MOUNTINFO, tuple(unread))
             if outcome == REMOVED:
                 removed.append(candidate.match)
-        return SweepResult(removed, errors)
+        return SweepResult(removed, errors, None, tuple(unread))
     finally:
         for lock in locks:
             os.close(lock)
@@ -590,6 +605,11 @@ def _trim_log(log: Path) -> None:
             raise
 
 
+def _print_unread(unread: tuple[str, ...]) -> None:
+    if unread:
+        print(f"tmp-sweep: blind, skipped: {'; '.join(unread)}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Remove the current user's stale temp trees; log the top inode consumers.")
@@ -605,6 +625,7 @@ def main(argv: list[str] | None = None) -> int:
         if result.blind:
             print(f"tmp-sweep --dry-run: blind, listed nothing: {result.blind}", file=sys.stderr)
             return 0
+        _print_unread(result.unread)
         for match in result.removed:
             print(f"{match.rule}: {match.path}")
         where = ", ".join(str(root) for root in roots)
@@ -615,11 +636,13 @@ def main(argv: list[str] | None = None) -> int:
     if result.blind:
         more = " more" if result.removed else ""
         print(f"tmp-sweep: blind, removed nothing{more}: {result.blind}", file=sys.stderr)
+    _print_unread(result.unread)
     if result.errors:
         print(f"tmp-sweep: {len(result.errors)} removal error(s), first: {result.errors[0]}",
               file=sys.stderr)
     try:
-        append_log(log_record(roots, len(result.removed), uid, len(result.errors), result.blind),
+        append_log(log_record(roots, len(result.removed), uid, len(result.errors),
+                              "; ".join(filter(None, (result.blind, *result.unread))) or None),
                    reap_log())
     except LogTrimError as exc:
         print(f"tmp-sweep: log written, not trimmed: {exc}", file=sys.stderr)

@@ -413,7 +413,7 @@ class GuardTests(SweepBase):
     def test_missing_root_removes_nothing(self) -> None:
         result = tmp_sweep.sweep([self.root / "absent"], self.now, self.uid, False)
         self.assertEqual(result.removed, [])
-        self.assertTrue(result.blind.startswith(tmp_sweep.BLIND_ROOT))
+        self.assertTrue(result.unread[0].startswith(tmp_sweep.BLIND_ROOT))
 
 
 class CliAndLogTests(SweepBase):
@@ -893,24 +893,23 @@ class EvidenceTests(SweepBase):
                          f"tmp-sweep: blind, removed nothing: {tmp_sweep.BLIND_MOUNTINFO}\n")
         self.assertEqual(self.log_lines()[-1]["blind"], tmp_sweep.BLIND_MOUNTINFO)
 
-    def assert_root_blind(self, root: Path) -> None:
-        """A real run and a dry run both name `root` as unread, never clean."""
-        reason = f"{tmp_sweep.BLIND_ROOT}: {root}: "
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            self.assertEqual(self.run_main(), "")
-        self.assertIn(f"tmp-sweep: blind, removed nothing: {reason}", err.getvalue())
+    def assert_unread(self, path: Path, kind: str | None = None, out: str = "") -> None:
+        """A real run and a dry run both name `path` as unread, never clean."""
+        reason = f"{kind or tmp_sweep.BLIND_ROOT}: {path}: "
+        for argv in (("--dry-run",), ()):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                printed = self.run_main(*argv)
+            self.assertIn(f"tmp-sweep: blind, skipped: {reason}", err.getvalue())
+            if out and argv:
+                self.assertIn(out, printed)
         self.assertTrue(self.log_lines()[-1]["blind"].startswith(reason))
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            self.assertEqual(self.run_main("--dry-run"), "")
-        self.assertIn(f"tmp-sweep --dry-run: blind, listed nothing: {reason}", err.getvalue())
 
     def test_missing_root_is_blind(self) -> None:
         """The open (real run) and stat (dry run) of a root that is not there."""
         missing = self.base / "gone"
         with patch.dict(os.environ, {tmp_sweep.REAL_TMPDIR_ENV: str(missing)}):
-            self.assert_root_blind(missing)
+            self.assert_unread(missing)
 
     def test_root_stat_failure_is_blind(self) -> None:
         stale = self.entry("tmpab_9cdef")
@@ -925,7 +924,7 @@ class EvidenceTests(SweepBase):
                 patch.object(tmp_sweep.os.path, "realpath", side_effect=os.path.abspath), \
                 patch.object(tmp_sweep, "root_usage", return_value={}), \
                 patch.object(tmp_sweep.os.path, "isdir", return_value=False):
-            self.assert_root_blind(self.root)
+            self.assert_unread(self.root)
         self.assertTrue(stale.exists())
 
     def test_root_listing_failure_is_blind(self) -> None:
@@ -938,8 +937,32 @@ class EvidenceTests(SweepBase):
             return real(path)
 
         with patch.object(tmp_sweep.os, "listdir", side_effect=fail_root):
-            self.assert_root_blind(self.root)
+            self.assert_unread(self.root)
         self.assertTrue(stale.exists())
+
+    def test_unreadable_root_does_not_stop_the_other_root(self) -> None:
+        other = self.session(self.claude_root)
+        missing = self.base / "gone"
+        with patch.dict(os.environ, {tmp_sweep.REAL_TMPDIR_ENV: str(missing)}):
+            self.assert_unread(missing, out=str(other))
+        self.assertFalse(other.exists())
+
+    def assert_locked_dir_is_unread(self, parts: int) -> None:
+        stale = self.entry("tmpab_9cdef")
+        session = self.session(self.root)
+        locked = session.parents[parts]
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        self.assert_unread(locked, tmp_sweep.BLIND_DIR)
+        self.assertFalse(stale.exists())
+
+    @unittest.skipIf(os.getuid() == 0, "root reads a mode-000 dir")
+    def test_unreadable_claude_uid_dir_is_blind(self) -> None:
+        self.assert_locked_dir_is_unread(1)
+
+    @unittest.skipIf(os.getuid() == 0, "root reads a mode-000 dir")
+    def test_unreadable_project_dir_is_blind(self) -> None:
+        self.assert_locked_dir_is_unread(0)
 
     def test_recheck_blind_after_a_removal_says_nothing_more(self) -> None:
         first, second = self.entry("tmpab_9cdef"), self.entry("tmpzz_9cdef")

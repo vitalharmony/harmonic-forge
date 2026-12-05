@@ -1032,13 +1032,13 @@ path = "tools/lane/tmp_sweep.py"
   exact = true
   class = "read"
   note = "lists each match with its rule; removes nothing and writes no run log"
-  cite = ["tools/lane/tmp_sweep.py:468-477", "tools/lane/tmp_sweep.py:604-612"]
+  cite = ["tools/lane/tmp_sweep.py:487-493", "tools/lane/tmp_sweep.py:624-633"]
   [[tool.mode]]
   name = "sweep"
   match = []
   class = "shared-state"
   gap = "no precheck; removes the current user's stale temp trees under four age rules (harmonic-forge#1653) and appends the locked run log harmonic-forge#1656 reads; an hourly user timer runs it"
-  cite = ["tools/lane/tmp_sweep.py:479-505", "tools/lane/tmp_sweep.py:622-623"]
+  cite = ["tools/lane/tmp_sweep.py:494-520", "tools/lane/tmp_sweep.py:644-646"]
 
 # --------------------------------------------------------------------------
 # Libraries: imported or sourced only, no process entry point.
