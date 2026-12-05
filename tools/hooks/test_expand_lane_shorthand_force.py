@@ -209,7 +209,7 @@ class ForceModes(ForceTrigger):
         self.assertIsNone(self.grant())
 
     def test_unknown_mode_refuses_and_writes_nothing(self) -> None:
-        self.assertIn("unknown FORCE mode", self.force("FORCE F1166 rebase: x"))
+        self.assertIn("unknown FORCE mode", self.force("FORCE F1166 resolve: x"))
         self.assertIsNone(self.grant())
 
     def test_malformed_modes_get_their_own_refusal(self) -> None:
@@ -264,7 +264,51 @@ class ForceModes(ForceTrigger):
                 self.assertIsNone(self.grant())
 
     def test_unknown_mode_names_route(self) -> None:
-        self.assertIn("`route <sha>`", self.force("FORCE F1166 rebase: x"))
+        # `rebase` became a mode in harmonic-forge#1756, so the unknown word is another.
+        self.assertIn("`route <sha>`", self.force("FORCE F1166 resolve: x"))
+
+class RebaseMode(ForceTrigger):
+    """harmonic-forge#1756 AC4 (TC11, TC16): `FORCE <KEY> rebase <sha>` binds
+    the typed 40-hex hand-resolved head, never a head already reviewed."""
+
+    _receipt = ForceModes._receipt
+
+    def test_tc11_a_full_sha_writes_a_rebase_grant_bound_to_it(self) -> None:
+        self._receipt({"pass_history": [{"sha": "a" * 40}]})
+        with mock.patch.object(force_grant, "covered_head", lambda repo, issue: None):
+            receipt = self.force(f"FORCE F1166 rebase {'D' * 40}: hand-resolved belt SKILL.md")
+        self.assertIn("pending rebase grant written for F1166", receipt)
+        self.assertIn("--rebase-verdict", receipt)
+        grant = self.grant()
+        self.assertEqual((grant["mode"], grant["sha_prefix"], grant["sha"]),
+                         ("rebase", "d" * 40, None))
+
+    def test_tc11_a_short_sha_refuses_and_writes_nothing(self) -> None:
+        for line in (f"FORCE F1166 rebase {'d' * 12}: x", "FORCE F1166 rebase: x",
+                     f"FORCE F1166 rebase {'d' * 40} {'e' * 40}: x"):
+            with self.subTest(line=line):
+                receipt = self.force(line)
+                self.assertIn("FORCE REFUSED for F1166", receipt)
+                self.assertIn("rebase", receipt)
+                self.assertIsNone(self.grant())
+
+    def test_tc11_a_reviewed_head_refuses(self) -> None:
+        self._receipt({"pass_history": [{"sha": "a" * 40}]})
+        out = self.force(f"FORCE F1166 rebase {'a' * 40}: x")
+        self.assertIn("already reviewed", out)
+        self.assertIn("a rebase binds the hand-resolved head", out)
+        self.assertIsNone(self.grant())
+
+    def test_tc16_a_reforge_bound_to_a_rebase_verdict_head_refuses(self) -> None:
+        self._receipt({"pass_history": [{"sha": "a" * 40}],
+                       "rebase_verdict": {"sha": "d" * 40, "pass_sha": "a" * 40}})
+        for line in (f"FORCE F1166 reforge {'d' * 12}: new approach",
+                     f"FORCE F1166 rebase {'d' * 40}: again"):
+            with self.subTest(line=line):
+                out = self.force(line)
+                self.assertIn("already reviewed", out)
+                self.assertIsNone(self.grant())
+
 
 class GateMode(ForceTrigger):
     """harmonic-forge#1291: `FORCE <KEY> gate <refusal-id>: <reason>` binds the
@@ -335,7 +379,7 @@ class ModeSetIsForceGrants(unittest.TestCase):
         modes = {**force_grant._AUTHORIZES, "rollback": "one rollback"}
         with mock.patch.object(force_grant, "_AUTHORIZES", modes):
             reason = m._force_mode(["rollback", HEAD])
-            listed = m._force_mode(["rebase"])
+            listed = m._force_mode(["resolve"])  # `rebase` is a mode since harmonic-forge#1756
         self.assertIsInstance(reason, str)
         self.assertIn("'rollback' is a force_grant mode this hook has no argument shape", reason)
         self.assertNotIn("unknown FORCE mode", reason)
@@ -351,7 +395,7 @@ class ModeSetIsForceGrants(unittest.TestCase):
 
     def test_every_listed_mode_parses_with_its_argument(self) -> None:
         args = {"reforge": ["abcdef123456"], "route": [HEAD], "ci-outage": [HEAD], "cluster": [],
-                "gate": ["0123456789ab"]}
+                "gate": ["0123456789ab"], "rebase": [HEAD]}
         self.assertEqual(set(args), set(force_grant._AUTHORIZES) - {"plain"})
         for mode, rest in args.items():
             with self.subTest(mode=mode):

@@ -53,6 +53,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 
 MAX_PASSES = 2
 #: harmonic-forge#1330 ruling 2: at most two reforge epochs per issue (epochs 1
@@ -1039,6 +1040,30 @@ def reviewed(receipt: dict | None) -> dict | None:
     return passes[-1] if passes else None
 
 
+def accepting_entry(receipt: dict | None) -> dict | None:
+    """harmonic-forge#1756: the record the merge gate accepts a head through.
+    The receipt's ``rebase_verdict`` when it carries a change identity and is
+    bound (``pass_sha``) to the current epoch's last completed pass, else that
+    pass (``reviewed``). A new pass makes a rebase verdict stale on its own.
+    Every error returns the last pass."""
+    last = reviewed(receipt)
+    try:
+        verdict = (receipt or {}).get("rebase_verdict")
+        if (isinstance(verdict, dict) and entry_identity(verdict) is not None and last
+                and verdict.get("pass_sha") and verdict.get("pass_sha") == last.get("sha")):
+            return verdict
+    except Exception:  # noqa: BLE001 -- fail to the last pass, never to acceptance
+        pass
+    return last
+
+
+def rebase_reviewed_entry(receipt: dict | None) -> dict | None:
+    """harmonic-forge#1756: the record ``--rebase-verdict`` replays from: the
+    last gate-accepted record only (operator D28: never a bare post-verdict
+    head, which the operator has not forced)."""
+    return accepting_entry(receipt)
+
+
 def cap_message(passes: list[dict]) -> str:
     """AC2/AC4's case split, read from the last two completed passes."""
     last_two = passes[-MAX_PASSES:]
@@ -1313,7 +1338,9 @@ def carried(receipt: dict | None) -> dict:
     # or --complete would read it as a pre-#1711 receipt and skip the check.
     planned_at = (receipt or {}).get("planned_at")
     keep = (receipt or {}).get("status") == "planned" and isinstance(planned_at, str)
-    return {**fields, **_post_verdict(receipt),
+    # harmonic-forge#1756: a rebase verdict survives every non-completing
+    # write; ``record`` (a new pass) drops it.
+    return {**fields, **_post_verdict(receipt), **_rebase_verdict(receipt),
             **({"mechanism_cluster": cluster} if cluster else {}),
             **({"planned_at": planned_at} if keep else {})}
 
@@ -1376,6 +1403,34 @@ def _post_verdict(receipt: dict | None) -> dict:
     return {"post_verdict_check": check} if isinstance(check, dict) else {}
 
 
+def _rebase_verdict(receipt: dict | None) -> dict:
+    verdict = (receipt or {}).get("rebase_verdict")
+    return {"rebase_verdict": verdict} if isinstance(verdict, dict) else {}
+
+
+def recorded_hostile(receipt: dict | None) -> bool:
+    """harmonic-forge#1756 (operator D29): True when any recorded pass, in any
+    epoch, was declared ``hostile-author`` (its stop-rule shadow's threat
+    model), so a later ``good-faith`` flag never downgrades the issue."""
+    return any(isinstance(entry.get("stop_rule_shadow"), dict)
+               and entry["stop_rule_shadow"].get("threat_model") == "hostile-author"
+               for entry in history(receipt))
+
+
+def rebase_verdict_calls(receipt: dict | None) -> tuple[set[str], set[str]]:
+    """harmonic-forge#1756 pitch N4: the cross-family call ids (superseded ones
+    included) and envelope digests the receipt's rebase verdict recorded, so
+    every mode refuses that envelope as already recorded."""
+    verdict = (receipt or {}).get("rebase_verdict")
+    if not isinstance(verdict, dict):
+        return set(), set()
+    superseded = verdict.get("superseded_call_ids")
+    calls = [verdict.get("call_id"), *(superseded if isinstance(superseded, list) else [])]
+    digests = [verdict.get("envelope_sha256")]
+    return ({c for c in calls if isinstance(c, str) and c},
+            {d for d in digests if isinstance(d, str) and d})
+
+
 def post_verdict_refusal(receipt: dict | None, sha: str, repo: str, issue: int,
                          main_ref: str = MAIN_REF) -> str | None:
     """Why a forced receipt at ``sha`` must not be written yet, or None.
@@ -1436,6 +1491,9 @@ def reviewed_heads_of(receipt: dict | None) -> set[str]:
     check = receipt.get("post_verdict_check")
     if isinstance(check, dict):
         heads.add(check.get("head_sha"))
+    verdict = receipt.get("rebase_verdict")
+    if isinstance(verdict, dict):  # harmonic-forge#1756: the hand-resolved head it records
+        heads.add(verdict.get("sha"))
     return {head for head in heads if isinstance(head, str) and head}
 
 
@@ -1506,3 +1564,58 @@ def post_verdict_fields(receipt: dict | None, base_sha: str, head_sha: str,
     if resolved is not None:  # harmonic-forge#1662: the hand-resolved rebase it was taken across
         check["resolved_rebase"] = resolved
     return {**carried(receipt), "post_verdict_check": check}
+
+
+def rebase_verdict_fields(receipt: dict | None, *, pass_sha: str, from_entry: dict,
+                          identity: dict, resolved: dict, provenance: str, call_id: str,
+                          cross_family_ms: int | None = None,
+                          grant_comment_url: str | None = None,
+                          envelope_sha256: str | None = None) -> dict:
+    """harmonic-forge#1756: the receipt with a ``rebase_verdict`` recorded and
+    every pass left exactly as it was. ``identity`` is the hand-resolved
+    head's own change identity (pitch N5); the reviewed record's acceptance
+    carries to it, never its identity. ``pass_sha`` binds the verdict to the
+    current epoch's last pass, so ``record`` (a new pass) makes it stale.
+    An earlier verdict's call ids are kept as ``superseded_call_ids``, so its
+    envelope still reads as recorded (pitch N4)."""
+    earlier = (receipt or {}).get("rebase_verdict")
+    superseded: list[str] = []
+    if isinstance(earlier, dict):
+        listed = earlier.get("superseded_call_ids")
+        for call in [*(listed if isinstance(listed, list) else []), earlier.get("call_id")]:
+            if isinstance(call, str) and call and call != call_id and call not in superseded:
+                superseded.append(call)
+    verdict = {"sha": identity["head_sha"], "change_identity": identity, "pass_sha": pass_sha,
+               "from_sha": from_entry.get("sha"),
+               "from_change_identity": from_entry.get("change_identity"),
+               "resolved_rebase": resolved, "provenance": provenance, "call_id": call_id,
+               "superseded_call_ids": superseded,
+               "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "grant": grant_comment_url or None}
+    if envelope_sha256:
+        verdict["envelope_sha256"] = envelope_sha256
+    if cross_family_ms is not None:
+        verdict.update({"cross_family_ms": int(cross_family_ms),
+                        "cross_family_tokens": "unavailable"})
+    return {**carried(receipt), "rebase_verdict": verdict, "reviewed_change_identity": identity}
+
+
+def resolution_diff(resolved: dict, head: str, repo_dir=None) -> bytes | str:
+    """harmonic-forge#1756 (operator D30): the resolution diff's bytes for a
+    ``resolved_rebase`` record, rebuilt with the same isolated git and the same
+    argv ``_resolved_rebase`` hashed, from the worktree top. A refusal string
+    unless the bytes hash to the recorded ``resolution_diff_sha256``."""
+    def build() -> bytes | str:
+        try:
+            top = _git_paths(repo_dir, "rev-parse", "--show-toplevel").removesuffix("\n")
+            diff = run_git(top, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                           "--full-index", resolved["replay_tree"], head, "--",
+                           *sorted(resolved["paths"]), text=False)
+            if diff.returncode != 0 or not diff.stdout:
+                return "git diff of the resolution failed."
+            if hashlib.sha256(diff.stdout).hexdigest() != resolved["resolution_diff_sha256"]:
+                return "the rebuilt resolution diff does not hash to the recorded one."
+            return diff.stdout
+        except Exception as error:  # noqa: BLE001 -- fail closed
+            return f"the resolution diff could not be rebuilt ({error})."
+    return _isolated(build, "the resolution diff", repo_dir)

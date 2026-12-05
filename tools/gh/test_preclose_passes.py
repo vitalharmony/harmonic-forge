@@ -3397,5 +3397,420 @@ class UncommittedFilesExcludesTests(unittest.TestCase):
         self.assertEqual(self._status_case("show-untracked-no"), ["local.json"])
 
 
+
+class RebaseVerdictTests(ScratchRepo):
+    """harmonic-forge#1756: `--rebase-verdict` records one cross-family read of
+    a hand-resolved rebase (HEAD) of the last gate-accepted head, and the merge
+    hook accepts HEAD through `accepting_entry`. Each case reviews shared.txt,
+    moves main so the rebase conflicts there, and resolves it by hand (the
+    #1746 shape), reusing ResolvedRebaseTests' fixtures."""
+
+    receipt = PassCapTests.receipt
+    head = PassCapTests.head
+    move_main = ResolvedRebaseTests.move_main
+    rebase_resolving = ResolvedRebaseTests.rebase_resolving
+    receipt_bytes = BoundEnvelopeCallSiteTests.receipt_bytes
+    LATER = BoundEnvelopeCallSiteTests.LATER
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name, value in (("MAIN_REF", "base"), ("MAIN_REF_QUALIFIED", "refs/heads/base")):
+            pinned = patch.object(preclose_passes, name, value)
+            pinned.start()
+            self.addCleanup(pinned.stop)
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("shared.txt", "".join(SHARED))
+        git("checkout", "-q", "main", cwd=self.repo)
+        git("merge", "-q", "--ff-only", "base", cwd=self.repo)
+        # The route store is read (pitch N2): a temp store, never the operator's.
+        store = patch.dict(os.environ, {"HARMONIC_FORGE_TELEMETRY_STORE": tempfile.mkdtemp()})
+        store.start()
+        self.addCleanup(store.stop)
+
+    # -- fixtures ---------------------------------------------------------
+
+    def reviewed_pass(self, *, force: bool = False, threat: str = "good-faith",
+                      findings: list | None = None) -> str:
+        """Pass on shared.txt's line 6 (forced, or a plain pass); returns H."""
+        self.commit("shared.txt", _lines("branch 6"))
+        if not force:
+            self.plan(tier="fast")
+        findings = SURVIVOR if findings is None else findings
+        # A silent panel takes the cross-family branch, so it records an envelope.
+        self.complete(findings=findings, not_triggered=bool(findings), force=force,
+                      threat_model=threat)
+        return self.head()
+
+    def resolved_twin(self) -> str:
+        self.move_main()
+        return self.rebase_resolving()
+
+    def resolution(self, twin: str) -> bytes:
+        """The SKILL.md artifact procedure, run independently of the script,
+        against the record the gate accepts now."""
+        ident = preclose_passes.accepting_entry(self.receipt())["change_identity"]
+        new_base = subprocess.check_output(["git", "merge-base", "base", twin], cwd=self.repo,
+                                           text=True).strip()
+        replay = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only",
+                                 "--no-messages", "-z", "--merge-base", ident["merge_base_sha"],
+                                 new_base, ident["head_sha"]], cwd=self.repo, capture_output=True,
+                                text=True)
+        tree = replay.stdout.split("\0")[0]
+        return subprocess.run(["git", "--literal-pathspecs", "diff", "--no-ext-diff",
+                               "--no-textconv", "--full-index", tree, twin, "--", "shared.txt"],
+                              cwd=self.repo, capture_output=True, check=True).stdout
+
+    def brief(self, diff: bytes, carry: bool = True) -> str:
+        self._briefs = getattr(self, "_briefs", 0) + 1
+        path = Path(tempfile.mkdtemp()) / f"brief-{self._briefs}.md"
+        self.addCleanup(lambda: path.unlink(missing_ok=True))
+        path.write_bytes(b"# Resolution under review\n\n" + (diff if carry else b"(omitted)\n")
+                         + b"\n")
+        return str(path)
+
+    def envelope(self, brief: str, *, label: str = CROSS, report: dict | None = None,
+                 call_id: str | None = None, called_at: str | None = None,
+                 note: str | None = None, brief_sha256: str | None = None) -> str:
+        import hashlib
+        import uuid
+        self._envelopes = getattr(self, "_envelopes", 0) + 1
+        path = Path(tempfile.mkdtemp()) / f"rebase-envelope-{self._envelopes}.json"
+        self.addCleanup(lambda: path.unlink(missing_ok=True))
+        if label == CROSS:
+            body = {"status": "ok", "label": label, "family": "codex", "posture": "verify",
+                    "exit_code": 0, "caller_family": "claude", "target_family": "codex",
+                    "report": report or {"summary": "no defect found", "findings": [],
+                                         "assumptions": [{"verdict": "confirmed"}]},
+                    "native": [{"type": "thread.started"},
+                               {"type": "item.completed", "item": {"type": "agent_message"}}]}
+        else:
+            body = {"status": "process-error", "label": label, "exit_code": 1}
+        if note:
+            body["note"] = note
+        bound(body, head=self.head())
+        body["binding"]["brief_sha256"] = brief_sha256 or hashlib.sha256(
+            Path(brief).read_bytes()).hexdigest()
+        if call_id:
+            body["binding"]["call_id"] = call_id
+        if called_at:
+            body["binding"]["called_at"] = called_at
+        path.write_text(json.dumps(body))
+        return str(path)
+
+    def grant(self, mode: str = "rebase", sha: str | None = None) -> None:
+        """A usable FORCE grant in the scratch HOME, never the operator's store."""
+        sha = sha or self.head()
+        store = Path(os.environ["HOME"]) / ".claude" / "state" / "force"
+        store.mkdir(parents=True, exist_ok=True)
+        (store / f"H{ISSUE}.json").write_text(json.dumps({
+            "key": f"H{ISSUE}", "repo": REPO, "issue": ISSUE,
+            "sha": sha if mode == "plain" else None, "mode": mode,
+            "sha_prefix": None if mode == "plain" else sha, "reason": "test",
+            "reason_sha256": "0" * 64, "status": "usable",
+            "granted_at": "2000-01-01T00:00:00Z", "expires_at": "2999-01-01T00:00:00Z",
+            "comment_id": "1", "comment_url": "https://example/1#issuecomment-1"}))
+
+    def grant_status(self) -> str | None:
+        path = Path(os.environ["HOME"]) / ".claude" / "state" / "force" / f"H{ISSUE}.json"
+        return json.loads(path.read_text()).get("status") if path.exists() else None
+
+    def cli(self, *, findings: list | None = None, envelope: str | None = None,
+            brief: str | None = None, sha256: str | None = None,
+            resolved: tuple = ("shared.txt",), threat: str = "good-faith") -> str:
+        """Through `main()`'s --rebase-verdict dispatch. Defaults: a clean
+        findings file, and a brief and envelope carrying the real diff."""
+        import hashlib
+        diff = self.resolution(self.head())
+        brief = brief or self.brief(diff)
+        envelope = envelope or self.envelope(brief)
+        sha256 = sha256 or hashlib.sha256(diff).hexdigest()
+        argv = ["preclose_check.py", "--repo", REPO, "--issue", str(ISSUE), "--rebase-verdict",
+                "--main", "base", "--findings", self.findings_file(findings or []),
+                "--envelope", envelope, "--brief", brief, "--own-model", "claude-opus-5-5",
+                "--threat-model", threat, "--resolution-sha256", sha256]
+        for path in resolved:
+            argv += ["--resolved-path", path]
+        out = io.StringIO()
+        with patch.object(sys, "argv", argv), self.assertRaises(SystemExit) as done, \
+                contextlib.redirect_stdout(out):
+            preclose.main()
+        if done.exception.code not in (0, None):
+            raise SystemExit(done.exception.code)
+        return out.getvalue()
+
+    def refused(self, expected: str, run) -> str:
+        """A refusal naming `expected` that leaves the receipt byte-equal."""
+        before = self.receipt_bytes()
+        with self.assertRaises(SystemExit) as refusal:
+            run()
+        self.assertIn(expected, str(refusal.exception))
+        self.assertEqual(self.receipt_bytes(), before)
+        return str(refusal.exception)
+
+    def hook_ok(self, head: str) -> bool:
+        """The merge hook's decision; an exact-head acceptance needs no fetch."""
+        return hook._preclose_receipt_ok(REPO, str(ISSUE), head, None)
+
+    # -- AC1 ----------------------------------------------------------------
+
+    def test_tc3_the_1746_shape_records_and_the_hook_accepts_the_resolved_head(self) -> None:
+        forced = self.reviewed_pass(force=True)
+        twin = self.resolved_twin()
+        self.assertFalse(self.hook_ok(twin), "the gate must refuse H' before the verdict")
+        before = self.receipt()
+        out = self.cli()
+        after = self.receipt()
+        verdict = after["rebase_verdict"]
+        self.assertEqual((verdict["sha"], verdict["pass_sha"], verdict["from_sha"]),
+                         (twin, forced, forced))
+        self.assertEqual(verdict["change_identity"]["head_sha"], twin)
+        self.assertEqual(verdict["resolved_rebase"]["paths"], ["shared.txt"])
+        # Pitch N3: never a pass; the reviewed head and status are unchanged.
+        for key in ("reviewed_sha", "status", "pass_history", "pass_count"):
+            self.assertEqual(after.get(key), before.get(key), key)
+        self.assertIn(f"--match-head-commit {twin}", out)
+        self.assertTrue(self.hook_ok(twin))
+
+    # -- AC2 ----------------------------------------------------------------
+
+    def test_tc4_an_unconflicted_hand_edit_is_refused_naming_the_path(self) -> None:
+        self.reviewed_pass()
+        self.move_main()
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 branch 6"))
+            (self.repo / "extra.txt").write_text("hand edit\n")
+            git("add", "shared.txt", "extra.txt", cwd=self.repo)
+        self.rebase_resolving(resolve=resolve)
+        self.refused("outside the declared paths: extra.txt", self.cli)
+
+    def test_tc5_a_mismatched_resolution_sha256_is_refused(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        self.refused("is not the sha256 of the resolution diff",
+                     lambda: self.cli(sha256="0" * 64))
+
+    # -- AC3 / D26 / N1 -----------------------------------------------------
+
+    def test_tc6_a_dismissed_cross_family_finding_still_blocks(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        dismissed = dict(ANCHORED, source="cross-family", dismissed="not a defect")
+        self.refused("a finding on the resolution blocks (D26)",
+                     lambda: self.cli(findings=[dismissed]))
+
+    def test_tc7_a_failed_call_envelope_is_refused(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        diff = self.resolution(self.head())
+        brief = self.brief(diff)
+        self.refused("needs a cross-family call that ran",
+                     lambda: self.cli(brief=brief, envelope=self.envelope(brief, label=FALLBACK)))
+
+    def test_tc18_a_refuted_verdict_in_the_envelope_blocks(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        brief = self.brief(self.resolution(self.head()))
+        for report in ({"summary": "x", "findings": [],
+                        "assumptions": [{"verdict": "refuted", "evidence": "line 6"}]},
+                       {"summary": "x", "findings": [{"claim": "c", "evidence": "e"}],
+                        "assumptions": [{"verdict": "confirmed"}]}):
+            with self.subTest(report=report):
+                self.refused("a finding on the resolution blocks (D26)", lambda: self.cli(
+                    brief=brief, envelope=self.envelope(brief, report=report)))
+
+    # -- AC4 / D25 / D29 / N2 -----------------------------------------------
+
+    def test_tc8_hostile_author_without_a_grant_is_refused(self) -> None:
+        self.reviewed_pass(threat="hostile-author", findings=[])
+        self.resolved_twin()
+        self.refused("no FORCE grant exists for H1208",
+                     lambda: self.cli(threat="hostile-author"))
+
+    def test_tc8_hostile_author_with_a_rebase_grant_records_and_spends_it(self) -> None:
+        self.reviewed_pass(threat="hostile-author", findings=[])
+        twin = self.resolved_twin()
+        self.grant("rebase", twin)
+        self.cli(threat="hostile-author")
+        self.assertEqual(self.grant_status(), "consumed")
+        self.assertEqual(self.receipt()["rebase_verdict"]["grant"],
+                         "https://example/1#issuecomment-1")
+        self.assertTrue(self.hook_ok(twin))
+
+    def test_tc9_a_plain_grant_at_the_resolved_head_is_refused(self) -> None:
+        self.reviewed_pass(threat="hostile-author", findings=[])
+        twin = self.resolved_twin()
+        self.grant("plain", twin)
+        self.refused("authorizes a plain force, not a rebase one",
+                     lambda: self.cli(threat="hostile-author"))
+        self.assertEqual(self.grant_status(), "usable")
+
+    def test_tc10_a_good_faith_flag_never_downgrades_a_hostile_pass(self) -> None:
+        self.reviewed_pass(threat="hostile-author", findings=[])
+        self.resolved_twin()
+        self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
+    def test_tc20_the_route_store_hostile_floor_demands_the_grant(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        sys.path.insert(0, str(HERE.parent / "routing"))
+        import route_store  # noqa: PLC0415
+        from gates import Route  # noqa: PLC0415
+        route_store.record(f"{REPO}#{ISSUE}",
+                           Route(2, "authorization", "hostile-author threat model",
+                                 tier_floor="deep", floor_gate="authorization"),
+                           decider="l1-post", checkpoint="handoff")
+        self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
+    def test_tc20_an_unreadable_route_store_demands_the_grant(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        with patch.dict(sys.modules, {"route_store": None}):  # the import itself fails
+            self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
+    # -- AC5 / AC6 ----------------------------------------------------------
+
+    def test_tc12_a_clean_two_pass_receipt_records_without_a_force(self) -> None:
+        self.reviewed_pass()
+        self.commit("scripts/b0.py", "b0\n")
+        self.plan(tier="fast")
+        self.complete(findings=[])
+        pass_two = self.head()
+        twin = self.resolved_twin()
+        self.cli()
+        self.assertEqual(self.receipt()["rebase_verdict"]["pass_sha"], pass_two)
+        self.assertEqual(self.receipt()["pass_count"], 2)
+        self.assertTrue(self.hook_ok(twin))
+
+    def test_tc13_a_clean_rebase_has_nothing_to_resolve(self) -> None:
+        self.reviewed_pass()
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("unrelated.txt", "u\n")
+        git("checkout", "-q", "main", cwd=self.repo)
+        git("rebase", "-q", "base", cwd=self.repo)
+        clean = self.head()
+        self.refused("nothing to resolve",
+                     lambda: self.cli(sha256="0" * 64, brief=self.brief(b"none")))
+        self.assertTrue(preclose_passes.accepts_entry(
+            preclose_passes.accepting_entry(self.receipt()), clean, None, "base"))
+
+    # -- reuse, chain, staleness --------------------------------------------
+
+    def test_tc15_a_second_hand_resolved_rebase_replays_from_the_first_verdict(self) -> None:
+        forced = self.reviewed_pass(force=True)
+        first = self.resolved_twin()
+        self.cli()
+        first_call = self.receipt()["rebase_verdict"]["call_id"]
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("shared.txt", _lines("main 6 again"))
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 again branch 6"))
+            git("add", "shared.txt", cwd=self.repo)
+        second = self.rebase_resolving(resolve=resolve)
+        self.cli()
+        verdict = self.receipt()["rebase_verdict"]
+        self.assertEqual((verdict["sha"], verdict["from_sha"], verdict["pass_sha"]),
+                         (second, first, forced))
+        self.assertEqual(verdict["superseded_call_ids"], [first_call])
+        self.assertTrue(self.hook_ok(second))
+
+    def test_tc14_a_call_id_the_rebase_verdict_recorded_is_refused_again(self) -> None:
+        self.reviewed_pass(force=True)
+        self.resolved_twin()
+        self.cli()
+        first_call = self.receipt()["rebase_verdict"]["call_id"]
+        git("checkout", "-q", "base", cwd=self.repo)
+        self.commit("shared.txt", _lines("main 6 again"))
+        git("checkout", "-q", "main", cwd=self.repo)
+
+        def resolve() -> None:
+            (self.repo / "shared.txt").write_text(_lines("main 6 again branch 6"))
+            git("add", "shared.txt", cwd=self.repo)
+        self.rebase_resolving(resolve=resolve)
+        brief = self.brief(self.resolution(self.head()))
+        reused = self.envelope(brief, call_id=first_call, called_at=self.LATER, note="edited")
+        self.refused("already recorded on this issue",
+                     lambda: self.cli(brief=brief, envelope=reused))
+
+    def test_tc19_a_later_complete_cannot_reuse_the_rebase_envelope(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        brief = self.brief(self.resolution(self.head()))
+        envelope = self.envelope(brief)
+        self.cli(brief=brief, envelope=envelope)
+        call = json.loads(Path(envelope).read_text())["binding"]["call_id"]
+        edited = self.envelope(brief, call_id=call, note="edited")
+        for force in (False, True):
+            with self.subTest(force=force):
+                if force:
+                    self.grant("plain", self.head())
+                self.refused("already recorded on this issue", lambda: preclose.complete(_Args(
+                    repo=REPO, issue=ISSUE, base="base", head="HEAD",
+                    findings=self.findings_file([]), envelope=edited, not_triggered=False,
+                    cross_family=False, force=force, threat_model="good-faith")))
+
+    def test_tc19_the_rebase_envelope_digest_is_refused_in_every_mode(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        brief = self.brief(self.resolution(self.head()))
+        envelope = self.envelope(brief)
+        self.cli(brief=brief, envelope=envelope)
+        digest = preclose.envelope_digest(envelope)
+        for skip in (False, True):
+            with self.subTest(skip=skip), self.assertRaises(SystemExit) as refused:
+                preclose.refuse_reused_envelope(self.receipt(), digest, skip=skip)
+            self.assertIn("recorded by the rebase verdict", str(refused.exception))
+
+    def test_tc2_a_new_pass_makes_the_verdict_stale(self) -> None:
+        self.reviewed_pass(force=True)
+        twin = self.resolved_twin()
+        self.cli()
+        self.assertTrue(self.hook_ok(twin))
+        self.commit("scripts/next.py")
+        self.plan(tier="fast")
+        self.complete(findings=SURVIVOR, not_triggered=True)
+        self.assertNotIn("rebase_verdict", self.receipt())
+        self.assertFalse(self.hook_ok(twin))
+
+    def test_tc16_the_recorded_head_is_a_reviewed_head(self) -> None:
+        self.reviewed_pass(force=True)
+        twin = self.resolved_twin()
+        self.cli()
+        self.assertIn(twin, preclose_passes.reviewed_heads_of(self.receipt()))
+
+    # -- D30 ----------------------------------------------------------------
+
+    def test_tc17_a_brief_the_call_did_not_read_is_refused(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        diff = self.resolution(self.head())
+        brief = self.brief(diff)
+        other = self.brief(diff + b"\nmore\n")
+        self.refused("read a brief with sha256", lambda: self.cli(
+            brief=brief, envelope=self.envelope(other)))
+
+    def test_tc17_a_brief_without_the_resolution_diff_is_refused(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        brief = self.brief(self.resolution(self.head()), carry=False)
+        self.refused("does not carry the resolution diff verbatim", lambda: self.cli(brief=brief))
+
+    # -- D28 ----------------------------------------------------------------
+
+    def test_an_unforced_post_verdict_head_must_be_forced_first(self) -> None:
+        """Operator D28: a post-verdict head the operator has not forced is not
+        gate-accepted, so its hand-resolved rebase is never carried."""
+        reviewed = self.reviewed_pass()
+        self.resolved_twin()
+        path = preclose.receipt_path(REPO, ISSUE)
+        stored = json.loads(path.read_text())
+        stored["post_verdict_check"] = {"base_sha": reviewed, "head_sha": "f" * 40,
+                                        "pass_sha": reviewed}
+        path.write_text(json.dumps(stored))
+        self.refused("force it first, then --rebase-verdict (D28)", self.cli)
+
+
 if __name__ == "__main__":
     unittest.main()

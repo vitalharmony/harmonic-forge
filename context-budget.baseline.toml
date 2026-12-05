@@ -300,3 +300,15 @@ PATCH (154): R-0420 now says a `UI <KEY> drop` removes a pending entry and never
 was typed in, or the one holding the key's lane1 task). Both are behavior an operator acts on when
 typing the line, so they stay always-loaded; the mechanics are in ui_grant.py's docstring.
 """
+
+[[increase]]
+date = "2026-12-05"
+files = [".claude/rules/lane-shorthand.md", "CLAUDE.md"]
+bytes = 9458
+why = """
+Cumulative since the last baseline: 9255 (entry above) plus harmonic-forge#1756 (203): the FORCE
+table's `rebase <sha>` row (the line the operator types for a hostile-author issue's hand-resolved
+rebase), "Seven modes" (ci-outage was already live, pitch N6), and one R-0418 sentence: a rebase
+grant is spent last, never on a refused or reviewed head. The mechanics are in the preclose-check
+skill and preclose_check.py's --rebase-verdict docstring.
+"""

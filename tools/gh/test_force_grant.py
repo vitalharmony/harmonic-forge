@@ -357,6 +357,48 @@ class ModeBindingTests(Store):
         self.assertIn("one merge past the route recheck", route)
         self.assertIn("never past an IMC receipt", G.comment_body(self.usable()))
 
+class RebaseModeTests(Store):
+    """harmonic-forge#1756 AC4: `FORCE <KEY> rebase <sha>` binds all 40 hex of
+    the hand-resolved head and authorizes only `--rebase-verdict`."""
+
+    usable = ModeBindingTests.usable
+
+    def test_a_rebase_grant_binds_the_full_typed_sha(self):
+        grant = self.usable("rebase", None, SHA)
+        self.assertEqual(G.require(REPO, ISSUE, SHA, NOW, mode="rebase")["mode"], "rebase")
+        with self.assertRaises(G.GrantRefused) as ctx:
+            G.require(REPO, ISSUE, MOVED, NOW, mode="rebase")
+        self.assertIn("the rebase grant for F1166 names aaaaaaaaaaaa", str(ctx.exception))
+        self.assertEqual(G.consume(KEY, grant["granted_at"], SHA, NOW, mode="rebase")["status"],
+                         "consumed")
+
+    def test_a_rebase_grant_with_a_short_prefix_binds_nothing(self):
+        for prefix in (None, SHA[:12], SHA[:39]):
+            with self.subTest(prefix=prefix):
+                self.usable("rebase", None, prefix)
+                with self.assertRaises(G.GrantRefused):
+                    G.require(REPO, ISSUE, SHA, NOW, mode="rebase")
+
+    def test_tc9_a_plain_grant_never_authorizes_a_rebase_verdict(self):
+        self.usable("plain", SHA)
+        with self.assertRaises(G.GrantRefused) as ctx:
+            G.require(REPO, ISSUE, SHA, NOW, mode="rebase")
+        self.assertIn("authorizes a plain force, not a rebase one", str(ctx.exception))
+        self.assertIn(f"`FORCE {KEY} rebase ...: <reason>`", str(ctx.exception))
+
+    def test_a_rebase_grant_authorizes_no_other_override(self):
+        self.usable("rebase", SHA, SHA)
+        for mode in ("plain", "reforge", "cluster", "route"):
+            with self.subTest(mode=mode), self.assertRaises(G.GrantRefused) as ctx:
+                G.require(REPO, ISSUE, SHA, NOW, mode=mode)
+            self.assertIn(f"authorizes a rebase force, not a {mode} one", str(ctx.exception))
+
+    def test_the_comment_names_what_a_rebase_grant_releases(self):
+        body = G.comment_body(self.usable("rebase", None, SHA))
+        self.assertIn("one `preclose_check.py --rebase-verdict` at exactly this SHA", body)
+        self.assertIn(f"sha={SHA} mode=rebase", body)
+
+
 class GateGrant(unittest.TestCase):
     """harmonic-forge#1291: a gate grant releases one call whose tool, mode and
     argument fingerprint match the refusal it was typed against."""

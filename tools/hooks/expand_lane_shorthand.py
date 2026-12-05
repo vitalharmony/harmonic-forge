@@ -809,7 +809,7 @@ def _authorize_imc(prompt, session_id, lane, label_reader, now) -> str:
 
 #: `FORCE <KEY>: <reason>` (harmonic-forge#1169): uppercase, unindented, on the
 #: prompt's first line. A lowercase or misplaced FORCE is refused out loud.
-#: harmonic-forge#1174, #1244, #1565: `FORCE <KEY> [reforge|route|ci-outage <sha> | cluster]: <reason>`. The
+#: harmonic-forge#1174, #1244, #1565, #1756: `FORCE <KEY> [reforge|route|ci-outage|rebase <sha> | cluster]: <reason>`. The
 #: tokens between the key and the colon are captured loosely and validated in
 #: `_force_mode`, so a malformed mode gets its own refusal, never the
 #: "first line" message.
@@ -839,6 +839,10 @@ _FORCE_ARGS: dict[str, tuple[re.Pattern | None, str, str, str]] = {
                    "`FORCE <KEY> ci-outage <sha>: <reason>`"),
                   "{value!r} is not a full 40-character hex commit SHA, which a ci-outage FORCE needs"),
     "cluster": (None, "", "a cluster FORCE takes no SHA: `FORCE <KEY> cluster: <reason>`", ""),
+    # harmonic-forge#1756: the hand-resolved head --rebase-verdict records, all 40 hex.
+    "rebase": (_FORCE_FULL_SHA_RE, "<sha>",
+               "a rebase FORCE names the hand-resolved head: `FORCE <KEY> rebase <sha>: <reason>`",
+               "{value!r} is not a full 40-character hex commit SHA, which a rebase FORCE needs"),
     # harmonic-forge#1291: the id the gate's refusal printed, never "the newest refusal".
     "gate": (_FORCE_REFUSAL_ID_RE, "<refusal-id>",
              "a gate FORCE names the refusal it releases: `FORCE <KEY> gate <refusal-id>: <reason>`",
@@ -994,10 +998,11 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
         gate_binding = {"gate_tool": refusal.get("tool"), "gate_mode": refusal.get("mode"),
                         "arg_fp": refusal.get("fp"), "gate_refusal_id": sha_prefix}
         sha_prefix = None
-    elif mode == "reforge":
+    elif mode in ("reforge", "rebase"):
         # harmonic-forge#1422: a reforge binds the new head the reforged code
         # lands on, never one a pass or post-verdict check already reviewed
         # (F1419: a line bound to the reviewed 96f53c1 left the new head ungranted).
+        # harmonic-forge#1756: a rebase binds the hand-resolved head, likewise new.
         try:
             reviewed = grants.reviewed_match(repo, number, sha_prefix or "")
         except Exception as exc:  # noqa: BLE001 - an unread receipt may hold the head
@@ -1005,10 +1010,12 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
             return (f"FORCE REFUSED for {key}: {exc}, so {sha_prefix} cannot be shown "
                     "unreviewed. Repair or remove that file, then retype the line. No grant written.")
         if reviewed:
+            binds = ("a reforge binds the new head the reforged code lands on" if mode == "reforge"
+                     else "a rebase binds the hand-resolved head --rebase-verdict has not recorded")
             return (f"FORCE REFUSED for {key}: {sha_prefix} is {reviewed[:12]}, a head a preclose "
-                    "pass or post-verdict check already reviewed; a reforge binds the new head the "
-                    "reforged code lands on. No grant written.")
-    if mode not in ("reforge", "route", "ci-outage", "gate"):
+                    f"pass, post-verdict check or rebase verdict already reviewed; {binds}. "
+                    "No grant written.")
+    if mode not in ("reforge", "route", "ci-outage", "gate", "rebase"):
         # A reforge, route or ci-outage grant binds the head the operator typed;
         # that head may have no receipt (harmonic-forge#1174, #1244, #1565).
         head = grants.covered_head(repo, number)
@@ -1026,7 +1033,8 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
     if previous:
         replaced = (f" It replaces the {previous.get('mode') or 'plain'} grant at "
                     f"{str(previous.get('sha') or previous.get('sha_prefix') or '?')[:12]}.")
-    after = {"route": "the merge", "ci-outage": "the AE at that SHA, beside its check-full receipt"}.get(
+    after = {"route": "the merge", "ci-outage": "the AE at that SHA, beside its check-full receipt",
+             "rebase": "`preclose_check.py --rebase-verdict` at that SHA"}.get(
         mode, "the non-force preflight and the --force run")
     releases = ""
     if mode == "gate":

@@ -334,7 +334,7 @@ proof against a session that can write files.
 ## `FORCE` — the operator's preclose override
 
 Grammar: **`FORCE` + issue key + optional mode + `:` + reason**, as the
-prompt's first line, typed unindented and uppercase. Five modes:
+prompt's first line, typed unindented and uppercase. Seven modes:
 
 | Line | Grant | Authorizes |
 |---|---|---|
@@ -343,6 +343,7 @@ prompt's first line, typed unindented and uppercase. Five modes:
 | `FORCE F1174 cluster: <reason>` | `cluster`, bound to the covered head | `--cluster-verdict --force` |
 | `FORCE F1244 route <sha>: <reason>` | `route`, bound to the full typed SHA | one merge past the route recheck |
 | `FORCE F1291 gate <refusal-id>: <reason>` | `gate`, bound to the refusal record with that id (printed by the refusal) | one call past the precheck gate whose tool, mode and argument fingerprint match that record |
+| `FORCE F1756 rebase <sha>: <reason>` | `rebase`, bound to the full typed SHA | one hostile-author `--rebase-verdict` at it |
 
 <!-- R-0418 -->
 The hook writes one grant per issue (`force_grant.py`, 1h TTL) only for an
@@ -357,6 +358,7 @@ plain grant never authorizes `--reforge` or a cluster bypass, and a grant
 bound to another head refuses. A grant written before harmonic-forge#1174
 has no mode and is plain. `--cluster-verdict --force` reserves its grant
 only after every validation, so a mistyped comment URL never spends it.
+A rebase grant is spent last, never on a refused or reviewed head (#1756).
 The grant file and the public comment are an audit trail, not proof
 against a session that can write the grant store.
 <!-- /R-0418 -->

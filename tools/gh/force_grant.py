@@ -155,10 +155,11 @@ def write_pending(key: str, repo: str, issue: int, sha: str | None, reason: str,
     `dry_run` (harmonic-forge#1639) builds the grant, running every check this
     function makes (the reason's UTF-8 hash), and returns it before the lock:
     nothing is created, written or locked.
-    `mode` is plain, reforge, route, cluster or gate (harmonic-forge#1174, #1244,
-    #1291): plain and cluster bind the full `sha`; reforge and route bind the
-    operator-typed `sha_prefix`; gate binds the refusal record the operator
-    named (`gate`: gate_tool, gate_mode, arg_fp, gate_refusal_id)."""
+    `mode` is plain, reforge, route, cluster, gate or rebase (harmonic-forge#1174,
+    #1244, #1291, #1756): plain and cluster bind the full `sha`; reforge, route
+    and rebase bind the operator-typed `sha_prefix` (route and rebase all 40
+    hex); gate binds the refusal record the operator named (`gate`: gate_tool,
+    gate_mode, arg_fp, gate_refusal_id)."""
     moment = now or imc_waiver._now()
     grant = {
         "key": key.upper(), "repo": repo, "issue": issue, "sha": sha, "reason": reason,
@@ -251,11 +252,13 @@ _AUTHORIZES = {"plain": "one plain `preclose_check.py --force`",
                "route": "one merge past the route recheck (block_route_tightened_merge.py)",
                "cluster": "one `preclose_check.py --cluster-verdict ... --force`",
                "gate": "one call past the precheck gate",
-               "ci-outage": "one pre-merge AE at exactly this SHA on pending or absent CI, beside its check-full receipt, never a PASS, never a merge"}
+               "ci-outage": "one pre-merge AE at exactly this SHA on pending or absent CI, beside its check-full receipt, never a PASS, never a merge",
+               # harmonic-forge#1756: a hostile-author issue's hand-resolved rebase.
+               "rebase": "one `preclose_check.py --rebase-verdict` at exactly this SHA"}
 #: harmonic-forge#1291: what a gate grant is bound to; each must match the call.
 GATE_FIELDS = ("gate_tool", "gate_mode", "arg_fp")
 #: The modes bound to the operator-typed SHA prefix, not the covered head.
-_PREFIX_MODES = ("reforge", "route", "ci-outage")
+_PREFIX_MODES = ("reforge", "route", "ci-outage", "rebase")
 
 
 def _mode(grant: dict) -> str:
