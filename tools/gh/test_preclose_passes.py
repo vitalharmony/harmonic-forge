@@ -3662,6 +3662,86 @@ class RebaseVerdictTests(ScratchRepo):
                            decider="l1-post", checkpoint="handoff")
         self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
 
+    # -- preclose review 1 survivors (harmonic-forge#1756 issuecomment-7447050149)
+
+    def _route(self):
+        sys.path.insert(0, str(HERE.parent / "routing"))
+        import route_store  # noqa: PLC0415
+        from gates import Route  # noqa: PLC0415
+        return route_store, Route, f"{REPO}#{ISSUE}"
+
+    def test_r1_a_correction_rework_floor_never_masks_a_later_hostile_handoff(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        route_store, Route, key = self._route()
+        route_store.record(key, Route(2, "te-label", "tooling-exception label"),
+                           decider="l1-post", checkpoint="handoff")
+        route_store.record_floor(key, "deep", "correction-rework", decider="l1-post")
+        route_store.record(key, Route(2, "authorization", "hostile-author threat model",
+                                      tier_floor="deep", floor_gate="authorization"),
+                           decider="l1-post", checkpoint="handoff")
+        self.assertEqual(route_store.current(key)["attrs"]["floor_gate"], "correction-rework")
+        self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
+    def test_r1_an_authorization_gate_with_no_floor_demands_the_grant(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        route_store, Route, key = self._route()
+        route_store.record(key, Route(2, "authorization", "adversarial threat model"),
+                           decider="l1-post", checkpoint="handoff")
+        self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
+    def test_r3_anything_short_of_every_assumption_confirmed_blocks(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        brief = self.brief(self.resolution(self.head()))
+        for assumptions in ([{"verdict": "uncheckable"}],
+                            [{"verdict": "confirmed"}, {"verdict": "uncheckable"}],
+                            ["confirmed"]):
+            with self.subTest(assumptions=assumptions):
+                report = {"summary": "x", "findings": [], "assumptions": assumptions}
+                self.refused("does not confirm every assumption", lambda: self.cli(
+                    brief=brief, envelope=self.envelope(brief, report=report)))
+        # An empty list is refused earlier by provenance; envelope_finding is
+        # the second wall and is pinned directly.
+        empty = self.envelope(brief, report={"summary": "x", "findings": [], "assumptions": []})
+        body = json.loads(Path(empty).read_text())
+        body["report"]["assumptions"] = []
+        Path(empty).write_text(json.dumps(body))
+        self.assertIn("does not confirm every assumption", preclose.envelope_finding(empty))
+
+    def test_r4_a_malformed_envelope_report_is_a_finding(self) -> None:
+        """Provenance refuses these envelopes first through the CLI; the
+        envelope_finding branches are the second wall, pinned directly."""
+        self.reviewed_pass()
+        self.resolved_twin()
+        brief = self.brief(self.resolution(self.head()))
+        for field, value, expected in (("report", None, "carries no readable report"),
+                                       ("findings", "x", "unreadable finding(s)"),
+                                       ("assumptions", "x", "assumptions are unreadable")):
+            with self.subTest(field=field):
+                path = Path(self.envelope(brief))
+                body = json.loads(path.read_text())
+                if field == "report":
+                    body["report"] = value
+                else:
+                    body["report"][field] = value
+                path.write_text(json.dumps(body))
+                self.assertIn(expected, preclose.envelope_finding(str(path)) or "")
+
+    def test_r4_an_imc_waiver_stops_a_hostile_rebase_verdict_before_the_grant(self) -> None:
+        self.reviewed_pass(threat="hostile-author", findings=[])
+        twin = self.resolved_twin()
+        self.grant("rebase", twin)
+        with patch.object(preclose.imc_waiver, "waiver_receipt", return_value={"key": "H1208"}):
+            self.refused("holds an IMC waiver receipt", lambda: self.cli(threat="hostile-author"))
+        self.assertEqual(self.grant_status(), "usable")
+
+    def test_r4_a_missing_threat_model_is_refused(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        self.refused("--rebase-verdict needs --threat-model", lambda: self.cli(threat=""))
+
     def test_tc20_an_unreadable_route_store_demands_the_grant(self) -> None:
         self.reviewed_pass()
         self.resolved_twin()

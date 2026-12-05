@@ -2127,6 +2127,13 @@ def envelope_finding(path: str) -> str | None:
             return f"envelope record {number}'s assumptions are unreadable"
         if any(isinstance(item, dict) and item.get("verdict") == "refuted" for item in assumptions):
             return f"envelope record {number} carries a refuted verdict"
+        # harmonic-forge#1756 preclose review 1 R3: a resolution is clean only
+        # on a positive read. cross_family_call.sh rewrites an unevidenced
+        # refuted verdict to uncheckable, so anything short of every
+        # assumption confirmed is no read at all, and blocks.
+        if not assumptions or any(not isinstance(item, dict) or item.get("verdict") != "confirmed"
+                                  for item in assumptions):
+            return f"envelope record {number} does not confirm every assumption"
     return None
 
 
@@ -2140,8 +2147,16 @@ def route_declares_hostile(repo: str, issue: int) -> bool:
         if routing not in sys.path:
             sys.path.insert(0, routing)
         import route_store  # noqa: PLC0415
-        in_force = route_store.current(f"{repo}#{issue}")
-        return bool(in_force) and (in_force.get("attrs") or {}).get("floor_gate") == "authorization"
+        key = f"{repo}#{issue}"
+        # harmonic-forge#1756 preclose review 1 R1: `current()` keeps the first
+        # deep floor's gate, so an earlier correction-rework floor would mask a
+        # later hostile-author declaration. Any event whose gate or floor is the
+        # authorization gate (gates.py routes every non-good-faith threat
+        # there) declares the issue hostile.
+        in_force = route_store.current(key)
+        events = ([in_force] if in_force else []) + list(route_store.load(key))
+        return any((event.get("attrs") or {}).get(field) == "authorization"
+                   for event in events for field in ("gate_id", "floor_gate"))
     except Exception:  # noqa: BLE001 -- fail closed: the grant is demanded
         return True
 
