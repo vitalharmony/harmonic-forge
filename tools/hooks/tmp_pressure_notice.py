@@ -61,7 +61,11 @@ def usage(path: Path) -> tuple[int | None, int | None, bool]:
 
 
 def _stale(ts: object) -> str:
-    return f"reaper log stale since {ts if isinstance(ts, str) and ts else 'never'}"
+    # The log is free text any local process can shape (a /tmp entry's name
+    # becomes a top path): every log string is cleaned and capped like
+    # `blind`, so the notice stays one line (harmonic-forge#1656 pass 1 S1).
+    since = _CONTROL.sub(" ", ts)[:BLIND_MAX] if isinstance(ts, str) and ts else "never"
+    return f"reaper log stale since {since}"
 
 
 def consumer(log: Path, now: datetime) -> str | None:
@@ -74,6 +78,11 @@ def consumer(log: Path, now: datetime) -> str | None:
     except OSError:
         return None
     lines = data.decode("utf-8", errors="replace").splitlines()
+    if lines and not data.endswith(b"\n"):
+        # tmp_sweep appends each record with its newline in one write: a last
+        # line without one is an append in progress, never a record
+        # (harmonic-forge#1656 pass 1 S3).
+        lines.pop()
     last = next((line for line in reversed(lines) if line.strip()), None)
     if last is None:
         return _stale(None)
@@ -100,7 +109,7 @@ def consumer(log: Path, now: datetime) -> str | None:
     if not top or not isinstance(top[0], list) or len(top[0]) != 2:
         return _stale(ts)
     path, inodes = top[0]
-    return f"{path} ({inodes} inodes)"
+    return f"{_CONTROL.sub(' ', str(path))[:BLIND_MAX]} ({_CONTROL.sub(' ', str(inodes))[:BLIND_MAX]} inodes)"
 
 
 def notice(now: datetime | None = None) -> str:
