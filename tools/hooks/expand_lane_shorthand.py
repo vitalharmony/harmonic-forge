@@ -1203,11 +1203,18 @@ def _drop_ui(prompt: str, first: int, key: str, lane) -> str:
         return f"UI REFUSED for {key}: LANE is {lane!r}, and UI is handled only in a LANE=1 session."
     if _imc_module().key_target(key) is None:
         return f"UI REFUSED for {key}: no repo maps to its prefix. Nothing dropped."
-    removed = _ui_module().drop_pending(key)
+    ui = _ui_module()
+    try:
+        removed, notes = ui.drop_pending(key)
+    except ui.RecordRefused as exc:  # preclose pass 1, S1: a post in flight or an unread thread
+        return f"UI REFUSED for {key}: {exc}. Nothing dropped."
+    note = "".join(f" {text}." for text in notes)
     if not removed:
+        if notes:
+            return f"UI DROP: nothing removed for {key}.{note}"
         return f"UI DROP: {key} had no pending UI grant; nothing changed. A recorded grant stays."
     return (f"UI DROP: removed {key}'s pending {' and '.join(removed)} grant"
-            f"{'s' if len(removed) > 1 else ''}; a recorded grant stays (harmonic-forge#1453).")
+            f"{'s' if len(removed) > 1 else ''}; a recorded grant stays (harmonic-forge#1453).{note}")
 
 
 #: harmonic-forge#1188 AC7/AC8: the fixed operator->lane trigger vocabulary

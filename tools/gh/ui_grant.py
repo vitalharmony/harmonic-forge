@@ -43,10 +43,16 @@ posts, or from Lane 1's belt tick (`sweep`, `SWEEP_CAP` keys per tick). One
 named-issue read (`read_target`) decides: an open issue opened by the home
 repo's account is recorded; a PR at that number, another author's issue, a
 closed, deleted or transferred issue drops the entry and posts nothing; a 404
-("not filed yet") or any other failed read keeps it pending. The operator's
-`UI <KEY> drop` line (`drop_pending`) removes pending entries, never a recorded
-one. A pending **merge** entry keeps its `MERGE_TTL_DAYS` expiry: its digest
-binding already limits it.
+("not filed yet") or any other failed read keeps it pending. The sweep takes the
+least recently attempted entries first (`last_attempt_at`), so entries that never
+settle rotate through the cap. The operator's `UI <KEY> drop` line
+(`drop_pending`) removes pending entries, never a recorded one: it refuses
+while a post is in flight, and a plan entry whose record is already on the
+thread is moved to `recorded` instead of reported removed. A recorded plan's
+handoff re-owe runs only in a session whose checkout is the grant's repo; the
+sweep of that repo's Lane 1 retries one left pending elsewhere. A pending
+**merge** entry keeps its `MERGE_TTL_DAYS` expiry: its digest binding already
+limits it.
 
 Stated residual (operator ruling D21, 2026-11-28): a plan line typed for a
 number not yet filed binds only to repo and number, and every lane files as
@@ -89,7 +95,7 @@ UI_STATE_DIR: Path | None = None
 STATE_RELPATH = Path(".claude") / "state" / "ui-grant"
 #: A pending merge entry's lifetime; a plan entry has none (harmonic-forge#1453).
 MERGE_TTL_DAYS = 7
-#: Pending plan entries one `sweep` settles, oldest first.
+#: Pending plan entries one `sweep` settles, least recently attempted first.
 SWEEP_CAP = 10
 #: A `posting` claim older than this belongs to a pass that died.
 CLAIM_STALE_SECONDS = 600
@@ -277,21 +283,76 @@ def write_pending(key: str, repo: str, issue: int, mode: str, digest: str | None
     return entry, replaced
 
 
-def drop_pending(key: str) -> list[str]:
+def _fresh_claim(entry: dict | None, moment: datetime) -> bool:
+    """A plan entry some pass is posting right now (a `posting` claim younger than
+    `CLAIM_STALE_SECONDS`)."""
+    claimed = imc_waiver._parse_time((entry or {}).get("claimed_at"))
+    return bool(entry and entry.get("status") == "posting" and claimed is not None
+                and (moment - claimed).total_seconds() < CLAIM_STALE_SECONDS)
+
+
+_POSTING = "a post of its plan grant is in flight; retype the drop after it settles"
+
+
+def drop_pending(key: str, *, now: datetime | None = None,
+                 runner=None) -> tuple[list[str], list[str]]:
     """The operator's `UI <KEY> drop` (harmonic-forge#1453): remove both modes'
-    pending entries, never a recorded one. Returns the modes removed."""
-    removed = []
+    pending entries, never a recorded one. Returns `(modes removed, notes)`.
+
+    Preclose pass 1, S1: a plan entry being posted (a fresh `posting` claim)
+    refuses, and the thread is read before a plan entry is reported removed. If
+    that entry's record is already there (a post whose refetch failed), the entry
+    moves to `recorded` (re-owe marker `pending`, as `settle_plan` leaves it) and
+    a note says so: a recorded grant is not revocable by drop. A failed thread
+    read refuses. Every refusal raises `RecordRefused` with nothing removed."""
+    key, moment = key.strip().upper(), now or imc_waiver._now()
     with grant_lock(key):
         current = read_grant(key)
         if current is None:
-            return []
-        for mode in MODES:
-            if current.get(mode):
-                current[mode] = None
-                removed.append(mode)
+            return [], []
+        plan = current.get("plan")
+        if _fresh_claim(plan, moment):
+            raise RecordRefused(_POSTING)
+    notes, found = [], None
+    if plan:
+        repo, issue = str(current.get("repo")), int(current.get("issue") or 0)
+        try:
+            thread = issue_comments(repo, issue, runner)
+        except Exception as exc:  # noqa: BLE001 - fail closed: whether it is recorded is unknown
+            raise RecordRefused(f"{repo}#{issue}'s thread could not be read, so whether its plan "
+                                f"grant is already recorded is unknown ({exc})") from exc
+        found = _record_for(thread, key, str(plan.get("granted_at")))
+    if found is not None:
+        url = found.get("html_url") or "(already posted)"
+        try:
+            _finish(key, "plan", plan, moment, url, {"reowe": REOWE_PENDING})
+        except SystemExit as exc:
+            raise RecordRefused("the plan grant changed during the drop; retype the drop") from exc
+        notes.append(f"{key}'s plan grant is already recorded at {url}; a recorded grant is not "
+                     "revocable by drop")
+    removed = []
+    with grant_lock(key):
+        current = read_grant(key) or {}
+        entry = current.get("plan")
+        if plan and found is None:
+            if (entry or {}).get("granted_at") != plan.get("granted_at"):
+                done = [r for r in current.get("recorded") or []
+                        if r.get("mode") == "plan" and r.get("granted_at") == plan.get("granted_at")]
+                if not done:
+                    raise RecordRefused("the plan grant was replaced during the drop; retype the drop")
+                notes.append(f"{key}'s plan grant is already recorded at "
+                             f"{done[-1].get('comment_url')}; a recorded grant is not revocable by drop")
+            elif _fresh_claim(entry, moment):
+                raise RecordRefused(_POSTING)
+            else:
+                current["plan"] = None
+                removed.append("plan")
+        if current.get("merge"):
+            current["merge"] = None
+            removed.append("merge")
         if removed:
             imc_waiver.write_json_atomic(grant_path(key), current)
-    return removed
+    return removed, notes
 
 
 # --- which PR a merge record goes on (reforge step 5) ---------------------------
@@ -478,12 +539,42 @@ def _mark_reowe_done(key: str, comment_url: str) -> None:
         imc_waiver.write_json_atomic(grant_path(key), current)
 
 
+def session_repo() -> str | None:
+    """The repo of this session's own checkout, else None (preclose pass 1, S4).
+    `manifest_identity.workspace_for`'s resolution, to the repo: the registered
+    checkout or lane worktree holding the cwd, else (a per-issue worktree) the
+    main checkout git names as its common dir. Never raises."""
+    try:
+        import manifest_identity  # noqa: PLC0415 - tools/onboard, on the path imc_waiver set
+        cwd = Path.cwd()
+        repo = manifest_identity.repo_for_path_or_none(cwd)
+        if repo is None:
+            found = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute",
+                                    "--git-common-dir"], capture_output=True, text=True,
+                                   timeout=10, check=False)
+            if found.returncode == 0 and found.stdout.strip():
+                repo = manifest_identity.repo_for_path_or_none(Path(found.stdout.strip()).parent)
+        return repo
+    except Exception:  # noqa: BLE001 - unresolvable: the caller re-owes nothing
+        return None
+
+
 def _reowe(key: str, repo: str, issue: int, comment_url: str, runner) -> list[str]:
     """The recorded grant releases an open `awaiting-ui-grant` exception, so
     the handoff is owed again. Open means the newest exception comment exists
     and no `## Handoff:` is newer. A failure never un-records the grant: it
     returns a `NOT RE-OWED` line (exit 1) and leaves the entry's marker
-    `pending`, so the next `record --key` retries it."""
+    `pending`, so the next `record --key` retries it.
+
+    Preclose pass 1, S4: the owed-handoff store is per session, so the re-owe
+    runs only in a session whose own checkout is the grant's repo. Elsewhere (or
+    unresolved) the marker stays `pending` and the owning repo's Lane 1 belt
+    sweep (`_sweep_reowes`) discharges it."""
+    mine = session_repo()
+    if (mine or "").lower() != repo.lower():
+        return [f"ui-grant: {key} plan: handoff re-owe for {repo}#{issue} left pending: this "
+                f"session's checkout is {mine or 'unresolved'}, so {repo}'s Lane 1 retries it "
+                "(its belt sweep)"]
     lines = []
     try:
         exception_heading = f"## R-0039 filing-bar exception: `{handoff_owed.AWAITING_UI_GRANT}`"
@@ -542,15 +633,23 @@ def _claim(key: str, granted_at: str, moment: datetime) -> str:
             done = any(r.get("mode") == "plan" and r.get("granted_at") == granted_at
                        for r in current.get("recorded") or [])
             return "recorded" if done else "replaced"
-        claimed = imc_waiver._parse_time(entry.get("claimed_at"))
-        if (entry.get("status") == "posting" and claimed is not None
-                and (moment - claimed).total_seconds() < CLAIM_STALE_SECONDS):
+        if _fresh_claim(entry, moment):
             return "busy"
         current["plan"] = {**entry, "status": "posting", "claimed_at": imc_waiver._iso(moment),
                            "claimed_by": os.environ.get("CLAUDE_CODE_SESSION_ID")
                            or f"pid {os.getpid()}"}
         imc_waiver.write_json_atomic(grant_path(key), current)
     return "claimed"
+
+
+def _stamp_attempt(key: str, moment: datetime) -> None:
+    """Stamp the pending plan entry's `last_attempt_at`, under the lock, so the
+    sweep's cap rotates through entries that never settle (preclose pass 1, S2)."""
+    with grant_lock(key):
+        current = read_grant(key)
+        if isinstance(current, dict) and isinstance(current.get("plan"), dict):
+            current["plan"]["last_attempt_at"] = imc_waiver._iso(moment)
+            imc_waiver.write_json_atomic(grant_path(key), current)
 
 
 def _release(key: str, granted_at: str) -> None:
@@ -585,6 +684,7 @@ def _settle_plan(key: str, moment: datetime, runner) -> tuple[str, str]:
     if lane != "1":
         return "refused", line(f"REFUSED, nothing posted: LANE is {lane!r}; a UI grant is "
                                "recorded only in a LANE=1 session")
+    _stamp_attempt(key, moment)  # preclose pass 1, S2: the sweep rotates on this
     target = imc_waiver.key_target(key)
     if target is None:
         return "refused", line("REFUSED, nothing posted: not a repo-prefixed issue key")
@@ -713,23 +813,55 @@ def _refuses_real_store() -> bool:
 _QUIET_PENDING = ("not filed yet", "claimed by another pass", "next pass")
 
 
+def _sweep_reowes(keys: list[str], runner) -> list[str]:
+    """Retry the pending handoff re-owes of grants on this session's own repo
+    (preclose pass 1, S4): a grant recorded by another repo's session left its
+    marker `pending` for this one. Each grant is re-read, so a re-owe the
+    settle pass just ran is not repeated. Silent when nothing is open."""
+    mine = (session_repo() or "").lower()
+    lines = []
+    for key in keys:
+        grant = read_grant(key)
+        if not isinstance(grant, dict) or not _pending_reowes(grant):
+            continue
+        repo = str(grant.get("repo") or "")
+        if not mine or repo.lower() != mine:
+            continue
+        for comment_url in _pending_reowes(grant):
+            try:
+                lines.extend(_reowe(key, repo, int(grant.get("issue") or 0), comment_url, runner))
+            except Exception as exc:  # noqa: BLE001 - one key's failure never stops the next
+                lines.append(f"ui-grant: {key} plan: handoff re-owe retry failed "
+                             f"({type(exc).__name__}: {exc})")
+    return lines
+
+
 def sweep(*, now: datetime | None = None, runner=None) -> list[str]:
-    """Settle up to `SWEEP_CAP` pending plan entries, oldest first. Returns the
-    lines worth printing: nothing when idle or when every entry is merely not
-    filed yet (R-0395). One key's failure never stops the next."""
+    """Settle up to `SWEEP_CAP` pending plan entries, least recently attempted
+    first (`last_attempt_at`, missing first, then `granted_at`; preclose pass 1,
+    S2), so entries that never settle yield the slots in turn. Then retry the
+    pending re-owes of this session's repo's grants (S4). Returns the lines worth
+    printing: nothing when idle or when every entry is merely not filed yet
+    (R-0395). One key's failure never stops the next."""
     if os.environ.get("LANE", "") != "1" or _refuses_real_store():
         return []
-    pending = []
+    runner = runner or subprocess.run
+    pending, keys = [], []
     for path in state_dir().glob("*.json"):
         if path.name.count(".") != 1:
             continue
         grant = imc_waiver.read_json(path)
-        entry = (grant or {}).get("plan") if isinstance(grant, dict) else None
-        if entry:
-            pending.append((str(entry.get("granted_at") or ""), path.name[:-len(".json")].upper()))
+        if not isinstance(grant, dict):
+            continue
+        key = path.name[:-len(".json")].upper()
+        keys.append(key)
+        entry = grant.get("plan")
+        if isinstance(entry, dict) and entry:
+            pending.append((str(entry.get("last_attempt_at") or ""),
+                            str(entry.get("granted_at") or ""), key))
     pending.sort()
     lines = []
-    for _, key in pending[:SWEEP_CAP]:
+    for _, _, key in pending[:SWEEP_CAP]:
         try:
             outcome, text = settle_plan(key, now=now, runner=runner)
         except Exception as exc:  # noqa: BLE001 - harmonic-forge#1453 change 2
@@ -743,6 +875,7 @@ def sweep(*, now: datetime | None = None, runner=None) -> list[str]:
     if len(pending) > SWEEP_CAP:
         lines.append(f"ui-grant: sweep: {len(pending) - SWEEP_CAP} pending plan entries deferred "
                      f"to the next tick (cap {SWEEP_CAP})")
+    lines.extend(_sweep_reowes(keys, runner))
     return lines
 
 

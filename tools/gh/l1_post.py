@@ -2183,10 +2183,12 @@ def validate_ui_brand(body: str, repo: str, issue: int, globs=None, comments=Non
 def settle_ui_plans(repo: str, issue: int) -> None:
     """harmonic-forge#1453 change 1: record each pending plan grant the UI check
     accepted, after every check passed and before the handoff posts; then
-    refetch and require the record. Any other outcome refuses the post."""
+    refetch and require the record. `refused` and `dropped` refuse at once; any
+    other outcome (another session's sweep may have recorded or claimed it,
+    preclose pass 1, S3) is judged by the refetch alone."""
     for key in sorted(_UI_PLAN_TO_SETTLE):
         outcome, line = ui_grant.settle_plan(key)
-        if outcome != "recorded":
+        if outcome in ("refused", "dropped"):
             fail(f"the pending UI plan grant for {key} was not recorded, so the handoff is not "
                  f"posted: {line}")
         try:
@@ -2194,8 +2196,8 @@ def settle_ui_plans(repo: str, issue: int) -> None:
         except ui_grant.RecordRefused as exc:
             fail(f"cannot refetch {repo}#{issue} to confirm {key}'s UI plan grant: {exc}")
         if ui_grant.find_record(thread, key, "plan") is None:
-            fail(f"{key}'s UI plan grant reported recorded but the refetch does not find it on "
-                 f"{repo}#{issue}; the handoff is not posted")
+            fail(f"the pending UI plan grant for {key} was not recorded, so the handoff is not "
+                 f"posted: the refetch does not find it on {repo}#{issue} ({line})")
     _UI_PLAN_TO_SETTLE.clear()
 
 

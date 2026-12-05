@@ -52,6 +52,8 @@ HRSE, FORGE, ISSUE, KEY = "vitalharmony/hrse", "vitalharmony/harmonic-forge", 26
 DIGEST = "ab" * 32
 NOW = datetime(2026, 11, 6, 12, 0, tzinfo=timezone.utc)
 PREFIXES = {HRSE: "H", FORGE: "F", "kenekted/kenekted-platform": "K"}
+#: The real `session_repo`, before `_Store` patches it (preclose pass 1, S4).
+SESSION_REPO = getattr(G, "session_repo", None)
 
 
 def _done(stdout: str = "", code: int = 0, stderr: str = "") -> subprocess.CompletedProcess:
@@ -131,8 +133,11 @@ class _Store(unittest.TestCase):
         # harmonic-forge#1680: every record test also isolates the owed-handoff
         # store and the session id, so no re-owe ever reaches the real
         # ~/.cache/harmonic-forge/handoff_owed/ of the session running the suite.
+        # Preclose pass 1, S4: the re-owe runs only in the grant repo's own session;
+        # these tests are hrse's Lane 1 unless one says otherwise.
         for patcher in (mock.patch.object(G, "UI_STATE_DIR", Path(tmp.name)),
                         mock.patch.object(G.handoff_owed, "OWED_DIR", Path(tmp.name) / "owed"),
+                        mock.patch.object(G, "session_repo", return_value=HRSE),
                         mock.patch.dict(os.environ, {"LANE": "1",
                                                      "CLAUDE_CODE_SESSION_ID": "sess-ui"})):
             patcher.start()
@@ -279,6 +284,60 @@ class RecordPlanReOwes(_Store):
         code, message = G.handoff_owed.clear(f"{HRSE}#{ISSUE}", "stale", read=old_open)
         self.assertEqual(code, 1, message)
         self.assertEqual(self.owed(), [(HRSE, ISSUE)])
+
+    def test_s4_another_repos_session_leaves_the_re_owe_pending(self):
+        """Preclose pass 1, S4: the forge session settles an hrse grant. Nothing
+        lands in its owed-handoff store; the marker stays `pending` and a line
+        names hrse's Lane 1."""
+        with mock.patch.object(G, "session_repo", return_value=FORGE):
+            lines = self.run_record([self.EXCEPTION])
+        self.assertEqual(self.owed(), [])
+        self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], G.REOWE_PENDING)
+        self.assertTrue(any(f"{HRSE}'s Lane 1 retries it" in line for line in lines), lines)
+        self.assertFalse(any(G.REOWE_FAILED in line for line in lines))
+
+    def test_s4_an_unresolved_checkout_re_owes_nothing(self):
+        with mock.patch.object(G, "session_repo", return_value=None):
+            self.run_record([self.EXCEPTION])
+        self.assertEqual(self.owed(), [])
+        self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], G.REOWE_PENDING)
+
+    def test_s4_the_owning_repos_sweep_discharges_the_pending_re_owe(self):
+        with mock.patch.object(G, "session_repo", return_value=FORGE):
+            self.run_record([self.EXCEPTION])
+        gh = FakeGitHub()
+        real = gh.__call__
+
+        def thread(argv, **kw):
+            path = next((a for a in argv[2:] if a.startswith("repos/")), "")
+            if path.endswith("/comments?per_page=100"):
+                return _done(_lines([self.EXCEPTION]))
+            return real(argv, **kw)
+
+        with mock.patch.object(G, "_refuses_real_store", return_value=False), \
+                mock.patch.object(G, "session_repo", return_value=FORGE):
+            self.assertEqual(G.sweep(now=NOW, runner=thread), [])  # not forge's grant
+        self.assertEqual(self.owed(), [])
+        with mock.patch.object(G, "_refuses_real_store", return_value=False):
+            lines = G.sweep(now=NOW, runner=thread)  # hrse's own session
+        self.assertEqual(self.owed(), [(HRSE, ISSUE)])
+        self.assertIn(f"ui-grant: {KEY} plan: handoff owed again for {HRSE}#{ISSUE} "
+                      "(awaiting-ui-grant released)", lines)
+        self.assertEqual(G.read_grant(KEY)["recorded"][0]["reowe"], G.REOWE_DONE)
+        self.assertEqual(gh.posts, [])
+
+    def test_s4_session_repo_falls_back_to_the_worktrees_main_checkout(self):
+        import manifest_identity  # noqa: PLC0415
+        seen = []
+
+        def resolve(path):
+            seen.append(Path(path))
+            return None if len(seen) == 1 else FORGE
+
+        with mock.patch.object(manifest_identity, "repo_for_path_or_none", resolve), \
+                mock.patch.object(G.subprocess, "run", return_value=_done("/w/forge/.git\n")):
+            self.assertEqual(SESSION_REPO(), FORGE)  # the real function; _Store patches G's
+        self.assertEqual(seen[1], Path("/w/forge"))
 
     def test_no_exception_comment_re_owes_nothing(self):
         lines = self.run_record([])
@@ -683,13 +742,106 @@ class SettlePlan(_Store):
         self.pending("plan")
         self.assertIn("plan pending (no expiry), will post", G._status_line(KEY))
 
+    def test_s5_a_retyped_grant_after_a_recorded_one_gets_its_own_record(self):
+        """Preclose pass 1, S5: two grants' records on one thread. `_record_for`
+        narrows to this entry's `granted_at`, so the earlier record never
+        stands in for the retyped grant."""
+        self.pending("plan", now=NOW - timedelta(days=1))
+        gh = FakeGitHub()
+        self.assertEqual(G.settle_plan(KEY, now=NOW, runner=gh)[0], "recorded")
+        self.pending("plan", now=NOW)
+        outcome, line = G.settle_plan(KEY, now=NOW, runner=gh)
+        self.assertEqual(outcome, "recorded", line)
+        self.assertEqual(len(gh.posts), 2)
+        urls = [r["comment_url"] for r in G.read_grant(KEY)["recorded"]]
+        self.assertEqual([u.rsplit("-", 1)[-1] for u in urls], ["1", "2"])
+
+    def test_s5_record_for_picks_this_entrys_record_among_two(self):
+        def record(granted_at, url):
+            grant = {"key": KEY, "repo": HRSE, "issue": ISSUE, "plan": {
+                "reason": "r", "granted_at": granted_at, "session_id": "s", "digest": None}}
+            return {"login": "vitalharmony", "body": G.comment_body(grant, "plan", "x"), "html_url": url}
+
+        thread = [record("2026-11-01T00:00:00Z", "old"), record("2026-11-05T00:00:00Z", "new")]
+        self.assertEqual(G._record_for(thread, KEY, "2026-11-01T00:00:00Z")["html_url"], "old")
+        self.assertEqual(G._record_for(thread, KEY, "2026-11-05T00:00:00Z")["html_url"], "new")
+        self.assertIsNone(G._record_for(thread, KEY, "2026-11-06T00:00:00Z"))
+
     def test_drop_pending_never_removes_a_recorded_grant(self):
         self.pending("plan")
         G.settle_plan(KEY, now=NOW, runner=FakeGitHub())
         self.pending("merge")
-        self.assertEqual(G.drop_pending(KEY), ["merge"])
+        self.assertEqual(G.drop_pending(KEY, now=NOW, runner=FakeGitHub()), (["merge"], []))
         grant = G.read_grant(KEY)
         self.assertEqual((grant["plan"], grant["merge"], len(grant["recorded"])), (None, None, 1))
+
+
+class DropPending(_Store):
+    """Preclose pass 1, S1: `UI <KEY> drop` never reports removed a plan grant
+    whose record is on the thread, never drops one mid-post, and fails closed
+    when the thread cannot be read."""
+
+    def test_s1_a_landed_record_whose_refetch_failed_is_recorded_not_dropped(self):
+        self.pending("plan")
+        gh = FakeGitHub(fail_refetch=True)
+        self.assertEqual(G.settle_plan(KEY, now=NOW, runner=gh)[0], "pending")
+        self.assertEqual(len(gh.posts), 1)  # the record is on the thread
+        gh.fail_refetch = False
+        removed, notes = G.drop_pending(KEY, now=NOW, runner=gh)
+        self.assertEqual(removed, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("already recorded at posted-1", notes[0])
+        self.assertIn("not revocable by drop", notes[0])
+        grant = G.read_grant(KEY)
+        self.assertIsNone(grant["plan"])
+        self.assertEqual([(r["mode"], r["comment_url"], r["reowe"]) for r in grant["recorded"]],
+                         [("plan", "posted-1", G.REOWE_PENDING)])
+
+    def test_s1_a_drop_mid_post_refuses_and_keeps_the_entry(self):
+        self.pending("plan")
+        grant = G.read_grant(KEY)
+        grant["plan"].update(status="posting", claimed_at=G.imc_waiver._iso(NOW - timedelta(seconds=30)))
+        G.imc_waiver.write_json_atomic(G.grant_path(KEY), grant)
+        gh = FakeGitHub()
+        with self.assertRaisesRegex(G.RecordRefused, "in flight"):
+            G.drop_pending(KEY, now=NOW, runner=gh)
+        self.assertEqual(G.read_grant(KEY)["plan"]["status"], "posting")
+
+    def test_s1_a_claim_taken_during_the_thread_read_refuses(self):
+        self.pending("plan")
+        gh = FakeGitHub()
+        real = gh.__call__
+
+        def sweep_claims_during_read(argv, **kw):
+            result = real(argv, **kw)
+            if "/comments?" in " ".join(argv):
+                self.assertEqual(G._claim(KEY, G.read_grant(KEY)["plan"]["granted_at"], NOW), "claimed")
+            return result
+
+        with self.assertRaisesRegex(G.RecordRefused, "in flight"):
+            G.drop_pending(KEY, now=NOW, runner=sweep_claims_during_read)
+        self.assertEqual(G.read_grant(KEY)["plan"]["status"], "posting")
+
+    def test_s1_an_unreadable_thread_refuses_and_removes_nothing(self):
+        self.pending("plan")
+        self.pending("merge")
+        gh = FakeGitHub()
+        real = gh.__call__
+
+        def thread_fails(argv, **kw):
+            if any(a.endswith("/comments?per_page=100") for a in argv):
+                return _done("", 1, "gh: Server Error (HTTP 502)")
+            return real(argv, **kw)
+
+        with self.assertRaisesRegex(G.RecordRefused, "HTTP 502"):
+            G.drop_pending(KEY, now=NOW, runner=thread_fails)
+        grant = G.read_grant(KEY)
+        self.assertEqual((grant["plan"]["status"], grant["merge"]["status"]), ("pending", "pending"))
+
+    def test_s1_an_unposted_plan_is_still_removed(self):
+        self.pending("plan")
+        self.assertEqual(G.drop_pending(KEY, now=NOW, runner=FakeGitHub()), (["plan"], []))
+        self.assertIsNone(G.read_grant(KEY)["plan"])
 
 
 class Sweep(_Store):
@@ -733,6 +885,41 @@ class Sweep(_Store):
             lines = G.sweep(now=NOW, runner=gh)
         self.assertIn("H3000 plan: pending, will post (settling failed: RuntimeError: boom)", lines[0])
         self.assertIn("H3001 plan: recorded", lines[1])
+
+    def test_s2_never_settling_entries_rotate_so_a_newer_grant_is_recorded(self):
+        """Preclose pass 1, S2: twelve entries whose issue read always fails
+        cannot hold every slot; the newer grant on an open issue is recorded
+        within two ticks."""
+        self.keys(G.SWEEP_CAP + 2)
+        self.pending("plan", key="H4000", issue=4000, now=NOW)
+        gh = FakeGitHub()
+        real = gh.__call__
+
+        def old_ones_fail(argv, **kw):
+            path = next((a for a in argv[2:] if a.startswith("repos/")), "")
+            if re.fullmatch(r"repos/[^/]+/[^/]+/issues/3\d{3}", path):
+                return _done("", 1, "gh: Server Error (HTTP 502)")
+            return real(argv, **kw)
+
+        with mock.patch.object(G, "_refuses_real_store", return_value=False):
+            for tick in range(2):
+                G.sweep(now=NOW + timedelta(minutes=30 * (tick + 1)), runner=old_ones_fail)
+        self.assertEqual([p for p, _ in gh.posts], [f"repos/{HRSE}/issues/4000/comments"])
+        self.assertIsNone(G.read_grant("H4000")["plan"])
+
+    def test_s2_each_settle_stamps_its_attempt(self):
+        self.pending("plan")
+        G.settle_plan(KEY, now=NOW, runner=FakeGitHub(target_error="gh: Not Found (HTTP 404)"))
+        self.assertEqual(G.read_grant(KEY)["plan"]["last_attempt_at"], G.imc_waiver._iso(NOW))
+
+    def test_s6_a_failed_read_is_printed_not_silenced(self):
+        """Preclose pass 1, S6: an owed failure reason (HTTP 502) is a line."""
+        self.keys(1)
+        with mock.patch.object(G, "_refuses_real_store", return_value=False):
+            lines = G.sweep(now=NOW, runner=FakeGitHub(target_error="gh: Server Error (HTTP 502)"))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("H3000 plan: pending, will post (the issue read failed: gh: Server Error "
+                      "(HTTP 502))", lines[0])
 
     def test_t9_a_test_never_settles_the_real_store(self):
         self.keys(1)
@@ -840,6 +1027,68 @@ class MainWiring(_harness().Harness):
         code, _, _ = self.run_declared()
         self.assertIn("was not recorded, so the handoff is not posted", code)
         self.posted.assert_not_called()
+
+    def test_s3_a_record_landed_by_another_pass_lets_the_handoff_post(self):
+        """Preclose pass 1, S3: the other session's sweep records (or still holds
+        the claim on) the grant while this handoff validates. settle_plan says
+        `pending`, but the record is on the thread, so the handoff posts."""
+        gh = self.pending_world()
+        self.assertIsNone(self.run_declared("--dry-run")[0])
+        real = G.settle_plan
+
+        def other_pass_records(key, **kw):
+            self.assertEqual(real(key, **kw)[0], "recorded")  # the other session's sweep
+            return "pending", f"ui-grant: {key} plan: pending, will post (claimed by another pass)"
+
+        with mock.patch.object(G, "settle_plan", other_pass_records):
+            code, _, err = self.run_declared()
+        self.assertIsNone(code, err)
+        self.assertEqual(len(gh.posts), 1)
+        self.posted.assert_called_once()
+
+    def test_s3_refused_and_dropped_still_refuse_at_once(self):
+        self.pending_world()
+        for outcome in ("refused", "dropped"):
+            with self.subTest(outcome=outcome):
+                self.assertIsNone(self.run_declared("--dry-run")[0])
+                with mock.patch.object(G, "settle_plan", return_value=(
+                        outcome, f"ui-grant: F1115 plan: {outcome.upper()}")):
+                    code, _, _ = self.run_declared()
+                self.assertIn("was not recorded, so the handoff is not posted: "
+                              f"ui-grant: F1115 plan: {outcome.upper()}", code)
+                self.assertNotIn("refetch", code)  # refused on the outcome, not the refetch
+        self.posted.assert_not_called()
+
+    def test_s7_recorded_with_no_record_on_the_thread_refuses(self):
+        """Preclose pass 1, S7: settle_plan reports `recorded` from local state
+        alone (`by another pass`) but the thread has no record; the refetch
+        guard refuses."""
+        gh = self.pending_world()
+        self.assertIsNone(self.run_declared("--dry-run")[0])
+        line = "ui-grant: F1115 plan: recorded on vitalharmony/harmonic-forge#1115 by another pass"
+        with mock.patch.object(G, "settle_plan", return_value=("recorded", line)):
+            code, _, _ = self.run_declared()
+        self.assertIsNotNone(code)
+        self.assertIn("the refetch does not find it", code)
+        self.assertEqual(gh.posts, [])
+        self.posted.assert_not_called()
+
+    def test_s8_the_dry_run_refuses_a_target_that_cannot_record(self):
+        """Preclose pass 1, S8: the dry run's read-only target check refuses a
+        closed issue, a PR, or an unfiled number, and drops nothing."""
+        cases = (({"state": "closed"}, None, "the issue is closed"),
+                 ({"is_pr": True}, None, "the number is a PR"),
+                 ({}, "gh: Not Found (HTTP 404)", "not filed yet"))
+        for target, error, why in cases:
+            with self.subTest(why=why):
+                gh = self.pending_world()
+                gh.target, gh.target_error = target, error
+                code, _, _ = self.run_declared("--dry-run")
+                self.assertIsNotNone(code)
+                self.assertIn("pending UI plan grant cannot be recorded", code)
+                self.assertIn(why, code)
+                self.assertEqual(gh.posts, [])
+                self.assertEqual(G.read_grant("F1115")["plan"]["status"], "pending")
 
     def test_main_accepts_the_same_handoff_declaring_none(self):
         code, _, err = self.run_handoff("## Handoff: F1115\n\n**Scope:** x\n**Next:** Lane 2\n"
