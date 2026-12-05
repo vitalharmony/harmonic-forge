@@ -755,6 +755,27 @@ class NullTextItem(Decide):
         self.assertEqual(self.decide(path)[0], "block")
 
 
+class MalformedRecords(Decide):
+    """Post-verdict read 2: no malformed earlier record lets an unprobed command through."""
+
+    def check(self, raw: str):
+        transcript = Transcript(self.tmp)
+        path = transcript.say(block("git status"))
+        lines = Path(path).read_text().splitlines()
+        lines.insert(1, raw)
+        Path(path).write_text("\n".join(lines) + "\n")
+        self.assertEqual(self.decide(path)[0], "block")
+
+    def test_non_object_assistant_message(self):
+        self.check(json.dumps({"type": "assistant", "message": ["unexpected"]}))
+
+    def test_non_object_user_message(self):
+        self.check(json.dumps({"type": "user", "message": ["unexpected"]}))
+
+    def test_json_too_deep_to_decode(self):
+        self.check("[" * 12000 + "]" * 12000)
+
+
 class CommandsRecordSelection(Decide):
     """Post-verdict finding 4: the commands block is read from
     `last_assistant_text`, as on main (c0446917); only directive blocks read

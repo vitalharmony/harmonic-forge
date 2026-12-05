@@ -356,25 +356,29 @@ def turn_texts(transcript: str) -> list[str]:
         for raw in backstop.session_model._tail_lines(
                 transcript, chunk_size=backstop._SCAN_CHUNK_BYTES,
                 max_bytes=backstop._SCAN_MAX_BYTES):
+            # Post-verdict read 2: any malformed record (a non-object message,
+            # null or non-string text, JSON too deep to decode) is skipped, never
+            # raised: a raise here reached main()'s catch-all, which allowed the turn.
             try:
                 entry = json.loads(raw)
-            except ValueError:
+                if not isinstance(entry, dict):
+                    continue
+                if backstop._is_turn_start(entry):
+                    break
+                if entry.get("type") != "assistant" or entry.get("isSidechain"):
+                    continue
+                message = entry.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                if isinstance(content, str):
+                    texts.append(content)
+                elif isinstance(content, list):
+                    parts = [b["text"] for b in content
+                             if isinstance(b, dict) and b.get("type") == "text"
+                             and isinstance(b.get("text"), str)]
+                    if any(parts):
+                        texts.append("\n".join(parts))
+            except Exception:  # noqa: BLE001 - one bad record never ends the scan
                 continue
-            if not isinstance(entry, dict):
-                continue
-            if backstop._is_turn_start(entry):
-                break
-            if entry.get("type") != "assistant" or entry.get("isSidechain"):
-                continue
-            content = (entry.get("message") or {}).get("content")
-            if isinstance(content, str):
-                texts.append(content)
-            elif isinstance(content, list):
-                parts = [b["text"] for b in content
-                         if isinstance(b, dict) and b.get("type") == "text"
-                         and isinstance(b.get("text"), str)]
-                if any(parts):
-                    texts.append("\n".join(parts))
     except OSError:
         return []
     return texts[::-1]
