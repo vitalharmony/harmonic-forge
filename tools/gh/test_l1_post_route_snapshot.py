@@ -208,6 +208,65 @@ class Recording(TempStore):
         self.assertEqual(route_store.current(KEY)["attrs"]["path"], 1)
 
 
+class ThreatRecord(TempStore):
+    """harmonic-forge#1756 operator D12: the declared threat model, its own record."""
+
+    def test_no_record_is_not_hostile(self):
+        self.assertFalse(route_store.declared_hostile(KEY))
+
+    def test_good_faith_in_any_spelling_is_not_hostile(self):
+        for model in ("good-faith", "Good Faith", "good_faith"):
+            route_store.record_threat(KEY, model, decider="l1-post", checkpoint="handoff")
+        self.assertFalse(route_store.declared_hostile(KEY))
+
+    def test_a_missing_threat_model_is_recorded_and_not_hostile(self):
+        record = route_store.record_threat(KEY, None, decider="l1-post", checkpoint="handoff")
+        self.assertEqual((record["threat_model"], record["hostile"]), (None, False))
+        self.assertFalse(route_store.declared_hostile(KEY))
+
+    def test_any_hostile_record_is_sticky(self):
+        route_store.record_threat(KEY, "hostile-author: x", decider="l1-post", checkpoint="handoff")
+        route_store.record_threat(KEY, "good-faith", decider="l1-post", checkpoint="handoff")
+        self.assertTrue(route_store.declared_hostile(KEY))
+        lines = route_store._threat_path(KEY).read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+
+    def test_a_record_is_per_issue(self):
+        route_store.record_threat(KEY, "hostile-author", decider="l1-post", checkpoint="handoff")
+        self.assertFalse(route_store.declared_hostile(f"{REPO}#1232"))
+
+    def test_an_unreadable_or_malformed_line_raises(self):
+        for line in ("{not json\n", '["x"]\n', '{"hostile": "yes"}\n'):
+            with self.subTest(line=line):
+                path = route_store._threat_path(KEY)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(line)
+                with self.assertRaises(RuntimeError):
+                    route_store.declared_hostile(KEY)
+
+    def test_an_empty_threat_file_raises(self):
+        """Rerun finding 8: a truncated record is unreadable, not good-faith."""
+        path = route_store._threat_path(KEY)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        with self.assertRaises(RuntimeError):
+            route_store.declared_hostile(KEY)
+
+    def test_a_non_directory_component_raises_not_absent(self):
+        """Post-verdict finding 2."""
+        path = route_store._threat_path(KEY)
+        path.parent.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.write_text("a file where the folder belongs")
+        with self.assertRaises(OSError):
+            route_store.declared_hostile(KEY)
+
+    def test_the_real_store_is_refused_to_a_test_process(self):
+        with patch.object(emit, "_refuses_real_store", return_value=True):
+            with self.assertRaises(RuntimeError):
+                route_store.record_threat(KEY, "good-faith", decider="l1-post", checkpoint="handoff")
+        self.assertFalse(route_store._threat_path(KEY).exists())
+
+
 class PostedHandoff(TempStore):
     """AC2 and AC3 through `_post_kind`, with the world mocked out."""
 
@@ -279,6 +338,46 @@ class PostedHandoff(TempStore):
         with patch.object(snap, "record_snapshot", side_effect=RuntimeError("store down")):
             url, _ = self._post(_handoff(["tools/gh/l1_post.py"]), lambda *a: ("https://example.test/c", 1))
         self.assertEqual(url, "https://example.test/c")
+
+    def test_d12_a_hostile_handoff_dropped_as_looser_is_still_recorded(self):
+        """Preclose review 2 P2 through the post: path 1 in force, so the
+        hostile route (path 2) is not recorded, but its threat model is."""
+        route_store.record(KEY, gates.Route(1, "unparsed-path", "r"), "l1-post", "handoff")
+        body = _handoff(["tools/hooks/x.py"], threat="hostile-author: forged grants")
+        self._post(body, lambda *a: ("https://example.test/c", 1))
+        self.assertEqual(route_store.current(KEY)["attrs"]["path"], 1)
+        self.assertTrue(route_store.declared_hostile(KEY))
+
+    def test_d12_every_handoff_writes_one_threat_record(self):
+        self._post(_handoff(["tools/gh/l1_post.py"]), lambda *a: ("https://example.test/c", 1))
+        self._post(_handoff(["tools/gh/l1_post.py"], threat=None), lambda *a: ("https://example.test/c", 1))
+        lines = route_store._threat_path(KEY).read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertFalse(route_store.declared_hostile(KEY))
+
+    def test_d12_a_threat_record_error_refuses_the_post(self):
+        """Post-verdict finding 1: the record is written before the POST, and
+        a failed write posts nothing."""
+        posted = []
+        with patch.object(snap, "record_threat", side_effect=RuntimeError("store down")):
+            with self.assertRaises(SystemExit):
+                self._post(_handoff(["tools/gh/l1_post.py"]), lambda *a: posted.append(a) or ("u", 1))
+        self.assertEqual(posted, [])
+
+    def test_d12_a_later_step_failing_after_the_post_still_leaves_the_record(self):
+        with patch.object(post, "write_receipt", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self._post(_handoff(["tools/gh/l1_post.py"], threat="hostile-author"),
+                           lambda *a: ("https://example.test/c", 1))
+        self.assertTrue(route_store.declared_hostile(KEY))
+
+    def test_d12_a_failed_post_leaves_a_stricter_record(self):
+        def comment(*_):
+            raise SystemExit("post failed")
+
+        with self.assertRaises(SystemExit):
+            self._post(_handoff(["tools/gh/l1_post.py"], threat="hostile-author"), comment)
+        self.assertTrue(route_store.declared_hostile(KEY))
 
     def test_only_a_handoff_carries_the_line(self):
         posted = {}

@@ -253,7 +253,7 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
     `_scan_batch`, `closed_keys` (`--repo` and the bare form, whose resolved
     checkout `cwd_repo` is pinned per checkout), `ui_grant.find_record`,
     `batch_auth._slot_env` (the hook_identity -> manifest_identity credential
-    path), and the BATCH, FORCE (plain and reforge), IMC, UI, PARK and SCAN
+    path), and the BATCH, FORCE (plain, reforge and rebase), IMC, UI, PARK and SCAN
     authorizers. The IMC label reader is a stub that records the `(repo,
     number)` it is asked about (P4), compared across variants and pinned.
     `apply_project_identity('acme/forge')` is driven once per login (posting
@@ -264,8 +264,9 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
     (P5), so no `HOME`, `GIT_*`, `GH_ACCT_HOME` or `CLAUDE_*` reaches it.
 
     Each authorizer writes under its own state directory, named for its
-    `grants` entry: plain FORCE under `force/` and reforge FORCE under
-    `force_reforge/` (pitch named change 3). `force_grant.grant_path` is
+    `grants` entry: plain FORCE under `force/`, reforge FORCE under
+    `force_reforge/` (pitch named change 3) and rebase FORCE under
+    `force_rebase/` (harmonic-forge#1756). `force_grant.grant_path` is
     `<KEY>.json` for every mode and `write_pending` replaces it, so with one
     directory the reforge grant overwrote the plain one before the snapshot
     and the plain grant's bytes were never compared (kill KP2b).
@@ -357,7 +358,8 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
     #: of expand_lane_shorthand, crossed with its mode set where production
     #: declares one) that the probe drives, and the `grants` entry that drives it.
     DRIVEN = {("batch", None): "batch", ("force", "plain"): "force",
-              ("force", "reforge"): "force_reforge", ("imc", None): "imc",
+              ("force", "reforge"): "force_reforge", ("force", "rebase"): "force_rebase",
+              ("imc", None): "imc",
               ("park", None): "park", ("scan", None): "scan", ("ui", "plan"): "ui"}
     #: P7(c): the declarations the probe does not drive, each with its reason.
     NOT_DRIVEN = {
@@ -373,6 +375,9 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
     #: head a reforge line binds.
     HEAD = "c" * 40
     REFORGE = "d" * 12
+    #: The hand-resolved head a rebase line binds: all 40 hex, unreviewed
+    #: (harmonic-forge#1756).
+    REBASE = "e" * 40
 
     #: The overlay variants per checkout; V0 (absent) is implicit.
     VARIANTS = {
@@ -435,6 +440,9 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
         "force_grant.FORCE_STATE_DIR = _st / 'force_reforge'  # its own file: change 3\n"
         "out['grants']['force_reforge'] = {k: m.authorize_force(\n"
         "    'FORCE ' + k + ' reforge ' + REFORGE + ': probe', 's', '1', _now) for k in KEYS}\n"
+        "force_grant.FORCE_STATE_DIR = _st / 'force_rebase'  # its own file: harmonic-forge#1756\n"
+        "out['grants']['force_rebase'] = {k: m.authorize_force(\n"
+        "    'FORCE ' + k + ' rebase ' + REBASE + ': probe', 's', '1', _now) for k in KEYS}\n"
         "out['grants']['imc'] = {k: m.authorize_imc('BATCH ' + k + ' IMC ' + k, 's', '1',\n"
         "    label_reader=_labels, now=_now) for k in KEYS}\n"
         "out['grants']['ui'] = {k: m.authorize_ui('UI ' + k + ': probe', 's', '1', _now)\n"
@@ -447,6 +455,7 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
         "reached = {'batch': 'authorized F5',\n"
         "           'force': 'pending plain grant written for F5 at ' + HEAD[:12],\n"
         "           'force_reforge': 'pending reforge grant written for F5 at ' + REFORGE,\n"
+        "           'force_rebase': 'pending rebase grant written for F5 at ' + REBASE[:12],\n"
         "           'imc': 'waiver hook record written for F5',\n"
         "           'ui': 'pending plan grant written', 'park': 'may now be completed',\n"
         "           'scan': 'may be scanned'}\n"
@@ -476,12 +485,13 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
         "closed_keys": [[], [], [["F5", "acme/forge", 5]], []],
         "find_record": [[False, False], [False, False], [True, False]],
         "label_calls": [["acme/forge", 5]],
-        "reached": ["batch", "force", "force_reforge", "imc", "park", "scan", "ui"],
+        "reached": ["batch", "force", "force_rebase", "force_reforge", "imc", "park", "scan", "ui"],
         "identity": {"acme": "acme", "mallory": "SystemExit"},
     }
 
     #: The scratch files V0 writes: the F5 grants and their locks, nothing for Z5 or M5.
     EXPECTED_FILES = ["batch/F5.json", "batch/F5.json.lock", "force/F5.json", "force/F5.json.lock",
+                      "force_rebase/F5.json", "force_rebase/F5.json.lock",
                       "force_reforge/F5.json", "force_reforge/F5.json.lock", "imc/F5.json", "park/s/F5.json", "park/s/F5.json.lock",
                       "scan/s/F-9037c5488f26c3b7.json", "scan/s/F-9037c5488f26c3b7.json.lock",
                       "ui/F5.json", "ui/F5.json.lock"]
@@ -501,7 +511,8 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
             code = ("import sys\n"
                     f"STATE = {str(state)!r}\nLOGINS, KEYS, REPOS = "
                     f"{self.LOGINS!r}, {self.KEYS!r}, {self.REPOS!r}\n"
-                    f"HEAD, REFORGE = {self.HEAD!r}, {self.REFORGE!r}\n" + self.CODE)
+                    f"HEAD, REFORGE, REBASE = {self.HEAD!r}, {self.REFORGE!r}, {self.REBASE!r}\n"
+                    + self.CODE)
             for checkout, repo in checkouts.items():
                 overlay = repo / ".claude" / "forge.toml"
                 outputs[checkout] = {}

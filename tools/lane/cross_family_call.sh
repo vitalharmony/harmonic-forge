@@ -687,6 +687,19 @@ trap '[ -n "$keep_scratch" ] || rm -rf "$scratch"' EXIT
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 result_tmp="$(mktemp -p "$scratch")"
+# harmonic-forge#1756 post-verdict finding 5: every family reads, and the
+# ledger files, one snapshot of the brief taken now, so a brief changed or
+# removed while a reviewer runs cannot be filed as what it read. Rerun findings
+# 4 and 5: a snapshot that cannot be made, or whose bytes are not the ones the
+# binding hashed, refuses the call before any reviewer runs, through
+# abort_preflight (a process-error envelope at --out), never a bare set -e exit.
+brief_snapshot="$(mktemp -p "$scratch" 2>/dev/null)" || abort_preflight "cannot create the brief snapshot"
+cp -- "$brief" "$brief_snapshot" 2>/dev/null || abort_preflight "cannot snapshot --brief $brief"
+if [ -n "$bind_brief" ]; then
+  snap_sha="$(sha256sum -- "$brief_snapshot" 2>/dev/null | cut -d' ' -f1)" || snap_sha=""
+  [ "$snap_sha" = "$bind_brief" ] || abort_preflight "--brief $brief changed between its binding hash and its snapshot"
+fi
+brief="$brief_snapshot"
 prompt_file=""
 for family in "${targets[@]}"; do
   tmp_out="$(mktemp -p "$scratch")"
@@ -829,6 +842,25 @@ for family in "${targets[@]}"; do
   # reason `tmp_out` survives a failed preservation does not apply here.
   rm -f "$envelope_out" "$envelope_err" "$tmp_err"
 done
+
+# harmonic-forge#1756 operator D13: every call's outcome and the brief it read
+# go to the cross-family ledger, so --rebase-verdict sees a refuter's finding
+# even when its envelope is never submitted. Bounded, and never fails the call:
+# xf_ledger.py exits 0 and says on stderr when it could not write.
+# Post-verdict finding 6: it runs before --out on purpose (the ledger holds the
+# call before any caller can submit its envelope), bounded at 5 seconds of
+# local file copies; with no `timeout` on PATH it runs unbounded rather than
+# being skipped, and a kill at the bound is said on stderr.
+ledger_rc=0
+if command -v timeout >/dev/null 2>&1; then
+  timeout -s KILL 5 python3 "$script_dir/xf_ledger.py" record --envelope "$result_tmp" \
+    --brief "$brief" --issue "$issue" >/dev/null || ledger_rc=$?
+else
+  python3 "$script_dir/xf_ledger.py" record --envelope "$result_tmp" \
+    --brief "$brief" --issue "$issue" >/dev/null || ledger_rc=$?
+fi
+# Rerun finding 5: the diagnostic never aborts the call, even with stderr closed.
+[ "$ledger_rc" -eq 0 ] || { echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2; } 2>/dev/null || :
 
 if [ -n "$out" ]; then
   mkdir -p "$(dirname "$out")"

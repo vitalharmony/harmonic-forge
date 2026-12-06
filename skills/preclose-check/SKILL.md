@@ -359,6 +359,24 @@ A third pass never runs:
   env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C TZ=UTC HOME=<empty dir> XDG_CONFIG_HOME=<empty dir> GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 git $(python3 -c 'import sys; sys.path[:0] = sys.argv[1:]; import preclose_passes as p; print(" ".join("-c " + pin for pin in p._PINNED_CONFIG))' "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh") <git arguments>
   ```
 
+  **A hand-resolved rebase of a recorded head** (harmonic-forge#1756): when
+  the merge gate refuses a hand-resolved rebase (HEAD) of the issue's last
+  gate-accepted head (the last pass, forced complete included, or an earlier
+  rebase verdict; an unforced post-verdict head refuses, so force it first,
+  D28), build the same two artifact commands above with `<pass-2 head>` the
+  recorded head and `<base>` HEAD, put that diff in the cross-family brief
+  verbatim, and record with `preclose_check.py --repo <owner/repo> --issue
+  <N> --rebase-verdict --findings <file> --envelope <path> --brief <brief>
+  --own-model <model> --threat-model <good-faith|hostile-author>` plus one
+  `--resolved-path` per conflicted path and `--resolution-sha256`. The
+  brief's sha256 must be the envelope's `binding.brief_sha256`, and the brief
+  must carry the computed diff (D30). Any finding, dismissed or not, in the
+  findings file or the envelope refuses (D26): correct the resolution and
+  re-run. A hostile-author issue (the flag, any recorded pass, or the route
+  store's handoff floor, D29) needs the operator's `FORCE <KEY> rebase <full
+  sha>` grant, spent last (D25). A clean rebase refuses: the gate already
+  accepts it. The record is not a pass, and a new pass makes it stale.
+
   The post-verdict check is not a pass and never counts toward the
   cap. Until it is recorded for the final head, `--force` refuses and names
   it. A surviving finding from it goes to the operator with the `--force`

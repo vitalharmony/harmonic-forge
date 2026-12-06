@@ -542,18 +542,22 @@ _BINDING_FIX = "re-run the cross-family call with `--cwd` at the implementation 
 
 
 def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: dict | None, *,
-                           force: bool = False, post_verdict: bool = False) -> tuple[str, bool]:
+                           force: bool = False, post_verdict: bool = False,
+                           rebase: bool = False) -> tuple[str, bool]:
     """harmonic-forge#1699 AC3: refuse an envelope any record of which is not
     bound to this pass: (a) no `binding`; (b) another head; (c) another issue;
     (d) a call time before the newest recorded pass (for --post-verdict, pass
-    2's); (e) a call id already recorded. Every record carries the one call id
+    2's; for --rebase-verdict, the reviewed record's, harmonic-forge#1756);
+    (e) a call id already recorded. Every record carries the one call id
     (a `--families 3` call stamps one binding on every record).
 
     AC3(e)'s --complete --force carve-out is decided once, by the submitted
     call id (sticky-wicket PATCH): the id was recorded at this head, by a pass
     or by the current post-verdict check, and never superseded. Only then are
     (d), (e) and #1641's digest check skipped; every other envelope meets all
-    three against the whole history. Returns (call id, carve-out applies)."""
+    three against the whole history. A rebase verdict's call ids count as
+    recorded in every mode and are never carved out (harmonic-forge#1756
+    pitch N4). Returns (call id, carve-out applies)."""
     records = _envelope_records(path)
     fix = _BINDING_FIX.format(head=head_sha[:12])
     entries = preclose_passes.history(prior)
@@ -577,11 +581,19 @@ def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: di
     # carve-out ever admits it, whatever else recorded it (#1699 pass 2).
     recorded_any |= superseded
     same_head_ids -= superseded
+    rebase_calls, _digests = preclose_passes.rebase_verdict_calls(prior)
+    recorded_any |= rebase_calls
+    same_head_ids -= rebase_calls
     if post_verdict:
         current = preclose_passes.current(entries)
         stamps = [current[-1].get("completed_at")] if current else []
     else:
         stamps = [entry.get("completed_at") for entry in entries]
+    if rebase:
+        # The reviewed record is the last pass or a rebase verdict recorded
+        # after it, so its time is the newest of these.
+        accepting = preclose_passes.accepting_entry(prior) or {}
+        stamps.append(accepting.get("recorded_at"))
     times = [t for t in (_stamp_epoch(s) for s in stamps) if t is not None]
     after = max(times) if times else None
     want_issue = _normalized_issue(f"{repo}#{issue}")
@@ -649,6 +661,13 @@ def refuse_reused_envelope(prior: dict | None, digest: str, skip: bool = False) 
     is harmonic-forge#1699 AC3(e)'s carve-out, which `require_bound_envelope`
     decides by call id and the caller passes as ``skip``: the same-head
     re-record the operator's FORCE admits is not a reuse."""
+    # harmonic-forge#1756 pitch N4: a rebase verdict's envelope is recorded
+    # too, in every mode, and the carve-out never admits it.
+    if digest in preclose_passes.rebase_verdict_calls(prior)[1]:
+        raise SystemExit(
+            f"preclose-check: this cross-family envelope (sha256 {digest[:12]}) was already "
+            "recorded by the rebase verdict; a pass needs its own cross-family call. "
+            "Nothing recorded.")
     if skip:
         return
     for number, entry in enumerate(preclose_passes.history(prior), start=1):
@@ -1709,6 +1728,8 @@ def _preclose_mode(args: argparse.Namespace) -> str:
         return "gate"
     if args.post_verdict:
         return "post-verdict"
+    if getattr(args, "rebase_verdict", False):
+        return "rebase-verdict"
     if args.cluster_verdict:
         return "cluster-verdict"
     if args.complete:
@@ -1786,10 +1807,19 @@ def main() -> None:
     parser.add_argument("--post-verdict", action="store_true",
                         help="After sticky-wicket's PATCH verdict: record one cross-family refuter's "
                              "read of --base (the pass-2 head)...--head. Not a pass (harmonic-forge#838).")
+    parser.add_argument("--rebase-verdict", action="store_true",
+                        help="Record one cross-family read of a hand-resolved rebase of the last "
+                             "gate-accepted head (HEAD), so the merge gate accepts it; not a pass "
+                             "(harmonic-forge#1756). Needs --findings, --envelope, --brief, "
+                             "--own-model, --threat-model, --resolved-path and --resolution-sha256.")
+    parser.add_argument("--brief",
+                        help="With --rebase-verdict (required): the cross-family brief; its sha256 "
+                             "must be the envelope's binding.brief_sha256 and it must carry the "
+                             "resolution diff verbatim (harmonic-forge#1756, operator D30).")
     parser.add_argument("--resolved-path", action="append",
-                        help="With --post-verdict, repeatable: a path whose rebase conflict was "
-                             "resolved by hand, when --base is a hand-resolved rebase of the pass-2 "
-                             "head (harmonic-forge#1662). Needs --resolution-sha256.")
+                        help="With --post-verdict or --rebase-verdict, repeatable: a path whose "
+                             "rebase conflict was resolved by hand (harmonic-forge#1662, #1756). "
+                             "Needs --resolution-sha256.")
     parser.add_argument("--resolution-sha256",
                         help="With --resolved-path (required): the sha256 of the resolution diff "
                              "the refuter's brief carried; it must equal the computed one "
@@ -1815,11 +1845,34 @@ def main() -> None:
     parser.add_argument("--allow-repo-mismatch", action="store_true",
                         help="Permit --repo to differ from this checkout's origin remote.")
     args = parser.parse_args()
-    _caller_path.resolve_args(args, 'findings', 'envelope')  # harmonic-forge#1117 AC2
+    _caller_path.resolve_args(args, 'findings', 'envelope', 'brief')  # harmonic-forge#1117 AC2, #1756
     # harmonic-forge#1076: the preflight receipt is recorded (or required) only
     # once main()'s own argument validation has passed, just before dispatch, so
     # a no-force run this tool rejects never counts as the preflight.
-    if (args.complete or args.gate or args.post_verdict or args.cluster_verdict) and (
+    if args.rebase_verdict:
+        # harmonic-forge#1756: its own mode, never combined with another, and
+        # never --force: a hostile-author issue's grant is FORCE's `rebase` mode.
+        others = [flag for flag, on in (("--complete", args.complete), ("--gate", args.gate),
+                                        ("--post-verdict", args.post_verdict),
+                                        ("--cluster-verdict", args.cluster_verdict),
+                                        ("--force", args.force), ("--reforge", args.reforge))
+                  if on]
+        if others:
+            parser.error(f"--rebase-verdict is its own mode; drop {', '.join(others)} "
+                         "(harmonic-forge#1756)")
+        missing = [flag for flag, value in (("--findings", args.findings),
+                                            ("--envelope", args.envelope),
+                                            ("--brief", args.brief),
+                                            ("--own-model", args.own_model),
+                                            ("--resolved-path", args.resolved_path),
+                                            ("--resolution-sha256", args.resolution_sha256))
+                   if not value]
+        if missing:
+            parser.error(f"--rebase-verdict needs {', '.join(missing)} (harmonic-forge#1756)")
+    elif args.brief:
+        parser.error("--brief applies only with --rebase-verdict (harmonic-forge#1756)")
+    if (args.complete or args.gate or args.post_verdict or args.cluster_verdict
+            or args.rebase_verdict) and (
             args.arm != "auto" or args.arm_reason or args.re_enroll):
         parser.error("--arm/--arm-reason belong to the plan: the pass records the arm the plan "
                      "chose. Re-plan with --arm <arm> --arm-reason \"<why>\" (harmonic-forge#890).")
@@ -1833,8 +1886,9 @@ def main() -> None:
     # (U+0085, U+2028, U+2029), which ASCII-only checks let through.
     if args.own_model and not args.own_model.isprintable():
         parser.error("--own-model must be one line of printable text (harmonic-forge#1419)")
-    if args.resolved_path and not args.post_verdict:
-        parser.error("--resolved-path applies only with --post-verdict (harmonic-forge#1662)")
+    if args.resolved_path and not (args.post_verdict or args.rebase_verdict):
+        parser.error("--resolved-path applies only with --post-verdict or --rebase-verdict "
+                     "(harmonic-forge#1662, #1756)")
     if bool(args.resolved_path) != bool(args.resolution_sha256):
         parser.error("--resolved-path and --resolution-sha256 go together: the sha256 is of "
                      "the resolution diff the refuter's brief carried (harmonic-forge#1662, D92)")
@@ -1854,6 +1908,11 @@ def main() -> None:
             parser.error("--post-verdict is one cross-family refuter, not a panel: it takes "
                          "--cross-family-ms only")
         _finish(_isolated_mode(post_verdict, args))
+    if args.rebase_verdict:
+        if args.panel_tokens is not None or args.panel_ms is not None or args.cost_unavailable:
+            parser.error("--rebase-verdict is one cross-family refuter, not a panel: it takes "
+                         "--cross-family-ms only, for a legacy envelope")
+        _finish(_isolated_mode(rebase_verdict, args))
     if args.cluster_verdict:
         if not args.comment_url:
             parser.error("--cluster-verdict needs --comment-url")
@@ -2043,6 +2102,292 @@ def post_verdict(args: argparse.Namespace) -> int:
     if resolved is not None:
         print(f"  resolution_diff_sha256: {resolved['resolution_diff_sha256']} "
               f"({', '.join(resolved['paths'])})")
+    return 0
+
+
+#: harmonic-forge#1756 operator D26: any finding on the resolution blocks.
+REBASE_FINDING = ("preclose-check: --rebase-verdict: a finding on the resolution blocks (D26): "
+                  "{what}; correct the resolution on a new head and re-run. The refusal "
+                  "is recorded against this head (D10).")
+
+
+def envelope_finding(path: str) -> str | None:
+    """harmonic-forge#1756 pitch N1: what in the envelope itself is a finding
+    on the resolution -- a non-empty `report.findings` or a `refuted`
+    assumption on any record -- or None. A record whose report cannot be read
+    as that shape is a finding too: it cannot be shown clean."""
+    return records_finding(_envelope_records(path))
+
+
+def records_finding(records: list[dict]) -> str | None:
+    """`envelope_finding` over records already read (the D13 ledger's too)."""
+    for number, record in enumerate(records, start=1):
+        report = record.get("report")
+        if not isinstance(report, dict):
+            return f"envelope record {number} carries no readable report"
+        findings = report.get("findings", [])
+        if not isinstance(findings, list) or findings:
+            return f"envelope record {number} reports {len(findings) if isinstance(findings, list) else 'unreadable'} finding(s)"
+        assumptions = report.get("assumptions", [])
+        if not isinstance(assumptions, list):
+            return f"envelope record {number}'s assumptions are unreadable"
+        if any(isinstance(item, dict) and item.get("verdict") == "refuted" for item in assumptions):
+            return f"envelope record {number} carries a refuted verdict"
+        # harmonic-forge#1756 preclose review 1 R3: a resolution is clean only
+        # on a positive read. cross_family_call.sh rewrites an unevidenced
+        # refuted verdict to uncheckable, so anything short of every
+        # assumption confirmed is no read at all, and blocks.
+        if not assumptions or any(not isinstance(item, dict) or item.get("verdict") != "confirmed"
+                                  for item in assumptions):
+            return f"envelope record {number} does not confirm every assumption"
+    return None
+
+
+def route_declares_hostile(repo: str, issue: int) -> bool:
+    """harmonic-forge#1756 pitch N2: True when the route store's sticky record
+    of the posted handoff carries the hostile-author floor
+    (`floor_gate == "authorization"`, tools/routing/gates.py `evaluate`), or
+    when the store cannot be read or holds no event for the issue: an unread
+    or empty store demands the grant."""
+    try:
+        routing = str(Path(__file__).resolve().parents[1] / "routing")
+        if routing not in sys.path:
+            sys.path.insert(0, routing)
+        import route_store  # noqa: PLC0415
+        key = f"{repo}#{issue}"
+        # harmonic-forge#1756 preclose review 1 R1: `current()` keeps the first
+        # deep floor's gate, so an earlier correction-rework floor would mask a
+        # later hostile-author declaration. Any event whose gate or floor is the
+        # authorization gate (gates.py routes every non-good-faith threat
+        # there) declares the issue hostile.
+        # Operator D12 (preclose review 2 P2): the handoff's declared threat
+        # model is its own record, since the route events drop a looser
+        # hostile route; any hostile declaration demands the grant.
+        if route_store.declared_hostile(key):
+            return True
+        in_force = route_store.current(key)
+        events = ([in_force] if in_force else []) + list(route_store.load(key))
+        if not events:
+            # Operator D11 (preclose review 1 R1): no route recorded is not a
+            # good-faith declaration; it demands the grant like an unread store.
+            return True
+        return any((event.get("attrs") or {}).get(field) == "authorization"
+                   for event in events for field in ("gate_id", "floor_gate"))
+    except Exception:  # noqa: BLE001 -- fail closed: the grant is demanded
+        return True
+
+
+def _brief_refusal(args: argparse.Namespace, resolved: dict, head_sha: str) -> str | None:
+    """harmonic-forge#1756 operator D30: the brief's sha256 is every envelope
+    record's `binding.brief_sha256`, and its bytes carry the computed
+    resolution diff verbatim, so the refuter provably read that diff."""
+    try:
+        brief = Path(args.brief).read_bytes()
+    except OSError as exc:
+        return f"cannot read --brief {args.brief}: {exc}"
+    digest = hashlib.sha256(brief).hexdigest()
+    for number, record in enumerate(_envelope_records(args.envelope), start=1):
+        bound_brief = (record.get("binding") or {}).get("brief_sha256")
+        if bound_brief != digest:
+            return (f"envelope record {number} read a brief with sha256 "
+                    f"{str(bound_brief)[:12]}, not --brief {args.brief} ({digest[:12]})")
+    diff = preclose_passes.resolution_diff(resolved, head_sha)
+    if isinstance(diff, str):
+        return diff
+    if diff not in brief:
+        return (f"--brief {args.brief} does not carry the resolution diff verbatim "
+                f"(sha256 {resolved['resolution_diff_sha256'][:12]})")
+    return None
+
+
+def _ledger_finding(repo: str, issue: int, resolved: dict, head_sha: str) -> str | None:
+    """Operator D13: the cross-family ledger's first non-clean read of this
+    head or this resolution diff, or None. An unreadable ledger refuses
+    without recording: it is not a finding on the resolution."""
+    import xf_ledger  # noqa: PLC0415 -- tools/lane is on sys.path (xf_envelope)
+    diff = preclose_passes.resolution_diff(resolved, head_sha)
+    if isinstance(diff, str):
+        raise SystemExit(f"preclose-check: --rebase-verdict: {diff} Nothing recorded.")
+    try:
+        return xf_ledger.blocking_read(f"{repo}#{issue}", head_sha, diff, records_finding)
+    except Exception as exc:  # noqa: BLE001 -- fail closed
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict: the cross-family ledger ({xf_ledger.root()}) "
+            f"cannot be read: {type(exc).__name__}: {exc} (D13). Nothing recorded.")
+
+
+def _record_rebase_refusal(repo: str, issue: int, prior: dict | None, head_sha: str,
+                           reason: str, call_id: str, resolution_sha256: str,
+                           from_sha: str | None) -> None:
+    """Operator D10: append a refused-at-head record to the receipt, every
+    other field kept exactly as it was."""
+    receipt = dict(prior or {})
+    refusals = [item for item in (receipt.get("rebase_refusals") or []) if isinstance(item, dict)]
+    refusals.append({"sha": head_sha, "resolution_diff_sha256": resolution_sha256,
+                     "from_sha": from_sha, "reason": reason, "call_id": call_id,
+                     "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    receipt["rebase_refusals"] = refusals
+    write_receipt(repo, issue, preclose_passes.reviewed_head(prior),
+                  receipt.get("refuters", 0), status=receipt.get("status", "complete"),
+                  extra=receipt)
+
+
+@serialized_receipt
+def rebase_verdict(args: argparse.Namespace) -> int:
+    """harmonic-forge#1756: record one cross-family read of a hand-resolved
+    rebase (HEAD) of the issue's last gate-accepted head, so the merge gate
+    accepts HEAD through `preclose_passes.accepting_entry`. Every check runs
+    before anything is written; a hostile-author issue spends the operator's
+    `FORCE <KEY> rebase <sha>` grant last. Never a pass: the reviewed head,
+    status and pass history stay exactly as they were (pitch N3)."""
+    # (a)
+    require_writable(receipt_dir())
+    findings = load_findings(args.findings)
+    require_wellformed_anchors(findings)
+    require_sources(findings, post_verdict=True)
+    repo = registered_repo(args.repo)
+    if getattr(args, "threat_model", None) not in preclose_passes.THREAT_MODELS:
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict needs --threat-model "
+            f"{'|'.join(sorted(preclose_passes.THREAT_MODELS))} (got "
+            f"{getattr(args, 'threat_model', None)!r}), the handoff's **Threat model:** line "
+            "(harmonic-forge#1756, D29). Nothing recorded.")
+    head_sha = _require_repo_and_head(repo, args)
+    _require_branch_head(head_sha, args.main, "--rebase-verdict")
+    ancestry = preclose_passes.ancestry_refusal()
+    if ancestry:
+        raise SystemExit(f"preclose-check: {ancestry} Nothing recorded.")
+    # (b)
+    prior = find_receipt(repo, args.issue)
+    entry = preclose_passes.rebase_reviewed_entry(prior)
+    if entry is None:
+        raise SystemExit(f"preclose-check: --rebase-verdict: {repo}#{args.issue} has no completed "
+                         "pass to carry to a rebase. Nothing recorded.")
+    if preclose_passes.entry_identity(entry) is None:
+        raise SystemExit("preclose-check: --rebase-verdict needs a reviewed record with a change "
+                         "identity; this one predates harmonic-forge#1077. Nothing recorded.")
+    blocked = preclose_passes.close_refusal(prior)
+    if blocked:
+        raise SystemExit(f"preclose-check: --rebase-verdict: {blocked} Nothing recorded.")
+    last = preclose_passes.reviewed(prior) or {}
+    pending = preclose_passes.force_head(prior)
+    if pending and pending != last.get("sha") and pending != entry.get("sha"):
+        # Operator D28: an unforced post-verdict head is not gate-accepted.
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict: the post-verdict check's head {pending[:12]} is "
+            "not gate-accepted until the operator forces it: force it first, then "
+            "--rebase-verdict (D28). Nothing recorded.")
+    # (c) AC6
+    if preclose_passes.accepts_entry(entry, head_sha, None, args.main):
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict: {head_sha[:12]} is a clean replay: the merge gate "
+            "already accepts this head; nothing to resolve. Nothing recorded.")
+    # (d)
+    resolved = preclose_passes.resolved_rebase(entry, head_sha, head_sha, args.resolved_path,
+                                               None, args.main)
+    if isinstance(resolved, str):
+        raise SystemExit(f"preclose-check: --rebase-verdict: {resolved} Nothing recorded.")
+    given = str(getattr(args, "resolution_sha256", None) or "").strip().lower()
+    if given != resolved["resolution_diff_sha256"]:
+        raise SystemExit(
+            f"preclose-check: --resolution-sha256 {given or '(none)'} is not the sha256 of the "
+            "resolution diff. Rebuild that diff with the preclose-check skill's hand-resolved "
+            "rebase procedure, put it in the refuter's brief and pass the sha256sum of that "
+            "file (harmonic-forge#1662, D92). Nothing recorded.")
+    # Post-verdict finding 7: a refusal written before 3a2302b3 carries no
+    # resolution digest or reviewed head, so it cannot be shown to be another
+    # resolution; it blocks every rebase verdict on the issue (fail closed).
+    # Rerun finding 1: a sentinel, not None, marks "no match", so a null entry
+    # is a match (unreadable); both fields must be non-empty strings.
+    def _blocks(item: object) -> bool:
+        if not isinstance(item, dict):
+            return True
+        digest, from_sha = item.get("resolution_diff_sha256"), item.get("from_sha")
+        if not (isinstance(digest, str) and digest and isinstance(from_sha, str) and from_sha):
+            return True
+        return (item.get("sha") == head_sha
+                or (digest == resolved["resolution_diff_sha256"] and from_sha == entry.get("sha")))
+    no_match = object()
+    refused = next((item for item in ((prior or {}).get("rebase_refusals") or []) if _blocks(item)),
+                   no_match)
+    if refused is not no_match and not isinstance(refused, dict):
+        refused = {"sha": "(unreadable refusal record)", "reason": "unreadable"}
+    if refused is not no_match:
+        # Operator D10 (preclose review 1 R2): a finding on a resolution sticks
+        # to it, so a later clean call cannot record it again, under this head
+        # or an amended one carrying the same resolution of the same reviewed
+        # head (preclose review 2 P1, sticky-wicket PATCH).
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict: this resolution (refused at "
+            f"{str(refused.get('sha'))[:12]}, {refused.get('recorded_at')}) was refused for a "
+            f"finding ({refused.get('reason')}); correct the resolution (D10). Nothing recorded.")
+    identity = local_change_identity(args.main, head_sha)
+    if identity.get("merge_base_sha") != resolved["replay_base"]:
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict: {head_sha[:12]}'s merge base against {args.main} "
+            f"({str(identity.get('merge_base_sha'))[:12]}) is not the replay base "
+            f"{resolved['replay_base'][:12]} (pitch N5). Nothing recorded.")
+    # (e)
+    require_recorded_envelope(args.envelope)
+    call_id, _carve = require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
+                                             rebase=True)
+    envelope_sha = envelope_digest(args.envelope)
+    refuse_reused_envelope(prior, envelope_sha, skip=False)
+    provenance = compute_provenance(args.envelope, False, getattr(args, "own_model", None))
+    if not provenance.startswith(PROVENANCE_TRIGGERED[0]):
+        raise SystemExit("preclose-check: --rebase-verdict needs a cross-family call that ran; "
+                         f"got {provenance!r}. Retry the call; a fallback is not a read. "
+                         "Nothing recorded.")
+    brief = _brief_refusal(args, resolved, head_sha)
+    if brief:
+        raise SystemExit(f"preclose-check: --rebase-verdict: {brief} (D30). Nothing recorded.")
+    # (f) D26 and pitch N1; D10: the refusal is recorded against this head
+    what = (f"the findings file holds {len(findings)} finding(s), dismissed ones included"
+            if findings else envelope_finding(args.envelope))
+    if not what:
+        # Operator D13 (preclose review 2 P3): any other call that read this
+        # head or this resolution diff and was not all-confirmed blocks too.
+        what = _ledger_finding(repo, args.issue, resolved, head_sha)
+    if what:
+        _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id,
+                               resolved["resolution_diff_sha256"], entry.get("sha"))
+        raise SystemExit(REBASE_FINDING.format(what=what))
+    cross_ms = cross_family_ms(args)
+    # (g) D25, read per D29 and pitch N2
+    hostile = (args.threat_model == "hostile-author" or preclose_passes.recorded_hostile(prior)
+               or route_declares_hostile(repo, args.issue))
+    fields = None
+    grant = None
+    if hostile:
+        imc_refusal(repo, args.issue, "--rebase-verdict on a hostile-author issue (its FORCE "
+                    "rebase grant)")
+        require_force_grant(repo, args.issue, head_sha, "rebase")
+    fields = preclose_passes.rebase_verdict_fields(
+        prior, pass_sha=last.get("sha"), from_entry=entry, identity=identity, resolved=resolved,
+        provenance=provenance, call_id=call_id, cross_family_ms=cross_ms,
+        envelope_sha256=envelope_sha)
+    if hostile:
+        grant = reserve_force_grant(repo, args.issue, head_sha, "rebase")
+        fields["rebase_verdict"]["grant"] = grant.get("comment_url")
+    try:
+        path = write_receipt(repo, args.issue, preclose_passes.reviewed_head(prior),
+                             (prior or {}).get("refuters", 0),
+                             status=(prior or {}).get("status", "complete"), extra=fields)
+    except BaseException:
+        if grant is not None:
+            emit_force(repo, args.issue, head_sha, "rebase", 0, grant,
+                       outcome="reserved-not-recorded")
+        raise
+    if grant is not None:
+        emit_force(repo, args.issue, head_sha, "rebase", 0, grant)
+    # (h)
+    print(f"preclose-check: rebase verdict recorded for {repo}#{args.issue} at {head_sha[:12]} "
+          f"(from {str(entry.get('sha'))[:12]}); not a pass.")
+    print(f"  receipt: {path}")
+    print(f"  {provenance}")
+    print(f"  resolution_diff_sha256: {resolved['resolution_diff_sha256']} "
+          f"({', '.join(resolved['paths'])})")
+    print(f"  merge with: gh pr merge <PR> --match-head-commit {head_sha}")
     return 0
 
 

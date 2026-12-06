@@ -239,6 +239,66 @@ def _hold_floor(key: str, tier_floor: str, floor_gate: str, decider: str, **kwar
                    **{k: v for k, v in kwargs.items() if k != "reason"})
 
 
+def _threat_path(key: str) -> Path:
+    repo, number = split_key(key)
+    return emit.store_root() / "threat-models" / f"{repo.replace('/', '__')}#{number}.jsonl"
+
+
+def record_threat(key: str, threat_model: Optional[str], decider: str, checkpoint: str
+                  ) -> dict[str, Any]:
+    """harmonic-forge#1756 operator D12: append the threat model a handoff
+    declared, as its own fact. The route events keep only the strictest path,
+    so a hostile-author route (path 2) on an issue evaluated at path 1 is never
+    stored there; this record is written for every handoff whatever the route
+    did. `hostile` is gates' own reading: any set value that is not good-faith."""
+    import gates  # noqa: PLC0415
+    root = emit.store_root()
+    if emit._refuses_real_store(root):
+        raise RuntimeError("threat-model record refused: a test process may not write the real store")
+    record = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "threat_model": threat_model, "decider": decider, "checkpoint": checkpoint,
+              "hostile": gates._threat(threat_model) == gates.HOSTILE}
+    path = _threat_path(key)
+    with _route_lock(key):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    return record
+
+
+def declared_hostile(key: str) -> bool:
+    """True when any recorded handoff for `key` declared a hostile-author
+    threat model (D29: hostile is sticky). No record is False; an unreadable
+    or corrupt record raises, so a caller failing closed demands the grant."""
+    path = _threat_path(key)
+    hostile = False
+    seen = 0
+    try:
+        handle = path.open(encoding="utf-8")
+    except FileNotFoundError:
+        # Post-verdict finding 2: only a missing file is "no record"; any
+        # other error (a non-directory component, a denied read) raises.
+        return False
+    with handle:
+        for number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError as exc:
+                raise RuntimeError(f"threat-model record: unreadable line {path}:{number}") from exc
+            if not isinstance(record, dict) or not isinstance(record.get("hostile"), bool):
+                raise RuntimeError(f"threat-model record: malformed line {path}:{number}")
+            hostile = hostile or record["hostile"]
+            seen += 1
+    if not seen:
+        # Rerun finding 8: a file with no record (truncated) is unreadable.
+        raise RuntimeError(f"threat-model record: {path} holds no record")
+    return hostile
+
+
 def record(key: str, route: Route, decider: str, checkpoint: str, **kwargs) -> dict[str, Any]:
     """Append one proposed route under the per-issue lock and return the event.
 

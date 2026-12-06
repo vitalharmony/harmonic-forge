@@ -1225,5 +1225,74 @@ class RedirectDenyText(unittest.TestCase):
         self.assertIn("shell redirect", reason)
 
 
+
+class RebaseVerdictAcceptanceTests(unittest.TestCase):
+    """harmonic-forge#1756 AC1: the merge gate accepts a hand-resolved head
+    through the receipt's `rebase_verdict` while it is bound to the last
+    pass, and never once a new pass supersedes it. No git runs: H' is the
+    verdict's exact head, so acceptance is decided before any fetch."""
+
+    H, H2, NEXT = "a" * 40, "d" * 40, "e" * 40
+
+    def receipt(self) -> dict:
+        identity = {"head_sha": self.H, "merge_base_sha": "b" * 40}
+        return {"reviewed_sha": self.H, "status": "complete",
+                "pass_history": [{"sha": self.H, "change_identity": identity, "surviving": 0,
+                                  "epoch": 0, "hostile_blocking": []}],
+                "rebase_verdict": {"sha": self.H2, "pass_sha": self.H,
+                                   "change_identity": {"head_sha": self.H2,
+                                                       "merge_base_sha": "c" * 40}}}
+
+    def ok(self, receipt: dict, head: str) -> bool:
+        with mock.patch.object(hook, "_receipt", return_value=receipt):
+            return hook._preclose_receipt_ok(REPO, "1756", head, None)
+
+    def test_tc1_the_resolved_head_is_accepted_through_the_verdict(self) -> None:
+        self.assertTrue(self.ok(self.receipt(), self.H2))
+
+    def test_tc2_a_pass_recorded_after_the_verdict_makes_it_stale(self) -> None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+        import preclose_passes  # noqa: PLC0415
+        receipt = self.receipt()
+        receipt["pass_history"].append({"sha": self.NEXT, "surviving": 0, "epoch": 0,
+                                        "change_identity": {"head_sha": self.NEXT,
+                                                            "merge_base_sha": "b" * 40},
+                                        "hostile_blocking": []})
+        # The verdict is still on file (a writer that kept it), but bound to the old pass.
+        self.assertFalse(self.ok(receipt, self.H2))
+        # And `record`, the real writer of a new pass, drops it.
+        fresh = preclose_passes.record(self.receipt(), self.NEXT, None, 0)
+        self.assertNotIn("rebase_verdict", fresh)
+
+    def test_a_hostile_block_on_the_last_pass_is_never_cleared_by_a_verdict(self) -> None:
+        receipt = self.receipt()
+        receipt["pass_history"][-1]["hostile_blocking"] = ["x.py:1"]
+        self.assertFalse(self.ok(receipt, self.H2))
+
+    def test_a_verdict_with_no_identity_or_no_pass_binding_is_ignored(self) -> None:
+        for broken in ({"sha": self.H2, "pass_sha": self.H},
+                       {"sha": self.H2, "change_identity": {"head_sha": self.H2}},
+                       "not a dict"):
+            with self.subTest(broken=broken):
+                receipt = self.receipt()
+                receipt["rebase_verdict"] = broken
+                self.assertFalse(self.ok(receipt, self.H2))
+
+    def test_the_deny_text_reads_the_verdict_too(self) -> None:
+        """`_deny_text`'s own `accepting_entry` read: at the verdict's head,
+        with a hostile block on the last pass, the deny is the block alone,
+        with no run-a-pass text and no cache-clone fetch. (No writer records
+        a verdict on a blocked pass; this is the hook reading any receipt.)"""
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+        import preclose_passes  # noqa: PLC0415
+        receipt = self.receipt()
+        receipt["pass_history"][-1]["hostile_blocking"] = ["x.py:1"]
+        with mock.patch.object(hook, "_receipt", return_value=receipt), \
+                mock.patch.object(hook, "_cache_checkout", return_value=None) as fetch:
+            text = hook._deny_text(REPO, "1756", "9", self.H2)
+        self.assertEqual(text, preclose_passes.close_refusal(receipt))
+        fetch.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

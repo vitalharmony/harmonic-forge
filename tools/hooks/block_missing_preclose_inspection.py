@@ -692,7 +692,9 @@ def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | Non
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
         import preclose_passes  # noqa: PLC0415
         receipt = _receipt(repo, issue)
-        last = preclose_passes.reviewed(receipt)
+        # harmonic-forge#1756: a rebase verdict bound to that pass accepts its
+        # hand-resolved head; close_refusal still reads the last pass.
+        last = preclose_passes.accepting_entry(receipt)
         if not last:
             return False
         # harmonic-forge#1330: a hostile-author pass whose survivors are not
@@ -852,7 +854,9 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
         receipt = _receipt(repo, issue)
         blocked = preclose_passes.close_refusal(receipt)
         route = preclose_passes.route_text(receipt, repo, issue)
-        last = preclose_passes.reviewed(receipt)
+        # harmonic-forge#1756: a rebase verdict bound to that pass accepts its
+        # hand-resolved head; close_refusal still reads the last pass.
+        last = preclose_passes.accepting_entry(receipt)
         if blocked and route is None and _accepts_last(repo, head_sha, via_pr, last):
             return blocked
         if route is None:

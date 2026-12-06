@@ -94,6 +94,14 @@ def snapshot(body: str, issue_repo: str, labels: Iterable[str] = ()) -> tuple[st
         return f"Route (snapshot): unavailable — {type(exc).__name__}", None
 
 
+def record_threat(repo: str, issue: int, body: str) -> None:
+    """harmonic-forge#1756 operator D12: record the handoff's declared threat
+    model apart from the route, for every handoff. Raises on a store error;
+    the caller prints it and never raises past the post."""
+    route_store.record_threat(f"{repo}#{issue}", threat_model(body), decider="l1-post",
+                              checkpoint="handoff")
+
+
 def record_snapshot(repo: str, issue: int, route: gates.Route) -> Optional[str]:
     """Record `route` at the handoff checkpoint, tighten-only.
 
