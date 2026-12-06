@@ -3774,7 +3774,7 @@ class RebaseVerdictTests(ScratchRepo):
                    "assumptions": [{"verdict": "refuted", "evidence": "line 6"}]}
         self.refused_and_recorded("a finding on the resolution blocks (D26)", lambda: self.cli(
             brief=brief, envelope=self.envelope(brief, report=refuted)))
-        self.refused("was refused for a finding on its resolution", self.cli)
+        self.refused("this resolution (refused at", self.cli)
         self.assertFalse(self.hook_ok(twin))
 
     def test_d10_a_refusal_at_another_head_never_blocks_this_one(self) -> None:
@@ -3787,6 +3787,58 @@ class RebaseVerdictTests(ScratchRepo):
         self.cli()
         self.assertTrue(self.hook_ok(twin))
         self.assertEqual(self.receipt()["rebase_refusals"], [{"sha": "0" * 40, "reason": "elsewhere"}])
+
+    # -- preclose review 2 (issuecomment-7448734362), sticky-wicket PATCH ---
+
+    def test_p1_an_amended_head_carrying_a_refused_resolution_stays_refused(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        brief = self.brief(self.resolution(twin))
+        refuted = {"summary": "x", "findings": [],
+                   "assumptions": [{"verdict": "refuted", "evidence": "line 6"}]}
+        self.refused_and_recorded("a finding on the resolution blocks (D26)", lambda: self.cli(
+            brief=brief, envelope=self.envelope(brief, report=refuted)))
+        git("commit", "-q", "--amend", "-m", "same tree, new sha", cwd=self.repo)
+        amended = self.head()
+        self.assertNotEqual(amended, twin)
+        self.refused("this resolution (refused at", self.cli)
+        self.assertFalse(self.hook_ok(amended))
+
+    def _seed_refusal(self, **fields) -> None:
+        path = preclose.receipt_path(REPO, ISSUE)
+        body = json.loads(path.read_text())
+        body["rebase_refusals"] = [dict({"sha": "0" * 40, "reason": "elsewhere"}, **fields)]
+        path.write_text(json.dumps(body))
+
+    def test_p1_a_refusal_binds_only_the_same_resolution_of_the_same_reviewed_head(self) -> None:
+        import hashlib
+        reviewed = self.reviewed_pass()
+        twin = self.resolved_twin()
+        digest = hashlib.sha256(self.resolution(twin)).hexdigest()
+        for fields in ({"resolution_diff_sha256": digest, "from_sha": "1" * 40},
+                       {"resolution_diff_sha256": "2" * 64, "from_sha": reviewed}):
+            with self.subTest(fields=fields):
+                self._seed_refusal(**fields)
+                self.cli()
+                self.assertTrue(self.hook_ok(twin))
+                body = json.loads(preclose.receipt_path(REPO, ISSUE).read_text())
+                body.pop("rebase_verdict")
+                preclose.receipt_path(REPO, ISSUE).write_text(json.dumps(body))
+        self._seed_refusal(resolution_diff_sha256=digest, from_sha=reviewed)
+        self.refused("this resolution (refused at", self.cli)
+
+    def test_p4_a_later_good_faith_route_never_hides_an_earlier_hostile_one(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        route_store, Route, key = self._route()
+        route_store.record(key, Route(2, "authorization", "hostile-author threat model"),
+                           decider="l1-post", checkpoint="handoff")
+        route_store.record(key, Route(2, "te-label", "tooling-exception label"),
+                           decider="l1-post", checkpoint="handoff")
+        # current() now reports the newest route, te-label, with no floor: only
+        # the history read sees the earlier authorization gate.
+        self.assertEqual(route_store.current(key)["attrs"].get("gate_id"), "te-label")
+        self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
 
     def test_d11_no_route_recorded_demands_the_grant(self) -> None:
         self.reviewed_pass()

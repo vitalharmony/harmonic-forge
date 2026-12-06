@@ -2191,12 +2191,14 @@ def _brief_refusal(args: argparse.Namespace, resolved: dict, head_sha: str) -> s
 
 
 def _record_rebase_refusal(repo: str, issue: int, prior: dict | None, head_sha: str,
-                           reason: str, call_id: str) -> None:
+                           reason: str, call_id: str, resolution_sha256: str,
+                           from_sha: str | None) -> None:
     """Operator D10: append a refused-at-head record to the receipt, every
     other field kept exactly as it was."""
     receipt = dict(prior or {})
     refusals = [item for item in (receipt.get("rebase_refusals") or []) if isinstance(item, dict)]
-    refusals.append({"sha": head_sha, "reason": reason, "call_id": call_id,
+    refusals.append({"sha": head_sha, "resolution_diff_sha256": resolution_sha256,
+                     "from_sha": from_sha, "reason": reason, "call_id": call_id,
                      "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
     receipt["rebase_refusals"] = refusals
     write_receipt(repo, issue, preclose_passes.reviewed_head(prior),
@@ -2241,15 +2243,6 @@ def rebase_verdict(args: argparse.Namespace) -> int:
     blocked = preclose_passes.close_refusal(prior)
     if blocked:
         raise SystemExit(f"preclose-check: --rebase-verdict: {blocked} Nothing recorded.")
-    refused = next((item for item in ((prior or {}).get("rebase_refusals") or [])
-                    if isinstance(item, dict) and item.get("sha") == head_sha), None)
-    if refused is not None:
-        # Operator D10 (preclose review 1 R2): a finding on a resolution sticks
-        # to its head, so a later clean call cannot record the same resolution.
-        raise SystemExit(
-            f"preclose-check: --rebase-verdict: {head_sha[:12]} was refused for a finding on "
-            f"its resolution at {refused.get('recorded_at')} ({refused.get('reason')}); "
-            "correct the resolution on a new head (D10). Nothing recorded.")
     last = preclose_passes.reviewed(prior) or {}
     pending = preclose_passes.force_head(prior)
     if pending and pending != last.get("sha") and pending != entry.get("sha"):
@@ -2275,6 +2268,20 @@ def rebase_verdict(args: argparse.Namespace) -> int:
             "resolution diff. Rebuild that diff with the preclose-check skill's hand-resolved "
             "rebase procedure, put it in the refuter's brief and pass the sha256sum of that "
             "file (harmonic-forge#1662, D92). Nothing recorded.")
+    refused = next((item for item in ((prior or {}).get("rebase_refusals") or [])
+                    if isinstance(item, dict) and (
+                        item.get("sha") == head_sha
+                        or (item.get("resolution_diff_sha256") == resolved["resolution_diff_sha256"]
+                            and item.get("from_sha") == entry.get("sha")))), None)
+    if refused is not None:
+        # Operator D10 (preclose review 1 R2): a finding on a resolution sticks
+        # to it, so a later clean call cannot record it again, under this head
+        # or an amended one carrying the same resolution of the same reviewed
+        # head (preclose review 2 P1, sticky-wicket PATCH).
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict: this resolution (refused at "
+            f"{str(refused.get('sha'))[:12]}, {refused.get('recorded_at')}) was refused for a "
+            f"finding ({refused.get('reason')}); correct the resolution (D10). Nothing recorded.")
     identity = local_change_identity(args.main, head_sha)
     if identity.get("merge_base_sha") != resolved["replay_base"]:
         raise SystemExit(
@@ -2299,7 +2306,8 @@ def rebase_verdict(args: argparse.Namespace) -> int:
     what = (f"the findings file holds {len(findings)} finding(s), dismissed ones included"
             if findings else envelope_finding(args.envelope))
     if what:
-        _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id)
+        _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id,
+                               resolved["resolution_diff_sha256"], entry.get("sha"))
         raise SystemExit(REBASE_FINDING.format(what=what))
     cross_ms = cross_family_ms(args)
     # (g) D25, read per D29 and pitch N2
