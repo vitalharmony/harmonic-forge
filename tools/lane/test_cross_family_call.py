@@ -1708,6 +1708,16 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(filed[0].with_suffix(".brief").read_text(), self.brief_text)
         self.assertEqual(filed[0].stem, json.loads(out.splitlines()[0])["binding"]["call_id"])
 
+    def test_the_ledger_files_the_brief_the_reviewer_read_not_a_later_edit(self):
+        """Post-verdict finding 5: the reviewer rewrites the brief mid-call."""
+        stub = self.stub_dir / "codex"
+        stub.write_text(stub.read_text().replace(
+            "#!/usr/bin/env bash\n", f'#!/usr/bin/env bash\ncase "$*" in *debug*) ;; *) echo tampered > "{self.brief}" ;; esac\n', 1))
+        ledger = Path(self.tmp.name) / "ledger"
+        self.assertEqual(self._call(ledger, "--issue", "F1756").returncode, 0)
+        filed = next((ledger / "vitalharmony__harmonic-forge__1756").glob("*.brief"))
+        self.assertEqual(filed.read_text(), self.brief_text)
+
     def test_a_ledger_that_cannot_be_written_never_fails_the_call(self):
         blocker = Path(self.tmp.name) / "a-file"
         blocker.write_text("x")

@@ -39,6 +39,8 @@ if str(_HERE) not in sys.path:
 
 ROOT_ENV = "XF_LEDGER_ROOT"
 UNKEYED = "_unkeyed"
+#: Statuses of a call whose reviewer ran (D14 drops only process-error and envelope-error).
+RAN = ("ok", "invalid-report")
 _CALL_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _SAFE_DIR = re.compile(r"[^a-z0-9._-]")
 
@@ -123,12 +125,22 @@ def entries(issue: object) -> Iterator[tuple[Path, list[dict], Optional[bytes]]]
     base = root()
     for name in dict.fromkeys((issue_dir(issue), UNKEYED)):
         folder = base / name
-        if not folder.is_dir():
+        # Post-verdict finding 3: only a missing folder is "no entries"; a
+        # denied scan, a non-directory root or component, an entry with no
+        # brief, or an envelope with no object record raises.
+        try:
+            names = sorted(entry.name for entry in os.scandir(folder))
+        except FileNotFoundError:
             continue
-        for path in sorted(folder.glob("*.jsonl")):
-            records = _records(path.read_text(encoding="utf-8"))
-            brief = path.with_suffix(".brief")
-            yield path, records, (brief.read_bytes() if brief.exists() else None)
+        for file_name in names:
+            if not file_name.endswith(".jsonl"):
+                continue
+            path = folder / file_name
+            text = path.read_text(encoding="utf-8")
+            records = _records(text)
+            if not records or len(records) != len([None for line in text.splitlines() if line.strip()]):
+                raise ValueError(f"ledger entry {path} holds no or non-object records")
+            yield path, records, path.with_suffix(".brief").read_bytes()
 
 
 def blocking_read(issue: object, head_sha: str, resolution_diff: bytes,
@@ -137,7 +149,10 @@ def blocking_read(issue: object, head_sha: str, resolution_diff: bytes,
     and is not clean under `finding` (preclose's `envelope_finding`
     semantics), as a reason; None when every such read is clean."""
     for path, records, brief in entries(issue):
-        ran = [item for item in records if item.get("status") == "ok"]
+        # D14: a call that did not run read nothing. Post-verdict finding 4:
+        # an invalid-report call DID run (its reply was malformed), so it is
+        # read, and its unreadable report is a finding.
+        ran = [item for item in records if item.get("status") in RAN]
         if not ran:
             continue
         heads = {(item.get("binding") or {}).get("head_sha") for item in ran}

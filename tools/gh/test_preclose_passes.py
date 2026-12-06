@@ -3783,11 +3783,27 @@ class RebaseVerdictTests(ScratchRepo):
         twin = self.resolved_twin()
         path = preclose.receipt_path(REPO, ISSUE)
         body = json.loads(path.read_text())
-        body["rebase_refusals"] = [{"sha": "0" * 40, "reason": "elsewhere"}]
+        other = {"sha": "0" * 40, "reason": "elsewhere", "resolution_diff_sha256": "2" * 64,
+                 "from_sha": "1" * 40}
+        body["rebase_refusals"] = [other]
         path.write_text(json.dumps(body))
         self.cli()
         self.assertTrue(self.hook_ok(twin))
-        self.assertEqual(self.receipt()["rebase_refusals"], [{"sha": "0" * 40, "reason": "elsewhere"}])
+        self.assertEqual(self.receipt()["rebase_refusals"], [other])
+
+    def test_f7_a_refusal_with_no_resolution_fields_blocks_every_rebase_verdict(self) -> None:
+        """Post-verdict finding 7: a pre-3a2302b3 refusal cannot be shown to
+        be another resolution, so it blocks (fail closed)."""
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        for legacy in ({"sha": "0" * 40, "reason": "old"}, "not a record"):
+            with self.subTest(legacy=legacy):
+                path = preclose.receipt_path(REPO, ISSUE)
+                body = json.loads(path.read_text())
+                body["rebase_refusals"] = [legacy]
+                path.write_text(json.dumps(body))
+                self.refused("this resolution (refused at", self.cli)
+                self.assertFalse(self.hook_ok(twin))
 
     # -- preclose review 2 (issuecomment-7448734362), sticky-wicket PATCH ---
 

@@ -113,9 +113,30 @@ class Ledger(unittest.TestCase):
         self.assertIsNone(self.blocking())
 
     def test_a_call_that_did_not_run_is_no_finding(self):
-        for status in ("process-error", "invalid-report", "envelope-error"):
+        for status in ("process-error", "envelope-error"):
             self.call(status=status, report=None)
         self.assertIsNone(self.blocking())
+
+    def test_an_invalid_report_ran_and_blocks(self):
+        """Post-verdict finding 4: the reviewer ran; its malformed reply is a finding."""
+        self.call(status="invalid-report", report=None)
+        self.assertIn("read this head", self.blocking() or "")
+
+    def test_an_incomplete_entry_or_unreadable_folder_raises(self):
+        """Post-verdict finding 3."""
+        path = self.call()
+        path.with_suffix(".brief").unlink()
+        with self.assertRaises(OSError):
+            self.blocking()
+        for text in ("", "null\n", '["x"]\n'):
+            with self.subTest(text=text):
+                path.with_suffix(".brief").write_bytes(b"b")
+                path.write_text(text)
+                with self.assertRaises(ValueError):
+                    self.blocking()
+        with patch.dict(os.environ, {xf_ledger.ROOT_ENV: "/dev/null"}):
+            with self.assertRaises(OSError):
+                self.blocking()
 
     def test_a_read_of_another_head_and_another_diff_never_blocks(self):
         self.call(head=OTHER, report=REFUTED, brief=b"some other diff")

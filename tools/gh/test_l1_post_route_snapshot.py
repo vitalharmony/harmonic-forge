@@ -244,6 +244,14 @@ class ThreatRecord(TempStore):
                 with self.assertRaises(RuntimeError):
                     route_store.declared_hostile(KEY)
 
+    def test_a_non_directory_component_raises_not_absent(self):
+        """Post-verdict finding 2."""
+        path = route_store._threat_path(KEY)
+        path.parent.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.write_text("a file where the folder belongs")
+        with self.assertRaises(OSError):
+            route_store.declared_hostile(KEY)
+
     def test_the_real_store_is_refused_to_a_test_process(self):
         with patch.object(emit, "_refuses_real_store", return_value=True):
             with self.assertRaises(RuntimeError):
@@ -339,18 +347,29 @@ class PostedHandoff(TempStore):
         self.assertEqual(len(lines), 2)
         self.assertFalse(route_store.declared_hostile(KEY))
 
-    def test_d12_a_threat_record_error_after_the_post_never_raises(self):
+    def test_d12_a_threat_record_error_refuses_the_post(self):
+        """Post-verdict finding 1: the record is written before the POST, and
+        a failed write posts nothing."""
+        posted = []
         with patch.object(snap, "record_threat", side_effect=RuntimeError("store down")):
-            url, _ = self._post(_handoff(["tools/gh/l1_post.py"]), lambda *a: ("https://example.test/c", 1))
-        self.assertEqual(url, "https://example.test/c")
+            with self.assertRaises(SystemExit):
+                self._post(_handoff(["tools/gh/l1_post.py"]), lambda *a: posted.append(a) or ("u", 1))
+        self.assertEqual(posted, [])
 
-    def test_d12_a_failed_post_records_no_threat_model(self):
+    def test_d12_a_later_step_failing_after_the_post_still_leaves_the_record(self):
+        with patch.object(post, "write_receipt", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self._post(_handoff(["tools/gh/l1_post.py"], threat="hostile-author"),
+                           lambda *a: ("https://example.test/c", 1))
+        self.assertTrue(route_store.declared_hostile(KEY))
+
+    def test_d12_a_failed_post_leaves_a_stricter_record(self):
         def comment(*_):
             raise SystemExit("post failed")
 
         with self.assertRaises(SystemExit):
             self._post(_handoff(["tools/gh/l1_post.py"], threat="hostile-author"), comment)
-        self.assertFalse(route_store._threat_path(KEY).exists())
+        self.assertTrue(route_store.declared_hostile(KEY))
 
     def test_only_a_handoff_carries_the_line(self):
         posted = {}

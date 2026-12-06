@@ -2294,11 +2294,17 @@ def rebase_verdict(args: argparse.Namespace) -> int:
             "resolution diff. Rebuild that diff with the preclose-check skill's hand-resolved "
             "rebase procedure, put it in the refuter's brief and pass the sha256sum of that "
             "file (harmonic-forge#1662, D92). Nothing recorded.")
+    # Post-verdict finding 7: a refusal written before 3a2302b3 carries no
+    # resolution digest or reviewed head, so it cannot be shown to be another
+    # resolution; it blocks every rebase verdict on the issue (fail closed).
     refused = next((item for item in ((prior or {}).get("rebase_refusals") or [])
-                    if isinstance(item, dict) and (
+                    if not isinstance(item, dict) or (
                         item.get("sha") == head_sha
+                        or not item.get("resolution_diff_sha256") or not item.get("from_sha")
                         or (item.get("resolution_diff_sha256") == resolved["resolution_diff_sha256"]
                             and item.get("from_sha") == entry.get("sha")))), None)
+    if refused is not None and not isinstance(refused, dict):
+        refused = {"sha": "(unreadable refusal record)", "reason": "unreadable"}
     if refused is not None:
         # Operator D10 (preclose review 1 R2): a finding on a resolution sticks
         # to it, so a later clean call cannot record it again, under this head

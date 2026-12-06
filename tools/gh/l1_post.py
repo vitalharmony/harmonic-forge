@@ -3862,6 +3862,17 @@ def _post_kind(
             route_store.record_floor(f"{repo}#{issue}", "deep", "correction-rework", decider="l1-post")
         except Exception as exc:
             print(f"[route] correction-rework floor not recorded: {type(exc).__name__}: {exc}")
+    if kind == "handoff":
+        # harmonic-forge#1756 D12, post-verdict finding 1: the declared threat
+        # model is written before the POST, like the correction-rework floor
+        # above, so no later step can leave a posted handoff unrecorded. A
+        # failed write refuses the post; a POST that then fails leaves a
+        # record, which only makes --rebase-verdict stricter.
+        try:
+            _route_snapshot.record_threat(repo, issue, body)
+        except Exception as exc:
+            fail(f"the handoff's threat model could not be recorded ({type(exc).__name__}: {exc}); "
+                 "nothing posted (harmonic-forge#1756 D12)")
     ci_outage.reserve(repo, issue, sha, checks, fail)  # harmonic-forge#1565: consume, then post
     url, comment_id = comment_body(repo, issue, body.rstrip("\n") + footer)
     if attempt is not None:
@@ -3914,11 +3925,6 @@ def _post_kind(
         except Exception as exc:
             print(f"[route] handoff snapshot not recorded: {type(exc).__name__}: {exc}")
     if kind == "handoff":
-        # harmonic-forge#1756 D12: the declared threat model, its own record.
-        try:
-            _route_snapshot.record_threat(repo, issue, body)
-        except Exception as exc:
-            print(f"[route] handoff threat model not recorded: {type(exc).__name__}: {exc}")
         _discharge_handoff_owed(repo, issue)
     if attempt is not None:
         attempt["emitted"] = True

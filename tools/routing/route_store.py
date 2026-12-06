@@ -273,10 +273,14 @@ def declared_hostile(key: str) -> bool:
     threat model (D29: hostile is sticky). No record is False; an unreadable
     or corrupt record raises, so a caller failing closed demands the grant."""
     path = _threat_path(key)
-    if not path.exists():
-        return False
     hostile = False
-    with path.open(encoding="utf-8") as handle:
+    try:
+        handle = path.open(encoding="utf-8")
+    except FileNotFoundError:
+        # Post-verdict finding 2: only a missing file is "no record"; any
+        # other error (a non-directory component, a denied read) raises.
+        return False
+    with handle:
         for number, line in enumerate(handle, 1):
             if not line.strip():
                 continue

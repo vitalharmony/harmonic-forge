@@ -687,6 +687,12 @@ trap '[ -n "$keep_scratch" ] || rm -rf "$scratch"' EXIT
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 result_tmp="$(mktemp -p "$scratch")"
+# harmonic-forge#1756 post-verdict finding 5: every family reads, and the
+# ledger files, one snapshot of the brief taken now, so a brief changed or
+# removed while a reviewer runs cannot be filed as what it read. A failed copy
+# keeps the original path; the call is never refused for it.
+brief_snapshot="$(mktemp -p "$scratch")"
+if cp -- "$brief" "$brief_snapshot" 2>/dev/null; then brief="$brief_snapshot"; fi
 prompt_file=""
 for family in "${targets[@]}"; do
   tmp_out="$(mktemp -p "$scratch")"
@@ -834,10 +840,19 @@ done
 # go to the cross-family ledger, so --rebase-verdict sees a refuter's finding
 # even when its envelope is never submitted. Bounded, and never fails the call:
 # xf_ledger.py exits 0 and says on stderr when it could not write.
+# Post-verdict finding 6: it runs before --out on purpose (the ledger holds the
+# call before any caller can submit its envelope), bounded at 5 seconds of
+# local file copies; with no `timeout` on PATH it runs unbounded rather than
+# being skipped, and a kill at the bound is said on stderr.
+ledger_rc=0
 if command -v timeout >/dev/null 2>&1; then
-  timeout -s KILL 10 python3 "$script_dir/xf_ledger.py" record --envelope "$result_tmp" \
-    --brief "$brief" --issue "$issue" >/dev/null || true
+  timeout -s KILL 5 python3 "$script_dir/xf_ledger.py" record --envelope "$result_tmp" \
+    --brief "$brief" --issue "$issue" >/dev/null || ledger_rc=$?
+else
+  python3 "$script_dir/xf_ledger.py" record --envelope "$result_tmp" \
+    --brief "$brief" --issue "$issue" >/dev/null || ledger_rc=$?
 fi
+[ "$ledger_rc" -eq 0 ] || echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2
 
 if [ -n "$out" ]; then
   mkdir -p "$(dirname "$out")"
