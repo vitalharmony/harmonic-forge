@@ -2155,6 +2155,11 @@ def route_declares_hostile(repo: str, issue: int) -> bool:
         # later hostile-author declaration. Any event whose gate or floor is the
         # authorization gate (gates.py routes every non-good-faith threat
         # there) declares the issue hostile.
+        # Operator D12 (preclose review 2 P2): the handoff's declared threat
+        # model is its own record, since the route events drop a looser
+        # hostile route; any hostile declaration demands the grant.
+        if route_store.declared_hostile(key):
+            return True
         in_force = route_store.current(key)
         events = ([in_force] if in_force else []) + list(route_store.load(key))
         if not events:

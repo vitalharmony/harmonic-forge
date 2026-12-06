@@ -3914,6 +3914,11 @@ def _post_kind(
         except Exception as exc:
             print(f"[route] handoff snapshot not recorded: {type(exc).__name__}: {exc}")
     if kind == "handoff":
+        # harmonic-forge#1756 D12: the declared threat model, its own record.
+        try:
+            _route_snapshot.record_threat(repo, issue, body)
+        except Exception as exc:
+            print(f"[route] handoff threat model not recorded: {type(exc).__name__}: {exc}")
         _discharge_handoff_owed(repo, issue)
     if attempt is not None:
         attempt["emitted"] = True
