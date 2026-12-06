@@ -830,6 +830,15 @@ for family in "${targets[@]}"; do
   rm -f "$envelope_out" "$envelope_err" "$tmp_err"
 done
 
+# harmonic-forge#1756 operator D13: every call's outcome and the brief it read
+# go to the cross-family ledger, so --rebase-verdict sees a refuter's finding
+# even when its envelope is never submitted. Bounded, and never fails the call:
+# xf_ledger.py exits 0 and says on stderr when it could not write.
+if command -v timeout >/dev/null 2>&1; then
+  timeout -s KILL 10 python3 "$script_dir/xf_ledger.py" record --envelope "$result_tmp" \
+    --brief "$brief" --issue "$issue" >/dev/null || true
+fi
+
 if [ -n "$out" ]; then
   mkdir -p "$(dirname "$out")"
   tmp_out_record="$(mktemp "${out}.tmp.XXXXXX")"

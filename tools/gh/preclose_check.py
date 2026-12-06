@@ -2116,7 +2116,12 @@ def envelope_finding(path: str) -> str | None:
     on the resolution -- a non-empty `report.findings` or a `refuted`
     assumption on any record -- or None. A record whose report cannot be read
     as that shape is a finding too: it cannot be shown clean."""
-    for number, record in enumerate(_envelope_records(path), start=1):
+    return records_finding(_envelope_records(path))
+
+
+def records_finding(records: list[dict]) -> str | None:
+    """`envelope_finding` over records already read (the D13 ledger's too)."""
+    for number, record in enumerate(records, start=1):
         report = record.get("report")
         if not isinstance(report, dict):
             return f"envelope record {number} carries no readable report"
@@ -2193,6 +2198,22 @@ def _brief_refusal(args: argparse.Namespace, resolved: dict, head_sha: str) -> s
         return (f"--brief {args.brief} does not carry the resolution diff verbatim "
                 f"(sha256 {resolved['resolution_diff_sha256'][:12]})")
     return None
+
+
+def _ledger_finding(repo: str, issue: int, resolved: dict, head_sha: str) -> str | None:
+    """Operator D13: the cross-family ledger's first non-clean read of this
+    head or this resolution diff, or None. An unreadable ledger refuses
+    without recording: it is not a finding on the resolution."""
+    import xf_ledger  # noqa: PLC0415 -- tools/lane is on sys.path (xf_envelope)
+    diff = preclose_passes.resolution_diff(resolved, head_sha)
+    if isinstance(diff, str):
+        raise SystemExit(f"preclose-check: --rebase-verdict: {diff} Nothing recorded.")
+    try:
+        return xf_ledger.blocking_read(f"{repo}#{issue}", head_sha, diff, records_finding)
+    except Exception as exc:  # noqa: BLE001 -- fail closed
+        raise SystemExit(
+            f"preclose-check: --rebase-verdict: the cross-family ledger ({xf_ledger.root()}) "
+            f"cannot be read: {type(exc).__name__}: {exc} (D13). Nothing recorded.")
 
 
 def _record_rebase_refusal(repo: str, issue: int, prior: dict | None, head_sha: str,
@@ -2310,6 +2331,10 @@ def rebase_verdict(args: argparse.Namespace) -> int:
     # (f) D26 and pitch N1; D10: the refusal is recorded against this head
     what = (f"the findings file holds {len(findings)} finding(s), dismissed ones included"
             if findings else envelope_finding(args.envelope))
+    if not what:
+        # Operator D13 (preclose review 2 P3): any other call that read this
+        # head or this resolution diff and was not all-confirmed blocks too.
+        what = _ledger_finding(repo, args.issue, resolved, head_sha)
     if what:
         _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id,
                                resolved["resolution_diff_sha256"], entry.get("sha"))

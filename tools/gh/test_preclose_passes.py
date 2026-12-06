@@ -3423,7 +3423,8 @@ class RebaseVerdictTests(ScratchRepo):
         git("checkout", "-q", "main", cwd=self.repo)
         git("merge", "-q", "--ff-only", "base", cwd=self.repo)
         # The route store is read (pitch N2): a temp store, never the operator's.
-        store = patch.dict(os.environ, {"HARMONIC_FORGE_TELEMETRY_STORE": tempfile.mkdtemp()})
+        store = patch.dict(os.environ, {"HARMONIC_FORGE_TELEMETRY_STORE": tempfile.mkdtemp(),
+                                        "XF_LEDGER_ROOT": tempfile.mkdtemp()})
         store.start()
         self.addCleanup(store.stop)
         # Operator D11: no route recorded demands the grant, so every case
@@ -3888,6 +3889,63 @@ class RebaseVerdictTests(ScratchRepo):
         with route_store._threat_path(key).open("a", encoding="utf-8") as handle:
             handle.write("{not json\n")
         self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
+    # -- operator D13 (issuecomment-7448900564): the cross-family ledger -----
+
+    def _ledger_call(self, *, head: str, brief: bytes, report: dict, status: str = "ok",
+                     issue: str = f"{REPO}#{ISSUE}") -> Path:
+        sys.path.insert(0, str(HERE.parent / "lane"))
+        import xf_ledger  # noqa: PLC0415
+        self._ledger_calls = getattr(self, "_ledger_calls", 0) + 1
+        work = Path(tempfile.mkdtemp())
+        record = {"family": "codex", "status": status, "report": report,
+                  "binding": {"head_sha": head, "issue": issue,
+                              "call_id": f"00000000-0000-4000-8000-{self._ledger_calls:012d}"}}
+        (work / "env.jsonl").write_text(json.dumps(record) + "\n")
+        (work / "brief.md").write_bytes(brief)
+        return xf_ledger.record(work / "env.jsonl", work / "brief.md", issue)
+
+    REFUTED = {"summary": "x", "findings": [],
+               "assumptions": [{"verdict": "refuted", "evidence": "line 6"}]}
+
+    def test_d13_a_discarded_non_clean_read_of_this_head_blocks_and_is_recorded(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        self._ledger_call(head=twin, brief=b"another brief", report=self.REFUTED)
+        self.refused_and_recorded("read this head", self.cli)
+        self.assertFalse(self.hook_ok(twin))
+
+    def test_d13_a_non_clean_read_of_this_resolution_at_another_head_blocks(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        diff = self.resolution(twin)
+        self._ledger_call(head="0" * 40, brief=b"preamble\n" + diff, report=self.REFUTED)
+        self.refused_and_recorded("read this resolution diff", self.cli)
+
+    def test_d13_a_findings_list_on_a_discarded_read_blocks(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        self._ledger_call(head=twin, brief=b"b", report={"summary": "x", "findings": [{"t": "x"}],
+                                                         "assumptions": [{"verdict": "confirmed"}]})
+        self.refused_and_recorded("read this head", self.cli)
+
+    def test_d13_clean_reads_and_reads_that_did_not_run_never_block(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        self._ledger_call(head=twin, brief=b"b", report={
+            "summary": "x", "findings": [], "assumptions": [{"verdict": "confirmed"}]})
+        self._ledger_call(head=twin, brief=b"b", report=None, status="process-error")
+        self._ledger_call(head="0" * 40, brief=b"unrelated", report=self.REFUTED)
+        self.cli()
+        self.assertTrue(self.hook_ok(twin))
+
+    def test_d13_an_unreadable_ledger_refuses_without_recording(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        self._ledger_call(head=twin, brief=b"b", report=self.REFUTED).write_text("{not json")
+        self.refused("the cross-family ledger", self.cli)
+        self.assertFalse((self.receipt() or {}).get("rebase_refusals"))
+        self.assertFalse(self.hook_ok(twin))
 
     def test_d11_no_route_recorded_demands_the_grant(self) -> None:
         self.reviewed_pass()

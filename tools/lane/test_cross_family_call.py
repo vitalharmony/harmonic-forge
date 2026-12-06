@@ -61,6 +61,8 @@ def setUpModule() -> None:  # noqa: N802
     os.environ["HARMONIC_FORGE_MODEL_CACHE_DIR"] = str(seed_cache(root / "model-catalog"))
     os.environ["HARMONIC_FORGE_TELEMETRY_STORE"] = str(root / "telemetry")
     os.environ["HARMONIC_FORGE_TESTING"] = "1"
+    # harmonic-forge#1756 D13: every call this suite makes files a ledger entry.
+    os.environ["XF_LEDGER_ROOT"] = str(root / "xf-ledger")
     os.environ.pop("CROSS_FAMILY_VERIFY_MODEL", None)
 
 
@@ -1675,6 +1677,44 @@ class StdinPromptTests(unittest.TestCase):
     def test_claude_prompt_on_stdin(self) -> None:
         self._assert_prompt_on_stdin("claude", self._run("codex", "2", "claude"))
 
+
+
+class LedgerTests(unittest.TestCase):
+    """harmonic-forge#1756 operator D13: every call is filed in the
+    cross-family ledger with the brief it read, and the ledger never fails
+    the call. Reuses StdinPromptTests' stubs, not its tests."""
+
+    BRIEF_BYTES = 4096
+    REPLY = StdinPromptTests.REPLY
+    setUp = StdinPromptTests.setUp
+
+    def _call(self, ledger: Path, *extra: str) -> subprocess.CompletedProcess:
+        env = dict(os.environ, PATH=f"{self.stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                   XF_LEDGER_ROOT=str(ledger))
+        return subprocess.run(
+            ["bash", str(SCRIPT), "--caller", "claude", "--families", "2", "--posture", "read-only",
+             "--brief", str(self.brief), "--cwd", str(self.cwd),
+             "--out", str(Path(self.tmp.name) / "out.jsonl"), *extra],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+
+    def test_a_call_is_filed_under_its_issue_with_its_brief(self):
+        ledger = Path(self.tmp.name) / "ledger"
+        result = self._call(ledger, "--issue", "F1756")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        filed = list((ledger / "vitalharmony__harmonic-forge__1756").glob("*.jsonl"))
+        self.assertEqual(len(filed), 1)
+        out = (Path(self.tmp.name) / "out.jsonl").read_text()
+        self.assertEqual(filed[0].read_text(), out)
+        self.assertEqual(filed[0].with_suffix(".brief").read_text(), self.brief_text)
+        self.assertEqual(filed[0].stem, json.loads(out.splitlines()[0])["binding"]["call_id"])
+
+    def test_a_ledger_that_cannot_be_written_never_fails_the_call(self):
+        blocker = Path(self.tmp.name) / "a-file"
+        blocker.write_text("x")
+        result = self._call(blocker / "ledger", "--issue", "F1756")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ledger not written", result.stderr)
+        self.assertTrue((Path(self.tmp.name) / "out.jsonl").read_text().strip())
 
 
 class ClaudeExtractorByTypeTests(unittest.TestCase):
