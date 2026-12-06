@@ -2297,15 +2297,22 @@ def rebase_verdict(args: argparse.Namespace) -> int:
     # Post-verdict finding 7: a refusal written before 3a2302b3 carries no
     # resolution digest or reviewed head, so it cannot be shown to be another
     # resolution; it blocks every rebase verdict on the issue (fail closed).
-    refused = next((item for item in ((prior or {}).get("rebase_refusals") or [])
-                    if not isinstance(item, dict) or (
-                        item.get("sha") == head_sha
-                        or not item.get("resolution_diff_sha256") or not item.get("from_sha")
-                        or (item.get("resolution_diff_sha256") == resolved["resolution_diff_sha256"]
-                            and item.get("from_sha") == entry.get("sha")))), None)
-    if refused is not None and not isinstance(refused, dict):
+    # Rerun finding 1: a sentinel, not None, marks "no match", so a null entry
+    # is a match (unreadable); both fields must be non-empty strings.
+    def _blocks(item: object) -> bool:
+        if not isinstance(item, dict):
+            return True
+        digest, from_sha = item.get("resolution_diff_sha256"), item.get("from_sha")
+        if not (isinstance(digest, str) and digest and isinstance(from_sha, str) and from_sha):
+            return True
+        return (item.get("sha") == head_sha
+                or (digest == resolved["resolution_diff_sha256"] and from_sha == entry.get("sha")))
+    no_match = object()
+    refused = next((item for item in ((prior or {}).get("rebase_refusals") or []) if _blocks(item)),
+                   no_match)
+    if refused is not no_match and not isinstance(refused, dict):
         refused = {"sha": "(unreadable refusal record)", "reason": "unreadable"}
-    if refused is not None:
+    if refused is not no_match:
         # Operator D10 (preclose review 1 R2): a finding on a resolution sticks
         # to it, so a later clean call cannot record it again, under this head
         # or an amended one carrying the same resolution of the same reviewed

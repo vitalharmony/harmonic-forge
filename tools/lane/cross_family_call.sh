@@ -689,10 +689,17 @@ trap 'on_signal 143' TERM
 result_tmp="$(mktemp -p "$scratch")"
 # harmonic-forge#1756 post-verdict finding 5: every family reads, and the
 # ledger files, one snapshot of the brief taken now, so a brief changed or
-# removed while a reviewer runs cannot be filed as what it read. A failed copy
-# keeps the original path; the call is never refused for it.
-brief_snapshot="$(mktemp -p "$scratch")"
-if cp -- "$brief" "$brief_snapshot" 2>/dev/null; then brief="$brief_snapshot"; fi
+# removed while a reviewer runs cannot be filed as what it read. Rerun findings
+# 4 and 5: a snapshot that cannot be made, or whose bytes are not the ones the
+# binding hashed, refuses the call before any reviewer runs, through
+# abort_preflight (a process-error envelope at --out), never a bare set -e exit.
+brief_snapshot="$(mktemp -p "$scratch" 2>/dev/null)" || abort_preflight "cannot create the brief snapshot"
+cp -- "$brief" "$brief_snapshot" 2>/dev/null || abort_preflight "cannot snapshot --brief $brief"
+if [ -n "$bind_brief" ]; then
+  snap_sha="$(sha256sum -- "$brief_snapshot" 2>/dev/null | cut -d' ' -f1)" || snap_sha=""
+  [ "$snap_sha" = "$bind_brief" ] || abort_preflight "--brief $brief changed between its binding hash and its snapshot"
+fi
+brief="$brief_snapshot"
 prompt_file=""
 for family in "${targets[@]}"; do
   tmp_out="$(mktemp -p "$scratch")"
@@ -852,7 +859,8 @@ else
   python3 "$script_dir/xf_ledger.py" record --envelope "$result_tmp" \
     --brief "$brief" --issue "$issue" >/dev/null || ledger_rc=$?
 fi
-[ "$ledger_rc" -eq 0 ] || echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2
+# Rerun finding 5: the diagnostic never aborts the call, even with stderr closed.
+[ "$ledger_rc" -eq 0 ] || { echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2; } 2>/dev/null || :
 
 if [ -n "$out" ]; then
   mkdir -p "$(dirname "$out")"

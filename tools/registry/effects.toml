@@ -1047,7 +1047,7 @@ path = "tools/lane/xf_ledger.py"
   match = ["record"]
   class = "shared-state"
   gap = "no precheck; cross_family_call.sh files each call's envelope and brief in the cross-family ledger that preclose_check --rebase-verdict reads (harmonic-forge#1756 D13); never fails the call"
-  cite = ["tools/lane/xf_ledger.py:117", "tools/lane/xf_ledger.py:178"]
+  cite = ["tools/lane/xf_ledger.py:118", "tools/lane/xf_ledger.py:187"]
 
 # --------------------------------------------------------------------------
 # Libraries: imported or sourced only, no process entry point.

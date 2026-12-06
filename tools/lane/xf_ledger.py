@@ -39,8 +39,9 @@ if str(_HERE) not in sys.path:
 
 ROOT_ENV = "XF_LEDGER_ROOT"
 UNKEYED = "_unkeyed"
-#: Statuses of a call whose reviewer ran (D14 drops only process-error and envelope-error).
-RAN = ("ok", "invalid-report")
+#: D14: only these statuses mean the reviewer never ran; every other status,
+#: a missing or unknown one included, is read (rerun finding 3).
+DID_NOT_RUN = ("process-error", "envelope-error")
 _CALL_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _SAFE_DIR = re.compile(r"[^a-z0-9._-]")
 
@@ -136,10 +137,18 @@ def entries(issue: object) -> Iterator[tuple[Path, list[dict], Optional[bytes]]]
             if not file_name.endswith(".jsonl"):
                 continue
             path = folder / file_name
-            text = path.read_text(encoding="utf-8")
-            records = _records(text)
-            if not records or len(records) != len([None for line in text.splitlines() if line.strip()]):
-                raise ValueError(f"ledger entry {path} holds no or non-object records")
+            # Rerun finding 2: every non-blank line is parsed on its own and must
+            # be one JSON object. Split on newline only: JSON text may carry a
+            # literal U+2028 inside a string, which str.splitlines() would cut.
+            records = []
+            for line in path.read_text(encoding="utf-8").split("\n"):
+                if line.strip():
+                    value = json.loads(line)
+                    if not isinstance(value, dict):
+                        raise ValueError(f"ledger entry {path} holds a non-object record")
+                    records.append(value)
+            if not records:
+                raise ValueError(f"ledger entry {path} holds no record")
             yield path, records, path.with_suffix(".brief").read_bytes()
 
 
@@ -152,7 +161,7 @@ def blocking_read(issue: object, head_sha: str, resolution_diff: bytes,
         # D14: a call that did not run read nothing. Post-verdict finding 4:
         # an invalid-report call DID run (its reply was malformed), so it is
         # read, and its unreadable report is a finding.
-        ran = [item for item in records if item.get("status") in RAN]
+        ran = [item for item in records if item.get("status") not in DID_NOT_RUN]
         if not ran:
             continue
         heads = {(item.get("binding") or {}).get("head_sha") for item in ran}

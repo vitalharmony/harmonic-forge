@@ -244,6 +244,14 @@ class ThreatRecord(TempStore):
                 with self.assertRaises(RuntimeError):
                     route_store.declared_hostile(KEY)
 
+    def test_an_empty_threat_file_raises(self):
+        """Rerun finding 8: a truncated record is unreadable, not good-faith."""
+        path = route_store._threat_path(KEY)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        with self.assertRaises(RuntimeError):
+            route_store.declared_hostile(KEY)
+
     def test_a_non_directory_component_raises_not_absent(self):
         """Post-verdict finding 2."""
         path = route_store._threat_path(KEY)

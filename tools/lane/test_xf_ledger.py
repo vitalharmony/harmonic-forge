@@ -122,13 +122,32 @@ class Ledger(unittest.TestCase):
         self.call(status="invalid-report", report=None)
         self.assertIn("read this head", self.blocking() or "")
 
+    def test_a_missing_or_unknown_status_is_read(self):
+        """Rerun finding 3: D14 drops only process-error and envelope-error."""
+        for status in (None, "surprise"):
+            with self.subTest(status=status):
+                self.root.mkdir(parents=True, exist_ok=True)
+                for child in list(self.root.rglob("*")):
+                    if child.is_file():
+                        child.unlink()
+                self.call(status=status, report=REFUTED)
+                self.assertIn("read this head", self.blocking() or "")
+
+    def test_a_line_separator_inside_a_string_is_valid_jsonl(self):
+        """Rerun finding 2."""
+        path = self.call(report=REFUTED)
+        record = json.loads(path.read_text())
+        record["note"] = "a\u2028b"
+        path.write_text(json.dumps(record, ensure_ascii=False) + "\n")
+        self.assertIn("read this head", self.blocking() or "")
+
     def test_an_incomplete_entry_or_unreadable_folder_raises(self):
         """Post-verdict finding 3."""
         path = self.call()
         path.with_suffix(".brief").unlink()
         with self.assertRaises(OSError):
             self.blocking()
-        for text in ("", "null\n", '["x"]\n'):
+        for text in ("", "null\n", '["x"]\n', '{"status": "ok"} null\n'):
             with self.subTest(text=text):
                 path.with_suffix(".brief").write_bytes(b"b")
                 path.write_text(text)

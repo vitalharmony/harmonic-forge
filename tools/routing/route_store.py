@@ -274,6 +274,7 @@ def declared_hostile(key: str) -> bool:
     or corrupt record raises, so a caller failing closed demands the grant."""
     path = _threat_path(key)
     hostile = False
+    seen = 0
     try:
         handle = path.open(encoding="utf-8")
     except FileNotFoundError:
@@ -291,6 +292,10 @@ def declared_hostile(key: str) -> bool:
             if not isinstance(record, dict) or not isinstance(record.get("hostile"), bool):
                 raise RuntimeError(f"threat-model record: malformed line {path}:{number}")
             hostile = hostile or record["hostile"]
+            seen += 1
+    if not seen:
+        # Rerun finding 8: a file with no record (truncated) is unreadable.
+        raise RuntimeError(f"threat-model record: {path} holds no record")
     return hostile
 
 

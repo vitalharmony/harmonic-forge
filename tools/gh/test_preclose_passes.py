@@ -3796,7 +3796,8 @@ class RebaseVerdictTests(ScratchRepo):
         be another resolution, so it blocks (fail closed)."""
         self.reviewed_pass()
         twin = self.resolved_twin()
-        for legacy in ({"sha": "0" * 40, "reason": "old"}, "not a record"):
+        for legacy in ({"sha": "0" * 40, "reason": "old"}, "not a record", None,
+                       {"sha": "0" * 40, "resolution_diff_sha256": True, "from_sha": True}):
             with self.subTest(legacy=legacy):
                 path = preclose.receipt_path(REPO, ISSUE)
                 body = json.loads(path.read_text())
