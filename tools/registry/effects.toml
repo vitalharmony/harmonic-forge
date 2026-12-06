@@ -1040,6 +1040,15 @@ path = "tools/lane/tmp_sweep.py"
   gap = "no precheck; removes the current user's stale temp trees under four age rules (harmonic-forge#1653) and appends the locked run log harmonic-forge#1656 reads; an hourly user timer runs it"
   cite = ["tools/lane/tmp_sweep.py:494-520", "tools/lane/tmp_sweep.py:644-646"]
 
+[[tool]]
+path = "tools/lane/xf_ledger.py"
+  [[tool.mode]]
+  name = "record"
+  match = ["record"]
+  class = "shared-state"
+  gap = "no precheck; cross_family_call.sh files each call's envelope and brief in the cross-family ledger that preclose_check --rebase-verdict reads (harmonic-forge#1756 D13); never fails the call"
+  cite = ["tools/lane/xf_ledger.py:115", "tools/lane/xf_ledger.py:163"]
+
 # --------------------------------------------------------------------------
 # Libraries: imported or sourced only, no process entry point.
 
