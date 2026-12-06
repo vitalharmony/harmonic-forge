@@ -3840,6 +3840,55 @@ class RebaseVerdictTests(ScratchRepo):
         self.assertEqual(route_store.current(key)["attrs"].get("gate_id"), "te-label")
         self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
 
+    # -- operator D12 (issuecomment-7448900564): the threat-model record -----
+
+    def _p2_route_history(self, threat: str):
+        """Preclose review 2 P2's path: an issue evaluated at path 1, a
+        correction-rework deep floor, then a handoff declaring `threat`. A
+        hostile route there is path 2, looser than path 1, so the route store
+        drops it and the held floor stays correction-rework."""
+        route_store, Route, key = self._route()
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import _route_snapshot  # noqa: PLC0415
+        route_store.record(key, Route(1, "unparsed-path", "r"), decider="l1-post", checkpoint="handoff")
+        route_store.record_floor(key, "deep", "correction-rework", decider="l1-post")
+        _route_snapshot.record_snapshot(REPO, ISSUE, Route(2, "authorization", "hostile-author threat model",
+                                                           tier_floor="deep", floor_gate="authorization"))
+        _route_snapshot.record_threat(REPO, ISSUE, f"## Handoff\n\n**Threat model:** {threat}\n")
+        events = [route_store.current(key)] + list(route_store.load(key))
+        self.assertFalse(any((e.get("attrs") or {}).get(f) == "authorization"
+                             for e in events for f in ("gate_id", "floor_gate")))
+        return route_store, key
+
+    def test_d12_a_hostile_handoff_the_route_store_dropped_demands_the_grant(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        self._p2_route_history("hostile-author: forged receipts")
+        self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
+    def test_d12_a_good_faith_handoff_on_the_same_history_needs_no_grant(self) -> None:
+        self.reviewed_pass()
+        twin = self.resolved_twin()
+        self._p2_route_history("good-faith")
+        self.cli(threat="good-faith")
+        self.assertTrue(self.hook_ok(twin))
+
+    def test_d12_a_later_good_faith_handoff_never_clears_a_hostile_one(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        route_store, key = self._p2_route_history("hostile-author")
+        route_store.record_threat(key, "good-faith", decider="l1-post", checkpoint="handoff")
+        self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
+    def test_d12_an_unreadable_threat_record_demands_the_grant(self) -> None:
+        self.reviewed_pass()
+        self.resolved_twin()
+        route_store, key = self._p2_route_history("good-faith")
+        with route_store._threat_path(key).open("a", encoding="utf-8") as handle:
+            handle.write("{not json\n")
+        self.refused("no FORCE grant exists for H1208", lambda: self.cli(threat="good-faith"))
+
     def test_d11_no_route_recorded_demands_the_grant(self) -> None:
         self.reviewed_pass()
         self.resolved_twin()
