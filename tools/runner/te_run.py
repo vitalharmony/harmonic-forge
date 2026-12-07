@@ -551,15 +551,21 @@ def deny_hits(base: str, head: str) -> list[str]:
 # step list and runs each step on its own. Only the test step is judged
 # against the base, by test ID; every other step must pass absolutely.
 
-#: The `check` task's steps, in order, with `ci-check` inlined: one entry per
+#: The `check` task's steps, in order, with `ci-check` inlined: the `precheck`
+#: dependency first (harmonic-forge#1761), then the run lines, one entry per
 #: step, each run on its own (`set -e` and `head` are each step's prelude).
 #: `test_te_run.CheckSteps` keeps this equal to mise.toml's run lines.
 CHECK_STEPS: tuple[tuple[str, str], ...] = (
+    ("effects_validate", 'test ! -f tools/registry/effects.py || python3 tools/registry/effects.py validate || { echo "[PRECHECK] FAILED: effects.py validate; the full check did not run" >&2; exit 1; }'),
+    ("check_test_main_last", 'python3 tools/rules/check_test_main_last.py || { echo "[PRECHECK] FAILED: check_test_main_last.py; the full check did not run" >&2; exit 1; }'),
+    ("hardcode_scan", 'python3 tools/rules/hardcode_scan.py --check || { echo "[PRECHECK] FAILED: hardcode_scan.py --check; the full check did not run" >&2; exit 1; }'),
+    ("check_gh_recognizers", 'python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_gh_recognizers.py; the full check did not run" >&2; exit 1; }'),
+    ("contracts_check", 'test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }'),
+    ("precheck_banner", 'echo "[PRECHECK] effects registry and rules scripts clean"'),
     ("py_compile_tools", "find tools -name '*.py' -print0 | xargs -0 -n1 python3 -m py_compile"),
     ("py_compile_sync_rules", "python3 -m py_compile sync_rules.py"),
     ("syntax_banner", 'echo "[CHECK] Syntax-clean: tools/*.py, sync_rules.py"'),
     ("run_tests", "python3 tools/run_tests.py"),
-    ("contracts_check", "test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check"),
     ("memory_lint_clean",
      "python3 tools/memory/memory_lint.py --store tools/memory/testdata/clean --gate "
      "--today 2026-09-06"),
@@ -568,9 +574,6 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
      "--today 2026-09-06 >/dev/null || rc=$?\n"
      'test "$rc" -eq 1 || { echo "memory_lint: the aging fixture must FAIL with exit 1 under '
      '--gate (got $rc)"; exit 1; }'),
-    ("check_test_main_last", "python3 tools/rules/check_test_main_last.py"),
-    ("hardcode_scan", "python3 tools/rules/hardcode_scan.py --check"),
-    ("check_gh_recognizers", "python3 tools/rules/check_gh_recognizers.py"),
     ("check_installed_lane_sources",
      'python3 tools/lane/check_installed_lane_sources.py --bin-dir "$HOME/.local/bin" '
      "--skip-if-absent"),

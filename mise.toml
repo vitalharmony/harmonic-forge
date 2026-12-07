@@ -36,8 +36,28 @@ run = "python3 tools/telemetry/detector_report.py"
 description = "Verify the installed lane1/lane2/lane3 commands all resolve to this canonical tools/lane source (harmonic-forge#645). Read-only developer-machine check."
 run = "python3 tools/lane/check_installed_lane_sources.py --bin-dir \"$HOME/.local/bin\""
 
+[tasks.precheck]
+description = "The seconds-long static gates (harmonic-forge#1761): the effects-registry validate and the four rules scripts. ci-check and check both depend on it, so a failure here stops either one before its busy lock, heavy slot and test suite."
+run = """
+set -e
+# harmonic-forge#1761: every script under the declared roots has a registry entry.
+test ! -f tools/registry/effects.py || python3 tools/registry/effects.py validate || { echo "[PRECHECK] FAILED: effects.py validate; the full check did not run" >&2; exit 1; }
+# harmonic-forge#1072: a test file's __main__ block is last, so running it as
+# a script runs the whole suite.
+python3 tools/rules/check_test_main_last.py || { echo "[PRECHECK] FAILED: check_test_main_last.py; the full check did not run" >&2; exit 1; }
+# harmonic-forge#1524: no new operator hardcode or core-to-operator import
+# beyond the shrink-only hardcode.baseline.toml.
+python3 tools/rules/hardcode_scan.py --check || { echo "[PRECHECK] FAILED: hardcode_scan.py --check; the full check did not run" >&2; exit 1; }
+# harmonic-forge#1500: no private gh close/merge recognizer outside gh_argv_adapters.
+python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_gh_recognizers.py; the full check did not run" >&2; exit 1; }
+# harmonic-forge#1501: the contract index is valid and docs/CONTRACTS.md is a fresh render.
+test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }
+echo "[PRECHECK] effects registry and rules scripts clean"
+"""
+
 [tasks.ci-check]
 description = "The CI-runnable subset of verification (harmonic-forge#802): syntax check over tools/ and sync_rules.py, the full test suite, and the memory-lint fixture gates. Offline, no credentials, passes on a clean ubuntu-latest. This is what .github/workflows/ci.yml's verify job actually runs — check (below) depends on it plus the machine-local steps CI cannot run."
+depends = ["precheck"]
 run = """
 set -e
 find tools -name '*.py' -print0 | xargs -0 -n1 python3 -m py_compile
@@ -47,8 +67,6 @@ echo "[CHECK] Syntax-clean: tools/*.py, sync_rules.py"
 # exists yet)" while 336 passing tests sat in the repo unrun. Running them
 # here means `mise run check` means what a reader assumes it means.
 python3 tools/run_tests.py
-# harmonic-forge#1501: the contract index is valid and docs/CONTRACTS.md is a fresh render.
-test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check
 # harmonic-forge#494: memory-store lint. Gated against the frozen CLEAN fixture,
 # never the live store — the live store is grown by the harness, not by any
 # branch, so a live-pinned exit-1 check is one no commit could turn green.
@@ -66,18 +84,11 @@ python3 tools/memory/memory_lint.py --store tools/memory/testdata/clean --gate -
 # non-zero exit aborts the task before the assertion can read it.
 rc=0; python3 tools/memory/memory_lint.py --store tools/memory/testdata/aging --gate --today 2026-09-06 >/dev/null || rc=$?
 test "$rc" -eq 1 || { echo "memory_lint: the aging fixture must FAIL with exit 1 under --gate (got $rc)"; exit 1; }
-# harmonic-forge#1072: a test file's __main__ block is last, so running it as
-# a script runs the whole suite.
-python3 tools/rules/check_test_main_last.py
-# harmonic-forge#1524: no new operator hardcode or core-to-operator import
-# beyond the shrink-only hardcode.baseline.toml.
-python3 tools/rules/hardcode_scan.py --check
-# harmonic-forge#1500: no private gh close/merge recognizer outside gh_argv_adapters.
-python3 tools/rules/check_gh_recognizers.py
 """
 
 [tasks.check]
 description = "Verification gate — depends on ci-check (the CI-runnable subset), plus the machine-local steps a CI runner cannot execute (harmonic-forge#802)."
+depends = ["precheck"]
 run = """
 set -e
 wroot=$(git rev-parse --show-toplevel); lock=$(python3 tools/worktree/busy_lock.py path --root "$wroot") || lock=; fd=; if [ -n "$lock" ] && mkdir -p "$(dirname "$lock")" && command exec 9>"$lock"; then fd=9; fi; begun=$(python3 tools/worktree/busy_lock.py begin --root "$wroot" --fd "$fd" --pid $$); eval "$begun"  # worktree-busy lock (harmonic-forge#1560)

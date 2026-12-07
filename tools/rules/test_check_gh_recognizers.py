@@ -218,8 +218,9 @@ class TC5RealTree(unittest.TestCase):
 
     def test_ci_check_runs_the_check(self):
         import tomllib
-        ci = tomllib.loads((REPO / "mise.toml").read_text(encoding="utf-8"))["tasks"]["ci-check"]["run"]
-        self.assertIn("\npython3 tools/rules/check_gh_recognizers.py\n", ci)
+        tasks = tomllib.loads((REPO / "mise.toml").read_text(encoding="utf-8"))["tasks"]
+        self.assertIn("precheck", tasks["ci-check"]["depends"])
+        self.assertIn("\npython3 tools/rules/check_gh_recognizers.py ||", tasks["precheck"]["run"])
 
 
 class TC6NoFalsePositives(unittest.TestCase):
