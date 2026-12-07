@@ -544,9 +544,10 @@ class TestF1556Forms(ScratchRepo):
 
 class TestWiring(unittest.TestCase):
     def test_ci_check_runs_scan(self):
-        mise = (HERE.parents[1] / "mise.toml").read_text(encoding="utf-8")
-        block = mise.split("[tasks.ci-check]", 1)[1].split("\n[tasks.", 1)[0]
-        self.assertIn("python3 tools/rules/hardcode_scan.py --check", block)
+        import tomllib
+        tasks = tomllib.loads((HERE.parents[1] / "mise.toml").read_text(encoding="utf-8"))["tasks"]
+        self.assertIn("precheck", tasks["ci-check"]["depends"])
+        self.assertIn("\npython3 tools/rules/hardcode_scan.py --check ||", tasks["precheck"]["run"])
 
 
 if __name__ == "__main__":

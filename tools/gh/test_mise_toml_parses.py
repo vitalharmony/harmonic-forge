@@ -38,5 +38,40 @@ class MiseTomlParsesTests(unittest.TestCase):
             tomllib.loads(bad)
 
 
+class PrecheckWiringTests(unittest.TestCase):
+    """harmonic-forge#1761: the static gates run before the lock, slot and suite."""
+
+    STEPS = (
+        "python3 tools/registry/effects.py validate",
+        "python3 tools/rules/check_test_main_last.py",
+        "python3 tools/rules/hardcode_scan.py --check",
+        "python3 tools/rules/check_gh_recognizers.py",
+        "python3 tools/registry/contracts.py --check",
+    )
+
+    def setUp(self):
+        self.text = _MISE_TOML.read_text(encoding="utf-8")
+        self.tasks = tomllib.loads(self.text)["tasks"]
+
+    def test_ci_check_and_check_depend_on_precheck(self):
+        for task in ("ci-check", "check"):
+            self.assertEqual(self.tasks[task]["depends"], ["precheck"], task)
+
+    def test_each_step_appears_once_and_in_order_in_precheck(self):
+        run = self.tasks["precheck"]["run"]
+        for step in self.STEPS:
+            self.assertEqual(self.text.count(step), 1, step)
+            self.assertIn(step, run)
+        positions = [run.index(step) for step in self.STEPS]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_every_step_names_itself_on_failure(self):
+        run = self.tasks["precheck"]["run"]
+        for step in self.STEPS:
+            line = next(line for line in run.splitlines() if step in line)
+            name = step.split("/")[-1]
+            self.assertIn(f"[PRECHECK] FAILED: {name}; the full check did not run", line)
+
+
 if __name__ == "__main__":
     unittest.main()

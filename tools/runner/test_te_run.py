@@ -1719,12 +1719,27 @@ class CheckSteps(unittest.TestCase):
         run = subprocess.run(["/bin/sh", "-c", "set -e\n" + script], cwd=empty, capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_the_effects_step_passes_on_a_base_without_the_tool(self):
+        """harmonic-forge#1761: a base revision with no effects registry passes the step."""
+        script = dict(te_run.CHECK_STEPS)["effects_validate"]
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty, ignore_errors=True)
+        run = subprocess.run(["/bin/sh", "-c", "set -e\n" + script], cwd=empty, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_check_steps_match_the_mise_check_task(self):
         import tomllib
         tasks = tomllib.loads((te_run.SOURCE / "mise.toml").read_text(encoding="utf-8"))["tasks"]
 
+        seen: set[str] = set()
+
         def lines(task: str) -> list[str]:
+            if task in seen:  # mise runs each task once, as ci_plan.expand does
+                return []
+            seen.add(task)
             out = []
+            for dep in tasks[task].get("depends", []):
+                out += lines(dep)
             for line in tasks[task]["run"].splitlines():
                 line = line.strip()
                 if not line or line.startswith("#") or line in ("set -e",
