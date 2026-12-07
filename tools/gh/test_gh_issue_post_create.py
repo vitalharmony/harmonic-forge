@@ -88,7 +88,8 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
         repair = _line_after(err, "handoff obligation could not be cleared")
         self.assertIn("python3 -c", repair)
         self.assertIn(f'handoff_owed.discharge("{FORGE}", 42) < 0', repair)
-        self.assertNotIn("l1-post", err)
+        # harmonic-forge#1762: the repair embeds this checkout's hooks path, which may itself contain "l1-post".
+        self.assertNotIn("l1-post", err.replace(str(Path(gh_issue.__file__).resolve().parents[1] / "hooks"), ""))
 
     def test_deferral_path_prints_the_defer_existing_retry(self):
         code, err, _ = _drive(PARKING, **{"handoff_owed.discharge": {"return_value": -1}})
