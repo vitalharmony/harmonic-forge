@@ -89,6 +89,13 @@ def _gate(unarmable: _Unarmable | None) -> None:
     except Exception:
         return  # can't even read the payload -- nothing to classify, stay silent
 
+    # harmonic-forge#1577 reforge pass 1 fixes: a ticket lives for one Bash call.
+    # Void what this session's earlier calls minted before anything else, so a
+    # ticket left by a call a sibling hook denied, or an ask the operator
+    # declined, is gone before this call (an unhookable `$G` spelling) runs.
+    session = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
+    _void_earlier_tickets(session)
+
     if payload.get("tool_name") != "Bash":
         return
     command = (payload.get("tool_input") or {}).get("command", "")
@@ -104,21 +111,31 @@ def _gate(unarmable: _Unarmable | None) -> None:
         return
     decision, reason = result
     if decision in ("allow", "ask"):
-        _mint_tickets(command, payload)
+        _mint_tickets(command, session)
     _emit(decision, reason)
 
 
-def _mint_tickets(command: str, payload: dict) -> None:
-    """harmonic-forge#1577 AC5: one single-use consent ticket per close or merge
-    target this command names (a literal number and `-R owner/repo`), so the gh
-    shim can run exactly the close or merge this hook allowed or asked about.
-    Never on deny. A failure mints nothing and never changes the decision: the
-    shim then refuses. The payload is not read: the key is the command's words."""
-    del payload
+def _void_earlier_tickets(session: str) -> None:
+    """Best effort: a failure leaves earlier tickets to their TTL (residual b's
+    window), never changes this call's decision."""
     try:
         import consent_ticket  # noqa: PLC0415
-        for repo, number, kind in consent_ticket.targets(command):
-            consent_ticket.mint(repo, number, kind)
+        consent_ticket.void_session(session)
+    except Exception:  # noqa: BLE001 - never crash the hook on the ticket store
+        pass
+
+
+def _mint_tickets(command: str, session: str) -> None:
+    """harmonic-forge#1577 AC5: one single-use consent ticket per close or merge
+    target this command names (a literal number and `-R owner/repo`), bound to
+    that segment's exact gh argv, so the gh shim can run exactly the close or
+    merge this hook allowed or asked about. Never on deny. A failure mints
+    nothing and never changes the decision: the shim then refuses. The key is
+    the command's words; `session` only scopes the next call's voiding."""
+    try:
+        import consent_ticket  # noqa: PLC0415
+        for repo, number, kind, argv in consent_ticket.targets(command):
+            consent_ticket.mint(repo, number, kind, argv, session=session)
     except Exception:  # noqa: BLE001 - a ticket is optional here; its absence fails closed later
         pass
 

@@ -273,10 +273,14 @@ class ShimBashBypass(unittest.TestCase):
         self.assertEqual(done.returncode, 4, done.stderr)
         self.assertEqual(self.closes_sent(), [])
 
-    def test_gh_repo_disagreeing_with_repo_refuses(self):
+    def test_an_explicit_repo_wins_over_gh_repo(self):
+        """harmonic-forge#1577 reforge: -R overrides GH_REPO, as in gh itself, so the
+        gate decides the named repository and an inherited GH_REPO refuses nothing."""
         done = self.run_bash("gh issue close 5 -R o/r", INSPECTED, {"GH_REPO": "o/other"})
-        self.assertEqual(done.returncode, 4)
-        self.assertIn("disagree", done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(["issue", "close", "5", "-R", "o/r"], self.sent())
+        done = self.run_bash("gh issue close 5 -R o/r", UNINSPECTED, {"GH_REPO": "o/other"})
+        self.assertEqual(done.returncode, 4, done.stderr)
 
     def test_an_unreadable_label_refuses(self):
         """AC4: strict reads fail closed and name the read."""

@@ -17,16 +17,34 @@ ticket and is refused with the bound retype form.
 
 A ticket is a file `<state>/<owner>__<repo>_<number>_<kind>.json` holding its
 expiry (TTL 60 minutes, minted when the hook allows or asks, so the clock runs
-while the operator answers). Spending renames it to a unique `.spent-*` name
-first, so two spenders cannot both win, then checks the expiry. Accepted
-residuals: a same-user process can write a ticket file (a); a declined ask
-leaves its ticket live for its TTL (b); an approval given more than 60 minutes
-after the ask is refused and retyped (c, fails closed). With no session in the
-key, (b)'s ticket is spendable by any session of the same user, which (a)
-already allows.
+while the operator answers) and the digest of the exact gh argv the hook
+approved (reforge pass 1 fixes). Spending renames it to a unique `.spent-*`
+name first, so two spenders cannot both win, then checks the expiry and the
+argv digest. The shim spends at its first decision for the target, before any
+other gate, so a call the shim then refuses has used its ticket, and a call
+with other flags (`--admin`, no `--match-head-commit`) consumes and voids it.
+
+A ticket lives for one Bash call: on every Bash PreToolUse, batch_gate voids
+the tickets that session's earlier calls minted (`void_session`) before it
+decides. A ticket minted for a call a sibling hook then denies, or for an ask
+the operator declines, is gone before the session's next call runs, so an
+unhookable spelling (`G=gh; $G ...`) in a later call finds none. The session id
+only scopes that voiding: the shim never reads it, so the key stays the
+command's words.
+
+Accepted residuals: a same-user process can write a ticket file (a); a ticket
+is live from its ask until the session's next Bash PreToolUse, so a process of
+another session, or a tool the Bash hook does not see (Monitor), could spend
+it with the identical argv inside that window (b, narrowed from "for its
+TTL"); an approval given more than 60 minutes after the ask is refused and
+retyped (c, fails closed); a close or merge in a call that runs in the
+background, or alongside a parallel Bash call, can find its ticket voided by
+the next call's hook and is refused (d, fails closed: retype it in its own Bash
+call).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -58,13 +76,23 @@ def _path(repo: str, number: int | str, kind: str, root: Path | None = None) -> 
     return (root or state_dir()) / f"{owner}__{name}_{int(number)}_{kind}.json"
 
 
-def mint(repo: str, number: int | str, kind: str, *, now: float | None = None,
-         root: Path | None = None) -> Path:
-    """Write (or refresh) the ticket for one target; returns its path."""
+def argv_digest(argv) -> str:
+    """The digest a ticket binds: the gh argv after the program name, word for
+    word (reforge pass 1 fixes). The hook computes it from the approved
+    command's words and the shim from the argv gh receives."""
+    joined = "\x00".join(str(word) for word in argv)
+    return hashlib.sha256(joined.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def mint(repo: str, number: int | str, kind: str, argv, *, session: str | None = None,
+         now: float | None = None, root: Path | None = None) -> Path:
+    """Write (or refresh) the ticket for one target and the exact `argv` approved
+    for it; returns its path. `session` only scopes `void_session`."""
     path = _path(repo, number, kind, root)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     minted = time.time() if now is None else now
     body = {"repo": repo.lower(), "number": int(number), "kind": kind,
+            "argv": argv_digest(argv), "session": session or "",
             "minted": minted, "expires": minted + TTL_S}
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -76,10 +104,11 @@ def mint(repo: str, number: int | str, kind: str, *, now: float | None = None,
     return path
 
 
-def spend(repo: str, number: int | str, kind: str, *, now: float | None = None,
+def spend(repo: str, number: int | str, kind: str, argv, *, now: float | None = None,
           root: Path | None = None) -> bool:
-    """True once for a live matching ticket, which is consumed; False otherwise
-    (no ticket, an expired one, or a bad key)."""
+    """True once for a live ticket for this target minted for exactly `argv`;
+    False otherwise (no ticket, an expired one, another argv, or a bad key). Any
+    ticket for the target is consumed either way, so a mismatched call voids it."""
     try:
         path = _path(repo, number, kind, root)
     except TicketError:
@@ -95,8 +124,34 @@ def spend(repo: str, number: int | str, kind: str, *, now: float | None = None,
         return False
     current = time.time() if now is None else now
     return (isinstance(body, dict) and body.get("repo") == repo.lower() and body.get("number") == int(number)
-            and body.get("kind") == kind and isinstance(body.get("expires"), (int, float))
-            and current <= body["expires"])
+            and body.get("kind") == kind and body.get("argv") == argv_digest(argv)
+            and isinstance(body.get("expires"), (int, float)) and current <= body["expires"])
+
+
+def void_session(session: str | None, *, root: Path | None = None) -> int:
+    """Void every ticket `session`'s earlier Bash calls minted; returns how many.
+    batch_gate runs this first on every Bash PreToolUse, so a ticket lives only
+    until the session's next call (reforge pass 1 fixes, survivor 1)."""
+    directory = root or state_dir()
+    want = session or ""
+    voided = 0
+    try:
+        candidates = [p for p in directory.iterdir() if p.name.endswith(".json") and not p.name.startswith(".")]
+    except OSError:
+        return 0
+    for path in candidates:
+        try:
+            body = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(body, dict) or body.get("session", "") != want:
+            continue
+        try:
+            os.rename(path, path.with_name(f"{path.name}.void-{uuid.uuid4().hex}"))
+            voided += 1
+        except OSError:
+            continue
+    return voided
 
 
 def required(env: dict[str, str]) -> bool:
@@ -135,11 +190,12 @@ def named_repo(tokens: list[str] | tuple[str, ...], repo: str | None) -> bool:
     return False
 
 
-def targets(command: str) -> list[tuple[str, int, str]]:
-    """`(repo, number, kind)` for every close and merge in `command` that the
+def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
+    """`(repo, number, kind, argv)` for every close and merge in `command` that the
     shared classifier binds (`gh_argv_adapters.classify`, the grammar the shim's
     gate reads), whose number is written as a literal argument and whose repo is
-    named with `-R` in the same argv (`named_repo`) and is a home project.
+    named with `-R` in the same argv (`named_repo`) and is a home project. `argv`
+    is the segment's words after `gh`, the argv the ticket binds.
     Anything else binds nothing: the cwd is never read, so no directory change
     can move a ticket to another repo (harmonic-forge#1577 reforge)."""
     import batch_auth  # noqa: PLC0415
@@ -149,7 +205,7 @@ def targets(command: str) -> list[tuple[str, int, str]]:
         segments = batch_auth.command_segments(command)
     except ValueError:
         return []
-    found: list[tuple[str, int, str]] = []
+    found: list[tuple[str, int, str, tuple[str, ...]]] = []
     for raw in segments:
         tokens = batch_auth.strip_invocation_prefix(raw)
         result = gh_argv_adapters.classify(list(tokens))
@@ -162,5 +218,5 @@ def targets(command: str) -> list[tuple[str, int, str]]:
         if not named_repo(tokens, repo):
             continue
         if manifest_scope.home_project(repo) is not None:
-            found.append((repo, int(number), result.kind))
+            found.append((repo, int(number), result.kind, tuple(tokens[1:])))
     return found
