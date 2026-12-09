@@ -139,12 +139,20 @@ Mechanism: <the approach that fails, not the symptom>
 Why it survives the diff: <what in the change permits it>
 ```
 
-When you can, also give (requested, not required; harmonic-forge#1189 records
-them for a shadow stop rule and they change nothing about the bar above):
+Every finding also carries these two lines (required, harmonic-forge#1767:
+`--complete` refuses a survivor without them; they feed the stop-rule shadow
+of harmonic-forge#1189 and change nothing about the bar above):
 
 ```
 Repro: <the command you ran> — reproduced: true|false, exit status: <int>, at <sha>
 Threat: good-faith | hostile-author
+```
+
+When you could not run anything that reproduces it (an account, service or
+environment it needs is absent), say so instead of inventing a command:
+
+```
+Repro: unavailable — <why>
 ```
 
 `reproduced` says whether the failure happened; the exit status is recorded

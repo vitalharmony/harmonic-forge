@@ -2111,7 +2111,7 @@ class MechanismClusterTests(ScratchRepo):
 
     def findings(self, *mechanisms: str) -> list[dict]:
         return [{"anchor": f"scripts/{number}.py:1", "scenario": "breaks",
-                 "mechanism": mechanism}
+                 "mechanism": mechanism, "threat": "good-faith", "repro": {"command": "c", "reproduced": False, "exit_status": 0, "ran_at_sha": "0" * 40}}
                 for number, mechanism in enumerate(mechanisms)]
 
     def run_pass(self, relpath: str, findings: list[dict]) -> str:
@@ -4223,7 +4223,9 @@ class RebaseVerdictTests(ScratchRepo):
         """`close_refusal` inside --rebase-verdict: a last pass whose hostile
         survivors block the merge is never carried, even with a rebase grant,
         which stays unspent."""
-        self.reviewed_pass(threat="hostile-author")
+        # harmonic-forge#1767: ANCHORED is tagged good-faith, which never blocks.
+        self.reviewed_pass(threat="hostile-author",
+                           findings=[{**ANCHORED, "threat": "hostile-author"}])
         twin = self.resolved_twin()
         self.assertIsNotNone(preclose_passes.close_refusal(self.receipt()))
         self.grant("rebase", twin)

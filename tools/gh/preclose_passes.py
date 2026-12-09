@@ -67,7 +67,7 @@ REFORGE_CAP = (
 
 #: harmonic-forge#1189: the stop rule, recorded in shadow beside the cap and
 #: FORCE and never consulted by them. Bump on any change to its classification.
-SHADOW_RULE_VERSION = 1
+SHADOW_RULE_VERSION = 2  # harmonic-forge#1767: repro-unavailable, reverify-unavailable
 #: Which finding threat tags each declared threat model contains.
 THREAT_MODELS = {"good-faith": {"good-faith"}, "hostile-author": {"good-faith", "hostile-author"}}
 
@@ -1135,9 +1135,47 @@ def route_text(receipt: dict | None, repo: str, issue: int | str) -> str | None:
 
 
 def _wellformed_repro(repro: object) -> bool:
+    """{command, reproduced, exit_status, ran_at_sha}, all four present
+    (harmonic-forge#1767 pass 1: two of them were never checked)."""
     return (isinstance(repro, dict) and isinstance(repro.get("reproduced"), bool)
             and isinstance(repro.get("exit_status"), int)
-            and not isinstance(repro.get("exit_status"), bool))
+            and not isinstance(repro.get("exit_status"), bool)
+            and isinstance(repro.get("command"), str) and bool(repro["command"].strip())
+            and isinstance(repro.get("ran_at_sha"), str) and bool(repro["ran_at_sha"].strip()))
+
+
+def repro_unavailable(finding: dict) -> bool:
+    """harmonic-forge#1767: the finding states why it carries no repro."""
+    reason = finding.get("repro_unavailable")
+    return isinstance(reason, str) and bool(reason.strip())
+
+
+def reverify_status(reverify: list | None, head: str) -> dict[str, str]:
+    """harmonic-forge#1767: per anchor, what `--reverify` says at `head`:
+    'passed' (a command exiting 0), 'failed' (a command exiting non-zero) or
+    'unavailable' (a stated reason). An entry for another head, or of neither
+    shape, says nothing. A later entry for the same anchor wins only over an
+    earlier one of lower standing (passed > failed > unavailable). The one
+    matcher both the --complete refusal and the shadow use."""
+    rank = {"unavailable": 0, "failed": 1, "passed": 2}
+    status: dict[str, str] = {}
+    for entry in reverify or []:
+        if not isinstance(entry, dict) or entry.get("head") != head:
+            continue
+        anchor = entry.get("anchor")
+        if not isinstance(anchor, str):
+            continue
+        code = entry.get("exit_status")
+        if (isinstance(entry.get("command"), str) and entry["command"].strip()
+                and isinstance(code, int) and not isinstance(code, bool)):
+            got = "passed" if code == 0 else "failed"
+        elif isinstance(entry.get("unavailable"), str) and entry["unavailable"].strip():
+            got = "unavailable"
+        else:
+            continue
+        if rank[got] >= rank.get(status.get(anchor, ""), -1):
+            status[anchor] = got
+    return status
 
 
 def _classify(finding: dict, model: set[str] | None) -> tuple[str, str]:
@@ -1150,6 +1188,8 @@ def _classify(finding: dict, model: set[str] | None) -> tuple[str, str]:
     if model is not None and threat is not None and threat not in model:
         return "non-blocking", "threat-outside-model"
     if not _wellformed_repro(repro):
+        if repro_unavailable(finding):
+            return "unknown", "repro-unavailable"
         return "unknown", "no-repro" if repro is None else "malformed-repro"
     if not repro["reproduced"]:
         return "non-blocking", "not-reproduced"
@@ -1172,16 +1212,15 @@ def stop_rule_shadow(findings: list, threat_model: str | None, prior_blocking: l
     for finding in findings:
         cls, why = _classify(finding, model)
         reasons.append({"anchor": finding.get("anchor"), "class": cls, "why": why})
-    passed = {entry.get("anchor") for entry in (reverify or [])
-              if isinstance(entry, dict) and entry.get("head") == head
-              and isinstance(entry.get("command"), str) and entry["command"].strip()
-              and isinstance(entry.get("exit_status"), int)
-              and not isinstance(entry.get("exit_status"), bool) and entry["exit_status"] == 0}
+    status = reverify_status(reverify, head)
     for anchor in prior_blocking:
-        if anchor not in passed:
-            reasons.append({"anchor": anchor, "class": "unknown", "why": "no-passing-reverify"})
-        else:
+        got = status.get(anchor)
+        if got == "passed":
             reasons.append({"anchor": anchor, "class": "reverified", "why": "passing-reverify"})
+        elif got == "unavailable":
+            reasons.append({"anchor": anchor, "class": "unknown", "why": "reverify-unavailable"})
+        else:
+            reasons.append({"anchor": anchor, "class": "unknown", "why": "no-passing-reverify"})
     if threat_model is not None and model is None:
         reasons.append({"anchor": None, "class": "unknown", "why": f"unknown-threat-model:{threat_model}"})
     if threat_model is None:
@@ -1194,9 +1233,14 @@ def stop_rule_shadow(findings: list, threat_model: str | None, prior_blocking: l
             "rule_version": SHADOW_RULE_VERSION}
 
 
-def shadow_error(why: str, threat_model: str | None = None) -> dict:
-    """An UNKNOWN shadow for an input or code failure; the pass still records (AC3)."""
-    return {"decision": "UNKNOWN", "reasons": [{"anchor": None, "class": "unknown", "why": why}],
+def shadow_error(why: str, threat_model: str | None = None, anchors: list | None = None) -> dict:
+    """An UNKNOWN shadow for an input or code failure; the pass still records (AC3).
+    ``anchors`` (the pass's survivors and owed anchors) are each kept as an
+    unknown reason, so ``prior_blocking`` still owes them (harmonic-forge#1767)."""
+    named = list(dict.fromkeys(a for a in (anchors or []) if a))
+    reasons = ([{"anchor": a, "class": "unknown", "why": why} for a in named]
+               or [{"anchor": None, "class": "unknown", "why": why}])
+    return {"decision": "UNKNOWN", "reasons": reasons,
             "threat_model": threat_model,
             "threat_model_source": "flag" if threat_model is not None else None,
             "rule_version": SHADOW_RULE_VERSION}
@@ -1237,14 +1281,26 @@ def prior_blocking(receipt: dict | None, reforge: bool = False) -> list[str]:
     valid only for the head it ran on, and an anchor does not identify a
     finding, so each decision re-verifies them all through its own --reverify
     (sticky-wicket PATCH, harmonic-forge#1189). Missing input is UNKNOWN."""
-    records = [entry.get("stop_rule_shadow") for entry in ([] if reforge else current(history(receipt)))]
+    passes = [] if reforge else current(history(receipt))
+    records = [entry.get("stop_rule_shadow") for entry in passes]
     check = (receipt or {}).get("post_verdict_check")
-    if not reforge and isinstance(check, dict):
+    # A check whose pass is not in this epoch belongs to an earlier one
+    # (harmonic-forge#1767 pass 1); one with no pass_sha predates #1346 and
+    # is kept, which can only owe more.
+    if not reforge and isinstance(check, dict) and (
+            not check.get("pass_sha") or check["pass_sha"] in {p.get("sha") for p in passes}):
         records.append(check.get("stop_rule_shadow"))
     outstanding: dict[str, None] = {}
     for shadow in records:
-        for reason in (shadow or {}).get("reasons", []):
-            if reason.get("anchor") and reason.get("class") in ("blocking", "unknown"):
+        # A malformed stored shadow or reason is skipped, never raised on: the
+        # refusal must not crash where main records (harmonic-forge#1767 pass 2).
+        if not isinstance(shadow, dict) or not isinstance(shadow.get("reasons"), list):
+            continue
+        for reason in shadow["reasons"]:
+            if not isinstance(reason, dict):
+                continue
+            if (isinstance(reason.get("anchor"), str) and reason["anchor"]
+                    and reason.get("class") in ("blocking", "unknown")):
                 outstanding[reason["anchor"]] = None
     return list(outstanding)
 

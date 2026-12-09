@@ -352,6 +352,25 @@ def shadow_stats(table: list[dict]) -> dict:
     return {"counts": counts, "to_accept": to_accept, "to_last": to_last}
 
 
+def unknown_reasons(table: list[dict]) -> dict[str, dict[str, int]]:
+    """harmonic-forge#1767 AC5: per shadow rule version, how many unknown
+    reasons of each kind the UNKNOWN pass decisions carry. A record with no
+    rule_version is version 1 (#1189's own)."""
+    split: dict[str, dict[str, int]] = {}
+    for row in table:
+        for entry in row.get("entries", []):
+            shadow = (entry or {}).get("stop_rule_shadow") if isinstance(entry, dict) else None
+            if not isinstance(shadow, dict) or shadow.get("decision") != "UNKNOWN":
+                continue
+            version = str(shadow.get("rule_version") or 1)
+            bucket = split.setdefault(version, {})
+            for reason in shadow.get("reasons") or []:
+                if isinstance(reason, dict) and reason.get("class") == "unknown":
+                    why = str(reason.get("why") or "?").split(":", 1)[0]
+                    bucket[why] = bucket.get(why, 0) + 1
+    return split
+
+
 def render_shadow(table: list[dict]) -> str:
     """The stop-rule shadow against what actually happened (harmonic-forge#1189 AC5)."""
     lines = ["issue | shadow per pass | passes | forced | post-verdict (shadow)",
@@ -370,6 +389,9 @@ def render_shadow(table: list[dict]) -> str:
                   f"{c['UNKNOWN']} UNKNOWN, {c['none']} not recorded",
               f"median pass 2 -> first shadow ACCEPT: {med(stats['to_accept'])}",
               f"median pass 2 -> last pass (3+ passes, the baseline's endpoints): {med(stats['to_last'])}"]
+    for version, reasons in sorted(unknown_reasons(table).items()):
+        parts = ", ".join(f"{why} {n}" for why, n in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0])))
+        lines.append(f"UNKNOWN reasons, rule version {version}: {parts or 'none'}")
     return "\n".join(lines)
 
 

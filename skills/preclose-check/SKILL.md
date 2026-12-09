@@ -110,14 +110,26 @@ not proof against a session that can write files.
    `mechanism` names the approach that failed, not the symptom, and is
    required for every survivor when `--complete` records the pass; `--gate`,
    `--post-verdict`, and dismissed findings do not require it.
-   Where a refuter gave them, also copy `repro` (`{command, reproduced,
-   exit_status, ran_at_sha}`) and `threat` (`good-faith` | `hostile-author`)
-   onto the finding (optional; harmonic-forge#1189). They feed the
-   stop-rule shadow that `--complete` and `--post-verdict` record, together
-   with `--threat-model good-faith|hostile-author` (the declared model) and
-   `--reverify <json>` (a list of `{anchor, command, exit_status, head}`
-   re-verifying the previous pass's blocking findings). The shadow never
-   changes an exit code, a refusal or a printed verdict.
+   Copy each refuter's `repro` (`{command, reproduced, exit_status,
+   ran_at_sha}`), or its `Repro: unavailable — <why>` as
+   `"repro_unavailable": "<why>"`, and its `threat` (`good-faith` |
+   `hostile-author`) onto every survivor. `--complete` refuses a survivor
+   without them (harmonic-forge#1767). A cross-family survivor's brief asks
+   for neither: Lane 1 sets its `threat`, and records `repro` only from a
+   command the envelope shows executed for that finding, else
+   `repro_unavailable`. They feed the stop-rule shadow that `--complete` and
+   `--post-verdict` record (harmonic-forge#1189), together with
+   `--threat-model good-faith|hostile-author` (the declared model) and
+   `--reverify <json>`.
+
+   `--reverify` holds one entry per anchor the epoch still owes: every
+   anchor an earlier pass, or a carried post-verdict check, classed blocking
+   or unknown. Each is `{anchor, command, exit_status, head}`, its command the
+   regression test written for that finding and run at this head, or
+   `{anchor, unavailable: "<why>", head}` when no test can reproduce it.
+   `--complete` refuses when an owed anchor has no entry at this head; a
+   reforge epoch's first pass owes none. The shadow never changes an exit
+   code or a printed verdict.
 
    Each finding may carry `source`: `panel` (the default when omitted) or
    `cross-family`, exactly and case-sensitive; any other value, empty
