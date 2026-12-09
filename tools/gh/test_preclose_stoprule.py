@@ -742,6 +742,25 @@ class PassOneFixes(unittest.TestCase):
         same_epoch = {**receipt, "post_verdict_check": {**check, "pass_sha": "b" * 40}}
         self.assertEqual(passes.prior_blocking(same_epoch, False), ["old.py:9"])
 
+    def test_a_repro_missing_command_or_sha_is_not_well_formed(self):
+        full = {"command": "t", "reproduced": True, "exit_status": 1, "ran_at_sha": "a" * 12}
+        self.assertTrue(passes._wellformed_repro(full))
+        for field in ("command", "ran_at_sha"):
+            with self.subTest(field=field):
+                partial = {k: v for k, v in full.items() if k != field}
+                self.assertFalse(passes._wellformed_repro(partial))
+                with self.assertRaises(SystemExit) as refused:
+                    preclose.require_shadow_inputs(
+                        [{**FINDING, "repro": partial, "threat": "good-faith"}],
+                        None, "h" * 40, False, None)
+                self.assertIn("no repro", str(refused.exception.code))
+
+    def test_an_unavailable_reason_classifies_repro_unavailable_beside_a_malformed_repro(self):
+        finding = {**FINDING, "repro": {"reproduced": "yes"}, "repro_unavailable": "no shell",
+                   "threat": "good-faith"}
+        self.assertEqual(passes._classify(finding, passes.THREAT_MODELS["good-faith"]),
+                         ("unknown", "repro-unavailable"))
+
     def test_refusal_names_the_full_head_an_entry_must_carry(self):
         head = "1234567890abcdef" * 2 + "12345678"
         prior = {"pass_history": [{"sha": "a" * 40, "stop_rule_shadow": {

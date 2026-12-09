@@ -1135,9 +1135,13 @@ def route_text(receipt: dict | None, repo: str, issue: int | str) -> str | None:
 
 
 def _wellformed_repro(repro: object) -> bool:
+    """{command, reproduced, exit_status, ran_at_sha}, all four present
+    (harmonic-forge#1767 pass 1: two of them were never checked)."""
     return (isinstance(repro, dict) and isinstance(repro.get("reproduced"), bool)
             and isinstance(repro.get("exit_status"), int)
-            and not isinstance(repro.get("exit_status"), bool))
+            and not isinstance(repro.get("exit_status"), bool)
+            and isinstance(repro.get("command"), str) and bool(repro["command"].strip())
+            and isinstance(repro.get("ran_at_sha"), str) and bool(repro["ran_at_sha"].strip()))
 
 
 def repro_unavailable(finding: dict) -> bool:
@@ -1184,7 +1188,7 @@ def _classify(finding: dict, model: set[str] | None) -> tuple[str, str]:
     if model is not None and threat is not None and threat not in model:
         return "non-blocking", "threat-outside-model"
     if not _wellformed_repro(repro):
-        if repro is None and repro_unavailable(finding):
+        if repro_unavailable(finding):
             return "unknown", "repro-unavailable"
         return "unknown", "no-repro" if repro is None else "malformed-repro"
     if not repro["reproduced"]:
