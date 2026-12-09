@@ -1049,6 +1049,9 @@ operator. A Claude Code Lane 3 belt prints the posted pair as
 `queued-for-l3 kind=sweep owes=gate` (harmonic-forge#851); that event is this
 trigger, not a new authority.
 <!-- /R-0208 -->
+<!-- R-0445 -->
+A Lane 3 turn never asks the operator a question and never lists decisions or operator next actions; the global BLUF sections and belt rule 8's sections do not apply to it. A turn that posts a status (L3S, L3P, L3F or L3B) ends with that token and the issue link. A turn that has not posted one ends with one line naming what it is waiting on (the posted AE, a relay under R-0208, a running job under R-0444): a wait state, not an ask. Anything another lane or the operator must act on goes in the posted comment; a refusal only the operator can release is posted as L3B carrying the refusal id and the line to type.
+<!-- /R-0445 -->
 <!-- R-0399 -->
 Before naming any lane trigger as an operator action, check `git worktree list` and `git branch -a --list "*/<N>-*"` in that issue's repo (anchored, so `<N>` never matches `<N>0` or `x<N>`). If a worktree or branch exists, the trigger was already sent and is not repeated.
 <!-- /R-0399 -->
