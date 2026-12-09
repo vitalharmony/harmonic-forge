@@ -1114,13 +1114,27 @@ class ClaudeLane3Settings(unittest.TestCase):
         return bc.capture_cell(lane_dir, tree.main, tree.stub_bin, lane, [],
                                env_overrides={"LANE_CLI": "claude", "HOME": str(tree.home), "HARMONIC_FORGE_ROOT": str(tree.forge)})
 
+    EXTRA_ASK = "WebFetch"
+
+    @classmethod
+    def _policy_with_extra_ask(cls) -> tuple[str, dict]:
+        """The committed policy plus one unrelated ask rule, and the
+        permissions a Lane 3 launch carries for it: the set's `REPL` first,
+        then the policy's ask entries, every other list as the policy holds
+        it (cross-family finding 3, harmonic-forge#1643)."""
+        policy = json.loads(cls.POLICY.read_text())
+        perms = policy.setdefault("permissions", {})
+        perms["ask"] = list(perms.get("ask", [])) + [cls.EXTRA_ASK]
+        ask = ["REPL"] + [e for e in perms["ask"] if e != "REPL"]
+        return json.dumps(policy), {**perms, "ask": ask}
+
     def test_only_lane3_gets_the_installed_claude_policy(self):
         """harmonic-forge#1307: every Claude lane now carries one `--settings`
         holding the Forge lane hook set; only Lane 3's also holds the policy's
         `permissions`, unioned with the set's `ask` (harmonic-forge#1643)."""
-        policy_permissions = {"ask": ["REPL"], **json.loads(self.POLICY.read_text())["permissions"]}
+        text, policy_permissions = self._policy_with_extra_ask()
         with _FixtureTree() as tree:
-            policy = self._install(tree, self.POLICY.read_text())
+            policy = self._install(tree, text)
             lane_dir = self._copy_lane_dir(tree, policy, os.getuid())
             for lane in ("1", "2"):
                 with self.subTest(lane=lane):
@@ -1155,9 +1169,9 @@ class ClaudeLane3Settings(unittest.TestCase):
         refused (sticky-wicket PATCH 2: Silverblue's /usr/local is a root-owned
         system symlink): the checks run on the resolved hops, and the policy
         reaches the session's `--settings`."""
-        policy_permissions = {"ask": ["REPL"], **json.loads(self.POLICY.read_text())["permissions"]}
+        text, policy_permissions = self._policy_with_extra_ask()
         with _FixtureTree() as tree:
-            policy = self._install(tree, self.POLICY.read_text())
+            policy = self._install(tree, text)
             lane_dir = self._copy_lane_dir(tree, policy, os.getuid())
             # A symlink ABOVE the policy's own directory: the lstats on the
             # resolved file, its directory and the manifest all see real entries.
@@ -2801,16 +2815,16 @@ class LaneHookSet(unittest.TestCase):
         """Kill check 5: the Lane 3 policy and the set reach the session as one
         merged `--settings`, and both take effect."""
         helper = ClaudeLane3Settings()
+        text, policy_permissions = helper._policy_with_extra_ask()
         with _FixtureTree() as tree:
-            policy = helper._install(tree, ClaudeLane3Settings.POLICY.read_text())
+            policy = helper._install(tree, text)
             cell = helper._run(tree, helper._copy_lane_dir(tree, policy, os.getuid()))
             self.assertTrue(cell["launched"], cell.get("stderr"))
             self.assertEqual(_agent_args(cell).count("--settings"), 1)
             value = _settings_value(cell)
             self.assertEqual(value["hooks"], self.set_hooks)
-            self.assertEqual(value["permissions"],
-                             {"ask": ["REPL"],
-                              **json.loads(ClaudeLane3Settings.POLICY.read_text())["permissions"]})
+            self.assertEqual(value["permissions"], policy_permissions)
+            self.assertIn(helper.EXTRA_ASK, value["permissions"]["ask"])
             self.assertNotIn(str(policy), _agent_args(cell))
 
     def test_lane3_with_the_policy_absent_carries_the_set(self):

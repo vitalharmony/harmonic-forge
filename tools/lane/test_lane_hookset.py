@@ -34,6 +34,24 @@ SIX = {"belt_wakeup.py", "enforce_belt_arming.py", "deny_retired_belt_sweep.py",
        "grant_loop_override.py", "gate_feedback_memory_write.py", "memory_fold_notice.py"}
 SNAPSHOT = HERE / "testdata" / "hrse2_hooks_snapshot.json"
 POLICY = HERE / "policies" / "claude-lane3.json"
+# An ask rule no other source carries: a policy fixture holds it beside the
+# committed policy's lists, so no test assumes the policy asks for nothing.
+EXTRA_ASK = "WebFetch"
+
+
+def _policy_with_extra_ask() -> dict:
+    """The committed Lane 3 policy plus one unrelated ask rule."""
+    policy = json.loads(POLICY.read_text(encoding="utf-8"))
+    perms = policy.setdefault("permissions", {})
+    perms["ask"] = list(perms.get("ask", [])) + [EXTRA_ASK]
+    return policy
+
+
+def _union(set_ask: list[str], policy_perms: dict) -> dict:
+    """The permissions `build` emits: the set's ask list, then the policy's
+    ask entries it lacks; every other policy key as the policy holds it."""
+    ask = set_ask + [e for e in policy_perms.get("ask", []) if e not in set_ask]
+    return {**policy_perms, "ask": ask}
 
 # The plan's class A: each returns before deciding when LANE is unset.
 CLASS_A = {
@@ -335,10 +353,12 @@ class Policy(_Tmp):
         return policy, manifest
 
     def test_the_policy_and_the_set_merge_into_one_object(self):
-        policy, manifest = self.install(POLICY.read_bytes())
+        policy_data = _policy_with_extra_ask()
+        policy, manifest = self.install(json.dumps(policy_data).encode())
         value = self.build(_set(), policy=policy, manifest=manifest)
-        self.assertEqual(value["permissions"],
-                         {"ask": ["REPL"], **json.loads(POLICY.read_text())["permissions"]})
+        self.assertEqual(value["permissions"], _union(["REPL"], policy_data["permissions"]))
+        self.assertEqual(value["permissions"]["ask"][0], "REPL")
+        self.assertIn(EXTRA_ASK, value["permissions"]["ask"])
         self.assertEqual(value["hooks"], self.rendered()["hooks"])
         self.assertIs(value["disableAllHooks"], False)
 
@@ -385,12 +405,26 @@ class PermissionsUnion(_Tmp):
         path.write_bytes(content)
         return path, self.write("manifest.json", {"policy_sha256": hashlib.sha256(content).hexdigest()})
 
+    def assert_asks_for_repl(self, perms) -> None:
+        """`perms["ask"]` is a list of rule strings holding `REPL`: a bare
+        string `"REPL"` passes a membership check, so the type is asserted."""
+        self.assertIsInstance(perms, dict)
+        ask = perms.get("ask")
+        self.assertIsInstance(ask, list)
+        self.assertTrue(all(isinstance(e, str) for e in ask), ask)
+        self.assertIn("REPL", ask)
+
     # TC1
     def test_repl_is_registered_in_the_set_and_the_project_settings(self):
-        self.assertIn("REPL", json.loads(SET_FILE.read_text(encoding="utf-8"))["permissions"]["ask"])
+        self.assert_asks_for_repl(json.loads(SET_FILE.read_text(encoding="utf-8"))["permissions"])
         settings = ROOT / ".claude" / "settings.json"
-        perms = json.loads(settings.read_text(encoding="utf-8"))["permissions"]
-        self.assertIn("REPL", perms["ask"])
+        self.assert_asks_for_repl(json.loads(settings.read_text(encoding="utf-8"))["permissions"])
+
+    def test_tc1_refuses_an_ask_that_is_not_a_list_of_rules(self):
+        """Cross-family finding 2: TC1's check fails a malformed ask list."""
+        for perms in ({"ask": "REPL"}, {"ask": ["REPL", 3]}, {"ask": {"REPL": 1}}, {}, "REPL"):
+            with self.subTest(perms=perms), self.assertRaises(AssertionError):
+                self.assert_asks_for_repl(perms)
 
     # TC2
     def test_the_set_may_carry_only_a_distinct_ask_list(self):
@@ -408,10 +442,15 @@ class PermissionsUnion(_Tmp):
         self.assertEqual(self.build(_set())["permissions"], {"ask": ["REPL"]})
 
     def test_the_committed_policy_keeps_every_entry_and_repl(self):
-        policy, manifest = self.install(json.loads(POLICY.read_text(encoding="utf-8")))
+        """Cross-family finding 3: the fixture carries an unrelated ask rule
+        beside the committed policy, and that rule survives the union."""
+        policy_data = _policy_with_extra_ask()
+        policy, manifest = self.install(policy_data)
         value = self.build(_set(), policy=policy, manifest=manifest)["permissions"]
-        self.assertEqual(value["ask"], ["REPL"])
-        for name, entries in json.loads(POLICY.read_text(encoding="utf-8"))["permissions"].items():
+        self.assertEqual(value, _union(["REPL"], policy_data["permissions"]))
+        self.assertEqual(value["ask"][0], "REPL")
+        self.assertIn(EXTRA_ASK, value["ask"])
+        for name, entries in policy_data["permissions"].items():
             for entry in entries:
                 self.assertIn(entry, value[name])
 
@@ -429,12 +468,34 @@ class PermissionsUnion(_Tmp):
                          {"allow": ["A"]})
         self.assertNotIn("permissions", self.build(data))
 
-    def test_a_policy_permissions_not_an_object_of_lists_refuses(self):
-        for perms in (["A"], {"defaultMode": "auto"}, {"allow": "A"}, {"allow": [1]}, None):
+    def test_a_policy_permissions_not_an_object_refuses(self):
+        for perms in (["A"], "x", None):
             with self.subTest(perms=perms):
                 policy, manifest = self.install({"permissions": perms})
-                with self.assertRaisesRegex(hs.SetError, "policy permissions is not an object of lists"):
+                with self.assertRaisesRegex(hs.SetError, "policy permissions is not an object"):
                     self.build(_set(), policy=policy, manifest=manifest)
+
+    def test_a_policy_ask_the_set_unions_must_be_a_list_of_rules(self):
+        for ask in ("REPL", [1], {"REPL": 1}, None):
+            with self.subTest(ask=ask):
+                policy, manifest = self.install({"permissions": {"ask": ask}})
+                with self.assertRaisesRegex(hs.SetError, r"policy permissions\.ask is not a list"):
+                    self.build(_set(), policy=policy, manifest=manifest)
+
+    def test_a_scalar_policy_permission_passes_through_untouched(self):
+        """Cross-family finding 1: a valid Claude permission setting that is
+        not a list, such as `defaultMode`, never stops a Lane 3 launch; it and
+        every key the set does not carry pass through as the policy holds them."""
+        perms = {"defaultMode": "default", "allow": ["Read"], "ask": [EXTRA_ASK],
+                 "additionalDirectories": ["/srv"], "disableBypassPermissionsMode": "disable"}
+        policy, manifest = self.install({"permissions": perms})
+        self.assertEqual(self.build(_set(), policy=policy, manifest=manifest)["permissions"],
+                         {"ask": ["REPL", EXTRA_ASK], "defaultMode": "default", "allow": ["Read"],
+                          "additionalDirectories": ["/srv"],
+                          "disableBypassPermissionsMode": "disable"})
+        data = _set()
+        del data["permissions"]
+        self.assertEqual(self.build(data, policy=policy, manifest=manifest)["permissions"], perms)
 
     def test_the_clash_check_runs_before_the_permissions_check(self):
         for key in ("hooks", "disableAllHooks"):

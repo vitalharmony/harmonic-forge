@@ -327,8 +327,9 @@ def build(set_path: Path, forge_root: Path, source: str, policy: Path | None = N
     (`load_effective`). The policy is read ONCE: its digest is checked against
     the manifest's `policy_sha256` and those same bytes are merged, so nothing
     can swap it between the launcher's ownership check and here. Only the
-    set may carry `hooks`/`disableAllHooks`; the policy's `permissions` lists
-    are unioned with the set's, so neither drops the other's entries
+    set may carry `hooks`/`disableAllHooks`; a policy `permissions` list the
+    set also carries is unioned with the set's, so neither drops the other's
+    entries, and every other policy permission key passes through untouched
     (harmonic-forge#1643).
     """
     named = _named(forge_root, source, written)  # C1
@@ -369,14 +370,21 @@ def _build(set_path: Path, forge_root: Path, policy: Path | None, manifest: Path
         raise SetError(f"policy carries {', '.join(clash)}, which only the set may declare")
     # After the clash check, so a policy carrying both refuses on the clash.
     perms = merged.pop("permissions", {})
-    if (not isinstance(perms, dict) or not all(
-            isinstance(v, list) and all(isinstance(e, str) for e in v) for v in perms.values())):
-        raise SetError("policy permissions is not an object of lists")
+    if not isinstance(perms, dict):
+        raise SetError("policy permissions is not an object")
     value.update(merged)
+    # Only a list the set also carries (`ask`) is unioned, so only it must be a
+    # list of rules. Every other key, a scalar such as `defaultMode` included,
+    # passes through untouched, as the whole object did before the set carried
+    # permissions, so no valid policy stops a Lane 3 launch.
+    target = value.get("permissions", {})
     for name, entries in perms.items():
-        target = value.setdefault("permissions", {})
-        existing = target.get(name, [])
-        target[name] = existing + [e for e in entries if e not in existing]
+        if name in target:
+            if not (isinstance(entries, list) and all(isinstance(e, str) for e in entries)):
+                raise SetError(f"policy permissions.{name} is not a list of rules, "
+                               "and the set's own list is unioned with it")
+            entries = target[name] + [e for e in entries if e not in target[name]]
+        value.setdefault("permissions", target)[name] = entries
     return value
 
 
