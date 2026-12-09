@@ -46,8 +46,15 @@ def _heading(key: str) -> str:
 
 def _section(key: str) -> str:
     """The whole reference section for `key`, heading and body (round-2
-    survivor 3: a heading alone is not the section)."""
-    section = gr._sections(REFERENCE.read_text(encoding="utf-8"))[key]
+    survivor 3: a heading alone is not the section). Cut from the raw file by
+    plain string search, never by `gr._sections`, so a parser regression that
+    truncates a section cannot also truncate the expected text (post-verdict
+    survivor 1). The live reference has no fenced blocks, which this asserts."""
+    text = REFERENCE.read_text(encoding="utf-8")
+    assert "```" not in text and "~~~" not in text, "the oracle assumes no fences"
+    start = text.index(f"\n## `{key}`") + 1
+    end = text.find("\n## ", start)
+    section = text[start:end if end != -1 else len(text)].strip()
     assert section.partition("\n")[2].strip(), f"{key} section has no body"
     return section
 
@@ -233,6 +240,21 @@ class DeliveredExactlyWhenGranted(unittest.TestCase):
                         if key in granted:
                             self.assertIn(_section(key), context)
         self.assertEqual(seen, set(KEYS), "the corpus must exercise a grant for every keyword")
+
+    def test_imc_dry_run_agrees_with_the_real_authorizer(self):
+        """Post-verdict survivor 2: IMC's dry run is ok exactly when the real
+        authorizer, with every key labeled `tooling-exception` and the write
+        stubbed, would record a waiver. Checks the dry run against the real
+        path, not against itself."""
+        imc = els._imc_module()
+        labeled = lambda repo, number: ([els._IMC_LABEL], "")  # noqa: E731
+        for prompt in (*self.PROMPTS, "BATCH F1775 IMC K12", "BATCH F1775 IMC K12, F892"):
+            for sid, lane in self.CONTEXTS:
+                with self.subTest(prompt=prompt, sid=sid, lane=lane), \
+                        mock.patch.object(imc, "write_json_atomic") as write:
+                    real = els.authorize_imc(prompt, sid, lane, label_reader=labeled)
+                    dry = els.authorize_imc(prompt, sid, lane, dry_run=True)
+                    self.assertEqual(dry is not None and dry.ok is True, write.called, real)
 
 
 @contextlib.contextmanager
