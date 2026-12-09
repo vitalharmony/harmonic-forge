@@ -23,3 +23,31 @@ a gated step is prechecked mechanically before it runs, never tried and
 failed (R-0419). Its first content is the precheck-enforcement issues
 (F1291, F1292, F1293 and their follow-ups); everything else waits in `Later`
 until the operator moves it.
+
+## 0.4 — gates hold
+
+Thesis: every gate, guard and filing path refuses correctly the first time and
+says why; Code Mode is admitted only after its guard acceptance run. Hard
+predecessor of CymaGraph 3.4 (operator D119): `v0.4.0` is tagged and verified
+installed before hrse 3.4 closes.
+
+## 0.5 — forge adoptable
+
+Thesis: an adopter reaches an enforced setup from the docs alone (epic F1523),
+on SemVer tags.
+
+## 0.6 — measure and slim
+
+Thesis: one telemetry spine, routing outcomes on record, a context ceiling that
+fails, the corpus review tooling, and the lane-status spike (F1476). Runs as
+three tracks: context, observability, corpus review (operator D129).
+
+## 0.7 — the corpus improves by evidence
+
+Thesis: the improvement loop, version 1; proposals only, nothing self-applied.
+Shippable core: the internal half plus the self-check deployed (operator D122).
+
+## 0.8 — lanes at scale
+
+Thesis: one lane-status store if the spike passes, admission that covers every
+heavy job, a GitHub budget that holds, the unattended TE runner.
