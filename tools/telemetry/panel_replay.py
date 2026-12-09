@@ -161,6 +161,13 @@ def manifest_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def scorer_hash() -> str:
+    """This module's own bytes. Freeze pins it in the manifest and verify
+    refuses a scorer that differs, so editing `match` after outputs are seen
+    cannot keep the posted digest (harmonic-forge#1765 reforge pass 1)."""
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
 def load_manifest(root: Path, expect: str) -> dict:
     path = root / "manifest.json"
     if not path.is_file():
@@ -388,9 +395,20 @@ def changed_paths(before: Path, after: Path) -> list[str]:
 
 
 def changed_lines(before: Path, after: Path) -> tuple[int, int] | None:
-    """The 1-based line range of `after` that differs from `before`, computed
-    from the files themselves (a deletion covers the lines on either side), or
-    None when `after` is absent or nothing changed."""
+    """The 1-based line range of `after` that differs from `before` (first to
+    last changed line), or None when `after` is absent or nothing changed."""
+    spans = changed_spans(before, after)
+    if not spans:
+        return None
+    return min(s[0] for s in spans), max(s[1] for s in spans)
+
+
+def changed_spans(before: Path, after: Path) -> list[tuple[int, int]] | None:
+    """Each 1-based line range of `after` that differs from `before`, one per
+    hunk, computed from the files themselves (a deletion covers the lines on
+    either side), or None when `after` is absent or nothing changed. Matching
+    windows each hunk, so a line between two hunks is not in window
+    (harmonic-forge#1765 reforge pass 1)."""
     new = _file_bytes(after)
     if new is None:
         return None
@@ -406,9 +424,7 @@ def changed_lines(before: Path, after: Path) -> tuple[int, int] | None:
         else:
             lo = max(j1, 1)
             spans.append((lo, max(min(j1 + 1, len(new_lines)), lo)))
-    if not spans:
-        return None
-    return min(s[0] for s in spans), max(s[1] for s in spans)
+    return spans or None
 
 
 def _plain_relative(path: object) -> bool:
@@ -456,11 +472,11 @@ def check_defects(defects: list[dict], original: Path, planted: Path, scratch: P
                 problems.append(f"{ident}: its patch changes {touched}, not exactly {name} "
                                 "(one plant per file)")
             else:
-                span = changed_lines(original / name, isolated / name)
+                span = changed_spans(original / name, isolated / name)
                 if span is None:
                     problems.append(f"{ident}: its patch removes {name}; a plant must leave a line to anchor")
                 else:
-                    spans[ident] = span
+                    spans[ident] = [list(s) for s in span]
                 if _file_bytes(isolated / name) != _file_bytes(planted / name):
                     problems.append(f"{ident}: {name} after its own patch differs from the replay tree's")
             trees.append(("original plus its own patch", isolated, "fail"))
@@ -569,9 +585,11 @@ def cmd_freeze(args: argparse.Namespace) -> int:
                 if x.get("id") not in spans:
                     continue
                 keep = {k: v for k, v in x.items() if k not in ("line_start", "line_end")}
+                hunks = spans[x["id"]]
                 frozen.append({**keep, "planter_line_start": x["line_start"],
-                               "planter_line_end": x["line_end"],
-                               "line_start": spans[x["id"]][0], "line_end": spans[x["id"]][1]})
+                               "planter_line_end": x["line_end"], "spans": hunks,
+                               "line_start": min(h[0] for h in hunks),
+                               "line_end": max(h[1] for h in hunks)})
             diffs.append({**{k: diff[k] for k in ("repo", "issue", "slug", "base", "head", "lines",
                                                    "files", "high_blast", "blast_reasons")},
                           **built, "defects": frozen})
@@ -628,6 +646,7 @@ def cmd_freeze(args: argparse.Namespace) -> int:
                                "lenses2-3": "over lens 1 and the cross-family read",
                                "label": "directional only: one run per lens, plants clustered by "
                                         "diff, no clean controls"},
+                "scorer_sha256": scorer_hash(),
                 "diffs": diffs}
     path = root / "manifest.json"
     path.write_text(json.dumps(manifest, indent=1, sort_keys=True))
@@ -643,6 +662,9 @@ def _original_present(d: Path) -> list[str]:
 
 def verify(root: Path, expect: str) -> dict:
     manifest = load_manifest(root, expect)
+    if manifest.get("scorer_sha256") != scorer_hash():
+        raise ReplayError(f"panel_replay.py is {scorer_hash()[:12]}, not the frozen scorer "
+                          f"{str(manifest.get('scorer_sha256'))[:12]}; score with the frozen code")
     for diff in manifest["diffs"]:
         d = root / diff["slug"]
         repo = d / "repo"
@@ -707,17 +729,36 @@ def _basename(path: str) -> str:
     return path.rstrip("/").rsplit("/", 1)[-1]
 
 
-def code_review_findings(text: str, rule: dict) -> list[dict]:
+def code_review_findings(text: str, rule: dict, files: tuple[str, ...] | list[str] = ()) -> list[dict]:
     """`/code-review` prose by the manifest's frozen rule. Each anchored line is
     a finding marked `prose`, which `match` never counts as a catch on its own:
-    in a defect's window it goes to the hand list."""
+    in a defect's window it goes to the hand list. A line of at least
+    `min_words` words with no anchor that names a changed or defect file's
+    basename (a `#L42` link, "x.py, line 1", "x.py lines 40-45") is an
+    unanchored finding, which `match` sends to the hand list, so the arm's
+    catches are adjudicated rather than dropped (harmonic-forge#1765 reforge
+    pass 1)."""
+    bases = {_basename(f) for f in files if f}
     findings = []
     for line in text.splitlines():
+        words = len(line.split())
+        anchored = False
         for m in re.finditer(rule["anchor_regex"], line):
-            words = len(line.split())
+            anchored = True
             findings.append({"anchor": f"{m.group('file')}:{m.group('line')}", "prose": True,
                              "scenario": line.strip() if words >= rule["min_words"] else ""})
+        if (not anchored and words >= rule["min_words"]
+                and any(re.search(rf"(?<![\w.-]){re.escape(b)}(?![\w-])", line) for b in bases)):
+            findings.append({"anchor": "", "prose": True, "scenario": line.strip()})
     return findings
+
+
+def _finding_list(value: object) -> str | None:
+    """Why a loaded lens/xf output is not a list of finding objects, or None."""
+    if not isinstance(value, list):
+        return f"top level is {type(value).__name__}, not a list of findings"
+    bad = sum(1 for f in value if not isinstance(f, dict))
+    return f"{bad} item(s) are not finding objects" if bad else None
 
 
 def match(finding: dict, defects: list[dict], window: int = WINDOW,
@@ -738,7 +779,8 @@ def match(finding: dict, defects: list[dict], window: int = WINDOW,
     path = normalize_path(raw, repo_prefix)
     for d in defects:
         if path == d["file"]:
-            in_window = d["line_start"] - window <= line <= d["line_end"] + window
+            hunks = d.get("spans") or [[d["line_start"], d["line_end"]]]
+            in_window = any(a - window <= line <= b + window for a, b in hunks)
             if in_window and (finding.get("scenario") or "").strip() and not finding.get("prose"):
                 return "catch", d["id"]
             return "hand", d["id"]
@@ -753,15 +795,38 @@ def match(finding: dict, defects: list[dict], window: int = WINDOW,
     return "none", None
 
 
-def _sources(out: Path, rule: dict) -> dict[str, list[dict] | None]:
-    srcs: dict[str, list[dict] | None] = {}
-    for n in range(1, 6):
-        p = out / f"lens{n}.json"
-        srcs[f"lens{n}"] = json.loads(p.read_text()) if p.is_file() else None
-    p = out / "xf.json"
-    srcs["xf"] = json.loads(p.read_text()) if p.is_file() else None
+def _sources(out: Path, rule: dict, files: tuple[str, ...] | list[str] = ()) -> dict[str, list[dict] | str | None]:
+    """Each arm's findings; None when its output is absent; a string naming
+    why when the output exists but is not a run to score (harmonic-forge#1765
+    reforge pass 1): a lens/xf file that is not a list of finding objects, or a
+    code-review.txt with no finding that names no changed file (an error or
+    an empty run reads as one, so it is shown, not scored as 0)."""
+    srcs: dict[str, list[dict] | str | None] = {}
+    named = [*(f"lens{n}" for n in range(1, 6)), "xf"]
+    for name in named:
+        p = out / f"{name}.json"
+        if not p.is_file():
+            srcs[name] = None
+            continue
+        try:
+            value = json.loads(p.read_text())
+        except (OSError, ValueError) as exc:
+            srcs[name] = f"unreadable ({type(exc).__name__})"
+            continue
+        why = _finding_list(value)
+        srcs[name] = why if why else value
     p = out / "code-review.txt"
-    srcs["code_review"] = code_review_findings(p.read_text(), rule["code_review_rule"]) if p.is_file() else None
+    if not p.is_file():
+        srcs["code_review"] = None
+    else:
+        text = p.read_text(errors="replace")
+        found = code_review_findings(text, rule["code_review_rule"], files)
+        bases = {_basename(f) for f in files if f}
+        if not found and not any(b in text for b in bases):
+            first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "(empty)")
+            srcs["code_review"] = f"names no changed file: {first[:200]}"
+        else:
+            srcs["code_review"] = found
     return srcs
 
 
@@ -782,9 +847,12 @@ def score(root: Path, expect: str, outputs: Path) -> dict:
         tree = set(filter(None, _git(["ls-tree", "-r", "--name-only", "-z", diff["replay_head"]],
                                      cwd=repo).split("\0")))
         result = {}
-        for source, findings in _sources(out, rule).items():
+        for source, findings in _sources(out, rule, files).items():
             if findings is None:
                 result[source] = {"status": "not run"}
+                continue
+            if isinstance(findings, str):
+                result[source] = {"status": "not scored", "reason": findings}
                 continue
             caught, unmatched = set(), 0
             for f in findings:

@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -481,7 +482,7 @@ class OnePlantPerFile(Fixture):
         problems, spans = pr.check_defects(
             [defect], original, planted, self.tmp, patch_for=lambda i: self.plants / "forge-42" / f"{i}.patch",
             probe=lambda cmd, tree, scratch: 0 if tree == original else 1)
-        self.assertEqual(spans, {"d1": (1, 1)})
+        self.assertEqual(spans, {"d1": [[1, 1]]})
         self.assertIn("d1: tools/mod.py after its own patch differs from the replay tree's", problems)
 
     def test_defect_file_must_be_plain_relative(self) -> None:
@@ -612,3 +613,51 @@ class PinnedReplay(Fixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReforgePass1(Fixture):
+    """harmonic-forge#1765 reforge pass 1: the four survivors."""
+
+    def test_unanchored_code_review_prose_naming_a_changed_file_goes_to_hand(self) -> None:
+        rule = {"anchor_regex": pr.CODE_REVIEW_ANCHOR, "min_words": 5}
+        text = ("Bug: https://github.com/o/r/blob/abc/tools/x.py#L42-L45 inverts the flag so every call fails\n"
+                "In x.py, line 1 the default is wrong for every caller\n"
+                "Nothing else of note in this review at all\n")
+        found = pr.code_review_findings(text, rule, ["tools/x.py"])
+        self.assertEqual(len(found), 2)
+        d = [{"id": "d1", "file": "tools/x.py", "line_start": 42, "line_end": 42}]
+        for f in found:
+            self.assertEqual(pr.match(f, d, files=["tools/x.py"])[0], "hand")
+        self.assertEqual(pr.code_review_findings(text, rule), [])
+
+    def test_a_malformed_arm_output_is_not_scored(self) -> None:
+        digest = self.frozen()
+        out = self.outputs({"lens1": {"findings": [{"anchor": "tools/mod.py:1", "scenario": "x y"}]},
+                            "lens2": [],
+                            "code_review": "Unknown command: /code-review\n"})
+        per = self.scored(digest, out)["per_diff"]["forge-42"]
+        self.assertEqual(per["lens1"]["status"], "not scored")
+        self.assertIn("not a list", per["lens1"]["reason"])
+        self.assertEqual(per["code_review"]["status"], "not scored")
+        self.assertEqual(per["lens2"]["status"], "scored")
+
+    def test_each_hunk_is_windowed_separately(self) -> None:
+        a, b = self.tmp / "a", self.tmp / "b"
+        lines = [f"line {n}\n" for n in range(1, 401)]
+        a.write_text("".join(lines))
+        lines[1], lines[399] = "import x\n", "BUG\n"
+        b.write_text("".join(lines))
+        self.assertEqual(pr.changed_spans(a, b), [(2, 2), (400, 400)])
+        self.assertEqual(pr.changed_lines(a, b), (2, 400))
+        d = [{"id": "d1", "file": "a.py", "line_start": 2, "line_end": 400, "spans": [[2, 2], [400, 400]]}]
+        self.assertEqual(pr.match({"anchor": "a.py:150", "scenario": "x"}, d), ("hand", "d1"))
+        self.assertEqual(pr.match({"anchor": "a.py:395", "scenario": "x"}, d), ("catch", "d1"))
+
+    def test_score_refuses_a_changed_scorer(self) -> None:
+        digest = self.frozen()
+        manifest = json.loads((self.root / "manifest.json").read_text())
+        self.assertEqual(manifest["scorer_sha256"], pr.scorer_hash())
+        out = self.outputs({"lens1": []})
+        with mock.patch.object(pr, "scorer_hash", return_value="0" * 64):
+            with self.assertRaises(SystemExit):
+                self.run_cli("score", "--expect", digest, "--outputs", str(out))
