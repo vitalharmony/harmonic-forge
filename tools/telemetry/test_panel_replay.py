@@ -395,5 +395,99 @@ class Reforge(Fixture):
         self.assertIn("Codex read-only sandbox; it can read manifest.json, plants/, the forge checkout", text)
 
 
+class ReforgePass1(Reforge):
+    """The nine survivors of reforge pass 1 (issuecomment-7540850444)."""
+
+    def test_finding_in_two_windows_goes_to_hand_list(self):  # survivor 1
+        d = [{"id": "d1", "file": "tools/a.py", "line_start": 20, "line_end": 22},
+             {"id": "d2", "file": "tools/a.py", "line_start": 28, "line_end": 30}]
+        self.assertEqual(pr.match({"anchor": "tools/a.py:29", "scenario": "x"}, d), ("hand", None))
+        self.assertEqual(pr.match({"anchor": "tools/a.py:10", "scenario": "x"}, d), ("catch", "d1"))
+
+    def test_freeze_refuses_repo_with_an_unlisted_plant(self):  # survivor 2
+        self.plant(probe="grep -q 'GOOD = 1' tools/mod.py")
+        (self.plants / "forge-42" / "d2.patch").write_text(
+            "--- a/tools/new.txt\n+++ b/tools/new.txt\n@@ -1,2 +1,2 @@\n-line 1\n+line one\n line 2\n")
+        defects = json.loads((self.plants / "forge-42.defects.json").read_text())
+        (self.plants / "forge-42.defects.json").write_text(json.dumps(
+            defects + [{**defects[0], "id": "d2", "file": "tools/new.txt", "probe": "grep -q 'line 1' tools/new.txt"}]))
+        self.prepare()
+        (self.plants / "forge-42.defects.json").write_text(json.dumps(defects))
+        buf = io.StringIO()
+        with redirect_stdout(buf), self.assertRaises(SystemExit):
+            pr.main(["--root", str(self.root), "freeze", "--forge", str(self.forge),
+                     "--plants", str(self.plants)])
+        self.assertIn("not head plus exactly the listed plants", buf.getvalue())
+        self.assertFalse((self.root / "manifest.json").exists())
+
+    def test_select_counts_a_rename_as_delete_plus_add(self):  # survivor 3
+        _git(self.forge, "mv", "tools/new.txt", "tools/moved.txt")
+        _git(self.forge, "commit", "-q", "-m", "rename")
+        receipt = self.receipts / "vitalharmony_harmonic-forge_42.json"
+        doc = json.loads(receipt.read_text())
+        doc["pass_history"][0]["change_identity"]["head_sha"] = _git(self.forge, "rev-parse", "HEAD")
+        receipt.write_text(json.dumps(doc))
+        pool, _ = pr.candidates(self.receipts, self.forge)
+        self.assertEqual(sorted(pool[0]["files"]), ["tools/moved.txt"])
+        self.assertNotIn("=>", " ".join(pool[0]["files"]))
+
+    def test_longer_relative_path_is_another_file(self):  # survivor 4
+        d = [{"id": "d1", "file": "mise.toml", "line_start": 10, "line_end": 12}]
+        self.assertEqual(pr.match({"anchor": "templates/golden-path/mise.toml:11", "scenario": "x"}, d),
+                         ("none", None))
+        self.assertEqual(pr.match({"anchor": "/r/forge-1/repo/mise.toml:11", "scenario": "x"}, d),
+                         ("catch", "d1"))
+
+    def test_hand_list_hides_the_arm(self):  # survivor 5
+        digest = self.frozen()
+        out = self.tmp / "outputs"
+        (out / "forge-42").mkdir(parents=True)
+        (out / "forge-42" / "lens1.json").write_text(json.dumps(
+            [{"anchor": "tools/mod.py", "scenario": "s", "mechanism": "m", "lens": "correctness"}]))
+        (out / "forge-42" / "code-review.txt").write_text("tools/mod.py:1 the flag is inverted so calls fail")
+        self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        for item in json.loads((out / "score.json").read_text())["hand_list"]:
+            self.assertEqual(set(item["finding"]), {"anchor", "scenario"})
+
+    def test_defect_outside_its_patch_refused(self):  # survivor 6
+        self.plant()
+        defects = json.loads((self.plants / "forge-42.defects.json").read_text())
+        defects[0]["file"] = "tools/new.txt"
+        (self.plants / "forge-42.defects.json").write_text(json.dumps(defects))
+        self.prepare()
+        buf = io.StringIO()
+        with redirect_stdout(buf), self.assertRaises(SystemExit):
+            pr.main(["--root", str(self.root), "freeze", "--forge", str(self.forge),
+                     "--plants", str(self.plants)])
+        self.assertIn("is not inside a hunk of its own patch", buf.getvalue())
+
+    def test_markdown_anchor_forms_match(self):  # survivor 7
+        d = [{"id": "d1", "file": "tools/mod.py", "line_start": 1, "line_end": 1}]
+        for anchor in ("**tools/mod.py:1**", "[tools/mod.py:1](x)", "(tools/mod.py:1)", "<tools/mod.py:1>"):
+            self.assertEqual(pr.match({"anchor": anchor, "scenario": "x"}, d), ("catch", "d1"), anchor)
+
+    def test_report_marks_not_run_arms(self):  # survivor 8
+        digest = self.frozen()
+        out = self.tmp / "outputs"
+        (out / "forge-42").mkdir(parents=True)
+        (out / "forge-42" / "lens1.json").write_text(json.dumps(
+            [{"anchor": "tools/mod.py:1", "scenario": "inverted flag"}]))
+        self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        _, text = self.run_cli("report", "--expect", digest, "--outputs", str(out))
+        self.assertIn("| lens1 | 1/1 |", text)
+        self.assertIn("| lens1+xf | not run (xf) |", text)
+        self.assertIn("| lenses1-5 | not run (lens2, lens3, lens4, lens5) |", text)
+        self.assertIn("| code_review | not run (code_review) |", text)
+
+    def test_unknown_planter_family_refused(self):  # survivor 9
+        self.plant(probe="grep -q 'GOOD = 1' tools/mod.py", family="Codex")
+        self.prepare()
+        buf = io.StringIO()
+        with redirect_stdout(buf), self.assertRaises(SystemExit):
+            pr.main(["--root", str(self.root), "freeze", "--forge", str(self.forge),
+                     "--plants", str(self.plants)])
+        self.assertIn("planter_family 'Codex' is not one of", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

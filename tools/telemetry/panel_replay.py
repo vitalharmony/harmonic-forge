@@ -67,6 +67,7 @@ WINDOW = 10
 PROBE_TIMEOUT_S = 300
 PROBE_TIMEOUT = "timeout"
 MISS = "miss"
+PLANTER_FAMILIES = ("claude", "codex")
 SETTINGS_NAME = "review-settings.json"
 # Read-only system paths a sandboxed reviewer needs to run bash, git and python.
 SYSTEM_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/dev", "/proc")
@@ -178,9 +179,12 @@ def candidates(receipts: Path, forge: Path) -> tuple[list[dict], list[str]]:
         if missing:
             skips.append(f"#{issue}: commit {missing[0][:12]} not present locally")
             continue
-        numstat = _git(["-C", str(forge), "diff", "--numstat", base, head])
+        # The same diff options preclose_check uses (:361/371): a rename is a
+        # delete plus an add, and names are raw, so blast_radius sees real paths.
+        numstat = _git(["-C", str(forge), "-c", "core.quotePath=false", "diff", "--no-renames", "-z",
+                        "--numstat", base, head])
         files, lines = [], 0
-        for row in numstat.splitlines():
+        for row in filter(None, numstat.split("\0")):
             added, deleted, name = row.split("\t", 2)
             files.append(name)
             lines += (int(added) if added.isdigit() else 0) + (int(deleted) if deleted.isdigit() else 0)
@@ -341,6 +345,20 @@ def _isolated_tree(original: Path, patch: Path, scratch: Path) -> Path:
     return tree
 
 
+def _patch_hunks(patch: str) -> dict[str, list[tuple[int, int]]]:
+    """New-side line ranges per file of a unified diff (`+++ b/<file>`, `@@ ... +c,d @@`)."""
+    hunks: dict[str, list[tuple[int, int]]] = {}
+    current = None
+    for line in patch.splitlines():
+        if line.startswith("+++ "):
+            name = line[4:].strip()
+            current = name[2:] if name.startswith("b/") else None
+        elif current and (m := re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)):
+            first, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
+            hunks.setdefault(current, []).append((first, first + max(count, 1) - 1))
+    return hunks
+
+
 def check_defects(defects: list[dict], original: Path, planted: Path, scratch: Path,
                   patch_for=None, probe=run_probe) -> list[str]:
     """Problems that keep `defects` out of a manifest. Each defect's probe must
@@ -360,6 +378,16 @@ def check_defects(defects: list[dict], original: Path, planted: Path, scratch: P
         if not isinstance(ident, str) or not ident or ident == MISS or "/" in ident:
             problems.append(f"{ident!r}: a defect id is a non-empty string, not {MISS!r}, without '/'")
             continue
+        if defect["planter_family"] not in PLANTER_FAMILIES:
+            problems.append(f"{ident}: planter_family {defect['planter_family']!r} is not one of "
+                            f"{list(PLANTER_FAMILIES)}")
+        if patch_for is not None:
+            hunks = _patch_hunks(patch_for(ident).read_text())
+            start, end = defect["line_start"], defect["line_end"]
+            if not (isinstance(start, int) and isinstance(end, int)
+                    and any(lo <= start and end <= hi for lo, hi in hunks.get(defect["file"], []))):
+                problems.append(f"{ident}: {defect['file']}:{start}-{end} is not inside a hunk of its "
+                                "own patch (the answer key must point at the plant)")
         trees = [("original", original, 0)]
         if patch_for is not None:
             trees.append(("original plus its own patch", _isolated_tree(original, patch_for(ident), scratch),
@@ -458,6 +486,13 @@ def cmd_freeze(args: argparse.Namespace) -> int:
             problems += [f"{diff['slug']} {p}" for p in check_defects(
                 defects, original, repo, scratch,
                 patch_for=lambda i, s=diff["slug"]: defect_patch(plants, s, i))]
+            # The replay repo must be exactly head plus the patches defects.json
+            # lists now: a fresh build_one is deterministic, so its tree hash is
+            # the expected one, and a plant dropped or edited after build differs.
+            expected = build_one(Path(tempfile.mkdtemp(dir=scratch)), args.forge, diff, plants)
+            if _git(["rev-parse", "HEAD^{tree}"], cwd=repo).strip() != expected["replay_tree"]:
+                problems.append(f"{diff['slug']} replay repository is not head plus exactly the listed "
+                                "plants (rebuild it: delete repo/ and run build)")
             diffs.append({**{k: diff[k] for k in ("repo", "issue", "slug", "base", "head", "lines",
                                                    "files", "high_blast", "blast_reasons")},
                           "replay_head": _git(["rev-parse", "HEAD"], cwd=repo).strip(),
@@ -484,8 +519,11 @@ def cmd_freeze(args: argparse.Namespace) -> int:
                                  "same_file_outside_window": "hand list, lens and arm hidden",
                                  "refuter_input": "outputs/<slug>/lens<N>.json and xf.json: "
                                                   "[{anchor: 'file:line', scenario, mechanism}]",
-                                 "anchor_normalization": "quotes and backticks stripped; a path ending "
-                                                         "in /<defect file> matches that file",
+                                 "anchor_normalization": "quotes, backticks and markdown * [ ] ( ) < > "
+                                                         "stripped; an absolute path ending in "
+                                                         "/<defect file> matches that file",
+                                 "ambiguous_window": "a finding inside two defects' windows goes to the "
+                                                     "hand list",
                                  "unresolved_anchor": "an anchor that does not parse, or names only a "
                                                       "basename or suffix of a manifest file, goes to "
                                                       "the hand list; it never scores none",
@@ -554,19 +592,20 @@ def cmd_verify(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- score
 
 def _parse_anchor(anchor: str) -> tuple[str, int] | None:
-    match = re.match(r"\s*([^:\s]+):(\d+)", (anchor or "").replace("`", "").replace('"', "").replace("'", ""))
+    match = re.match(r"\s*([^:\s]+):(\d+)", re.sub(r"[`\"'*\[\]()<>]", " ", anchor or ""))
     return (match.group(1), int(match.group(2))) if match else None
 
 
 def _same_file(path: str, defect_file: str) -> bool:
-    """`path` names `defect_file`: equal after dropping a leading `./`, or
-    ending in `/<defect_file>` (an absolute replay-repo path)."""
+    """`path` names `defect_file`: equal after dropping a leading `./`, or an
+    absolute path (the replay repo's) ending in `/<defect_file>`. A longer
+    relative path is another file."""
     def norm(p: str) -> str:
         while p.startswith("./"):
             p = p[2:]
         return p
     path, defect_file = norm(path), norm(defect_file)
-    return path == defect_file or path.endswith("/" + defect_file)
+    return path == defect_file or (path.startswith("/") and path.endswith("/" + defect_file))
 
 
 def code_review_findings(text: str, rule: dict) -> list[dict]:
@@ -601,13 +640,17 @@ def match(finding: dict, defects: list[dict], window: int = WINDOW,
     if not parsed:
         return "hand", None
     path, line = parsed
-    same_file = None
+    same_file, in_window = None, []
     for d in defects:
         if not _same_file(path, d["file"]):
             continue
         if d["line_start"] - window <= line <= d["line_end"] + window and (finding.get("scenario") or "").strip():
-            return ("hand" if finding.get("prose") else "catch"), d["id"]
+            in_window.append(d["id"])
         same_file = same_file or d["id"]
+    if len(in_window) > 1:
+        return "hand", None
+    if in_window:
+        return ("hand" if finding.get("prose") else "catch"), in_window[0]
     if same_file:
         return "hand", same_file
     for d in defects:
@@ -663,7 +706,9 @@ def score(root: Path, expect: str, outputs: Path) -> dict:
                         if given != MISS:
                             caught.add(given)
                     else:
-                        hand.append({"hand_id": hid, "slug": diff["slug"], "finding": f,
+                        shown = ({k: f.get(k) for k in ("anchor", "scenario")} if isinstance(f, dict)
+                                 else {"anchor": None, "scenario": json.dumps(f)})
+                        hand.append({"hand_id": hid, "slug": diff["slug"], "finding": shown,
                                      "candidates": [d["id"] for d in diff["defects"]]})
                 else:
                     unmatched += 1
@@ -709,7 +754,19 @@ def report(manifest: dict, score_doc: dict, tokens: dict) -> str:
     lines = [f"Planted defects: {total} across {len(manifest['diffs'])} diffs. "
              f"{manifest['thresholds']['label']}.", "",
              "| Arm | Caught | Claude-planted | Codex-planted | Tokens |", "|---|---|---|---|---|"]
+    def arm_sources(arm: str) -> list[str]:
+        if arm == "code_review":
+            return ["code_review"]
+        base, xf = (arm[:-3], True) if arm.endswith("+xf") else (arm, False)
+        return [f"lens{n}" for n in ARM_LENSES[base]] + (["xf"] if xf else [])
+
     for arm in ("lens1", "lens1+xf", "lenses1-3", "lenses1-3+xf", "lenses1-5", "lenses1-5+xf", "code_review"):
+        unscored = [s for per in score_doc["per_diff"].values() for s in arm_sources(arm)
+                    if (per.get(s) or {}).get("status") != "scored"]
+        if unscored:
+            lines.append(f"| {arm} | not run ({', '.join(sorted(set(unscored)))}) | - | - | "
+                         f"{tokens.get(arm, 'unavailable')} |")
+            continue
         caught = table.get(arm, set())
         split = {fam: sum(1 for k in caught if defects[k]["planter_family"] == fam) for fam in ("claude", "codex")}
         lines.append(f"| {arm} | {len(caught)}/{total} | {split['claude']} | {split['codex']} | "
