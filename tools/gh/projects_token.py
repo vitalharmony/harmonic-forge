@@ -232,7 +232,9 @@ def migrate(slot: str, home: str | None = None) -> str:
     bare `token` file (mode 0600) and remove that line from hosts.yml, so gh
     itself finds no token in the slot and only the shim (or
     slot_credential_helper) supplies it. Idempotent: a slot whose bare file
-    already holds a token and whose hosts.yml holds none is left as it is.
+    already holds a token and whose hosts.yml holds none is left as it is. A
+    hosts.yml token that differs from the bare file's is a re-login after
+    migration, and replaces it (the rotation recipe is login, then migrate).
     The token file is written and synced before hosts.yml is rewritten, so a
     crash never leaves the slot with no token. Returns a one-line report."""
     root = _accounts_root(home)
@@ -253,10 +255,10 @@ def migrate(slot: str, home: str | None = None) -> str:
     if len(set(found)) > 1:
         raise MigrateError(f"{slot}: hosts.yml holds {len(found)} different oauth_tokens; migrate by hand")
     token = found[0]
-    if bare and bare != token:
-        raise MigrateError(f"{slot}: the bare token file and hosts.yml hold different tokens; "
-                           "migrate by hand")
-    if not bare:
+    # A token in hosts.yml beside a different bare one is a re-login: the
+    # documented rotation (gh auth login, then migrate) writes the new token
+    # to hosts.yml, so hosts.yml wins (harmonic-forge#1577 pass 1).
+    if bare != token:
         tmp = slot_dir / ".token.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:

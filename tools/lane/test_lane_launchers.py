@@ -696,10 +696,9 @@ class LaneSlotCredential(unittest.TestCase):
                 if damage == "no-slot":
                     shutil.rmtree(slot)
                 elif damage == "no-token":
-                    (slot / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
+                    (slot / "token").unlink()
                 else:
-                    (slot / "hosts.yml").write_text(
-                        "github.com:\n    users:\n        vitalharmony:\n            oauth_token: wrong\n")
+                    (slot / "token").write_text("wrong\n")
                 cell = tree.run("1", [], LANE_CLI="claude")
                 self.assertFalse(cell["launched"])
                 self.assertIn("harmonic-forge#1396", cell.get("stderr", ""))

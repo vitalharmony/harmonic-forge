@@ -102,8 +102,27 @@ class Targets(unittest.TestCase):
                             "gh issue close 12 --hostname example.com",
                             "gh issue close 12 -R someone/else",
                             "gh api -X PATCH repos/vitalharmony/hrse/issues/12 -f state=closed",
-                            "gh pr merge --squash"):
-                self.assertNotIn(("vitalharmony/hrse", 12, "issue"), ct.targets(unbound, "/x"), unbound)
+                            "gh pr merge --squash",
+                            "cd /home/u/hrse && gh issue close 12",
+                            "pushd /home/u/hrse; gh pr merge 7 --squash"):
+                self.assertEqual(ct.targets(unbound, "/x"), [], unbound)
+
+    def test_d20_wrapper_spellings_mint_nothing(self):
+        # AC5: every D20 wrapper spelling is refused with no ticket
+        # (harmonic-forge#1577 pass 1, survivor 8).
+        import batch_auth
+        close = "gh issue close 12 -R vitalharmony/hrse"
+        spellings = [f"xargs {close}", f"env -C /tmp {close}", f"env -S '{close}'",
+                     f"setsid {close}", f"flock /tmp/f {close}", f"ionice -c3 {close}",
+                     f"taskset -c 0 {close}", f"chrt -b 0 {close}", f"script -qc '{close}'",
+                     f"bash -ec '{close}'", f"bash -c -- '{close}'", f"sh -xc '{close}'",
+                     f"eval '{close}'", f"sudo {close}", f"unbuffer {close}", f"watch {close}",
+                     f"mise exec -- {close}", f"uv run {close}",
+                     "python3 -c \"import subprocess; subprocess.run(['gh','issue','close','12'])\"",
+                     f"rtk {close}"]
+        with mock.patch.object(batch_auth, "cwd_repo", return_value="vitalharmony/harmonic-forge"):
+            for spelling in spellings:
+                self.assertEqual(ct.targets(spelling, "/x"), [], spelling)
 
 
 class GateMints(unittest.TestCase):
@@ -170,6 +189,38 @@ class ShimSpends(unittest.TestCase):
 
     def test_outside_a_lane_no_ticket_is_needed(self):
         self.assertIsNone(self.verdict({}))
+
+
+class ShimVerdictSpends(unittest.TestCase):
+    """close_gate.shim_verdict reaches the ticket check with LANE set, once the
+    other gates pass (harmonic-forge#1577 pass 1, survivor 6)."""
+
+    def setUp(self):
+        _hermetic(self)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        import block_data_migration_close as migration
+        import block_missing_preclose_inspection as preclose
+        import block_undetermined_phase_close as phase
+        for patcher in (mock.patch.object(preclose, "decide_targets", return_value=[]),
+                        mock.patch.object(phase, "segment_verdict", return_value=[]),
+                        mock.patch.object(migration, "decide_target", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def shim(self, env):
+        import close_gate
+        argv = ["issue", "close", "12", "-R", REPO]
+        with mock.patch.dict(os.environ, {"HF_CONSENT_DIR": str(self.root), **env}):
+            return close_gate.shim_verdict(argv, cwd="/x", real_gh="/bin/true")
+
+    def test_a_lane_close_through_the_shim_needs_a_ticket(self):
+        env = {"LANE": "1", "CLAUDE_CODE_SESSION_ID": SESSION}
+        self.assertIn("no consent ticket", self.shim(env))
+        ct.mint(SESSION, REPO, 12, "issue", root=self.root)
+        self.assertIsNone(self.shim(env))
+        self.assertIn("no consent ticket", self.shim(env))
 
 
 if __name__ == "__main__":

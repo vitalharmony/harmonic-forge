@@ -98,14 +98,25 @@ class Migrate(unittest.TestCase):
         self.assertIn("user: vitalharmony", hosts)
         self.assertEqual(projects_token.slot_token("vitalharmony-lane2", str(self.root)), "T2")
 
-    def test_migrate_is_idempotent_and_refuses_conflicts(self):
+    def test_migrate_is_idempotent_and_refuses_bad_input(self):
         projects_token.migrate("vitalharmony-lane2", str(self.root))
         self.assertIn("already migrated", projects_token.migrate("vitalharmony-lane2", str(self.root)))
-        (self.slot / "hosts.yml").write_text("github.com:\n    oauth_token: OTHER\n")
+        (self.slot / "hosts.yml").write_text("github.com:\n    oauth_token: A\n    oauth_token: B\n")
         with self.assertRaises(projects_token.MigrateError):
             projects_token.migrate("vitalharmony-lane2", str(self.root))
         with self.assertRaises(projects_token.MigrateError):
             projects_token.migrate("../x", str(self.root))
+
+    def test_a_relogin_after_migration_rotates_the_token(self):
+        # harmonic-forge#1577 pass 1: the documented rotation is login, then migrate.
+        projects_token.migrate("vitalharmony-lane2", str(self.root))
+        (self.slot / "hosts.yml").write_text(
+            "github.com:\n    oauth_token: NEWTOK\n    user: vitalharmony\n")
+        projects_token.migrate("vitalharmony-lane2", str(self.root))
+        self.assertEqual((self.slot / "token").read_text().strip(), "NEWTOK")
+        self.assertEqual(stat.S_IMODE((self.slot / "token").stat().st_mode), 0o600)
+        self.assertNotIn("oauth_token", (self.slot / "hosts.yml").read_text())
+        self.assertEqual(projects_token.slot_token("vitalharmony-lane2", str(self.root)), "NEWTOK")
 
 
 if __name__ == "__main__":
