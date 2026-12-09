@@ -510,6 +510,15 @@ path = "tools/gh/preclose_pass_report.py"
   cite = ["tools/gh/preclose_pass_report.py:385"]
 
 [[tool]]
+path = "tools/gh/projects_token.py"
+  [[tool.mode]]
+  name = "migrate <slot>..."
+  match = ["migrate"]
+  class = "shared-state"
+  gap = "moves a gh-accounts slot's oauth_token into its bare 0600 token file and rewrites its hosts.yml; idempotent, refuses a conflict (harmonic-forge#1577)"
+  cite = ["tools/gh/projects_token.py:230-277", "tools/gh/projects_token.py:281"]
+
+[[tool]]
 path = "tools/gh/receipt_runner.py"
 wrapper = true
   [[tool.mode]]
@@ -567,6 +576,15 @@ path = "tools/gh/run_lane1_transport_tests.py"
   class = "local-write"
   note = "temp directories only"
   cite = ["tools/gh/run_lane1_transport_tests.py:21", "tools/gh/run_lane1_transport_tests.py:32"]
+
+[[tool]]
+path = "tools/gh/slot_credential_helper"
+  [[tool.mode]]
+  name = "[<slot>] <action>"
+  match = []
+  class = "read"
+  note = "git credential helper: prints a slot's file token for github.com get only (harmonic-forge#1577)"
+  cite = ["tools/gh/slot_credential_helper:73-90"]
 
 [[tool]]
 path = "tools/gh/sticky_receipt.py"
@@ -1108,8 +1126,6 @@ path = "tools/gh/item_list_cache.py"
 path = "tools/gh/markdown_strip.py"
 [[library]]
 path = "tools/gh/preclose_passes.py"
-[[library]]
-path = "tools/gh/projects_token.py"
 [[library]]
 path = "tools/gh/release_milestone.py"
 [[library]]
