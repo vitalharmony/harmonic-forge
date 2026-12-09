@@ -216,6 +216,53 @@ class ApplyIdentityTests(IdentityBase):
         self.assertEqual(fi.apply_identity(self.project(path=None), fo.Check), [])
 
 
+class GlobalHelperTests(IdentityBase):
+    """harmonic-forge#1577 reforge, X3: the unpinned slot helper replaces
+    `!/usr/bin/gh auth git-credential` as the only global github.com helper, so a
+    fresh clone with no per-repo helper never reaches the real gh's credential."""
+
+    def global_helpers(self) -> list[str]:
+        out = subprocess.run(["git", "config", "--global", "--get-all", fi.HELPER_KEY],
+                             capture_output=True, text=True).stdout
+        return out.split("\n")[:-1]
+
+    def default_slot(self, token: str | None = "github_pat_DEFAULT") -> Path:
+        slot = self.slots / fi.GLOBAL_ACCOUNT
+        slot.mkdir(parents=True, exist_ok=True)
+        if token:
+            (slot / "token").write_text(token + "\n")
+        return slot
+
+    def test_replaces_the_real_gh_helper_and_a_fresh_clone_consults_only_it(self) -> None:
+        self.default_slot()
+        done = fi.apply_global_helper(fo.Check)
+        self.assertEqual([c.status for c in done], [fi.OK], done)
+        want = f"!{fi.credential_helper()}"
+        self.assertEqual(self.global_helpers(), ["", want])
+        # A checkout with no local helper (a fresh clone) consults only the slot helper.
+        self.assertEqual(fi.effective_helpers(self.repo), [want])
+        self.assertNotIn("/usr/bin/gh", self.global_config.read_text())
+
+    def test_is_idempotent(self) -> None:
+        self.default_slot()
+        fi.apply_global_helper(fo.Check)
+        self.assertIn("already", fi.apply_global_helper(fo.Check)[0].detail)
+        self.assertEqual(len(self.global_helpers()), 2)
+
+    def test_skips_and_writes_nothing_while_the_default_slot_has_no_token(self) -> None:
+        before = self.global_config.read_text()
+        self.default_slot(token=None)
+        done = fi.apply_global_helper(fo.Check)
+        self.assertEqual(done[0].status, fi.SKIP, done)
+        self.assertEqual(self.global_config.read_text(), before)
+
+    def test_dry_run_writes_nothing(self) -> None:
+        self.default_slot()
+        before = self.global_config.read_text()
+        self.assertIn("would set", fi.apply_global_helper(fo.Check, dry_run=True)[0].detail)
+        self.assertEqual(self.global_config.read_text(), before)
+
+
 class GitConsultsHelpersInOrderTests(IdentityBase):
     """The mechanism the fix rests on, proven by running git rather than by reading
     config: with fake helpers that log when they are called, `git credential fill`

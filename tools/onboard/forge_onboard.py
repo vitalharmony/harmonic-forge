@@ -1313,6 +1313,7 @@ def apply(project: Project, dry_run: bool = False) -> list[Check]:
 
     done.extend(apply_lane_tasks(project, dry_run=dry_run))
     done.extend(forge_onboard_identity.apply_identity(project, Check, dry_run=dry_run))
+    done.extend(forge_onboard_identity.apply_global_helper(Check, dry_run=dry_run))
 
     source = platform_source()
     if source.resolve() != _THIS_CHECKOUT.resolve():

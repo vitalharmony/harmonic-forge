@@ -97,7 +97,28 @@ case "$_gh_mode" in
       echo "lane${LANE:-?}: ${_gh_remote}'s account '${_gh_account}' (from projects.toml) has no gh slot at $_gh_dir -- refusing to launch (harmonic-forge#1528). Create it with:  gh-as --init ${_gh_account}" >&2
       _gh_done; return 1 2>/dev/null || exit 1
     fi
-    _gh_tok="$(GH_CONFIG_DIR="$_gh_dir" gh api user --jq .login 2>/dev/null || true)"
+    case "${LANE:-}" in
+      1|2|3)
+        # harmonic-forge#1577 reforge (pass 2 survivor 4, X1): in a lane, a slot
+        # account (lane_slots = false) obeys the lane-slot rule: no oauth_token in
+        # hosts.yml, so a gh that skips the shim is unauthenticated, and the probe
+        # reads the bare token file the shim serves.
+        if grep -qE '^[[:space:]]*oauth_token:' "$_gh_dir/hosts.yml" 2>/dev/null; then
+          echo "lane$LANE: $_gh_dir/hosts.yml holds an oauth_token, so a gh that skips the shim would be authenticated -- refusing to launch (harmonic-forge#1577)." >&2
+          echo "Move it with:   python3 $_gh_forge/tools/gh/projects_token.py migrate $(basename "$_gh_dir")" >&2
+          _gh_done; return 1 2>/dev/null || exit 1
+        fi
+        _gh_tok="$(tr -d '[:space:]' < "$_gh_dir/token" 2>/dev/null || true)"
+        if [ -z "$_gh_tok" ]; then
+          echo "lane$LANE: no token in $_gh_dir/token -- refusing to launch (harmonic-forge#1577)." >&2
+          _gh_done; return 1 2>/dev/null || exit 1
+        fi
+        _gh_tok="$(GH_TOKEN="$_gh_tok" GH_CONFIG_DIR="$_gh_dir" gh api user --jq .login 2>/dev/null || true)"
+        ;;
+      *)
+        _gh_tok="$(GH_CONFIG_DIR="$_gh_dir" gh api user --jq .login 2>/dev/null || true)"
+        ;;
+    esac
     if [ "${_gh_tok,,}" != "${_gh_account,,}" ]; then
       echo "lane${LANE:-?}: the credential in the slot $_gh_dir does not authenticate as the account projects.toml declares for ${_gh_remote} -- refusing to launch (harmonic-forge#1528)." >&2
       _gh_done; return 1 2>/dev/null || exit 1
