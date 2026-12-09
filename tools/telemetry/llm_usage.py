@@ -13,8 +13,10 @@ always separate fields, never summed.
   `input_uncached = input_tokens - cached_input_tokens`.
 - xAI (AC6): `normalize_xai()` maps a recorded Chat Completions or Responses
   usage object. Fixture-only: no Grok caller exists yet.
-- Claude Code (AC4): NOT BUILT. Its source (transcripts vs OTel) is decided by
-  the AC1 comparison; see `harvest_claude`.
+- Claude Code (AC4): `harvest_claude` reads session transcripts
+  (`~/.claude/projects/**/*.jsonl`), one event per request at its highest-output
+  read, holding a file's newest request back until it is idle for
+  `CLAUDE_SETTLE_S`.
 - Operator attention (AC11): the shorthand hook's attention lines become
   `source=operator-attention` events, always `validated=false`.
 
@@ -30,7 +32,7 @@ under `emit()`'s `event_id` dedupe.
 Rollout contents are untrusted: every line is parsed as JSON data only,
 malformed or unknown shapes are counted, never executed or guessed.
 
-CLI: llm_usage.py harvest [--codex-root DIR] [--attention-root DIR]
+CLI: llm_usage.py harvest [--codex-root DIR] [--claude-root DIR] [--attention-root DIR]
 """
 from __future__ import annotations
 
