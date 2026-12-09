@@ -711,5 +711,45 @@ class MaskedGate1368FinalPass2(unittest.TestCase):
         self.assertEqual(hook._raw_masked("timeout 600 pytest | tail -1 # don't"), "pytest")
 
 
+class OneShotBudgetCalls1797(unittest.TestCase):
+    """harmonic-forge#1797: a budget-spending one-shot call is a gate, so a truncated
+    read of its single envelope is denied (TC1-TC7; TC6 is the suite above)."""
+
+    XF = "tools/lane/cross_family_call.sh --posture verify --cwd X --brief B"
+
+    def test_tc1_cross_family_piped_into_head_is_denied(self):
+        self.assertIsNotNone(hook.decide(self.XF + " | head -c 300"))
+
+    def test_tc1b_cross_family_through_bash_is_denied(self):
+        self.assertIsNotNone(hook.decide("bash " + self.XF + " | head"))
+
+    def test_tc2_through_tee_is_denied(self):
+        self.assertIsNotNone(hook.decide(self.XF + " | tee out.json | head -c 300"))
+
+    def test_tc3_redirected_to_files_is_allowed(self):
+        self.assertIsNone(hook.decide(self.XF + " > out.json 2> err.log"))
+
+    def test_tc4_sticky_record_xf_into_tail_is_denied(self):
+        self.assertIsNotNone(hook.decide(
+            "python3 tools/gh/sticky_receipt.py record --xf --repo R --issue 1 | tail -5"))
+
+    def test_tc4b_sticky_record_without_xf_is_allowed(self):
+        self.assertIsNone(hook.decide(
+            "python3 tools/gh/sticky_receipt.py record --attach --repo R --issue 1 | tail -5"))
+
+    def test_tc5_name_as_data_is_allowed(self):
+        self.assertIsNone(hook.decide("echo cross_family_call.sh | head"))
+
+    def test_tc7_help_is_allowed(self):
+        self.assertIsNone(hook.decide("tools/lane/cross_family_call.sh --help | head"))
+
+    def test_gate_and_write_in_one_command_is_denied(self):
+        """The same classifier feeds the gate-and-write deny (handoff alternative 1)."""
+        self.assertIsNotNone(hook.decide(self.XF + " > env.json && git push"))
+
+    def test_bash_c_is_left_to_the_reparse(self):
+        self.assertIsNotNone(hook.decide('bash -c "' + self.XF + ' | head"'))
+
+
 if __name__ == "__main__":
     unittest.main()
