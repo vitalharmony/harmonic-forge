@@ -18,6 +18,7 @@ TC8 (sticky-wicket epoch 2, P1-P3): every consumer of the projects root, in
 from __future__ import annotations
 
 import collections
+import inspect
 import json
 import os
 import subprocess
@@ -186,6 +187,19 @@ class TC2TC3Worktrees(RootsCase):
         proc = self.py("import worktree_issue as w; print(w.is_impl_worktree('/tmp/acme-12-impl'))")
         self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "True"), proc.stderr)
 
+    def test_a_nul_root_is_unset_for_every_consumer(self) -> None:
+        """pv4 (harmonic-forge#1529): the shared reader rejects a NUL root, so
+        the roots CLI prints nothing and lane1_rebase's worktrees_root refuses,
+        not only the fence's resolved path."""
+        (self.xdg / "harmonic-forge" / "instance.toml").write_text(
+            f'projects_root = "{self.root}\\u0000x"\n', encoding="utf-8")
+        proc = self.py("import roots; print(repr(roots.projects_root_or_none()), "
+                       "repr(roots.under_projects('.worktrees')))")
+        self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "None None"), proc.stderr)
+        proc = subprocess.run([sys.executable, "-I", str(TOOLS / "settings" / "roots.py"), "projects"],
+                              env=self.env(), capture_output=True, text=True, timeout=60)
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""), proc.stderr)
+
     def test_tier_gate_fallback_matches_more_when_unset(self) -> None:
         probe = ("import model_tier_gate as m; "
                  f"print(bool(m.WORKTREE_ISSUE_RE.match({str(self.root / '.worktrees' / 'hrse2-7-impl')!r})))")
@@ -273,6 +287,23 @@ class TC4Helpers(RootsCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("projects_root", proc.stderr)
         self.assertNotIn("bad array subscript", proc.stderr)
+
+    def test_queue_resume_args_both_lanes_in_both_states(self) -> None:
+        """pv4 (harmonic-forge#1529): every lane is driven set AND unset, so a
+        lane that succeeds on an unset root, or fails on a set one, fails here."""
+        for lane in ("2", "3"):
+            with self.subTest(lane=lane, state="set"):
+                self.declare(self.root)
+                proc = subprocess.run(["bash", str(LANE / "queue_resume_args.sh"), lane],
+                                      env=self.env(), capture_output=True, text=True, timeout=60)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn(f"{self.root}/", proc.stdout)
+            with self.subTest(lane=lane, state="unset"):
+                self.declare(None)
+                proc = subprocess.run(["bash", str(LANE / "queue_resume_args.sh"), lane],
+                                      env=self.env(), capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("projects_root", proc.stderr)
 
 
 class TC5Tools(RootsCase):
@@ -364,6 +395,19 @@ CONSUMERS = (
                "mapfile -d '' -t add_dirs < <(rc=0; registry_add_dirs \"codex:$lane\" || rc=$?; "
                "printf '%s\\0' \"$rc\")"),)),
 )
+#: pv4 (harmonic-forge#1529): what each row's test must actually drive. The
+#: completeness test reads the named test's source for this token, so a row
+#: pointed at an unrelated test fails instead of passing on the name alone.
+ROW_PROBES = {
+    "test_row_fence_testplan": "self.fence(",
+    "test_row_fence_memory": "self.fence(",
+    "test_row_fence_aliased_memory": "self.fence(",
+    "test_row_impl_worktree": "is_impl_worktree",
+    "test_row_stale_worktrees_default_root": "warn",
+    "test_row_lane1_rebase": "lane1_rebase",
+    "test_row_launcher_codex3": "capture_cell(LANE",
+    "test_queue_resume_args_expands_and_refuses": "queue_resume_args.sh",
+}
 CALL_SITE_RE = r"roots\.(under_projects|projects_root_or_none)|registry_add_dirs"
 
 
@@ -547,10 +591,13 @@ class TC8ConsumerTable(RootsCase):
             found[(path, text.strip())] += 1
         declared = collections.Counter(site for row in CONSUMERS for site in row.sites)
         self.assertEqual(found, declared)
-        tests = {name for cls in (TC8ConsumerTable, TC4Helpers) for name in dir(cls)}
+        tests = {name: getattr(cls, name) for cls in (TC8ConsumerTable, TC4Helpers)
+                 for name in dir(cls)}
         for row in CONSUMERS:
             with self.subTest(row=row.name):
                 self.assertIn(row.test, tests)
+                self.assertIn(row.test, ROW_PROBES)
+                self.assertIn(ROW_PROBES[row.test], inspect.getsource(tests[row.test]))
 
 
 class P1P2Kills(RootsCase):

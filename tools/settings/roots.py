@@ -30,7 +30,10 @@ def projects_root_or_none(resolved: bool = False) -> Path | None:
     try:
         import instance  # noqa: PLC0415
         root = instance.projects_root()
-        if root is None:
+        if root is None or "\x00" in str(root):
+            # pv4 (harmonic-forge#1529): a NUL root (a TOML `\u0000` escape) is
+            # unresolvable for every consumer, not only the fence's resolved
+            # path: the CLI prints nothing and lane1_rebase refuses (exit 4).
             return None
         root = Path(os.path.expanduser(str(root)))
         if not root.is_absolute():
