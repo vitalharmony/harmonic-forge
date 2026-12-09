@@ -611,9 +611,6 @@ class PinnedReplay(Fixture):
         self.assertEqual(pr.build_one(other, self.forge, diff, self.plants)["replay_head"], pinned)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ReforgePass1(Fixture):
     """harmonic-forge#1765 reforge pass 1: the four survivors."""
@@ -661,3 +658,7 @@ class ReforgePass1(Fixture):
         with mock.patch.object(pr, "scorer_hash", return_value="0" * 64):
             with self.assertRaises(SystemExit):
                 self.run_cli("score", "--expect", digest, "--outputs", str(out))
+
+
+if __name__ == "__main__":
+    unittest.main()
