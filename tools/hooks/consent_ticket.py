@@ -194,13 +194,12 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     """`(repo, number, kind, argv)` for every close and merge in `command` that the
     shared classifier binds (`gh_argv_adapters.classify`, the grammar the shim's
     gate reads), whose number is written as a literal argument and whose repo is
-    named with `-R` in the same argv (`named_repo`) and is a home project. `argv`
+    named with `-R` in the same argv (`named_repo`), home project or not. `argv`
     is the segment's words after `gh`, the argv the ticket binds.
     Anything else binds nothing: the cwd is never read, so no directory change
     can move a ticket to another repo (harmonic-forge#1577 reforge)."""
     import batch_auth  # noqa: PLC0415
     import gh_argv_adapters  # noqa: PLC0415
-    import manifest_scope  # noqa: PLC0415 - tools/onboard, on the path batch_auth sets
     try:
         segments = batch_auth.command_segments(command)
     except ValueError:
@@ -217,6 +216,8 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
         repo = result.repo
         if not named_repo(tokens, repo):
             continue
-        if manifest_scope.home_project(repo) is not None:
-            found.append((repo, int(number), result.kind, tuple(tokens[1:])))
+        # Every named repo mints, home project or not: a cross-account repo
+        # (K/Y/D/P) is closed and merged under the same consent as a home one
+        # (harmonic-forge#1577 reforge pass 1, survivor 4, operator ruling).
+        found.append((repo, int(number), result.kind, tuple(tokens[1:])))
     return found

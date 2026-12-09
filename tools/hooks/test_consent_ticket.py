@@ -126,11 +126,19 @@ class Targets(unittest.TestCase):
         for unbound in ("gh issue close 12",
                         "gh issue close https://github.com/vitalharmony/hrse/issues/12",
                         "gh issue close 12 --hostname example.com",
-                        "gh issue close 12 -R someone/else",
                         "gh api -X PATCH repos/vitalharmony/hrse/issues/12 -f state=closed",
                         "gh pr merge --squash",
                         "GH_REPO=vitalharmony/hrse gh issue close 12"):
             self.assertEqual(ct.targets(unbound), [], unbound)
+
+    def test_cross_account_repo_mints(self):
+        # Reforge pass 1, survivor 4 (operator ruling): a repo that is not a home
+        # project (kenekted, LeasePAL-ML) binds like a home one, so an approved
+        # close or merge there is not refused at the shim for want of a ticket.
+        for repo in ("kenekted/kenekted-platform", "LeasePAL-ML/LeasePAL-App-Prototype",
+                     "someone/else"):
+            self.assertEqual(ct.targets(f"gh pr merge 12 -R {repo}"),
+                             [(repo, 12, "pr", ("pr", "merge", "12", "-R", repo))], repo)
 
     def test_cwd_is_never_read(self):
         # Reforge, pass 2 survivors 2 and 5 and X5: no side resolves the
