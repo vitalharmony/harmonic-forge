@@ -6,8 +6,8 @@
 keyword's grammar (heading, Grammar, Direction, Meaning, the FORCE and UI line
 tables, R-0117 and R-0118). The rest of each section lives in
 `rules/lane-tooling-reference.md` under the same heading, which no session
-loads. When the prompt's first line is a grant line, this hook returns that
-keyword's section as its own `additionalContext`.
+loads. When the prompt carries a line that keyword's authorizer would grant,
+this hook returns that keyword's section as its own `additionalContext`.
 
 Why a separate hook and not `expand_lane_shorthand.py`'s output (operator
 ruling on the pitch-inspection, decision 2): Claude Code caps each hook's
@@ -16,14 +16,21 @@ a short preview. That hook's string already carries the R-0212 live issue
 re-read, which alone can pass the cap, so text appended there would not reach
 the model. Here the string is this hook's alone and is kept under `BUDGET`.
 
-Recognition reuses `expand_lane_shorthand.py`'s own line patterns (and
-`scan_grant.LINE_RE` for SCAN), read from the prompt's first non-blank line
-only, unindented and uppercase -- the placement those authorizers honor. A
-keyword on a later line, indented, quoted or in lowercase prose returns
-nothing. `BATCH ... IMC ...` returns both sections, BATCH first.
+Recognition is authorization (harmonic-forge#1775 round 1, PATCH verdict): a
+keyword's section is returned exactly when its own authorizer in
+`expand_lane_shorthand.py` would grant the line. BATCH when `batch_keys()` is
+non-empty (any directive line, any indentation, provenance-gated); IMC when
+BATCH qualifies and `imc_keys()` finds keys after `IMC` on that line; FORCE,
+PARK, SCAN and UI when the authorizer's `dry_run=True` (harmonic-forge#1639)
+returns `ok`. A dry run runs every check and stops before any lock, read or
+write of grant state, so it answers the same whether the parallel real hook has
+written yet. A line the authorizer refuses (wrong scope, no keys, LANE unset,
+quoted, pasted) returns nothing. Accepted residual, over-delivery only: a
+would-grant whose real write then fails, and IMC's label, LANE and
+cross-account refusals, still get text.
 
-Never raises and writes nothing: an unreadable reference file or a missing
-section becomes one line saying so; any other failure prints nothing. The
+Never raises and writes nothing: an unreadable reference file, a missing
+section or a section with no body becomes one line saying so; any other failure prints nothing. The
 grant itself is written by `expand_lane_shorthand.py`, which this hook does
 not touch, so a failure here never costs the operator a grant.
 
@@ -34,6 +41,7 @@ it; harmonic-forge#1776's session-start digest covers that.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -48,42 +56,35 @@ BUDGET = 9500
 HEADER = "Grant mechanism for the line you typed (harmonic-forge#1775), from " + REFERENCE_NAME + ":"
 
 
-def _recognizers():
-    """`(expand_lane_shorthand, scan_grant)`: the patterns the authorizers use."""
+def _authorizers():
+    """`expand_lane_shorthand`: the authorizers whose answer this hook follows."""
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
     import expand_lane_shorthand  # noqa: PLC0415
-    import scan_grant  # noqa: PLC0415
 
-    return expand_lane_shorthand, scan_grant
-
-
-def first_line(prompt: str) -> str:
-    """The prompt's first non-blank line, as the authorizers read it."""
-    return next((text for text in prompt.splitlines() if text.strip()), "")
+    return expand_lane_shorthand
 
 
-def keywords(prompt: str) -> list[str]:
-    """The grant keywords the prompt's first line types, in output order."""
-    line = first_line(prompt)
-    if not line or line[0] in " \t":
-        return []
-    els, scan_grant = _recognizers()
-    batch = els._BATCH_RE.match(line)
-    if batch:
-        rest = line[batch.end():]
-        if not els._BATCH_KEY_RE.search(rest):
-            return []
-        return ["BATCH", "IMC"] if els._IMC_RE.search(rest) else ["BATCH"]
-    if els._FORCE_RE.match(line):
-        return ["FORCE"]
-    if els._PARK_RE.match(line):
-        return ["PARK"]
-    if els._UI_DROP_RE.match(line) or els._UI_RE.match(line):
-        return ["UI"]
-    if scan_grant.LINE_RE.match(line):
-        return ["SCAN"]
-    return []
+def keywords(prompt: str, session_id: str | None, lane: str | None) -> list[str]:
+    """The grant keywords whose authorizer would grant this prompt, in output order."""
+    els = _authorizers()
+    found: list[str] = []
+    if els.batch_keys(prompt):
+        found.append("BATCH")
+        scan = els._scan_batch(prompt)
+        if scan is not None and els.imc_keys(prompt.splitlines()[scan[0]]):
+            found.append("IMC")
+    dry_runs = (
+        ("FORCE", lambda: els.authorize_force(prompt, session_id, lane, dry_run=True)),
+        ("PARK", lambda: els.authorize_park(prompt, session_id, lane, dry_run=True)),
+        ("SCAN", lambda: els.authorize_scan(prompt, session_id, dry_run=True)),
+        ("UI", lambda: els.authorize_ui(prompt, session_id, lane, dry_run=True)),
+    )
+    for key, dry in dry_runs:
+        result = dry()
+        if result is not None and result.ok is True:
+            found.append(key)
+    return found
 
 
 def _sections(text: str) -> dict[str, str]:
@@ -101,9 +102,10 @@ def _unavailable(key: str, reason: str) -> str:
     return f"{key} mechanism text unavailable ({REFERENCE_NAME}: {reason})"
 
 
-def build_context(prompt: str, reference_path: Path | None = None, budget: int = BUDGET) -> str:
-    """The additionalContext for `prompt`, or "" when its first line is no grant line."""
-    keys = keywords(prompt)
+def build_context(prompt: str, session_id: str | None = None, lane: str | None = None,
+                  reference_path: Path | None = None, budget: int = BUDGET) -> str:
+    """The additionalContext for `prompt`, or "" when no authorizer would grant it."""
+    keys = keywords(prompt, session_id, lane)
     if not keys:
         return ""
     path = reference_path if reference_path is not None else REFERENCE_PATH
@@ -121,7 +123,10 @@ def build_context(prompt: str, reference_path: Path | None = None, budget: int =
         if section is None:
             parts.append(_unavailable(key, f"no ## `{key}` section"))
             continue
-        heading = section.split("\n", 1)[0]
+        heading, _, body = section.partition("\n")
+        if not body.strip():
+            parts.append(_unavailable(key, f"the ## `{key}` section is empty"))
+            continue
         if len("\n\n".join([*parts, section])) >= budget:
             parts.append(f"{key} mechanism text cut for size (this hook's {budget}-character "
                          f"budget): read {REFERENCE_NAME} § {heading.removeprefix('## ')}")
@@ -137,7 +142,9 @@ def main() -> None:
         prompt = payload.get("prompt", "") if isinstance(payload, dict) else ""
         if not isinstance(prompt, str) or not prompt:
             return
-        context = build_context(prompt)
+        session_id = payload.get("session_id")
+        context = build_context(prompt, session_id if isinstance(session_id, str) else None,
+                                os.environ.get("LANE"))
     except Exception:  # noqa: BLE001 -- never cost the operator a prompt
         return
     if context:

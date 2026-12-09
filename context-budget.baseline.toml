@@ -312,3 +312,15 @@ rebase), "Seven modes" (ci-outage was already live, pitch N6), and one R-0418 se
 grant is spent last, never on a refused or reviewed head. The mechanics are in the preclose-check
 skill and preclose_check.py's --rebase-verdict docstring.
 """
+
+[[increase]]
+date = "2026-12-09"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 282
+why = """
+harmonic-forge#1775 preclose round 1, survivor 7: the kept grammar of IMC, FORCE and UI gets the
+`Direction:` line every other grant section keeps (Scope 1 of the handoff), and BATCH's Grammar
+points R-0341 at its Mechanism text instead of the stale "below". Grammar a session reads before typing
+the line, so it stays always-loaded; the mechanism text it points at is in
+rules/lane-tooling-reference.md and returned by grant_reference.py.
+"""

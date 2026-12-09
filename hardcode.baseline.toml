@@ -808,12 +808,6 @@ count = 1
 
 [[finding]]
 rule = "import"
-path = "tools/hooks/grant_reference.py"
-text = "tools/hooks/scan_grant.py"
-count = 1
-
-[[finding]]
-rule = "import"
 path = "tools/hooks/expand_lane_shorthand.py"
 text = "tools/telemetry/attrib.py"
 count = 1

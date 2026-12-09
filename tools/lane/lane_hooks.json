@@ -266,7 +266,7 @@
           },
           {
             "type": "command",
-            "command": "python3 \"@FORGE_ROOT@/tools/hooks/grant_reference.py\"",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/grant_reference.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 10
           },
           {

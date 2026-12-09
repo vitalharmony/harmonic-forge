@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Tests for grant_reference.py (harmonic-forge#1775)."""
+import builtins
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -18,11 +21,17 @@ ROOT = HERE.parents[1]
 SHORTHAND = ROOT / "rules" / "lane-shorthand.md"
 CAP = 10000
 
+#: A session id and LANE every authorizer accepts.
+SID, LANE = "probe-session", "1"
+#: A route FORCE binds the typed head, so its dry run needs no preclose receipt.
+FORCE_LINE = "FORCE F1765 route " + "a" * 40 + ": the panel was cross-family"
+KEYS = ("BATCH", "IMC", "FORCE", "PARK", "SCAN", "UI")
+
 #: One first line per keyword, and the section(s) each must return.
 LINES = {
     "BATCH F1775, F1776": ["BATCH"],
     "BATCH F874 IMC F892, F893": ["BATCH", "IMC"],
-    "FORCE F1765: the panel was cross-family": ["FORCE"],
+    FORCE_LINE: ["FORCE"],
     "PARK F1: test": ["PARK"],
     "SCAN H open-issues: product tune-up": ["SCAN"],
     "UI H2615: replaces the header": ["UI"],
@@ -43,6 +52,17 @@ class ShorthandKeepsTheGrammar(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertTrue(directives.get(key), f"{key} has no Meaning paragraph")
 
+    def test_each_grant_section_keeps_its_direction(self):
+        """Survivor 7: Scope 1 keeps Direction in every grant section, and no
+        kept line points "below" at a span that moved out of the file."""
+        text = SHORTHAND.read_text(encoding="utf-8")
+        for key in ("BATCH", "IMC", "FORCE", "PARK", "SCAN", "UI"):
+            with self.subTest(key=key):
+                start = text.index(_heading(key))
+                end = text.index("\n## ", start + 1)
+                self.assertRegex(text[start:end], r"(?m)^Direction: operator → ")
+        self.assertNotIn("R-0341 below", text)
+
     def test_each_grant_section_points_at_its_reference(self):
         text = SHORTHAND.read_text(encoding="utf-8")
         for key in ("BATCH", "IMC", "FORCE", "PARK", "SCAN", "UI"):
@@ -57,30 +77,42 @@ class FirstLineReturnsItsSection(unittest.TestCase):
     def test_each_keyword_returns_its_section(self):
         for line, keys in LINES.items():
             with self.subTest(line=line):
-                context = gr.build_context(line + "\nmore text on line 2")
+                context = gr.build_context(line + "\nmore text on line 2", SID, LANE)
                 self.assertLess(len(context), CAP)
                 self.assertLess(len(context), gr.BUDGET)
                 for key in keys:
                     self.assertIn(_heading(key), context)
-                for other in {"BATCH", "IMC", "FORCE", "PARK", "SCAN", "UI"} - set(keys):
+                for other in set(KEYS) - set(keys):
                     self.assertNotIn(_heading(other), context)
 
     def test_park_returns_its_r_span(self):
-        context = gr.build_context("PARK F1: test")
+        context = gr.build_context("PARK F1: test", SID, LANE)
         self.assertIn("<!-- R-0421 -->", context)
         self.assertIn("park_grant.py", context)
 
     def test_batch_then_imc_order_and_spans(self):
-        context = gr.build_context("BATCH F874 IMC F892, F893")
+        context = gr.build_context("BATCH F874 IMC F892, F893", SID, LANE)
         self.assertLess(context.index(_heading("BATCH")), context.index(_heading("IMC")))
         for rid in ("R-0341", "R-0342", "R-0384"):
             self.assertIn(f"<!-- {rid} -->", context)
 
     def test_ui_drop_line_returns_ui(self):
-        self.assertIn(_heading("UI"), gr.build_context("UI H2615 drop"))
+        self.assertIn(_heading("UI"), gr.build_context("UI H2615 drop", SID, LANE))
 
     def test_first_non_blank_line_is_the_first_line(self):
-        self.assertIn(_heading("PARK"), gr.build_context("\n\nPARK F1: test"))
+        self.assertIn(_heading("PARK"), gr.build_context("\n\nPARK F1: test", SID, LANE))
+
+    def test_indented_batch_gets_its_text(self):
+        """Survivor 1: `batch_keys()` grants an indented BATCH line, so it gets text."""
+        context = gr.build_context("  BATCH F1775", SID, LANE)
+        self.assertIn(_heading("BATCH"), context)
+        self.assertIn("<!-- R-0341 -->", context)
+
+    def test_batch_on_line_two_gets_its_text(self):
+        """Survivor 1: `batch_keys()` grants a BATCH line on any directive line."""
+        context = gr.build_context("Merge these\nBATCH F1775, F1776", SID, LANE)
+        self.assertIn(_heading("BATCH"), context)
+        self.assertIn("<!-- R-0342 -->", context)
 
     def test_hook_prints_additional_context_and_exits_zero(self):
         with tempfile.TemporaryDirectory() as home:
@@ -98,7 +130,22 @@ class FirstLineReturnsItsSection(unittest.TestCase):
 
 
 class OtherPromptsReturnNothing(unittest.TestCase):
-    """AC4: no keyword, a keyword on line 2, lowercase prose, indented or quoted."""
+    """AC4: a line no authorizer would grant returns nothing: no keyword, a
+    first-line keyword on line 2, lowercase prose, indented or quoted."""
+
+    def test_wrong_scan_scope_gets_nothing(self):
+        """Survivor 2: the SCAN authorizer refuses the scope, so no SCAN text."""
+        self.assertEqual(gr.build_context("SCAN H wrong-scope: x", SID, LANE), "")
+
+    def test_imc_with_no_keys_gets_batch_only(self):
+        """Survivor 2: IMC with no keys is refused; BATCH on the line still grants."""
+        context = gr.build_context("BATCH F1775 IMC", SID, LANE)
+        self.assertIn(_heading("BATCH"), context)
+        self.assertNotIn(_heading("IMC"), context)
+
+    def test_park_with_lane_unset_gets_nothing(self):
+        """Survivor 2: PARK applies only in a lane session."""
+        self.assertEqual(gr.build_context("PARK F1: test", SID, None), "")
 
     def test_nothing_returned(self):
         for prompt in ("Implement F1775", "what is next?",
@@ -109,7 +156,7 @@ class OtherPromptsReturnNothing(unittest.TestCase):
                        "the BATCH F1775 line", "BATCH with no keys", "",
                        "```\nBATCH F1775\n```"):
             with self.subTest(prompt=prompt):
-                self.assertEqual(gr.build_context(prompt), "")
+                self.assertEqual(gr.build_context(prompt, SID, LANE), "")
 
     def test_hook_prints_nothing_for_line_two(self):
         result = subprocess.run(
@@ -120,12 +167,99 @@ class OtherPromptsReturnNothing(unittest.TestCase):
         self.assertEqual(result.stdout, "")
 
 
+class DeliveredExactlyWhenGranted(unittest.TestCase):
+    """Survivors 1 and 2 (PATCH verdict): a keyword's text is delivered exactly
+    when its authorizer would grant the prompt -- `batch_keys()` for BATCH, the
+    IMC key parse on a granted BATCH line for IMC, the `dry_run=True` answer for
+    FORCE, PARK, SCAN and UI. This is what keeps the two hooks in lockstep."""
+
+    PROMPTS = (
+        *LINES, "  BATCH F1775", "\tBATCH F1775", "Merge these\nBATCH F1775, F1776",
+        "BATCH F1775 IMC", "BATCH F1775 imc F892", "> BATCH F1775", "```\nBATCH F1775\n```",
+        "SCAN H wrong-scope: x", "SCAN H open-issues", "  SCAN H open-issues: x",
+        "first\nSCAN H open-issues: x", "FORCE F1765: no receipt for this head",
+        "FORCE F1765 route abc: short sha", "  " + FORCE_LINE, "PARK F01: zero",
+        "PARK F1", "  PARK F1: test", "hello\nPARK F1: test", "UI H2615 drop",
+        "UI H2615 zz: bad digest", "UI H2615: ", "ui H2615: lowercase",
+        "Implement F1775", "", "BATCH with no keys",
+    )
+    CONTEXTS = ((SID, "1"), (SID, "2"), (SID, None), (None, "1"))
+
+    @staticmethod
+    def _granted(prompt: str, sid, lane) -> set[str]:
+        granted = set()
+        if els.batch_keys(prompt):
+            granted.add("BATCH")
+            scan = els._scan_batch(prompt)
+            if scan and els.imc_keys(prompt.splitlines()[scan[0]]):
+                granted.add("IMC")
+        for key, dry in (("FORCE", els.authorize_force(prompt, sid, lane, dry_run=True)),
+                         ("PARK", els.authorize_park(prompt, sid, lane, dry_run=True)),
+                         ("SCAN", els.authorize_scan(prompt, sid, dry_run=True)),
+                         ("UI", els.authorize_ui(prompt, sid, lane, dry_run=True))):
+            if dry is not None and dry.ok is True:
+                granted.add(key)
+        return granted
+
+    def test_text_is_delivered_exactly_when_the_authorizer_would_grant(self):
+        seen = set()
+        for prompt in self.PROMPTS:
+            for sid, lane in self.CONTEXTS:
+                granted = self._granted(prompt, sid, lane)
+                seen |= granted
+                context = gr.build_context(prompt, sid, lane)
+                for key in KEYS:
+                    with self.subTest(prompt=prompt, sid=sid, lane=lane, key=key):
+                        self.assertEqual(_heading(key) in context, key in granted)
+        self.assertEqual(seen, set(KEYS), "the corpus must exercise a grant for every keyword")
+
+
+@contextlib.contextmanager
+def _reference_absent():
+    """Make the real `rules/lane-tooling-reference.md` absent for every reader in
+    this process: `stat` and `open` on that path raise FileNotFoundError, so both
+    hooks see the same missing file, not just grant_reference's own path."""
+    target = str(gr.REFERENCE_PATH)
+    real_stat, real_open, real_os_open = os.stat, builtins.open, os.open
+
+    def hidden(path) -> bool:
+        try:
+            return os.path.abspath(os.fspath(path)) == target
+        except TypeError:
+            return False
+
+    def missing(path):
+        return FileNotFoundError(2, "No such file or directory", os.fspath(path))
+
+    def fake_stat(path, *args, **kwargs):
+        if hidden(path):
+            raise missing(path)
+        return real_stat(path, *args, **kwargs)
+
+    def fake_open(file, *args, **kwargs):
+        if not isinstance(file, int) and hidden(file):
+            raise missing(file)
+        return real_open(file, *args, **kwargs)
+
+    def fake_os_open(path, *args, **kwargs):
+        if hidden(path):
+            raise missing(path)
+        return real_os_open(path, *args, **kwargs)
+
+    with mock.patch.object(os, "stat", fake_stat), \
+         mock.patch.object(builtins, "open", fake_open), \
+         mock.patch.object(io, "open", fake_open), \
+         mock.patch.object(os, "open", fake_os_open):
+        assert not gr.REFERENCE_PATH.exists()
+        yield
+
+
 class MissingReferenceFailsSoft(unittest.TestCase):
     """AC5: an absent reference file names itself and the grant is unaffected."""
 
     def test_absent_file_returns_the_unavailable_line(self):
         missing = Path(tempfile.mkdtemp()) / "absent.md"
-        context = gr.build_context("BATCH F1775", reference_path=missing)
+        context = gr.build_context("BATCH F1775", SID, LANE, reference_path=missing)
         self.assertIn("BATCH mechanism text unavailable (rules/lane-tooling-reference.md: ", context)
 
     def test_absent_file_hook_exits_zero(self):
@@ -140,21 +274,46 @@ class MissingReferenceFailsSoft(unittest.TestCase):
     def test_missing_section_names_it(self):
         path = Path(tempfile.mkdtemp()) / "ref.md"
         path.write_text("# ref\n\n## `BATCH` — x\n\nbody\n", encoding="utf-8")
-        context = gr.build_context("BATCH F874 IMC F892", reference_path=path)
+        context = gr.build_context("BATCH F874 IMC F892", SID, LANE, reference_path=path)
         self.assertIn("body", context)
         self.assertIn("IMC mechanism text unavailable (rules/lane-tooling-reference.md: "
                       "no ## `IMC` section)", context)
 
+    def test_empty_section_is_unavailable(self):
+        """Survivor 5: a heading with no body is not a found section."""
+        path = Path(tempfile.mkdtemp()) / "ref.md"
+        path.write_text("# ref\n\n## `BATCH` — x\n\n   \n", encoding="utf-8")
+        context = gr.build_context("BATCH F1775", SID, LANE, reference_path=path)
+        self.assertIn("BATCH mechanism text unavailable (rules/lane-tooling-reference.md: "
+                      "the ## `BATCH` section is empty)", context)
+        self.assertNotIn("## `BATCH` — x", context)
+
     def test_the_grant_is_still_written(self):
+        """Survivor 3: both hooks' `main()` on one prompt, the reference file
+        absent for both; the grant is written and the marker is returned."""
         import batch_auth as ba  # noqa: PLC0415
-        missing = Path(tempfile.mkdtemp()) / "absent.md"
+        prompt = json.dumps({"prompt": "BATCH F1775", "session_id": SID})
         state = Path(tempfile.mkdtemp()) / "state.json"
-        with mock.patch.object(gr, "REFERENCE_PATH", missing), \
-             mock.patch.object(ba, "STATE_PATH", state):
-            gr.build_context("BATCH F1775")
-            receipt = els.authorize_batch("BATCH F1775", state_path=state)
-        self.assertIn("authorized F1775", receipt)
+        els_out, gr_out = io.StringIO(), io.StringIO()
+        with _reference_absent(), \
+             mock.patch.object(ba, "STATE_PATH", state), \
+             mock.patch.object(els.manifest_overlay, "_REFUSED", None), \
+             mock.patch.object(els, "fetch_issue_context", return_value=None), \
+             mock.patch.object(els, "record_attribution", return_value=0), \
+             mock.patch.object(els, "record_attention", return_value=False), \
+             mock.patch.dict(os.environ, {"LANE": LANE}):
+            with mock.patch.object(sys, "stdin", io.StringIO(prompt)), \
+                 contextlib.redirect_stdout(els_out):
+                els.main()
+            with mock.patch.object(sys, "stdin", io.StringIO(prompt)), \
+                 contextlib.redirect_stdout(gr_out):
+                gr.main()
+        self.assertTrue(state.exists(), "the BATCH grant was not written")
         self.assertIn("F1775", json.loads(state.read_text()))
+        self.assertIn("authorized F1775", els_out.getvalue())
+        context = json.loads(gr_out.getvalue())["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("BATCH mechanism text unavailable (rules/lane-tooling-reference.md: "
+                      "No such file or directory)", context)
 
 
 class Budget(unittest.TestCase):
@@ -164,7 +323,7 @@ class Budget(unittest.TestCase):
         path = Path(tempfile.mkdtemp()) / "ref.md"
         path.write_text("## `BATCH` — batch heading\n\n" + "b" * 6000 + "\n\n"
                         "## `IMC` — imc heading\n\n" + "i" * 6000 + "\n", encoding="utf-8")
-        context = gr.build_context("BATCH F874 IMC F892", reference_path=path)
+        context = gr.build_context("BATCH F874 IMC F892", SID, LANE, reference_path=path)
         self.assertLess(len(context), gr.BUDGET)
         self.assertIn("b" * 6000, context)
         self.assertNotIn("i" * 100, context)
@@ -172,8 +331,14 @@ class Budget(unittest.TestCase):
         self.assertIn("rules/lane-tooling-reference.md § `IMC` — imc heading", context)
 
     def test_real_sections_fit_together(self):
-        context = gr.build_context("BATCH F874 IMC F892, F893")
+        context = gr.build_context("BATCH F874 IMC F892, F893", SID, LANE)
         self.assertNotIn("cut for size", context)
+        self.assertNotIn("unavailable", context)
+        for key in ("BATCH", "IMC"):
+            self.assertIn(_heading(key), context)
+        for rid in ("R-0341", "R-0342", "R-0384"):
+            self.assertIn(f"<!-- {rid} -->", context)
+        self.assertLess(len(context), gr.BUDGET)
 
 
 class NeverRaises(unittest.TestCase):
@@ -185,11 +350,36 @@ class NeverRaises(unittest.TestCase):
             printed.assert_not_called()
 
     def test_recognizer_failure_prints_nothing(self):
-        with mock.patch.object(gr, "_recognizers", side_effect=ImportError("gone")), \
+        with mock.patch.object(gr, "_authorizers", side_effect=ImportError("gone")), \
              mock.patch.object(sys, "stdin", _Stdin({"prompt": "PARK F1: test"})), \
              mock.patch("builtins.print") as printed:
             gr.main()
         printed.assert_not_called()
+
+
+class RegistrationIsGuarded(unittest.TestCase):
+    """Survivor 4: a checkout without grant_reference.py (main before this
+    merges) must not block every prompt. Both registrations carry the guard
+    and stay byte-identical once rendered (test_lane_hookset.py Doubled)."""
+
+    @staticmethod
+    def _command(path: Path) -> str:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return next(hook["command"] for group in data["hooks"]["UserPromptSubmit"]
+                    for hook in group["hooks"] if "grant_reference.py" in hook["command"])
+
+    def test_both_commands_exit_zero_when_the_file_is_missing(self):
+        settings = self._command(ROOT / ".claude" / "settings.json")
+        lane = self._command(ROOT / "tools" / "lane" / "lane_hooks.json")
+        self.assertEqual(lane.replace("@FORGE_ROOT@", "${HOME}/harmonic-forge"), settings)
+        with tempfile.TemporaryDirectory() as home:
+            for command in (settings, lane.replace("@FORGE_ROOT@", home + "/absent-root")):
+                with self.subTest(command=command):
+                    result = subprocess.run(["sh", "-c", command], input="{}",
+                                            capture_output=True, text=True, timeout=30,
+                                            env={**os.environ, "HOME": home})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "")
 
 
 class _StdinRaw:

@@ -214,8 +214,8 @@ now, suspending #1675"`.
 ## `BATCH` — pre-authorize a multi-issue merge pass
 
 Grammar: **`BATCH` + comma-separated repo-prefixed issue tokens**, e.g.
-`BATCH H767,H1108,F316,F329`. The authorization is automatic (R-0341 below),
-lasts 12 hours, and reads no flags.
+`BATCH H767,H1108,F316,F329`. The authorization is automatic (R-0341, in the
+Mechanism text this section points to), lasts 12 hours, and reads no flags.
 
 Direction: operator → the session it's said to, in a genuine chat message.
 
@@ -256,6 +256,8 @@ Grammar: **`IMC` + issue keys, on a line starting with `BATCH`**, e.g.
 `BATCH F874 IMC F892, F893`. Keys after `IMC` are IMC keys; every key on the
 line is still a BATCH key.
 
+Direction: operator → Lane 1, on a `BATCH` line in a genuine chat message.
+
 Meaning: Lane 1 implements, merges and closes each IMC issue (Tooling
 Exception only) without R-0229's human pass or R-0230's second read, which
 are waived for that issue by name. IMC mints no authority: the merge grant is
@@ -276,6 +278,8 @@ prompt's first line, typed unindented and uppercase. Seven modes:
 | `FORCE F1244 route <sha>: <reason>` | `route`, bound to the full typed SHA | one merge past the route recheck |
 | `FORCE F1291 gate <refusal-id>: <reason>` | `gate`, bound to the refusal record with that id (printed by the refusal) | one call past the precheck gate whose tool, mode and argument fingerprint match that record |
 | `FORCE F1756 rebase <sha>: <reason>` | `rebase`, bound to the full typed SHA | one hostile-author `--rebase-verdict` at it |
+
+Direction: operator → Lane 1 (the grant is recorded only in a LANE=1 session).
 
 Meaning: each line authorizes the one override its row names. The hook
 writes one grant per issue, for one hour, only for an operator-typed first
@@ -327,6 +331,8 @@ placement. Applies to a repo whose `main` has `frontend/ui-version.toml`.
 |---|---|---|
 | `UI H2615: <reason>` | `## UI plan grant — H2615` on the issue | a handoff declaring a UI change |
 | `UI H2615 <digest>: <reason>` | `## UI grant — H2615` on the one open PR naming H2615 at that digest | that PR's merge at that head digest |
+
+Direction: operator → Lane 1 (the grant is recorded only in a LANE=1 session).
 
 Meaning: the hook writes a pending grant only for an operator-typed first
 line passing R-0117 in Lane 1. Once recorded, a plan grant lets a handoff
