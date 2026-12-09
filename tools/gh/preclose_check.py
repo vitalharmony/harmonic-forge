@@ -700,8 +700,18 @@ def require_mechanisms(findings: list) -> None:
                          + ", ".join(missing))
 
 
+def read_reverify(path: str) -> tuple[str, object]:
+    """`("ok", parsed JSON)` or `("error", exception)` for a `--reverify` file.
+    `complete` reads it once and hands the result to both the refusal and the
+    shadow, so a one-shot stream is never read twice (harmonic-forge#1767 pass 2)."""
+    try:
+        return "ok", json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        return "error", exc
+
+
 def require_shadow_inputs(findings: list, prior: dict | None, head_sha: str, reforge: bool,
-                          reverify_path: str | None) -> None:
+                          reverify_path: str | None, *, preread: tuple | None = None) -> None:
     """harmonic-forge#1767: at completion, the stop-rule shadow gets the inputs
     it decides on, or a stated reason each one is unavailable. Every survivor,
     panel or cross-family, carries a well-formed `repro` or a non-empty
@@ -716,17 +726,19 @@ def require_shadow_inputs(findings: list, prior: dict | None, head_sha: str, ref
                 or preclose_passes.repro_unavailable(finding)):
             problems.append(f"{anchor}: no repro {{command, reproduced, exit_status, ran_at_sha}} "
                             "and no repro_unavailable reason")
-        if finding.get("threat") not in preclose_passes.THREAT_MODELS:
+        threat = finding.get("threat")
+        if not isinstance(threat, str) or threat not in preclose_passes.THREAT_MODELS:
             problems.append(f"{anchor}: threat is {finding.get('threat')!r}, not one of "
                             f"{'|'.join(sorted(preclose_passes.THREAT_MODELS))}")
     owed = preclose_passes.prior_blocking(prior, reforge)
     if owed:
         reverify = None
         if reverify_path:
-            try:
-                reverify = json.loads(Path(reverify_path).read_text())
-            except (OSError, ValueError) as exc:
-                problems.append(f"--reverify {reverify_path} is unreadable: {exc}")
+            kind, value = preread if preread is not None else read_reverify(reverify_path)
+            if kind == "ok":
+                reverify = value
+            else:
+                problems.append(f"--reverify {reverify_path} is unreadable: {value}")
             if reverify is not None and not isinstance(reverify, list):
                 problems.append(f"--reverify {reverify_path} is not a JSON list")
                 reverify = None
@@ -1253,17 +1265,20 @@ def stop_rule_shadow(args: argparse.Namespace, findings: list, prior: dict | Non
     # harmonic-forge#1767 pass 1: an error shadow still names this pass's
     # survivors and the anchors it owed, so a failure here never drops them
     # from the next pass's owed set.
+    # Each source is collected on its own (pass 2), so a bad prior receipt
+    # never drops this pass's survivors.
     anchors: list = []
     with contextlib.suppress(Exception):
-        anchors = ([str(f.get("anchor")) for f in surviving_findings(findings) if f.get("anchor")]
-                   + preclose_passes.prior_blocking(prior, reforge))
+        anchors += [str(f.get("anchor")) for f in surviving_findings(findings) if f.get("anchor")]
+    with contextlib.suppress(Exception):
+        anchors += preclose_passes.prior_blocking(prior, reforge)
     try:
         reverify = None
         if getattr(args, "reverify", None):
-            try:
-                reverify = json.loads(Path(args.reverify).read_text())
-            except (OSError, ValueError):
+            kind, value = getattr(args, "reverify_read", None) or read_reverify(args.reverify)
+            if kind != "ok":
                 return preclose_passes.shadow_error("reverify-unparseable", threat_model, anchors)
+            reverify = value
             if not isinstance(reverify, list):
                 return preclose_passes.shadow_error("reverify-unparseable", threat_model, anchors)
         return preclose_passes.stop_rule_shadow(
@@ -1402,7 +1417,10 @@ def complete(args: argparse.Namespace) -> int:
     require_wellformed_anchors(findings)
     require_sources(findings)
     require_mechanisms(findings)
-    require_shadow_inputs(findings, prior, head_sha, reforge, getattr(args, "reverify", None))
+    if getattr(args, "reverify", None):
+        args.reverify_read = read_reverify(args.reverify)
+    require_shadow_inputs(findings, prior, head_sha, reforge, getattr(args, "reverify", None),
+                          preread=getattr(args, "reverify_read", None))
     mechanisms = [preclose_passes.normalize_mechanism(finding["mechanism"])
                   for finding in surviving_findings(findings)]
     # harmonic-forge#1641: the gate is decided before the flag refusals, which

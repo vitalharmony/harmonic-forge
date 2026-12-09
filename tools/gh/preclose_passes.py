@@ -1292,8 +1292,15 @@ def prior_blocking(receipt: dict | None, reforge: bool = False) -> list[str]:
         records.append(check.get("stop_rule_shadow"))
     outstanding: dict[str, None] = {}
     for shadow in records:
-        for reason in (shadow or {}).get("reasons", []):
-            if reason.get("anchor") and reason.get("class") in ("blocking", "unknown"):
+        # A malformed stored shadow or reason is skipped, never raised on: the
+        # refusal must not crash where main records (harmonic-forge#1767 pass 2).
+        if not isinstance(shadow, dict) or not isinstance(shadow.get("reasons"), list):
+            continue
+        for reason in shadow["reasons"]:
+            if not isinstance(reason, dict):
+                continue
+            if (isinstance(reason.get("anchor"), str) and reason["anchor"]
+                    and reason.get("class") in ("blocking", "unknown")):
                 outstanding[reason["anchor"]] = None
     return list(outstanding)
 

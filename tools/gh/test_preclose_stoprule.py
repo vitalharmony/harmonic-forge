@@ -770,5 +770,79 @@ class PassOneFixes(unittest.TestCase):
         self.assertIn(head, str(refused.exception.code))
 
 
+class PassTwoFixes(unittest.TestCase):
+    """harmonic-forge#1767 preclose pass 2 survivors."""
+
+    def test_a_non_string_threat_is_refused_by_anchor_not_crashed(self):
+        for bad in (["good-faith"], {"t": 1}):
+            with self.subTest(threat=bad), self.assertRaises(SystemExit) as refused:
+                preclose.require_shadow_inputs(
+                    [{**FINDING, "anchor": "a.py:1", "repro_unavailable": "r", "threat": bad},
+                     {**FINDING, "anchor": "b.py:2", "threat": "good-faith"}],
+                    None, "h" * 40, False, None)
+            self.assertIn("a.py:1: threat is", str(refused.exception.code))
+            self.assertIn("b.py:2: no repro", str(refused.exception.code))
+
+    def test_a_failed_reverify_outranks_an_unavailable_one_in_either_order(self):
+        head = "h" * 40
+        failed = {"anchor": "a", "command": "t", "exit_status": 1, "head": head}
+        unavailable = {"anchor": "a", "unavailable": "r", "head": head}
+        for entries in ([failed, unavailable], [unavailable, failed]):
+            with self.subTest(order=[e.get("exit_status", "u") for e in entries]):
+                self.assertEqual(passes.reverify_status(entries, head), {"a": "failed"})
+
+    def test_a_malformed_prior_reason_neither_crashes_nor_drops_survivors(self):
+        prior = {"pass_history": [{"sha": "a" * 40, "epoch": 0, "stop_rule_shadow": {
+            "reasons": [None, "x", {"anchor": "old.py:2", "class": "unknown", "why": "no-repro"}]}}]}
+        self.assertEqual(passes.prior_blocking(prior, False), ["old.py:2"])
+        for shadow in (None, "x", {"reasons": None}, {"reasons": "x"}):
+            with self.subTest(shadow=shadow):
+                self.assertEqual(passes.prior_blocking(
+                    {"pass_history": [{"sha": "a" * 40, "epoch": 0, "stop_rule_shadow": shadow}]},
+                    False), [])
+        with mock.patch.object(passes, "prior_blocking", side_effect=AttributeError("x")):
+            shadow = preclose.stop_rule_shadow(
+                argparse.Namespace(threat_model="good-faith", reverify=None),
+                [{**FINDING, "anchor": "new.py:1"}], prior, "b" * 40)
+        self.assertIn("new.py:1", {r["anchor"] for r in shadow["reasons"]})
+
+
+
+class PassTwoOneShotReverify(ScratchRepo):
+    """harmonic-forge#1767 pass 2: `complete` reads --reverify once."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit("tools/x.py")
+
+    complete_with = RecordedTests.complete_with
+    receipt = RecordedTests.receipt
+    last_shadow = RecordedTests.last_shadow
+
+    def test_a_one_shot_reverify_is_read_once_and_reaches_the_shadow(self):
+        survivor = {**FINDING, "anchor": "tools/x.py:1", "repro_unavailable": "r",
+                    "threat": "good-faith"}
+        self.assertEqual(self.complete_with([survivor])[0], 0)
+        self.commit("tools/y.py")
+        import subprocess  # noqa: PLC0415
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True,
+                              text=True, check=True).stdout.strip()
+        path = Path(tempfile.mkdtemp()) / "reverify.json"
+        path.write_text(json.dumps([{"anchor": "tools/x.py:1", "command": "t",
+                                     "exit_status": 0, "head": head}]))
+        real = preclose.read_reverify
+
+        def once(where):
+            got = real(where)
+            Path(where).unlink()  # a stream: a second read finds nothing
+            return got
+        with mock.patch.object(preclose, "read_reverify", side_effect=once) as reader:
+            code, _out = self.complete_with([], reverify=str(path))
+        self.assertEqual(code, 0)
+        self.assertEqual(reader.call_count, 1)
+        whys = {r["why"] for r in self.last_shadow()["reasons"] if r["anchor"] == "tools/x.py:1"}
+        self.assertEqual(whys, {"passing-reverify"})
+
+
 if __name__ == "__main__":
     unittest.main()
