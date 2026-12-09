@@ -232,7 +232,9 @@ class Masker:
 
 
 OUTCOMES = {"precheck", "allowed-receipt", "allowed-override", "refused", "guarded-elsewhere",
-            "error", "ran-ok", "ran-failed", "refused-backstop", "prompt", "budget-shadow"}
+            "error", "ran-ok", "ran-failed", "refused-backstop", "prompt", "budget-shadow",
+            # harmonic-forge#1293: the provenance step's rows.
+            "refused-provenance", "allowed-provenance", "allowed-provenance-override"}
 #: harmonic-forge#1770: the shadow denial budget's rows. Never a new case or a
 #: pair (the explicit skip in `new_cases`, not membership in OUTCOMES, keeps
 #: them out), and `prompt` rows stay out of the default table and its total.

@@ -484,6 +484,11 @@ def load_module(path: Path):
     """The module itself: callers take `.refuses` and, optionally, `.refuses_post`."""
     spec = importlib.util.spec_from_file_location(f"_precheck_layer_{Path(path).stem}", path)
     module = importlib.util.module_from_spec(spec)
+    # importlib's documented recipe: registered before exec, so a layer that
+    # defines a dataclass under `from __future__ import annotations` loads
+    # (dataclasses resolves string annotations through sys.modules;
+    # harmonic-forge#1293's provenance layer is the first such layer).
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 

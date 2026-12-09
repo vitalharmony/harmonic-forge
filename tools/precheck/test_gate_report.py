@@ -70,6 +70,16 @@ class Report(unittest.TestCase):
                          decision_row.digest("SENTINELSESSION"), str(self.now)[:8]):
             self.assertNotIn(sentinel, text)
 
+    def test_provenance_rows_print_unmasked(self) -> None:
+        """harmonic-forge#1293 kill check 17: the provenance step's three outcomes
+        are known to the report, never masked."""
+        post = "tools/gh/post_comment.py"
+        for outcome in ("refused-provenance", "allowed-provenance", "allowed-provenance-override"):
+            self.add(outcome, tool=post, mode="post", klass="external-publish", reason="unmatched")
+        text = self.run_report()
+        for outcome in ("refused-provenance", "allowed-provenance", "allowed-provenance-override"):
+            self.assertIn(f"{post}\tpost\texternal-publish\t{outcome}\t1", text)
+
     def test_unregistered_names_masked(self) -> None:
         self.add("ran-ok", tool="evil\ttool; rm -rf", mode="$(x)", klass="bad\nline")
         decision_row.append(self.log, {**decision_row.row("weird\toutcome", now=self.now)})

@@ -287,7 +287,7 @@ class Build(_Tmp):
                 self.assertNotIn("HOME", handler["command"])
                 self.assertIn("@FORGE_ROOT@/tools/hooks/", handler["command"])
 
-    def test_the_core_set_holds_51_entries(self):
+    def test_the_core_set_holds_52_entries(self):
         # +1: TaskCreate tasklist_hold (harmonic-forge#1477); +1: UserPromptSubmit
         # surface_dry_run_failures (harmonic-forge#1544); -9: the operator
         # overlay (harmonic-forge#1525); +1: PreToolUse worktree_busy_guard
@@ -296,13 +296,15 @@ class Build(_Tmp):
         # (harmonic-forge#1775); +1: UserPromptSubmit prompt_marker (harmonic-forge#1770);
         # +2: SessionStart role_digest on compact and on startup|resume|clear|fork
         # (harmonic-forge#1776); -2: the Stop downshift reminder and the PostToolUse
-        # gate-readiness sweep reminder (harmonic-forge#1777)
-        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 51)
+        # gate-readiness sweep reminder (harmonic-forge#1777); +1: UserPromptSubmit
+        # provenance_prompt (harmonic-forge#1293)
+        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 52)
 
-    def test_the_effective_operator_set_holds_61_entries(self):
+    def test_the_effective_operator_set_holds_62_entries(self):
         # +1: PostToolUse CronList enforce_belt_arming (harmonic-forge#1843); -2: the
-        # downshift and gate-readiness sweep reminders (harmonic-forge#1777)
-        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 61)
+        # downshift and gate-readiness sweep reminders (harmonic-forge#1777); +1:
+        # provenance_prompt (harmonic-forge#1293)
+        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 62)
 
 
 PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 30, SET_FILE: 29, OVERLAY_FILE: 3}
@@ -891,7 +893,8 @@ class Overlay(_Tmp):
         # harmonic-forge#1775 one UserPromptSubmit row, grant_reference, and
         # harmonic-forge#1770 one UserPromptSubmit row, prompt_marker, and
         # harmonic-forge#1776 two SessionStart rows, role_digest, and
-        # harmonic-forge#1843 one PostToolUse row, enforce_belt_arming on CronList, after f61ac37;
+        # harmonic-forge#1843 one PostToolUse row, enforce_belt_arming on CronList, and
+        # harmonic-forge#1293 one UserPromptSubmit row, provenance_prompt, after f61ac37;
         # every other handler is f61ac37's. The fixture was edited by hand for
         # harmonic-forge#1777: its gate-readiness sweep and downshift reminder
         # rows and lane_only name were dropped with the hooks, so no frozen copy
@@ -899,10 +902,12 @@ class Overlay(_Tmp):
         added = [t for t in _tuples(data) if "worktree_busy_guard.py" in t[2]
                  or "tmp_pressure_notice.py" in t[2] or "grant_reference.py" in t[2]
                  or "prompt_marker.py" in t[2] or "role_digest.py" in t[2]
+                 or "provenance_prompt.py" in t[2]
                  or (t[0], t[1]) == ("PostToolUse", "CronList")]
         self.assertEqual(sorted(t[0] for t in added),
                          ["PostToolUse", "PreToolUse", "SessionStart", "SessionStart",
-                          "SessionStart", "UserPromptSubmit", "UserPromptSubmit"])
+                          "SessionStart", "UserPromptSubmit", "UserPromptSubmit",
+                          "UserPromptSubmit"])
         self.assertEqual([t for t in _tuples(data) if t not in added],
                          sorted(want["handlers"], key=_tuple_key))
         self.assertEqual(sorted(data["lane_only"]), want["lane_only"])
@@ -1057,7 +1062,7 @@ class Overlay(_Tmp):
         proc = self.cli("build", "--set", str(SET_FILE))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(_named(json.loads(proc.stdout)) & SIX, SIX)
-        self.assertIn("51 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843; -2 core, harmonic-forge#1777
+        self.assertIn("52 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843; -2 core, harmonic-forge#1777; +1 provenance_prompt, harmonic-forge#1293
         self.assertIn(str(config), proc.stderr)
 
 
