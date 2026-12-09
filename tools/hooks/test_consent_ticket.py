@@ -18,6 +18,21 @@ OTHER = "99999999-2222-3333-4444-555555555555"
 REPO = "vitalharmony/hrse"
 
 
+def _home_project(repo, manifest=None):
+    """A hermetic stand-in for manifest_scope.home_project: the suite runs with
+    no real projects.toml, so a vitalharmony repo is a home project here."""
+    return object() if str(repo).lower().startswith("vitalharmony/") else None
+
+
+def _hermetic(case):
+    """Patch manifest_scope.home_project for one test case's duration."""
+    sys.path.insert(0, str(HERE.parent / "onboard"))
+    import manifest_scope  # noqa: PLC0415
+    patcher = mock.patch.object(manifest_scope, "home_project", _home_project)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
 class Tickets(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -62,6 +77,9 @@ class Tickets(unittest.TestCase):
 
 
 class Targets(unittest.TestCase):
+    def setUp(self):
+        _hermetic(self)
+
     def test_bound_forms_mint_and_unbound_forms_do_not(self):
         import batch_auth
         with mock.patch.object(batch_auth, "cwd_repo", return_value="vitalharmony/harmonic-forge"):
@@ -88,6 +106,7 @@ class GateMints(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"HF_CONSENT_DIR": self._tmp.name})
         self.env.start()
         self.addCleanup(self.env.stop)
+        _hermetic(self)
 
     def run_gate(self, decision):
         import batch_auth

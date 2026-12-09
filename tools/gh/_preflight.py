@@ -58,6 +58,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `preclose_check.py` | plan | shared-state | gap: writes the planned receipt |
 | `preclose_enrollment.py` | --enroll | shared-state | gap: writes the experiment file every preclose plan reads |
 | `preclose_enrollment.py` | --stop | shared-state | gap: writes the experiment file every preclose plan reads |
+| `projects_token.py` | migrate <slot>... | shared-state | gap: moves a gh account slot's oauth_token into its bare 0600 token file and rewrites its hosts.yml; idempotent, refuses a conflict (harmonic-forge#1577) |
 | `receipt_runner.py` | --issue N -- <command> | shared-state | gap: writes the command receipt and, on failure, the issue lock l2_post reads |
 | `record_deferral.py` | record | shared-state | gap: no precheck; the belt re-verifies the deferral comment each tick |
 | `repo_hygiene.py` | --prune-worktrees | irreversible | precheck: `--prune-worktrees --dry-run` |

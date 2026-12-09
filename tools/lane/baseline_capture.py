@@ -541,7 +541,10 @@ def _apply_declared_deltas(cell: dict, agent: str, key: str | None = None) -> di
         updated["env"]["GH_CONFIG_DIR"] = f"<HOME>/.config/gh-accounts/vitalharmony-lane{lane_env}"
     # harmonic-forge#1577 AC1: the lane token no longer reaches the agent (it did
     # as GH_TOKEN under #1396); the session carries GH_CONFIG_DIR alone, so
-    # GH_TOKEN stays null as the baseline captured it.
+    # GH_TOKEN is null. The fixture predates GH_TOKEN as a captured key, so the
+    # key is written here, explicitly unset, rather than left absent.
+    if lane_env in ("1", "2", "3"):
+        updated["env"]["GH_TOKEN"] = None
     updated["argv"] = [
         arg.replace("Claude Code", AGENT_DISPLAY[agent])
         if arg.startswith("--why=") else arg
