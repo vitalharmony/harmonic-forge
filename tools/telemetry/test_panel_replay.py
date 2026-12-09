@@ -660,5 +660,62 @@ class ReforgePass1(Fixture):
                 self.run_cli("score", "--expect", digest, "--outputs", str(out))
 
 
+class StickyWicketPatch(Fixture):
+    """harmonic-forge#1765 sticky-wicket PATCH: the five epoch-2 pass-2 survivors."""
+
+    def test_probe_state_does_not_leak_between_runs(self) -> None:  # E2P2 #1
+        # The probe never reads tools/mod.py, so the plant is inert. Its first
+        # run passes and leaves state in $HOME; a shared HOME would make every
+        # later run fail on that state and freeze would accept the plant.
+        probe = 'test -e "$HOME/.local/state/seen" && exit 1; touch "$HOME/.local/state/seen"'
+        self.plant(probe=probe)
+        self.select()
+        self.assertIn("d1: probe passes on the original plus its own patch tree", self.freeze_refused())
+
+    def test_mode_only_change_to_another_file_refused(self) -> None:  # E2P2 #2
+        self.plant(probe="grep -q 'GOOD = 1' tools/mod.py")
+        (self.plants / "forge-42" / "d1.patch").write_text(
+            "diff --git a/tools/mod.py b/tools/mod.py\n" + D1_PATCH
+            + "diff --git a/tools/new.txt b/tools/new.txt\nold mode 100644\nnew mode 100755\n")
+        self.select()
+        self.assertIn("d1: its patch changes ['tools/mod.py', 'tools/new.txt'], not exactly tools/mod.py",
+                      self.freeze_refused())
+
+    def test_badly_typed_finding_fields_are_not_scored(self) -> None:  # E2P2 #3
+        digest = self.frozen()
+        out = self.outputs({"lens1": [{"anchor": "tools/mod.py:1", "scenario": ["a", "b"]}],
+                            "lens2": [{"anchor": 7, "scenario": "inverted flag"}],
+                            "lens3": [{"anchor": "tools/mod.py:1", "scenario": "x", "prose": "no"}],
+                            "lens4": [{"anchor": "tools/mod.py:1", "scenario": "inverted flag",
+                                       "prose": None}]})
+        per = self.scored(digest, out)["per_diff"]["forge-42"]
+        for lens, field in (("lens1", "scenario"), ("lens2", "anchor"), ("lens3", "prose")):
+            self.assertEqual(per[lens]["status"], "not scored", lens)
+            self.assertIn(field, per[lens]["reason"], lens)
+        self.assertEqual(per["lens4"]["caught"], ["d1"])
+
+    def test_git_environment_of_the_caller_is_ignored(self) -> None:  # E2P2 #4
+        decoy = self.tmp / "decoy"
+        decoy.mkdir()
+        _git(decoy, "init", "-q", "-b", "main")
+        _git(decoy, "commit", "-q", "--allow-empty", "-m", "decoy")
+        pinned = _git(decoy, "rev-parse", "HEAD")
+        hook_env = {"GIT_DIR": str(decoy / ".git"), "GIT_INDEX_FILE": str(decoy / ".git" / "index")}
+        with mock.patch.dict(os.environ, hook_env):
+            digest = self.frozen()
+        self.assertEqual(_git(decoy, "rev-parse", "HEAD"), pinned)
+        self.assertEqual(_git(decoy, "rev-list", "--count", "--all"), "1")
+        self.assertTrue((self.root / "forge-42" / "repo" / ".git").is_dir())
+        self.run_cli("verify", "--expect", digest)
+
+    def test_report_refuses_a_changed_scorer(self) -> None:  # E2P2 #5
+        digest = self.frozen()
+        out = self.outputs({"lens1": []})
+        self.scored(digest, out)
+        with mock.patch.object(pr, "scorer_hash", return_value="0" * 64):
+            with self.assertRaisesRegex(SystemExit, "frozen scorer"):
+                self.run_cli("report", "--expect", digest, "--outputs", str(out))
+
+
 if __name__ == "__main__":
     unittest.main()

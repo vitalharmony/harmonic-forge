@@ -19,7 +19,7 @@ Flow (each step is a subcommand; Lane 1 runs the model sessions between them):
              `_GIT_ENV`; an earlier unfrozen `repo/` is rebuilt): a two-commit
              repository with no remote, the base tree, then the original
              change with every plant applied by `git apply`. Then, per defect,
-             in scratch copies with HOME/XDG redirected and a timeout: the
+             in scratch copies, each run with its own HOME/XDG and a timeout: the
              probe must pass on the original, fail on the original plus that
              defect's patch alone, and fail on the full planted tree; the
              defect's line range is computed from what its own patch changed
@@ -109,9 +109,17 @@ class ReplayError(SystemExit):
 
 # ---------------------------------------------------------------- helpers
 
+def _clean_env() -> dict:
+    """The caller's environment with every `GIT_*` key dropped, then `_GIT_ENV`.
+    A run started from a git hook exports GIT_DIR/GIT_INDEX_FILE; inherited,
+    they would point every git call here at the caller's checkout
+    (harmonic-forge#1765 sticky-wicket PATCH)."""
+    return {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, **_GIT_ENV}
+
+
 def _git(args: list[str], cwd: Path | None = None, check: bool = True,
          env: dict | None = None) -> str:
-    full = {**os.environ, **_GIT_ENV, **(env or {})}
+    full = {**_clean_env(), **(env or {})}
     result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
                              *args], cwd=cwd, capture_output=True, text=True, env=full)
     if check and result.returncode:
@@ -147,7 +155,7 @@ def require_root(root: Path) -> Path:
 def _extract(forge: Path, sha: str, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     data = subprocess.run(["git", "-C", str(forge), "archive", "--format=tar", sha],
-                          capture_output=True, check=False)
+                          capture_output=True, check=False, env=_clean_env())
     if data.returncode:
         raise ReplayError(f"git archive {sha[:12]} failed: {data.stderr.decode()[:300]}")
     with tempfile.TemporaryFile() as buf:
@@ -162,8 +170,8 @@ def manifest_hash(path: Path) -> str:
 
 
 def scorer_hash() -> str:
-    """This module's own bytes. Freeze pins it in the manifest and verify
-    refuses a scorer that differs, so editing `match` after outputs are seen
+    """This module's own bytes. Freeze pins it in the manifest and
+    load_manifest (every reader) refuses a scorer that differs, so editing `match` after outputs are seen
     cannot keep the posted digest (harmonic-forge#1765 reforge pass 1)."""
     return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
@@ -175,7 +183,14 @@ def load_manifest(root: Path, expect: str) -> dict:
     actual = manifest_hash(path)
     if actual != expect:
         raise ReplayError(f"manifest hash {actual} is not the posted {expect}; refusing")
-    return json.loads(path.read_text())
+    manifest = json.loads(path.read_text())
+    # The one chokepoint every manifest reader (verify, score, report) passes
+    # through refuses a scorer that is not the frozen one (harmonic-forge#1765
+    # sticky-wicket PATCH).
+    if manifest.get("scorer_sha256") != scorer_hash():
+        raise ReplayError(f"panel_replay.py is {scorer_hash()[:12]}, not the frozen scorer "
+                          f"{str(manifest.get('scorer_sha256'))[:12]}; use the frozen code")
+    return manifest
 
 
 # ---------------------------------------------------------------- select
@@ -203,7 +218,7 @@ def candidates(receipts: Path, forge: Path) -> tuple[list[dict], list[str]]:
             continue
         missing = [s for s in (base, head)
                    if subprocess.run(["git", "-C", str(forge), "cat-file", "-e", f"{s}^{{commit}}"],
-                                     capture_output=True).returncode]
+                                     capture_output=True, env=_clean_env()).returncode]
         if missing:
             skips.append(f"#{issue}: commit {missing[0][:12]} not present locally")
             continue
@@ -286,7 +301,7 @@ def defect_patch(plants: Path, slug: str, ident: str) -> Path:
 
 def _apply(patch: Path, cwd: Path, slug: str) -> None:
     applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch.resolve())], cwd=cwd,
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, env=_clean_env())
     if applied.returncode:
         raise ReplayError(f"plant patch {patch.name} for {slug} does not apply: {applied.stderr[:300]}")
 
@@ -327,8 +342,8 @@ def build_one(root: Path, forge: Path, diff: dict, plants: Path) -> dict:
 
 # ---------------------------------------------------------------- freeze
 
-def _probe_env(scratch: Path) -> dict:
-    home = scratch / "home"
+def _probe_env(work: Path) -> dict:
+    home = work / "home"
     for sub in ("", ".config", ".cache", ".local/share", ".local/state"):
         (home / sub).mkdir(parents=True, exist_ok=True)
     keep = {k: os.environ[k] for k in ("PATH", "LANG", "TERM") if k in os.environ}
@@ -345,7 +360,9 @@ def run_probe(command: str, tree_src: Path, scratch: Path, timeout: int = PROBE_
     try:
         shutil.copytree(tree_src, work / "t", ignore=shutil.ignore_patterns(".git"), symlinks=True)
         try:
-            return subprocess.run(["bash", "-c", command], cwd=work / "t", env=_probe_env(scratch),
+            # Each run gets its own HOME, so state one probe run writes cannot
+            # decide another's result (harmonic-forge#1765 sticky-wicket PATCH).
+            return subprocess.run(["bash", "-c", command], cwd=work / "t", env=_probe_env(work),
                                   capture_output=True, timeout=timeout).returncode
         except subprocess.TimeoutExpired:
             return PROBE_TIMEOUT
@@ -383,10 +400,14 @@ def _tree_files(tree: Path) -> dict[str, os.stat_result]:
 
 def changed_paths(before: Path, after: Path) -> list[str]:
     """Relative paths whose content differs between two trees (added, removed
-    or changed). An unchanged size and mtime (copytree keeps mtimes) is equal."""
+    or changed). A changed mode (a chmod keeps the mtime) is a change; an
+    unchanged mode, size and mtime (copytree keeps mtimes) is equal."""
     a, b = _tree_files(before), _tree_files(after)
     changed = set(a) ^ set(b)
     for name in set(a) & set(b):
+        if a[name].st_mode != b[name].st_mode:
+            changed.add(name)
+            continue
         if (a[name].st_size, a[name].st_mtime_ns) == (b[name].st_size, b[name].st_mtime_ns):
             continue
         if _file_bytes(before / name) != _file_bytes(after / name):
@@ -662,9 +683,6 @@ def _original_present(d: Path) -> list[str]:
 
 def verify(root: Path, expect: str) -> dict:
     manifest = load_manifest(root, expect)
-    if manifest.get("scorer_sha256") != scorer_hash():
-        raise ReplayError(f"panel_replay.py is {scorer_hash()[:12]}, not the frozen scorer "
-                          f"{str(manifest.get('scorer_sha256'))[:12]}; score with the frozen code")
     for diff in manifest["diffs"]:
         d = root / diff["slug"]
         repo = d / "repo"
@@ -754,11 +772,20 @@ def code_review_findings(text: str, rule: dict, files: tuple[str, ...] | list[st
 
 
 def _finding_list(value: object) -> str | None:
-    """Why a loaded lens/xf output is not a list of finding objects, or None."""
+    """Why a loaded lens/xf output is not a list of finding objects, or None.
+    A finding's `anchor` and `scenario` must be strings and `prose` a bool
+    when present (null reads as absent): the scorer is digest-bound after
+    freeze, so a bad field must mark the arm not scored, never crash the run
+    (harmonic-forge#1765 sticky-wicket PATCH)."""
     if not isinstance(value, list):
         return f"top level is {type(value).__name__}, not a list of findings"
     bad = sum(1 for f in value if not isinstance(f, dict))
-    return f"{bad} item(s) are not finding objects" if bad else None
+    if bad:
+        return f"{bad} item(s) are not finding objects"
+    types = {"anchor": str, "scenario": str, "prose": bool}
+    wrong = sorted({k for f in value for k, t in types.items()
+                    if f.get(k) is not None and not isinstance(f[k], t)})
+    return f"field(s) {wrong} have the wrong type" if wrong else None
 
 
 def match(finding: dict, defects: list[dict], window: int = WINDOW,
