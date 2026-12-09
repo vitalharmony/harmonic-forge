@@ -1229,9 +1229,14 @@ def stop_rule_shadow(findings: list, threat_model: str | None, prior_blocking: l
             "rule_version": SHADOW_RULE_VERSION}
 
 
-def shadow_error(why: str, threat_model: str | None = None) -> dict:
-    """An UNKNOWN shadow for an input or code failure; the pass still records (AC3)."""
-    return {"decision": "UNKNOWN", "reasons": [{"anchor": None, "class": "unknown", "why": why}],
+def shadow_error(why: str, threat_model: str | None = None, anchors: list | None = None) -> dict:
+    """An UNKNOWN shadow for an input or code failure; the pass still records (AC3).
+    ``anchors`` (the pass's survivors and owed anchors) are each kept as an
+    unknown reason, so ``prior_blocking`` still owes them (harmonic-forge#1767)."""
+    named = list(dict.fromkeys(a for a in (anchors or []) if a))
+    reasons = ([{"anchor": a, "class": "unknown", "why": why} for a in named]
+               or [{"anchor": None, "class": "unknown", "why": why}])
+    return {"decision": "UNKNOWN", "reasons": reasons,
             "threat_model": threat_model,
             "threat_model_source": "flag" if threat_model is not None else None,
             "rule_version": SHADOW_RULE_VERSION}
@@ -1272,9 +1277,14 @@ def prior_blocking(receipt: dict | None, reforge: bool = False) -> list[str]:
     valid only for the head it ran on, and an anchor does not identify a
     finding, so each decision re-verifies them all through its own --reverify
     (sticky-wicket PATCH, harmonic-forge#1189). Missing input is UNKNOWN."""
-    records = [entry.get("stop_rule_shadow") for entry in ([] if reforge else current(history(receipt)))]
+    passes = [] if reforge else current(history(receipt))
+    records = [entry.get("stop_rule_shadow") for entry in passes]
     check = (receipt or {}).get("post_verdict_check")
-    if not reforge and isinstance(check, dict):
+    # A check whose pass is not in this epoch belongs to an earlier one
+    # (harmonic-forge#1767 pass 1); one with no pass_sha predates #1346 and
+    # is kept, which can only owe more.
+    if not reforge and isinstance(check, dict) and (
+            not check.get("pass_sha") or check["pass_sha"] in {p.get("sha") for p in passes}):
         records.append(check.get("stop_rule_shadow"))
     outstanding: dict[str, None] = {}
     for shadow in records:

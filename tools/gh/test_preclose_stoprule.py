@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The stop rule, recorded in shadow (harmonic-forge#1189)."""
+import argparse
 import contextlib
 import io
 import json
@@ -695,6 +696,59 @@ class UnknownSplitTests(unittest.TestCase):
         self.assertEqual(report.unknown_reasons(table),
                          {"1": {"no-repro": 1, "unknown-threat-model": 1},
                           "2": {"repro-unavailable": 1}})
+
+    def test_tc4_render_shadow_prints_the_split(self):
+        table = [{"issue": "o/r#1", "passes": 1, "forced": False, "post_verdict_check": False,
+                  "post_verdict_shadow": None, "entries": [
+                      {"stop_rule_shadow": {"decision": "UNKNOWN", "reasons": [
+                          {"anchor": "a", "class": "unknown", "why": "no-repro"}]}},
+                      {"stop_rule_shadow": {"decision": "UNKNOWN", "rule_version": 2, "reasons": [
+                          {"anchor": "a", "class": "unknown", "why": "repro-unavailable"},
+                          {"anchor": "b", "class": "unknown", "why": "repro-unavailable"},
+                          {"anchor": "c", "class": "unknown", "why": "reverify-unavailable"}]}},
+                      {"stop_rule_shadow": {"decision": "ACCEPT", "rule_version": 3, "reasons": []}}]}]
+        lines = report.render_shadow(table).splitlines()
+        self.assertIn("UNKNOWN reasons, rule version 1: no-repro 1", lines)
+        self.assertIn("UNKNOWN reasons, rule version 2: repro-unavailable 2, reverify-unavailable 1",
+                      lines)
+
+
+class PassOneFixes(unittest.TestCase):
+    """harmonic-forge#1767 preclose pass 1 survivors."""
+
+    def test_error_shadow_keeps_survivor_and_owed_anchors(self):
+        bad = Path(tempfile.mkdtemp()) / "missing.json"
+        prior = {"pass_history": [{"sha": "a" * 40, "epoch": 0, "stop_rule_shadow": {
+            "reasons": [{"anchor": "old.py:2", "class": "unknown", "why": "no-repro"}]}}]}
+        args = argparse.Namespace(threat_model="good-faith", reverify=str(bad))
+        shadow = preclose.stop_rule_shadow(args, [{**FINDING, "anchor": "new.py:1"}], prior, "b" * 40)
+        self.assertEqual(shadow["decision"], "UNKNOWN")
+        self.assertEqual({r["anchor"] for r in shadow["reasons"]}, {"new.py:1", "old.py:2"})
+        after = {"pass_history": prior["pass_history"] + [
+            {"sha": "b" * 40, "epoch": 0, "stop_rule_shadow": shadow}]}
+        self.assertEqual(set(passes.prior_blocking(after, False)), {"new.py:1", "old.py:2"})
+
+    def test_error_shadow_with_no_anchor_keeps_one_anchorless_reason(self):
+        self.assertEqual(passes.shadow_error("x")["reasons"],
+                         [{"anchor": None, "class": "unknown", "why": "x"}])
+
+    def test_post_verdict_check_of_an_earlier_epoch_is_not_owed(self):
+        check = {"pass_sha": "a" * 40, "stop_rule_shadow": {"reasons": [
+            {"anchor": "old.py:9", "class": "unknown", "why": "no-repro"}]}}
+        receipt = {"pass_history": [{"sha": "a" * 40, "epoch": 0, "stop_rule_shadow": {"reasons": []}},
+                                    {"sha": "b" * 40, "epoch": 1, "stop_rule_shadow": {"reasons": []}}],
+                   "post_verdict_check": check}
+        self.assertEqual(passes.prior_blocking(receipt, False), [])
+        same_epoch = {**receipt, "post_verdict_check": {**check, "pass_sha": "b" * 40}}
+        self.assertEqual(passes.prior_blocking(same_epoch, False), ["old.py:9"])
+
+    def test_refusal_names_the_full_head_an_entry_must_carry(self):
+        head = "1234567890abcdef" * 2 + "12345678"
+        prior = {"pass_history": [{"sha": "a" * 40, "stop_rule_shadow": {
+            "reasons": [{"anchor": "a.py:1", "class": "unknown", "why": "no-repro"}]}}]}
+        with self.assertRaises(SystemExit) as refused:
+            preclose.require_shadow_inputs([], prior, head, False, None)
+        self.assertIn(head, str(refused.exception.code))
 
 
 if __name__ == "__main__":

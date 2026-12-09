@@ -44,6 +44,7 @@ F774).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import functools
 import hashlib
@@ -733,7 +734,7 @@ def require_shadow_inputs(findings: list, prior: dict | None, head_sha: str, ref
         missing = [anchor for anchor in owed if anchor not in status]
         if missing:
             problems.append(
-                f"--reverify has no entry at {head_sha[:12]} for {len(missing)} owed anchor(s): "
+                f"--reverify has no entry with head {head_sha} for {len(missing)} owed anchor(s): "
                 + ", ".join(repr(a) for a in missing)
                 + ". Give each {anchor, command, exit_status, head} (the finding's regression "
                   "test, run at this head) or {anchor, unavailable: <reason>, head}")
@@ -1249,20 +1250,28 @@ def stop_rule_shadow(args: argparse.Namespace, findings: list, prior: dict | Non
     in it can change an exit code, a refusal or a printed line. `--reverify` is
     read and parsed only here, after the cap check and the grant reservation."""
     threat_model = getattr(args, "threat_model", None)
+    # harmonic-forge#1767 pass 1: an error shadow still names this pass's
+    # survivors and the anchors it owed, so a failure here never drops them
+    # from the next pass's owed set.
+    anchors: list = []
+    with contextlib.suppress(Exception):
+        anchors = ([str(f.get("anchor")) for f in surviving_findings(findings) if f.get("anchor")]
+                   + preclose_passes.prior_blocking(prior, reforge))
     try:
         reverify = None
         if getattr(args, "reverify", None):
             try:
                 reverify = json.loads(Path(args.reverify).read_text())
             except (OSError, ValueError):
-                return preclose_passes.shadow_error("reverify-unparseable", threat_model)
+                return preclose_passes.shadow_error("reverify-unparseable", threat_model, anchors)
             if not isinstance(reverify, list):
-                return preclose_passes.shadow_error("reverify-unparseable", threat_model)
+                return preclose_passes.shadow_error("reverify-unparseable", threat_model, anchors)
         return preclose_passes.stop_rule_shadow(
             surviving_findings(findings), threat_model,
             preclose_passes.prior_blocking(prior, reforge), reverify, head_sha)
     except Exception as exc:  # noqa: BLE001 - the shadow never decides
-        return preclose_passes.shadow_error(f"shadow-error:{type(exc).__name__}", threat_model)
+        return preclose_passes.shadow_error(f"shadow-error:{type(exc).__name__}", threat_model,
+                                            anchors)
 
 
 def emit_shadow(repo: str, issue: int, head_sha: str, shadow: dict, labels: dict, ts: str) -> None:
