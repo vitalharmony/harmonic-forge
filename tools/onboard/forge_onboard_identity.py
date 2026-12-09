@@ -30,12 +30,18 @@ OK, FAIL, SKIP = "ok", "FAIL", "skip"
 HELPER_KEY = "credential.https://github.com.helper"
 
 
+#: harmonic-forge#1577: the helper lives in the canonical forge checkout (`~/harmonic-forge`),
+#: never a worktree that `git worktree remove` would take away from every push.
+CREDENTIAL_HELPER = Path.home() / "harmonic-forge" / "tools" / "gh" / "slot_credential_helper"
+
+
 def expected_helper(slot: Path) -> str:
-    """The credential helper line that authenticates a push as the slot's account."""
-    # `gh` ranks GH_TOKEN/GITHUB_TOKEN above GH_CONFIG_DIR, so an exported token would
-    # silently make a push authenticate as the token's account. Strip both, exactly as
-    # `gh-as` and `manifest_identity` do (harmonic-forge#804 preclose).
-    return f"!env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR={slot} /usr/bin/gh auth git-credential"
+    """The credential helper line that authenticates a push as the slot's account.
+
+    harmonic-forge#1577 AC4: `slot_credential_helper` reads the slot's file token itself,
+    so neither a token in the environment nor the real `gh` is involved; in a lane it
+    serves the lane's own slot for the vitalharmony account (its Delegated decision)."""
+    return f"!{CREDENTIAL_HELPER} {slot}"
 
 
 def _git_config(checkout: Path, *args: str) -> tuple[int, str]:

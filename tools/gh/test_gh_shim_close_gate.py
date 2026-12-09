@@ -397,7 +397,10 @@ class MergeGate(unittest.TestCase):
         self.pre, self.ph = pre, ph
         from unittest import mock
         self.mock = mock
-        env = mock.patch.dict(os.environ, {"GH_REPO": "", "GH_HOST": ""})
+        # harmonic-forge#1577: not a lane, so no consent ticket is required here
+        # (the ticket rule is tested in tools/hooks/test_consent_ticket.py).
+        env = mock.patch.dict(os.environ, {"GH_REPO": "", "GH_HOST": "", "LANE": "",
+                                           "GH_CONFIG_DIR": ""})
         env.start()
         self.addCleanup(env.stop)
         for target, name, value in ((pre, "issues_closed_by_pr", ["5"]), (pre, "_pr_head_sha", "a" * 40),
