@@ -31,6 +31,15 @@ def _hermetic(case):
     patcher = mock.patch.object(manifest_scope, "home_project", _home_project)
     patcher.start()
     case.addCleanup(patcher.stop)
+    # The mise task environment exports GH_REPO (the checkout's own repo), and
+    # gh_argv refuses a -R that disagrees with GH_REPO, so a test naming
+    # vitalharmony/hrse bound nothing under the suite. A live hook process sets
+    # neither variable.
+    env = mock.patch.dict(os.environ)
+    env.start()
+    case.addCleanup(env.stop)
+    for name in ("GH_REPO", "GH_HOST"):
+        os.environ.pop(name, None)
 
 
 class Tickets(unittest.TestCase):
