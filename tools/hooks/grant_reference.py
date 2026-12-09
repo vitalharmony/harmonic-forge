@@ -19,15 +19,19 @@ the model. Here the string is this hook's alone and is kept under `BUDGET`.
 Recognition is authorization (harmonic-forge#1775 round 1, PATCH verdict): a
 keyword's section is returned exactly when its own authorizer in
 `expand_lane_shorthand.py` would grant the line. BATCH when `batch_keys()` is
-non-empty (any directive line, any indentation, provenance-gated); IMC when
-BATCH qualifies and `imc_keys()` finds keys after `IMC` on that line; FORCE,
-PARK, SCAN and UI when the authorizer's `dry_run=True` (harmonic-forge#1639)
-returns `ok`. A dry run runs every check and stops before any lock, read or
-write of grant state, so it answers the same whether the parallel real hook has
-written yet. A line the authorizer refuses (wrong scope, no keys, LANE unset,
+non-empty (any directive line, any indentation, provenance-gated); IMC, FORCE,
+PARK, SCAN and UI when the authorizer's `dry_run=True` (harmonic-forge#1639;
+IMC's added by harmonic-forge#1775 round 2) returns `ok`. A dry run runs every
+check and stops before any lock, read or write of grant state, so it answers
+the same whether the parallel real hook has written yet. A line the authorizer
+refuses (wrong scope, no keys, LANE unset, IMC off the first line or indented,
 quoted, pasted) returns nothing. Accepted residual, over-delivery only: a
-would-grant whose real write then fails, and IMC's label, LANE and
-cross-account refusals, still get text.
+would-grant whose real write then fails, and IMC's label refusal (the dry run
+stops before the label read), still get text.
+
+Headings are read outside fenced code blocks only (the fence rule BATCH uses,
+`directive_lines`), so an example heading inside a fence, or after an
+unterminated one, is never taken for a section.
 
 Never raises and writes nothing: an unreadable reference file, a missing
 section or a section with no body becomes one line saying so; any other failure prints nothing. The
@@ -71,10 +75,8 @@ def keywords(prompt: str, session_id: str | None, lane: str | None) -> list[str]
     found: list[str] = []
     if els.batch_keys(prompt):
         found.append("BATCH")
-        scan = els._scan_batch(prompt)
-        if scan is not None and els.imc_keys(prompt.splitlines()[scan[0]]):
-            found.append("IMC")
     dry_runs = (
+        ("IMC", lambda: els.authorize_imc(prompt, session_id, lane, dry_run=True)),
         ("FORCE", lambda: els.authorize_force(prompt, session_id, lane, dry_run=True)),
         ("PARK", lambda: els.authorize_park(prompt, session_id, lane, dry_run=True)),
         ("SCAN", lambda: els.authorize_scan(prompt, session_id, dry_run=True)),
@@ -88,13 +90,18 @@ def keywords(prompt: str, session_id: str | None, lane: str | None) -> list[str]
 
 
 def _sections(text: str) -> dict[str, str]:
-    """`{KEY: section text, heading included}` for every `## `KEY`` heading."""
+    """`{KEY: section text, heading included}` for every `## `KEY`` heading
+    outside a fenced code block."""
+    lines = text.splitlines()
+    outside = {index for index, _ in _authorizers().directive_lines(text)}
+    heads = [i for i in sorted(outside) if lines[i].startswith("## ")]
     out: dict[str, str] = {}
-    heads = list(re.finditer(r"^## `([A-Z]+)`.*$", text, re.MULTILINE))
-    for head in heads:
-        rest = re.search(r"^## ", text[head.end():], re.MULTILINE)
-        end = head.end() + rest.start() if rest else len(text)
-        out.setdefault(head.group(1), text[head.start():end].strip())
+    for n, start in enumerate(heads):
+        head = re.match(r"## `([A-Z]+)`", lines[start])
+        if head is None:
+            continue
+        end = heads[n + 1] if n + 1 < len(heads) else len(lines)
+        out.setdefault(head.group(1), "\n".join(lines[start:end]).strip())
     return out
 
 

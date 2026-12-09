@@ -19,6 +19,7 @@ import grant_reference as gr  # noqa: E402
 
 ROOT = HERE.parents[1]
 SHORTHAND = ROOT / "rules" / "lane-shorthand.md"
+REFERENCE = ROOT / "rules" / "lane-tooling-reference.md"
 CAP = 10000
 
 #: A session id and LANE every authorizer accepts.
@@ -41,6 +42,14 @@ LINES = {
 def _heading(key: str) -> str:
     return next(line for line in SHORTHAND.read_text(encoding="utf-8").splitlines()
                 if line.startswith(f"## `{key}`"))
+
+
+def _section(key: str) -> str:
+    """The whole reference section for `key`, heading and body (round-2
+    survivor 3: a heading alone is not the section)."""
+    section = gr._sections(REFERENCE.read_text(encoding="utf-8"))[key]
+    assert section.partition("\n")[2].strip(), f"{key} section has no body"
+    return section
 
 
 class ShorthandKeepsTheGrammar(unittest.TestCase):
@@ -81,7 +90,7 @@ class FirstLineReturnsItsSection(unittest.TestCase):
                 self.assertLess(len(context), CAP)
                 self.assertLess(len(context), gr.BUDGET)
                 for key in keys:
-                    self.assertIn(_heading(key), context)
+                    self.assertIn(_section(key), context)
                 for other in set(KEYS) - set(keys):
                     self.assertNotIn(_heading(other), context)
 
@@ -143,6 +152,16 @@ class OtherPromptsReturnNothing(unittest.TestCase):
         self.assertIn(_heading("BATCH"), context)
         self.assertNotIn(_heading("IMC"), context)
 
+    def test_imc_off_the_first_line_gets_batch_only(self):
+        """Round-2 survivor 1: IMC is honored only on the prompt's first line,
+        unindented, so an indented or line-2 BATCH ... IMC line gets BATCH's
+        text and never IMC's."""
+        for prompt in ("  BATCH F1775 IMC F892", "Merge these\nBATCH F1775 IMC F892"):
+            with self.subTest(prompt=prompt):
+                context = gr.build_context(prompt, SID, LANE)
+                self.assertIn(_section("BATCH"), context)
+                self.assertNotIn(_heading("IMC"), context)
+
     def test_park_with_lane_unset_gets_nothing(self):
         """Survivor 2: PARK applies only in a lane session."""
         self.assertEqual(gr.build_context("PARK F1: test", SID, None), "")
@@ -170,12 +189,14 @@ class OtherPromptsReturnNothing(unittest.TestCase):
 class DeliveredExactlyWhenGranted(unittest.TestCase):
     """Survivors 1 and 2 (PATCH verdict): a keyword's text is delivered exactly
     when its authorizer would grant the prompt -- `batch_keys()` for BATCH, the
-    IMC key parse on a granted BATCH line for IMC, the `dry_run=True` answer for
-    FORCE, PARK, SCAN and UI. This is what keeps the two hooks in lockstep."""
+    `dry_run=True` answer for IMC, FORCE, PARK, SCAN and UI. The oracle calls
+    the authorizers themselves, never a copy of the hook's own expression
+    (round-2 survivor 1), and compares whole sections (round-2 survivor 3)."""
 
     PROMPTS = (
         *LINES, "  BATCH F1775", "\tBATCH F1775", "Merge these\nBATCH F1775, F1776",
-        "BATCH F1775 IMC", "BATCH F1775 imc F892", "> BATCH F1775", "```\nBATCH F1775\n```",
+        "BATCH F1775 IMC", "BATCH F1775 imc F892", "  BATCH F1775 IMC F892",
+        "Merge these\nBATCH F1775 IMC F892", "BATCH F1775 IMC K12", "> BATCH F1775", "```\nBATCH F1775\n```",
         "SCAN H wrong-scope: x", "SCAN H open-issues", "  SCAN H open-issues: x",
         "first\nSCAN H open-issues: x", "FORCE F1765: no receipt for this head",
         "FORCE F1765 route abc: short sha", "  " + FORCE_LINE, "PARK F01: zero",
@@ -190,10 +211,8 @@ class DeliveredExactlyWhenGranted(unittest.TestCase):
         granted = set()
         if els.batch_keys(prompt):
             granted.add("BATCH")
-            scan = els._scan_batch(prompt)
-            if scan and els.imc_keys(prompt.splitlines()[scan[0]]):
-                granted.add("IMC")
-        for key, dry in (("FORCE", els.authorize_force(prompt, sid, lane, dry_run=True)),
+        for key, dry in (("IMC", els.authorize_imc(prompt, sid, lane, dry_run=True)),
+                         ("FORCE", els.authorize_force(prompt, sid, lane, dry_run=True)),
                          ("PARK", els.authorize_park(prompt, sid, lane, dry_run=True)),
                          ("SCAN", els.authorize_scan(prompt, sid, dry_run=True)),
                          ("UI", els.authorize_ui(prompt, sid, lane, dry_run=True))):
@@ -211,6 +230,8 @@ class DeliveredExactlyWhenGranted(unittest.TestCase):
                 for key in KEYS:
                     with self.subTest(prompt=prompt, sid=sid, lane=lane, key=key):
                         self.assertEqual(_heading(key) in context, key in granted)
+                        if key in granted:
+                            self.assertIn(_section(key), context)
         self.assertEqual(seen, set(KEYS), "the corpus must exercise a grant for every keyword")
 
 
@@ -287,6 +308,30 @@ class MissingReferenceFailsSoft(unittest.TestCase):
         self.assertIn("BATCH mechanism text unavailable (rules/lane-tooling-reference.md: "
                       "the ## `BATCH` section is empty)", context)
         self.assertNotIn("## `BATCH` — x", context)
+
+    def test_heading_inside_a_fence_is_not_a_section(self):
+        """Round-2 survivor 2: an example heading inside a code fence, closed or
+        unterminated, is not the section; the marker says it is missing."""
+        for body in ("```\n## `BATCH` — example\nInside a code block.\n```\n",
+                     "```\n## `BATCH` — example\nInside a code block.\n"):
+            with self.subTest(body=body):
+                path = Path(tempfile.mkdtemp()) / "ref.md"
+                path.write_text("# ref\n\n" + body, encoding="utf-8")
+                context = gr.build_context("BATCH F1775", SID, LANE, reference_path=path)
+                self.assertIn("BATCH mechanism text unavailable (rules/lane-tooling-reference.md: "
+                              "no ## `BATCH` section)", context)
+                self.assertNotIn("Inside a code block.", context)
+
+    def test_section_after_a_closed_fence_is_found(self):
+        """The fence rule hides only fenced lines: a real heading after a closed
+        fence is still the section, and its own fenced example stays in it."""
+        path = Path(tempfile.mkdtemp()) / "ref.md"
+        path.write_text("# ref\n\n```\n## `BATCH` — example\n```\n\n## `BATCH` — real\n\n"
+                        "Body.\n\n```\n## not a heading\n```\n\nMore body.\n\n## `IMC` — next\n\nI.\n",
+                        encoding="utf-8")
+        context = gr.build_context("BATCH F1775", SID, LANE, reference_path=path)
+        self.assertIn("## `BATCH` — real\n\nBody.\n\n```\n## not a heading\n```\n\nMore body.", context)
+        self.assertNotIn("— example", context)
 
     def test_the_grant_is_still_written(self):
         """Survivor 3: both hooks' `main()` on one prompt, the reference file
