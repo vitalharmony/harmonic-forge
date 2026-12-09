@@ -24,8 +24,25 @@ Gate: `mise run check` / `check-full` / `test-backend` / `test-backend-unit` /
 `uvx` or `npm exec`),
 `npm test` and `npm run lint|typecheck|test|build` (harmonic-forge#1366), an
 `l1-post` / `l1_post.py` dry run (harmonic-forge#1362), and the budget-spending
-one-shot calls `cross_family_call.sh` (any posture, also as `bash <script>`; not
-`--help`) and `sticky_receipt.py record --xf` (harmonic-forge#1797).
+one-shot calls `cross_family_call.sh` (any posture, any flag, `--help` included)
+and `sticky_receipt.py record --xf` (harmonic-forge#1797).
+
+The budget calls through a shell are found by word presence, not position
+(harmonic-forge#1797 sticky-wicket REFORGE): when the program is `bash`, `sh`,
+`dash`, `zsh`, `ksh`, `source` or `.`, any later word whose basename is
+`cross_family_call.sh` makes the command that gate, and likewise
+`sticky_receipt.py` with the raw words `record` and `--xf`. The shell's own
+options are never read, so no spelling of them (`-oe pipefail`, `--`,
+`--rcfile x`) hides the call. `echo cross_family_call.sh | head` is allowed:
+`echo` is not a shell. `record` and `--xf` are matched as raw words, never
+basenames. Accepted over-denies, each spending nothing and each told the split
+form: `bash -n|-D|--dump-strings <xf>`, `bash -s <xf>` and `bash -ec|-x -c '…'
+<xf>` piped into `head`/`tail` (the call does not run),
+`cross_family_call.sh --help | head`, and `echo bash -c '<gate>' | head`
+(`_script_arg`'s scan, which predates #1797). A plain `bash -c '…' <xf>` (the
+flag exactly `-c`/`-lc`/`--command`) is allowed when the string does not run
+the call: `shell_parse.strip_invocation_prefix` unwraps it into the string's
+own words first.
 Write: `mise run commit`, `git commit`, `git push`, `gh pr merge`,
 `mise run restart` without `--no-git`, and a real `l1-post` / `l1_post.py` post.
 
@@ -204,16 +221,15 @@ def gate_of(argv: list[str]) -> Optional[str]:
         return "ruff check" if path in ([], ["check"]) else None
     if program == "npm":
         return _npm_gate(argv)
-    # harmonic-forge#1797: `bash script.sh …` runs the script, so read the program past
-    # the shell. `bash -c` is left alone: `_events` already re-parses its string.
-    if program in _SHELLS or program in _SOURCE:
-        program = _shell_script(argv)
     # harmonic-forge#1797: a one-shot cross-family call spends budget and prints the
-    # envelope once, so a truncated read of it is a lost gate result.
-    if program == "cross_family_call.sh":
-        return None if _asks_for_info(argv) else "cross_family_call.sh"
-    if program == "sticky_receipt.py" and "record" in words and "--xf" in words:
-        return None if _asks_for_info(argv) else "sticky_receipt.py record --xf"
+    # envelope once, so a truncated read of it is a lost gate result. Run through a
+    # shell or `source`/`.`, the call is found by word presence after the shell, never
+    # by reading the shell's option grammar (sticky-wicket REFORGE): the over-denies
+    # that costs (`bash -n <xf>`, `bash -c '…' <xf>`) spend nothing.
+    if program in _SHELLS or program in _SOURCE:
+        return _budget_call(argv[_program_index(argv) + 1:])
+    if program in _BUDGET_SCRIPTS:
+        return _budget_call(argv[_program_index(argv):])
     if program == "preclose_check.py" and "--complete" in words:
         return "preclose_check.py --complete"
     if program == "l1_post.py" and _has_dry_run(argv):
@@ -221,38 +237,26 @@ def gate_of(argv: list[str]) -> Optional[str]:
     return None
 
 
-def _shell_script(argv: list[str]) -> Optional[str]:
-    """The basename of the script a `bash|sh|zsh|dash <flags> script …` (or `source
-    script`, `. script`) command runs: the first word after the shell that is neither
-    an option nor an option's value, or None (harmonic-forge#1797).
+#: The budget-spending one-shot scripts (harmonic-forge#1797).
+_BUDGET_SCRIPTS = frozenset({"cross_family_call.sh", "sticky_receipt.py"})
 
-    `-o`/`-O`/`+o`/`+O` take a value, also at the end of a bundle (`-euo pipefail`),
-    as do `--rcfile` and `--init-file`; that value is skipped, never read as the
-    script (preclose pass 1: `bash -o pipefail <script> | head` was allowed)."""
-    index = _program_index(argv)
-    if index is None:
-        return None
-    rest = iter(argv[index + 1:])
-    for word in rest:
-        if word.startswith("-") and not word.startswith("--") and _SHELL_NO_SCRIPT & set(word[1:]):
-            return None
-        if word in _SHELL_VALUE_LONG or _SHELL_VALUE_SHORT.fullmatch(word):
-            next(rest, None)
-            continue
-        if word.startswith(("-", "+")):
-            continue
-        return _base(word)
+
+def _budget_call(words: list[str]) -> Optional[str]:
+    """The budget-spending one-shot call these words hold, by presence alone: a word
+    whose basename is `cross_family_call.sh`, or one whose basename is
+    `sticky_receipt.py` with the RAW words `record` and `--xf` (harmonic-forge#1797
+    sticky-wicket REFORGE). `record` and `--xf` are never matched by basename:
+    `--comment-url=…/--xf` is a value, not the flag. No help or version exemption:
+    denying `cross_family_call.sh --help | head` costs one retry, while reading
+    an option value as `--help` let a real call through (accepted over-deny)."""
+    names = {_base(w) for w in words}
+    if "cross_family_call.sh" in names:
+        return "cross_family_call.sh"
+    if "sticky_receipt.py" in names and "record" in words and "--xf" in words:
+        return "sticky_receipt.py record --xf"
     return None
 
 
-#: Shell options whose next word is their value (harmonic-forge#1797 preclose pass 1).
-_SHELL_VALUE_LONG = frozenset({"--rcfile", "--init-file"})
-#: `-c` runs a command string (`_events` re-parses it) and `-s` reads commands from
-#: stdin, so the words after either are never a script path. Only the shell's own
-#: options before the script are read: a `-c` among the script's arguments is the
-#: script's (harmonic-forge#1797 preclose pass 1, cross-family).
-_SHELL_NO_SCRIPT = frozenset("cs")
-_SHELL_VALUE_SHORT = re.compile(r"[-+][A-Za-z]*[oO]")
 #: `source script` and `. script` run the script in the current shell.
 _SOURCE = frozenset({"source", "."})
 
@@ -428,7 +432,7 @@ def write_of(argv: list[str]) -> Optional[str]:
 
 
 #: Shells whose `-c` string argument is a command line.
-_SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
+_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 
 
 def _script_arg(argv: list[str]) -> Optional[str]:
@@ -448,7 +452,11 @@ def _script_arg(argv: list[str]) -> Optional[str]:
 
 def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
     """Every simple command of `command`, in execution order: a word's `$(...)` bodies
-    run before the command holding them, and a `-c`/`eval` string runs as that command."""
+    run before the command holding them, and a `-c`/`eval` string runs where that
+    command does. The outer argv is classified too, as `_events` does: `bash <xf>
+    --out -c y && git push` holds a `-c` that is the script's own argument, and
+    skipping the outer argv missed the gate (harmonic-forge#1797 sticky-wicket
+    REFORGE). This only adds gates."""
     for item in shell_parse.simple_commands(command):
         if not isinstance(item, shell_parse.SimpleCommand):
             continue
@@ -459,7 +467,6 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
             script = _script_arg(item.argv)
             if script is not None:
                 yield from _argvs(script, depth + 1)
-                continue
         yield shell_parse.strip_invocation_prefix(item.argv)
 
 
