@@ -1,0 +1,502 @@
+"""harmonic-forge#1770: the shadow denial budget. Synthetic stores only."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+FORGE = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import budget  # noqa: E402
+import decision_row  # noqa: E402
+import gate_report  # noqa: E402
+from test_gate import FORCE_CMD, KILL, MODE, SESSION, GateCase, R  # noqa: E402
+
+KLASS = "shared-state"
+A = (KILL, MODE, KLASS)
+B = ("tools/gh/l1_post.py", "post (every --kind)", "external-publish")
+
+
+def row(outcome: str, key: tuple = A, sid: str = SESSION, reason: str | None = None,
+        tuid: str | None = None) -> dict:
+    return decision_row.row(outcome, tool=key[0], mode=key[1], klass=key[2], sid=sid, reason=reason, tuid=tuid)
+
+
+def prompt(reason: str = "operator", sid: str = SESSION) -> dict:
+    return decision_row.row("prompt", sid=sid, reason=reason)
+
+
+class StoreCase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Path(tmp.name)
+        self.log = self.store / "decisions.jsonl"
+
+    def write(self, *rows: dict) -> int | None:
+        end = None
+        for r in rows:
+            end = decision_row.append(self.log, r)
+        return end
+
+    def refuse(self, key: tuple = A, sid: str = SESSION, tuid: str | None = None) -> int | None:
+        end = self.write(row("refused", key, sid, tuid=tuid))
+        return budget.shadow_check(self.store, sid, *key, end=end)
+
+    def rows(self) -> list[dict]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def shadows(self) -> list[dict]:
+        return [r for r in self.rows() if r["outcome"] == "budget-shadow"]
+
+    def filler(self, nbytes: int) -> None:
+        """Other-session rows past `nbytes`, written in one go."""
+        line = json.dumps(row("precheck", B, sid="other"), sort_keys=True) + "\n"
+        with self.log.open("a") as fh:
+            fh.write(line * (nbytes // len(line) + 10))
+
+
+class Append(StoreCase):
+    def test_append_returns_the_end_offset_of_its_own_row(self) -> None:
+        first = self.write(row("refused"))
+        second = self.write(prompt())
+        data = self.log.read_bytes()
+        self.assertEqual(second, len(data))
+        self.assertEqual(data[first - 1:first], b"\n")
+        self.assertEqual(json.loads(data[:first])["outcome"], "refused")
+
+    def test_regular_only_skips_a_fifo_without_blocking(self) -> None:
+        os.mkfifo(self.log)
+        started = time.monotonic()
+        self.assertIsNone(decision_row.append(self.log, prompt(), regular_only=True))
+        self.assertLess(time.monotonic() - started, 1.0)
+
+
+class Runs(StoreCase):
+    # TC2 (AC2)
+    def test_an_operator_prompt_ends_every_run_in_the_session(self) -> None:
+        found = budget.runs([row("refused")] * 3 + [prompt()] + [row("refused-backstop")] * 2)
+        self.assertEqual(found["runs"][A], [3, 2])
+
+    # TC1b (AC1): an injected or headless prompt ends nothing
+    def test_a_non_operator_prompt_ends_nothing(self) -> None:
+        for reason in ("injected:a-background-task-or", "headless"):
+            with self.subTest(reason=reason):
+                found = budget.runs([row("refused")] * 2 + [prompt(reason)] + [row("refused")] * 2)
+                self.assertEqual(found["runs"][A], [4])
+
+    # TC3 (AC3)
+    def test_a_passing_row_ends_its_own_key_only(self) -> None:
+        found = budget.runs([row("refused"), row("refused", B), row("refused"), row("precheck"),
+                             row("refused", B), row("refused")])
+        self.assertEqual(found["runs"][A], [2, 1])
+        self.assertEqual(found["runs"][B], [2])
+
+    # TC4b
+    def test_the_no_session_bucket_is_counted_apart(self) -> None:
+        found = budget.runs([row("refused-backstop", sid=budget.NO_SESSION)] * 5)
+        self.assertEqual(found["runs"], {})
+        self.assertEqual(found["no_session"], 5)
+
+    def test_a_session_with_no_operator_prompt_is_counted(self) -> None:
+        found = budget.runs([row("refused"), row("refused", sid="other"), prompt(sid="other")])
+        self.assertEqual(found["sessions_without_prompt"], 1)
+
+
+class ShadowCheck(StoreCase):
+    # TC4 (AC4)
+    def test_the_third_refusal_writes_one_shadow_row_and_the_fourth_none(self) -> None:
+        self.assertIsNone(self.refuse())
+        self.assertIsNone(self.refuse())
+        self.assertEqual(self.refuse(), 3)
+        self.assertIsNone(self.refuse())
+        shadows = self.shadows()
+        self.assertEqual(len(shadows), 1)
+        self.assertEqual(shadows[0]["reason"], "3")
+        self.assertIsNone(shadows[0]["tuid"])
+        self.assertEqual(shadows[0]["session"], decision_row.digest(SESSION))
+        self.assertEqual(list(self.store.iterdir()), [self.log])  # no lock, no call file
+
+    def test_refusals_checked_in_any_order_write_exactly_one(self) -> None:
+        """Parallel refusals each check from their own row: only the one at
+        position 3 writes, whichever order the checks run in."""
+        ends = [self.write(row("refused")) for _ in range(5)]
+        for end in reversed(ends):
+            budget.shadow_check(self.store, SESSION, *A, end=end)
+        self.assertEqual(len(self.shadows()), 1)
+
+    def test_parallel_refusals_write_one_shadow_row(self) -> None:
+        import multiprocessing  # noqa: PLC0415
+        ctx = multiprocessing.get_context("fork")
+        for trial in range(6):
+            with self.subTest(trial=trial):
+                self.log.unlink(missing_ok=True)
+                barrier = ctx.Barrier(6)
+                procs = [ctx.Process(target=_race, args=(str(self.store), barrier)) for _ in range(6)]
+                for proc in procs:
+                    proc.start()
+                for proc in procs:
+                    proc.join(10)
+                self.assertEqual(len(self.shadows()), 1)
+
+    def test_rows_written_after_the_refusal_are_never_read(self) -> None:
+        """Pass 2 #6: a prompt or passing row logged after the third refusal
+        but before its check does not hide the crossing."""
+        self.write(row("refused"), row("refused"))
+        end = self.write(row("refused"))
+        self.write(prompt(), row("precheck"))
+        self.assertEqual(budget.shadow_check(self.store, SESSION, *A, end=end), 3)
+
+    def test_a_run_continuing_past_a_cut_read_writes_no_second_row(self) -> None:
+        """Pass 2 #1: an afk run already shadowed keeps refusing while more
+        than the cap of other rows lands; no later refusal writes again."""
+        for _ in range(3):
+            self.refuse()
+        self.filler(budget.TAIL_MAX_BYTES)
+        for _ in range(5):
+            self.assertIsNone(self.refuse())
+        self.assertEqual(len(self.shadows()), 1)
+
+    def test_a_cut_read_at_the_third_refusal_writes_nothing_and_is_reported(self) -> None:
+        self.refuse()
+        self.filler(budget.TAIL_MAX_BYTES)
+        self.refuse()
+        self.assertIsNone(self.refuse())
+        self.assertEqual(self.shadows(), [])
+        self.assertEqual(budget.runs(self.rows())["unrecorded"], 1)
+
+    def test_an_expired_deadline_writes_nothing(self) -> None:
+        self.write(row("refused"), row("refused"))
+        end = self.write(row("refused"))
+        self.assertIsNone(budget.shadow_check(self.store, SESSION, *A, end=end, deadline=time.monotonic() - 1))
+        self.assertEqual(self.shadows(), [])
+
+    def test_two_runs_with_one_timestamp_each_shadow(self) -> None:
+        """Pass 2 #1: run identity is a position, not a first-refusal ts."""
+        with mock.patch.object(decision_row.time, "time", return_value=1000.0):
+            for _ in range(3):
+                self.refuse()
+            self.write(prompt())
+            for _ in range(3):
+                self.refuse()
+        self.assertEqual(len(self.shadows()), 2)
+
+    def test_no_offset_or_a_foreign_row_at_the_offset_writes_nothing(self) -> None:
+        self.write(row("refused"), row("refused"))
+        end = self.write(row("refused"))
+        self.assertIsNone(budget.shadow_check(self.store, SESSION, *A, end=None))
+        self.assertIsNone(budget.shadow_check(self.store, SESSION, *B, end=end))
+        self.assertIsNone(budget.shadow_check(self.store, "other", *A, end=end))
+        self.assertEqual(self.shadows(), [])
+
+    def test_an_operator_prompt_starts_a_new_run_that_can_shadow_again(self) -> None:
+        for _ in range(3):
+            self.refuse()
+        self.write(prompt())
+        for _ in range(3):
+            self.refuse()
+        self.assertEqual(len(self.shadows()), 2)
+
+    def test_an_injected_prompt_does_not_reset(self) -> None:
+        for _ in range(2):
+            self.refuse()
+        self.write(prompt("injected:a-background-task-or"))
+        self.assertEqual(self.refuse(), 3)
+
+    def test_other_keys_and_sessions_do_not_count(self) -> None:
+        self.refuse()
+        self.refuse(B)
+        self.refuse(sid="other")
+        self.write(row("refused", sid="other"))
+        self.assertIsNone(self.refuse())
+        self.assertEqual(self.shadows(), [])
+
+    # TC4b
+    def test_the_no_session_bucket_never_shadows(self) -> None:
+        for _ in range(5):
+            self.assertIsNone(self.refuse(sid=budget.NO_SESSION))
+        self.assertEqual(self.shadows(), [])
+
+    # TC4c
+    def test_a_fifo_log_returns_promptly_and_writes_nothing(self) -> None:
+        os.mkfifo(self.log)
+        started = time.monotonic()
+        self.assertIsNone(budget.shadow_check(self.store, SESSION, *A, end=10))
+        self.assertLess(time.monotonic() - started, 1.0)
+
+
+def _race(store: str, barrier) -> None:
+    barrier.wait()
+    path = Path(store) / "decisions.jsonl"
+    end = decision_row.append(path, row("refused"))
+    budget.shadow_check(Path(store), SESSION, *A, end=end)
+
+
+class Boundaries(StoreCase):
+    """AC3 on the refusal path, and the one boundary rule both readers share."""
+
+    # TC3 (AC3), pass 2 #4: a pass on another key never resets this one
+    def test_a_pass_on_another_key_leaves_the_shadow_check_counting(self) -> None:
+        self.refuse()
+        self.refuse()
+        self.write(row("precheck", B), row("allowed-receipt", B))
+        self.assertEqual(self.refuse(), 3)
+        self.assertEqual(len(self.shadows()), 1)
+
+    def test_every_passing_outcome_resets_its_key_on_both_paths(self) -> None:
+        for outcome in ("precheck", "allowed-receipt", "allowed-override", "ran-ok"):  # AC3, by name
+            with self.subTest(outcome=outcome):
+                self.log.unlink(missing_ok=True)
+                self.write(row("refused"), row("refused"), row(outcome), row("refused", B))
+                self.assertIsNone(self.refuse())
+                self.assertEqual(self.shadows(), [])
+                found = budget.runs(self.rows())
+                self.assertEqual(found["runs"][A], [2, 1])
+                self.assertEqual(found["runs"][B], [1])
+
+    def test_a_pass_sharing_the_refusals_tuid_is_not_a_boundary(self) -> None:
+        """Pass 2 #3: `kill_check.py run ... --validate && kill_check.py run ...`
+        logs `precheck` then `refused` under one tuid; five retries are one run."""
+        results = []
+        for n in range(5):
+            self.write(row("precheck", tuid=f"t{n}"))
+            results.append(self.refuse(tuid=f"t{n}"))
+        self.assertEqual(results, [None, None, 3, None, None])
+        self.assertEqual(budget.runs(self.rows())["runs"][A], [5])
+
+    def test_a_pass_with_another_tuid_still_resets(self) -> None:
+        self.refuse(tuid="t0")
+        self.refuse(tuid="t1")
+        self.write(row("precheck", tuid="t2"))
+        self.assertIsNone(self.refuse(tuid="t3"))
+        self.assertEqual(budget.runs(self.rows())["runs"][A], [2, 1])
+
+    def test_runs_and_the_scan_agree_on_one_log(self) -> None:
+        """Pass 2 #4: every refusal's scanned position equals the open run
+        `runs()` reports at that row (capped at THRESHOLD + 1)."""
+        script = ["refused", "refused", "pB", "refused", "passA", "refused", "injected", "refused",
+                  "refused", "tuidpass", "operator", "refused", "refused-backstop", "otherA", "refused",
+                  "refused", "ran-ok", "refused"]
+        written: list[dict] = []
+        for n, step in enumerate(script):
+            if step in ("refused", "refused-backstop"):
+                r = row(step, tuid=f"t{n}")
+            elif step == "pB":
+                r = row("precheck", B, tuid=f"t{n}")
+            elif step == "passA":
+                r = row("allowed-receipt", tuid=f"t{n}")
+            elif step == "tuidpass":
+                written.append(row("precheck", tuid=f"t{n}"))
+                self.write(written[-1])
+                r = row("refused", tuid=f"t{n}")
+            elif step == "ran-ok":
+                r = row("ran-ok", tuid=f"t{n}")
+            elif step == "otherA":
+                r = row("allowed-receipt", sid="other")
+            else:
+                r = prompt("operator" if step == "operator" else "injected:x")
+            written.append(r)
+            end = self.write(r)
+            if r["outcome"] in budget.REFUSED:
+                with self.subTest(step=n):
+                    expected = budget.runs(written)["runs"][A][-1]
+                    self.assertEqual(budget.position(self.log, SESSION, A, end),
+                                     min(expected, budget.THRESHOLD + 1))
+
+
+class Malformed(StoreCase):
+    """Pass 1 #4 and pass 2 #7: one shared `_wellformed` on both paths."""
+
+    def test_a_wrong_typed_field_is_skipped_on_both_paths(self) -> None:
+        bad = [{**row("refused"), "class": ["x"]}, {**row("refused"), "outcome": ["refused"]},
+               {**row("refused"), "class": {"x": 1}}]
+        found = budget.runs([row("refused"), *bad, row("refused")])
+        self.assertEqual(found["runs"][A], [2])
+        self.write(row("refused"), row("refused"), *bad)
+        self.assertEqual(self.refuse(), 3)
+
+    def test_a_counted_row_needs_a_session_and_a_key(self) -> None:
+        phantoms = [{**row("refused"), "session": None}, {**row("refused"), "tool": None},
+                    {**row("refused"), "mode": None}, {**row("refused"), "class": None}]
+        self.assertEqual(budget.runs(phantoms * 3)["runs"], {})
+
+    def test_a_row_without_a_finite_ts_is_skipped_on_both_paths(self) -> None:
+        for ts in (None, "1", float("nan"), float("inf"), True, 10 ** 401):
+            with self.subTest(ts=ts):
+                self.log.unlink(missing_ok=True)
+                passing = {**row("precheck"), "ts": ts}
+                self.assertEqual(budget.runs([row("refused"), passing, row("refused")])["runs"][A], [2])
+                self.write(row("refused"), row("refused"), passing)
+                self.assertEqual(self.refuse(), 3)
+
+
+class GateSites(GateCase):
+    """Both refusal sites call the check, and neither refusal changes."""
+
+    def shadows(self) -> list[dict]:
+        return [r for r in self.rows() if r["outcome"] == "budget-shadow"]
+
+    def test_the_gate_writes_one_shadow_row_at_the_third_refusal(self) -> None:
+        for _ in range(4):
+            self.assertIsNotNone(self.decide(FORCE_CMD))
+        self.assertEqual(len(self.shadows()), 1)
+        self.assertEqual([r["outcome"] for r in self.rows()],
+                         ["refused", "refused", "refused", "budget-shadow", "refused"])
+
+    # TC4: the deny text is byte-identical with and without the check
+    def test_the_refusal_text_is_identical_with_the_check_disabled(self) -> None:
+        with mock.patch.object(budget, "shadow_check", return_value=None):
+            without = [self.decide(FORCE_CMD) for _ in range(3)]
+        with_check = [self.decide(FORCE_CMD) for _ in range(3)]
+        self.assertEqual(len({_masked(t) for t in without + with_check}), 1)
+
+    # TC4c
+    def test_a_raising_check_still_refuses(self) -> None:
+        with mock.patch.object(budget, "shadow_check", side_effect=RuntimeError("boom")):
+            self.assertIsNotNone(self.decide(FORCE_CMD))
+
+    def test_the_backstop_writes_one_shadow_row_at_the_third_refusal(self) -> None:
+        argv = shlex.split(FORCE_CMD)[2:]
+        with mock.patch.object(R, "_test_targets_real_store", return_value=False):
+            for _ in range(4):
+                self.assertIsNotNone(R.consume(KILL, argv, cwd=self.repo))
+        shadows = self.shadows()
+        self.assertEqual(len(shadows), 1)
+        self.assertEqual(shadows[0]["reason"], "3")
+
+    def test_a_raising_check_still_refuses_at_the_backstop(self) -> None:
+        argv = shlex.split(FORCE_CMD)[2:]
+        with mock.patch.object(budget, "shadow_check", side_effect=RuntimeError("boom")):
+            self.assertIsNotNone(R.consume(KILL, argv, cwd=self.repo))
+
+
+#: Runs the real PreToolUse hook's `main` in a fresh interpreter, with the FORCE
+#: grant store moved to a temp dir and, when argv[2] is "off", the check stubbed.
+HOOK_RUNNER = """
+import sys
+from pathlib import Path
+forge = Path(sys.argv[1])
+for sub in ("tools/hooks", "tools/precheck", "tools/gh", "tools/lane"):
+    sys.path.insert(0, str(forge / sub))
+import force_grant
+force_grant.FORCE_STATE_DIR = Path(sys.argv[3])
+if sys.argv[2] == "off":
+    import budget
+    budget.shadow_check = lambda *a, **k: None
+import precheck_gate
+raise SystemExit(precheck_gate.main())
+"""
+
+
+class HookStdout(GateCase):
+    """Pass 2 #5, AC4: the hook's stdout, as the harness reads it from a
+    subprocess, is byte-identical with and without the check."""
+
+    def run_hook(self, check: str) -> str:
+        env = {**os.environ, "PRECHECK_GATE_DIR": str(self.root / "store"), "HF_CALLER_CWD": ""}
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": FORCE_CMD},
+                              "session_id": SESSION, "cwd": str(self.repo)})
+        proc = subprocess.run([sys.executable, "-c", HOOK_RUNNER, str(FORGE), check, str(self.root / "force")],
+                              input=payload, capture_output=True, text=True, env=env, timeout=60, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def test_the_hook_stdout_is_byte_identical_with_and_without_the_check(self) -> None:
+        without = [self.run_hook("off") for _ in range(3)]
+        (self.root / "store" / "decisions.jsonl").unlink()
+        with_check = [self.run_hook("on") for _ in range(3)]
+        self.assertEqual(len(self.shadows()), 1)  # the check did run, and wrote at the third
+        for out in without + with_check:
+            decision = json.loads(out)["hookSpecificOutput"]
+            self.assertEqual(decision["permissionDecision"], "deny")
+        self.assertEqual([_masked(o) for o in with_check], [_masked(o) for o in without])
+
+    def shadows(self) -> list[dict]:
+        return [r for r in self.rows() if r["outcome"] == "budget-shadow"]
+
+
+def _masked(text: str) -> str:
+    """The refusal id differs per call by design."""
+    rid = re.search(r"Refusal id: (\S+?)\.", text).group(1)
+    return text.replace(rid, "<rid>")
+
+
+class Report(GateCase):
+    def report(self, *rows: dict, raw: tuple[str, ...] = ()) -> str:
+        store = self.root / "store"
+        for r in rows:
+            decision_row.append(store / "decisions.jsonl", r)
+        if raw:
+            with (store / "decisions.jsonl").open("a") as fh:
+                fh.writelines(line + "\n" for line in raw)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(gate_report.main(["--budget"]), 0)
+        return out.getvalue()
+
+    # TC5 (AC5)
+    def test_budget_report_has_counts_and_no_identifying_field(self) -> None:
+        text = self.report(*[row("refused")] * 3, row("budget-shadow", reason="3"), prompt(),
+                           *[row("refused-backstop", sid=budget.NO_SESSION)] * 2)
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t1\t3\t1\t0\t0\t3:1", text)
+        self.assertIn("budget-shadow rows\t1", text)
+        self.assertIn("unrecorded crossings (runs reaching 3 with no budget-shadow row)\t0", text)
+        self.assertIn("no-session refusals (not counted as runs)\t2", text)
+        for token in (SESSION, decision_row.digest(SESSION), "tuid", "fp"):
+            self.assertNotIn(token, text)
+
+    def test_a_run_reaching_3_without_a_shadow_row_is_an_unrecorded_crossing(self) -> None:
+        text = self.report(*[row("refused")] * 4, prompt(), *[row("refused")] * 3,
+                           row("budget-shadow", reason="3"))
+        self.assertIn("unrecorded crossings (runs reaching 3 with no budget-shadow row)\t1", text)
+
+    # TC5: neither new outcome is a new case or a pair
+    def test_new_cases_skips_both_new_outcomes(self) -> None:
+        recent = [row("budget-shadow", reason="3"), prompt()]
+        cases, pairs = gate_report.new_cases(recent, recent, {"pairs": [], "cases": []})
+        self.assertEqual(cases, [])
+        self.assertEqual(pairs, set())
+
+    def test_the_default_table_leaves_prompt_rows_out_of_its_total(self) -> None:
+        store = self.root / "store"
+        for r in (row("refused"), prompt(), prompt()):
+            decision_row.append(store / "decisions.jsonl", r)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            gate_report.main([])
+        self.assertIn("total\t1", out.getvalue())
+        self.assertNotIn("\tprompt\t", out.getvalue())
+
+    def test_the_report_prints_the_run_length_distribution(self) -> None:
+        rows = []
+        for n in (1, 2, 3):
+            rows += [row("refused")] * n + [prompt()]
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t3\t3\t1\t0\t0\t1:1,2:1,3:1", self.report(*rows))
+
+    def test_malformed_rows_do_not_crash_the_report(self) -> None:
+        """Pass 1 #4, pass 2 #7: a list class, a 401-digit ts, a NaN ts."""
+        huge = json.dumps({**row("refused"), "ts": 0}).replace('"ts": 0', '"ts": 1' + "0" * 400)
+        nan = json.dumps({**row("precheck"), "ts": float("nan")})
+        text = self.report(row("refused"), {**row("refused"), "class": ["x"]}, row("refused"),
+                           raw=(huge, nan))
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t1\t2", text)
+
+    def test_a_run_straddling_the_window_keeps_its_length(self) -> None:
+        old = [{**row("refused"), "ts": 100.0}, {**row("refused"), "ts": 101.0}]
+        found = budget.runs([*old, {**row("refused"), "ts": 200.0}], since=150.0)
+        self.assertEqual(found["runs"][A], [3])
+        ended = budget.runs([*old, {**row("precheck"), "ts": 102.0}], since=150.0)
+        self.assertEqual(ended["runs"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -610,10 +610,13 @@ def _log_backstop(tool: dict, mode: dict | None, fp: str | None, sid: str, reaso
         if _test_targets_real_store():  # harmonic-forge#1555 AC2
             return
         import decision_row  # noqa: PLC0415
-        decision_row.append(store_dir() / "decisions.jsonl", decision_row.row(
+        end = decision_row.append(store_dir() / "decisions.jsonl", decision_row.row(
             "refused-backstop", tool=tool["path"], mode=mode["name"] if mode else None,
             klass=mode["class"] if mode else None, fp=fp, sid=sid, reason=reason,
             caller=_caller()))
+        if mode is not None:  # harmonic-forge#1770: shadow denial budget, never raises
+            import budget  # noqa: PLC0415
+            budget.shadow_check(store_dir(), sid, tool["path"], mode["name"], mode["class"], end=end)
 
 
 def consume(tool_path: str, argv: list[str], preflight_cmd: str | None = None,
