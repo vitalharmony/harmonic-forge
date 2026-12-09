@@ -26,6 +26,9 @@ sys.path.insert(0, str(HERE))
 import forge_onboard as fo  # noqa: E402
 import manifest as mf  # noqa: E402
 
+#: The real step, kept before any fixture stubs it, for the isolation test below.
+_REAL_APPLY_GLOBAL_HELPER = fo.forge_onboard_identity.apply_global_helper
+
 
 def _quiet_git_repo(git, *, cwd=None, receiver: bool = False) -> None:
     """Keep git from spawning a detached `gc --auto` in a fixture repo.
@@ -62,13 +65,25 @@ class Base(unittest.TestCase):
         # #1525/#1526: the hooks check loads the launch view's set for this fixture's
         # overlay, from the checkout under test (set and root), never the operator's.
         _declare_overlay(self.home, "operator")
+        # harmonic-forge#1577 reforge pass 1 fixes, survivor 6: `apply()` writes the
+        # `--global` git config (`apply_global_helper`), so HOME, the global git
+        # config file and the account root are the fixture's, never the operator's.
+        self.global_gitconfig = self.root / "gitconfig-global"
+        self.global_gitconfig.write_text("", encoding="utf-8")
         self._env = mock.patch.dict(
             os.environ, {"CLAUDE_CONFIG_DIR": str(self.home / ".claude"), "HARMONIC_FORGE_ROOT": str(fo._THIS_CHECKOUT),
-                         "XDG_CONFIG_HOME": str(self.home / ".config")})
+                         "XDG_CONFIG_HOME": str(self.home / ".config"), "HOME": str(self.home),
+                         "GIT_CONFIG_GLOBAL": str(self.global_gitconfig),
+                         "GH_ACCT_HOME": str(self.home / ".config" / "gh-accounts")})
         for patcher in (self._env, mock.patch.object(fo, "platform_source", return_value=fo._THIS_CHECKOUT)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(self._tmp.cleanup)
+        # The global helper has its own hermetic tests (test_forge_onboard_identity.py's
+        # GlobalHelperTests); stubbed here like the other machine-state steps.
+        global_helper = mock.patch.object(fo.forge_onboard_identity, "apply_global_helper", return_value=[])
+        global_helper.start()
+        self.addCleanup(global_helper.stop)
         # harmonic-forge#804: these fixtures use fake `.git` directories and no
         # account slot, so the identity check is covered by its own hermetic file
         # (test_forge_onboard_identity.py) and stubbed here, like the other
@@ -359,6 +374,26 @@ class ExitCodeTests(Base):
         path = self.manifest_for(self.make_repo())
         _code, text = self.run_main(["--manifest", str(path), "--project", "thing"])
         self.assertIn("1 project(s)", text)
+
+
+class FixtureIsolationTests(Base):
+    """harmonic-forge#1577 reforge pass 1 fixes, survivor 6: the suite ran
+    `apply()` against the real HOME and rewrote the operator's global github.com
+    credential helper to the checkout under test."""
+
+    def test_the_global_git_config_and_account_root_are_the_fixtures(self) -> None:
+        # Asserted before anything writes: with the isolation gone this fails here,
+        # and the unstubbed step below never runs against a real HOME.
+        for name in ("HOME", "GIT_CONFIG_GLOBAL", "GH_ACCT_HOME"):
+            self.assertTrue(Path(os.environ.get(name, "/")).resolve().is_relative_to(self.root.resolve()),
+                            f"{name}={os.environ.get(name)!r} is not under the fixture")
+        slot = Path(os.environ["GH_ACCT_HOME"]) / "acct"
+        slot.mkdir(parents=True)
+        (slot / "token").write_text("github_pat_FIXTURE\n", encoding="utf-8")
+        with mock.patch.object(fo.forge_onboard_identity, "global_account", return_value="acct"):
+            done = _REAL_APPLY_GLOBAL_HELPER(fo.Check)
+        self.assertEqual([c.status for c in done], [fo.OK], done)
+        self.assertIn("slot_credential_helper acct", self.global_gitconfig.read_text(encoding="utf-8"))
 
 
 class ApplyTests(Base):

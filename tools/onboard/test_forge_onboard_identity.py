@@ -244,11 +244,28 @@ class GlobalHelperTests(IdentityBase):
         self.default_slot()
         done = fi.apply_global_helper(fo.Check)
         self.assertEqual([c.status for c in done], [fi.OK], done)
-        want = f"!{fi.credential_helper()}"
+        want = f"!{fi.credential_helper()} acct"
         self.assertEqual(self.global_helpers(), ["", want])
         # A checkout with no local helper (a fresh clone) consults only the slot helper.
         self.assertEqual(fi.effective_helpers(self.repo), [want])
         self.assertNotIn("/usr/bin/gh", self.global_config.read_text())
+
+    def test_the_installed_global_helper_serves_the_manifest_accounts_token(self) -> None:
+        """Reforge pass 1 fixes, survivor 7: the account onboarding read from the
+        manifest is the one the helper serves, proven by git running the helper
+        against this fixture with no LANE, not by reading the config lines."""
+        self.default_slot()
+        env = mock.patch.dict(os.environ, {"HARMONIC_FORGE_ROOT": str(HERE.parents[1]),
+                                           "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false"})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("LANE", None)
+        os.environ.pop("SSH_ASKPASS", None)
+        self.assertEqual([c.status for c in fi.apply_global_helper(fo.Check)], [fi.OK])
+        filled = subprocess.run(["git", "credential", "fill"], cwd=self.repo, capture_output=True,
+                                text=True, input="protocol=https\nhost=github.com\n\n")
+        self.assertEqual(filled.returncode, 0, filled.stderr)
+        self.assertIn("password=github_pat_DEFAULT", filled.stdout.splitlines())
 
     def test_is_idempotent(self) -> None:
         self.default_slot()

@@ -280,21 +280,24 @@ def _git_global(*args: str) -> subprocess.CompletedProcess:
 
 
 def apply_global_helper(check_cls, dry_run: bool = False) -> list:
-    """harmonic-forge#1577 step 6 (reforge, X3): make `slot_credential_helper`, with no
-    pinned slot, the only `--global` github.com helper, replacing
-    `!/usr/bin/gh auth git-credential`, so a fresh clone with no per-repo helper
-    never reaches the real gh's credential. Unpinned, the helper serves the lane's
-    own slot with LANE set and the lane_slots account's slot otherwise. Skips, writing
-    nothing, while that slot has no readable token: the global helper would then
-    answer every push with nothing (the handoff's Precondition 1, operator-owed)."""
-    want = f"!{credential_helper()}"
-    if _global_helpers() == [want]:
-        return [check_cls("global helper", OK, "already the only global github.com helper")]
+    """harmonic-forge#1577 step 6 (reforge, X3): make `slot_credential_helper`, pinned
+    to the lane_slots account's slot by name, the only `--global` github.com helper,
+    replacing `!/usr/bin/gh auth git-credential`, so a fresh clone with no per-repo
+    helper never reaches the real gh's credential. Pinned by name, the helper serves
+    the lane's own slot with LANE set (for the vitalharmony account) and that
+    account's slot otherwise; the pin is what onboarding read from the manifest, so
+    the helper never falls back to its own hard-coded account (reforge pass 1
+    fixes, survivor 7). Skips, writing nothing, while that slot has no readable
+    token: the global helper would then answer every push with nothing (the
+    handoff's Precondition 1, operator-owed)."""
     account = global_account()
     if account is None:
         return [check_cls("global helper", SKIP,
                           "projects.toml names no single lane_slots account to serve; "
                           "not making the slot helper the global one")]
+    want = f"!{credential_helper()} {account}"
+    if _global_helpers() == [want]:
+        return [check_cls("global helper", OK, "already the only global github.com helper")]
     slot = slot_dir(account)
     if not _has_file_token(slot):
         return [check_cls("global helper", SKIP,
