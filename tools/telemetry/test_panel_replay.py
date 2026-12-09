@@ -42,8 +42,8 @@ class Fixture(unittest.TestCase):
         _git(self.forge, "commit", "-q", "-m", "change for issue 42")
         self.head = _git(self.forge, "rev-parse", "HEAD")
         self.root = self.tmp / "root"
-        self.plants = self.tmp / "plants"
-        self.plants.mkdir()
+        self.plants = self.root / "plants"
+        (self.plants / "forge-42").mkdir(parents=True)
         self.receipts = self.tmp / "receipts"
         self.receipts.mkdir()
         (self.receipts / "vitalharmony_harmonic-forge_42.json").write_text(json.dumps(
@@ -53,7 +53,7 @@ class Fixture(unittest.TestCase):
             {"issue": 7, "pass_history": [{"sha": "abc"}]}))
 
     def plant(self, probe="! grep -q 'GOOD = 1' tools/mod.py", family="claude"):
-        (self.plants / "forge-42.patch").write_text(
+        (self.plants / "forge-42" / "d1.patch").write_text(
             "--- a/tools/mod.py\n+++ b/tools/mod.py\n@@ -1 +1 @@\n-GOOD = 1\n+GOOD = 0\n")
         defects = [{"id": "d1", "file": "tools/mod.py", "line_start": 1, "line_end": 1,
                     "scenario": "flag inverted", "class": "wrong constant",
@@ -142,10 +142,9 @@ class Freeze(Fixture):
 
 
 class Score(Fixture):
-    def outputs(self, per_source, voided=()):
+    def outputs(self, per_source):
         out = self.tmp / "outputs"
         (out / "forge-42").mkdir(parents=True, exist_ok=True)
-        (out / "forge-42" / "voided.json").write_text(json.dumps(list(voided)))
         for source, findings in per_source.items():
             if source == "code_review":
                 (out / "forge-42" / "code-review.txt").write_text(findings)
@@ -204,15 +203,6 @@ class Score(Fixture):
             pr.WINDOW = saved
         self.assertEqual(json.loads((out / "score.json").read_text())["per_diff"]["forge-42"]["lens1"]["caught"], ["d1"])
 
-    def test_score_refuses_missing_or_unknown_voided(self):
-        digest = self.frozen()
-        out = self.outputs({"lens1": []}, voided=["code-review"])
-        with self.assertRaises(SystemExit):
-            self.run_cli("score", "--expect", digest, "--outputs", str(out))
-        (out / "forge-42" / "voided.json").unlink()
-        with self.assertRaises(SystemExit):
-            self.run_cli("score", "--expect", digest, "--outputs", str(out))
-
     def test_missing_baseline_is_undecidable(self):
         hit = [{"anchor": "tools/mod.py:1", "scenario": "inverted flag"}]
         digest = self.frozen()
@@ -251,37 +241,158 @@ class Score(Fixture):
         self.assertIn("Lenses 4-5 unique catches over lenses 1-3 + cross-family: 0", text)
         self.assertIn("undecidable: 1 hand-list item(s) open", text)
 
-    def test_voided_run_scores_nothing(self):
-        hit = [{"anchor": "tools/mod.py:1", "scenario": "inverted flag"}]
+
+class Reforge(Fixture):
+    """The sticky-wicket reforge (issuecomment-7537068250): isolation by
+    construction and the five converging patches."""
+
+    def prepare(self):
+        self.run_cli("select", "--receipts", str(self.receipts), "--forge", str(self.forge))
+        self.run_cli("build", "--forge", str(self.forge), "--plants", str(self.plants))
+
+    def freeze(self):
+        return self.run_cli("freeze", "--forge", str(self.forge), "--plants", str(self.plants))
+
+    def test_inert_plant_refused_with_a_second_real_plant_present(self):
+        # AC3: d2's probe fails on the full planted tree only because d1 broke
+        # mod.py; on the original plus d2's own patch it passes, so it is inert.
+        self.plant(probe="grep -q 'GOOD = 1' tools/mod.py")
+        (self.plants / "forge-42" / "d2.patch").write_text(
+            "--- a/tools/new.txt\n+++ b/tools/new.txt\n@@ -1,2 +1,2 @@\n-line 1\n+line one\n line 2\n")
+        defects = json.loads((self.plants / "forge-42.defects.json").read_text())
+        defects.append({**defects[0], "id": "d2", "file": "tools/new.txt"})
+        (self.plants / "forge-42.defects.json").write_text(json.dumps(defects))
+        self.prepare()
+        buf = io.StringIO()
+        with redirect_stdout(buf), self.assertRaises(SystemExit):
+            pr.main(["--root", str(self.root), "freeze", "--forge", str(self.forge),
+                     "--plants", str(self.plants)])
+        self.assertIn("d2: probe passes on the original plus its own patch tree", buf.getvalue())
+        self.assertNotIn("d1:", buf.getvalue())
+        self.assertFalse((self.root / "manifest.json").exists())
+
+    def test_freeze_deletes_original_and_verify_refuses_its_return(self):
         digest = self.frozen()
-        out = self.outputs({"lens1": hit}, voided=["lens1"])
+        d = self.root / "forge-42"
+        self.assertFalse((d / "original.diff").exists())
+        self.assertFalse((d / "original-tree").exists())
+        self.run_cli("verify", "--expect", digest)
+        (d / "original.diff").write_text("x")
+        with self.assertRaises(SystemExit):
+            self.run_cli("verify", "--expect", digest)
+        (d / "original.diff").unlink()
+        (d / "original-tree").mkdir()
+        with self.assertRaises(SystemExit):
+            self.run_cli("verify", "--expect", digest)
+
+    def test_settings_are_recorded_and_checked(self):
+        digest = self.frozen()
+        d = self.root / "forge-42"
+        settings = json.loads((d / pr.SETTINGS_NAME).read_text())
+        manifest = json.loads((self.root / "manifest.json").read_text())
+        self.assertEqual(manifest["diffs"][0]["review_settings_sha256"], pr.manifest_hash(d / pr.SETTINGS_NAME))
+        sandbox = settings["sandbox"]
+        self.assertTrue(sandbox["enabled"] and sandbox["failIfUnavailable"])
+        self.assertFalse(sandbox["allowUnsandboxedCommands"])
+        self.assertIn(str((d / "repo").resolve()), sandbox["filesystem"]["allowRead"])
+        self.assertNotIn(str(self.root), sandbox["filesystem"]["allowRead"])
+        self.assertTrue(settings["permissions"]["blockReadsOutsideWorkingDirectories"])
+        for rule in ("WebFetch", "WebSearch", "Bash(gh:*)"):
+            self.assertIn(rule, settings["permissions"]["deny"])
+        self.assertTrue(settings["disableAllHooks"])
+        self.assertFalse(settings["autoMemoryEnabled"])
+        (d / pr.SETTINGS_NAME).write_text(json.dumps({**settings, "disableAllHooks": False}))
+        with self.assertRaises(SystemExit):
+            self.run_cli("verify", "--expect", digest)
+
+    def test_user_memory_dir_is_redirected_and_denied(self):
+        user = self.tmp / "user-settings.json"
+        mem = self.tmp / "operator-memory"
+        user.write_text(json.dumps({"autoMemoryDirectory": str(mem)}))
+        repo = self.tmp / "d" / "repo"
+        repo.mkdir(parents=True)
+        settings = pr.review_settings(repo, user)
+        self.assertEqual(settings["autoMemoryDirectory"], str(self.tmp / "d" / pr.EMPTY_MEMORY))
+        self.assertIn(f"Read(/{mem}/**)", settings["permissions"]["deny"])
+        self.assertIn(f"Read(/{Path.home()}/.claude/projects/**)", settings["permissions"]["deny"])
+        digest = self.frozen()
+        memory = self.root / "forge-42" / pr.EMPTY_MEMORY
+        self.assertEqual(list(memory.iterdir()), [])
+        self.run_cli("verify", "--expect", digest)
+        (memory / "MEMORY.md").write_text("x")
+        with self.assertRaises(SystemExit):
+            self.run_cli("verify", "--expect", digest)
+
+    def test_plants_outside_root_refused(self):
+        self.plant()
+        outside = self.tmp / "plants-outside"
+        shutil.copytree(self.plants, outside)
+        self.run_cli("select", "--receipts", str(self.receipts), "--forge", str(self.forge))
+        with self.assertRaises(SystemExit):
+            self.run_cli("build", "--forge", str(self.forge), "--plants", str(outside))
+        self.run_cli("build", "--forge", str(self.forge), "--plants", str(self.plants))
+        with self.assertRaises(SystemExit):
+            self.run_cli("freeze", "--forge", str(self.forge), "--plants", str(outside))
+        self.assertFalse((self.root / "manifest.json").exists())
+
+    def test_unresolved_anchor_goes_to_hand_list(self):
+        d = [{"id": "d1", "file": "tools/a.py", "line_start": 20, "line_end": 22}]
+        self.assertEqual(pr.match({"anchor": "the whole module", "scenario": "x"}, d), ("hand", None))
+        self.assertEqual(pr.match({"anchor": 7, "scenario": "x"}, d), ("hand", None))
+        self.assertEqual(pr.match({"anchor": "a.py:21", "scenario": "x"}, d), ("hand", "d1"))
+        self.assertEqual(pr.match({"anchor": "telemetry/x.py:3", "scenario": "x"}, d,
+                                  files=["tools/telemetry/x.py"]), ("hand", None))
+        self.assertEqual(pr.match({"anchor": "other.py:3", "scenario": "x"}, d,
+                                  files=["tools/telemetry/x.py"]), ("none", None))
+
+    def test_hand_verdict_must_be_a_defect_id_or_miss(self):
+        digest = self.frozen()
+        out = self.tmp / "outputs"
+        (out / "forge-42").mkdir(parents=True)
+        (out / "forge-42" / "lens1.json").write_text(json.dumps([{"anchor": "mod.py:1", "scenario": "x"}]))
+        self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        hid = json.loads((out / "score.json").read_text())["hand_list"][0]["hand_id"]
+        for bad in (None, 1, "d9", ""):
+            (out / "hand_verdicts.json").write_text(json.dumps({hid: bad}))
+            with self.assertRaises(SystemExit, msg=repr(bad)):
+                self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        (out / "hand_verdicts.json").write_text(json.dumps({hid: "miss"}))
         self.run_cli("score", "--expect", digest, "--outputs", str(out))
         doc = json.loads((out / "score.json").read_text())
-        self.assertEqual(doc["per_diff"]["forge-42"]["lens1"], {"status": "voided"})
+        self.assertEqual((doc["per_diff"]["forge-42"]["lens1"]["caught"], doc["hand_list"]), ([], []))
+        (out / "hand_verdicts.json").write_text(json.dumps({hid: "d1"}))
+        self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        self.assertEqual(json.loads((out / "score.json").read_text())["per_diff"]["forge-42"]["lens1"]["caught"],
+                         ["d1"])
 
+    def test_duplicate_ids_refused(self):
+        base = {"file": "f", "line_start": 1, "line_end": 1, "scenario": "s", "class": "c",
+                "planter_family": "claude", "probe": "true"}
+        problems = pr.check_defects([{**base, "id": "d1"}, {**base, "id": "d1"}], Path("/o"), Path("/p"),
+                                    Path("/s"), probe=lambda *a: 1 if a[1] == Path("/p") else 0)
+        self.assertIn("d1: duplicate defect id", problems)
 
-class Transcript(unittest.TestCase):
-    def event(self, **inp):
-        return json.dumps({"type": "assistant",
-                           "message": {"content": [{"type": "tool_use", "name": "Bash", "input": inp}]}})
+    def test_timeout_refused_on_either_tree(self):
+        base = {"id": "d1", "file": "f", "line_start": 1, "line_end": 1, "scenario": "s", "class": "c",
+                "planter_family": "claude", "probe": "sleep"}
+        for timed_out in (Path("/o"), Path("/p")):
+            def probe(cmd, tree, scratch, t=timed_out):
+                if tree == t:
+                    return pr.PROBE_TIMEOUT
+                return 0 if tree == Path("/o") else 1
+            problems = pr.check_defects([base], Path("/o"), Path("/p"), Path("/s"), probe=probe)
+            self.assertTrue(any("timed out" in p for p in problems), (timed_out, problems))
+        self.assertEqual(pr.run_probe("sleep 5", self.forge, self.tmp, timeout=1), pr.PROBE_TIMEOUT)
 
-    def test_flags_outside_paths_and_gh(self):
-        repo = Path("/r/forge-1/repo")
-        self.assertEqual(pr.transcript_violations([self.event(command="cat /r/forge-1/repo/a.py")], repo), [])
-        self.assertTrue(pr.transcript_violations([self.event(command="git -C /home/x/forge log")], repo))
-        self.assertTrue(pr.transcript_violations([self.event(command="gh issue view 1")], repo))
-        self.assertTrue(pr.transcript_violations([self.event(command="cat ../../x")], repo))
-        self.assertTrue(pr.transcript_violations([self.event(file_path="~/notes")], repo))
-        for cmd in ("cat ../original.diff", "cd .. && cat original.diff", "cat $HOME/x", "git -C ${HOME}/f log",
-                    "cd / && cat home/u/x", 'bash -c "gh issue view 1"', "x=1;gh api user"):
-            self.assertTrue(pr.transcript_violations([self.event(command=cmd)], repo), cmd)
-        self.assertEqual(pr.transcript_violations([self.event(command="ls a..b; grep high x")], repo), [])
-
-    def test_unreadable_transcript_voids(self):
-        repo = Path("/r/forge-1/repo")
-        self.assertTrue(pr.transcript_violations([], repo))
-        self.assertTrue(pr.transcript_violations(["not json"], repo))
-        self.assertTrue(pr.transcript_violations([json.dumps({"type": "item.completed", "item": {}})], repo))
+    def test_report_names_isolation(self):
+        digest = self.frozen()
+        out = self.tmp / "outputs"
+        (out / "forge-42").mkdir(parents=True)
+        self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        _, text = self.run_cli("report", "--expect", digest, "--outputs", str(out))
+        manifest = json.loads((self.root / "manifest.json").read_text())
+        self.assertIn(manifest["diffs"][0]["review_settings_sha256"], text)
+        self.assertIn("Codex read-only sandbox; it can read manifest.json, plants/, the forge checkout", text)
 
 
 if __name__ == "__main__":

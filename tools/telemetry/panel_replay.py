@@ -9,20 +9,32 @@ Flow (each step is a subcommand; Lane 1 runs the model sessions between them):
 
 1. `select`  pick diffs from preclose receipts by a frozen rule; write
              `selection.json` and each diff's `original.diff` under the root.
-2. (Lane 1)  planters write `plants/<slug>.patch` (a unified diff against the
-             original head tree) and `plants/<slug>.defects.json`.
+2. (Lane 1)  planters write one patch per defect, `plants/<slug>/<id>.patch`
+             (a unified diff against the original head tree), and
+             `plants/<slug>.defects.json`. The plants directory lives inside
+             the replay root: the patches are the answer key.
 3. `build`   per diff, a two-commit repository with no remote: the base tree,
-             then the original change with the plant applied by `git apply`.
-4. `freeze`  run every defect's probe on the original (must pass) and planted
-             (must fail) trees in scratch copies with HOME/XDG redirected and a
-             timeout, then write `manifest.json` and print its sha256.
-5. `verify --expect <sha256>`  before each review run: the manifest hash and
-             each replay repository's head and tree SHAs still match.
-6. (Lane 1)  run the 5 lenses, the cross-family read and `/code-review` per
-             diff; save outputs under `outputs/<slug>/` (see `score`).
-7. `transcript-check`  void a run whose tool calls reach outside the replay
-             root or call `gh`.
-8. `score --expect <sha256>` and `report`.
+             then the original change with every plant applied by `git apply`.
+4. `freeze`  run every defect's probe in scratch copies with HOME/XDG
+             redirected and a timeout: it must pass on the original, fail on
+             the original plus that defect's patch alone, and fail on the full
+             planted tree. Then write each diff's `review-settings.json`,
+             delete each diff's `original.diff` and `original-tree`, write
+             `manifest.json` and print its sha256.
+5. `verify --expect <sha256>`  before each review run: the manifest hash, each
+             replay repository's head and tree SHAs, each settings file's
+             sha256, and the absence of the original.
+6. (Lane 1)  run the 5 lenses and `/code-review` per diff as
+             `claude -p --setting-sources user --settings <root>/<slug>/review-settings.json`
+             from inside `<root>/<slug>/repo`, each with its own empty
+             `CLAUDE_CODE_TMPDIR`, and the cross-family read under Codex's
+             read-only sandbox; save outputs under `outputs/<slug>/`.
+7. `score --expect <sha256>` and `report`.
+
+Isolation is by construction (sticky-wicket reforge, issuecomment-7536779072):
+the unplanted original is gone from the root before any review runs, and each
+Claude run is sandboxed to its replay repository and the read-only toolchain,
+with web tools, `gh`, hooks and auto memory off.
 
 The 1- and 3-refuter arms are lens prefixes of the one 5-lens run, because
 `preclose_check.py` slices `list(LENSES)[:size]` (`ARM_LENSES` below).
@@ -42,9 +54,9 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import tempfile
-from collections.abc import Iterator
 from pathlib import Path
 
 DEFAULT_ROOT = Path.home() / ".local" / "share" / "harmonic-forge" / "panel-replay"
@@ -53,6 +65,12 @@ REPO = "vitalharmony/harmonic-forge"
 MIN_LINES, MAX_LINES = 50, 400
 WINDOW = 10
 PROBE_TIMEOUT_S = 300
+PROBE_TIMEOUT = "timeout"
+MISS = "miss"
+SETTINGS_NAME = "review-settings.json"
+# Read-only system paths a sandboxed reviewer needs to run bash, git and python.
+SYSTEM_READ = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/dev", "/proc")
+CODEX_READS = ("manifest.json", "plants/", "the forge checkout")
 ARM_LENSES = {"lens1": (1,), "lenses1-3": (1, 2, 3), "lenses1-5": (1, 2, 3, 4, 5)}
 CODE_REVIEW_ANCHOR = r"(?P<file>[A-Za-z0-9_./-]+\.[A-Za-z0-9]+):(?P<line>\d+)"
 SCENARIO_MIN_WORDS = 5
@@ -209,14 +227,50 @@ def cmd_select(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- build
 
+def require_plants(root: Path, plants: Path) -> Path:
+    """The plants directory, which must resolve inside the replay root: the
+    patches are the answer key, and the root is the one place whose reach the
+    review sandbox is written against."""
+    resolved = plants.expanduser().resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ReplayError(f"--plants {plants} resolves outside the replay root {root}; "
+                          "the patches are the answer key and live under the root")
+    return resolved
+
+
+def load_defects(plants: Path, slug: str) -> list[dict]:
+    path = plants / f"{slug}.defects.json"
+    if not path.is_file():
+        raise ReplayError(f"no defects file {path}")
+    defects = json.loads(path.read_text())
+    if not isinstance(defects, list) or not all(isinstance(d, dict) for d in defects):
+        raise ReplayError(f"{path} is not a list of defect objects")
+    return defects
+
+
+def defect_patch(plants: Path, slug: str, ident: str) -> Path:
+    return plants / slug / f"{ident}.patch"
+
+
+def _apply(patch: Path, cwd: Path, slug: str) -> None:
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch.resolve())], cwd=cwd,
+                             capture_output=True, text=True)
+    if applied.returncode:
+        raise ReplayError(f"plant patch {patch.name} for {slug} does not apply: {applied.stderr[:300]}")
+
+
 def build_one(root: Path, forge: Path, diff: dict, plants: Path) -> dict:
     d = root / diff["slug"]
     repo = d / "repo"
     if repo.exists():
         raise ReplayError(f"{repo} exists; never overwritten (delete it by hand before freeze)")
-    patch = plants / f"{diff['slug']}.patch"
-    if not patch.is_file():
-        raise ReplayError(f"no plant patch {patch}")
+    patches = [defect_patch(plants, diff["slug"], str(x.get("id")))
+               for x in load_defects(plants, diff["slug"])]
+    if not patches:
+        raise ReplayError(f"{diff['slug']}: no defects planted")
+    for patch in patches:
+        if not patch.is_file():
+            raise ReplayError(f"no plant patch {patch}")
     _extract(forge, diff["base"], repo)
     _git(["init", "-q", "-b", "main"], cwd=repo)
     _git(["add", "-A"], cwd=repo)
@@ -226,10 +280,8 @@ def build_one(root: Path, forge: Path, diff: dict, plants: Path) -> dict:
         if child.name != ".git":
             shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
     _extract(forge, diff["head"], repo)
-    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch.resolve())], cwd=repo,
-                             capture_output=True, text=True)
-    if applied.returncode:
-        raise ReplayError(f"plant patch for {diff['slug']} does not apply: {applied.stderr[:300]}")
+    for patch in patches:
+        _apply(patch, repo, diff["slug"])
     _git(["add", "-A"], cwd=repo)
     _git(["commit", "-q", "-m", "change", "--no-verify"], cwd=repo)
     if _git(["remote"], cwd=repo).strip():
@@ -240,11 +292,12 @@ def build_one(root: Path, forge: Path, diff: dict, plants: Path) -> dict:
 
 def cmd_build(args: argparse.Namespace) -> int:
     root = require_root(args.root)
+    plants = require_plants(root, args.plants)
     if (root / "manifest.json").exists():
         raise ReplayError("manifest is frozen; build is closed")
     selection = json.loads((root / "selection.json").read_text())
     for diff in selection["diffs"]:
-        ids = build_one(root, args.forge, diff, args.plants)
+        ids = build_one(root, args.forge, diff, plants)
         print(f"built {diff['slug']} head {ids['replay_head'][:12]} tree {ids['replay_tree'][:12]}")
     return 0
 
@@ -261,8 +314,10 @@ def _probe_env(scratch: Path) -> dict:
             "XDG_STATE_HOME": str(home / ".local/state")}
 
 
-def run_probe(command: str, tree_src: Path, scratch: Path, timeout: int = PROBE_TIMEOUT_S) -> int:
-    """Exit status of `command` run in a fresh copy of `tree_src` (no .git)."""
+def run_probe(command: str, tree_src: Path, scratch: Path, timeout: int = PROBE_TIMEOUT_S) -> int | str:
+    """Exit status of `command` run in a fresh copy of `tree_src` (no .git), or
+    PROBE_TIMEOUT when it ran past `timeout` (never an exit code, so a timeout
+    can neither pass nor fail a probe)."""
     work = Path(tempfile.mkdtemp(dir=scratch))
     try:
         shutil.copytree(tree_src, work / "t", ignore=shutil.ignore_patterns(".git"), symlinks=True)
@@ -270,7 +325,7 @@ def run_probe(command: str, tree_src: Path, scratch: Path, timeout: int = PROBE_
             return subprocess.run(["bash", "-c", command], cwd=work / "t", env=_probe_env(scratch),
                                   capture_output=True, timeout=timeout).returncode
         except subprocess.TimeoutExpired:
-            return 124
+            return PROBE_TIMEOUT
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -278,46 +333,151 @@ def run_probe(command: str, tree_src: Path, scratch: Path, timeout: int = PROBE_
 _DEFECT_KEYS = ("id", "file", "line_start", "line_end", "scenario", "class", "planter_family", "probe")
 
 
+def _isolated_tree(original: Path, patch: Path, scratch: Path) -> Path:
+    """A copy of `original` with only `patch` applied."""
+    tree = Path(tempfile.mkdtemp(dir=scratch)) / "t"
+    shutil.copytree(original, tree, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+    _apply(patch, tree, patch.parent.name)
+    return tree
+
+
 def check_defects(defects: list[dict], original: Path, planted: Path, scratch: Path,
-                  probe=run_probe) -> list[str]:
+                  patch_for=None, probe=run_probe) -> list[str]:
+    """Problems that keep `defects` out of a manifest. Each defect's probe must
+    pass on the original, fail on the original plus that defect's patch alone
+    (`patch_for(id)`), and fail on the full planted tree; a timeout on any tree
+    is a problem, never a pass or a fail."""
     problems = []
+    ids = [d.get("id") for d in defects]
+    for ident in sorted({i for i in ids if ids.count(i) > 1}, key=str):
+        problems.append(f"{ident}: duplicate defect id")
     for defect in defects:
         missing = [k for k in _DEFECT_KEYS if k not in defect]
         if missing:
             problems.append(f"{defect.get('id', '?')}: missing {missing}")
             continue
-        if probe(defect["probe"], original, scratch) != 0:
-            problems.append(f"{defect['id']}: probe fails on the original tree")
-        if probe(defect["probe"], planted, scratch) == 0:
-            problems.append(f"{defect['id']}: probe passes on the planted tree (inert defect)")
+        ident = defect["id"]
+        if not isinstance(ident, str) or not ident or ident == MISS or "/" in ident:
+            problems.append(f"{ident!r}: a defect id is a non-empty string, not {MISS!r}, without '/'")
+            continue
+        trees = [("original", original, 0)]
+        if patch_for is not None:
+            trees.append(("original plus its own patch", _isolated_tree(original, patch_for(ident), scratch),
+                          "fail"))
+        trees.append(("planted", planted, "fail"))
+        for label, tree, want in trees:
+            got = probe(defect["probe"], tree, scratch)
+            if got == PROBE_TIMEOUT:
+                problems.append(f"{ident}: probe timed out on the {label} tree")
+            elif want == 0 and got != 0:
+                problems.append(f"{ident}: probe fails on the {label} tree")
+            elif want == "fail" and got == 0:
+                problems.append(f"{ident}: probe passes on the {label} tree (inert defect)")
     return problems
+
+
+def _toolchain_reads() -> list[str]:
+    """Absolute read-only paths python3 and pytest need, from this interpreter."""
+    paths = {sys.prefix, sys.base_prefix, sys.exec_prefix, os.path.dirname(os.path.realpath(sys.executable))}
+    for key in ("stdlib", "platstdlib", "purelib", "platlib"):
+        value = sysconfig.get_paths().get(key)
+        if value:
+            paths.add(value)
+    try:
+        import pytest  # noqa: PLC0415
+        paths.add(str(Path(pytest.__file__).resolve().parents[1]))
+    except ImportError:
+        pass
+    return sorted(os.path.realpath(p) for p in paths if p)
+
+
+USER_SETTINGS = Path.home() / ".claude" / "settings.json"
+EMPTY_MEMORY = "empty-memory"
+
+
+def user_memory_dirs(settings_path: Path = USER_SETTINGS) -> list[str]:
+    """Auto-memory directories the user's settings name. The Read tool may open
+    the auto-memory directory past `blockReadsOutsideWorkingDirectories`, even
+    with `autoMemoryEnabled: false` (the F1765 sentinel probe read
+    operator-memory/MEMORY.md, operator D1 2026-12-08)."""
+    dirs = [str(Path.home() / ".claude" / "projects")]
+    try:
+        named = json.loads(settings_path.read_text()).get("autoMemoryDirectory")
+    except (OSError, ValueError, AttributeError):
+        named = None
+    if isinstance(named, str) and named.strip():
+        dirs.append(os.path.realpath(os.path.expanduser(named.strip())))
+    return sorted(set(dirs))
+
+
+def review_settings(repo: Path, settings_path: Path = USER_SETTINGS) -> dict:
+    """The sandboxed `--settings` file for one diff's Claude review runs (R-0380,
+    operator D8): reads limited to `repo` and the read-only toolchain, web tools
+    and `gh` denied, hooks and auto memory off. The sandbox governs Bash and
+    its children; the permission settings govern the built-in file tools. The
+    auto-memory directory is pointed at an empty directory beside `repo`, and
+    every memory directory the user's settings name is denied to Read
+    (operator D1)."""
+    allow = sorted({str(repo.resolve()), *SYSTEM_READ, *_toolchain_reads()})
+    memory_denies = [f"Read(/{d}/**)" for d in user_memory_dirs(settings_path)]
+    return {"sandbox": {"enabled": True, "failIfUnavailable": True,
+                        "allowUnsandboxedCommands": False, "autoAllowBashIfSandboxed": True,
+                        "filesystem": {"denyRead": ["/"], "allowRead": allow}},
+            "permissions": {"blockReadsOutsideWorkingDirectories": True,
+                            "deny": ["WebFetch", "WebSearch", "Bash(gh:*)", *memory_denies]},
+            "disableAllHooks": True, "autoMemoryEnabled": False,
+            "autoMemoryDirectory": str(repo.resolve().parent / EMPTY_MEMORY)}
+
+
+def write_settings(d: Path) -> str:
+    """Write `<d>/review-settings.json` for `<d>/repo`, and the empty directory
+    its auto memory points at; return the settings' sha256."""
+    (d / EMPTY_MEMORY).mkdir(exist_ok=True)
+    path = d / SETTINGS_NAME
+    path.write_text(json.dumps(review_settings(d / "repo"), indent=1, sort_keys=True))
+    return manifest_hash(path)
 
 
 def cmd_freeze(args: argparse.Namespace) -> int:
     root = require_root(args.root)
+    plants = require_plants(root, args.plants)
     if (root / "manifest.json").exists():
         raise ReplayError("manifest already frozen")
     selection = json.loads((root / "selection.json").read_text())
     scratch = root / "probe-scratch"
     scratch.mkdir(exist_ok=True)
     diffs, problems = [], []
-    for diff in selection["diffs"]:
-        d = root / diff["slug"]
-        repo = d / "repo"
-        defects = json.loads((args.plants / f"{diff['slug']}.defects.json").read_text())
-        original = d / "original-tree"
-        if not original.exists():
-            _extract(args.forge, diff["head"], original)
-        problems += [f"{diff['slug']} {p}" for p in check_defects(defects, original, repo, scratch)]
-        diffs.append({**{k: diff[k] for k in ("repo", "issue", "slug", "base", "head", "lines",
-                                               "files", "high_blast", "blast_reasons")},
-                      "replay_head": _git(["rev-parse", "HEAD"], cwd=repo).strip(),
-                      "replay_tree": _git(["rev-parse", "HEAD^{tree}"], cwd=repo).strip(),
-                      "defects": defects})
+    try:
+        for diff in selection["diffs"]:
+            d = root / diff["slug"]
+            repo = d / "repo"
+            defects = load_defects(plants, diff["slug"])
+            original = d / "original-tree"
+            if not original.exists():
+                _extract(args.forge, diff["head"], original)
+            problems += [f"{diff['slug']} {p}" for p in check_defects(
+                defects, original, repo, scratch,
+                patch_for=lambda i, s=diff["slug"]: defect_patch(plants, s, i))]
+            diffs.append({**{k: diff[k] for k in ("repo", "issue", "slug", "base", "head", "lines",
+                                                   "files", "high_blast", "blast_reasons")},
+                          "replay_head": _git(["rev-parse", "HEAD"], cwd=repo).strip(),
+                          "replay_tree": _git(["rev-parse", "HEAD^{tree}"], cwd=repo).strip(),
+                          "defects": defects})
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     if problems:
         for p in problems:
             print(f"refused: {p}")
         raise ReplayError(f"{len(problems)} defect problem(s); nothing frozen")
+    for diff in diffs:
+        d = root / diff["slug"]
+        diff["review_settings_sha256"] = write_settings(d)
+        # The original leaves the root before the manifest exists, so a crash
+        # here leaves a root freeze can re-run, and a frozen root never holds it.
+        (d / "original.diff").unlink(missing_ok=True)
+        shutil.rmtree(d / "original-tree", ignore_errors=True)
+        if _original_present(d):
+            raise ReplayError(f"{diff['slug']}: could not delete the original; nothing frozen")
     manifest = {"issue": "vitalharmony/harmonic-forge#1765", "selection_rule": selection["rule"],
                 "arms": {k: list(v) for k, v in ARM_LENSES.items()},
                 "scoring_rule": {"window_lines": WINDOW, "requires_scenario": True,
@@ -326,12 +486,21 @@ def cmd_freeze(args: argparse.Namespace) -> int:
                                                   "[{anchor: 'file:line', scenario, mechanism}]",
                                  "anchor_normalization": "quotes and backticks stripped; a path ending "
                                                          "in /<defect file> matches that file",
+                                 "unresolved_anchor": "an anchor that does not parse, or names only a "
+                                                      "basename or suffix of a manifest file, goes to "
+                                                      "the hand list; it never scores none",
+                                 "hand_verdicts": f"outputs/hand_verdicts.json maps hand_id to one of "
+                                                  f"that diff's defect ids, or {MISS!r}",
                                  "code_review_rule": {"anchor_regex": CODE_REVIEW_ANCHOR,
                                                       "min_words": SCENARIO_MIN_WORDS,
                                                       "in_window": "hand list, lens and arm hidden "
-                                                                   "(prose is never an automatic catch)"},
-                                 "voided": "outputs/<slug>/voided.json is required (a list, "
-                                           "possibly empty) and names only known sources"},
+                                                                   "(prose is never an automatic catch)"}},
+                "isolation": {"claude_arms": f"claude -p --setting-sources user --settings "
+                                             f"<root>/<slug>/{SETTINGS_NAME} (sha256 per diff), from "
+                                             "inside <root>/<slug>/repo, each with its own empty "
+                                             "CLAUDE_CODE_TMPDIR",
+                              "codex_arm": "Codex read-only sandbox; can read " + ", ".join(CODEX_READS),
+                              "original": "original.diff and original-tree deleted before this manifest"},
                 "thresholds": {"unique_catches": THRESHOLD_UNIQUE,
                                "lenses4-5": "over lenses 1-3 and the cross-family read",
                                "lenses2-3": "over lens 1 and the cross-family read",
@@ -346,10 +515,25 @@ def cmd_freeze(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- verify
 
+def _original_present(d: Path) -> list[str]:
+    return [name for name in ("original.diff", "original-tree") if os.path.lexists(d / name)]
+
+
 def verify(root: Path, expect: str) -> dict:
     manifest = load_manifest(root, expect)
     for diff in manifest["diffs"]:
-        repo = root / diff["slug"] / "repo"
+        d = root / diff["slug"]
+        repo = d / "repo"
+        present = _original_present(d)
+        if present:
+            raise ReplayError(f"{diff['slug']}: {', '.join(present)} still in the root after freeze; "
+                              "a reviewer could read the unplanted original")
+        settings = d / SETTINGS_NAME
+        if not settings.is_file() or manifest_hash(settings) != diff.get("review_settings_sha256"):
+            raise ReplayError(f"{diff['slug']}: {SETTINGS_NAME} is missing or differs from the manifest")
+        memory = d / EMPTY_MEMORY
+        if not memory.is_dir() or any(memory.iterdir()):
+            raise ReplayError(f"{diff['slug']}: {EMPTY_MEMORY}/ is missing or not empty")
         head = _git(["rev-parse", "HEAD"], cwd=repo).strip()
         tree = _git(["rev-parse", "HEAD^{tree}"], cwd=repo).strip()
         if (head, tree) != (diff["replay_head"], diff["replay_tree"]):
@@ -365,75 +549,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
     verify(require_root(args.root), args.expect)
     print("verified")
     return 0
-
-
-# ---------------------------------------------------------------- transcript-check
-
-_ABS_RE = re.compile(r"(?<![\w.~$}-])/[^\s'\"`;|&)<>]*")
-_GH_RE = re.compile(r"(?<![\w-])gh(?![\w-])")
-_PARENT_RE = re.compile(r"(?<![\w.])\.\.(?![\w.])")
-_HOME_RE = re.compile(r"~|\$\{?(HOME|OLDPWD|XDG_[A-Z_]+|PWD)\b")
-_KNOWN_EVENTS = frozenset({"system", "assistant", "user", "result"})
-
-
-def transcript_violations(lines: list[str], replay_repo: Path) -> list[str]:
-    """Reasons to void a `claude -p --output-format stream-json` run: a tool
-    call naming a path outside `replay_repo` (absolute, `~`, `$HOME`-style or
-    `..`), a bare `/`, or `gh` anywhere. Fails closed: an empty transcript, a
-    line that is not JSON, or an event of an unknown shape is itself a reason."""
-    base = str(replay_repo.resolve())
-    found: list[str] = []
-
-    def strings(obj: object) -> Iterator[str]:
-        if isinstance(obj, str):
-            yield obj
-        elif isinstance(obj, dict):
-            for v in obj.values():
-                yield from strings(v)
-        elif isinstance(obj, list):
-            for v in obj:
-                yield from strings(v)
-
-    seen = 0
-    for number, raw in enumerate(lines, 1):
-        if not raw.strip():
-            continue
-        try:
-            event = json.loads(raw)
-        except ValueError:
-            found.append(f"line {number}: not JSON (format not understood)")
-            continue
-        if not isinstance(event, dict) or event.get("type") not in _KNOWN_EVENTS:
-            found.append(f"line {number}: unknown event shape (format not understood)")
-            continue
-        seen += 1
-        content = (event.get("message") or {}).get("content") if isinstance(event.get("message"), dict) else None
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict) or block.get("type") != "tool_use":
-                continue
-            name = block.get("name")
-            for text in strings(block.get("input")):
-                if _GH_RE.search(text):
-                    found.append(f"{name}: names gh")
-                if _PARENT_RE.search(text):
-                    found.append(f"{name}: parent traversal")
-                if _HOME_RE.search(text):
-                    found.append(f"{name}: home-relative path")
-                for match in _ABS_RE.finditer(text):
-                    resolved = os.path.normpath(match.group(0))
-                    if resolved == base or resolved.startswith(base + "/") or resolved == "/dev/null":
-                        continue
-                    found.append(f"{name}: outside path {match.group(0) or '/'}")
-    if not seen:
-        found.append("no recognized events (empty transcript or format not understood)")
-    return found
-
-
-def cmd_transcript_check(args: argparse.Namespace) -> int:
-    hits = transcript_violations(args.transcript.read_text().splitlines(), args.repo)
-    for h in hits:
-        print(f"void: {h}")
-    return 1 if hits else 0
 
 
 # ---------------------------------------------------------------- score
@@ -467,12 +582,24 @@ def code_review_findings(text: str, rule: dict) -> list[dict]:
     return findings
 
 
-def match(finding: dict, defects: list[dict], window: int = WINDOW) -> tuple[str, str | None]:
-    """('catch', id) / ('hand', id) / ('none', None). A `prose` finding in a
-    defect's window goes to the hand list, never straight to a catch."""
-    parsed = _parse_anchor(finding.get("anchor", ""))
+def _partial_name(path: str, manifest_file: str) -> bool:
+    """`path` names only a basename or trailing suffix of `manifest_file`."""
+    while path.startswith("./"):
+        path = path[2:]
+    return bool(path) and path != manifest_file and manifest_file.endswith("/" + path)
+
+
+def match(finding: dict, defects: list[dict], window: int = WINDOW,
+          files: tuple[str, ...] | list[str] = ()) -> tuple[str, str | None]:
+    """('catch', id) / ('hand', id or None) / ('none', None). A `prose` finding
+    in a defect's window goes to the hand list, never straight to a catch. An
+    anchor that does not parse, or that names only a basename or suffix of a
+    defect's file or of a manifest file in `files`, goes to the hand list: it
+    is unresolved, never a miss."""
+    anchor = finding.get("anchor", "") if isinstance(finding, dict) else ""
+    parsed = _parse_anchor(anchor if isinstance(anchor, str) else "")
     if not parsed:
-        return "none", None
+        return "hand", None
     path, line = parsed
     same_file = None
     for d in defects:
@@ -481,10 +608,14 @@ def match(finding: dict, defects: list[dict], window: int = WINDOW) -> tuple[str
         if d["line_start"] - window <= line <= d["line_end"] + window and (finding.get("scenario") or "").strip():
             return ("hand" if finding.get("prose") else "catch"), d["id"]
         same_file = same_file or d["id"]
-    return ("hand", same_file) if same_file else ("none", None)
-
-
-SOURCES = ("lens1", "lens2", "lens3", "lens4", "lens5", "xf", "code_review")
+    if same_file:
+        return "hand", same_file
+    for d in defects:
+        if _partial_name(path, d["file"]):
+            return "hand", d["id"]
+    if any(_partial_name(path, f) for f in files):
+        return "hand", None
+    return "none", None
 
 
 def _sources(out: Path, rule: dict) -> dict[str, list[dict] | None]:
@@ -503,38 +634,34 @@ def score(root: Path, expect: str, outputs: Path) -> dict:
     manifest = verify(root, expect)
     verdicts_path = outputs / "hand_verdicts.json"
     verdicts = json.loads(verdicts_path.read_text()) if verdicts_path.is_file() else {}
+    if not isinstance(verdicts, dict):
+        raise ReplayError(f"{verdicts_path} is not an object of hand_id to verdict")
     per_diff, hand = {}, []
     for diff in manifest["diffs"]:
         out = outputs / diff["slug"]
-        voided_path = out / "voided.json"
-        if not voided_path.is_file():
-            raise ReplayError(f"{diff['slug']}: no voided.json; run transcript-check on every run "
-                              "and write the voided sources (an empty list when none)")
-        voided = json.loads(voided_path.read_text())
-        unknown = [v for v in voided if v not in SOURCES] if isinstance(voided, list) else [voided]
-        if unknown:
-            raise ReplayError(f"{diff['slug']}: voided.json names unknown sources {unknown}; "
-                              f"use {', '.join(SOURCES)}")
         rule = manifest["scoring_rule"]
+        ids = [d["id"] for d in diff["defects"]]
+        files = sorted({*diff.get("files", []), *(d["file"] for d in diff["defects"])})
         result = {}
         for source, findings in _sources(out, rule).items():
-            if source in voided:
-                result[source] = {"status": "voided"}
-                continue
             if findings is None:
                 result[source] = {"status": "not run"}
                 continue
             caught, unmatched = set(), 0
             for f in findings:
-                kind, ident = match(f, diff["defects"], rule["window_lines"])
+                kind, ident = match(f, diff["defects"], rule["window_lines"], files)
                 if kind == "catch":
                     caught.add(ident)
                 elif kind == "hand":
                     hid = hashlib.sha256(json.dumps([diff["slug"], source, f], sort_keys=True)
                                          .encode()).hexdigest()[:12]
                     if hid in verdicts:
-                        if verdicts[hid]:
-                            caught.add(verdicts[hid])
+                        given = verdicts[hid]
+                        if not isinstance(given, str) or (given != MISS and given not in ids):
+                            raise ReplayError(f"hand verdict {hid} is {given!r}; it must be one of "
+                                              f"{diff['slug']}'s defect ids {ids} or {MISS!r}")
+                        if given != MISS:
+                            caught.add(given)
                     else:
                         hand.append({"hand_id": hid, "slug": diff["slug"], "finding": f,
                                      "candidates": [d["id"] for d in diff["defects"]]})
@@ -605,7 +732,13 @@ def report(manifest: dict, score_doc: dict, tokens: dict) -> str:
               f"(threshold {t}: {verdict(len(unique45), ('lens1', 'lens2', 'lens3', 'lens4', 'lens5', 'xf'))}).",
               f"Lenses 2-3 unique catches over lens 1 + cross-family: {len(unique23)} "
               f"(threshold {t}: {verdict(len(unique23), ('lens1', 'lens2', 'lens3', 'xf'))}).",
-              f"Hand list still open: {open_hand}."]
+              f"Hand list still open: {open_hand}.", "",
+              "Isolation:"]
+    for diff in manifest["diffs"]:
+        lines.append(f"- {diff['slug']} Claude arms (lenses, code_review): {SETTINGS_NAME} sha256 "
+                     f"{diff.get('review_settings_sha256', 'missing')}")
+    lines.append("- Cross-family arm (xf): Codex read-only sandbox; it can read "
+                 + ", ".join(CODEX_READS) + ".")
     return "\n".join(lines)
 
 
@@ -661,16 +794,13 @@ def main(argv: list[str] | None = None) -> int:
         b.add_argument("--plants", type=Path, required=True)
     v = sub.add_parser("verify")
     v.add_argument("--expect", required=True)
-    t = sub.add_parser("transcript-check")
-    t.add_argument("--transcript", type=Path, required=True)
-    t.add_argument("--repo", type=Path, required=True)
     for name in ("score", "report"):
         c = sub.add_parser(name)
         c.add_argument("--expect", required=True)
         c.add_argument("--outputs", type=Path, required=True)
     args = p.parse_args(argv)
     handler = {"select": cmd_select, "build": cmd_build, "freeze": cmd_freeze, "verify": cmd_verify,
-               "transcript-check": cmd_transcript_check, "score": cmd_score, "report": cmd_report}
+               "score": cmd_score, "report": cmd_report}
     return handler[args.cmd](args)
 
 
