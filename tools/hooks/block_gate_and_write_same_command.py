@@ -54,7 +54,19 @@ shell word is scanned only at the program position (operator ruling: no);
 a gate and a write both inside one `bash -c -- '…'` string stay allowed, as on
 main; and a budget call read by a shell from stdin (here-doc, here-string,
 `echo … | bash`) into `head`/`tail` is allowed, the here-doc residual below
-(pass-1 survivor 4, accepted).
+(pass-1 survivor 4, accepted); and python's `-u` is read as a value-taking
+wrapper flag (it is in `_VALUE_FLAGS` for `env -u NAME`), so `python3 -u
+…/sticky_receipt.py record --xf | tail` hides the script word and is allowed,
+as every python-run gate is on main (`python3 -u …/preclose_check.py --complete
+| tail`; round-2 survivor B, accepted: the fix changes `_program_index`, which
+every gate reads, and gets its own issue).
+Round 2 (sticky-wicket PATCH): a budget call anywhere before the truncator names
+the deny, even after another gate (survivor A); text that does not parse, with a
+shell program, a budget-script word anywhere and a pipe into `head`/`tail`, is
+denied, since the raw split cuts inside a quoted `-c` string (survivor C, an
+accepted over-deny); and a nested `-c` string that does not parse no longer
+aborts the gate-and-write search, so the shell's raw-scan budget gate still
+counts against a later write (survivor F).
 Write: `mise run commit`, `git commit`, `git push`, `gh pr merge`,
 `mise run restart` without `--no-git`, and a real `l1-post` / `l1_post.py` post.
 
@@ -504,7 +516,13 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
                     yield from _argvs(body, depth + 1)
             script = _script_arg(item.argv)
             if script is not None:
-                yield from _argvs(script, depth + 1)
+                # A nested string that does not parse no longer aborts `find()`: the
+                # raw-scan budget gate below is still recorded against a later write
+                # (sticky-wicket PATCH round 2, survivor F; deny-only).
+                try:
+                    yield from _argvs(script, depth + 1)
+                except (ValueError, shell_parse.NotOrdinary):
+                    pass
                 if _raw_budget_gate(item.argv):
                     yield shell_parse.strip_invocation_prefix(item.argv, unwrap_shells=False)
                 continue
@@ -518,7 +536,8 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
 def find(command: str) -> tuple[Optional[str], Optional[str]]:
     """(gate, write): the first gate, and the first write that runs AFTER a gate, in
     execution order. A write that runs before every gate is not this slip. Raises on a
-    parse failure."""
+    parse failure of `command` itself; a nested `-c` string that does not parse is
+    skipped (survivor F)."""
     gate = write = None
     for argv in _argvs(command):
         if gate and not write:
@@ -618,10 +637,37 @@ def _raw_gate_of(words: list[str]) -> Optional[str]:
 
 
 def _raw_masked(command: str) -> Optional[str]:
+    first: Optional[str] = None
     for words, end in _raw_segments(command):
         gate = _raw_gate_of(words) if words else None
-        if gate:
-            return gate if _RAW_TAIL.search(command, end) else None
+        if not gate or not _RAW_TAIL.search(command, end):
+            if gate and first is None:
+                break
+            continue
+        if gate in _BUDGET_SPLIT:
+            # Survivor A on the raw path: a budget call names the deny.
+            return gate
+        first = first or gate
+    return first or _raw_shell_budget(command)
+
+
+def _raw_shell_budget(command: str) -> Optional[str]:
+    """Survivor C (sticky-wicket PATCH round 2, deny-only): `_raw_segments` splits at
+    separators inside a quoted `-c` string, so `bash -c 'cd /w; exec "$0"' <xf>` never
+    holds the shell and the call in one segment. When any segment's program (shells
+    NOT unwrapped) is a raw-scan program, the call is a raw token anywhere in the text
+    and a pipe into `tail`/`head` follows, the budget call is the gate. Runs only on
+    text that does not parse. Accepted over-deny: such text with a shell program and a
+    budget-script word anywhere, piped into `head`/`tail`."""
+    if not _RAW_TAIL.search(command):
+        return None
+    budget = _budget_call(_raw_tokens([command]))
+    if budget is None:
+        return None
+    for words, _ in _raw_segments(command):
+        outer = shell_parse.strip_invocation_prefix(words, unwrap_shells=False) if words else []
+        if _program(outer) in _RAW_SCAN_PROGRAMS:
+            return budget
     return None
 
 
@@ -638,14 +684,20 @@ def masked_gate(command: str) -> Optional[str]:
     except (ValueError, shell_parse.NotOrdinary):
         return _raw_masked(command)
     gate: Optional[str] = None
+    # A budget call seen before the truncator names the deny, even when another gate
+    # came first: its split form keeps the envelope (sticky-wicket PATCH round 2,
+    # survivor A). This changes only which deny message is shown.
+    budget: Optional[str] = None
     piped = False
     for kind, name in stream:
-        if kind == "gate" and gate is None:
-            gate = name
+        if kind == "gate":
+            gate = gate or name
+            if budget is None and name in _BUDGET_SPLIT:
+                budget = name
         elif kind == "pipe" and gate:
             piped = True
         elif kind == "trunc" and piped:
-            return gate
+            return budget or gate
     return None
 
 

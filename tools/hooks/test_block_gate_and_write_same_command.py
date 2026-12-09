@@ -909,6 +909,12 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         self.assertIsNotNone(hook.decide(cmd))
         # Allow control.
         self.assertIsNone(hook.decide(cmd.replace("cross_family_call.sh", "other.sh")))
+        # With an ordinary gate first, only change 3 finds the call at its own
+        # segment: the round-2 survivor-C fallback runs only when no gate is found.
+        first = "pytest -q && bash -lc 'exec \"$0\"' tools/lane/cross_family_call.sh | tail  # don't"
+        with self.assertRaises(ValueError):
+            hook.find(first)
+        self.assertEqual(hook._raw_masked(first), "cross_family_call.sh")
 
     def test_budget_detection_needs_no_script_arg_or_shell_unwrap(self):
         """No budget-detection path depends on `_script_arg` or a shell-unwrapping
@@ -935,6 +941,9 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         self.assertIn("--out <unique path>", xf)
         sticky = hook.decide(self.STICKY + " --xf | tail -5", cwd="/w")
         self.assertIn("without the pipe", sticky)
+        # Round-2 survivor G: the sticky_receipt split form's own `--out` instructions.
+        self.assertIn("own fresh `--out` file", sticky)
+        self.assertIn("in a separate call", sticky)
         for reason in (xf, sticky):
             with self.subTest(reason=reason):
                 for banned in ("2>&1", "rm ", "delete", ".claude/cache"):
@@ -976,10 +985,13 @@ class OneShotBudgetCalls1797(unittest.TestCase):
     def test_documented_residuals(self):
         """Residuals (PATCH issuecomment-7565387871, pass-1 survivor 4): a shell behind
         an unknown wrapper, a gate and write inside one `-c --` string, and a call read
-        from stdin. Pinned so a change to them is deliberate."""
+        from stdin. Round-2 survivor B: python's `-u` read as value-taking hides the
+        script word, as on main. Pinned so a change to them is deliberate."""
         for cmd in (f"echo x | xargs bash -c -- '{self.XF}' | head",
                     "bash -c -- 'pytest -q && git push'",
-                    f"bash <<< '{self.XF}' | head"):
+                    f"bash <<< '{self.XF}' | head",
+                    "python3 -u tools/gh/sticky_receipt.py record --xf | tail -5",
+                    "python3 -u tools/hooks/preclose_check.py --complete | tail"):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(hook.decide(cmd))
 
@@ -989,6 +1001,60 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         self.assertIsNotNone(hook.decide("echo bash -c 'pytest -q' | head"))
         # Allow control: no gate in the string.
         self.assertIsNone(hook.decide("echo bash -c 'ls' | head"))
+
+    # --- reforge round-2 survivors (sticky-wicket PATCH issuecomment-7566551621) ---
+
+    def test_ra_budget_message_when_another_gate_comes_first(self):
+        """Survivor A: a budget call anywhere before the truncator names the deny, so
+        the envelope is kept, not sent to the shared gate log and deleted."""
+        for cmd in (f"pytest -q && {self.XF} | tee e.json | head -c 300",
+                    f"pytest -q && {self.XF} | tee e.json | head -c 300  # don't"):
+            with self.subTest(cmd=cmd):
+                reason = hook.decide(cmd, cwd="/w")
+                self.assertIn("harmonic-forge#1797", reason)
+                self.assertIn("--out <unique path>", reason)
+                for banned in ("2>&1", "rm ", ".claude/cache"):
+                    self.assertNotIn(banned, reason)
+        # Control: an ordinary gate alone keeps the gate-log form.
+        self.assertIn("2>&1", hook.decide("pytest -q | head", cwd="/w"))
+        self.assertIn("2>&1", hook.decide("pytest -q | head  # don't", cwd="/w"))
+
+    def test_rc_raw_fallback_reads_a_split_c_string(self):
+        """Survivor C: unparseable text whose raw split cuts a quoted `-c` string still
+        denies a shell holding the call (accepted over-deny, named in the docstring)."""
+        cmd = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5  # don't"
+        with self.assertRaises(ValueError):
+            hook.find(cmd)
+        self.assertEqual(hook._raw_masked(cmd), "cross_family_call.sh")
+        self.assertIn("harmonic-forge#1797", hook.decide(cmd, cwd="/w"))
+        # Allow control: another script in the call's place.
+        self.assertIsNone(hook.decide(cmd.replace(self.XF, "other.sh")))
+
+    def test_rf_unparseable_nested_c_keeps_the_budget_gate(self):
+        """Survivor F: a nested `-c` string that does not parse no longer aborts
+        `find()`, so the shell's raw-scan budget gate counts against the write."""
+        cmd = "bash -c 'tools/lane/cross_family_call.sh;\necho \"'; git push"
+        self.assertEqual(hook.find(cmd), ("cross_family_call.sh", "git push"))
+        self.assertIn("harmonic-forge#1337", hook.decide(cmd))
+        # Allow control: another script in the call's place.
+        self.assertIsNone(hook.decide(cmd.replace("cross_family_call.sh", "other.sh")))
+
+    def test_rd_bash_command_budget_yield_feeds_gate_and_write(self):
+        """Survivor D: `bash --command S <xf>` has no `_script_arg`; the post-unwrap
+        budget yield in `_argvs` is what counts it against a later write."""
+        cmd = f"bash --command 'exec \"$0\" \"$@\"' {self.XF} --out e.json && gh pr merge 1"
+        self.assertEqual(hook.find(cmd), ("cross_family_call.sh", "gh pr merge"))
+        self.assertIsNotNone(hook.decide(cmd))
+        # Allow control: no write after it.
+        self.assertIsNone(hook.decide(
+            f"bash --command 'exec \"$0\" \"$@\"' {self.XF} --out e.json"))
+
+    def test_re_ksh_c_gate_then_write_is_denied(self):
+        """Survivor E: `ksh -c` is unwrapped like the other shells (no pipe involved)."""
+        self.assertEqual(hook.find("ksh -c 'pytest -q && git push'"), ("pytest", "git push"))
+        self.assertIsNotNone(hook.decide("ksh -c 'pytest -q && git push'"))
+        # Allow control: the write runs first.
+        self.assertIsNone(hook.decide("ksh -c 'git push && pytest -q'"))
 
 
 if __name__ == "__main__":
