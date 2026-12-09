@@ -315,6 +315,102 @@ class Boundaries(StoreCase):
                                      min(expected, budget.THRESHOLD + 1))
 
 
+class ReforgePassOne(StoreCase):
+    """Reforge pass 1 at 3e2a12bd: one `_walk` places every refusal for both
+    readers; shadow rows are matched one-to-one with crossings."""
+
+    def test_a_headless_prompt_resets_nothing_on_either_path(self) -> None:
+        """#1: the scan path is exercised with `headless`, not only `injected:`."""
+        self.refuse()
+        self.refuse()
+        self.write(prompt("headless"))
+        self.assertEqual(self.refuse(), 3)
+        self.assertEqual(budget.runs(self.rows())["runs"][A], [3])
+
+    def test_an_operator_prompt_ends_every_key_on_both_paths(self) -> None:
+        """#15: two keys open when the prompt lands; both reset."""
+        self.refuse()
+        self.refuse(B)
+        self.refuse()
+        self.refuse(B)
+        self.write(prompt())
+        self.assertIsNone(self.refuse())
+        self.assertIsNone(self.refuse(B))
+        self.assertEqual(self.shadows(), [])
+        found = budget.runs(self.rows())
+        self.assertEqual(found["runs"][A], [2, 1])
+        self.assertEqual(found["runs"][B], [2, 1])
+
+    def test_a_late_shadow_row_credits_the_run_it_was_written_for(self) -> None:
+        """#2: the third refusal's shadow row lands after an operator prompt."""
+        found = budget.runs([row("refused")] * 3 + [prompt(), row("budget-shadow", reason="3")])
+        self.assertEqual(found["runs"][A], [3])
+        self.assertEqual(found["unrecorded"], 0)
+
+    def test_two_late_shadow_rows_credit_two_runs(self) -> None:
+        """#9: each shadow row credits one crossing, never the same one twice."""
+        log = ([row("refused")] * 3 + [prompt()] + [row("refused")] * 3 + [prompt()]
+               + [row("budget-shadow", reason="3")] * 2)
+        found = budget.runs(log)
+        self.assertEqual(found["runs"][A], [3, 3])
+        self.assertEqual(found["unrecorded"], 0)
+
+    def test_two_writers_on_one_key_agree_on_every_position(self) -> None:
+        """#4: a foreground validate-then-post (precheck(T) ... refused(T))
+        with a background refusal landing between its two rows. The report
+        places every refusal where the scan placed it."""
+        self.refuse(tuid="t0")
+        self.refuse(tuid="t1")
+        self.write(row("precheck", tuid="T"))
+        ends = [self.write(row("refused", tuid="x")), self.write(row("refused", tuid="T")),
+                self.write(row("refused", tuid="y"))]
+        scanned = [budget.position(self.log, SESSION, A, end) for end in ends]
+        self.assertEqual(scanned, [1, 4, 4])
+        found = budget.runs(self.rows())
+        # The scan placed x at 1, so the stretch before it is its own run.
+        self.assertEqual(found["runs"][A], [2, 5])
+        self.assertEqual(found["unrecorded"], 1)  # a run past 3 with no refusal at exactly 3
+
+    def test_a_refused_commands_pass_on_another_key_is_not_a_boundary(self) -> None:
+        """#5: precheck(T) on A, refused(T) on B: the command was denied
+        whole, so A's run continues through its precheck."""
+        self.refuse()
+        self.refuse()
+        self.write(row("precheck", tuid="T"))
+        self.refuse(B, tuid="T")
+        self.assertEqual(self.refuse(), 3)
+        self.assertEqual(budget.runs(self.rows())["runs"][A], [3])
+
+    def test_no_row_is_written_past_the_deadline(self) -> None:
+        """#12: the deadline bounds the shadow write, not only the read."""
+        end = self.write(row("refused"))
+        with mock.patch.object(budget, "position", return_value=budget.THRESHOLD):
+            self.assertIsNone(budget.shadow_check(self.store, SESSION, *A, end=end,
+                                                  deadline=time.monotonic() - 1))
+        self.assertEqual(self.shadows(), [])
+
+    def test_a_failed_shadow_write_is_not_reported_as_written(self) -> None:
+        """#12: the append's result is checked."""
+        self.write(row("refused"), row("refused"))
+        end = self.write(row("refused"))
+        with mock.patch.object(budget.decision_row, "append", return_value=None):
+            self.assertIsNone(budget.shadow_check(self.store, SESSION, *A, end=end))
+
+    def test_an_oversized_row_is_skipped_by_the_scan_as_by_the_report(self) -> None:
+        """#13: one row-size limit for both readers. A prompt row past
+        LINE_MAX_BYTES is no boundary for the scan, as the report drops it."""
+        self.refuse()
+        self.refuse()
+        self.write({**prompt(), "pad": "x" * (gate_report.LINE_MAX_BYTES + 5)})
+        self.assertEqual(self.refuse(), 3)
+        self.assertEqual(len(self.shadows()), 1)
+
+    def test_an_operator_prompt_before_the_window_counts_for_its_session(self) -> None:
+        """#14: the prompt bounds the session's runs from before the window."""
+        found = budget.runs([{**prompt(), "ts": 100.0}, {**row("refused"), "ts": 200.0}], since=150.0)
+        self.assertEqual(found["sessions_without_prompt"], 0)
+
+
 class Malformed(StoreCase):
     """Pass 1 #4 and pass 2 #7: one shared `_wellformed` on both paths."""
 
@@ -481,6 +577,25 @@ class Report(GateCase):
         for n in (1, 2, 3):
             rows += [row("refused")] * n + [prompt()]
         self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t3\t3\t1\t0\t0\t1:1,2:1,3:1", self.report(*rows))
+
+    def test_the_reached_5_and_10_columns_count_long_runs(self) -> None:
+        """Reforge pass 1 #3: runs of 3, 5 and 10 fill each threshold column."""
+        rows = []
+        for n in (3, 5, 10):
+            rows += [row("refused")] * n + [prompt()]
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t3\t10\t3\t2\t1\t3:1,5:1,10:1", self.report(*rows))
+
+    def test_an_oversized_prompt_row_does_not_split_the_reported_run(self) -> None:
+        """Reforge pass 1 #13: the report and the scan skip the same rows, so
+        a run the scan shadowed through an oversized row is recorded."""
+        store = self.root / "store"
+        for r in (row("refused"), row("refused"),
+                  {**prompt(), "pad": "x" * (gate_report.LINE_MAX_BYTES + 5)}, row("refused")):
+            end = decision_row.append(store / "decisions.jsonl", r)
+        budget.shadow_check(store, SESSION, *A, end=end)
+        text = self.report()
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t1\t3\t1\t0\t0\t3:1", text)
+        self.assertIn("unrecorded crossings (runs reaching 3 with no budget-shadow row)\t0", text)
 
     def test_malformed_rows_do_not_crash_the_report(self) -> None:
         """Pass 1 #4, pass 2 #7: a list class, a 401-digit ts, a NaN ts."""

@@ -27,6 +27,27 @@ def digest(value: str | None) -> str | None:
     return hashlib.sha256(value.encode()).hexdigest()[:16] if value else None
 
 
+#: A log line whose content is longer than this is skipped unparsed
+#: (harmonic-forge#1448 pass 2). One limit for every reader: `gate_report`'s
+#: whole-log read and `budget`'s backward scan (harmonic-forge#1770 reforge
+#: pass 1 #13).
+LINE_MAX_BYTES = 64 * 1024
+
+
+def parse_line(line: bytes) -> object:
+    """One log line as JSON, the same way for every reader: a trailing newline
+    dropped, content over LINE_MAX_BYTES skipped, invalid UTF-8 replaced, and
+    anything that does not parse returned as None, never raised."""
+    if line.endswith(b"\n"):
+        line = line[:-1]
+    if len(line) > LINE_MAX_BYTES:
+        return None
+    try:
+        return json.loads(line.decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001 -- RecursionError, MemoryError: a bad line is skipped
+        return None
+
+
 def row(outcome: str, *, tool: str | None = None, mode: str | None = None, klass: str | None = None,
         fp: str | None = None, sid: str = "", tuid: str | None = None, exit: int | None = None,
         reason: str | None = None, now: float | None = None, hashed: bool = False,

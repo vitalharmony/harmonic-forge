@@ -38,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "tools" / "registry"))
 
+import decision_row  # noqa: E402
 import gate_receipt  # noqa: E402
 
 MASK = "<unregistered>"
@@ -72,8 +73,9 @@ def names() -> tuple[set[str], set[str], set[str]]:
     return tools, modes, classes
 
 
-#: A log line longer than this is skipped unparsed (harmonic-forge#1448 pass 2).
-LINE_MAX_BYTES = 64 * 1024
+#: A log line longer than this is skipped unparsed (harmonic-forge#1448 pass 2);
+#: the one limit `budget`'s scan applies too (harmonic-forge#1770).
+LINE_MAX_BYTES = decision_row.LINE_MAX_BYTES
 
 
 def _lines(path: Path) -> list[bytes]:
@@ -100,10 +102,7 @@ def rows() -> list[dict]:
         return []
     out = []
     for line in lines:
-        try:
-            data = json.loads(line.decode("utf-8", errors="replace"))
-        except Exception:  # noqa: BLE001 -- RecursionError, MemoryError: a bad line is skipped
-            continue
+        data = decision_row.parse_line(line)  # the parse `budget`'s scan shares (harmonic-forge#1770)
         # A row is untrusted data: a wrong-typed join key (unhashable) or ts
         # is skipped rather than crashing the belt tick.
         if isinstance(data, dict) and isinstance(data.get("ts"), (int, float)) \

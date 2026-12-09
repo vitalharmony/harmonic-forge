@@ -4,13 +4,16 @@
 A run is the number of consecutive `refused` / `refused-backstop` rows for one
 session and one registry effect key (tool, mode, class). A passing row on the
 key (`precheck`, `allowed-receipt`, `allowed-override`, `ran-ok`) ends that
-key's run, unless a refusal on the key carries the same `tuid`: that pass was
-the precheck segment of the very command the gate then refused
-(`kill_check.py run ... --validate && kill_check.py run ...`), not a retry
-that succeeded. An `operator` prompt row (`tools/hooks/prompt_marker.py`) ends
-every run in the session. A prompt row with any other reason
+key's run, unless a refusal in the session, on any key, carries the same
+`tuid`: that pass was the precheck segment of the very command the gate then
+refused (`kill_check.py run ... --validate && kill_check.py run ...`), not a
+retry that succeeded. An `operator` prompt row (`tools/hooks/prompt_marker.py`)
+ends every run in the session. A prompt row with any other reason
 (`injected:<class>`, `headless`) ends nothing: those prompts were not typed by
-the operator. `is_boundary` is the one rule both readers below apply.
+the operator. `is_boundary` is that rule, and `_walk` is the one place a
+refusal's position is decided from it: the online scan (`position`) and the
+report (`positions`, `runs`) both call `_walk` over the rows before the
+refusal, so they cannot disagree (#1770 reforge pass 1).
 
 Runs are derived from `decisions.jsonl` when they are read, never stored as
 state of their own, so a crash cannot leave a stale count.
@@ -45,12 +48,11 @@ prompt row, so it is never counted as a run; the report shows it on its own.
 from __future__ import annotations
 
 import contextlib
-import json
 import math
 import os
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import decision_row
@@ -110,11 +112,13 @@ def _wellformed(row: object) -> bool:
 
 def is_boundary(row: dict, session: str, key: tuple, refusal_tuids: set) -> bool:
     """Whether `row` ends `session`'s run on `key`. `refusal_tuids`: the
-    hashed tuids of the refusals on that session and key that the reader
-    knows of; a passing row carrying one of them is that refused command's
-    own precheck segment, not a boundary (pass 2 #3). The gate logs a
-    command's segments in order and stops at its first refusal, so that
-    refusal is always written after the passing rows sharing its tuid."""
+    hashed tuids of the session's refusals, on any key, that the reader has
+    passed between `row` and the refusal it is placing; a passing row carrying
+    one of them is that refused command's own precheck segment, not a boundary
+    (pass 2 #3), whichever key the command was refused on (reforge pass 1 #5).
+    The gate logs a command's segments in order and stops at its first
+    refusal, so that refusal is always written after the passing rows sharing
+    its tuid."""
     if row.get("session") != session:
         return False
     outcome = row.get("outcome")
@@ -126,84 +130,139 @@ def is_boundary(row: dict, session: str, key: tuple, refusal_tuids: set) -> bool
     return tuid is None or tuid not in refusal_tuids
 
 
+def _walk(items: Iterable[tuple[object, bool]], session: str | None, key: tuple,
+          limit: int | None = None) -> int | None:
+    """The one place a refusal's position in its run is decided (reforge
+    pass 1: `position()` and `runs()` both call it, so the two readers cannot
+    disagree). `items` yields `(row, complete)` newest first, starting at the
+    refusal being placed; `row` is None for a line that did not parse, and
+    `complete` is True only on a last item marking the start of the log.
+    Counted backward through `is_boundary` from that refusal's own row, so
+    only rows written before it are ever evidence. None when the first row
+    is not a refusal by `session` on `key`, or the items end (a cut read)
+    before a boundary or the start of the log. Past `limit` the count is
+    returned at once."""
+    count, tuids, first = 0, set(), True
+    for row, complete in items:
+        if complete:
+            return count or None
+        ok = _wellformed(row)
+        if first:
+            first = False
+            if not ok or row.get("session") != session or row.get("outcome") not in REFUSED \
+                    or _key(row) != key:
+                return None
+        if not ok:
+            continue
+        if is_boundary(row, session, key, tuids):
+            return count
+        if row.get("session") == session and row.get("outcome") in REFUSED:
+            if row.get("tuid") is not None:
+                tuids.add(row["tuid"])
+            if _key(row) == key:
+                count += 1
+                if limit is not None and count > limit:
+                    return count
+    return None
+
+
+def positions(rows: list[dict]) -> dict[int, int]:
+    """Every refusal's position in its run, by index into `rows` (oldest
+    first): what `position()` returns reading back from that refusal's row
+    with no cap and no deadline (`_walk` with no limit). The no-session
+    bucket is never placed."""
+    by_session: dict[str, list[int]] = {}
+    for index, row in enumerate(rows):
+        if _wellformed(row) and _text(row.get("session")):
+            by_session.setdefault(row["session"], []).append(index)
+    out: dict[int, int] = {}
+    for session, indices in by_session.items():
+        if session == NO_SESSION_DIGEST:
+            continue
+        for n, index in enumerate(indices):
+            row = rows[index]
+            if row.get("outcome") not in REFUSED:
+                continue
+            earlier = [(rows[i], False) for i in reversed(indices[:n + 1])]
+            found = _walk([*earlier, (None, True)], session, _key(row))
+            if found is not None:
+                out[index] = found
+    return out
+
+
 def runs(rows: list[dict], since: float | None = None) -> dict:
-    """Every finished and open run, oldest row first.
+    """Every finished and open run, oldest row first, built from `positions()`
+    with no boundary rule of its own (reforge pass 1 #1, #4). A refusal whose
+    position is not past the previous refusal's on its session and key
+    starts a new run (a boundary came between them, as that refusal's own
+    read saw it); a run's length is the position of its last refusal, the
+    number the budget acts on.
 
     `since` (harmonic-forge#1770 pass 1): runs are counted over every row given,
     and a run is reported when its last refusal is at or after `since`, so a run
-    that straddles the report window keeps its full length; the no-session and
-    prompt counts take rows at or after `since` only.
+    that straddles the report window keeps its full length. The no-session and
+    refusing-session counts take rows at or after `since` only; an operator
+    prompt anywhere in the rows counts for its session (reforge pass 1 #14).
+
+    Shadow rows (reforge pass 1 #2, #9): a `budget-shadow` row is written by
+    the refusal at exactly position THRESHOLD, after that refusal's row. Each
+    is matched to the most recent crossing (a refusal at position THRESHOLD)
+    on its session and key that precedes it and has no row yet, so one shadow
+    row credits one crossing and a crossing at most one shadow row, however
+    late the row lands.
 
     Returns {"runs": {(tool, mode, class): [length, ...]}, "unrecorded": n,
     "no_session": n, "sessions_without_prompt": n}: run lengths per key across
     sessions; how many reported runs reached THRESHOLD with no `budget-shadow`
-    row for them (a shadow read cut short by its cap or deadline); the
-    `no-session` bucket's refusal count; and how many sessions refused at
-    least once but never wrote an operator prompt row (their runs have no
-    prompt boundary)."""
+    row credited to them (a shadow read cut short by its cap or deadline, or a
+    run with no refusal at exactly THRESHOLD); the `no-session` bucket's
+    refusal count; and how many sessions refused at least once in the window
+    but never wrote an operator prompt row (their runs have no prompt
+    boundary)."""
     rows = [row for row in rows if _wellformed(row)]
-    tuids: dict[tuple, set] = {}
-    for row in rows:
-        if row.get("outcome") in REFUSED and row.get("tuid") is not None:
-            tuids.setdefault((row["session"], _key(row)), set()).add(row["tuid"])
-    current: dict[tuple, int] = {}
-    last: dict[tuple, float] = {}
-    recorded: dict[tuple, bool] = {}
-    #: Every closed run as [length, recorded, reported]; `closed` points at
-    #: each session key's most recent one.
+    placed = positions(rows)
+    #: Each run as [key, [length, last ts, recorded]]; `latest` is a session key's newest.
     history: list[list] = []
-    closed: dict[tuple, list] = {}
-    out: dict[tuple, list[int]] = {}
+    latest: dict[tuple, list] = {}
+    crossings: dict[tuple, list[list]] = {}
     no_session = 0
     refusing, prompted = set(), set()
-
-    def close(session_key: tuple) -> None:
-        length = current.pop(session_key, 0)
-        ended = last.pop(session_key, 0.0)
-        reported = bool(length) and (since is None or ended >= since)
-        if reported:
-            out.setdefault(session_key[1], []).append(length)
-        if length:
-            closed[session_key] = [length, recorded.pop(session_key, False), reported]
-            history.append(closed[session_key])
-
-    for row in rows:
+    for index, row in enumerate(rows):
         session, outcome = row.get("session"), row.get("outcome")
         in_window = since is None or row["ts"] >= since
         if outcome == PROMPT:
             if row.get("reason") == OPERATOR:
-                if in_window:
-                    prompted.add(session)
-                for open_key in [k for k in current if k[0] == session]:
-                    close(open_key)
+                prompted.add(session)
             continue
         if session == NO_SESSION_DIGEST:
             if outcome in REFUSED and in_window:
                 no_session += 1
             continue
-        if session is None:
-            continue
-        key = _key(row)
-        session_key = (session, key)
+        session_key = (session, _key(row))
         if outcome in REFUSED:
             if in_window:
                 refusing.add(session)
-            current[session_key] = current.get(session_key, 0) + 1
-            last[session_key] = row["ts"]
-        elif outcome == SHADOW:
-            # A shadow row lands after its third refusal, possibly after a
-            # boundary another writer logged meanwhile: it covers the open run
-            # if that has crossed, else the run that just closed.
-            if current.get(session_key, 0) >= THRESHOLD and not recorded.get(session_key):
-                recorded[session_key] = True
-            elif session_key in closed and closed[session_key][0] >= THRESHOLD:
-                closed[session_key][1] = True
-        elif is_boundary(row, session, key, tuids.get(session_key, set())):
-            close(session_key)
-    for open_key in list(current):
-        close(open_key)
-    unrecorded = sum(1 for length, was_recorded, reported in history
-                     if reported and length >= THRESHOLD and not was_recorded)
+            pos = placed.get(index)
+            if pos is None:
+                continue
+            run = latest.get(session_key)
+            if run is None or pos <= run[0]:
+                run = [0, 0.0, False]
+                latest[session_key] = run
+                history.append([session_key[1], run])
+            run[0], run[1] = pos, row["ts"]
+            if pos == THRESHOLD:
+                crossings.setdefault(session_key, []).append(run)
+        elif outcome == SHADOW and crossings.get(session_key):
+            crossings[session_key].pop()[2] = True
+    out: dict[tuple, list[int]] = {}
+    unrecorded = 0
+    for key, (length, ended, recorded) in history:
+        if since is not None and ended < since:
+            continue
+        out.setdefault(key, []).append(length)
+        if length >= THRESHOLD and not recorded:
+            unrecorded += 1
     return {"runs": out, "unrecorded": unrecorded, "no_session": no_session,
             "sessions_without_prompt": len(refusing - prompted)}
 
@@ -250,38 +309,16 @@ def _tail_lines(path: Path, end: int, deadline: float) -> Iterator[tuple[bytes, 
 
 def position(path: Path, sid: str, key: tuple, end: int, *, deadline: float | None = None) -> int | None:
     """This refusal's position in its session's run on `key`: the refusal is
-    the row ending at offset `end`. Counted backward until a boundary
-    (`is_boundary`) or the start of the log. None when the position is not
-    known exactly: the row at `end` is not that refusal, or the read was cut
-    by its cap or deadline first. Stops early once the position is past
-    THRESHOLD and returns THRESHOLD + 1 then, since nothing more is needed."""
+    the row ending at offset `end`. `_walk` over the bounded backward read,
+    each line parsed by `decision_row.parse_line` exactly as the report
+    parses it (reforge pass 1 #13). None when the position is not known
+    exactly: the row at `end` is not that refusal, or the read was cut by its
+    cap or deadline first. Stops early once the position is past THRESHOLD
+    and returns THRESHOLD + 1 then, since nothing more is needed."""
     deadline = time.monotonic() + SCAN_BUDGET_S if deadline is None else deadline
-    session = decision_row.digest(sid)
-    count, tuids, first = 0, set(), True
-    for line, complete in _tail_lines(path, end, deadline):
-        if complete:
-            return count or None
-        try:
-            row = json.loads(line)
-        except Exception:  # noqa: BLE001 -- a bad line is skipped
-            row = None
-        ok = _wellformed(row)
-        if first:
-            first = False
-            if not ok or row.get("session") != session or row.get("outcome") not in REFUSED \
-                    or _key(row) != key:
-                return None
-        if not ok:
-            continue
-        if is_boundary(row, session, key, tuids):
-            return count
-        if row.get("session") == session and row.get("outcome") in REFUSED and _key(row) == key:
-            count += 1
-            if row.get("tuid") is not None:
-                tuids.add(row["tuid"])
-            if count > THRESHOLD:
-                return count
-    return None
+    items = ((None, True) if complete else (decision_row.parse_line(line), False)
+             for line, complete in _tail_lines(path, end, deadline))
+    return _walk(items, decision_row.digest(sid), key, limit=THRESHOLD)
 
 
 def shadow_check(store: Path, sid: str, tool: str | None, mode: str | None, klass: str | None,
@@ -294,9 +331,15 @@ def shadow_check(store: Path, sid: str, tool: str | None, mode: str | None, klas
         if end is None or not sid or sid == NO_SESSION or not tool or not mode or not klass:
             return None
         path = store / "decisions.jsonl"
+        deadline = time.monotonic() + SCAN_BUDGET_S if deadline is None else deadline
         if position(path, sid, (tool, mode, klass), end, deadline=deadline) != THRESHOLD:
             return None
-        decision_row.append(path, decision_row.row(
-            SHADOW, tool=tool, mode=mode, klass=klass, sid=sid, tuid=None, reason=str(THRESHOLD)))
-        return THRESHOLD
+        # The deadline bounds the write as well as the read, and the row
+        # counts as written only when the append says so (reforge pass 1 #12).
+        if time.monotonic() >= deadline:
+            return None
+        written = decision_row.append(path, decision_row.row(
+            SHADOW, tool=tool, mode=mode, klass=klass, sid=sid, tuid=None, reason=str(THRESHOLD)),
+            regular_only=True)
+        return THRESHOLD if written is not None else None
     return None
