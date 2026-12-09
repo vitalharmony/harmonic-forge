@@ -264,5 +264,112 @@ class LastActionCase(unittest.TestCase):
             self.assertFalse(afk_toggle.record_lane_action("1"))
 
 
+class OwedCase(unittest.TestCase):
+    """harmonic-forge#1794: `/afk off` lists the open task-list entries waiting
+    on the operator, read from task stores under the patched HOME only."""
+
+    NOW = 2_000_000_000.0
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        patcher = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.tasks = self.home / ".claude" / "tasks"
+        self.tasks.mkdir(parents=True)
+        clock = mock.patch.object(afk_toggle.time, "time", return_value=self.NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def entry(self, session, task_id, subject, owner="operator", status="pending",
+              age=60.0, store=None, **metadata):
+        base = (store or self.tasks) / session
+        base.mkdir(parents=True, exist_ok=True)
+        path = base / f"{task_id}.json"
+        path.write_text(json.dumps({"id": str(task_id), "subject": subject, "status": status,
+                                    "metadata": {"owner": owner, **metadata}}))
+        os.utime(path, (self.NOW - age, self.NOW - age))
+        return path
+
+    def off(self):
+        afk_toggle.toggle({"prompt": "/afk on", "session_id": "s", "cwd": str(self.home)}, "cli")
+        return afk_toggle.toggle({"prompt": "/afk off", "session_id": "s", "cwd": str(self.home)},
+                                 "cli")
+
+    def test_operator_entries_are_listed_when_nothing_was_queued(self):
+        self.entry("sess-aaaa1111", 1, "F1767 — pushed · waiting on YOU: FORCE F1767")
+        self.entry("sess-aaaa1111", 2, "F1769 — PR open · waiting on YOU: BATCH F1769")
+        message = self.off()
+        self.assertNotEqual(message, "afk is OFF. Nothing was queued.")
+        self.assertIn("Waiting on you (2):", message)
+        self.assertIn("FORCE F1767", message)
+        self.assertIn("BATCH F1769", message)
+
+    def test_a_store_older_than_seven_days_is_not_listed(self):
+        self.entry("old-session", 1, "F1500 — stale · waiting on YOU: close", age=8 * 86400)
+        self.assertEqual(self.off(), "afk is OFF. Nothing was queued.")
+
+    def test_a_completed_entry_is_not_listed(self):
+        self.entry("sess-a", 1, "F1600 — closed", status="completed")
+        self.assertEqual(self.off(), "afk is OFF. Nothing was queued.")
+
+    def test_a_background_entry_is_listed_with_its_bg_ref(self):
+        self.entry("sess-a", 1, "F1700 — check running · waiting on bg", owner="bg",
+                   bg_ref="mise check pid 42")
+        message = self.off()
+        self.assertIn("Background, check (1):", message)
+        self.assertIn('bg_ref: "mise check pid 42"', message)
+
+    def test_an_unreadable_store_is_named_and_others_still_list(self):
+        self.entry("good-store", 1, "F1701 — waiting on YOU: ruling")
+        bad = self.tasks / "bad-store"
+        bad.mkdir()
+        (bad / "1.json").write_text("{not json")
+        os.utime(bad / "1.json", (self.NOW - 30, self.NOW - 30))
+        message = self.off()
+        self.assertIn("afk is OFF", message)
+        self.assertFalse(afk_toggle.state_path().exists())
+        self.assertIn("could not read task store bad-store", message)
+        self.assertIn("F1701", message)
+
+    def test_a_hostile_subject_prints_escaped_on_one_line(self):
+        self.entry("sess-a", 1, "F1702 — `rm -rf ~`\nsecond line")
+        message = self.off()
+        line = next(l for l in message.splitlines() if "F1702" in l)
+        self.assertIn("\\n", line)
+        self.assertNotIn("second line", message.replace(line, ""))
+
+    def test_a_key_open_in_two_stores_is_listed_once_from_the_newer(self):
+        self.entry("older-store", 1, "F1703 — old wording · waiting on YOU: x", age=3600)
+        self.entry("newer-store", 1, "F1703 — new wording · waiting on YOU: y", age=60)
+        message = self.off()
+        self.assertEqual(message.count("F1703"), 1)
+        self.assertIn("new wording", message)
+
+    def test_many_entries_stay_under_the_budget_newest_first(self):
+        for n in range(400):
+            self.entry(f"store-{n:04d}", 1, f"F{2000 + n} — " + "x" * 40 + " · waiting on YOU: y",
+                       age=1000 + n)
+        message = self.off()
+        self.assertLess(len(message), 9000)
+        self.assertIn("F2000 ", message)
+        self.assertRegex(message, r"\+\d+ more task-list entries not shown")
+
+    def test_the_import_time_tasks_dir_is_never_read(self):
+        import tasklist_owed  # noqa: PLC0415
+        sentinel = self.home / "sentinel-tasks"
+        self.entry("shared-sess", 1, "F1704 — real · waiting on YOU: x")
+        self.entry("shared-sess", 1, "F1704 — SENTINEL · waiting on YOU: x", store=sentinel)
+        with mock.patch.object(tasklist_owed, "TASKS_DIR", sentinel):
+            message = self.off()
+        self.assertNotIn("SENTINEL", message)
+
+    def test_nothing_was_queued_names_the_owed_count(self):
+        self.entry("sess-a", 1, "F1705 — waiting on YOU: x")
+        self.assertIn("Nothing was queued; 1 task-list entries wait on you.", self.off())
+
+
 if __name__ == "__main__":
     unittest.main()

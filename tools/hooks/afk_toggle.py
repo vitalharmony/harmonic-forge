@@ -16,7 +16,13 @@ inside a longer prompt, from a tool result or from a file changes nothing.
   operator's interactive `/afk off`. Interactively it then lists every line from every workspace, exactly once, as data
   (time, original cwd, JSON-escaped command), never as runnable shell. If the archive cannot be
   read it says afk is off and names the archive path. It says "STILL ON"
-  if the unlink fails.
+  if the unlink fails. Every interactive OFF result then lists the open
+  task-list entries owned by `operator`, and separately by `bg`, from the
+  session stores under `~/.claude/tasks/` written in the last 7 days, one
+  line per issue key (newest store wins), newest first, inside
+  `MESSAGE_BUDGET` (harmonic-forge#1794): the defer queue never holds an
+  operator-only step such as a FORCE or BATCH line, so a bare "Nothing was
+  queued" read as "nothing is owed".
 - `on` and `status` also need an interactive entrypoint (`_interactive`, as
   `auto_ae_toggle.py`). `on` writes `{"on": true, "since": <iso>}` atomically
   under the lock, in any LANE or none. `status` writes nothing.
@@ -203,7 +209,123 @@ def _interactive(entrypoint: str | None) -> bool:
     return entrypoint in _INTERACTIVE_ENTRYPOINTS
 
 
-def _off(payload: dict) -> str:
+#: harmonic-forge#1794: Claude Code caps a hook's `systemMessage` and
+#: `additionalContext` at 10,000 characters each and shows a file path plus a
+#: 2,000-character preview past it, so the whole `/afk off` message stays under this.
+MESSAGE_BUDGET = 9000
+OWED_OWNERS = ("operator", "bg")
+
+
+def _store_mtime(store: Path) -> float | None:
+    """The newest `*.json` mtime in one task store, read without parsing any entry."""
+    newest = None
+    for path in store.glob("*.json"):
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        newest = mtime if newest is None or mtime > newest else newest
+    return newest
+
+
+def _owed_entries(tasks_dir: Path, now: float) -> tuple[list[str], list[str], list[str]]:
+    """Operator lines, background lines and failure lines from the task stores
+    under `tasks_dir` written in the last `PRUNE_AFTER_DAYS` (harmonic-forge#1794).
+
+    Stores are read newest first; an issue key open in several stores (a
+    cleared-and-resumed session) is listed once, from the newest. `tasks_dir`
+    is always passed to `read_entries`: its default is bound to the real HOME
+    at import. Subjects and `bg_ref`s are data, printed JSON-escaped."""
+    try:
+        import tasklist_owed  # noqa: PLC0415
+    except Exception as exc:  # noqa: BLE001 - the toggle must still turn afk off
+        return [], [], [f"task lists not read: tasklist_owed unavailable ({type(exc).__name__})"]
+    window = tasklist_owed.PRUNE_AFTER_DAYS * 86400
+    stores = []
+    try:
+        candidates = [p for p in tasks_dir.iterdir() if p.is_dir()] if tasks_dir.is_dir() else []
+    except OSError as exc:
+        return [], [], [f"task lists not read: {tasks_dir} ({type(exc).__name__})"]
+    for store in candidates:
+        mtime = _store_mtime(store)
+        if mtime is not None and now - mtime <= window:
+            stores.append((mtime, store))
+    stores.sort(key=lambda item: item[0], reverse=True)
+    groups: dict[str, list[str]] = {owner: [] for owner in OWED_OWNERS}
+    failures: list[str] = []
+    seen: set[str] = set()
+    for _mtime, store in stores:
+        try:
+            entries = tasklist_owed.read_entries(store.name, tasks_dir)
+        except OSError as exc:
+            failures.append(f"could not read task store {store.name} ({type(exc).__name__})")
+            continue
+        for entry in sorted(entries, key=lambda e: e.get("_mtime", 0), reverse=True):
+            metadata = entry.get("metadata") or {}
+            owner = metadata.get("owner") if isinstance(metadata, dict) else None
+            if entry.get("status") not in tasklist_owed.OPEN_STATUSES or owner not in OWED_OWNERS:
+                continue
+            subject = str(entry.get("subject") or "")
+            ident = tasklist_owed.entry_key(entry) or f"subject:{subject}"
+            if ident in seen:
+                continue
+            seen.add(ident)
+            line = f"session {store.name[:8]}: {json.dumps(subject)}"
+            if owner == "bg":
+                line += f"; bg_ref: {json.dumps(metadata.get('bg_ref'))}"
+            groups[owner].append(line)
+    return groups["operator"], groups["bg"], failures
+
+
+def _with_owed(message: str, tasks_dir: Path, now: float) -> str:
+    """`message` (an OFF result) plus the task-list entries waiting on the
+    operator, inside `MESSAGE_BUDGET` (harmonic-forge#1794). Queue lines are
+    never dropped; owed lines are added until the next would cross the budget."""
+    try:
+        operator, background, failures = _owed_entries(tasks_dir, now)
+    except Exception as exc:  # noqa: BLE001 - the toggle must still turn afk off
+        return f"{message}\nTask lists not read ({type(exc).__name__})."
+    if not (operator or background or failures):
+        return message
+    if operator:
+        message = message.replace(
+            "Nothing was queued", f"Nothing was queued; {len(operator)} task-list entries wait on you", 1)
+    lines: list[str] = []
+    if operator:
+        lines.append(f"Waiting on you ({len(operator)}):")
+        lines.extend(operator)
+    if background:
+        lines.append(f"Background, check ({len(background)}):")
+        lines.extend(background)
+    lines.extend(failures)
+    room = MESSAGE_BUDGET - len(message) - 80  # 80: the `+N more` line
+    if room <= 0:
+        return (f"{message}\n{len(operator)} task-list entries wait on you, "
+                f"{len(background)} background; not shown (message budget).")
+    shown: list[str] = []
+    used = 0
+    for line in lines:
+        if used + len(line) + 1 > room:
+            break
+        shown.append(line)
+        used += len(line) + 1
+    hidden = len(lines) - len(shown)
+    if hidden:
+        shown.append(f"+{hidden} more task-list entries not shown")
+    return message + "\n" + "\n".join(shown)
+
+
+def _off(payload: dict, now: float | None = None) -> str:
+    """`_drain`'s result, plus the open task-list entries waiting on the
+    operator whenever afk is reported OFF (harmonic-forge#1794)."""
+    message = _drain(payload)
+    if message.startswith("afk is STILL ON"):
+        return message
+    tasks_dir = Path.home() / ".claude" / "tasks"
+    return _with_owed(message, tasks_dir, time.time() if now is None else now)
+
+
+def _drain(payload: dict) -> str:
     """One critical section: remove the state, then rename the whole queue
     (every workspace) to `drained-<UTC ts>.jsonl`. The rename is atomic, so
     each line is drained exactly once and nothing is truncated in place."""

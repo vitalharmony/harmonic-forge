@@ -16,7 +16,7 @@ The whole prompt, nothing else on the line:
 | Prompt | Effect |
 |---|---|
 | `/afk on` | Typed in Claude Code (Codex has no `/afk` hook). Turns afk on (interactive session, any lane or none): writes `~/.claude/state/afk/state.json`. |
-| `/afk off` | Turns it off, from any session, and lists every queued command from every workspace, exactly once, as data (time, cwd, JSON-escaped command) for the session to re-run, never as runnable shell, and moves the queue to a `drained-<UTC ts>.jsonl` archive. Says **STILL ON** if the state cannot be removed. |
+| `/afk off` | Turns it off, from any session, and lists every queued command from every workspace, exactly once, as data (time, cwd, JSON-escaped command) for the session to re-run, never as runnable shell, and moves the queue to a `drained-<UTC ts>.jsonl` archive. Then lists the open task-list entries waiting on the operator (owner `operator`), and those owned by a background job, from every session's task list written in the last 7 days, one line per issue (harmonic-forge#1794). Says **STILL ON** if the state cannot be removed. |
 | `/afk status` or `/afk` | Reports the state; writes nothing. |
 
 Anything else (prose around the command, tool output, a file) changes nothing.
