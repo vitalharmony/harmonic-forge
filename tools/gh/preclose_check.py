@@ -699,6 +699,50 @@ def require_mechanisms(findings: list) -> None:
                          + ", ".join(missing))
 
 
+def require_shadow_inputs(findings: list, prior: dict | None, head_sha: str, reforge: bool,
+                          reverify_path: str | None) -> None:
+    """harmonic-forge#1767: at completion, the stop-rule shadow gets the inputs
+    it decides on, or a stated reason each one is unavailable. Every survivor,
+    panel or cross-family, carries a well-formed `repro` or a non-empty
+    `repro_unavailable`, and a `threat` of good-faith or hostile-author. Every
+    anchor this epoch still owes (`preclose_passes.prior_blocking`) has a
+    `--reverify` entry at this head: a command with its exit status, or
+    `unavailable` with a reason. Refuses before anything is recorded."""
+    problems = []
+    for finding in surviving_findings(findings):
+        anchor = str(finding.get("anchor") or "<missing anchor>")
+        if not (preclose_passes._wellformed_repro(finding.get("repro"))
+                or preclose_passes.repro_unavailable(finding)):
+            problems.append(f"{anchor}: no repro {{command, reproduced, exit_status, ran_at_sha}} "
+                            "and no repro_unavailable reason")
+        if finding.get("threat") not in preclose_passes.THREAT_MODELS:
+            problems.append(f"{anchor}: threat is {finding.get('threat')!r}, not one of "
+                            f"{'|'.join(sorted(preclose_passes.THREAT_MODELS))}")
+    owed = preclose_passes.prior_blocking(prior, reforge)
+    if owed:
+        reverify = None
+        if reverify_path:
+            try:
+                reverify = json.loads(Path(reverify_path).read_text())
+            except (OSError, ValueError) as exc:
+                problems.append(f"--reverify {reverify_path} is unreadable: {exc}")
+            if reverify is not None and not isinstance(reverify, list):
+                problems.append(f"--reverify {reverify_path} is not a JSON list")
+                reverify = None
+        status = preclose_passes.reverify_status(reverify, head_sha)
+        missing = [anchor for anchor in owed if anchor not in status]
+        if missing:
+            problems.append(
+                f"--reverify has no entry at {head_sha[:12]} for {len(missing)} owed anchor(s): "
+                + ", ".join(repr(a) for a in missing)
+                + ". Give each {anchor, command, exit_status, head} (the finding's regression "
+                  "test, run at this head) or {anchor, unavailable: <reason>, head}")
+    if problems:
+        raise SystemExit("preclose-check: --complete: the stop-rule shadow's inputs are missing "
+                         "(harmonic-forge#1767). Nothing recorded.\n  "
+                         + "\n  ".join(problems))
+
+
 def require_wellformed_anchors(findings: list) -> None:
     """harmonic-forge#1047: a non-dismissed finding with a scenario and a
     non-empty anchor that is not one `file:line` token would be silently
@@ -1349,6 +1393,7 @@ def complete(args: argparse.Namespace) -> int:
     require_wellformed_anchors(findings)
     require_sources(findings)
     require_mechanisms(findings)
+    require_shadow_inputs(findings, prior, head_sha, reforge, getattr(args, "reverify", None))
     mechanisms = [preclose_passes.normalize_mechanism(finding["mechanism"])
                   for finding in surviving_findings(findings)]
     # harmonic-forge#1641: the gate is decided before the flag refusals, which
@@ -1792,8 +1837,11 @@ def main() -> None:
                              "so a printed command with a placeholder still parses.")
     parser.add_argument("--reverify",
                         help="With --complete/--post-verdict: JSON list of {anchor, command, "
-                             "exit_status, head} re-verifying prior blocking findings. Read only by "
-                             "the stop-rule shadow; a bad file never refuses (harmonic-forge#1189).")
+                             "exit_status, head} or {anchor, unavailable, head} re-verifying prior "
+                             "blocking or unknown findings. --complete refuses when an owed anchor "
+                             "has no entry at this head, or the file is unreadable while anchors "
+                             "are owed (harmonic-forge#1767); with --post-verdict it feeds only "
+                             "the stop-rule shadow and a bad file never refuses (harmonic-forge#1189).")
     parser.add_argument("--cross-family", action="store_true",
                         help="Operator asked for the cross-family branch (gate criterion 3).")
     parser.add_argument("--force", action="store_true",

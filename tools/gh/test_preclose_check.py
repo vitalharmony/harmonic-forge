@@ -42,8 +42,13 @@ def git(*args: str, cwd: Path) -> None:
     subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True)
 
 
+# harmonic-forge#1767: a survivor carries the shadow's inputs. reproduced=false
+# with good-faith classifies non-blocking, so ANCHORED adds nothing to
+# prior_blocking and a later pass owes no --reverify for it.
 ANCHORED = {"anchor": "scripts/x.py:12", "scenario": "input Y crashes at line 12",
-            "mechanism": "re-parsing shell text"}
+            "mechanism": "re-parsing shell text", "threat": "good-faith",
+            "repro": {"command": "python3 scripts/x.py Y", "reproduced": False, "exit_status": 0,
+                      "ran_at_sha": "0" * 40}}
 CROSS = "Red-team provenance: cross-family (codex / gpt-x) — 2 of 2 assumption(s) checked"
 NOT_TRIGGERED = "Red-team provenance: in-family only (claude-opus-5) — cross-family branch not triggered"
 FALLBACK = "Red-team provenance: in-family fallback (claude-opus-5) — status process-error"
@@ -263,8 +268,8 @@ class MalformedAnchorTests(ScratchRepo):
         self.commit("scripts/a.py")
         self.plan(tier="fast")
         self.complete([
-            {"anchor": "a.py:1-4", "scenario": "s", "mechanism": "m"},
-            {"anchor": "a.py:1-4 ", "scenario": "s", "mechanism": "m"},
+            {"anchor": "a.py:1-4", "scenario": "s", "mechanism": "m", "threat": "good-faith", "repro": {"command": "c", "reproduced": False, "exit_status": 0, "ran_at_sha": "0" * 40}},
+            {"anchor": "a.py:1-4 ", "scenario": "s", "mechanism": "m", "threat": "good-faith", "repro": {"command": "c", "reproduced": False, "exit_status": 0, "ran_at_sha": "0" * 40}},
             {"anchor": "a.py:1 / b.py:2", "scenario": "s", "dismissed": "duplicate"},
             {"anchor": "a.py:1 / b.py:2", "scenario": ""},
         ], not_triggered=True)
@@ -986,7 +991,9 @@ class FindingSourceTests(ScratchRepo):
     reads every source."""
 
     XF = {"anchor": "scripts/y.py:7", "scenario": "input Z loses the write at line 7",
-          "mechanism": "the unlocked rename", "source": "cross-family"}
+          "mechanism": "the unlocked rename", "source": "cross-family",
+          # harmonic-forge#1767: a cross-family survivor's brief carries no repro.
+          "threat": "hostile-author", "repro_unavailable": "the cross-family brief asks for none"}
 
     def _stored(self) -> dict:
         return json.loads(next(preclose.receipt_dir().glob("*.json")).read_text())

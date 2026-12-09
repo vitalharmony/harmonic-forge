@@ -28,6 +28,11 @@ def finding(repro=None, threat=None, anchor="tools/x.py:1"):
     return out
 
 
+def recordable(f: dict) -> dict:
+    """harmonic-forge#1767: --complete needs a repro or a stated reason."""
+    return f if "repro" in f else {**f, "repro_unavailable": "not runnable in the test"}
+
+
 REPRODUCED = {"command": "t", "reproduced": True, "exit_status": 1, "ran_at_sha": "a"}
 NOT_REPRODUCED = {"command": "t", "reproduced": False, "exit_status": 1, "ran_at_sha": "a"}
 
@@ -273,7 +278,7 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
         return passes.current(passes.history(self.receipt()))[-1]
 
     def test_hostile_survivor_is_recorded_as_blocking(self):  # TC 1c
-        code, out = self.complete_with([finding(threat="hostile-author")],
+        code, out = self.complete_with([recordable(finding(threat="hostile-author"))],
                                        threat_model="hostile-author")
         self.assertEqual(code, 0)
         self.assertEqual(self.last_entry()["hostile_blocking"], ["tools/x.py:1"])
@@ -282,13 +287,21 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
         self.assertIn("tools/x.py:1", passes.close_refusal(self.receipt()))
 
     def test_untagged_survivor_blocks_on_a_hostile_pass(self):  # TC 1d
-        self.complete_with([finding(anchor="a.py:1"), finding(threat="mystery", anchor="b.py:2"),
-                            finding(threat="good-faith", anchor="c.py:3")],
-                           threat_model="hostile-author")
-        self.assertEqual(self.last_entry()["hostile_blocking"], ["a.py:1", "b.py:2"])
+        # harmonic-forge#1767: --complete now refuses an untagged or unknown tag
+        # before recording, naming each; hostile_block still blocks them.
+        found = [recordable(finding(anchor="a.py:1")),
+                 recordable(finding(threat="mystery", anchor="b.py:2")),
+                 recordable(finding(threat="good-faith", anchor="c.py:3"))]
+        code, _out = self.complete_with(found, threat_model="hostile-author")
+        self.assertIn("a.py:1: threat is None", str(code))
+        self.assertIn("b.py:2: threat is 'mystery'", str(code))
+        self.assertNotIn("c.py:3", str(code))
+        self.assertEqual(self.receipt(), {})
+        self.assertEqual(passes.hostile_block(found, "hostile-author"), ["a.py:1", "b.py:2"])
 
     def test_good_faith_pass_never_blocks(self):  # TC 1e
-        self.complete_with([finding(threat="hostile-author"), finding(anchor="b.py:2")],
+        self.complete_with([recordable(finding(threat="hostile-author")),
+                            recordable(finding(threat="good-faith", anchor="b.py:2"))],
                            threat_model="good-faith")
         self.assertEqual(self.last_entry()["hostile_blocking"], [])
         self.assertIsNone(passes.close_refusal(self.receipt()))
@@ -299,7 +312,7 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
         self.assertIsNone(passes.close_refusal(self.receipt()))
 
     def test_forced_rerecord_with_dismissal_clears_the_block(self):  # TC 1j
-        survivor = finding(threat="hostile-author")
+        survivor = recordable(finding(threat="hostile-author"))
         self.complete_with([survivor], threat_model="hostile-author")
         self.assertIsNotNone(passes.close_refusal(self.receipt()))
         dismissed = {**survivor, "dismissed": "operator ruled: not reachable"}
@@ -310,10 +323,84 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
                                         threat_model="hostile-author")
         self.assertNotEqual(code, 0)
         self.assertIsNotNone(passes.close_refusal(self.receipt()))
+        # harmonic-forge#1767: the first pass left the anchor UNKNOWN (no repro),
+        # so the re-record owes a --reverify entry for it at this head.
+        reverify = Path(tempfile.mkdtemp()) / "reverify.json"
+        reverify.write_text(json.dumps([{"anchor": "tools/x.py:1", "head": self.head(),
+                                         "unavailable": "dismissed by operator ruling"}]))
         with mock.patch.object(preclose, "emit_force"):
-            code, _out = self.complete_with([dismissed], force=True, threat_model="hostile-author")
+            code, _out = self.complete_with([dismissed], force=True, threat_model="hostile-author",
+                                            reverify=str(reverify))
         self.assertEqual(code, 0)
         self.assertIsNone(passes.close_refusal(self.receipt()))
+
+    # ---- harmonic-forge#1767: the shadow's inputs are required at --complete
+
+    def head(self) -> str:
+        import subprocess  # noqa: PLC0415
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
+
+    def test_tc1_survivor_without_repro_refuses_and_records_nothing(self):
+        code, _out = self.complete_with([finding(threat="good-faith")])
+        self.assertIn("tools/x.py:1: no repro", str(code))
+        self.assertEqual(self.receipt(), {})
+
+    def test_tc1_dismissed_survivor_needs_neither(self):
+        code, _out = self.complete_with([{**FINDING, "dismissed": "duplicate"}])
+        self.assertEqual(code, 0)
+
+    def test_tc3_repro_unavailable_records_unknown_with_its_reason(self):
+        code, _out = self.complete_with([recordable(finding(threat="good-faith"))])
+        self.assertEqual(code, 0)
+        shadow = self.last_shadow()
+        self.assertEqual(shadow["rule_version"], 2)
+        self.assertIn({"anchor": "tools/x.py:1", "class": "unknown", "why": "repro-unavailable"},
+                      shadow["reasons"])
+
+    def _blocking_first_pass(self):
+        code, _out = self.complete_with([finding(threat="good-faith", repro=REPRODUCED)])
+        self.assertEqual(code, 0)
+        self.commit("tools/y.py")
+
+    def test_tc2_pass_two_owes_reverify_for_each_prior_anchor(self):
+        self._blocking_first_pass()
+        code, _out = self.complete_with([])
+        self.assertIn("'tools/x.py:1'", str(code))
+        self.assertEqual(self.receipt()["pass_count"], 1)
+
+    def test_tc2_an_entry_for_another_head_does_not_count(self):
+        self._blocking_first_pass()
+        path = Path(tempfile.mkdtemp()) / "reverify.json"
+        path.write_text(json.dumps([{"anchor": "tools/x.py:1", "command": "t", "exit_status": 0,
+                                     "head": "f" * 40}]))
+        code, _out = self.complete_with([], reverify=str(path))
+        self.assertIn("'tools/x.py:1'", str(code))
+
+    def test_tc2_an_entry_at_this_head_records_and_reverifies(self):
+        self._blocking_first_pass()
+        path = Path(tempfile.mkdtemp()) / "reverify.json"
+        path.write_text(json.dumps([{"anchor": "tools/x.py:1", "command": "t", "exit_status": 0,
+                                     "head": self.head()}]))
+        code, _out = self.complete_with([], reverify=str(path))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.last_shadow()["decision"], "ACCEPT")
+
+    def test_tc3_an_unavailable_reverify_records_unknown(self):
+        self._blocking_first_pass()
+        path = Path(tempfile.mkdtemp()) / "reverify.json"
+        path.write_text(json.dumps([{"anchor": "tools/x.py:1", "unavailable": "no runner",
+                                     "head": self.head()}]))
+        code, _out = self.complete_with([], reverify=str(path))
+        self.assertEqual(code, 0)
+        self.assertIn({"anchor": "tools/x.py:1", "class": "unknown", "why": "reverify-unavailable"},
+                      self.last_shadow()["reasons"])
+
+    def test_tc2_unparseable_reverify_refuses_when_anchors_are_owed(self):
+        self._blocking_first_pass()
+        path = Path(tempfile.mkdtemp()) / "reverify.json"
+        path.write_text("{not json")
+        code, _out = self.complete_with([], reverify=str(path))
+        self.assertIn("is unreadable", str(code))
 
     def test_one_shadow_event_per_decision(self):
         with mock.patch.object(preclose, "emit_shadow") as emitted:
@@ -547,3 +634,68 @@ class ReportTests(unittest.TestCase):  # AC5
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShadowInputsUnit(unittest.TestCase):
+    """harmonic-forge#1767: require_shadow_inputs and its one matcher."""
+
+    def owed(self, anchors, *, post=False):
+        reasons = [{"anchor": a, "class": "unknown", "why": "no-repro"} for a in anchors]
+        if post:
+            return {"pass_history": [], "post_verdict_check": {"stop_rule_shadow": {"reasons": reasons}}}
+        return {"pass_history": [{"stop_rule_shadow": {"reasons": reasons}}]}
+
+    def test_tc5_cross_family_survivor_needs_repro_or_reason(self):
+        xf = {**FINDING, "source": "cross-family", "threat": "good-faith"}
+        with self.assertRaises(SystemExit) as refused:
+            preclose.require_shadow_inputs([xf], None, "h" * 40, False, None)
+        self.assertIn("no repro", str(refused.exception.code))
+        preclose.require_shadow_inputs([{**xf, "repro_unavailable": "brief asks for none"}],
+                                       None, "h" * 40, False, None)
+
+    def test_tc5_an_invalid_threat_tag_refuses(self):
+        bogus = {**FINDING, "threat": "bogus", "repro_unavailable": "r"}
+        with self.assertRaises(SystemExit) as refused:
+            preclose.require_shadow_inputs([bogus], None, "h" * 40, False, None)
+        self.assertIn("threat is 'bogus'", str(refused.exception.code))
+
+    def test_tc2_reforge_first_pass_owes_nothing(self):
+        with mock.patch.object(passes, "current", side_effect=lambda h: h):
+            preclose.require_shadow_inputs([], self.owed(["a.py:1"]), "h" * 40, True, None)
+
+    def test_tc2_carried_post_verdict_anchors_are_owed(self):
+        with self.assertRaises(SystemExit) as refused:
+            preclose.require_shadow_inputs([], self.owed(["p.py:1"], post=True), "h" * 40, False, None)
+        self.assertIn("'p.py:1'", str(refused.exception.code))
+
+    def test_tc2_trailing_space_anchor_matches_its_entry(self):
+        head = "h" * 40
+        path = Path(tempfile.mkdtemp()) / "reverify.json"
+        path.write_text(json.dumps([{"anchor": "a.py:1-4 ", "command": "t", "exit_status": 1,
+                                     "head": head}]))
+        with mock.patch.object(passes, "current", side_effect=lambda h: h):
+            preclose.require_shadow_inputs([], self.owed(["a.py:1-4 "]), head, False, str(path))
+
+    def test_reverify_status_ranks_passed_over_failed_over_unavailable(self):
+        head = "h" * 40
+        entries = [{"anchor": "a", "unavailable": "r", "head": head},
+                   {"anchor": "a", "command": "t", "exit_status": 0, "head": head},
+                   {"anchor": "a", "command": "t", "exit_status": 1, "head": head},
+                   {"anchor": "b", "command": "t", "exit_status": True, "head": head},
+                   {"anchor": "c", "command": "t", "exit_status": 0, "head": "other"}]
+        self.assertEqual(passes.reverify_status(entries, head), {"a": "passed"})
+
+
+class UnknownSplitTests(unittest.TestCase):
+    def test_tc4_unknown_reasons_split_by_rule_version(self):
+        table = [{"entries": [
+            {"stop_rule_shadow": {"decision": "UNKNOWN", "reasons": [
+                {"anchor": "a", "class": "unknown", "why": "no-repro"},
+                {"anchor": None, "class": "unknown", "why": "unknown-threat-model:x"}]}},
+            {"stop_rule_shadow": {"decision": "UNKNOWN", "rule_version": 2, "reasons": [
+                {"anchor": "a", "class": "unknown", "why": "repro-unavailable"},
+                {"anchor": "b", "class": "reverified", "why": "passing-reverify"}]}},
+            {"stop_rule_shadow": {"decision": "ACCEPT", "rule_version": 2, "reasons": []}}]}]
+        self.assertEqual(report.unknown_reasons(table),
+                         {"1": {"no-repro": 1, "unknown-threat-model": 1},
+                          "2": {"repro-unavailable": 1}})
