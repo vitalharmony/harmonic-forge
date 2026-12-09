@@ -2854,8 +2854,8 @@ hooks = [
 id = "R-0419"
 file = "rules/universal-lane1.md"
 anchor = "verification-standard"
-statement = "Before a gated or irreversible step, Lane 1 confirms each of its requirements with a read-only probe; an unconfirmable requirement means the step does not run, and a refusal from an unprobed step is captured as a protocol failure."
-text_sha = "40ffb7709bb9edf1"
+statement = "Before a gated or irreversible step, Lane 1 confirms each of its requirements with a read-only probe; an unconfirmable requirement means the step does not run, and a refusal from an unprobed step means the probe was skipped: fix the command and probe before rerunning, without capturing a hook's refusal of the session's own command (R-0432)."
+text_sha = "da25a57d00ab7a0e"
 hooks = []
 
 [[rule]]
@@ -2942,8 +2942,8 @@ hooks = []
 id = "R-0432"
 file = "rules/universal-agent.md"
 anchor = "protocol-failures-are-captured-at-once"
-statement = "The moment a protocol failure is noticed, or the operator names one (a hook denial counts), the session invokes the protocol-failure skill in the same turn without asking first, and records only through that skill's own command, never a capture_failure.py call composed outside it (harmonic-forge#1390)."
-text_sha = "142e8b50566be5ba"
+statement = "The moment a protocol failure is noticed, or the operator names one (a hook denial counts, except a hook or precheck refusing a command the session itself composed, which it fixes silently), the session invokes the protocol-failure skill in the same turn without asking first, and records only through that skill's own command, never a capture_failure.py call composed outside it (harmonic-forge#1390)."
+text_sha = "33ea67319579cfa7"
 hooks = []
 
 [[rule]]
@@ -3034,4 +3034,28 @@ file = "3-lane-protocol.md"
 anchor = "Long waits run in the background"
 statement = "In addition to R-0413, a task-list entry is deleted in the same turn it is completed, whether after tasklist_hold.py rule 1's closed rename or under a PARK grant, and a non-issue entry is deleted when its work is done; the list shows open work only (harmonic-forge#1716)."
 text_sha = "33faf193a3cad978"
+hooks = []
+
+[[rule]]
+id = "R-0444"
+file = "rules/universal-claude.md"
+anchor = "tool-use-safeguards"
+statement = "Claude Code waits run in the background, never as a foreground sleep or until poll; the session ends its turn and acts on the completion notice, and a Stop block on the wait sets the entry pending with its bg owner and one line naming the job; Codex keeps R-0376's foreground poll (harmonic-forge#1766)."
+text_sha = "27b9184bb9040d86"
+hooks = []
+
+[[rule]]
+id = "R-0445"
+file = "3-lane-protocol.md"
+anchor = "HITL Gate Language"
+statement = "A Lane 3 spec or gate turn ends with its status token and the issue link, with no question, decision list or operator next action; anything Lane 1 must act on goes in the posted comment; R-0208's no-belt relay line is the one exception (harmonic-forge#1766)."
+text_sha = "901b1740b249ab27"
+hooks = []
+
+[[rule]]
+id = "R-0446"
+file = "rules/universal-claude.md"
+anchor = "tool-use-safeguards"
+statement = "A message that opens with a clock time starts at that time: the session starts one timeout-bounded background wait, replies with the start time and wait id, does nothing else from the message, and never answers with clock readings (harmonic-forge#1766)."
+text_sha = "6365db9d63fa27f5"
 hooks = []

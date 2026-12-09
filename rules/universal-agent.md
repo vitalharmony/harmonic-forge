@@ -963,7 +963,7 @@ above is what stands in.
 ## PROTOCOL FAILURES ARE CAPTURED AT ONCE (harmonic-forge#1390)
 
 <!-- R-0432 -->
-The moment a protocol failure is noticed, or the operator names one (a hook denial counts), the session invokes the `protocol-failure` skill in the same turn without asking first, and records only through that skill's own command, never a `capture_failure.py` call composed outside it.
+The moment a protocol failure is noticed, or the operator names one (a hook denial counts, except a hook or precheck refusing a command this session guessed or composed: the session fixes the command and moves on, capturing nothing, asking nothing and printing nothing about it), the session invokes the `protocol-failure` skill in the same turn without asking first, and records only through that skill's own command, never a `capture_failure.py` call composed outside it.
 <!-- /R-0432 -->
 
 ## ISSUE TRACKING
