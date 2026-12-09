@@ -749,6 +749,25 @@ class OneShotBudgetCalls1797(unittest.TestCase):
 
     def test_bash_c_is_left_to_the_reparse(self):
         self.assertIsNotNone(hook.decide('bash -c "' + self.XF + ' | head"'))
+        # The guard itself: `-c`'s argument is a command string, not a script path,
+        # so gate_of never reads it as the program (the reparse handles it).
+        self.assertIsNone(hook.gate_of(["bash", "-c", "tools/lane/cross_family_call.sh"]))
+
+    def test_p1_shell_option_values_are_not_the_script(self):
+        for opts in ("-o pipefail", "-euo pipefail", "-O extglob", "+o posix",
+                     "--rcfile /dev/null", "--init-file r", "-x -o pipefail"):
+            with self.subTest(opts=opts):
+                self.assertIsNotNone(hook.decide(f"bash {opts} {self.XF} | tee e.json | head -c 300"))
+
+    def test_p1_shell_flag_without_value_still_finds_the_script(self):
+        self.assertIsNotNone(hook.decide(f"bash -x --norc {self.XF} | head"))
+        self.assertIsNone(hook.decide("bash -o pipefail other.sh | head"))
+
+    def test_p1_source_and_dot_are_unwrapped(self):
+        for runner in ("source", "."):
+            with self.subTest(runner=runner):
+                self.assertIsNotNone(hook.decide(f"{runner} {self.XF} | head -c 300"))
+                self.assertIsNone(hook.decide(f"{runner} other.sh | head"))
 
 
 if __name__ == "__main__":
