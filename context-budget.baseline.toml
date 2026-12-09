@@ -9,16 +9,16 @@
 # `bytes` are re-measured here, not copied. An entry that does not
 # match the real delta fails the check.
 
-total_bytes = 45456
+total_bytes = 46320
 ceiling_bytes = 48000
 target_bytes = 24000
 outside_files = ["~/.claude/CLAUDE.md", "~/Harmonic_Projects/operator-memory/MEMORY.md"]
 
 [files]
-".claude/rules/lane-shorthand.md" = 18351
-"CLAUDE.md" = 865
-"~/.claude/CLAUDE.md" = 6782
-"~/Harmonic_Projects/operator-memory/MEMORY.md" = 19458
+".claude/rules/lane-shorthand.md" = 21128
+"CLAUDE.md" = 889
+"~/.claude/CLAUDE.md" = 6955
+"~/Harmonic_Projects/operator-memory/MEMORY.md" = 17348
 
 [[increase]]
 date = "2026-09-09"

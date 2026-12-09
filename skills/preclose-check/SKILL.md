@@ -16,7 +16,7 @@ and summarizes is still self-grading with one level of indirection. Say so in
 the report; never let the output read as an authorization. **Closure
 authority is unchanged: only the operator's explicit `Close H<N>` /
 `Close F<N>`.** This skill takes no closing action of its own. Under an IMC
-waiver (`rules/lane-shorthand.md` R-0384) the closure authority is the
+waiver (`rules/lane-tooling-reference.md` R-0384) the closure authority is the
 operator's `IMC` line, never this check's output; on such an issue the
 cross-family gate is forced, and `--force`, `--allow-dirty`, `--reforge`,
 `--cluster-verdict --force`, `--not-triggered` and the in-family fallback
@@ -260,7 +260,7 @@ records PATCH; REFORGE refuses an ordinary pass and proceeds only under the
 operator's `--force --reforge`, which starts a new epoch. An unresolved
 cluster may be bypassed by the operator's `--force` (with or without
 `--reforge`). Each override needs the operator's FORCE grant of its own
-mode (`rules/lane-shorthand.md` § FORCE, R-0418): `FORCE <KEY>: …` for
+mode (`rules/lane-tooling-reference.md` § FORCE, R-0418): `FORCE <KEY>: …` for
 `--force`, `FORCE <KEY> reforge <sha>: …` for `--force --reforge`, and
 `FORCE <KEY> cluster: …` for `--cluster-verdict --force`. The cluster and verdict survive planned and completed receipt
 writes and do not count as a pass. An issue takes at most two reforge

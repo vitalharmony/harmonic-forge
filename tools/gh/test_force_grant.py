@@ -410,7 +410,9 @@ class RuleTableTests(unittest.TestCase):
     def test_the_force_table_names_every_grant_mode(self):
         import re  # noqa: PLC0415
         text = (HERE.parent.parent / "rules" / "lane-shorthand.md").read_text(encoding="utf-8")
-        section = text.split("## `FORCE`", 1)[1].split("<!-- R-0418 -->", 1)[0]
+        # harmonic-forge#1775: R-0418 moved to lane-tooling-reference.md; the
+        # table stays here as grammar and ends where the Meaning paragraph starts.
+        section = text.split("## `FORCE`", 1)[1].split("\nMeaning:", 1)[0]
         count = re.search(r"\b(\w+) modes:", section)
         self.assertIsNotNone(count, "the FORCE section no longer says how many modes")
         self.assertEqual(self.COUNTS.get(count.group(1).lower()), len(G._AUTHORIZES))

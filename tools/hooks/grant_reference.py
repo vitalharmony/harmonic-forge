@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""UserPromptSubmit hook: a typed grant line gets its keyword's mechanism text
+(harmonic-forge#1775).
+
+`rules/lane-shorthand.md` loads in every session, so it keeps only each grant
+keyword's grammar (heading, Grammar, Direction, Meaning, the FORCE and UI line
+tables, R-0117 and R-0118). The rest of each section lives in
+`rules/lane-tooling-reference.md` under the same heading, which no session
+loads. When the prompt's first line is a grant line, this hook returns that
+keyword's section as its own `additionalContext`.
+
+Why a separate hook and not `expand_lane_shorthand.py`'s output (operator
+ruling on the pitch-inspection, decision 2): Claude Code caps each hook's
+`additionalContext` string at 10,000 characters and replaces a longer one with
+a short preview. That hook's string already carries the R-0212 live issue
+re-read, which alone can pass the cap, so text appended there would not reach
+the model. Here the string is this hook's alone and is kept under `BUDGET`.
+
+Recognition reuses `expand_lane_shorthand.py`'s own line patterns (and
+`scan_grant.LINE_RE` for SCAN), read from the prompt's first non-blank line
+only, unindented and uppercase -- the placement those authorizers honor. A
+keyword on a later line, indented, quoted or in lowercase prose returns
+nothing. `BATCH ... IMC ...` returns both sections, BATCH first.
+
+Never raises and writes nothing: an unreadable reference file or a missing
+section becomes one line saying so; any other failure prints nothing. The
+grant itself is written by `expand_lane_shorthand.py`, which this hook does
+not touch, so a failure here never costs the operator a grant.
+
+Known gap (operator ruling, decision 4): the text arrives once, on the prompt
+that typed the line, so a `/clear` or `/compact` while the grant is live drops
+it; harmonic-forge#1776's session-start digest covers that.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REFERENCE_PATH = HERE.parents[1] / "rules" / "lane-tooling-reference.md"
+REFERENCE_NAME = "rules/lane-tooling-reference.md"
+
+#: Under Claude Code's 10,000-character cap on one hook's additionalContext.
+BUDGET = 9500
+
+HEADER = "Grant mechanism for the line you typed (harmonic-forge#1775), from " + REFERENCE_NAME + ":"
+
+
+def _recognizers():
+    """`(expand_lane_shorthand, scan_grant)`: the patterns the authorizers use."""
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import expand_lane_shorthand  # noqa: PLC0415
+    import scan_grant  # noqa: PLC0415
+
+    return expand_lane_shorthand, scan_grant
+
+
+def first_line(prompt: str) -> str:
+    """The prompt's first non-blank line, as the authorizers read it."""
+    return next((text for text in prompt.splitlines() if text.strip()), "")
+
+
+def keywords(prompt: str) -> list[str]:
+    """The grant keywords the prompt's first line types, in output order."""
+    line = first_line(prompt)
+    if not line or line[0] in " \t":
+        return []
+    els, scan_grant = _recognizers()
+    batch = els._BATCH_RE.match(line)
+    if batch:
+        rest = line[batch.end():]
+        if not els._BATCH_KEY_RE.search(rest):
+            return []
+        return ["BATCH", "IMC"] if els._IMC_RE.search(rest) else ["BATCH"]
+    if els._FORCE_RE.match(line):
+        return ["FORCE"]
+    if els._PARK_RE.match(line):
+        return ["PARK"]
+    if els._UI_DROP_RE.match(line) or els._UI_RE.match(line):
+        return ["UI"]
+    if scan_grant.LINE_RE.match(line):
+        return ["SCAN"]
+    return []
+
+
+def _sections(text: str) -> dict[str, str]:
+    """`{KEY: section text, heading included}` for every `## `KEY`` heading."""
+    out: dict[str, str] = {}
+    heads = list(re.finditer(r"^## `([A-Z]+)`.*$", text, re.MULTILINE))
+    for head in heads:
+        rest = re.search(r"^## ", text[head.end():], re.MULTILINE)
+        end = head.end() + rest.start() if rest else len(text)
+        out.setdefault(head.group(1), text[head.start():end].strip())
+    return out
+
+
+def _unavailable(key: str, reason: str) -> str:
+    return f"{key} mechanism text unavailable ({REFERENCE_NAME}: {reason})"
+
+
+def build_context(prompt: str, reference_path: Path | None = None, budget: int = BUDGET) -> str:
+    """The additionalContext for `prompt`, or "" when its first line is no grant line."""
+    keys = keywords(prompt)
+    if not keys:
+        return ""
+    path = reference_path if reference_path is not None else REFERENCE_PATH
+    try:
+        found = _sections(path.read_text(encoding="utf-8"))
+        read_error = None
+    except (OSError, UnicodeDecodeError) as exc:
+        found, read_error = {}, getattr(exc, "strerror", None) or type(exc).__name__
+    parts = [HEADER]
+    for key in keys:
+        if read_error is not None:
+            parts.append(_unavailable(key, read_error))
+            continue
+        section = found.get(key)
+        if section is None:
+            parts.append(_unavailable(key, f"no ## `{key}` section"))
+            continue
+        heading = section.split("\n", 1)[0]
+        if len("\n\n".join([*parts, section])) >= budget:
+            parts.append(f"{key} mechanism text cut for size (this hook's {budget}-character "
+                         f"budget): read {REFERENCE_NAME} § {heading.removeprefix('## ')}")
+            continue
+        parts.append(section)
+    context = "\n\n".join(parts)
+    return context if len(context) < budget else context[:budget - 1]
+
+
+def main() -> None:
+    try:
+        payload = json.load(sys.stdin)
+        prompt = payload.get("prompt", "") if isinstance(payload, dict) else ""
+        if not isinstance(prompt, str) or not prompt:
+            return
+        context = build_context(prompt)
+    except Exception:  # noqa: BLE001 -- never cost the operator a prompt
+        return
+    if context:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                 "additionalContext": context}}))
+
+
+if __name__ == "__main__":
+    main()

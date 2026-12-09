@@ -5,7 +5,7 @@ description: "Run a bounded gh list scan (every open issue, open PR, a milestone
 
 # Bounded scan (harmonic-forge#1363)
 
-The protection is the tool and the grant, not this page. `rules/lane-shorthand.md`
+The protection is the tool and the grant, not this page. `rules/lane-tooling-reference.md`
 § SCAN (R-0427) is the authority.
 
 ## When to ask

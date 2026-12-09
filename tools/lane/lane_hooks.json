@@ -266,6 +266,11 @@
           },
           {
             "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/grant_reference.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "f=\"@FORGE_ROOT@/tools/hooks/auto_ae_toggle.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 10
           },
