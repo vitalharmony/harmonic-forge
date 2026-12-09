@@ -105,13 +105,13 @@ def required(env: dict[str, str]) -> bool:
 
 
 def targets(command: str, cwd: str | None) -> list[tuple[str, int, str]]:
-    """`(repo, number, kind)` for every close and merge in `command` that
-    `batch_gate` binds: `batch_auth.closed_keys`'s issue closes, and each
-    `gh pr merge <N>` whose repo is named (`-R`/`--repo`) or resolves from
-    `cwd`, in a home repo. Anything else binds nothing."""
-    import shlex  # noqa: PLC0415
-
+    """`(repo, number, kind)` for every close and merge in `command` that the
+    shared classifier binds (`gh_argv_adapters.classify`, the grammar the shim's
+    gate reads), whose number is written as a literal argument (a URL target is
+    retyped, AC5), and whose repo is named or resolves from `cwd` to a home
+    project. Anything else binds nothing."""
     import batch_auth  # noqa: PLC0415
+    import gh_argv_adapters  # noqa: PLC0415
     import manifest_scope  # noqa: PLC0415 - tools/onboard, on the path batch_auth sets
     try:
         segments = batch_auth.command_segments(command)
@@ -121,28 +121,17 @@ def targets(command: str, cwd: str | None) -> list[tuple[str, int, str]]:
     resolved: list[str | None] = []
     for raw in segments:
         tokens = batch_auth.strip_invocation_prefix(raw)
-        # Only the literal `gh issue close <N>` / `gh pr merge <N>` forms bind: a
-        # URL target or an issue REST mutation is retyped (AC5), never ticketed.
-        literal = len(tokens) >= 4 and tokens[0] == "gh" and tokens[3].isdigit()
-        if not literal:
+        result = gh_argv_adapters.classify(list(tokens))
+        if result.outcome != gh_argv_adapters.BOUND or result.kind not in ("issue", "pr"):
             continue
-        if tokens[1:3] == ["issue", "close"]:
-            found += [(repo, number, "issue")
-                      for _key, repo, number in batch_auth.closed_keys(shlex.join(raw), cwd)]
+        number = str(result.number or "")
+        if not number.isdigit() or number not in tokens:
             continue
-        if tokens[1:3] != ["pr", "merge"]:
-            continue
-        info = batch_auth.classify_pr_merge(tokens)
-        if info is None or not info[1]:
-            continue
-        named = batch_auth._advisory_repo_target(tokens)
-        if named is batch_auth.AMBIGUOUS or any(t.startswith("--hostname") for t in tokens):
-            continue
-        repo = named
+        repo = result.repo
         if repo is None:
             if not resolved:
                 resolved.append(batch_auth.cwd_repo(cwd))
             repo = resolved[0]
         if repo and manifest_scope.home_project(repo) is not None:
-            found.append((repo, int(info[1]), "pr"))
+            found.append((repo, int(number), result.kind))
     return found
