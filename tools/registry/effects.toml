@@ -515,7 +515,7 @@ path = "tools/gh/projects_token.py"
   name = "migrate <slot>..."
   match = ["migrate"]
   class = "shared-state"
-  gap = "moves a gh-accounts slot's oauth_token into its bare 0600 token file and rewrites its hosts.yml; idempotent, refuses a conflict (harmonic-forge#1577)"
+  gap = "moves a gh account slot's oauth_token into its bare 0600 token file and rewrites its hosts.yml; idempotent, refuses a conflict (harmonic-forge#1577)"
   cite = ["tools/gh/projects_token.py:230-277", "tools/gh/projects_token.py:281"]
 
 [[tool]]
