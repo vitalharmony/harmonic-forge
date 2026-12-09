@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -60,8 +62,13 @@ def mark(payload: dict) -> None:
 
     if gate_receipt._test_targets_real_store():  # harmonic-forge#1555: a test never writes the real store
         return
-    decision_row.append(gate_receipt.store_dir() / "decisions.jsonl",
-                        decision_row.row("prompt", sid=sid, tuid=None, reason=classify(prompt)))
+    log = gate_receipt.store_dir() / "decisions.jsonl"
+    # A log path that exists but is not a regular file (a FIFO) would block
+    # the append, and the prompt with it (harmonic-forge#1770 pass 1).
+    with contextlib.suppress(OSError):
+        if not stat.S_ISREG(os.lstat(log).st_mode):
+            return
+    decision_row.append(log, decision_row.row("prompt", sid=sid, tuid=None, reason=classify(prompt)))
 
 
 def main() -> int:

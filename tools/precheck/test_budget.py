@@ -96,7 +96,7 @@ class ShadowCheck(StoreCase):
         self.assertIsNone(self.refuse())
         shadows = self.shadows()
         self.assertEqual(len(shadows), 1)
-        self.assertEqual(shadows[0]["reason"], "3")
+        self.assertRegex(shadows[0]["reason"], r"^3@[0-9.]+$")
         self.assertIsNone(shadows[0]["tuid"])
         self.assertEqual(shadows[0]["session"], decision_row.digest(SESSION))
 
@@ -192,7 +192,7 @@ class GateSites(GateCase):
                 self.assertIsNotNone(R.consume(KILL, argv, cwd=self.repo))
         shadows = self.shadows()
         self.assertEqual(len(shadows), 1)
-        self.assertEqual(shadows[0]["reason"], "3")
+        self.assertRegex(shadows[0]["reason"], r"^3@[0-9.]+$")
 
     def test_a_raising_check_still_refuses_at_the_backstop(self) -> None:
         argv = shlex.split(FORCE_CMD)[2:]
@@ -210,7 +210,7 @@ class Report(GateCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(gate_report.main(["--budget"]), 0)
         text = out.getvalue()
-        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t1\t3\t1\t0\t0", text)
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t1\t3\t1\t0\t0\t3:1", text)
         self.assertIn("budget-shadow rows\t1", text)
         self.assertIn("no-session refusals (not counted as runs)\t2", text)
         for token in (SESSION, decision_row.digest(SESSION), "tuid", "fp"):
@@ -231,6 +231,93 @@ class Report(GateCase):
             gate_report.main([])
         self.assertIn("total\t1", out.getvalue())
         self.assertNotIn("\tprompt\t", out.getvalue())
+
+
+def _race(store: str, barrier) -> None:
+    barrier.wait()
+    budget.shadow_check(Path(store), SESSION, *A)
+
+
+class PassOneFixes(StoreCase):
+    """harmonic-forge#1770 preclose pass 1 survivors."""
+
+    def test_parallel_refusals_write_one_shadow_row(self) -> None:
+        import multiprocessing  # noqa: PLC0415
+        ctx = multiprocessing.get_context("fork")
+        for trial in range(8):
+            with self.subTest(trial=trial):
+                self.log.unlink(missing_ok=True)
+                self.write(*[row("refused")] * 4)
+                barrier = ctx.Barrier(4)
+                procs = [ctx.Process(target=_race, args=(str(self.store), barrier)) for _ in range(4)]
+                for proc in procs:
+                    proc.start()
+                for proc in procs:
+                    proc.join(10)
+                self.assertEqual(len(self.shadows()), 1)
+
+    def test_a_shadow_row_landing_after_a_reset_does_not_cover_the_next_run(self) -> None:
+        self.write(*[row("refused")] * 3)
+        first = self.rows()[0]["ts"]
+        self.write(prompt(), row("budget-shadow", reason=f"3@{first!r}"), *[row("refused")] * 3)
+        self.assertEqual(budget.shadow_check(self.store, SESSION, *A), 3)
+        self.assertEqual(len(self.shadows()), 2)
+
+    def test_every_passing_outcome_resets_its_key_on_both_paths(self) -> None:
+        for outcome in ("precheck", "allowed-receipt", "allowed-override", "ran-ok"):  # AC3, by name
+            with self.subTest(outcome=outcome):
+                self.log.unlink(missing_ok=True)
+                self.write(row("refused"), row("refused"), row(outcome), row("refused", B), row("refused"))
+                self.assertEqual(budget.current_run(self.log, SESSION, A), (1, False))
+                self.assertIsNone(budget.shadow_check(self.store, SESSION, *A))
+                found = budget.runs(self.rows())
+                self.assertEqual(found["runs"][A], [2, 1])
+                self.assertEqual(found["runs"][B], [1])
+
+    def test_a_malformed_row_is_skipped_on_both_paths(self) -> None:
+        bad = [{**row("refused"), "class": ["x"]}, {**row("refused"), "outcome": ["refused"]},
+               {**row("refused"), "class": {"x": 1}}]
+        found = budget.runs([row("refused"), *bad, row("refused")])
+        self.assertEqual(found["runs"][A], [2])
+        self.write(row("refused"), row("refused"), *bad)
+        self.write(row("refused"))
+        self.assertEqual(budget.shadow_check(self.store, SESSION, *A), 3)
+
+    def test_a_run_straddling_the_window_keeps_its_length(self) -> None:
+        old = [{**row("refused"), "ts": 100.0}, {**row("refused"), "ts": 101.0}]
+        found = budget.runs([*old, {**row("refused"), "ts": 200.0}], since=150.0)
+        self.assertEqual(found["runs"][A], [3])
+        ended = budget.runs([*old, {**row("precheck"), "ts": 102.0}], since=150.0)
+        self.assertEqual(ended["runs"], {})
+
+    def test_the_deadline_holds_per_row(self) -> None:
+        self.write(*[row("refused")] * 5)
+        clock = iter([0.0] + [10.0] * 50)
+        with mock.patch.object(budget.time, "monotonic", side_effect=lambda: next(clock)):
+            self.assertEqual(list(budget._tail_lines(self.log, 5.0)), [])
+
+
+class ReportFixes(GateCase):
+    """harmonic-forge#1770 preclose pass 1: the --budget report."""
+
+    def report(self, *rows: dict) -> str:
+        store = self.root / "store"
+        for r in rows:
+            decision_row.append(store / "decisions.jsonl", r)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(gate_report.main(["--budget"]), 0)
+        return out.getvalue()
+
+    def test_the_report_prints_the_run_length_distribution(self) -> None:
+        runs = [1, 2, 3]
+        rows = []
+        for n in runs:
+            rows += [row("refused")] * n + [prompt()]
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t3\t3\t1\t0\t0\t1:1,2:1,3:1", self.report(*rows))
+
+    def test_a_malformed_class_does_not_crash_the_report(self) -> None:
+        text = self.report(row("refused"), {**row("refused"), "class": ["x"]}, row("refused"))
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t1\t2", text)
 
 
 if __name__ == "__main__":

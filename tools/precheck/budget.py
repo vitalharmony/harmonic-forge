@@ -28,6 +28,7 @@ prompt row, so it is never counted as a run; the report shows it on its own.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
 import stat
 import time
@@ -57,8 +58,28 @@ def _key(row: dict) -> tuple:
     return (row.get("tool"), row.get("mode"), row.get("class"))
 
 
-def runs(rows: list[dict]) -> dict:
+def _wellformed(row: object) -> bool:
+    """A row whose fields the counter hashes or compares are strings (or absent).
+    Anything else is skipped by both paths, never raised on (harmonic-forge#1770
+    pass 1)."""
+    if not isinstance(row, dict):
+        return False
+    return all(row.get(field) is None or isinstance(row.get(field), str)
+               for field in ("session", "outcome", "tool", "mode", "class", "reason"))
+
+
+def _ts(row: dict) -> float:
+    ts = row.get("ts")
+    return float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0.0
+
+
+def runs(rows: list[dict], since: float | None = None) -> dict:
     """Every finished and open run, oldest row first.
+
+    `since` (harmonic-forge#1770 pass 1): runs are counted over every row given,
+    and a run is reported when its last refusal is at or after `since`, so a run
+    that straddles the report window keeps its full length; the no-session and
+    prompt counts take rows at or after `since` only.
 
     Returns {"runs": {(tool, mode, class): [length, ...]}, "no_session": n,
     "sessions_without_prompt": n}: run lengths per key across sessions, the
@@ -66,31 +87,39 @@ def runs(rows: list[dict]) -> dict:
     least once but never wrote an operator prompt row (their runs have no
     prompt boundary)."""
     current: dict[tuple, int] = {}
+    last: dict[tuple, float] = {}
     out: dict[tuple, list[int]] = {}
     no_session = 0
     refusing, prompted = set(), set()
 
     def close(session_key: tuple) -> None:
         length = current.pop(session_key, 0)
-        if length:
+        ended = last.pop(session_key, 0.0)
+        if length and (since is None or ended >= since):
             out.setdefault(session_key[1], []).append(length)
 
     for row in rows:
+        if not _wellformed(row):
+            continue
         session, outcome = row.get("session"), row.get("outcome")
+        in_window = since is None or _ts(row) >= since
         if outcome == PROMPT:
             if row.get("reason") == OPERATOR and session:
-                prompted.add(session)
+                if in_window:
+                    prompted.add(session)
                 for open_key in [k for k in current if k[0] == session]:
                     close(open_key)
             continue
         if session == NO_SESSION_DIGEST:
-            if outcome in REFUSED:
+            if outcome in REFUSED and in_window:
                 no_session += 1
             continue
         session_key = (session, _key(row))
         if outcome in REFUSED:
-            refusing.add(session)
+            if in_window:
+                refusing.add(session)
             current[session_key] = current.get(session_key, 0) + 1
+            last[session_key] = _ts(row)
         elif outcome in PASSING:
             close(session_key)
     for open_key in list(current):
@@ -120,6 +149,9 @@ def _tail_lines(path: Path, deadline: float):
             # for the next chunk unless this is the start of the file.
             carry = parts[0]
             for line in reversed(parts[1:]):
+                # The deadline holds per row, not only per chunk (pass 1).
+                if time.monotonic() >= deadline:
+                    return
                 if line:
                     yield line
         if pos == 0 and carry and time.monotonic() < deadline:
@@ -128,21 +160,19 @@ def _tail_lines(path: Path, deadline: float):
         os.close(fd)
 
 
-def current_run(path: Path, sid: str, key: tuple, *, deadline: float | None = None) -> tuple[int, bool]:
-    """(the session's current run on `key`, whether that run already has a
-    `budget-shadow` row), read newest-first until a boundary, the cap or the
-    deadline."""
+def _scan(path: Path, sid: str, key: tuple, deadline: float) -> tuple[int, float | None, set]:
+    """(run length, the run's first refusal ts, the run marks of the shadow rows
+    seen), newest-first until a boundary, the cap or the deadline."""
     import json  # noqa: PLC0415
 
     session = decision_row.digest(sid)
-    deadline = time.monotonic() + SCAN_BUDGET_S if deadline is None else deadline
-    run, shadowed = 0, False
+    run, first, marks = 0, None, set()
     for line in _tail_lines(path, deadline):
         try:
             row = json.loads(line)
         except Exception:  # noqa: BLE001 -- a bad line is skipped
             continue
-        if not isinstance(row, dict) or row.get("session") != session:
+        if not _wellformed(row) or row.get("session") != session:
             continue
         outcome = row.get("outcome")
         if outcome == PROMPT:
@@ -154,10 +184,30 @@ def current_run(path: Path, sid: str, key: tuple, *, deadline: float | None = No
         if outcome in PASSING:
             break
         if outcome == SHADOW:
-            shadowed = True
+            marks.add(run_mark(row.get("reason")))
         elif outcome in REFUSED:
             run += 1
-    return run, shadowed
+            first = _ts(row)
+    return run, first, marks
+
+
+def run_mark(reason: str | None) -> str | None:
+    """The run a `budget-shadow` row's reason `<length>@<first ts>` names; None
+    for a reason of any other shape."""
+    if not reason or "@" not in reason:
+        return None
+    return reason.split("@", 1)[1]
+
+
+def current_run(path: Path, sid: str, key: tuple, *, deadline: float | None = None) -> tuple[int, bool]:
+    """(the session's current run on `key`, whether that run already has a
+    `budget-shadow` row), read newest-first until a boundary, the cap or the
+    deadline. A shadow row names its run by the timestamp of the run's first
+    refusal (`<length>@<ts>`), so one written after a reset that landed between
+    its scan and its append is not taken for the next run's (pass 1)."""
+    deadline = time.monotonic() + SCAN_BUDGET_S if deadline is None else deadline
+    run, first, marks = _scan(path, sid, key, deadline)
+    return run, first is not None and repr(first) in marks
 
 
 def shadow_check(store: Path, sid: str, tool: str | None, mode: str | None, klass: str | None,
@@ -169,9 +219,23 @@ def shadow_check(store: Path, sid: str, tool: str | None, mode: str | None, klas
         if not sid or sid == NO_SESSION or not tool or not mode:
             return None
         path = store / "decisions.jsonl"
-        run, shadowed = current_run(path, sid, (tool, mode, klass), deadline=deadline)
-        if run >= THRESHOLD and not shadowed:
-            decision_row.append(path, decision_row.row(
-                SHADOW, tool=tool, mode=mode, klass=klass, sid=sid, tuid=None, reason=str(run)))
-            return run
+        deadline = time.monotonic() + SCAN_BUDGET_S if deadline is None else deadline
+        # One writer at a time reads and appends (pass 1): two refusals in
+        # parallel would otherwise both see no shadow row and both write one.
+        # Non-blocking within the deadline: a held lock past it skips the row.
+        with open(store / "budget.lock", "a", encoding="utf-8") as lock:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        return None
+                    time.sleep(0.005)
+            run, first, marks = _scan(path, sid, (tool, mode, klass), deadline)
+            if run >= THRESHOLD and first is not None and repr(first) not in marks:
+                decision_row.append(path, decision_row.row(
+                    SHADOW, tool=tool, mode=mode, klass=klass, sid=sid, tuid=None,
+                    reason=f"{run}@{first!r}"))
+                return run
     return None

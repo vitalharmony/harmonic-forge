@@ -308,23 +308,27 @@ def capture_line(row: dict, mask: Masker) -> str:
             f'--expected "<fill in>" --happened "precheck gate {outcome} on {tool} {mode}"')
 
 
-def print_budget(recent: list[dict], mask: Masker) -> None:
-    """Counts only: per masked key, the number of runs, the longest, and how
-    many reached 3, 5 and 10; then the shadow rows, the no-session bucket and
-    the sessions with no operator prompt row. Never a session, fp, tuid or
-    argv field."""
+def print_budget(all_rows: list[dict], cutoff: float, mask: Masker) -> None:
+    """Counts only: per masked key, the number of runs, the longest, how many
+    reached 3, 5 and 10, and the run-length distribution (`length:count`);
+    then the shadow rows, the no-session bucket and the sessions with no
+    operator prompt row. Never a session, fp, tuid or argv field. Runs are
+    counted over the whole log and reported when they end inside the window
+    (harmonic-forge#1770 pass 1)."""
     import budget  # noqa: PLC0415
 
-    found = budget.runs(recent)
-    print("tool\tmode\tclass\truns\tlongest\treached-3\treached-5\treached-10")
+    recent = [r for r in all_rows if r["ts"] >= cutoff]
+    found = budget.runs(all_rows, since=cutoff)
+    print("tool\tmode\tclass\truns\tlongest\treached-3\treached-5\treached-10\tdistribution")
     per_key: dict[tuple, list[int]] = {}
     for key, lengths in found["runs"].items():
         masked = mask({"tool": key[0], "mode": key[1], "class": key[2]})
         per_key.setdefault(masked, []).extend(lengths)
     for masked in sorted(per_key):
         lengths = per_key[masked]
+        spread = ",".join(f"{n}:{lengths.count(n)}" for n in sorted(set(lengths)))
         print("\t".join([*masked, str(len(lengths)), str(max(lengths)),
-                         *(str(sum(1 for n in lengths if n >= t)) for t in (3, 5, 10))]))
+                         *(str(sum(1 for n in lengths if n >= t)) for t in (3, 5, 10)), spread]))
     print(f"budget-shadow rows\t{sum(1 for r in recent if r.get('outcome') == 'budget-shadow')}")
     print(f"no-session refusals (not counted as runs)\t{found['no_session']}")
     print(f"sessions refusing with no operator prompt row\t{found['sessions_without_prompt']}")
@@ -344,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
     recent = [r for r in all_rows if r["ts"] >= cutoff]
     mask = Masker()
     if args.budget:
-        print_budget(recent, mask)
+        print_budget(all_rows, cutoff, mask)
         return 0
     notices = []
     try:

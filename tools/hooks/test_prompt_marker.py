@@ -53,6 +53,13 @@ class Marker(unittest.TestCase):
         for token in ("sess-a", "my-secret-token", "merge"):
             self.assertNotIn(token, text)
 
+    def test_a_fifo_at_the_log_path_neither_blocks_nor_writes(self) -> None:
+        """harmonic-forge#1770 pass 1: the append would wait on a FIFO."""
+        self.store.mkdir(parents=True)
+        os.mkfifo(self.store / "decisions.jsonl")
+        proc = self.run_hook({"session_id": "sess-a", "prompt": "hello"})
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+
     # TC1b (AC1)
     def test_a_task_notification_is_written_as_injected(self) -> None:
         self.run_hook({"session_id": "s", "prompt": "<task-notification>\n<status>completed</status>"})
