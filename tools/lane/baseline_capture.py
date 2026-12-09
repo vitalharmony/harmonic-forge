@@ -206,8 +206,7 @@ def write_lane_slots(home: Path) -> None:
     for lane, token in FIXTURE_LANE_TOKENS.items():
         slot = home / ".config" / "gh-accounts" / f"vitalharmony-lane{lane}"
         slot.mkdir(parents=True, exist_ok=True)
-        (slot / "hosts.yml").write_text(
-            "github.com:\n    users:\n        vitalharmony: {}\n    user: vitalharmony\n")
+        (slot / "hosts.yml").write_text("github.com:\n    git_protocol: https\n")
         bare = slot / "token"
         bare.write_text(f"{token}\n")
         bare.chmod(0o600)
