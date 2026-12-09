@@ -22,8 +22,10 @@ Gate: `mise run check` / `check-full` / `test-backend` / `test-backend-unit` /
 `preclose_check.py --complete`, `pytest`, `ruff check` (and bare `ruff`, never
 `ruff format`), `mypy`, `tsc`, `eslint`, `vitest` (directly or through `npx`,
 `uvx` or `npm exec`),
-`npm test` and `npm run lint|typecheck|test|build` (harmonic-forge#1366), and an
-`l1-post` / `l1_post.py` dry run (harmonic-forge#1362).
+`npm test` and `npm run lint|typecheck|test|build` (harmonic-forge#1366), an
+`l1-post` / `l1_post.py` dry run (harmonic-forge#1362), and the budget-spending
+one-shot calls `cross_family_call.sh` (any posture, also as `bash <script>`; not
+`--help`) and `sticky_receipt.py record --xf` (harmonic-forge#1797).
 Write: `mise run commit`, `git commit`, `git push`, `gh pr merge`,
 `mise run restart` without `--no-git`, and a real `l1-post` / `l1_post.py` post.
 
@@ -202,10 +204,32 @@ def gate_of(argv: list[str]) -> Optional[str]:
         return "ruff check" if path in ([], ["check"]) else None
     if program == "npm":
         return _npm_gate(argv)
+    # harmonic-forge#1797: `bash script.sh …` runs the script, so read the program past
+    # the shell. `bash -c` is left alone: `_events` already re-parses its string.
+    if program in _SHELLS and "-c" not in argv:
+        program = _shell_script(argv)
+    # harmonic-forge#1797: a one-shot cross-family call spends budget and prints the
+    # envelope once, so a truncated read of it is a lost gate result.
+    if program == "cross_family_call.sh":
+        return None if _asks_for_info(argv) else "cross_family_call.sh"
+    if program == "sticky_receipt.py" and "record" in words and "--xf" in words:
+        return "sticky_receipt.py record --xf"
     if program == "preclose_check.py" and "--complete" in words:
         return "preclose_check.py --complete"
     if program == "l1_post.py" and _has_dry_run(argv):
         return "l1_post.py --dry-run"
+    return None
+
+
+def _shell_script(argv: list[str]) -> Optional[str]:
+    """The basename of the script a `bash|sh|zsh|dash <flags> script …` command runs:
+    the first non-flag word after the shell, or None (harmonic-forge#1797)."""
+    index = _program_index(argv)
+    if index is None:
+        return None
+    for word in argv[index + 1:]:
+        if not word.startswith("-"):
+            return _base(word)
     return None
 
 
