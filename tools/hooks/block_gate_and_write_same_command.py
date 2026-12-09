@@ -206,14 +206,14 @@ def gate_of(argv: list[str]) -> Optional[str]:
         return _npm_gate(argv)
     # harmonic-forge#1797: `bash script.sh …` runs the script, so read the program past
     # the shell. `bash -c` is left alone: `_events` already re-parses its string.
-    if (program in _SHELLS or program in _SOURCE) and "-c" not in argv:
+    if program in _SHELLS or program in _SOURCE:
         program = _shell_script(argv)
     # harmonic-forge#1797: a one-shot cross-family call spends budget and prints the
     # envelope once, so a truncated read of it is a lost gate result.
     if program == "cross_family_call.sh":
         return None if _asks_for_info(argv) else "cross_family_call.sh"
     if program == "sticky_receipt.py" and "record" in words and "--xf" in words:
-        return "sticky_receipt.py record --xf"
+        return None if _asks_for_info(argv) else "sticky_receipt.py record --xf"
     if program == "preclose_check.py" and "--complete" in words:
         return "preclose_check.py --complete"
     if program == "l1_post.py" and _has_dry_run(argv):
@@ -234,6 +234,8 @@ def _shell_script(argv: list[str]) -> Optional[str]:
         return None
     rest = iter(argv[index + 1:])
     for word in rest:
+        if word.startswith("-") and not word.startswith("--") and _SHELL_NO_SCRIPT & set(word[1:]):
+            return None
         if word in _SHELL_VALUE_LONG or _SHELL_VALUE_SHORT.fullmatch(word):
             next(rest, None)
             continue
@@ -245,6 +247,11 @@ def _shell_script(argv: list[str]) -> Optional[str]:
 
 #: Shell options whose next word is their value (harmonic-forge#1797 preclose pass 1).
 _SHELL_VALUE_LONG = frozenset({"--rcfile", "--init-file"})
+#: `-c` runs a command string (`_events` re-parses it) and `-s` reads commands from
+#: stdin, so the words after either are never a script path. Only the shell's own
+#: options before the script are read: a `-c` among the script's arguments is the
+#: script's (harmonic-forge#1797 preclose pass 1, cross-family).
+_SHELL_NO_SCRIPT = frozenset("cs")
 _SHELL_VALUE_SHORT = re.compile(r"[-+][A-Za-z]*[oO]")
 #: `source script` and `. script` run the script in the current shell.
 _SOURCE = frozenset({"source", "."})

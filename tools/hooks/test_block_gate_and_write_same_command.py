@@ -763,6 +763,18 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         self.assertIsNotNone(hook.decide(f"bash -x --norc {self.XF} | head"))
         self.assertIsNone(hook.decide("bash -o pipefail other.sh | head"))
 
+    def test_xf_a_c_after_the_script_is_the_scripts_argument(self):
+        self.assertIsNotNone(hook.decide(f"bash {self.XF} --out -c | head"))
+        self.assertIsNotNone(hook.decide(f"bash -x {self.XF} -c | tail -3"))
+
+    def test_xf_bash_s_reads_stdin_not_a_script(self):
+        self.assertIsNone(hook.decide("bash -s cross_family_call.sh <<< 'printf ok' | head"))
+        self.assertIsNone(hook.decide("bash -xs cross_family_call.sh < cmds | head"))
+
+    def test_xf_sticky_help_is_allowed(self):
+        self.assertIsNone(hook.decide("python3 tools/gh/sticky_receipt.py record --xf --help | head"))
+        self.assertIsNotNone(hook.decide("python3 tools/gh/sticky_receipt.py record --xf --repo R | head"))
+
     def test_p1_source_and_dot_are_unwrapped(self):
         for runner in ("source", "."):
             with self.subTest(runner=runner):
