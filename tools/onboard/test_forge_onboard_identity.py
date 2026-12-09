@@ -226,8 +226,15 @@ class GlobalHelperTests(IdentityBase):
                              capture_output=True, text=True).stdout
         return out.split("\n")[:-1]
 
+    def setUp(self) -> None:
+        super().setUp()
+        self.real_global_account = fi.global_account
+        patch = mock.patch.object(fi, "global_account", return_value="acct")
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def default_slot(self, token: str | None = "github_pat_DEFAULT") -> Path:
-        slot = self.slots / fi.GLOBAL_ACCOUNT
+        slot = self.slots / "acct"
         slot.mkdir(parents=True, exist_ok=True)
         if token:
             (slot / "token").write_text(token + "\n")
@@ -255,6 +262,22 @@ class GlobalHelperTests(IdentityBase):
         done = fi.apply_global_helper(fo.Check)
         self.assertEqual(done[0].status, fi.SKIP, done)
         self.assertEqual(self.global_config.read_text(), before)
+
+    def test_skips_when_no_single_lane_slots_account_is_declared(self) -> None:
+        self.default_slot()
+        before = self.global_config.read_text()
+        with mock.patch.object(fi, "global_account", return_value=None):
+            self.assertEqual(fi.apply_global_helper(fo.Check)[0].status, fi.SKIP)
+        self.assertEqual(self.global_config.read_text(), before)
+
+    def test_global_account_is_the_one_lane_slots_account(self) -> None:
+        import manifest_slots
+        with mock.patch.object(manifest_slots, "accounts",
+                               return_value={"a": {"lane_slots": True}, "b": {"lane_slots": False}}):
+            self.assertEqual(self.real_global_account(), "a")
+        with mock.patch.object(manifest_slots, "accounts",
+                               return_value={"a": {"lane_slots": True}, "b": {"lane_slots": True}}):
+            self.assertIsNone(self.real_global_account())
 
     def test_dry_run_writes_nothing(self) -> None:
         self.default_slot()
