@@ -2942,8 +2942,8 @@ hooks = []
 id = "R-0432"
 file = "rules/universal-agent.md"
 anchor = "protocol-failures-are-captured-at-once"
-statement = "The moment a protocol failure is noticed, or the operator names one (a hook denial counts, except a precheck gate refusal whose reason begins 'precheck gate (harmonic-forge#1291):', which the gate has already logged: the session runs the printed precheck form and then the pre-checked call, capturing nothing and asking nothing; any other hook denial, a failing precheck form, or a refusal cleared any other way is captured), the session invokes the protocol-failure skill in the same turn without asking first, and records only through that skill's own command, never a capture_failure.py call composed outside it (harmonic-forge#1390, harmonic-forge#1766)."
-text_sha = "010485e246ccaffb"
+statement = "The moment a protocol failure is noticed, or the operator names one (a hook denial counts, except a precheck gate refusal whose reason begins 'precheck gate (harmonic-forge#1291):', which the gate has already logged: the session runs the printed precheck form and then the pre-checked call, capturing nothing and asking nothing; any other hook denial, a failing precheck form, a second gate refusal of a call whose precheck form passed, or a refusal cleared any other way is captured), the session invokes the protocol-failure skill in the same turn without asking first, and records only through that skill's own command, never a capture_failure.py call composed outside it (harmonic-forge#1390, harmonic-forge#1766)."
+text_sha = "12577ab85c8d21b3"
 hooks = []
 
 [[rule]]
@@ -3048,14 +3048,6 @@ hooks = []
 id = "R-0445"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A Lane 3 turn never asks the operator a question or lists decisions or operator next actions; it ends with its posted status token and the issue link, or with one line naming what it is waiting on (a wait state, not an ask); anything another lane or the operator must act on goes in the posted comment, and a refusal only the operator can release is posted as L3B with the refusal id and the line to type (harmonic-forge#1766)."
-text_sha = "c40dfd45d93e9e0a"
-hooks = []
-
-[[rule]]
-id = "R-0446"
-file = "rules/universal-claude.md"
-anchor = "tool-use-safeguards"
-statement = "An operator message whose first line begins 'at <H:MM>' (optionally am/pm) is not started before that time's next future occurrence, a time with neither am/pm nor an unambiguous 24-hour reading taking the sooner of its am and pm readings; the session starts one timeout-bounded background wait and replies in two lines (dated start, wait id), never clock readings; on completion the message queues as new work under R-0116, and R-0116's carve-outs land at once (harmonic-forge#1766)."
-text_sha = "e5b2e6c915cb4a6c"
+statement = "Narrows the global BLUF rule and belt rule 8 for Lane 3: a Lane 3 turn omits their next-actions and decisions sections and puts no discretionary question to the operator; a turn that posts a status ends with that token and the issue link, and anything another lane or the operator must act on goes in the posted comment; every ask another rule requires of Lane 3 (R-0173, R-0181, R-0201, R-0211) stands, as do R-0208's relay line, R-0444's wait line, R-0432's precheck path and R-0375's silent tick (harmonic-forge#1766)."
+text_sha = "7ffd4b6b0c7c6142"
 hooks = []
