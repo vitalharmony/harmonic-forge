@@ -111,6 +111,14 @@ class CheckIdentityTests(IdentityBase):
         self.assertEqual(check.status, fi.FAIL)
         self.assertIn("authenticates as someoneelse", check.detail)
 
+    def test_the_expected_helper_is_the_slot_credential_helper(self) -> None:
+        """harmonic-forge#1577 AC4: never `gh auth git-credential`, which needs a
+        token in the environment; the helper reads the slot's file token itself."""
+        line = fi.expected_helper(Path("/s/vitalharmony"))
+        self.assertTrue(line.startswith("!/"), line)
+        self.assertTrue(line.endswith("/tools/gh/slot_credential_helper /s/vitalharmony"), line)
+        self.assertNotIn("git-credential", line)
+
     def test_a_missing_helper_fails_and_shows_what_git_will_use(self) -> None:
         """With nothing local, git consults the GLOBAL helper: that is what the
         report must show, not "(none)"."""
@@ -245,11 +253,13 @@ class GitConsultsHelpersInOrderTests(IdentityBase):
 
 
 class HelperHardeningTests(IdentityBase):
-    def test_the_helper_strips_inherited_tokens(self) -> None:
-        """preclose: `gh` ranks GH_TOKEN above GH_CONFIG_DIR, so the helper must clear both."""
+    def test_the_helper_never_reads_an_inherited_token(self) -> None:
+        """preclose (#804): `gh` ranks GH_TOKEN above GH_CONFIG_DIR. harmonic-forge#1577
+        drops `gh` from the helper: it names the slot and reads that slot's file."""
         line = fi.expected_helper(Path("/x/slot"))
-        self.assertIn("env -u GH_TOKEN -u GITHUB_TOKEN", line)
-        self.assertIn("GH_CONFIG_DIR=/x/slot", line)
+        self.assertNotIn("GH_TOKEN", line)
+        self.assertNotIn("/usr/bin/gh", line)
+        self.assertTrue(line.endswith("slot_credential_helper /x/slot"), line)
 
     def test_apply_refuses_when_the_slot_is_missing_and_writes_nothing(self) -> None:
         results = fi.apply_identity(self.project(), fo.Check)
@@ -264,7 +274,7 @@ class HelperHardeningTests(IdentityBase):
         real = fi._git_config
 
         def flaky(checkout, *args):
-            if args[:1] == ("--add",) and args[-1].startswith("!env"):
+            if args[:1] == ("--add",) and "slot_credential_helper" in args[-1]:
                 return 255, "could not lock config file"
             return real(checkout, *args)
 
@@ -306,7 +316,7 @@ class SecondPassTests(IdentityBase):
         real = fi._git_config
 
         def interrupted(checkout, *args):
-            if args[:1] == ("--add",) and args[-1].startswith("!env"):
+            if args[:1] == ("--add",) and "slot_credential_helper" in args[-1]:
                 raise KeyboardInterrupt
             return real(checkout, *args)
 

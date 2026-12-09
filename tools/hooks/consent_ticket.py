@@ -97,12 +97,11 @@ def spend(session: str, repo: str, number: int | str, kind: str, *, now: float |
 def required(env: dict[str, str]) -> bool:
     """A close or merge through the shim needs a ticket when the process is in a
     lane (LANE 1-3) or names a lane slot (GH_CONFIG_DIR basename
-    `vitalharmony-lane<N>`), whether or not GH_TOKEN was already set (AC5)."""
+    `<account>-lane<N>`), whether or not GH_TOKEN was already set (AC5)."""
     if env.get("LANE") in ("1", "2", "3"):
         return True
     config_dir = env.get("GH_CONFIG_DIR") or ""
-    return os.path.basename(os.path.normpath(config_dir)) in (
-        "vitalharmony-lane1", "vitalharmony-lane2", "vitalharmony-lane3")
+    return re.fullmatch(r".+-lane[123]", os.path.basename(os.path.normpath(config_dir))) is not None
 
 
 def targets(command: str, cwd: str | None) -> list[tuple[str, int, str]]:

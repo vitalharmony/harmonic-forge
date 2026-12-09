@@ -22,6 +22,7 @@ globs = [
     "tools/gh/bounded_scan.py",
     "tools/gh/gh_scan_patterns.py",
     "tools/gh/projects_token.py",
+    "tools/gh/slot_credential_helper",
     "tools/hooks/scan_grant.py",
     # the consuming-project gate files
     "tools/gate/*_gate_*",
