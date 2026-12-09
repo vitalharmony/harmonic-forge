@@ -1,6 +1,7 @@
 """harmonic-forge#1338: the `/afk` toggle (UserPromptSubmit) against a temporary HOME."""
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -368,7 +369,128 @@ class OwedCase(unittest.TestCase):
 
     def test_nothing_was_queued_names_the_owed_count(self):
         self.entry("sess-a", 1, "F1705 — waiting on YOU: x")
-        self.assertIn("Nothing was queued; 1 task-list entries wait on you.", self.off())
+        self.assertIn("Nothing was queued; 1 task-list entries wait on you, 0 background.",
+                      self.off())
+
+    # harmonic-forge#1794 preclose pass 1 (panel and cross-family survivors).
+
+    def unreadable_store(self, name="bad-store"):
+        bad = self.tasks / name
+        bad.mkdir()
+        (bad / "1.json").write_text("{not json")
+        os.utime(bad / "1.json", (self.NOW - 30, self.NOW - 30))
+
+    def queue(self, commands):
+        afk_toggle.toggle({"prompt": "/afk on", "session_id": "s", "cwd": str(self.home)}, "cli")
+        for command in commands:
+            afk_toggle.append_queue({"ts": "t", "cwd": "/w", "command": command})
+        return afk_toggle.toggle({"prompt": "/afk off", "session_id": "s", "cwd": str(self.home)},
+                                 "cli")
+
+    def test_p1_a_failure_line_survives_the_budget_and_is_not_counted(self):
+        for n in range(150):
+            self.entry(f"store-{n:04d}", 1, f"F{3000 + n} — " + "x" * 60 + " · waiting on YOU",
+                       age=1000 + n)
+        self.unreadable_store()
+        message = self.off()
+        self.assertIn("could not read task store bad-store", message)
+        shown = sum(1 for line in message.splitlines() if line.startswith("session "))
+        hidden = int(re.search(r"\+(\d+) more task-list entries", message).group(1))
+        self.assertEqual(shown + hidden, 150)
+
+    def test_p1_a_failure_line_survives_a_queue_that_fills_the_budget(self):
+        self.entry("sess-a", 1, "F3200 — waiting on YOU: x")
+        self.unreadable_store()
+        message = self.queue(["echo " + "q" * 200 for _ in range(60)])
+        self.assertIn("could not read task store bad-store", message)
+        self.assertIn("1 task-list entries wait on you, 0 background; not shown (message budget).",
+                      message)
+
+    def test_p1_the_newest_entry_decides_a_key_whatever_its_status(self):
+        self.entry("older-store", 1, "F3201 — waiting on YOU: x", age=3600)
+        self.entry("newer-store", 1, "F3201 — done", status="completed", age=60)
+        self.entry("older-store", 2, "F3202 — waiting on YOU: y", age=3600)
+        self.entry("newer-store", 2, "F3202 — mine now", owner="lane1", age=60)
+        message = self.off()
+        self.assertNotIn("F3201", message)
+        self.assertNotIn("F3202", message)
+
+    @unittest.skipIf(os.geteuid() == 0, "root lists any directory")
+    def test_p1_an_unlistable_store_is_named(self):
+        self.entry("locked-store", 1, "F3203 — waiting on YOU: x")
+        locked = self.tasks / "locked-store"
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        message = self.off()
+        self.assertIn("could not read task store locked-store", message)
+        self.assertIn("afk is OFF", message)
+
+    def test_p1_queued_text_is_never_rewritten(self):
+        self.entry("sess-a", 1, "F3204 — waiting on YOU: x")
+        command = 'gh issue comment 1 --body "afk is OFF. Nothing was queued"'
+        message = self.queue([command])
+        self.assertIn(json.dumps(command), message)
+        self.assertNotIn("wait on you, 0 background", message.split("\n", 1)[1].split("Waiting")[0])
+
+    def test_p1_within_one_store_the_newest_entry_is_listed(self):
+        self.entry("one-store", 1, "F3205 — stale wording · waiting on YOU", age=3600)
+        self.entry("one-store", 2, "F3205 — fresh wording · waiting on YOU", age=60)
+        message = self.off()
+        self.assertIn("fresh wording", message)
+        self.assertNotIn("stale wording", message)
+
+    def test_p1_still_on_never_lists_owed_entries(self):
+        self.entry("sess-a", 1, "F3206 — waiting on YOU: x")
+        with mock.patch.object(afk_toggle, "_drain",
+                               return_value="afk is STILL ON: the state file could not be removed."):
+            message = afk_toggle._off({"prompt": "/afk off"})
+        self.assertNotIn("Waiting on you", message)
+        self.assertNotIn("F3206", message)
+
+    def test_xf_a_long_subject_is_clipped_and_later_entries_still_show(self):
+        self.entry("sess-a", 1, "F3207 — " + "z" * 20000, age=60)
+        self.entry("sess-a", 2, "F3208 — short · waiting on YOU", age=120)
+        message = self.off()
+        self.assertIn("F3208", message)
+        clipped = next(line for line in message.splitlines() if "F3207" in line)
+        self.assertEqual(len(clipped), afk_toggle.LINE_LIMIT)
+        self.assertLess(len(message), afk_toggle.MESSAGE_BUDGET)
+
+    def test_xf_an_unfitting_line_is_skipped_not_a_stop(self):
+        with mock.patch.object(afk_toggle, "LINE_LIMIT", 100_000):
+            self.entry("sess-a", 1, "F3214 — " + "z" * 20000, age=60)
+            self.entry("sess-a", 2, "F3215 — short · waiting on YOU", age=120)
+            message = self.off()
+        self.assertIn("F3215", message)
+        self.assertIn("+1 more task-list entries not shown", message)
+
+    def test_xf_hidden_count_excludes_headers(self):
+        for n in range(30):
+            self.entry(f"s-{n:03d}", 1, f"F{3300 + n} — " + "y" * 380, age=100 + n)
+        message = self.off()
+        shown = sum(1 for line in message.splitlines() if line.startswith("session "))
+        hidden = int(re.search(r"\+(\d+) more task-list entries", message).group(1))
+        self.assertEqual(shown + hidden, 30)
+
+    def test_xf_a_future_dated_store_is_named_and_does_not_override(self):
+        self.entry("recent-store", 1, "F3209 — real · waiting on YOU", age=60)
+        self.entry("future-store", 1, "F3209 — future · waiting on YOU", age=-3600)
+        message = self.off()
+        self.assertIn("task store future-store skipped: modified in the future", message)
+        self.assertIn("F3209 \\u2014 real", message)
+        self.assertNotIn("future \\u00b7", message)
+
+    def test_xf_order_is_by_entry_across_stores(self):
+        self.entry("newer-store", 1, "F3210 — newest", age=60)
+        self.entry("newer-store", 2, "F3211 — oldest", age=5000)
+        self.entry("older-store", 1, "F3212 — middle", age=2500)
+        lines = [line for line in self.off().splitlines() if line.startswith("session ")]
+        self.assertEqual([l.split('"')[1][:5] for l in lines], ["F3210", "F3212", "F3211"])
+
+    def test_xf_background_only_states_both_counts(self):
+        self.entry("sess-a", 1, "F3213 — check running", owner="bg", bg_ref="pid 1")
+        self.assertIn("Nothing was queued; 0 task-list entries wait on you, 1 background.",
+                      self.off())
 
 
 if __name__ == "__main__":
