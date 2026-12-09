@@ -370,12 +370,14 @@ invoke_claude() {
 #   * `-m` pins the model instead of inheriting whatever `config.toml` names.
 #   * `--sandbox read-only` blocks filesystem writes.
 #   * Dropping `config.toml` also drops its `[projects."<path>"] trust_level`
-#     records, so trust is re-added explicitly for exactly this one cwd. Live:
-#     without it, in a non-git directory, Codex refuses to start at all
-#     ("Not inside a trusted directory and --skip-git-repo-check was not
-#     specified"). Passing the key for the one directory we are about to hand
-#     it keeps the posture deterministic rather than dependent on the target
-#     happening to be a git repo.
+#     records, and trust is NOT re-added (harmonic-forge#1769). The non-git
+#     refusal ("Not inside a trusted directory and --skip-git-repo-check was
+#     not specified") comes from Codex's git-repo check, never the trust key
+#     (`exec/src/lib.rs:1105`, rust-v0.175.0); `--skip-git-repo-check` below
+#     clears it. A `projects."<cwd>"` key also broke on any `--cwd` holding a
+#     dot (`.worktrees`): Codex 0.175.0 splits the key there and exits 1.
+#     With no trust entry the reviewer loses only project-local config and
+#     MCP servers, which a read-only reviewer does not need.
 #
 # NOT GATED -- stated plainly rather than assumed away:
 #
@@ -408,11 +410,9 @@ invoke_codex() {
   # callers happen to pass a lane worktree, and nothing validates that: the
   # shared `--cwd` check asserts the directory EXISTS, not that it is a repo.
   #
-  # NOT the `trust_level` config `verify` already carries. That was the
-  # obvious fix -- reuse the mechanism in the sibling branch -- and it does
-  # not work: measured live, `-c projects."$cwd".trust_level="trusted"` still
-  # exits 1 with the same message. Trust level and the git-repo check are
-  # separate gates, and only this flag clears the second.
+  # Not a trust key: trust level and the git-repo check are separate gates,
+  # and only this flag clears the second. `verify` passes no trust key at all
+  # (harmonic-forge#1769: a dotted `--cwd` broke the key's parsing).
   # harmonic-forge#1744: every posture runs the resolved model, never the
   # config's; `verify` also drops the user config below.
   model_args=(-m "$CODEX_MODEL")
@@ -440,7 +440,7 @@ invoke_codex() {
     # and the catalog default varies by model (gpt-6.1-sol `low`, gpt-6-sol
     # `medium`), so following the latest Sol must not silently lower the
     # review's reasoning depth.
-    config_args=(-c "projects.\"$cwd\".trust_level=\"trusted\"" -c "model_reasoning_effort=\"medium\"")
+    config_args=(-c "model_reasoning_effort=\"medium\"")
     # harmonic-forge#757: hosted web search, so the reviewer can check web
     # claims. `--search` is a TOP-LEVEL flag: it must precede `exec`
     # (`codex exec --search` exits 2, "unexpected argument"). The sandbox

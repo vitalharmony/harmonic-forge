@@ -1217,14 +1217,16 @@ class TestCodexGitRepoCheck(unittest.TestCase):
         self.assertIn("cd_args=()", head)
 
     def test_trust_level_is_not_used_as_the_fix(self) -> None:
-        """The near-miss. Reusing `verify`'s existing
-        `projects."$cwd".trust_level="trusted"` is the fix a reviewer would
+        """The near-miss. A `projects."$cwd".trust_level="trusted"` key
+        is the fix a reviewer would
         approve on sight, and measured live it still exits 1 with the same
         message — trust level and the git-repo check are separate gates."""
         branch = self.codex_branch()
-        self.assertIn("trust_level", branch, "verify still carries it for its own reason")
         verify = branch[branch.index('elif [ "$posture" = verify ]'):]
         self.assertIn("--skip-git-repo-check", verify)
+        # harmonic-forge#1769: verify carries no trust key at all; a dotted
+        # `--cwd` broke the key's parsing under Codex 0.175.0.
+        self.assertNotIn('-c "projects.', verify)
 
 
 class TestVerifyWebSearchArgv(unittest.TestCase):
@@ -1271,6 +1273,32 @@ class TestVerifyWebSearchArgv(unittest.TestCase):
         self.assertEqual(argv[sandbox + 1], "read-only")
         model = argv.index("-m")
         self.assertTrue(argv[model + 1], "the verify model stays pinned")
+
+    def _dotted_verify_argv(self) -> tuple[str, list[str]]:
+        cwd = Path(self.tmp.name) / ".worktrees" / "wt.with.dots"
+        cwd.mkdir(parents=True)
+        return str(cwd), self.codex_argv("--caller", "claude", "--families", "2",
+                                         "--posture", "verify", "--cwd", str(cwd))
+
+    def test_verify_with_a_dotted_cwd_passes_no_path_keyed_config(self) -> None:
+        """harmonic-forge#1769 AC1: Codex 0.175.0 splits a `-c` key at the
+        dot in `.worktrees` and exits 1 before any model call. No `-c` key
+        may be a `projects.` key or carry the cwd."""
+        cwd, argv = self._dotted_verify_argv()
+        values = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "-c"]
+        self.assertTrue(values, "verify still pins its reasoning effort")
+        for value in values:
+            with self.subTest(value=value):
+                key = value.split("=", 1)[0]
+                self.assertFalse(key.startswith("projects."), value)
+                self.assertNotIn(cwd, key)
+
+    def test_verify_with_a_dotted_cwd_skips_the_repo_check(self) -> None:
+        """harmonic-forge#1769 AC2: with no trust key, `--skip-git-repo-check`
+        is what lets Codex start in a non-git `--cwd`."""
+        cwd, argv = self._dotted_verify_argv()
+        self.assertIn("--skip-git-repo-check", argv)
+        self.assertEqual(argv[argv.index("-C") + 1], cwd)
 
     def _envelope(self, *args: str) -> dict:
         result = run_script(*args, "--brief", str(self.brief), path=self.path)
