@@ -240,17 +240,41 @@ def refusals_dir() -> Path:
 def log(outcome: str, *, tool: str | None = None, mode: str | None = None, klass: str | None = None,
         fp: str | None = None, sid: str = "", now: float | None = None, tuid: str | None = None,
         exit: int | None = None, reason: str | None = None) -> None:
+    global _ROWS_LOGGED  # noqa: PLW0603 - counts rows only; harmonic-forge#1293
+    _ROWS_LOGGED += 1
     decision_row.record_gate(receipts.store_dir(), decision_row.row(
         outcome, tool=tool, mode=mode, klass=klass, fp=fp, sid=sid, tuid=tuid, exit=exit,
         reason=reason, now=now))
 
 
+#: Rows `log` has written in this process. The provenance step reads it to
+#: tell whether the precheck decision already wrote this call's join row.
+_ROWS_LOGGED = 0
+
+
+def _log_provenance(outcome: str, *, join: bool, **fields: object) -> None:
+    """A provenance row (harmonic-forge#1293 ruling 4). It writes the call's
+    join file only when the precheck decision wrote no row for this call, so
+    the recorder keeps joining a precheck-gated run to the precheck's row."""
+    row = decision_row.row(outcome, **fields)
+    if join:
+        decision_row.record_gate(receipts.store_dir(), row)
+    else:
+        decision_row.append(receipts.store_dir() / "decisions.jsonl", row)
+
+
 def write_refusal(rid: str, sid: str, key: str | None, call: _Call, mode: dict, fp: str, ts: float) -> None:
     """Never overwritten: a later refusal never changes what an earlier id names."""
+    _write_record(rid, {"id": rid, "session": sid, "key": key, "tool": call.tool["path"], "mode": mode["name"],
+                        "fp": fp, "canonical": receipts.canonical(call.tool, mode, call.argv), "ts": ts})
+
+
+def _write_record(rid: str, record: dict) -> None:
+    """One refusal record, created once. The provenance step's record names
+    its mode `provenance:<mode>` and its body fingerprint (harmonic-forge#1293
+    DJC 6), so the FORCE gate line binds the same way for both layers."""
     path = refusals_dir() / f"{rid}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {"id": rid, "session": sid, "key": key, "tool": call.tool["path"], "mode": mode["name"],
-              "fp": fp, "canonical": receipts.canonical(call.tool, mode, call.argv), "ts": ts}
     with contextlib.suppress(FileExistsError):
         with path.open("x", encoding="utf-8") as fh:
             json.dump(record, fh)
@@ -305,9 +329,10 @@ def _cd_target(argv: list[str], cwd: str) -> str | None:
     return str(Path(cwd) / Path(argv[1]).expanduser())
 
 
-def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
-                   tuid: str | None = None) -> str | None:
-    """The deny reason for one Bash command, or None."""
+def _precheck_decide(command: str, sid: str, cwd: str, *, store: bool = True,
+                     tuid: str | None = None) -> str | None:
+    """The precheck gate's deny reason for one Bash command, or None
+    (harmonic-forge#1291; moved here unchanged by harmonic-forge#1293)."""
     deadline = time.monotonic() + receipts.DEADLINE_S
     try:
         calls, others, parsed = _calls_in(command)
@@ -343,6 +368,75 @@ def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
         return None
 
 
+def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
+                   tuid: str | None = None, transcript_path: str | None = None,
+                   agent_id: str | None = None) -> str | None:
+    """The deny reason for one Bash command, or None: the precheck decision,
+    unchanged, then the provenance step (harmonic-forge#1293), which can only
+    add a deny. The harness (`store=False`) scores the provenance layer
+    through its own module, so it runs the precheck decision alone."""
+    before = _ROWS_LOGGED
+    reason = _precheck_decide(command, sid, cwd, store=store, tuid=tuid)
+    if reason or not store:
+        return reason
+    return _provenance_decide(command, sid, cwd, tuid=tuid, transcript_path=transcript_path, agent_id=agent_id,
+                              join=_ROWS_LOGGED == before)
+
+
+# --------------------------------------------------------------------------
+# The provenance step (harmonic-forge#1293).
+
+PROVENANCE_DEADLINE_S = 3.0
+PROVENANCE_PRECEDENT = ("Precedent: R-0386: two invented comment IDs (2026-10-10) and one wrong SHA "
+                        "(2026-10-13) were posted from memory.")
+
+
+def _provenance_decide(command: str, sid: str, cwd: str, *, tuid: str | None, transcript_path: str | None,
+                       agent_id: str | None, join: bool = True) -> str | None:
+    """Fails closed (DJC 4): any exception is a `refused-provenance` row with
+    reason `fault`, and a deny. A refusal bound to a call may be released by a
+    `FORCE <KEY> gate <id>` grant on its tool, `provenance:<mode>` and body
+    fingerprint, which this step spends itself (DJC 6)."""
+    deadline = time.monotonic() + PROVENANCE_DEADLINE_S
+    try:
+        import provenance  # noqa: PLC0415
+        outcome, why, refusal = provenance.decide(command, sid, cwd, transcript_path, agent_id, tuid, deadline)
+        if outcome is None:
+            return None
+        call = refusal.call if refusal is not None else None
+        tool_name = call.name if call is not None else None
+        mode = call.mode if call is not None else None
+        if outcome == "allowed-provenance":
+            _log_provenance("allowed-provenance", join=join, tool=tool_name, mode=mode, klass="external-publish",
+                            sid=sid, tuid=tuid)
+            return None
+        fp = refusal.fp
+        if call is not None and fp is not None:
+            tool_ref, mode_ref = {"path": call.name}, {"name": call.record_mode}
+            if receipts.spend_gate_grant(tool_ref, mode_ref, call.rest, fp):
+                _log_provenance("allowed-provenance-override", join=join, tool=tool_name, mode=mode,
+                                klass="external-publish", fp=fp, sid=sid, tuid=tuid, reason=why)
+                return None
+            ts = time.time()
+            rid = refusal_id(sid, tool_ref, mode_ref, fp, ts)
+            key = _issue_key(call.rest)
+            _write_record(rid, {"id": rid, "session": sid, "key": key, "tool": call.name,
+                                "mode": call.record_mode, "fp": fp, "canonical": provenance.canonical(call),
+                                "ts": ts})
+            _log_provenance("refused-provenance", join=join, tool=tool_name, mode=mode, klass="external-publish",
+                            fp=fp, sid=sid, tuid=tuid, reason=why)
+            return provenance.refusal_text(refusal, rid, key or "<KEY>") + "\n" + PROVENANCE_PRECEDENT
+        _log_provenance("refused-provenance", join=join, tool=tool_name, mode=mode, klass="external-publish",
+                        sid=sid, tuid=tuid, reason=why)
+        return provenance.refusal_text(refusal, None, "<KEY>") + "\n" + PROVENANCE_PRECEDENT
+    except Exception:  # noqa: BLE001 - fail closed: a publish call with no check never runs
+        with contextlib.suppress(Exception):
+            _log_provenance("refused-provenance", join=join, sid=sid, tuid=tuid, reason="fault")
+        return ("provenance check (harmonic-forge#1293, R-0386): refused (fault): the check itself failed, "
+                "so this call is denied rather than posted unchecked. Retry it; if it repeats, the check "
+                "needs a fix.")
+
+
 def decide(payload: dict) -> str | None:
     if not isinstance(payload, dict) or payload.get("tool_name") not in ("Bash", None):
         return None
@@ -353,7 +447,11 @@ def decide(payload: dict) -> str | None:
     sid = str(payload.get("session_id") or "").strip() or receipts.NO_SESSION
     cwd = str(payload.get("cwd") or os.getcwd())
     tuid = payload.get("tool_use_id")
-    return decide_command(command, sid, cwd, tuid=tuid if isinstance(tuid, str) and tuid else None)
+    transcript = payload.get("transcript_path")
+    agent = payload.get("agent_id")
+    return decide_command(command, sid, cwd, tuid=tuid if isinstance(tuid, str) and tuid else None,
+                          transcript_path=transcript if isinstance(transcript, str) and transcript else None,
+                          agent_id=agent if isinstance(agent, str) and agent else None)
 
 
 def refuses(command: str, cwd: str | None, env_names) -> str | None:

@@ -233,7 +233,9 @@ class Masker:
 
 
 OUTCOMES = {"precheck", "allowed-receipt", "allowed-override", "refused", "guarded-elsewhere",
-            "error", "ran-ok", "ran-failed", "refused-backstop"}
+            "error", "ran-ok", "ran-failed", "refused-backstop",
+            # harmonic-forge#1293: the provenance step's rows.
+            "refused-provenance", "allowed-provenance", "allowed-provenance-override"}
 
 
 def _outcome(row: dict) -> str:

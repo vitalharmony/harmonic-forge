@@ -2596,8 +2596,8 @@ id = "R-0386"
 file = "rules/universal-agent.md"
 anchor = "citing-github-ids-harmonic-forge979"
 statement = "A comment, run or PR ID cited in a post is fetched in the same command that builds the post, never recalled."
-text_sha = "130c7a2785555953"
-hooks = []
+text_sha = "de83b9253e0ad930"
+hooks = ["tools/precheck/provenance.py"]
 excepted_by = "R-0441"
 
 [[rule]]
@@ -2757,7 +2757,7 @@ id = "R-0405"
 file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "A sweep, AE or ready-for-l3 is composed from this file and `l1_post.py`'s `LEAD_FIELDS`, with per-case evidence. It is never copied from a prior post or scratch file."
-text_sha = "92d136c6f9d47f09"
+text_sha = "1f0f81b8a442019e"
 hooks = []
 
 [[rule]]

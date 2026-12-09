@@ -30,10 +30,14 @@ ROW_KEYS = {"ts", "outcome", "tool", "mode", "class", "fp", "session", "tuid", "
 
 class Telemetry(Store):
     def rows(self) -> list[dict]:
+        """The precheck's rows. The provenance step's rows (harmonic-forge#1293)
+        follow an allowed publish call; test_provenance.py covers them."""
         path = self.root / "store" / "decisions.jsonl"
         if not path.exists():
             return []
-        return [json.loads(line) for line in path.read_text().splitlines()]
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        return [r for r in rows if not str(r.get("outcome", "")).endswith("-provenance")
+                and r.get("outcome") != "allowed-provenance-override"]
 
     def gate_with(self, command: str, tuid: str | None) -> str | None:
         payload = {"tool_name": "Bash", "tool_input": {"command": command},
