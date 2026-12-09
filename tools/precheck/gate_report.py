@@ -233,7 +233,11 @@ class Masker:
 
 
 OUTCOMES = {"precheck", "allowed-receipt", "allowed-override", "refused", "guarded-elsewhere",
-            "error", "ran-ok", "ran-failed", "refused-backstop"}
+            "error", "ran-ok", "ran-failed", "refused-backstop", "prompt", "budget-shadow"}
+#: harmonic-forge#1770: the shadow denial budget's rows. Never a new case or a
+#: pair (the explicit skip in `new_cases`, not membership in OUTCOMES, keeps
+#: them out), and `prompt` rows stay out of the default table and its total.
+BUDGET_OUTCOMES = frozenset({"prompt", "budget-shadow"})
 
 
 def _outcome(row: dict) -> str:
@@ -246,7 +250,8 @@ def new_cases(all_rows: list[dict], recent: list[dict], seen: dict | None) -> tu
     on a first run (silent seeding), otherwise only the pairs in `recent`, the
     same window the cases were judged in, so a pair is never marked seen
     without having been reported."""
-    every_pair = {_pair(r) for r in (all_rows if seen is None else recent) if r.get("mode")}
+    every_pair = {_pair(r) for r in (all_rows if seen is None else recent)
+                  if r.get("mode") and r.get("outcome") not in BUDGET_OUTCOMES}
     known_pairs = set(every_pair) if seen is None else set(seen["pairs"])
     known_cases = set() if seen is None else set(seen["cases"])
     # Every gate row counts: one command can log several under one tuid.
@@ -255,6 +260,8 @@ def new_cases(all_rows: list[dict], recent: list[dict], seen: dict | None) -> tu
     cases, flagged_pairs, added = [], set(), set()
     for r in recent:
         outcome = r.get("outcome")
+        if outcome in BUDGET_OUTCOMES:
+            continue
         hit = (outcome == "ran-failed" and (r.get("session"), r.get("tuid")) in receipted) \
             or outcome in ("refused-backstop", "error")
         pair = _pair(r)
@@ -301,17 +308,51 @@ def capture_line(row: dict, mask: Masker) -> str:
             f'--expected "<fill in>" --happened "precheck gate {outcome} on {tool} {mode}"')
 
 
+def print_budget(all_rows: list[dict], cutoff: float, mask: Masker) -> None:
+    """Counts only: per masked key, the number of runs, the longest, how many
+    reached 3, 5 and 10, and the run-length distribution (`length:count`);
+    then the shadow rows, the unrecorded crossings, the no-session bucket and
+    the sessions with no operator prompt row. Never a session, fp, tuid or argv field. Runs are
+    counted over the whole log and reported when they end inside the window
+    (harmonic-forge#1770 pass 1)."""
+    import budget  # noqa: PLC0415
+
+    recent = [r for r in all_rows if r["ts"] >= cutoff]
+    found = budget.runs(all_rows, since=cutoff)
+    print("tool\tmode\tclass\truns\tlongest\treached-3\treached-5\treached-10\tdistribution")
+    per_key: dict[tuple, list[int]] = {}
+    for key, lengths in found["runs"].items():
+        masked = mask({"tool": key[0], "mode": key[1], "class": key[2]})
+        per_key.setdefault(masked, []).extend(lengths)
+    for masked in sorted(per_key):
+        lengths = per_key[masked]
+        spread = ",".join(f"{n}:{lengths.count(n)}" for n in sorted(set(lengths)))
+        print("\t".join([*masked, str(len(lengths)), str(max(lengths)),
+                         *(str(sum(1 for n in lengths if n >= t)) for t in (3, 5, 10)), spread]))
+    print(f"budget-shadow rows\t{sum(1 for r in recent if r.get('outcome') == 'budget-shadow')}")
+    # harmonic-forge#1770 reforge: a shadow read cut by its cap or deadline
+    # writes nothing, so a run can reach 3 with no row; counted, never guessed.
+    print(f"unrecorded crossings (runs reaching 3 with no budget-shadow row)\t{found['unrecorded']}")
+    print(f"no-session refusals (not counted as runs)\t{found['no_session']}")
+    print(f"sessions refusing with no operator prompt row\t{found['sessions_without_prompt']}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Counts-only report of the precheck gate's decisions.")
     parser.add_argument("--since", type=window_seconds, default=window_seconds("7d"))
     parser.add_argument("--new-cases", action="store_true", help="print only the new cases")
     parser.add_argument("--mark-seen", action="store_true", help="remember the printed cases")
+    parser.add_argument("--budget", action="store_true",
+                        help="print the shadow denial budget's run-length counts (harmonic-forge#1770)")
     args = parser.parse_args(argv)
     all_rows = rows()
     started = time.time()
     cutoff = started - args.since
     recent = [r for r in all_rows if r["ts"] >= cutoff]
     mask = Masker()
+    if args.budget:
+        print_budget(all_rows, cutoff, mask)
+        return 0
     notices = []
     try:
         try:
@@ -333,10 +374,11 @@ def main(argv: list[str] | None = None) -> int:
         else [r for r in all_rows if r["ts"] >= last_run]
     cases, every_pair = new_cases(all_rows, since_last, seen)
     if not args.new_cases:
-        counts = Counter((*mask(r), _outcome(r)) for r in recent)
+        tabled = [r for r in recent if r.get("outcome") != "prompt"]
+        counts = Counter((*mask(r), _outcome(r)) for r in tabled)
         for key in sorted(counts):
             print("\t".join([*key, str(counts[key])]))
-        print(f"total\t{len(recent)}")
+        print(f"total\t{len(tabled)}")
         if cases:
             print(f"new cases\t{len(cases)}")
     for r in cases:
