@@ -314,7 +314,8 @@ class GhConfigDir(unittest.TestCase):
                                           {"LANE": "2", "GH_TOKEN": "inherited"})
                 self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)
                 self.assertNotIn("ambient", err)
-        lane = self.slot("vitalharmony-lane2", token="lane2tok")
+        lane = self.slot("vitalharmony-lane2")
+        (lane / "token").write_text("lane2tok\n")  # migrated (harmonic-forge#1577)
         manifest.write_text(MANIFEST.replace("[accounts.vitalharmony]", "[accounts.VitalHarmony]"))
         _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
                                   {"LANE": "2", "GH_TOKEN": "inherited"})
