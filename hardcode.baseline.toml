@@ -1097,19 +1097,7 @@ count = 1
 [[finding]]
 rule = "org"
 path = "tools/lane/baseline_capture.py"
-text = "\"github.com:\\n users:\\n vitalharmony:\\n\""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/lane/baseline_capture.py"
 text = "case \"${GH_TOKEN:-}\" in fixture-lane[123]-token) echo vitalharmony; exit 0 ;; esac"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/lane/baseline_capture.py"
-text = "f\" oauth_token: {token}\\n user: vitalharmony\\n\")"
 count = 1
 
 [[finding]]
