@@ -206,7 +206,7 @@ def gate_of(argv: list[str]) -> Optional[str]:
         return _npm_gate(argv)
     # harmonic-forge#1797: `bash script.sh …` runs the script, so read the program past
     # the shell. `bash -c` is left alone: `_events` already re-parses its string.
-    if program in _SHELLS and "-c" not in argv:
+    if (program in _SHELLS or program in _SOURCE) and "-c" not in argv:
         program = _shell_script(argv)
     # harmonic-forge#1797: a one-shot cross-family call spends budget and prints the
     # envelope once, so a truncated read of it is a lost gate result.
@@ -222,15 +222,32 @@ def gate_of(argv: list[str]) -> Optional[str]:
 
 
 def _shell_script(argv: list[str]) -> Optional[str]:
-    """The basename of the script a `bash|sh|zsh|dash <flags> script …` command runs:
-    the first non-flag word after the shell, or None (harmonic-forge#1797)."""
+    """The basename of the script a `bash|sh|zsh|dash <flags> script …` (or `source
+    script`, `. script`) command runs: the first word after the shell that is neither
+    an option nor an option's value, or None (harmonic-forge#1797).
+
+    `-o`/`-O`/`+o`/`+O` take a value, also at the end of a bundle (`-euo pipefail`),
+    as do `--rcfile` and `--init-file`; that value is skipped, never read as the
+    script (preclose pass 1: `bash -o pipefail <script> | head` was allowed)."""
     index = _program_index(argv)
     if index is None:
         return None
-    for word in argv[index + 1:]:
-        if not word.startswith("-"):
-            return _base(word)
+    rest = iter(argv[index + 1:])
+    for word in rest:
+        if word in _SHELL_VALUE_LONG or _SHELL_VALUE_SHORT.fullmatch(word):
+            next(rest, None)
+            continue
+        if word.startswith(("-", "+")):
+            continue
+        return _base(word)
     return None
+
+
+#: Shell options whose next word is their value (harmonic-forge#1797 preclose pass 1).
+_SHELL_VALUE_LONG = frozenset({"--rcfile", "--init-file"})
+_SHELL_VALUE_SHORT = re.compile(r"[-+][A-Za-z]*[oO]")
+#: `source script` and `. script` run the script in the current shell.
+_SOURCE = frozenset({"source", "."})
 
 
 #: ruff's global flags that take a value, so `ruff --config r.toml check` reads
