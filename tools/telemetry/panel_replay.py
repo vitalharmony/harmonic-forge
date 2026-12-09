@@ -136,6 +136,7 @@ def load_manifest(root: Path, expect: str) -> dict:
 def candidates(receipts: Path, forge: Path) -> tuple[list[dict], list[str]]:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
     import preclose_check  # noqa: PLC0415
+    import preclose_passes  # noqa: PLC0415
 
     picked, skips = [], []
     for path in sorted(receipts.glob("vitalharmony_harmonic-forge_*.json")):
@@ -147,8 +148,8 @@ def candidates(receipts: Path, forge: Path) -> tuple[list[dict], list[str]]:
         except (OSError, ValueError, KeyError, TypeError):
             skips.append(f"{path.name}: unreadable receipt")
             continue
-        history = data.get("pass_history") or []
-        ident = (history[0].get("change_identity") or {}) if history else {}
+        history = preclose_passes.history(data)
+        ident = (preclose_passes.entry_identity(history[0]) if history else None) or {}
         base, head = ident.get("merge_base_sha"), ident.get("head_sha")
         if not (base and head):
             skips.append(f"#{issue}: no pass_history[0].change_identity (receipt predates #1077)")
