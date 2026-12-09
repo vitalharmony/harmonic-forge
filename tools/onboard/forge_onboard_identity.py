@@ -238,6 +238,56 @@ def _restore_helpers(checkout: Path, prior: list[str]) -> None:
         _git_config(checkout, "--add", HELPER_KEY, value)
 
 
+#: The account `slot_credential_helper` serves with no pinned slot and no LANE.
+GLOBAL_ACCOUNT = "vitalharmony"
+
+
+def _global_helpers() -> list[str]:
+    """The `--global` github.com helpers git consults, after the last reset."""
+    result = subprocess.run(["git", "config", "--global", "--get-all", HELPER_KEY],
+                            capture_output=True, text=True)
+    helpers: list[str] = []
+    for value in (result.stdout.split("\n")[:-1] if result.returncode == 0 else []):
+        helpers = [] if value == "" else [*helpers, value]
+    return helpers
+
+
+def _git_global(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "config", "--global", *args], capture_output=True, text=True)
+
+
+def apply_global_helper(check_cls, dry_run: bool = False) -> list:
+    """harmonic-forge#1577 step 6 (reforge, X3): make `slot_credential_helper`, with no
+    pinned slot, the only `--global` github.com helper, replacing
+    `!/usr/bin/gh auth git-credential`, so a fresh clone with no per-repo helper
+    never reaches the real gh's credential. Unpinned, the helper serves the lane's
+    own slot with LANE set and the `vitalharmony` slot otherwise. Skips, writing
+    nothing, while that slot has no readable token: the global helper would then
+    answer every push with nothing (the handoff's Precondition 1, operator-owed)."""
+    want = f"!{credential_helper()}"
+    if _global_helpers() == [want]:
+        return [check_cls("global helper", OK, "already the only global github.com helper")]
+    import sys  # noqa: PLC0415
+    gh_dir = Path(__file__).resolve().parents[1] / "gh"
+    if str(gh_dir) not in sys.path:
+        sys.path.insert(0, str(gh_dir))
+    import projects_token  # noqa: PLC0415
+    slot = slot_dir(GLOBAL_ACCOUNT)
+    if not projects_token.slot_token(GLOBAL_ACCOUNT, str(slot.parent)):
+        return [check_cls("global helper", SKIP,
+                          f"slot {slot} has no readable token; not making the slot "
+                          "helper the global one (store it, then: python3 "
+                          f"tools/gh/projects_token.py migrate {GLOBAL_ACCOUNT})")]
+    if dry_run:
+        return [check_cls("global helper", OK, f"would set --global {HELPER_KEY}")]
+    result = _git_global("--replace-all", HELPER_KEY, "")
+    if result.returncode == 0:
+        result = _git_global("--add", HELPER_KEY, want)
+    return [check_cls("global helper", OK if result.returncode == 0 else FAIL,
+                      f"set --global {HELPER_KEY}" if result.returncode == 0
+                      else result.stderr.strip())]
+
+
 def apply_identity(project: Project, check_cls, dry_run: bool = False) -> list:
     """Make the slot helper the ONLY effective github.com credential helper.
 

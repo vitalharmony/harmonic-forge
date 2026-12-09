@@ -1,5 +1,7 @@
 """harmonic-forge#1577 AC5 / TC5: single-use consent tickets minted by
-batch_gate and spent by close_gate.shim_verdict for a lane's close or merge."""
+batch_gate and spent by close_gate.shim_verdict for a lane's close or merge.
+The key is the command's own words: a literal number and `-R owner/repo`
+(sticky-wicket REFORGE after preclose pass 2)."""
 import io
 import json
 import os
@@ -14,7 +16,6 @@ sys.path.insert(0, str(HERE))
 import consent_ticket as ct  # noqa: E402
 
 SESSION = "11111111-2222-3333-4444-555555555555"
-OTHER = "99999999-2222-3333-4444-555555555555"
 REPO = "vitalharmony/hrse"
 
 
@@ -49,30 +50,34 @@ class Tickets(unittest.TestCase):
         self.root = Path(self._tmp.name)
 
     def test_ticket_spent_once(self):
-        ct.mint(SESSION, REPO, 12, "issue", now=1000, root=self.root)
-        self.assertTrue(ct.spend(SESSION, REPO, 12, "issue", now=1001, root=self.root))
-        self.assertFalse(ct.spend(SESSION, REPO, 12, "issue", now=1002, root=self.root))
+        ct.mint(REPO, 12, "issue", now=1000, root=self.root)
+        self.assertTrue(ct.spend(REPO, 12, "issue", now=1001, root=self.root))
+        self.assertFalse(ct.spend(REPO, 12, "issue", now=1002, root=self.root))
 
-    def test_ttl_is_fifteen_minutes(self):
-        ct.mint(SESSION, REPO, 12, "issue", now=0, root=self.root)
-        self.assertTrue(ct.spend(SESSION, REPO, 12, "issue", now=14 * 60, root=self.root))
-        ct.mint(SESSION, REPO, 12, "issue", now=0, root=self.root)
-        self.assertFalse(ct.spend(SESSION, REPO, 12, "issue", now=16 * 60, root=self.root))
+    def test_ttl_is_sixty_minutes(self):
+        # Reforge, pass 2 survivor 3: the clock runs while the operator answers
+        # the ask, so 15m01s still passes; past 60 minutes is refused (residual c).
+        ct.mint(REPO, 12, "issue", now=0, root=self.root)
+        self.assertTrue(ct.spend(REPO, 12, "issue", now=15 * 60 + 1, root=self.root))
+        ct.mint(REPO, 12, "issue", now=0, root=self.root)
+        self.assertTrue(ct.spend(REPO, 12, "issue", now=60 * 60, root=self.root))
+        ct.mint(REPO, 12, "issue", now=0, root=self.root)
+        self.assertFalse(ct.spend(REPO, 12, "issue", now=60 * 60 + 1, root=self.root))
 
-    def test_another_session_repo_number_or_kind_is_refused(self):
-        ct.mint(SESSION, REPO, 12, "issue", now=0, root=self.root)
-        for args in ((OTHER, REPO, 12, "issue"), (SESSION, "vitalharmony/harmonic-forge", 12, "issue"),
-                     (SESSION, REPO, 13, "issue"), (SESSION, REPO, 12, "pr")):
+    def test_another_repo_number_or_kind_is_refused(self):
+        ct.mint(REPO, 12, "issue", now=0, root=self.root)
+        for args in (("vitalharmony/harmonic-forge", 12, "issue"),
+                     (REPO, 13, "issue"), (REPO, 12, "pr")):
             self.assertFalse(ct.spend(*args, now=1, root=self.root), args)
-        self.assertTrue(ct.spend(SESSION, REPO, 12, "issue", now=1, root=self.root))
+        self.assertTrue(ct.spend(REPO, 12, "issue", now=1, root=self.root))
 
     def test_repo_case_is_folded(self):
-        ct.mint(SESSION, "VitalHarmony/HRSE", 12, "issue", now=0, root=self.root)
-        self.assertTrue(ct.spend(SESSION, REPO, 12, "issue", now=1, root=self.root))
+        ct.mint("VitalHarmony/HRSE", 12, "issue", now=0, root=self.root)
+        self.assertTrue(ct.spend(REPO, 12, "issue", now=1, root=self.root))
 
     def test_bad_keys_never_name_a_file(self):
-        for args in (("../x", REPO, 1, "issue"), (SESSION, "../../etc", 1, "issue"),
-                     (SESSION, REPO, "1/2", "issue"), (SESSION, REPO, 1, "merge")):
+        for args in (("../../etc", 1, "issue"), ("vitalharmony/..", 1, "issue"),
+                     (REPO, "1/2", "issue"), (REPO, 1, "merge")):
             with self.assertRaises(ct.TicketError):
                 ct.mint(*args, root=self.root)
             self.assertFalse(ct.spend(*args, root=self.root))
@@ -84,33 +89,48 @@ class Tickets(unittest.TestCase):
         self.assertFalse(ct.required({}))
         self.assertFalse(ct.required({"GH_CONFIG_DIR": "/h/.config/gh-accounts/vitalharmony"}))
 
+    def test_named_repo_spellings(self):
+        verb = ["issue", "close", "12"]
+        for tail in (["-R", REPO], [f"-R{REPO}"], ["--repo", REPO], [f"--repo={REPO}"],
+                     ["-R", f"github.com/{REPO}"], ["-R", "VitalHarmony/HRSE"]):
+            self.assertTrue(ct.named_repo(verb + tail, REPO), tail)
+        for tail in ([], ["-R", "vitalharmony/x"], ["--", "-R", REPO], ["-R"]):
+            self.assertFalse(ct.named_repo(verb + tail, REPO), tail)
+        self.assertFalse(ct.named_repo(verb + ["-R", REPO], None))
+
 
 class Targets(unittest.TestCase):
     def setUp(self):
         _hermetic(self)
 
     def test_bound_forms_mint_and_unbound_forms_do_not(self):
+        self.assertEqual(ct.targets("gh issue close 12 -R vitalharmony/hrse"),
+                         [("vitalharmony/hrse", 12, "issue")])
+        self.assertEqual(ct.targets("gh pr merge 7 --repo vitalharmony/hrse --squash"),
+                         [("vitalharmony/hrse", 7, "pr")])
+        for unbound in ("gh issue close 12",
+                        "gh issue close https://github.com/vitalharmony/hrse/issues/12",
+                        "gh issue close 12 --hostname example.com",
+                        "gh issue close 12 -R someone/else",
+                        "gh api -X PATCH repos/vitalharmony/hrse/issues/12 -f state=closed",
+                        "gh pr merge --squash",
+                        "GH_REPO=vitalharmony/hrse gh issue close 12"):
+            self.assertEqual(ct.targets(unbound), [], unbound)
+
+    def test_cwd_is_never_read(self):
+        # Reforge, pass 2 survivors 2 and 5 and X5: no side resolves the
+        # checkout's repo, so neither its time budget nor a directory change
+        # can move a key. A -R target binds the same after a cd.
         import batch_auth
-        with mock.patch.object(batch_auth, "cwd_repo", return_value="vitalharmony/harmonic-forge"):
-            self.assertEqual(ct.targets("gh issue close 12 -R vitalharmony/hrse", "/x"),
+        with mock.patch.object(batch_auth, "cwd_repo", side_effect=AssertionError("cwd read")):
+            self.assertEqual(ct.targets("gh issue close 12"), [])
+            self.assertEqual(ct.targets("env --chdir=/home/u/hrse gh issue close 12"), [])
+            self.assertEqual(ct.targets("cd /home/u/hrse && gh issue close 12 -R vitalharmony/hrse"),
                              [("vitalharmony/hrse", 12, "issue")])
-            self.assertEqual(ct.targets("gh pr merge 7 --repo vitalharmony/hrse --squash", "/x"),
-                             [("vitalharmony/hrse", 7, "pr")])
-            self.assertEqual(ct.targets("gh issue close 12", "/x"),
-                             [("vitalharmony/harmonic-forge", 12, "issue")])
-            for unbound in ("gh issue close https://github.com/vitalharmony/hrse/issues/12",
-                            "gh issue close 12 --hostname example.com",
-                            "gh issue close 12 -R someone/else",
-                            "gh api -X PATCH repos/vitalharmony/hrse/issues/12 -f state=closed",
-                            "gh pr merge --squash",
-                            "cd /home/u/hrse && gh issue close 12",
-                            "pushd /home/u/hrse; gh pr merge 7 --squash"):
-                self.assertEqual(ct.targets(unbound, "/x"), [], unbound)
 
     def test_d20_wrapper_spellings_mint_nothing(self):
         # AC5: every D20 wrapper spelling is refused with no ticket
         # (harmonic-forge#1577 pass 1, survivor 8).
-        import batch_auth
         close = "gh issue close 12 -R vitalharmony/hrse"
         spellings = [f"xargs {close}", f"env -C /tmp {close}", f"env -S '{close}'",
                      f"setsid {close}", f"flock /tmp/f {close}", f"ionice -c3 {close}",
@@ -120,9 +140,8 @@ class Targets(unittest.TestCase):
                      f"mise exec -- {close}", f"uv run {close}",
                      "python3 -c \"import subprocess; subprocess.run(['gh','issue','close','12'])\"",
                      f"rtk {close}"]
-        with mock.patch.object(batch_auth, "cwd_repo", return_value="vitalharmony/harmonic-forge"):
-            for spelling in spellings:
-                self.assertEqual(ct.targets(spelling, "/x"), [], spelling)
+        for spelling in spellings:
+            self.assertEqual(ct.targets(spelling), [], spelling)
 
 
 class GateMints(unittest.TestCase):
@@ -151,41 +170,53 @@ class GateMints(unittest.TestCase):
     def test_mints_on_allow_and_ask_not_deny(self):
         for decision, minted in (("deny", False), ("ask", True), ("allow", True)):
             self.assertEqual(self.run_gate(decision), decision)
-            self.assertEqual(ct.spend(SESSION, REPO, 12, "issue"), minted, decision)
+            self.assertEqual(ct.spend(REPO, 12, "issue"), minted, decision)
 
 
 class ShimSpends(unittest.TestCase):
     """close_gate._consent_verdict: a lane's bound close needs a live ticket."""
+
+    ARGV = ("issue", "close", "12", "-R", REPO)
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
 
-    def verdict(self, env, repo=REPO):
+    def verdict(self, env, argv=ARGV, repo=REPO):
         import close_gate
         import gh_argv
         target = gh_argv.Target(repo, "12", "issue", False, ("gh", "issue", "close", "12"))
         with mock.patch.dict(os.environ, {"HF_CONSENT_DIR": str(self.root)}):
-            return close_gate._consent_verdict(target, "/x", env)
+            return close_gate._consent_verdict(target, list(argv), env)
 
     def test_close_without_ticket_refused(self):
-        env = {"LANE": "1", "CLAUDE_CODE_SESSION_ID": SESSION}
-        out = self.verdict(env)
+        out = self.verdict({"LANE": "1"})
         self.assertIn("no consent ticket", out)
         self.assertIn("gh issue close 12 -R vitalharmony/hrse", out)
-        out = self.verdict({**env, "GH_TOKEN": "preset-by-caller"})
-        self.assertIn("no consent ticket", out)
+        self.assertIn("no consent ticket", self.verdict({"LANE": "1", "GH_TOKEN": "preset-by-caller"}))
 
     def test_live_ticket_passes_once(self):
-        env = {"LANE": "1", "CLAUDE_CODE_SESSION_ID": SESSION}
-        ct.mint(SESSION, REPO, 12, "issue", root=self.root)
-        self.assertIsNone(self.verdict(env))
-        self.assertIn("no consent ticket", self.verdict(env))
+        ct.mint(REPO, 12, "issue", root=self.root)
+        self.assertIsNone(self.verdict({"LANE": "1"}))
+        self.assertIn("no consent ticket", self.verdict({"LANE": "1"}))
 
-    def test_other_sessions_ticket_refused(self):
-        ct.mint(OTHER, REPO, 12, "issue", root=self.root)
-        self.assertIn("no consent ticket", self.verdict({"LANE": "2", "CLAUDE_CODE_SESSION_ID": SESSION}))
+    def test_codex_lane_with_no_session_variable_spends(self):
+        # Reforge, pass 2 survivor 1 and X6: a Codex lane has no
+        # CLAUDE_CODE_SESSION_ID; the key holds no session, so it spends.
+        ct.mint(REPO, 12, "issue", root=self.root)
+        self.assertIsNone(self.verdict({"LANE": "1", "CLAUDE_CODE_SESSION_ID": ""}))
+
+    def test_a_repo_not_named_with_r_is_refused_even_with_a_ticket(self):
+        # A target whose repo came from GH_REPO, or from nowhere, is refused and
+        # never resolved; the ticket stays unspent, as the -R control shows.
+        ct.mint(REPO, 12, "issue", root=self.root)
+        bare = ("issue", "close", "12")
+        self.assertIn("does not name its repository with -R",
+                      self.verdict({"LANE": "1", "GH_REPO": REPO}, argv=bare))
+        self.assertIn("does not name its repository with -R",
+                      self.verdict({"LANE": "1"}, argv=bare, repo=None))
+        self.assertIsNone(self.verdict({"LANE": "1"}))
 
     def test_outside_a_lane_no_ticket_is_needed(self):
         self.assertIsNone(self.verdict({}))
@@ -209,18 +240,22 @@ class ShimVerdictSpends(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def shim(self, env):
+    def shim(self, env, argv=("issue", "close", "12", "-R", REPO)):
         import close_gate
-        argv = ["issue", "close", "12", "-R", REPO]
         with mock.patch.dict(os.environ, {"HF_CONSENT_DIR": str(self.root), **env}):
-            return close_gate.shim_verdict(argv, cwd="/x", real_gh="/bin/true")
+            return close_gate.shim_verdict(list(argv), cwd="/x", real_gh="/bin/true")
 
     def test_a_lane_close_through_the_shim_needs_a_ticket(self):
-        env = {"LANE": "1", "CLAUDE_CODE_SESSION_ID": SESSION}
+        env = {"LANE": "1"}
         self.assertIn("no consent ticket", self.shim(env))
-        ct.mint(SESSION, REPO, 12, "issue", root=self.root)
+        ct.mint(REPO, 12, "issue", root=self.root)
         self.assertIsNone(self.shim(env))
         self.assertIn("no consent ticket", self.shim(env))
+
+    def test_a_lane_bare_number_close_is_refused_through_the_shim(self):
+        ct.mint(REPO, 12, "issue", root=self.root)
+        self.assertIn("does not name its repository with -R",
+                      self.shim({"LANE": "1", "GH_REPO": REPO}, argv=("issue", "close", "12")))
 
 
 if __name__ == "__main__":

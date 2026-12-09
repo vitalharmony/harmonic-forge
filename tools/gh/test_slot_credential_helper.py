@@ -66,8 +66,16 @@ class Helper(unittest.TestCase):
         self.assertEqual(self.ask([str(self.root / "vitalharmony-projects"), "get"]), "")
 
     def test_a_slot_outside_the_root_is_not_served(self):
-        outside = Path(self._tmp.name).parent / "elsewhere-vitalharmony"
+        # Reforge, pass 2 survivor 6: the outside slot's basename names a real slot
+        # in the root, so only the outside-root check can refuse it.
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        outside = Path(other.name) / "vitalharmony"
+        outside.mkdir()
+        (outside / "token").write_text("OUTSIDE\n")
         self.assertEqual(self.ask([str(outside), "get"]), "")
+        # Control: the same basename inside the root is served.
+        self.assertIn("password=VH", self.ask([str(self.root / "vitalharmony"), "get"]))
 
     def test_the_real_gh_is_never_run(self):
         env = {**os.environ, "GH_ACCT_HOME": str(self.root), "PATH": "/nonexistent"}
