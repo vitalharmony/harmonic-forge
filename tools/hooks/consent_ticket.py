@@ -109,7 +109,10 @@ def targets(command: str, cwd: str | None) -> list[tuple[str, int, str]]:
     shared classifier binds (`gh_argv_adapters.classify`, the grammar the shim's
     gate reads), whose number is written as a literal argument (a URL target is
     retyped, AC5), and whose repo is named or resolves from `cwd` to a home
-    project. Anything else binds nothing."""
+    project. A target with no named repo after a `cd`, `pushd` or `popd` in the
+    same command binds nothing, since `cwd` no longer names its repo (AC5's
+    `cd X && gh issue close N`; harmonic-forge#1577 pass 1). Anything else
+    binds nothing."""
     import batch_auth  # noqa: PLC0415
     import gh_argv_adapters  # noqa: PLC0415
     import manifest_scope  # noqa: PLC0415 - tools/onboard, on the path batch_auth sets
@@ -119,8 +122,12 @@ def targets(command: str, cwd: str | None) -> list[tuple[str, int, str]]:
         return []
     found: list[tuple[str, int, str]] = []
     resolved: list[str | None] = []
+    moved = False  # a cd/pushd/popd before a target leaves `cwd` stale (AC5)
     for raw in segments:
         tokens = batch_auth.strip_invocation_prefix(raw)
+        if tokens and tokens[0] in ("cd", "pushd", "popd"):
+            moved = True
+            continue
         result = gh_argv_adapters.classify(list(tokens))
         if result.outcome != gh_argv_adapters.BOUND or result.kind not in ("issue", "pr"):
             continue
@@ -129,6 +136,8 @@ def targets(command: str, cwd: str | None) -> list[tuple[str, int, str]]:
             continue
         repo = result.repo
         if repo is None:
+            if moved:
+                continue
             if not resolved:
                 resolved.append(batch_auth.cwd_repo(cwd))
             repo = resolved[0]

@@ -200,14 +200,17 @@ echo "gh stub: unexpected call: $*" >&2; exit 1
 
 
 def write_lane_slots(home: Path) -> None:
-    """Each lane's `vitalharmony-lane<N>` slot with its fixture token in
-    hosts.yml, as `gh auth login --insecure-storage` writes it (harmonic-forge#1396)."""
+    """Each lane's `vitalharmony-lane<N>` slot as `projects_token.py migrate`
+    leaves it: the fixture token in the bare `token` file (0600) and none in
+    hosts.yml, which the launcher refuses (harmonic-forge#1396, #1577)."""
     for lane, token in FIXTURE_LANE_TOKENS.items():
         slot = home / ".config" / "gh-accounts" / f"vitalharmony-lane{lane}"
         slot.mkdir(parents=True, exist_ok=True)
         (slot / "hosts.yml").write_text(
-            "github.com:\n    users:\n        vitalharmony:\n"
-            f"            oauth_token: {token}\n    user: vitalharmony\n")
+            "github.com:\n    users:\n        vitalharmony: {}\n    user: vitalharmony\n")
+        bare = slot / "token"
+        bare.write_text(f"{token}\n")
+        bare.chmod(0o600)
 
 
 def build_fixture_tree(

@@ -67,6 +67,14 @@ case "$_gh_mode" in
     # and passed only to the identity probe. The session exports GH_CONFIG_DIR alone,
     # so a gh or git that skips the PATH shim is unauthenticated; the shim and
     # slot_credential_helper supply the slot token.
+    # harmonic-forge#1577 pass 1: a slot whose hosts.yml still holds an oauth_token
+    # (never migrated, or logged in again) would authenticate a gh that skips the
+    # shim, so it refuses (AC1, AC2).
+    if grep -qE '^[[:space:]]*oauth_token:' "$_gh_dir/hosts.yml" 2>/dev/null; then
+      echo "lane$LANE: $_gh_dir/hosts.yml holds an oauth_token, so a gh that skips the shim would be authenticated -- refusing to launch (harmonic-forge#1577)." >&2
+      echo "Move it with:   python3 $_gh_forge/tools/gh/projects_token.py migrate $(basename "$_gh_dir")" >&2
+      _gh_done; return 1 2>/dev/null || exit 1
+    fi
     case "$_gh_tokfile" in
       */token) _gh_tok="$(tr -d '[:space:]' < "$_gh_tokfile" 2>/dev/null || true)" ;;
       *) _gh_tok="$(awk '/^[[:space:]]*oauth_token:/ {print $2; exit}' "$_gh_tokfile" 2>/dev/null || true)" ;;

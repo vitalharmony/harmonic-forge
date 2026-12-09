@@ -262,10 +262,24 @@ class GhConfigDir(unittest.TestCase):
     # TC4: [accounts.vitalharmony] lane_slots = true, LANE=2: the lane slot, probed with
     # its token. harmonic-forge#1577 AC1 / TC1: the session exports no token at all.
     def test_a_lane_slots_account_in_a_lane_exports_the_lane_slot_and_no_token(self) -> None:
-        lane = self.slot("vitalharmony-lane2", token="lane2tok")
+        lane = self.slot("vitalharmony-lane2")
+        (lane / "token").write_text("lane2tok\n")
+        (lane / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
         _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
                                   {"LANE": "2", "GH_TOKEN": "inherited", "GITHUB_TOKEN": "inherited"})
         self.assertEqual(out, f"rc=0 dir={lane} tok=UNSET", err)
+        self.assertNotIn("oauth_token", (lane / "hosts.yml").read_text())
+
+    def test_a_lane_slot_whose_hosts_yml_holds_a_token_refuses(self) -> None:
+        """harmonic-forge#1577 pass 1 (AC1, AC2): a never-migrated or re-logged-in
+        slot would authenticate a gh that skips the shim, so the launch refuses."""
+        lane = self.slot("vitalharmony-lane2", token="lane2tok")
+        (lane / "token").write_text("lane2tok\n")
+        _, out, err = self.launch("https://github.com/vitalharmony/hrse.git", {"LANE": "2"})
+        self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)
+        self.assertIn("holds an oauth_token", err)
+        self.assertIn("projects_token.py migrate vitalharmony-lane2", err)
+        self.assertNotIn("lane2tok", err)
 
     def test_launcher_exports_no_token_for_a_migrated_lane_slot(self) -> None:
         """harmonic-forge#1577 AC1/AC6: a slot whose token is in its bare `token`
