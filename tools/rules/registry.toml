@@ -2854,8 +2854,8 @@ hooks = [
 id = "R-0419"
 file = "rules/universal-lane1.md"
 anchor = "verification-standard"
-statement = "Before a gated or irreversible step, Lane 1 confirms each of its requirements with a read-only probe; an unconfirmable requirement means the step does not run, and a refusal from an unprobed step is captured as a protocol failure."
-text_sha = "40ffb7709bb9edf1"
+statement = "Before a gated or irreversible step, Lane 1 confirms each of its requirements with a read-only probe; an unconfirmable requirement means the step does not run, and a refusal from an unprobed step is captured as a protocol failure, except a precheck gate refusal under R-0432's exception, which the gate's own log records."
+text_sha = "6ddbfc1d18db2a72"
 hooks = []
 
 [[rule]]
@@ -2942,8 +2942,8 @@ hooks = []
 id = "R-0432"
 file = "rules/universal-agent.md"
 anchor = "protocol-failures-are-captured-at-once"
-statement = "The moment a protocol failure is noticed, or the operator names one (a hook denial counts), the session invokes the protocol-failure skill in the same turn without asking first, and records only through that skill's own command, never a capture_failure.py call composed outside it (harmonic-forge#1390)."
-text_sha = "142e8b50566be5ba"
+statement = "The moment a protocol failure is noticed, or the operator names one (a hook denial counts, except a precheck gate refusal whose reason begins 'precheck gate (harmonic-forge#1291):', which the gate has already logged: the session runs the printed precheck form and then the pre-checked call, capturing nothing and asking nothing; any other hook denial, a failing precheck form, or a refusal cleared any other way is captured), the session invokes the protocol-failure skill in the same turn without asking first, and records only through that skill's own command, never a capture_failure.py call composed outside it (harmonic-forge#1390, harmonic-forge#1766)."
+text_sha = "010485e246ccaffb"
 hooks = []
 
 [[rule]]
@@ -3034,4 +3034,28 @@ file = "3-lane-protocol.md"
 anchor = "Long waits run in the background"
 statement = "In addition to R-0413, a task-list entry is deleted in the same turn it is completed, whether after tasklist_hold.py rule 1's closed rename or under a PARK grant, and a non-issue entry is deleted when its work is done; the list shows open work only (harmonic-forge#1716)."
 text_sha = "33faf193a3cad978"
+hooks = []
+
+[[rule]]
+id = "R-0444"
+file = "rules/universal-claude.md"
+anchor = "tool-use-safeguards"
+statement = "R-0376's Claude Code column as a prohibition: no wait runs in the foreground of a turn (no sleep, until or polling loop); it runs in the background with R-0376's read-only work meanwhile, and when R-0413 rule 4's Stop block fires on the waiting entry the session sets it pending with its bg owner and ends the turn with one line naming the job, a wait state rather than a status or ask; Codex lanes keep R-0376's foreground poll (harmonic-forge#1766)."
+text_sha = "e5ead437baf6c04b"
+hooks = []
+
+[[rule]]
+id = "R-0445"
+file = "3-lane-protocol.md"
+anchor = "HITL Gate Language"
+statement = "A Lane 3 turn never asks the operator a question or lists decisions or operator next actions; it ends with its posted status token and the issue link, or with one line naming what it is waiting on (a wait state, not an ask); anything another lane or the operator must act on goes in the posted comment, and a refusal only the operator can release is posted as L3B with the refusal id and the line to type (harmonic-forge#1766)."
+text_sha = "c40dfd45d93e9e0a"
+hooks = []
+
+[[rule]]
+id = "R-0446"
+file = "rules/universal-claude.md"
+anchor = "tool-use-safeguards"
+statement = "An operator message whose first line begins 'at <H:MM>' (optionally am/pm) is not started before that time's next future occurrence, a time with neither am/pm nor an unambiguous 24-hour reading taking the sooner of its am and pm readings; the session starts one timeout-bounded background wait and replies in two lines (dated start, wait id), never clock readings; on completion the message queues as new work under R-0116, and R-0116's carve-outs land at once (harmonic-forge#1766)."
+text_sha = "e5b2e6c915cb4a6c"
 hooks = []
