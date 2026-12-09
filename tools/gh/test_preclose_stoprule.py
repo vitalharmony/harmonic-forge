@@ -632,10 +632,6 @@ class ReportTests(unittest.TestCase):  # AC5
         self.assertEqual(two["to_last"], [])          # fewer than three passes: not in the baseline
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ShadowInputsUnit(unittest.TestCase):
     """harmonic-forge#1767: require_shadow_inputs and its one matcher."""
 
@@ -699,3 +695,7 @@ class UnknownSplitTests(unittest.TestCase):
         self.assertEqual(report.unknown_reasons(table),
                          {"1": {"no-repro": 1, "unknown-threat-model": 1},
                           "2": {"repro-unavailable": 1}})
+
+
+if __name__ == "__main__":
+    unittest.main()
