@@ -1050,7 +1050,7 @@ operator. A Claude Code Lane 3 belt prints the posted pair as
 trigger, not a new authority.
 <!-- /R-0208 -->
 <!-- R-0445 -->
-A Lane 3 spec or gate turn ends with its status (L3S, L3P, L3F or L3B) and the issue link: no question, decision list or operator next action; anything Lane 1 must act on goes in the posted comment. The one exception is R-0208's relay line when no belt is armed. This overrides belt rule 8's BLUF sections and the global BLUF rule for these turns.
+A Lane 3 spec or gate turn ends with its status (L3S, L3P, L3F or L3B) and the issue link: no question, decision list or operator next action; anything Lane 1 must act on goes in the posted comment. The exceptions are R-0208's relay line when no belt is armed and the Lane 3 skill's one line for a chat-only AE (`waiting for the posted AE on H<N>`). This overrides belt rule 8's BLUF sections and the global BLUF rule for these turns.
 <!-- /R-0445 -->
 <!-- R-0399 -->
 Before naming any lane trigger as an operator action, check `git worktree list` and `git branch -a --list "*/<N>-*"` in that issue's repo (anchored, so `<N>` never matches `<N>0` or `x<N>`). If a worktree or branch exists, the trigger was already sent and is not repeated.

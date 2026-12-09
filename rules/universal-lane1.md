@@ -521,7 +521,7 @@ Load-Bearing Assumptions in a handoff.
 <!-- /R-0105 -->
 
 <!-- R-0419 -->
-Before a gated or irreversible step (a check, kill check, push, merge, post, FORCE request, cross-family call or agent launch), list its requirements from the tool's own `--help`, receipt and refusal source, and confirm each with a read-only probe; a requirement that cannot be confirmed means the step does not run. A refusal from a step that was never probed means the probe was skipped: fix the command and probe before rerunning; a hook's refusal of the session's own command is not captured (R-0432).
+Before a gated or irreversible step (a check, kill check, push, merge, post, FORCE request, cross-family call or agent launch), list its requirements from the tool's own `--help`, receipt and refusal source, and confirm each with a read-only probe; a requirement that cannot be confirmed means the step does not run. A refusal from a step that was never probed means the probe was skipped: fix the command and probe before rerunning; a refusal the session clears by changing only its own command is not captured (R-0432's exception).
 <!-- /R-0419 -->
 
 ## Advisory triggers
