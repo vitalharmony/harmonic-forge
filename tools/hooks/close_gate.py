@@ -119,4 +119,27 @@ def shim_verdict(argv: list[str], *, cwd: str, real_gh: str) -> str | None:
     except GateReadError as exc:
         return (PREFIX + f"{exc}; a close or merge fails closed when its gate cannot be "
                 "evaluated. Retry once GitHub is reachable.")
-    return None
+    return _consent_verdict(target, cwd, dict(os.environ))
+
+
+def _consent_verdict(target, cwd: str, env: dict[str, str]) -> str | None:
+    """harmonic-forge#1577 AC5: in a lane (LANE 1-3, or GH_CONFIG_DIR naming a
+    lane slot, whether or not GH_TOKEN was already set) a bound close or merge
+    runs only by spending a live consent ticket that batch_gate minted for this
+    session, repo, number and kind. A spelling batch_gate cannot bind has none."""
+    import consent_ticket  # noqa: PLC0415
+    if not consent_ticket.required(env):
+        return None
+    verb = "issue close" if target.kind == "issue" else "pr merge"
+    repo = target.repo
+    if repo is None:
+        import batch_auth  # noqa: PLC0415
+        repo = batch_auth.cwd_repo(cwd)
+    retype = f"`gh {verb} {target.number} -R {repo or 'owner/repo'}`"
+    session = env.get("CLAUDE_CODE_SESSION_ID") or ""
+    if repo and session and consent_ticket.spend(session, repo, target.number, target.kind):
+        return None
+    return (PREFIX + f"no consent ticket for {repo or 'this checkout'}#{target.number} "
+            f"({target.kind}) in this session: a lane's close or merge runs only as the gh call "
+            "the close/merge hook approved (harmonic-forge#1577). Retype it as "
+            f"{retype}, in its own Bash call.")

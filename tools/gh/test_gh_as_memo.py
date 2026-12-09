@@ -156,7 +156,7 @@ class GhAsLaneSlotTests(unittest.TestCase):
             'case "$*" in\n'
             '  "auth token") printf "%s" "${GH_TOKEN:-keyring-admin}" ;;\n'
             '  "api user --jq .login") echo vitalharmony ;;\n'
-            '  "whoami") printf "token=%s dir=%s\\n" "${GH_TOKEN:-keyring-admin}" "$GH_CONFIG_DIR" ;;\n'
+            '  "whoami") printf "token=%s dir=%s\\n" "${GH_TOKEN:-UNSET}" "$GH_CONFIG_DIR" ;;\n'
             "esac\n")
         fake.chmod(0o755)
 
@@ -169,13 +169,25 @@ class GhAsLaneSlotTests(unittest.TestCase):
         return subprocess.run(["bash", str(GH_AS), "vitalharmony", "gh", "whoami"],
                               capture_output=True, text=True, env=env)
 
-    def test_a_lane_runs_on_its_slot_file_token(self):
+    def test_a_lane_runs_on_its_slot_with_no_token_in_the_command_env(self):
+        """harmonic-forge#1577 AC1/AC3: the command gets the lane slot's
+        GH_CONFIG_DIR and no token; the gh shim supplies the slot token."""
         (self.lane_slot / "hosts.yml").write_text(
             "github.com:\n    users:\n        vitalharmony:\n            oauth_token: lane2-tok\n")
         result = self.run_gh_as("2")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("token=lane2-tok", result.stdout)
+        self.assertIn("token=UNSET", result.stdout)
+        self.assertNotIn("lane2-tok", result.stdout)
         self.assertIn(f"dir={self.lane_slot}", result.stdout)
+
+    def test_a_migrated_lane_slot_with_a_bare_token_file_runs(self):
+        """harmonic-forge#1577 AC6: a slot whose token moved to its bare file
+        (projects_token.py migrate) passes gh-as's own checks."""
+        (self.lane_slot / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
+        (self.lane_slot / "token").write_text("lane2-bare\n")
+        result = self.run_gh_as("2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("token=UNSET", result.stdout)
 
     def test_a_lane_slot_without_a_file_token_refuses(self):
         result = self.run_gh_as("2")

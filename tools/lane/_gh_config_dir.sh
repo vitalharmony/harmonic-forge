@@ -60,20 +60,28 @@ fi
 case "$_gh_mode" in
   lane)
     unset GH_TOKEN GITHUB_TOKEN
-    # harmonic-forge#1396: each lane runs on its own least-privilege token, passed
-    # as GH_TOKEN from the slot's hosts.yml (the shared keyring entry would
-    # otherwise win). No slot, no token or a failed probe refuses the launch.
-    _gh_tok="$(awk '/^[[:space:]]*oauth_token:/ {print $2; exit}' "$_gh_tokfile" 2>/dev/null || true)"
+    # harmonic-forge#1396: each lane runs on its own least-privilege token, from the
+    # slot's file (the shared keyring entry would otherwise win). No slot, no token
+    # or a failed probe refuses the launch.
+    # harmonic-forge#1577: the token is read bare-file first (slot_token semantics)
+    # and passed only to the identity probe. The session exports GH_CONFIG_DIR alone,
+    # so a gh or git that skips the PATH shim is unauthenticated; the shim and
+    # slot_credential_helper supply the slot token.
+    case "$_gh_tokfile" in
+      */token) _gh_tok="$(tr -d '[:space:]' < "$_gh_tokfile" 2>/dev/null || true)" ;;
+      *) _gh_tok="$(awk '/^[[:space:]]*oauth_token:/ {print $2; exit}' "$_gh_tokfile" 2>/dev/null || true)" ;;
+    esac
     if [ -z "$_gh_tok" ]; then
       echo "lane$LANE: no token in $_gh_tokfile -- refusing to launch on the shared credential (harmonic-forge#1396)." >&2
       echo "Store it with:  GH_CONFIG_DIR=$_gh_dir gh auth login --with-token --insecure-storage" >&2
+      echo "then:           python3 $_gh_forge/tools/gh/projects_token.py migrate $(basename "$_gh_dir")" >&2
       _gh_done; return 1 2>/dev/null || exit 1
     fi
     if [ "$(GH_TOKEN="$_gh_tok" GH_CONFIG_DIR="$_gh_dir" gh api user --jq .login 2>/dev/null)" != "$_gh_account" ]; then
       echo "lane$LANE: the token in $_gh_dir does not authenticate as $_gh_account -- refusing to launch (harmonic-forge#1396)." >&2
       _gh_done; return 1 2>/dev/null || exit 1
     fi
-    export GH_CONFIG_DIR="$_gh_dir" GH_TOKEN="$_gh_tok"
+    export GH_CONFIG_DIR="$_gh_dir"
     ;;
   slot)
     unset GH_TOKEN GITHUB_TOKEN

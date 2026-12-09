@@ -103,7 +103,24 @@ def _gate(unarmable: _Unarmable | None) -> None:
             detail=f"the overlay refusal could not be imported or armed ({unarmable.error})"))
         return
     decision, reason = result
+    if decision in ("allow", "ask"):
+        _mint_tickets(command, payload)
     _emit(decision, reason)
+
+
+def _mint_tickets(command: str, payload: dict) -> None:
+    """harmonic-forge#1577 AC5: one single-use consent ticket per close or merge
+    target this command binds, for this session, so the gh shim can run exactly
+    the close or merge this hook allowed or asked about. Never on deny. A
+    failure mints nothing and never changes the decision: the shim then refuses."""
+    try:
+        import consent_ticket  # noqa: PLC0415
+        session = str(payload.get("session_id") or "")
+        cwd = payload.get("cwd") or None
+        for repo, number, kind in consent_ticket.targets(command, cwd):
+            consent_ticket.mint(session, repo, number, kind)
+    except Exception:  # noqa: BLE001 - a ticket is optional here; its absence fails closed later
+        pass
 
 
 if __name__ == "__main__":

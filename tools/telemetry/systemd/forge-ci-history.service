@@ -3,6 +3,10 @@ Description=Harmonic Forge: archive CI pass/fail metadata before GitHub retentio
 
 [Service]
 Type=oneshot
+# harmonic-forge#1577: gh is the PATH shim, which supplies the slot's file token; the
+# real /usr/bin/gh alone is unauthenticated (no keyring login, no token in the env).
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GH_CONFIG_DIR=%h/.config/gh-accounts/vitalharmony
 ExecStart=/usr/bin/python3 %h/harmonic-forge/tools/telemetry/ci_history_export.py
 StandardOutput=append:%h/Harmonic_Projects/logs/forge-ci-history.log
 StandardError=append:%h/Harmonic_Projects/logs/forge-ci-history.log

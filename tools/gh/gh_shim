@@ -22,6 +22,11 @@ One more fail-closed case (harmonic-forge#1511): a `GH_CONFIG_DIR` naming a
 lane slot (`vitalharmony-lane1|2|3` under the accounts root) with no
 `GH_TOKEN`/`GITHUB_TOKEN` runs on that slot's own token, or is refused when
 the slot has none -- gh would otherwise use the shared keyring token.
+
+harmonic-forge#1577: the shim is where a slot's token enters gh. A lane
+session exports GH_CONFIG_DIR and no token, so a gh that skips this shim is
+unauthenticated; the shim supplies the named slot's file token under the
+lane rule in `_slot_rule` and never serves the board slot.
 """
 
 from __future__ import annotations
@@ -183,12 +188,23 @@ def _close_merge_gate(argv: list[str], real_gh: str) -> None:
 
 #: harmonic-forge#1511: the lane slot names whose own token the shim supplies.
 _LANE_SLOT_NAMES = frozenset({"vitalharmony-lane1", "vitalharmony-lane2", "vitalharmony-lane3"})
+#: harmonic-forge#1577: the admin-capable board slot; the shim never serves it
+#: (board callers pass its token explicitly through projects_token.projects_env).
+_PROJECTS_SLOT = "vitalharmony-projects"
+_LANE_ACCOUNT = "vitalharmony"
+#: harmonic-forge#1577 AC3: `gh auth` subcommands that write or reset a slot's
+#: login; the shim never supplies a token to them.
+_AUTH_UNTOUCHED = frozenset({"login", "logout", "refresh", "setup-git", "switch"})
+
+
+class _SlotRefused(Exception):
+    """A named slot the shim must not run gh on."""
 
 
 def _lane_slot(env: dict[str, str]) -> tuple[str, str] | None:
-    """`(slot name, accounts root)` when `env` names a lane slot directly under
-    the accounts root and carries no token; None otherwise. `gh auth ...` is
-    handled by the caller, never here."""
+    """`(slot name, accounts root)` when `env` names a slot directly under the
+    accounts root and carries no token; None otherwise. (Named for #1511, which
+    served lane slots only; harmonic-forge#1577 serves every account slot.)"""
     if env.get("GH_TOKEN") or env.get("GITHUB_TOKEN"):
         return None
     config_dir = env.get("GH_CONFIG_DIR")
@@ -200,21 +216,36 @@ def _lane_slot(env: dict[str, str]) -> tuple[str, str] | None:
             env.get("GH_ACCT_HOME") or os.path.join("~", ".config", "gh-accounts")))
     except (OSError, ValueError):
         return None
-    name = os.path.basename(slot)
-    if name not in _LANE_SLOT_NAMES or os.path.dirname(slot) != root:
+    if os.path.dirname(slot) != root:
         return None
-    return name, root
+    return os.path.basename(slot), root
+
+
+def _slot_rule(name: str, lane: str | None) -> None:
+    """harmonic-forge#1577 AC3, mirroring `projects_token._require_lane_token`:
+    in a lane (LANE 1-3) a `vitalharmony` slot other than the lane's own is
+    refused, and another account's slot (gh-as harmonicarchitect) is served;
+    outside a lane any named slot is served. The projects slot is never served."""
+    if name == _PROJECTS_SLOT:
+        raise _SlotRefused(f"{name} is the board slot; the shim never supplies its token")
+    if lane in ("1", "2", "3") and name.startswith(_LANE_ACCOUNT) \
+            and name != f"{_LANE_ACCOUNT}-lane{lane}":
+        raise _SlotRefused(f"LANE={lane} serves only {_LANE_ACCOUNT}-lane{lane}, not {name}")
 
 
 def _apply_lane_slot_token(argv: list[str]) -> None:
-    """harmonic-forge#1511: run once, first in `main()`, so every subprocess the
-    shim starts (the close/merge gate, the budget probe) and the final exec all
-    inherit it. A lane slot named by GH_CONFIG_DIR with no token gets
-    `os.environ["GH_TOKEN"]` set to that slot's own token, or is refused (exit 4)
-    when it has none. `gh auth ...` (a token login into a slot, gh-as's `auth
-    token` fingerprint read) is never touched (AC4). Only a named lane slot can
-    refuse; any error after the slot is named refuses, never falls through."""
-    if argv[:1] == ["auth"]:
+    """harmonic-forge#1511, #1577: run once, first in `main()`, so every
+    subprocess the shim starts (the close/merge gate, the budget probe) and the
+    final exec all inherit it. A slot named by GH_CONFIG_DIR with no token in
+    the environment gets `os.environ["GH_TOKEN"]` set to that slot's file token
+    (bare `token` file first) under `_slot_rule`; a lane slot with no readable
+    token, or a slot the rule refuses, is refused (exit 4). Another slot with
+    no file token is left to gh, which then finds none (the keyring is empty,
+    harmonic-forge#1577 Precondition 1). `gh auth login|logout|refresh|
+    setup-git|switch` is never touched; `auth token` and `auth git-credential`
+    are served (AC3). The token lives only in this process and its exec: a lane
+    session's environment carries none (AC1)."""
+    if argv[:1] == ["auth"] and (len(argv) < 2 or argv[1] in _AUTH_UNTOUCHED):
         return
     try:
         slot = _lane_slot(dict(os.environ))
@@ -223,6 +254,11 @@ def _apply_lane_slot_token(argv: list[str]) -> None:
     if slot is None:
         return
     name, root = slot
+    try:
+        _slot_rule(name, os.environ.get("LANE"))
+    except _SlotRefused as exc:
+        print(f"gh-shim: refused ({exc}); nothing was sent (harmonic-forge#1577).", file=sys.stderr)
+        sys.exit(4)
     token = ""
     try:
         here = os.path.dirname(_self_realpath())
@@ -230,12 +266,14 @@ def _apply_lane_slot_token(argv: list[str]) -> None:
             sys.path.insert(0, here)
         import projects_token  # noqa: PLC0415
         token = projects_token.slot_token(name, root)
-    except Exception:  # noqa: BLE001 - fail closed: the slot was named
+    except Exception:  # noqa: BLE001 - fail closed for a lane slot: the slot was named
         token = ""
     if not token:
-        print(f"gh-shim: refused (lane slot {name} has no readable token; GH_CONFIG_DIR names it "
-              "but gh would use the shared keyring token) (harmonic-forge#1511).", file=sys.stderr)
-        sys.exit(4)
+        if name in _LANE_SLOT_NAMES:
+            print(f"gh-shim: refused (lane slot {name} has no readable token; GH_CONFIG_DIR names it "
+                  "but gh would use the shared keyring token) (harmonic-forge#1511).", file=sys.stderr)
+            sys.exit(4)
+        return
     os.environ["GH_TOKEN"] = token
 
 

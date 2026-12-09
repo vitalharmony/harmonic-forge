@@ -120,7 +120,9 @@ def launch_identity(url: str, checkout: Path, lane: str | None) -> tuple[str, st
     if account is not None:
         slot = lane_slot(account, lane)
         if slot is not None:
-            return "lane", account, str(slot), str(slot / "hosts.yml")
+            # harmonic-forge#1577 AC6: the bare `token` file first, as slot_token reads.
+            bare = slot / "token"
+            return "lane", account, str(slot), str(bare if bare.is_file() else slot / "hosts.yml")
         return "slot", account, str(manifest_identity.slot_dir(account)), ""
     account = manifest_identity.account_for_origin(url, checkout=Path(checkout))
     if account.casefold() in declared():

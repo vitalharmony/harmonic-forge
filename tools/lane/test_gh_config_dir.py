@@ -54,7 +54,8 @@ lane_slots = false
 #: `gh api user` answers the slot's `login` file, only for its token if it has one (#1528).
 STUB_GH = """#!/bin/sh
 [ "$*" = "api user --jq .login" ] || exit 1
-tok=$(awk '/oauth_token:/ {print $2; exit}' "$GH_CONFIG_DIR/hosts.yml" 2>/dev/null)
+tok=$(tr -d '[:space:]' < "$GH_CONFIG_DIR/token" 2>/dev/null)
+[ -n "$tok" ] || tok=$(awk '/oauth_token:/ {print $2; exit}' "$GH_CONFIG_DIR/hosts.yml" 2>/dev/null)
 [ -z "$tok" ] || [ "$GH_TOKEN" = "$tok" ] || exit 1
 cat "$GH_CONFIG_DIR/login" 2>/dev/null || exit 1
 """
@@ -258,12 +259,22 @@ class GhConfigDir(unittest.TestCase):
         _, out, err = self.launch("https://github.com/vitalharmony/hrse.git")
         self.assertEqual(out, f"rc=0 dir={self.slots / 'vitalharmony'} tok=UNSET", err)
 
-    # TC4: [accounts.vitalharmony] lane_slots = true, LANE=2: the lane slot and its token.
-    def test_a_lane_slots_account_in_a_lane_exports_the_lane_slot_and_token(self) -> None:
+    # TC4: [accounts.vitalharmony] lane_slots = true, LANE=2: the lane slot, probed with
+    # its token. harmonic-forge#1577 AC1 / TC1: the session exports no token at all.
+    def test_a_lane_slots_account_in_a_lane_exports_the_lane_slot_and_no_token(self) -> None:
         lane = self.slot("vitalharmony-lane2", token="lane2tok")
         _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
-                                  {"LANE": "2", "GH_TOKEN": "inherited"})
-        self.assertEqual(out, f"rc=0 dir={lane} tok=lane2tok", err)
+                                  {"LANE": "2", "GH_TOKEN": "inherited", "GITHUB_TOKEN": "inherited"})
+        self.assertEqual(out, f"rc=0 dir={lane} tok=UNSET", err)
+
+    def test_launcher_exports_no_token_for_a_migrated_lane_slot(self) -> None:
+        """harmonic-forge#1577 AC1/AC6: a slot whose token is in its bare `token`
+        file is probed with that token and exports only GH_CONFIG_DIR."""
+        lane = self.slot("vitalharmony-lane2")
+        (lane / "token").write_text("lane2bare\n")
+        (lane / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
+        _, out, err = self.launch("https://github.com/vitalharmony/hrse.git", {"LANE": "2"})
+        self.assertEqual(out, f"rc=0 dir={lane} tok=UNSET", err)
 
     def test_a_lane_slot_with_no_token_refuses(self) -> None:
         self.slot("vitalharmony-lane2")
@@ -293,7 +304,7 @@ class GhConfigDir(unittest.TestCase):
         manifest.write_text(MANIFEST.replace("[accounts.vitalharmony]", "[accounts.VitalHarmony]"))
         _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
                                   {"LANE": "2", "GH_TOKEN": "inherited"})
-        self.assertEqual(out, f"rc=0 dir={lane} tok=lane2tok", err)
+        self.assertEqual(out, f"rc=0 dir={lane} tok=UNSET", err)
 
 
 if __name__ == "__main__":
