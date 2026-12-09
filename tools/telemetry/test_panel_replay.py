@@ -142,9 +142,10 @@ class Freeze(Fixture):
 
 
 class Score(Fixture):
-    def outputs(self, per_source):
+    def outputs(self, per_source, voided=()):
         out = self.tmp / "outputs"
         (out / "forge-42").mkdir(parents=True, exist_ok=True)
+        (out / "forge-42" / "voided.json").write_text(json.dumps(list(voided)))
         for source, findings in per_source.items():
             if source == "code_review":
                 (out / "forge-42" / "code-review.txt").write_text(findings)
@@ -177,6 +178,50 @@ class Score(Fixture):
         self.assertEqual(pr.match({"anchor": "a.py:21", "scenario": ""}, d), ("hand", "d1"))
         self.assertEqual(pr.match({"anchor": "b.py:21", "scenario": "x"}, d), ("none", None))
 
+    def test_anchor_forms_match(self):
+        d = [{"id": "d1", "file": "tools/a.py", "line_start": 20, "line_end": 22}]
+        for anchor in ("/home/u/r/forge-1/repo/tools/a.py:21", "`tools/a.py:21`", "./tools/a.py:21"):
+            self.assertEqual(pr.match({"anchor": anchor, "scenario": "x"}, d), ("catch", "d1"), anchor)
+        self.assertEqual(pr.match({"anchor": "xtools/a.py:21", "scenario": "x"}, d), ("none", None))
+
+    def test_prose_in_window_goes_to_hand_list(self):
+        d = [{"id": "d1", "file": "a.py", "line_start": 1, "line_end": 1}]
+        rule = {"anchor_regex": pr.CODE_REVIEW_ANCHOR, "min_words": 5}
+        found = pr.code_review_findings("No issues found at a.py:1 after careful review.", rule)
+        self.assertEqual(pr.match(found[0], d), ("hand", "d1"))
+
+    def test_score_uses_manifest_window(self):
+        hit = [{"anchor": "tools/mod.py:9", "scenario": "inverted flag"}]
+        digest = self.frozen()
+        out = self.outputs({"lens1": hit})
+        self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        self.assertEqual(json.loads((out / "score.json").read_text())["per_diff"]["forge-42"]["lens1"]["caught"], ["d1"])
+        saved = pr.WINDOW
+        pr.WINDOW = 0
+        try:
+            self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        finally:
+            pr.WINDOW = saved
+        self.assertEqual(json.loads((out / "score.json").read_text())["per_diff"]["forge-42"]["lens1"]["caught"], ["d1"])
+
+    def test_score_refuses_missing_or_unknown_voided(self):
+        digest = self.frozen()
+        out = self.outputs({"lens1": []}, voided=["code-review"])
+        with self.assertRaises(SystemExit):
+            self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        (out / "forge-42" / "voided.json").unlink()
+        with self.assertRaises(SystemExit):
+            self.run_cli("score", "--expect", digest, "--outputs", str(out))
+
+    def test_missing_baseline_is_undecidable(self):
+        hit = [{"anchor": "tools/mod.py:1", "scenario": "inverted flag"}]
+        digest = self.frozen()
+        out = self.outputs({"lens1": [], "lens2": [], "lens3": [], "lens4": hit, "lens5": []})
+        self.run_cli("score", "--expect", digest, "--outputs", str(out))
+        _, text = self.run_cli("report", "--expect", digest, "--outputs", str(out))
+        self.assertIn("undecidable: forge-42 xf not run", text)
+        self.assertNotIn("met)", text)
+
     def test_arms_are_lens_prefixes(self):
         hit = [{"anchor": "tools/mod.py:1", "scenario": "inverted flag", "mechanism": "m"}]
         digest = self.frozen()
@@ -201,15 +246,15 @@ class Score(Fixture):
         self.assertIn("| lens1 | 1/1 | 0 | 1 | 100 |", text)
         self.assertIn("| lens1+xf | 1/1 | 0 | 1 | unavailable |", text)
         self.assertIn("| lenses1-3 | 1/1 | 0 | 1 | 200 |", text)
-        self.assertIn("| code_review | 1/1 | 0 | 1 | 7 |", text)
+        self.assertIn("| code_review | 0/1 | 0 | 0 | 7 |", text)
         self.assertIn("directional only", text)
         self.assertIn("Lenses 4-5 unique catches over lenses 1-3 + cross-family: 0", text)
+        self.assertIn("undecidable: 1 hand-list item(s) open", text)
 
     def test_voided_run_scores_nothing(self):
         hit = [{"anchor": "tools/mod.py:1", "scenario": "inverted flag"}]
         digest = self.frozen()
-        out = self.outputs({"lens1": hit})
-        (out / "forge-42" / "voided.json").write_text(json.dumps(["lens1"]))
+        out = self.outputs({"lens1": hit}, voided=["lens1"])
         self.run_cli("score", "--expect", digest, "--outputs", str(out))
         doc = json.loads((out / "score.json").read_text())
         self.assertEqual(doc["per_diff"]["forge-42"]["lens1"], {"status": "voided"})
@@ -217,7 +262,8 @@ class Score(Fixture):
 
 class Transcript(unittest.TestCase):
     def event(self, **inp):
-        return json.dumps({"message": {"content": [{"type": "tool_use", "name": "Bash", "input": inp}]}})
+        return json.dumps({"type": "assistant",
+                           "message": {"content": [{"type": "tool_use", "name": "Bash", "input": inp}]}})
 
     def test_flags_outside_paths_and_gh(self):
         repo = Path("/r/forge-1/repo")
@@ -226,6 +272,16 @@ class Transcript(unittest.TestCase):
         self.assertTrue(pr.transcript_violations([self.event(command="gh issue view 1")], repo))
         self.assertTrue(pr.transcript_violations([self.event(command="cat ../../x")], repo))
         self.assertTrue(pr.transcript_violations([self.event(file_path="~/notes")], repo))
+        for cmd in ("cat ../original.diff", "cd .. && cat original.diff", "cat $HOME/x", "git -C ${HOME}/f log",
+                    "cd / && cat home/u/x", 'bash -c "gh issue view 1"', "x=1;gh api user"):
+            self.assertTrue(pr.transcript_violations([self.event(command=cmd)], repo), cmd)
+        self.assertEqual(pr.transcript_violations([self.event(command="ls a..b; grep high x")], repo), [])
+
+    def test_unreadable_transcript_voids(self):
+        repo = Path("/r/forge-1/repo")
+        self.assertTrue(pr.transcript_violations([], repo))
+        self.assertTrue(pr.transcript_violations(["not json"], repo))
+        self.assertTrue(pr.transcript_violations([json.dumps({"type": "item.completed", "item": {}})], repo))
 
 
 if __name__ == "__main__":

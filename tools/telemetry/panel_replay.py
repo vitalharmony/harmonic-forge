@@ -324,9 +324,14 @@ def cmd_freeze(args: argparse.Namespace) -> int:
                                  "same_file_outside_window": "hand list, lens and arm hidden",
                                  "refuter_input": "outputs/<slug>/lens<N>.json and xf.json: "
                                                   "[{anchor: 'file:line', scenario, mechanism}]",
+                                 "anchor_normalization": "quotes and backticks stripped; a path ending "
+                                                         "in /<defect file> matches that file",
                                  "code_review_rule": {"anchor_regex": CODE_REVIEW_ANCHOR,
-                                                      "scenario": f"the anchor's own line, at least "
-                                                                  f"{SCENARIO_MIN_WORDS} words"}},
+                                                      "min_words": SCENARIO_MIN_WORDS,
+                                                      "in_window": "hand list, lens and arm hidden "
+                                                                   "(prose is never an automatic catch)"},
+                                 "voided": "outputs/<slug>/voided.json is required (a list, "
+                                           "possibly empty) and names only known sources"},
                 "thresholds": {"unique_catches": THRESHOLD_UNIQUE,
                                "lenses4-5": "over lenses 1-3 and the cross-family read",
                                "lenses2-3": "over lens 1 and the cross-family read",
@@ -364,15 +369,20 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------- transcript-check
 
-_PATH_RE = re.compile(r"(?<![\w.])(~|/[A-Za-z0-9_.-]+)(/[^\s'\"`;|&)]*)?")
-_GH_RE = re.compile(r"(^|[\s;|&(`])gh(\s|$)")
+_ABS_RE = re.compile(r"(?<![\w.~$}-])/[^\s'\"`;|&)<>]*")
+_GH_RE = re.compile(r"(?<![\w-])gh(?![\w-])")
+_PARENT_RE = re.compile(r"(?<![\w.])\.\.(?![\w.])")
+_HOME_RE = re.compile(r"~|\$\{?(HOME|OLDPWD|XDG_[A-Z_]+|PWD)\b")
+_KNOWN_EVENTS = frozenset({"system", "assistant", "user", "result"})
 
 
 def transcript_violations(lines: list[str], replay_repo: Path) -> list[str]:
-    """Tool calls in a `claude -p --output-format stream-json` transcript that
-    name a path outside `replay_repo`, use `..`, or call `gh`."""
+    """Reasons to void a `claude -p --output-format stream-json` run: a tool
+    call naming a path outside `replay_repo` (absolute, `~`, `$HOME`-style or
+    `..`), a bare `/`, or `gh` anywhere. Fails closed: an empty transcript, a
+    line that is not JSON, or an event of an unknown shape is itself a reason."""
     base = str(replay_repo.resolve())
-    found = []
+    found: list[str] = []
 
     def strings(obj: object) -> Iterator[str]:
         if isinstance(obj, str):
@@ -384,29 +394,38 @@ def transcript_violations(lines: list[str], replay_repo: Path) -> list[str]:
             for v in obj:
                 yield from strings(v)
 
-    for raw in lines:
+    seen = 0
+    for number, raw in enumerate(lines, 1):
+        if not raw.strip():
+            continue
         try:
             event = json.loads(raw)
         except ValueError:
+            found.append(f"line {number}: not JSON (format not understood)")
             continue
-        content = ((event.get("message") or {}).get("content") or []) if isinstance(event, dict) else []
+        if not isinstance(event, dict) or event.get("type") not in _KNOWN_EVENTS:
+            found.append(f"line {number}: unknown event shape (format not understood)")
+            continue
+        seen += 1
+        content = (event.get("message") or {}).get("content") if isinstance(event.get("message"), dict) else None
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict) or block.get("type") != "tool_use":
                 continue
+            name = block.get("name")
             for text in strings(block.get("input")):
                 if _GH_RE.search(text):
-                    found.append(f"{block.get('name')}: calls gh")
-                if ".." in text.split("/") or "/../" in text:
-                    found.append(f"{block.get('name')}: parent traversal")
-                for match in _PATH_RE.finditer(text):
-                    token = match.group(0)
-                    if token.startswith("~"):
-                        found.append(f"{block.get('name')}: home path {token}")
-                    elif token.startswith("/") and match.group(2) is not None:
-                        resolved = os.path.normpath(token)
-                        if resolved != base and not resolved.startswith(base + "/") \
-                                and not resolved.startswith(("/dev/null", "/tmp/")):
-                            found.append(f"{block.get('name')}: outside path {token}")
+                    found.append(f"{name}: names gh")
+                if _PARENT_RE.search(text):
+                    found.append(f"{name}: parent traversal")
+                if _HOME_RE.search(text):
+                    found.append(f"{name}: home-relative path")
+                for match in _ABS_RE.finditer(text):
+                    resolved = os.path.normpath(match.group(0))
+                    if resolved == base or resolved.startswith(base + "/") or resolved == "/dev/null":
+                        continue
+                    found.append(f"{name}: outside path {match.group(0) or '/'}")
+    if not seen:
+        found.append("no recognized events (empty transcript or format not understood)")
     return found
 
 
@@ -420,37 +439,55 @@ def cmd_transcript_check(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- score
 
 def _parse_anchor(anchor: str) -> tuple[str, int] | None:
-    match = re.match(r"\s*([^:\s]+):(\d+)", anchor or "")
+    match = re.match(r"\s*([^:\s]+):(\d+)", (anchor or "").replace("`", "").replace('"', "").replace("'", ""))
     return (match.group(1), int(match.group(2))) if match else None
 
 
-def code_review_findings(text: str) -> list[dict]:
+def _same_file(path: str, defect_file: str) -> bool:
+    """`path` names `defect_file`: equal after dropping a leading `./`, or
+    ending in `/<defect_file>` (an absolute replay-repo path)."""
+    def norm(p: str) -> str:
+        while p.startswith("./"):
+            p = p[2:]
+        return p
+    path, defect_file = norm(path), norm(defect_file)
+    return path == defect_file or path.endswith("/" + defect_file)
+
+
+def code_review_findings(text: str, rule: dict) -> list[dict]:
+    """`/code-review` prose by the manifest's frozen rule. Each anchored line is
+    a finding marked `prose`, which `match` never counts as a catch on its own:
+    in a defect's window it goes to the hand list."""
     findings = []
     for line in text.splitlines():
-        for m in re.finditer(CODE_REVIEW_ANCHOR, line):
+        for m in re.finditer(rule["anchor_regex"], line):
             words = len(line.split())
-            findings.append({"anchor": f"{m.group('file')}:{m.group('line')}",
-                             "scenario": line.strip() if words >= SCENARIO_MIN_WORDS else ""})
+            findings.append({"anchor": f"{m.group('file')}:{m.group('line')}", "prose": True,
+                             "scenario": line.strip() if words >= rule["min_words"] else ""})
     return findings
 
 
-def match(finding: dict, defects: list[dict]) -> tuple[str, str | None]:
-    """('catch', id) / ('hand', id) / ('none', None)."""
+def match(finding: dict, defects: list[dict], window: int = WINDOW) -> tuple[str, str | None]:
+    """('catch', id) / ('hand', id) / ('none', None). A `prose` finding in a
+    defect's window goes to the hand list, never straight to a catch."""
     parsed = _parse_anchor(finding.get("anchor", ""))
     if not parsed:
         return "none", None
     path, line = parsed
     same_file = None
     for d in defects:
-        if path.lstrip("./") != d["file"].lstrip("./"):
+        if not _same_file(path, d["file"]):
             continue
-        if d["line_start"] - WINDOW <= line <= d["line_end"] + WINDOW and (finding.get("scenario") or "").strip():
-            return "catch", d["id"]
+        if d["line_start"] - window <= line <= d["line_end"] + window and (finding.get("scenario") or "").strip():
+            return ("hand" if finding.get("prose") else "catch"), d["id"]
         same_file = same_file or d["id"]
     return ("hand", same_file) if same_file else ("none", None)
 
 
-def _sources(out: Path) -> dict[str, list[dict] | None]:
+SOURCES = ("lens1", "lens2", "lens3", "lens4", "lens5", "xf", "code_review")
+
+
+def _sources(out: Path, rule: dict) -> dict[str, list[dict] | None]:
     srcs: dict[str, list[dict] | None] = {}
     for n in range(1, 6):
         p = out / f"lens{n}.json"
@@ -458,7 +495,7 @@ def _sources(out: Path) -> dict[str, list[dict] | None]:
     p = out / "xf.json"
     srcs["xf"] = json.loads(p.read_text()) if p.is_file() else None
     p = out / "code-review.txt"
-    srcs["code_review"] = code_review_findings(p.read_text()) if p.is_file() else None
+    srcs["code_review"] = code_review_findings(p.read_text(), rule["code_review_rule"]) if p.is_file() else None
     return srcs
 
 
@@ -469,9 +506,18 @@ def score(root: Path, expect: str, outputs: Path) -> dict:
     per_diff, hand = {}, []
     for diff in manifest["diffs"]:
         out = outputs / diff["slug"]
-        voided = set(json.loads((out / "voided.json").read_text())) if (out / "voided.json").is_file() else set()
+        voided_path = out / "voided.json"
+        if not voided_path.is_file():
+            raise ReplayError(f"{diff['slug']}: no voided.json; run transcript-check on every run "
+                              "and write the voided sources (an empty list when none)")
+        voided = json.loads(voided_path.read_text())
+        unknown = [v for v in voided if v not in SOURCES] if isinstance(voided, list) else [voided]
+        if unknown:
+            raise ReplayError(f"{diff['slug']}: voided.json names unknown sources {unknown}; "
+                              f"use {', '.join(SOURCES)}")
+        rule = manifest["scoring_rule"]
         result = {}
-        for source, findings in _sources(out).items():
+        for source, findings in _sources(out, rule).items():
             if source in voided:
                 result[source] = {"status": "voided"}
                 continue
@@ -480,7 +526,7 @@ def score(root: Path, expect: str, outputs: Path) -> dict:
                 continue
             caught, unmatched = set(), 0
             for f in findings:
-                kind, ident = match(f, diff["defects"])
+                kind, ident = match(f, diff["defects"], rule["window_lines"])
                 if kind == "catch":
                     caught.add(ident)
                 elif kind == "hand":
@@ -542,12 +588,24 @@ def report(manifest: dict, score_doc: dict, tokens: dict) -> str:
         lines.append(f"| {arm} | {len(caught)}/{total} | {split['claude']} | {split['codex']} | "
                      f"{tokens.get(arm, 'unavailable')} |")
     t = manifest["thresholds"]["unique_catches"]
+    open_hand = len(score_doc["hand_list"])
+
+    def verdict(count: int, sources: tuple[str, ...]) -> str:
+        gaps = [f"{slug} {s} {(per.get(s) or {}).get('status', 'missing')}"
+                for slug, per in sorted(score_doc["per_diff"].items()) for s in sources
+                if (per.get(s) or {}).get("status") != "scored"]
+        if gaps:
+            return "undecidable: " + "; ".join(gaps)
+        if open_hand:
+            return f"undecidable: {open_hand} hand-list item(s) open"
+        return "met" if count >= t else "not met"
+
     lines += ["",
               f"Lenses 4-5 unique catches over lenses 1-3 + cross-family: {len(unique45)} "
-              f"(threshold {t}: {'met' if len(unique45) >= t else 'not met'}).",
+              f"(threshold {t}: {verdict(len(unique45), ('lens1', 'lens2', 'lens3', 'lens4', 'lens5', 'xf'))}).",
               f"Lenses 2-3 unique catches over lens 1 + cross-family: {len(unique23)} "
-              f"(threshold {t}: {'met' if len(unique23) >= t else 'not met'}).",
-              f"Hand list still open: {len(score_doc['hand_list'])}."]
+              f"(threshold {t}: {verdict(len(unique23), ('lens1', 'lens2', 'lens3', 'xf'))}).",
+              f"Hand list still open: {open_hand}."]
     return "\n".join(lines)
 
 
