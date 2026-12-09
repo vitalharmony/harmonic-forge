@@ -296,6 +296,11 @@ def _decide_call(call: _Call, sid: str, cwd: str, deadline: float, *, store: boo
     rid = refusal_id(sid, call.tool, mode, fp, ts)
     write_refusal(rid, sid, _issue_key(call.argv), call, mode, fp, ts)
     log("refused", tool=call.tool["path"], mode=mode["name"], klass=mode["class"], fp=fp, sid=sid, tuid=tuid)
+    # harmonic-forge#1770: shadow denial budget. Never changes the refusal: a
+    # raise reaching the outer `except` below would turn it into an allow.
+    with contextlib.suppress(Exception):
+        import budget  # noqa: PLC0415
+        budget.shadow_check(receipts.store_dir(), sid, call.tool["path"], mode["name"], mode["class"])
     return refusal_text(call, mode, fp, rid)
 
 

@@ -614,6 +614,9 @@ def _log_backstop(tool: dict, mode: dict | None, fp: str | None, sid: str, reaso
             "refused-backstop", tool=tool["path"], mode=mode["name"] if mode else None,
             klass=mode["class"] if mode else None, fp=fp, sid=sid, reason=reason,
             caller=_caller()))
+        if mode is not None:  # harmonic-forge#1770: shadow denial budget, never raises
+            import budget  # noqa: PLC0415
+            budget.shadow_check(store_dir(), sid, tool["path"], mode["name"], mode["class"])
 
 
 def consume(tool_path: str, argv: list[str], preflight_cmd: str | None = None,

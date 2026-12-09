@@ -71,7 +71,10 @@ def read_call(path: Path) -> dict | None:
     """A call file's row, or None for a file that is absent, oversized, not a
     regular file, or unreadable for any reason (a 10,000-deep nest raises
     RecursionError). Used by the recorder only, never by the gate: the gate path
-    does no reads (sticky-wicket F1448 epoch 2). The size is checked with lstat
+    does no reads of call files (sticky-wicket F1448 epoch 2). Its one read
+    is `budget.shadow_check`'s bounded tail of `decisions.jsonl`, on a refusal
+    only (harmonic-forge#1770): F1448's hazard was an unbounded scan on every
+    Bash call, and that read is capped in bytes and time. The size is checked with lstat
     before any open; the read is a single bounded `os.read`, non-blocking and
     never following a symlink, so a planted FIFO or huge file never blocks."""
     try:
