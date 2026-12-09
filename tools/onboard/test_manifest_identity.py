@@ -321,6 +321,17 @@ class ApplyProjectIdentityLaneTests(unittest.TestCase):
         self.assertEqual(cfg, str(self.home / "vitalharmony"))
         self.assertIsNone(tok)
 
+    def test_apply_identity_migrated_slot(self) -> None:
+        """harmonic-forge#1577 AC6: a slot whose token moved to its bare file
+        still gives apply_project_identity and slot_env the lane token."""
+        slot = self.home / "vitalharmony-lane1"
+        (slot / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
+        (slot / "token").write_text("barelanetok\n")
+        cfg, tok = self._apply("1")
+        self.assertEqual((cfg, tok), (str(slot), "barelanetok"))
+        with mock.patch.dict(os.environ, {"GH_ACCT_HOME": str(self.home), "LANE": "1"}):
+            self.assertEqual(mi.slot_env("vitalharmony/hrse")["GH_TOKEN"], "barelanetok")
+
 
 if __name__ == "__main__":
     unittest.main()
