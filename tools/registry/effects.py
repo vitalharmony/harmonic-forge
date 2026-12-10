@@ -64,7 +64,9 @@ MODE_KEYS = {"name", "match", "exact", "class", "cite", "note", "precheck", "gua
              "gap", "binds", "binds_cite", "duration_s", "guard_note", "validates",
              # harmonic-forge#1291: what the gate needs to tell a precheck from its real run.
              # Every precheck mode has a tool-side consume(); there is no backstop field.
-             "precheck_form", "bind_args", "prefix", "receipt_writer"}
+             "precheck_form", "bind_args", "prefix", "receipt_writer",
+             # harmonic-forge#1293 DJC 5: where the provenance check reads the body.
+             "provenance"}
 PRECHECK_FORM_KEYS = {"strip", "add", "add_at"}
 #: bind_args keys beyond BINDS: the directory git runs in for the origin binds.
 BIND_ARG_EXTRA = ("git_dir",)
@@ -73,9 +75,16 @@ MISE_FILE = FORGE_ROOT / "mise.toml"
 TOOL_OPTIONS_FILE = FORGE_ROOT / "tools" / "precheck" / "tool_options.json"
 LIBRARY_KEYS = {"path", "sourced_by"}
 OUTSIDE_KEYS = {"family", "programs", "match", "class", "read_shape", "flags", "first_token",
-                "guard_kind", "guard", "gap", "guard_note", "replay_tool", "validates"}
+                "guard_kind", "guard", "gap", "guard_note", "replay_tool", "validates", "provenance"}
 OUTSIDE_MATCH_KEYS = {"any_token", "adjacent", "recognizer"}
 VALIDATES_KEYS = {"class", "cite"}
+#: harmonic-forge#1293 DJC 5: a `provenance` declaration is one of these words
+#: (no author body to check) or `{body = [flags]}` (the flags the body is read
+#: from). Optional until harmonic-forge#1293 makes it required on every mode and
+#: outside family at external-publish or above (harmonic-forge#1806).
+PROVENANCE_WORDS = ("minted", "no-body", "operator-chat")
+PROVENANCE_KEYS = {"body"}
+PUBLISH = "external-publish"
 CITE = re.compile(r"^[A-Za-z0-9_./-]+:(\d+)(?:-(\d+))?$")
 MAIN_BLOCK = re.compile(r"^if __name__ == ['\"]__main__['\"]", re.MULTILINE)
 
@@ -215,7 +224,33 @@ def _mode(raw, where: str, classes: set[str], roots: list[Path]) -> dict:
     mode["validates"] = _validates(mode, where, classes, roots)
     if mode["validates"] and has_gap:
         raise RegistryError(f"{where}: a gap validates nothing")
+    _provenance(mode, where)
     return mode
+
+
+def _provenance(entry: dict, where: str) -> None:
+    """harmonic-forge#1293 DJC 5: an external-publish (or higher) mode or
+    outside family may declare where its body is; a lower one declares nothing.
+    Optional until harmonic-forge#1293 refuses a missing declaration
+    (harmonic-forge#1806); a present one is checked with #1293's grammar now."""
+    if RANK[entry["class"]] < RANK[PUBLISH]:
+        if "provenance" in entry:
+            raise RegistryError(f"{where}: provenance belongs to an {PUBLISH} mode or above")
+        return
+    if "provenance" not in entry:
+        return
+    value = entry["provenance"]
+    if isinstance(value, str):
+        if value not in PROVENANCE_WORDS:
+            raise RegistryError(f"{where}: provenance {value!r} is not one of {PROVENANCE_WORDS} or a body table")
+        return
+    _keys(value, PROVENANCE_KEYS, f"{where} provenance")
+    flags = value.get("body")
+    if (not isinstance(flags, list) or not flags
+            or not all(isinstance(f, str) and f.startswith("-") for f in flags)
+            or len(set(flags)) != len(flags)):
+        raise RegistryError(f"{where}: provenance body must be a non-empty list of distinct option flags")
+    entry["provenance"] = {"body": list(flags)}
 
 
 def _bind_value(value, where: str, name: str) -> None:
@@ -366,6 +401,7 @@ def _outside(raw, where: str, classes: set[str], interim: set[str], roots: list[
     entry["validates"] = _validates(entry, where, classes, roots)
     if entry["validates"] and "gap" in entry:
         raise RegistryError(f"{where}: a gap validates nothing")
+    _provenance(entry, where)
     return entry
 
 

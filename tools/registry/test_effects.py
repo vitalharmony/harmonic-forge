@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import textwrap
@@ -399,6 +400,92 @@ class TestSchema(unittest.TestCase):
                     self.assertTrue("precheck" in mode or "guard" in mode)
 
 
+# harmonic-forge#1806: #1293's refusal texts at 7418d1c8, after the "<where>: " prefix.
+BELOW_PUBLISH = "provenance belongs to an external-publish mode or above"
+UNKNOWN_WORD = "provenance 'vibes' is not one of ('minted', 'no-body', 'operator-chat') or a body table"
+BAD_BODY = "provenance body must be a non-empty list of distinct option flags"
+BAD_KEY = "provenance: unknown key(s) ['flags']"
+PUBLISH_MODE = ('[[tool.mode]]\nname = "m"\nmatch = []\nclass = "external-publish"\n'
+                'cite = ["{cite}"]\ngap = "g"\n')
+
+
+class TestProvenance(unittest.TestCase):
+    """harmonic-forge#1806: provenance is optional, and a present one is checked with #1293's grammar."""
+
+    def load_mode(self, extra: str, cls: str = "external-publish"):
+        mode = PUBLISH_MODE.format(cite="tools/gh/t.py:1").replace('"external-publish"', f'"{cls}"')
+        if cls == "read":  # a read mode takes no gap
+            mode = mode.replace('gap = "g"\n', "")
+        fx = fixture(tool(mode + extra))
+        self.addCleanup(fx.close)
+        return fx.load()
+
+    def refusal(self, extra: str, cls: str = "external-publish") -> str:
+        with self.assertRaises(effects.RegistryError) as caught:
+            self.load_mode(extra, cls)
+        return str(caught.exception)
+
+    def assert_message(self, text: str, tail: str):
+        # Byte-identical after the location prefix, never an unescaped regex.
+        self.assertRegex(text, r"\A.+[: ]" + re.escape(tail) + r"\Z")
+
+    def mode(self, registry):
+        return effects.resolve_mode(registry, "tools/gh/t.py", [])
+
+    def test_absent_provenance_loads(self):
+        self.assertNotIn("provenance", self.mode(self.load_mode("")))
+
+    def test_each_word_loads(self):
+        for word in effects.PROVENANCE_WORDS:
+            with self.subTest(word=word):
+                self.assertEqual(self.mode(self.load_mode(f'provenance = "{word}"\n'))["provenance"], word)
+
+    def test_body_table_loads(self):
+        mode = self.mode(self.load_mode('provenance = {body = ["--file", "-F"]}\n'))
+        self.assertEqual(mode["provenance"], {"body": ["--file", "-F"]})
+
+    def test_irreversible_mode_accepts_provenance(self):
+        mode = self.mode(self.load_mode('provenance = "minted"\n', cls="irreversible"))
+        self.assertEqual(mode["provenance"], "minted")
+
+    def test_below_publish_refuses(self):
+        self.assert_message(self.refusal('provenance = "minted"\n', cls="read"), BELOW_PUBLISH)
+
+    def test_unknown_word_refuses(self):
+        self.assert_message(self.refusal('provenance = "vibes"\n'), UNKNOWN_WORD)
+
+    def test_other_table_key_refuses(self):
+        self.assert_message(self.refusal('provenance = {flags = ["--f"]}\n'), BAD_KEY)
+
+    def test_bad_bodies_refuse(self):
+        # '"-"' is a string whose characters pass every check but the list-type one.
+        for body in ('[]', '"--file"', '"-"', '["file"]', '["--f", "--f"]', '[1]'):
+            with self.subTest(body=body):
+                self.assert_message(self.refusal(f"provenance = {{body = {body}}}\n"), BAD_BODY)
+
+    OUTSIDE = ('[[outside]]\nfamily = "pub"\nprograms = ["pubtool"]\nclass = "{cls}"\n'
+               'read_shape = "none"\ngap = "g"\n{extra}')
+
+    def load_outside(self, cls: str, extra: str):
+        fx = fixture(self.OUTSIDE.format(cls=cls, extra=extra), files={})
+        self.addCleanup(fx.close)
+        return fx.load()
+
+    def test_outside_family_accepts_body(self):
+        registry = self.load_outside("external-publish", 'provenance = {body = ["--file"]}\n')
+        entry = next(o for o in registry["outside"] if o["family"] == "pub")
+        self.assertEqual(entry["provenance"], {"body": ["--file"]})
+
+    def test_outside_family_below_publish_refuses(self):
+        with self.assertRaises(effects.RegistryError) as caught:
+            self.load_outside("shared-state", 'provenance = "minted"\n')
+        self.assert_message(str(caught.exception), BELOW_PUBLISH)
+
+    def test_shipped_registry_declares_none(self):
+        self.assertFalse([m for t in REGISTRY["tools"] for m in t["modes"] if "provenance" in m])
+        self.assertFalse([o for o in REGISTRY["outside"] if "provenance" in o])
+
+
 class TestExtension(unittest.TestCase):
     """Decision 7: a repo extension adds tools; it never redefines or adds outside entries."""
 
@@ -431,6 +518,17 @@ class TestExtension(unittest.TestCase):
                               path="tools/gh/l1_post.py"))
         with self.assertRaisesRegex(effects.RegistryError, "declared twice"):
             effects.load(root)
+
+    def test_extension_publish_mode_declares_provenance(self):
+        # harmonic-forge#1806 AC1: hrse#3049's shape loads through the extension path.
+        root = self.repo(tool(PUBLISH_MODE.format(cite="scripts/gate.py:1")
+                              + 'provenance = {body = ["--file"]}\n', path="scripts/gate.py"))
+        mode = effects.resolve_mode(effects.load(root), "scripts/gate.py", [])
+        self.assertEqual(mode["provenance"], {"body": ["--file"]})
+
+    def test_extension_publish_mode_without_provenance_loads(self):
+        root = self.repo(tool(PUBLISH_MODE.format(cite="scripts/gate.py:1"), path="scripts/gate.py"))
+        self.assertNotIn("provenance", effects.resolve_mode(effects.load(root), "scripts/gate.py", []))
 
     def test_outside_table_refuses(self):
         root = self.repo('[[outside]]\nfamily = "rm"\nprograms = ["rm"]\nclass = "irreversible"\n'
