@@ -23,9 +23,11 @@ inside a longer prompt, from a tool result or from a file changes nothing.
   `/proc`) and of the typing session, one group per session labeled with lane
   and cwd, then the `bg` entries in one closing `Background, check:` group,
   read file by file (never through a symlink), inside one message budget that
-  never clips or cuts a queued command mid-line and never drops a read-failure
-  line; accepted losses: a session whose window was closed and a session's
-  pre-`/clear` store are not listed.
+  never clips or cuts a queued command mid-line. Line 1 is the whole accounting
+  (owed, background, live sessions, `<u> not read`: every record, file or entry
+  not read or classified; only a provably stale record is skipped silently);
+  failure detail lines may be cut. Accepted losses: a session whose window was
+  closed and a session's pre-`/clear` store are not listed.
 - `on` and `status` also need an interactive entrypoint (`_interactive`, as
   `auto_ae_toggle.py`). `on` writes `{"on": true, "since": <iso>}` atomically
   under the lock, in any LANE or none. `status` writes nothing.
@@ -208,9 +210,8 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _RECORD_NAME = re.compile(r"\d+\.json")
 Session = namedtuple("Session", "session_id lane cwd pid shared")
 Drained = namedtuple("Drained", "archive archive_error")
-#: One message line. `kind`: `display` (clipped, cut by the budget), `queue` (a queued
-#: command: never clipped; cut whole, with a pointer, `ref` = (number, archive line))
-#: or `keep` (a read-failure line, its group header, the rerun sentence: never cut).
+#: One message line. `kind`: `display` (clipped, cut by the budget) or `queue` (a queued
+#: command: never clipped; cut whole, with a pointer, `ref` = (number, archive line)).
 Line = namedtuple("Line", "text kind ref", defaults=("display", None))
 
 
@@ -229,60 +230,58 @@ def _proc_environ(proc_root: str, pid: int) -> dict[str, str] | None:
     return env
 
 
-def _live_sessions(home: Path, proc_root: str) -> tuple[list[Session], list[str]]:
+def _live_sessions(home: Path, proc_root: str) -> tuple[list[Session], list[str], int]:
     """Every live Claude Code session in Claude Code's own registry,
-    `<home>/.claude/sessions/<pid>.json`, plus failure lines. A record counts only
-    when its pid is a live `claude` process started at the record's `procStart`,
-    its `pid` field names its own file, and its `sessionId` is a plain id; a stale
-    record is skipped silently. A missing registry is no live sessions."""
+    `<home>/.claude/sessions/<pid>.json`, its failure lines and not-read count. A
+    record is skipped silently only as provably stale: a dead or non-`claude` pid,
+    or a well-typed `pid`/`procStart` that differs. Any other failure on a record
+    counts (a missing registry is none; an unlistable one counts 1)."""
     try:
         import session_model  # noqa: PLC0415
         from tasklist_owed import SHARED_LIST_ENV  # noqa: PLC0415
-    except Exception as exc:  # noqa: BLE001 - one failure line, the typing session still reads
-        return [], [f"live sessions not read ({type(exc).__name__})"]
+    except Exception as exc:  # noqa: BLE001 - counted, the typing session still reads
+        return [], [f"live sessions not read ({type(exc).__name__})"], 1
     registry = home / ".claude" / "sessions"
     try:
         names = sorted(p.name for p in registry.iterdir())
     except FileNotFoundError:
-        return [], []
-    except OSError as exc:
-        return [], [f"live sessions not read ({type(exc).__name__})"]
+        return [], [], 0
+    except Exception as exc:  # noqa: BLE001 - counted
+        return [], [f"live sessions not read ({type(exc).__name__})"], 1
     sessions, unreadable = [], 0
     for name in names:
         if not _RECORD_NAME.fullmatch(name):
             continue
-        pid = int(name[:-len(".json")])
-        start = session_model.process_start(pid, proc_root)
-        if start is None or session_model.claude_pid(proc_root, pid=pid) != pid:
-            continue
         try:
+            pid = int(name[:-len(".json")])
+            start = session_model.process_start(pid, proc_root)
+            if start is None or session_model.claude_pid(proc_root, pid=pid) != pid:
+                continue  # stale: dead, or not a claude process
             record = json.loads((registry / name).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            field_pid, field_start = record["pid"], record["procStart"]
+            if type(field_pid) is not int or not isinstance(field_start, str):
+                raise TypeError("pid or procStart mistyped")
+            if field_pid != pid or field_start != start:
+                continue  # stale: a well-typed field differs
+            sid = record["sessionId"]
+            if not isinstance(sid, str) or not _SESSION_ID.fullmatch(sid):
+                raise ValueError("sessionId")
+            env = _proc_environ(proc_root, pid)
+            lane = "?" if env is None else (_lane_digit(env.get("LANE")) or "none")
+            # None: the environ is unreadable, so whether the list is shared is unknown.
+            shared = None if env is None else bool(env.get(SHARED_LIST_ENV, "").strip())
+            cwd = record.get("cwd")
+            if not isinstance(cwd, str):
+                try:
+                    cwd = os.readlink(f"{proc_root}/{pid}/cwd")
+                except OSError:
+                    cwd = None
+        except Exception:  # noqa: BLE001 - any failure on a live record is counted
             unreadable += 1
             continue
-        if not isinstance(record, dict):
-            unreadable += 1
-            continue
-        if record.get("pid") != pid:
-            continue
-        if str(record.get("procStart")) != start:
-            continue
-        sid = record.get("sessionId")
-        if not isinstance(sid, str) or not _SESSION_ID.fullmatch(sid):
-            continue
-        env = _proc_environ(proc_root, pid)
-        lane = "?" if env is None else (_lane_digit(env.get("LANE")) or "none")
-        # None: the environ is unreadable, so whether the list is shared is unknown.
-        shared = None if env is None else bool(env.get(SHARED_LIST_ENV, "").strip())
-        cwd = record.get("cwd")
-        if not isinstance(cwd, str):
-            try:
-                cwd = os.readlink(f"{proc_root}/{pid}/cwd")
-            except OSError:
-                cwd = None
         sessions.append(Session(sid, lane, cwd, pid, shared))
     failures = [f"{unreadable} live-session records unreadable"] if unreadable else []
-    return sessions, failures
+    return sessions, failures, unreadable
 
 
 _SYMLINK = "symlink not followed"
@@ -298,11 +297,11 @@ def _read_store(store: Path) -> tuple[list[dict], int, str | None]:
             return [], 1, _SYMLINK
     except FileNotFoundError:
         return [], 0, None
-    except OSError as exc:
+    except Exception as exc:  # noqa: BLE001 - counted
         return [], 1, type(exc).__name__
     try:
         paths = sorted(p for p in store.iterdir() if p.suffix == ".json")
-    except OSError as exc:
+    except Exception as exc:  # noqa: BLE001 - counted
         return [], 1, type(exc).__name__
     entries, unreadable, first = [], 0, None
     for path in paths:
@@ -314,7 +313,7 @@ def _read_store(store: Path) -> tuple[list[dict], int, str | None]:
                     raise OSError(errno.EINVAL, "not a regular file")
                 data = json.loads(fh.read().decode("utf-8"))
             mtime = info.st_mtime
-        except (OSError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 - one bad file never hides the others
             unreadable += 1
             loop = isinstance(exc, OSError) and exc.errno == errno.ELOOP
             first = first or (_SYMLINK if loop else type(exc).__name__)
@@ -333,12 +332,13 @@ def _owed_listing(home: Path, session_id: object, cwd: object,
     """The counts sentence (None when no line was written) and the lines: one
     group per session (the typing session first) with its open `operator`
     entries, then one `Background, check:` group with every open `bg` entry.
-    A read-failure line and its group header are `keep` lines. The only dedupe
-    is the typing session's own id among the live records; entries are never
-    deduped by issue key (R-0413)."""
+    `<u> not read` counts every record, file, entry or session list not read; an
+    entry with a non-str `status`, or an open one with a non-str owner or
+    non-dict `metadata`, is malformed. The only dedupe is the typing session's
+    own id among the live records; entries are never deduped by issue key."""
     from tasklist_owed import OPEN_STATUSES, SHARED_LIST_ENV  # noqa: PLC0415
-    live, failures = _live_sessions(home, proc_root)
-    lines = [Line(f, "keep") for f in failures]
+    live, failures, not_read = _live_sessions(home, proc_root)
+    lines = [Line(f) for f in failures]
     sessions = []
     if isinstance(session_id, str) and _SESSION_ID.fullmatch(session_id):
         sessions.append((Session(session_id, _lane_digit(os.environ.get("LANE")) or "none",
@@ -350,43 +350,53 @@ def _owed_listing(home: Path, session_id: object, cwd: object,
     operator = background = 0
     background_lines = []
     for session, this in sessions:
-        body, keep = [], []
+        body = []
         if session.shared is None:
-            keep.append("  environment unreadable, so the task list mode is unknown; not read")
+            not_read += 1
+            body.append("  environment unreadable, so the task list mode is unknown; not read")
         elif session.shared:
-            keep.append(f"  shared task list ({SHARED_LIST_ENV}) not read")
+            not_read += 1
+            body.append(f"  shared task list ({SHARED_LIST_ENV}) not read")
         else:
             entries, unreadable, first = _read_store(tasks_dir / session.session_id)
             owed = []
             for entry in entries:
-                metadata = entry.get("metadata")
-                owner = metadata.get("owner") if isinstance(metadata, dict) else None
-                if entry.get("status") in OPEN_STATUSES and owner in ("operator", "bg"):
-                    owed.append((owner, entry))
-            owed.sort(key=lambda item: (-item[1]["_mtime"], item[1]["_name"]))
-            for owner, entry in owed:
+                try:
+                    status, metadata = entry.get("status"), entry.get("metadata", {})
+                    owner = metadata.get("owner", "") if isinstance(metadata, dict) else None
+                    if not isinstance(status, str) or (
+                            status in OPEN_STATUSES and not isinstance(owner, str)):
+                        raise TypeError("malformed entry")
+                    if status in OPEN_STATUSES and owner in ("operator", "bg"):
+                        owed.append((owner, entry["_mtime"], entry["_name"],
+                                     json.dumps(entry.get("subject")),
+                                     json.dumps(metadata.get("bg_ref"))))
+                except Exception:  # noqa: BLE001 - a malformed entry is counted
+                    unreadable += 1
+                    first = first or "malformed entry"
+            owed.sort(key=lambda item: (-item[1], item[2]))
+            for owner, _mtime, _name, subject, bg_ref in owed:
                 if owner == "operator":
                     operator += 1
-                    body.append(f"  waiting on you: {json.dumps(entry.get('subject'))}")
+                    body.append(f"  waiting on you: {subject}")
                 else:
                     background += 1
                     background_lines.append(Line(
                         f"  Session {session.session_id[:8]}, lane {session.lane}: "
-                        f"{json.dumps(entry.get('subject'))}; "
-                        f"bg_ref: {json.dumps(entry['metadata'].get('bg_ref'))}"))
+                        f"{subject}; bg_ref: {bg_ref}"))
             if unreadable:
-                keep.append(f"  {unreadable} task file(s) unreadable ({first})")
-        if body or keep:
+                not_read += unreadable
+                body.append(f"  {unreadable} task file(s) unreadable ({first})")
+        if body:
             lines.append(Line(f"Session {session.session_id[:8]}, lane {session.lane}, "
-                              f"cwd {json.dumps(session.cwd)}{' (this session)' if this else ''}:",
-                              "keep" if keep else "display"))
-            lines += [Line(text) for text in body] + [Line(text, "keep") for text in keep]
+                              f"cwd {json.dumps(session.cwd)}{' (this session)' if this else ''}:"))
+            lines += [Line(text) for text in body]
     if background_lines:
         lines += [Line("Background, check:"), *background_lines]
-    if not lines:
+    if not lines and not not_read:
         return None, []
     return (f"{operator} task-list entries wait on you, {background} background "
-            f"({len(sessions)} live sessions)"), lines
+            f"({len(sessions)} live sessions; {not_read} not read)"), lines
 
 
 def _queue_pointer(count: int, ref: tuple[int, int], archive: Path | None) -> str:
@@ -395,12 +405,12 @@ def _queue_pointer(count: int, ref: tuple[int, int], archive: Path | None) -> st
 
 
 def _clamp(lines: list[Line], archive: Path | None = None) -> str:
-    """The one budget over the whole message. Line 1 and every `keep` line are
-    always kept (the keep lines take at most half the budget, reserved first);
-    `display` lines are clipped to `LINE_LIMIT`; a `queue` line is never clipped.
-    Then the other lines in order while the total fits; from the first that does
-    not, every later queue line is replaced by one pointer to the archive line
-    of the first one cut, and every later display line by one count."""
+    """The one budget over the whole message. Line 1 (the whole accounting, counts
+    before any path) is always kept, clipped to `LINE_LIMIT` as every `display`
+    line is; a `queue` line is never clipped. Then the other lines in order
+    while the total fits; from the first that does not, every later queue line
+    is replaced by one pointer to the archive line of the first one cut, and
+    every later display line (failure detail included) by one count."""
     def clip(line: str) -> str:
         return line if len(line) <= LINE_LIMIT else line[:LINE_LIMIT - 1] + "…"
     head = clip(lines[0].text)
@@ -408,24 +418,14 @@ def _clamp(lines: list[Line], archive: Path | None = None) -> str:
             for line in lines[1:]]
     if len(head) + sum(1 + len(line.text) for line in rest) <= MESSAGE_BUDGET - 80:
         return "\n".join([head] + [line.text for line in rest])
-    reserve = 0
-    for i, line in enumerate(rest):
-        if line.kind == "keep":
-            if reserve + 1 + len(line.text) <= MESSAGE_BUDGET // 2:
-                reserve += 1 + len(line.text)
-            else:
-                rest[i] = line._replace(kind="display")
     queued = [line for line in rest if line.kind == "queue"]
-    if queued:
-        widest = (len(queued), (len(queued), max(line.ref[1] for line in queued)))
-        reserve += 1 + len(_queue_pointer(widest[0], widest[1], archive))
+    reserve = 0 if not queued else 1 + len(_queue_pointer(
+        len(queued), (len(queued), max(line.ref[1] for line in queued)), archive))
     room = MESSAGE_BUDGET - 80 - len(head) - reserve
     kept: list[str | None] = [head]
     cut, queue_cut, queue_at, more, more_at = False, 0, None, 0, None
     for line in rest:
-        if line.kind == "keep":
-            kept.append(line.text)
-        elif not cut and 1 + len(line.text) <= room:
+        if not cut and 1 + len(line.text) <= room:
             kept.append(line.text)
             room -= 1 + len(line.text)
         elif line.kind == "queue":
@@ -540,8 +540,9 @@ def _heads(drained: Drained, entries: list[Line], read_error: str | None,
                      f"could not be read ({read_error}).")]
     if not entries:
         return [Line(f"afk is OFF. Nothing was queued{tail} (empty archive {archive}).")]
+    # The rerun sentence leads the listing, so the budget never cuts it.
     return [Line(f"afk is OFF. {len(entries)} queued command(s), every workspace{tail} "
-                 f"(archived to {archive}):"), *entries, Line(RERUN_SENTENCE, "keep")]
+                 f"(archived to {archive}):"), Line(RERUN_SENTENCE), *entries]
 
 
 def _off(payload: dict, proc_root: str = "/proc") -> str:
