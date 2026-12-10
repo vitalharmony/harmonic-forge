@@ -22,8 +22,51 @@ Gate: `mise run check` / `check-full` / `test-backend` / `test-backend-unit` /
 `preclose_check.py --complete`, `pytest`, `ruff check` (and bare `ruff`, never
 `ruff format`), `mypy`, `tsc`, `eslint`, `vitest` (directly or through `npx`,
 `uvx` or `npm exec`),
-`npm test` and `npm run lint|typecheck|test|build` (harmonic-forge#1366), and an
-`l1-post` / `l1_post.py` dry run (harmonic-forge#1362).
+`npm test` and `npm run lint|typecheck|test|build` (harmonic-forge#1366), an
+`l1-post` / `l1_post.py` dry run (harmonic-forge#1362), and the budget-spending
+one-shot calls `cross_family_call.sh` (any posture, any flag, `--help` included)
+and `sticky_receipt.py record --xf` (harmonic-forge#1797).
+
+The budget calls through a shell are found by word presence, not position
+(harmonic-forge#1797 sticky-wicket REFORGE, then PATCH issuecomment-7565387871):
+when the program is `bash`, `sh`, `dash`, `zsh`, `ksh`, `source`, `.` or `eval`,
+read with shells NOT unwrapped, every later word is split crudely on whitespace
+and shell metacharacters (a regex, never shlex or a parse), and a token whose
+basename is `cross_family_call.sh` makes that command the gate, at its own
+position; likewise `sticky_receipt.py` with the raw tokens `record` and `--xf`.
+The shell's own options are never read and a `-c` string is never parsed for
+this, so no `--`, `$0`, option spelling (`-oe pipefail`, `--rcfile x`) or string
+that does not parse hides the call. No budget detection depends on `_script_arg`
+or on a shell-unwrapping `strip_invocation_prefix`; those still add gates, never
+remove one. `echo cross_family_call.sh | head` is allowed: `echo` is not a shell.
+`record` and `--xf` are matched as raw tokens, never basenames. A denied budget
+call is told its own split form: rerun alone with no pipe (`cross_family_call.sh`
+with `--out <unique path>`), read the file, keep it (it is the preclose input).
+Accepted over-denies, each spending nothing and each told the split form:
+`bash -n|-D|--dump-strings <xf>`, `bash -s <xf>`, any `bash -c '…' <xf>` (plain
+or bundled, whether or not the string runs `$0`), `bash -c 'grep
+cross_family_call.sh f'`, `bash -c ': <xf>'`, piped into `head`/`tail` (the call
+does not run), `cross_family_call.sh --help | head`, and `echo bash -c '<gate>' |
+head` (`_script_arg`'s scan, which predates #1797).
+Known residuals (#1797): a shell reached through a wrapper this hook does not
+know (`xargs bash -c -- '<xf>'`, `find -exec`, `parallel`) is not scanned, since a
+shell word is scanned only at the program position (operator ruling: no);
+a gate and a write both inside one `bash -c -- '…'` string stay allowed, as on
+main; and a budget call read by a shell from stdin (here-doc, here-string,
+`echo … | bash`) into `head`/`tail` is allowed, the here-doc residual below
+(pass-1 survivor 4, accepted); and python's `-u` is read as a value-taking
+wrapper flag (it is in `_VALUE_FLAGS` for `env -u NAME`), so `python3 -u
+…/sticky_receipt.py record --xf | tail` hides the script word and is allowed,
+as every python-run gate is on main (`python3 -u …/preclose_check.py --complete
+| tail`; round-2 survivor B, accepted: the fix changes `_program_index`, which
+every gate reads, and gets its own issue).
+Round 2 (sticky-wicket PATCH): a budget call anywhere before the truncator names
+the deny, even after another gate (survivor A); text that does not parse, with a
+shell program, a budget-script word anywhere and a pipe into `head`/`tail`, is
+denied, since the raw split cuts inside a quoted `-c` string (survivor C, an
+accepted over-deny); and a nested `-c` string that does not parse no longer
+aborts the gate-and-write search, so the shell's raw-scan budget gate still
+counts against a later write (survivor F).
 Write: `mise run commit`, `git commit`, `git push`, `gh pr merge`,
 `mise run restart` without `--no-git`, and a real `l1-post` / `l1_post.py` post.
 
@@ -202,11 +245,68 @@ def gate_of(argv: list[str]) -> Optional[str]:
         return "ruff check" if path in ([], ["check"]) else None
     if program == "npm":
         return _npm_gate(argv)
+    # harmonic-forge#1797: a one-shot cross-family call spends budget and prints the
+    # envelope once, so a truncated read of it is a lost gate result. Run through a
+    # shell, `source`/`.` or `eval`, the call is found by word presence in the later
+    # words' raw tokens, never by reading the shell's option grammar or parsing a `-c`
+    # string (sticky-wicket REFORGE, then PATCH issuecomment-7565387871): the
+    # over-denies that costs (`bash -n <xf>`, `bash -c '…' <xf>`) spend nothing.
+    if program in _RAW_SCAN_PROGRAMS:
+        return _budget_call(_raw_tokens(argv[_program_index(argv) + 1:]))
+    if program in _BUDGET_SCRIPTS:
+        return _budget_call(argv[_program_index(argv):])
     if program == "preclose_check.py" and "--complete" in words:
         return "preclose_check.py --complete"
     if program == "l1_post.py" and _has_dry_run(argv):
         return "l1_post.py --dry-run"
     return None
+
+
+#: The budget-spending one-shot scripts (harmonic-forge#1797).
+_BUDGET_SCRIPTS = frozenset({"cross_family_call.sh", "sticky_receipt.py"})
+
+
+def _budget_call(words: list[str]) -> Optional[str]:
+    """The budget-spending one-shot call these words hold, by presence alone: a word
+    whose basename is `cross_family_call.sh`, or one whose basename is
+    `sticky_receipt.py` with the RAW words `record` and `--xf` (harmonic-forge#1797
+    sticky-wicket REFORGE). `record` and `--xf` are never matched by basename:
+    `--comment-url=…/--xf` is a value, not the flag. No help or version exemption:
+    denying `cross_family_call.sh --help | head` costs one retry, while reading
+    an option value as `--help` let a real call through (accepted over-deny)."""
+    names = {_base(w) for w in words}
+    if "cross_family_call.sh" in names:
+        return "cross_family_call.sh"
+    if "sticky_receipt.py" in names and "record" in words and "--xf" in words:
+        return "sticky_receipt.py record --xf"
+    return None
+
+
+#: Programs whose later words are scanned as raw tokens for a budget call: the
+#: shells, `source`/`.` (which run a script in the current shell) and `eval`
+#: (sticky-wicket PATCH issuecomment-7565387871, change 1).
+_RAW_SCAN_PROGRAMS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "source", ".", "eval"})
+
+#: The crude raw-word split: whitespace and shell metacharacters. Never shlex and
+#: never a parse, so no `--`, `$0`, quoting or syntax error hides a token.
+_RAW_TOKEN_SPLIT = re.compile(r"[\s;&|()<>`\"'=]+")
+
+
+def _raw_tokens(words: list[str]) -> list[str]:
+    """Every word split on whitespace and shell metacharacters, empties dropped."""
+    return [token for word in words for token in _RAW_TOKEN_SPLIT.split(word) if token]
+
+
+def _raw_budget_gate(argv: list[str]) -> Optional[str]:
+    """The budget call a shell, `source`/`.` or `eval` command holds in any later raw
+    word, read from the argv with shells NOT unwrapped, so a `-c` string, `--`, `$0`
+    or a string that does not parse never hides it (sticky-wicket PATCH
+    issuecomment-7565387871, change 1). Never reads `_script_arg` or a
+    shell-unwrapping `strip_invocation_prefix`."""
+    outer = shell_parse.strip_invocation_prefix(argv, unwrap_shells=False)
+    if _program(outer) not in _RAW_SCAN_PROGRAMS:
+        return None
+    return gate_of(outer)
 
 
 #: ruff's global flags that take a value, so `ruff --config r.toml check` reads
@@ -380,7 +480,7 @@ def write_of(argv: list[str]) -> Optional[str]:
 
 
 #: Shells whose `-c` string argument is a command line.
-_SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
+_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 
 
 def _script_arg(argv: list[str]) -> Optional[str]:
@@ -400,7 +500,13 @@ def _script_arg(argv: list[str]) -> Optional[str]:
 
 def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
     """Every simple command of `command`, in execution order: a word's `$(...)` bodies
-    run before the command holding them, and a `-c`/`eval` string runs as that command."""
+    run before the command holding them, and a `-c`/`eval` string runs where that
+    command does. A command with a `-c`/`eval` script is not classified again as a
+    whole (its unwrapped words would count the string's write after its gate), but
+    its raw-scan budget gate is yielded where it runs: `bash <xf> --out -c y && git
+    push` holds a `-c` that is the script's own argument (harmonic-forge#1797
+    sticky-wicket PATCH issuecomment-7565387871, change 2). That yield is the shell
+    argv with shells NOT unwrapped, which `write_of` never reads as a write."""
     for item in shell_parse.simple_commands(command):
         if not isinstance(item, shell_parse.SimpleCommand):
             continue
@@ -410,15 +516,28 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
                     yield from _argvs(body, depth + 1)
             script = _script_arg(item.argv)
             if script is not None:
-                yield from _argvs(script, depth + 1)
+                # A nested string that does not parse no longer aborts `find()`: the
+                # raw-scan budget gate below is still recorded against a later write
+                # (sticky-wicket PATCH round 2, survivor F; deny-only).
+                try:
+                    yield from _argvs(script, depth + 1)
+                except (ValueError, shell_parse.NotOrdinary):
+                    pass
+                if _raw_budget_gate(item.argv):
+                    yield shell_parse.strip_invocation_prefix(item.argv, unwrap_shells=False)
                 continue
         yield shell_parse.strip_invocation_prefix(item.argv)
+        # `bash --command S <xf>` has no `_script_arg`, but its unwrap still drops the
+        # shell: the raw-scan gate is yielded on its own (change 1).
+        if _raw_budget_gate(item.argv):
+            yield shell_parse.strip_invocation_prefix(item.argv, unwrap_shells=False)
 
 
 def find(command: str) -> tuple[Optional[str], Optional[str]]:
     """(gate, write): the first gate, and the first write that runs AFTER a gate, in
     execution order. A write that runs before every gate is not this slip. Raises on a
-    parse failure."""
+    parse failure of `command` itself; a nested `-c` string that does not parse is
+    skipped (survivor F)."""
     gate = write = None
     for argv in _argvs(command):
         if gate and not write:
@@ -455,7 +574,8 @@ def _events(command: str, depth: int = 0) -> list[tuple[str, str]]:
         # the braces are dropped, so the gate's own sep_after is `;`).
         if item.sep_before in _PIPES:
             stream.append(("pipe", ""))
-        gate = gate_of(argv)
+        # The raw-scan budget gate runs at this command's own position (change 1).
+        gate = gate_of(argv) or _raw_budget_gate(item.argv)
         if gate:
             stream.append(("gate", gate))
         if _program(argv) in _TRUNCATORS:
@@ -501,6 +621,12 @@ def _raw_gate_of(words: list[str]) -> Optional[str]:
     gate = gate_of(shell_parse.strip_invocation_prefix(words))
     if gate:
         return gate
+    # A budget call is read from the segment's words with shells NOT unwrapped, as
+    # the parsed path does (sticky-wicket PATCH issuecomment-7565387871, change 3):
+    # `bash -lc 'exec "$0"' <xf>` unwraps to a `$0` program.
+    gate = _raw_budget_gate(words)
+    if gate:
+        return gate
     # The script of `bash -c '...'`/`eval ...` runs where it sits.
     for i, word in enumerate(words[:-1]):
         if word in ("-c", "eval"):
@@ -511,10 +637,37 @@ def _raw_gate_of(words: list[str]) -> Optional[str]:
 
 
 def _raw_masked(command: str) -> Optional[str]:
+    first: Optional[str] = None
     for words, end in _raw_segments(command):
         gate = _raw_gate_of(words) if words else None
-        if gate:
-            return gate if _RAW_TAIL.search(command, end) else None
+        if not gate or not _RAW_TAIL.search(command, end):
+            if gate and first is None:
+                break
+            continue
+        if gate in _BUDGET_SPLIT:
+            # Survivor A on the raw path: a budget call names the deny.
+            return gate
+        first = first or gate
+    return first or _raw_shell_budget(command)
+
+
+def _raw_shell_budget(command: str) -> Optional[str]:
+    """Survivor C (sticky-wicket PATCH round 2, deny-only): `_raw_segments` splits at
+    separators inside a quoted `-c` string, so `bash -c 'cd /w; exec "$0"' <xf>` never
+    holds the shell and the call in one segment. When any segment's program (shells
+    NOT unwrapped) is a raw-scan program, the call is a raw token anywhere in the text
+    and a pipe into `tail`/`head` follows, the budget call is the gate. Runs only on
+    text that does not parse. Accepted over-deny: such text with a shell program and a
+    budget-script word anywhere, piped into `head`/`tail`."""
+    if not _RAW_TAIL.search(command):
+        return None
+    budget = _budget_call(_raw_tokens([command]))
+    if budget is None:
+        return None
+    for words, _ in _raw_segments(command):
+        outer = shell_parse.strip_invocation_prefix(words, unwrap_shells=False) if words else []
+        if _program(outer) in _RAW_SCAN_PROGRAMS:
+            return budget
     return None
 
 
@@ -531,15 +684,37 @@ def masked_gate(command: str) -> Optional[str]:
     except (ValueError, shell_parse.NotOrdinary):
         return _raw_masked(command)
     gate: Optional[str] = None
+    # A budget call seen before the truncator names the deny, even when another gate
+    # came first: its split form keeps the envelope (sticky-wicket PATCH round 2,
+    # survivor A). This changes only which deny message is shown.
+    budget: Optional[str] = None
     piped = False
     for kind, name in stream:
-        if kind == "gate" and gate is None:
-            gate = name
+        if kind == "gate":
+            gate = gate or name
+            if budget is None and name in _BUDGET_SPLIT:
+                budget = name
         elif kind == "pipe" and gate:
             piped = True
         elif kind == "trunc" and piped:
-            return gate
+            return budget or gate
     return None
+
+
+#: A budget call's own split form (harmonic-forge#1797 pass-1 survivor 2): its
+#: envelope is the preclose input, so it is never sent to the shared gate log, never
+#: merged with stderr and never deleted. Each uses the script's own output flag.
+_BUDGET_SPLIT = {
+    "cross_family_call.sh": (
+        "Split it: rerun `cross_family_call.sh` alone, with no pipe, adding `--out "
+        "<unique path>` (a new file for this one call, never a path another call "
+        "writes), then read that file in a separate call. Keep the file: it is the "
+        "envelope preclose reads."),
+    "sticky_receipt.py record --xf": (
+        "Split it: rerun `sticky_receipt.py record --xf` alone, without the pipe. It "
+        "writes the call's envelope to its own fresh `--out` file, so read its output "
+        "in a separate call."),
+}
 
 
 def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
@@ -558,6 +733,12 @@ def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
                 f"`{gate}` and the write `{write}` it gates, so the write would run before "
                 f"anyone reads the gate's result. Run `{gate}` alone, read its result, "
                 f"then run `{write}` in a separate call.")
+    if masked in _BUDGET_SPLIT:
+        return (f"Blocked (R-0419, harmonic-forge#1797): `{masked}` is piped into "
+                f"`tail`/`head`. It spends budget and prints its result envelope once, so "
+                f"a cut read loses the envelope and the pipeline reports `tail`'s exit "
+                f"code, not the call's. Nothing in this call ran. "
+                + _BUDGET_SPLIT[masked])
     if masked:
         slug = re.sub(r"[^a-z0-9]+", "-", masked.lower()).strip("-")
         # Absolute, from the session's cwd: a relative path would resolve after the

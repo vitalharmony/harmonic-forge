@@ -711,5 +711,351 @@ class MaskedGate1368FinalPass2(unittest.TestCase):
         self.assertEqual(hook._raw_masked("timeout 600 pytest | tail -1 # don't"), "pytest")
 
 
+class OneShotBudgetCalls1797(unittest.TestCase):
+    """harmonic-forge#1797: a budget-spending one-shot call is a gate, so a truncated
+    read of its single envelope is denied (TC1-TC7; TC6 is the suite above). Through a
+    shell or `source`/`.` the call is found by word presence (sticky-wicket REFORGE).
+    Every allow test carries a deny control on the same base command."""
+
+    XF = "tools/lane/cross_family_call.sh --posture verify --cwd X --brief B"
+    STICKY = "python3 tools/gh/sticky_receipt.py record --repo R --issue 1"
+
+    def test_tc1_cross_family_piped_into_head_is_denied(self):
+        self.assertIsNotNone(hook.decide(self.XF + " | head -c 300"))
+
+    def test_tc1b_cross_family_through_a_shell_is_denied(self):
+        """Kill check (a): every one of these fails if the shell-presence branch goes."""
+        for opts in ("", "-oe pipefail", "--", "-euo pipefail", "--rcfile x",
+                     "-o pipefail", "-O extglob", "+o posix", "--init-file r",
+                     "-x --norc", "-x -o pipefail"):
+            for shell in ("bash", "sh", "dash", "zsh", "ksh", "/usr/bin/bash"):
+                with self.subTest(shell=shell, opts=opts):
+                    self.assertIsNotNone(
+                        hook.decide(f"{shell} {opts} {self.XF} | tee e.json | head -c 300"))
+
+    def test_tc1b_dashdash_then_odd_path_is_denied(self):
+        self.assertIsNotNone(hook.decide("bash -- -d/cross_family_call.sh | head"))
+
+    def test_tc1b_source_and_dot_are_denied(self):
+        for runner in ("source", "."):
+            with self.subTest(runner=runner):
+                self.assertIsNotNone(hook.decide(f"{runner} {self.XF} | head -c 300"))
+
+    def test_shell_running_another_script_is_allowed(self):
+        for runner in ("bash -o pipefail", "source", "."):
+            with self.subTest(runner=runner):
+                self.assertIsNone(hook.decide(f"{runner} other.sh | head"))
+                # Deny control: the same runner on the budget call.
+                self.assertIsNotNone(hook.decide(f"{runner} {self.XF} | head"))
+
+    def test_tc2_through_tee_is_denied(self):
+        self.assertIsNotNone(hook.decide(self.XF + " | tee out.json | head -c 300"))
+
+    def test_tc3_redirected_to_files_is_allowed(self):
+        self.assertIsNone(hook.decide(self.XF + " > out.json 2> err.log"))
+        self.assertIsNone(hook.decide(f"bash {self.XF} > out.json 2> err.log"))
+        # Deny control: the same command piped into head.
+        self.assertIsNotNone(hook.decide(self.XF + " 2> err.log | head"))
+
+    def test_tc4_sticky_record_xf_into_tail_is_denied(self):
+        self.assertIsNotNone(hook.decide(self.STICKY + " --xf | tail -5"))
+
+    def test_tc4_sticky_record_xf_through_a_shell_is_denied(self):
+        self.assertIsNotNone(hook.decide(
+            "bash -oe pipefail tools/gh/sticky_receipt.py record --xf | tail -5"))
+
+    def test_tc4b_sticky_record_without_xf_is_allowed(self):
+        self.assertIsNone(hook.decide(self.STICKY + " --attach | tail -5"))
+        # Deny control.
+        self.assertIsNotNone(hook.decide(self.STICKY + " --attach --xf | tail -5"))
+
+    def test_sticky_xf_is_a_raw_word_never_a_basename(self):
+        """Kill check (b): basename matching of `--xf` denies the allowed form."""
+        for extra in ("--comment-url=https://x/--xf", "--note a/--xf",
+                      "--xf-note n"):
+            with self.subTest(extra=extra):
+                self.assertIsNone(hook.decide(f"{self.STICKY} {extra} | tail -5"))
+                # Deny control: the same command with the real flag.
+                self.assertIsNotNone(hook.decide(f"{self.STICKY} {extra} --xf | tail -5"))
+
+    def test_sticky_record_is_a_raw_word_never_a_basename(self):
+        cmd = "python3 tools/gh/sticky_receipt.py show --file a/record --xf | tail -5"
+        self.assertIsNone(hook.decide(cmd))
+        # Deny control.
+        self.assertIsNotNone(hook.decide(cmd.replace(" show ", " record ")))
+
+    def test_tc5_name_as_data_is_allowed(self):
+        self.assertIsNone(hook.decide("echo cross_family_call.sh | head"))
+        self.assertIsNone(hook.decide("echo sticky_receipt.py record --xf | head"))
+        # Deny control: the same word after a shell is the call.
+        self.assertIsNotNone(hook.decide("bash cross_family_call.sh | head"))
+
+    def test_tc7_help_is_denied_accepted_over_deny(self):
+        """Accepted over-deny (sticky-wicket REFORGE change 3): there is no help
+        exemption, since reading an option value as `--help` let a real call through."""
+        self.assertIsNotNone(hook.decide("tools/lane/cross_family_call.sh --help | head"))
+        self.assertIsNotNone(hook.decide(self.XF + " --out --version | head"))
+        self.assertIsNotNone(hook.decide(self.STICKY + " --xf --help | head"))
+        self.assertIsNotNone(hook.decide(f"bash --rcfile --help {self.XF} | head"))
+
+    def test_gate_and_write_in_one_command_is_denied(self):
+        """The same classifier feeds the gate-and-write deny (handoff alternative 1)."""
+        self.assertIsNotNone(hook.decide(self.XF + " > env.json && git push"))
+        self.assertIsNotNone(hook.decide(f"bash {self.XF} > env.json && git push"))
+
+    def test_outer_argv_of_a_c_command_is_classified(self):
+        """Kill check (c): removing `_argvs`' pre-`continue` budget yield makes this
+        gate-and-write pass unseen (the `-c` is the script's own argument)."""
+        cmd = f"bash {self.XF} --out -c y && git push"
+        self.assertEqual(hook.find(cmd), ("cross_family_call.sh", "git push"))
+        self.assertIsNotNone(hook.decide(cmd))
+        # Allow control: no write after it.
+        self.assertIsNone(hook.decide(f"bash {self.XF} --out -c y > e.json"))
+
+    def test_xf_a_c_after_the_script_is_denied(self):
+        self.assertIsNotNone(hook.decide(f"bash {self.XF} --out -c | head"))
+        self.assertIsNotNone(hook.decide(f"bash -x {self.XF} -c | tail -3"))
+
+    def test_bash_c_is_left_to_the_reparse(self):
+        self.assertIsNotNone(hook.decide('bash -c "' + self.XF + ' | head"'))
+        self.assertIsNotNone(hook.decide("bash -c 'cd /x && ./cross_family_call.sh' | head"))
+        # Allow control: the reparsed string holds no gate.
+        self.assertIsNone(hook.decide("bash -c 'echo ok' | head"))
+
+    def test_accepted_over_deny_shell_options_that_do_not_run_the_call(self):
+        """Accepted over-deny (sticky-wicket REFORGE): the call does not run here, but
+        presence is read without the shell's option grammar. Nothing spends budget,
+        and the deny names the split form."""
+        for cmd in (f"bash -n {self.XF} | head",
+                    f"bash -D {self.XF} | head",
+                    f"bash --dump-strings {self.XF} | tail -1",
+                    "bash -s cross_family_call.sh <<< 'printf ok' | head",
+                    "bash -xs cross_family_call.sh < cmds | head",
+                    f"bash -ec 'echo ok' {self.XF} | head",
+                    f"bash -x -c 'echo ok' {self.XF} | head"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(hook.decide(cmd))
+
+    def test_plain_bash_c_with_the_call_as_dollar_zero_is_denied(self):
+        """Accepted over-deny (sticky-wicket PATCH issuecomment-7565387871, change 4):
+        the budget scan reads the shell's raw later words, never the `-c` unwrap, so a
+        plain `bash -c '…' <xf>` is denied whether or not the string runs `$0`. The
+        call does not run when it does not, so nothing spends budget."""
+        for flag in ("-c", "-lc", "--command"):
+            with self.subTest(flag=flag):
+                self.assertIsNotNone(hook.decide(f"bash {flag} 'echo ok' {self.XF} | head"))
+                self.assertIsNotNone(
+                    hook.decide(f"bash {flag} 'bash \"$0\"' {self.XF} | head"))
+        # Allow control: no budget word at all.
+        self.assertIsNone(hook.decide("bash -c 'echo ok' other.sh | head"))
+
+    # --- reforge pass-1 survivors (sticky-wicket PATCH issuecomment-7565387871) ---
+
+    def test_s1_c_dashdash_string_is_denied(self):
+        """Survivor 1: `_script_arg` reads `--` as the script and the unwrap yields
+        `['--', string]`; the raw scan finds the call inside the string."""
+        for cmd in (f"bash -c -- '{self.XF}' | head",
+                    f"bash -ec -- '{self.XF}' | tail -3",
+                    f"sudo bash -c -- '{self.XF}' | tail",
+                    f"bash -c \"bash -c -- '{self.XF}'\" | head",
+                    f"bash -ec -- '{self.STICKY} --xf' | tail -5"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(hook.decide(cmd))
+        # Allow control: the same form redirected to a file.
+        self.assertIsNone(hook.decide(f"bash -c -- '{self.XF}' > e.json"))
+
+    def test_s1_c_dashdash_gate_then_write_is_denied(self):
+        cmd = f"bash -c -- '{self.XF}' > e.json && gh pr merge 1"
+        self.assertEqual(hook.find(cmd), ("cross_family_call.sh", "gh pr merge"))
+        self.assertIsNotNone(hook.decide(cmd))
+
+    def test_s3_write_then_gate_inside_c_is_allowed(self):
+        """Survivor 3: the outer argv of a `-c` command is not classified again as a
+        whole, so the string's write is not counted after its gate (origin/main)."""
+        for cmd in ("bash -c 'git push && pytest -q'",
+                    "bash -lc 'git commit -m wip; pytest -q'",
+                    "bash -c 'git push && gh pr checks 12 --watch'"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(hook.decide(cmd))
+                self.assertEqual(hook.find(cmd)[1], None)
+        # Deny control: the gate runs first.
+        self.assertIsNotNone(hook.decide("bash -c 'pytest -q && git push'"))
+
+    def test_s5_exec_dollar_zero_is_denied(self):
+        """Survivor 5: `bash -lc 'exec "$0"' <xf>` unwraps to a `$0` program; the raw
+        scan of the shell's later words finds `<xf>`."""
+        self.assertIsNotNone(hook.decide(
+            "bash -lc 'exec \"$0\"' tools/lane/cross_family_call.sh | tee e.json | tail -5"))
+        self.assertIsNotNone(hook.decide(
+            "bash -lc 'exec \"$0\" \"$@\"' tools/gh/sticky_receipt.py record --xf | tail -5"))
+        # Allow control: `$0` is another script.
+        self.assertIsNone(hook.decide("bash -lc 'exec \"$0\"' other.sh | tail -5"))
+
+    def test_s6_unparseable_c_string_is_denied(self):
+        """Survivor 6: a `-c` string with a later syntax error hides nothing; bash runs
+        the call before reporting the error, and the raw scan needs no parse."""
+        self.assertIsNotNone(hook.decide(
+            "bash -c 'tools/lane/cross_family_call.sh;\necho \"' | head"))
+        # Allow control: the same string with no budget word.
+        self.assertIsNone(hook.decide("bash -c 'tools/lane/other.sh;\necho \"' | head"))
+
+    def test_change3_raw_fallback_scans_the_shell_words(self):
+        """Change 3: an unparseable command falls to `_raw_masked`, whose segment is
+        read with shells NOT unwrapped (else `$0` is the program)."""
+        cmd = "bash -lc 'exec \"$0\"' tools/lane/cross_family_call.sh | tail\necho \"x"
+        with self.assertRaises(ValueError):
+            hook.find(cmd)
+        self.assertEqual(hook._raw_masked(cmd), "cross_family_call.sh")
+        self.assertIsNotNone(hook.decide(cmd))
+        # Allow control.
+        self.assertIsNone(hook.decide(cmd.replace("cross_family_call.sh", "other.sh")))
+        # With an ordinary gate first, only change 3 finds the call at its own
+        # segment: the round-2 survivor-C fallback runs only when no gate is found.
+        first = "pytest -q && bash -lc 'exec \"$0\"' tools/lane/cross_family_call.sh | tail  # don't"
+        with self.assertRaises(ValueError):
+            hook.find(first)
+        self.assertEqual(hook._raw_masked(first), "cross_family_call.sh")
+
+    def test_budget_detection_needs_no_script_arg_or_shell_unwrap(self):
+        """No budget-detection path depends on `_script_arg` or a shell-unwrapping
+        `strip_invocation_prefix`: with both disabled, every budget deny still holds."""
+        from unittest import mock  # noqa: PLC0415
+        real = hook.shell_parse.strip_invocation_prefix
+        cases = [f"bash -c -- '{self.XF}' | head",
+                 f"bash -c '{self.XF}' | head",
+                 f"bash -lc 'exec \"$0\"' {self.XF} | tail",
+                 f"eval '{self.XF}' | head",
+                 "bash -c 'tools/lane/cross_family_call.sh;\necho \"' | head",
+                 f"bash -c -- '{self.XF}' && git push"]
+        with mock.patch.object(hook, "_script_arg", lambda argv: None), \
+                mock.patch.object(hook.shell_parse, "strip_invocation_prefix",
+                                  lambda tokens, unwrap_shells=True: real(tokens, False)):
+            for cmd in cases:
+                with self.subTest(cmd=cmd):
+                    self.assertIsNotNone(hook.decide(cmd))
+
+    def test_s2_budget_deny_message_keeps_the_envelope(self):
+        """Survivor 2: a budget call's split form uses the script's own output flag,
+        names no shared gate log, merges no stderr and deletes nothing."""
+        xf = hook.decide(self.XF + " | head", cwd="/w")
+        self.assertIn("--out <unique path>", xf)
+        sticky = hook.decide(self.STICKY + " --xf | tail -5", cwd="/w")
+        self.assertIn("without the pipe", sticky)
+        # Round-2 survivor G: the sticky_receipt split form's own `--out` instructions.
+        self.assertIn("own fresh `--out` file", sticky)
+        self.assertIn("in a separate call", sticky)
+        for reason in (xf, sticky):
+            with self.subTest(reason=reason):
+                for banned in ("2>&1", "rm ", "delete", ".claude/cache"):
+                    self.assertNotIn(banned, reason)
+        # Control: an ordinary gate keeps the gate-log split form.
+        self.assertIn("2>&1", hook.decide("pytest -q | head", cwd="/w"))
+
+    def test_s7_budget_deny_through_main(self):
+        """Survivor 7: the PreToolUse entry point denies a budget call, and a leading
+        `bash -c` whose `$0` is the call."""
+        for cmd in (self.XF + " | head -c 300",
+                    f"bash -lc 'exec \"$0\"' {self.XF} | tail -5"):
+            with self.subTest(cmd=cmd):
+                out = subprocess.run(
+                    [sys.executable, str(HOOK)],
+                    input=json.dumps({"tool_name": "Bash", "cwd": "/w",
+                                      "tool_input": {"command": cmd}}),
+                    capture_output=True, text=True, check=True)
+                data = json.loads(out.stdout)
+                self.assertEqual(data["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn("--out <unique path>",
+                              data["hookSpecificOutput"]["permissionDecisionReason"])
+        out = subprocess.run([sys.executable, str(HOOK)],
+                             input=json.dumps({"tool_name": "Bash", "tool_input": {
+                                 "command": self.XF + " --out e.json"}}),
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout), {})
+
+    def test_accepted_over_denies_of_the_raw_scan(self):
+        """Accepted over-denies (PATCH issuecomment-7565387871): none spends budget."""
+        for cmd in ("bash -c 'grep cross_family_call.sh f' | head",
+                    f"bash -c ': {self.XF}' | head"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(hook.decide(cmd))
+        # Allow controls: the same words outside a shell.
+        self.assertIsNone(hook.decide("grep -rn cross_family_call.sh tools | head"))
+        self.assertIsNone(hook.decide("find . -name cross_family_call.sh | head"))
+
+    def test_documented_residuals(self):
+        """Residuals (PATCH issuecomment-7565387871, pass-1 survivor 4): a shell behind
+        an unknown wrapper, a gate and write inside one `-c --` string, and a call read
+        from stdin. Round-2 survivor B: python's `-u` read as value-taking hides the
+        script word, as on main. Pinned so a change to them is deliberate."""
+        for cmd in (f"echo x | xargs bash -c -- '{self.XF}' | head",
+                    "bash -c -- 'pytest -q && git push'",
+                    f"bash <<< '{self.XF}' | head",
+                    "python3 -u tools/gh/sticky_receipt.py record --xf | tail -5",
+                    "python3 -u tools/hooks/preclose_check.py --complete | tail"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(hook.decide(cmd))
+
+    def test_accepted_over_deny_echo_bash_c(self):
+        """Accepted over-deny, pre-existing (`_script_arg` scans for a shell word
+        anywhere in argv): the quoted string after `echo bash -c` is re-parsed."""
+        self.assertIsNotNone(hook.decide("echo bash -c 'pytest -q' | head"))
+        # Allow control: no gate in the string.
+        self.assertIsNone(hook.decide("echo bash -c 'ls' | head"))
+
+    # --- reforge round-2 survivors (sticky-wicket PATCH issuecomment-7566551621) ---
+
+    def test_ra_budget_message_when_another_gate_comes_first(self):
+        """Survivor A: a budget call anywhere before the truncator names the deny, so
+        the envelope is kept, not sent to the shared gate log and deleted."""
+        for cmd in (f"pytest -q && {self.XF} | tee e.json | head -c 300",
+                    f"pytest -q && {self.XF} | tee e.json | head -c 300  # don't"):
+            with self.subTest(cmd=cmd):
+                reason = hook.decide(cmd, cwd="/w")
+                self.assertIn("harmonic-forge#1797", reason)
+                self.assertIn("--out <unique path>", reason)
+                for banned in ("2>&1", "rm ", ".claude/cache"):
+                    self.assertNotIn(banned, reason)
+        # Control: an ordinary gate alone keeps the gate-log form.
+        self.assertIn("2>&1", hook.decide("pytest -q | head", cwd="/w"))
+        self.assertIn("2>&1", hook.decide("pytest -q | head  # don't", cwd="/w"))
+
+    def test_rc_raw_fallback_reads_a_split_c_string(self):
+        """Survivor C: unparseable text whose raw split cuts a quoted `-c` string still
+        denies a shell holding the call (accepted over-deny, named in the docstring)."""
+        cmd = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5  # don't"
+        with self.assertRaises(ValueError):
+            hook.find(cmd)
+        self.assertEqual(hook._raw_masked(cmd), "cross_family_call.sh")
+        self.assertIn("harmonic-forge#1797", hook.decide(cmd, cwd="/w"))
+        # Allow control: another script in the call's place.
+        self.assertIsNone(hook.decide(cmd.replace(self.XF, "other.sh")))
+
+    def test_rf_unparseable_nested_c_keeps_the_budget_gate(self):
+        """Survivor F: a nested `-c` string that does not parse no longer aborts
+        `find()`, so the shell's raw-scan budget gate counts against the write."""
+        cmd = "bash -c 'tools/lane/cross_family_call.sh;\necho \"'; git push"
+        self.assertEqual(hook.find(cmd), ("cross_family_call.sh", "git push"))
+        self.assertIn("harmonic-forge#1337", hook.decide(cmd))
+        # Allow control: another script in the call's place.
+        self.assertIsNone(hook.decide(cmd.replace("cross_family_call.sh", "other.sh")))
+
+    def test_rd_bash_command_budget_yield_feeds_gate_and_write(self):
+        """Survivor D: `bash --command S <xf>` has no `_script_arg`; the post-unwrap
+        budget yield in `_argvs` is what counts it against a later write."""
+        cmd = f"bash --command 'exec \"$0\" \"$@\"' {self.XF} --out e.json && gh pr merge 1"
+        self.assertEqual(hook.find(cmd), ("cross_family_call.sh", "gh pr merge"))
+        self.assertIsNotNone(hook.decide(cmd))
+        # Allow control: no write after it.
+        self.assertIsNone(hook.decide(
+            f"bash --command 'exec \"$0\" \"$@\"' {self.XF} --out e.json"))
+
+    def test_re_ksh_c_gate_then_write_is_denied(self):
+        """Survivor E: `ksh -c` is unwrapped like the other shells (no pipe involved)."""
+        self.assertEqual(hook.find("ksh -c 'pytest -q && git push'"), ("pytest", "git push"))
+        self.assertIsNotNone(hook.decide("ksh -c 'pytest -q && git push'"))
+        # Allow control: the write runs first.
+        self.assertIsNone(hook.decide("ksh -c 'git push && pytest -q'"))
+
+
 if __name__ == "__main__":
     unittest.main()
