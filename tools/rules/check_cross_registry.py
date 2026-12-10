@@ -86,29 +86,40 @@ def accepted(data: dict) -> set[int]:
     return allowed
 
 
-def check(own_path: Path, sibling_path: Path) -> list[str]:
-    own, sibling = load(own_path), load(sibling_path)
-    own_ids, sibling_ids = ids_of(own), ids_of(sibling)
+def check(own_path: Path, *sibling_paths: Path) -> list[str]:
+    """Every finding for `own_path` against all of `sibling_paths`, in one
+    pass: the own registry's band is checked once, not once per sibling, and
+    with more than one sibling each sibling finding names its sibling
+    (harmonic-forge#1572 pass 1)."""
+    own = load(own_path)
+    own_ids = ids_of(own)
     failures: list[str] = []
+    banded = [("own registry", own, own_ids)]
 
-    shared = sorted(set(own_ids) & set(sibling_ids))
-    if shared:
-        failures.append(
-            f"{len(shared)} id(s) present in BOTH registries: "
-            f"{', '.join(own_ids[i] for i in shared[:10])}"
-            f"{' …' if len(shared) > 10 else ''}. One of them must be reallocated."
-        )
+    for sibling_path in sibling_paths:
+        sibling = load(sibling_path)
+        sibling_ids = ids_of(sibling)
+        tag = f" (sibling: {sibling_path})" if len(sibling_paths) > 1 else ""
+        shared = sorted(set(own_ids) & set(sibling_ids))
+        if shared:
+            failures.append(
+                f"{len(shared)} id(s) present in BOTH registries{tag}: "
+                f"{', '.join(own_ids[i] for i in shared[:10])}"
+                f"{' …' if len(shared) > 10 else ''}. One of them must be reallocated."
+            )
+        banded.append((f"sibling registry{tag and ' ' + str(sibling_path)}", sibling,
+                       sibling_ids))
 
-    for label, data, ids in (("own", own, own_ids), ("sibling", sibling, sibling_ids)):
+    for label, data, ids in banded:
         low, high = data.get("band_min"), data.get("band_max")
         if low is None or high is None:
-            failures.append(f"{label} registry declares no band (band_min/band_max)")
+            failures.append(f"{label} declares no band (band_min/band_max)")
             continue
         allowed = accepted(data)
         stray = sorted(i for i in ids if not (low <= i <= high) and i not in allowed)
         if stray:
             failures.append(
-                f"{label} registry has {len(stray)} id(s) outside its band "
+                f"{label} has {len(stray)} id(s) outside its band "
                 f"{low}..{high} and not in accepted_out_of_band: "
                 f"{', '.join(ids[i] for i in stray[:10])}"
                 f"{' …' if len(stray) > 10 else ''}"
@@ -144,21 +155,18 @@ def main() -> int:
         print("  (single-repo checkout; this is not a pass, nothing was compared)")
         return 0
 
-    status = 0
+    failures = check(args.registry, *siblings)
+    if failures:
+        print(f"cross-registry: {len(failures)} finding(s)", file=sys.stderr)
+        for failure in failures:
+            print(f"  - {failure}", file=sys.stderr)
+        return 1
     own_n = len(ids_of(load(args.registry)))
     for sibling in siblings:
-        failures = check(args.registry, sibling)
-        if failures:
-            status = 1
-            print(f"cross-registry: {len(failures)} finding(s) (sibling: {sibling})",
-                  file=sys.stderr)
-            for failure in failures:
-                print(f"  - {failure}", file=sys.stderr)
-            continue
         sib_n = len(ids_of(load(sibling)))
         print(f"cross-registry: clean. {own_n} + {sib_n} ids, no overlap, none stray "
               f"(sibling: {sibling})")
-    return status
+    return 0
 
 
 if __name__ == "__main__":

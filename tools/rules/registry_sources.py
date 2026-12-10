@@ -8,11 +8,14 @@ federation checkout's hook wiring. All three used to name the operator's own
 checkout paths. This module derives both lists from `manifest.load()`, so an
 adopter's registry is found wherever their `projects.toml` puts it.
 
-**The rule.** A project is in the federation when it is onboarded and its main
-checkout holds a registry: `.claude/rules/registry.toml` (a consuming
-project's) or `tools/rules/registry.toml` (forge's own). A sibling registry is
-the first `.claude/rules/registry.toml` that exists over the project's
-`[checkout, *worktrees]`, one per project, so its lane copies never count twice.
+**The rule.** A project is in the federation when it is onboarded and any of
+its checkouts (`[checkout, *worktrees]`) holds a registry:
+`.claude/rules/registry.toml` (a consuming project's) or
+`tools/rules/registry.toml` (forge's own). That one rule decides both lists
+(harmonic-forge#1572 pass 1): `wiring_locations()` lists every root of every
+member, absent ones included so the hooks report shows them absent, and
+`sibling_registries()` takes, per member, the first
+`.claude/rules/registry.toml` over its roots, so lane copies never count twice.
 Order is manifest order.
 
 **`projects.toml` only.** `manifest.load()` never reaches an app repo's
@@ -23,7 +26,8 @@ or `worktree_dir`, so it could never carry a registry location.
 
 No account, org, project name or projects root is written here; every path
 comes from the manifest. A malformed manifest raises `ManifestError`, and each
-caller decides how loudly to fail.
+caller decides how loudly to fail: that includes a manifest that is not UTF-8,
+a value of the wrong type, and an onboarded project whose `path` is blank.
 """
 from __future__ import annotations
 
@@ -45,14 +49,35 @@ def _roots(project: Project) -> list[Path]:
 
 
 def _onboarded(manifest_file: Path | None) -> list[Project]:
-    return [p for p in manifest.load(manifest_file) if p.onboarded and p.checkout]
+    """Onboarded projects with a checkout. Every manifest fault is a
+    `ManifestError`, never a traceback: invalid UTF-8 and a wrong-typed value
+    (a numeric `path` or `worktree_dir`) are wrapped, and a `path` that is
+    blank or not a string is refused rather than read as "no checkout"."""
+    try:
+        projects = [p for p in manifest.load(manifest_file) if p.onboarded]
+        for project in projects:
+            if project.path is not None and not (isinstance(project.path, str)
+                                                 and project.path.strip()):
+                raise ManifestError(f"{project.name} is onboarded with a blank or "
+                                    f"non-string `path` ({project.path!r})")
+            _roots(project)
+    except (TypeError, ValueError) as exc:  # UnicodeDecodeError is a ValueError
+        raise ManifestError(f"cannot read the manifest: {exc}") from exc
+    return [p for p in projects if p.checkout]
+
+
+def federation(manifest_file: Path | None = None) -> list[Project]:
+    """Onboarded projects any of whose checkouts holds a rule registry."""
+    return [p for p in _onboarded(manifest_file)
+            if any((root / rel).is_file() for root in _roots(p)
+                   for rel in (REGISTRY_RELPATH, FORGE_REGISTRY_RELPATH))]
 
 
 def sibling_registries(manifest_file: Path | None = None) -> list[Path]:
-    """One `.claude/rules/registry.toml` per onboarded project that has one:
+    """One `.claude/rules/registry.toml` per federation project that has one:
     the first existing over `[checkout, *worktrees]`, in manifest order."""
     found: list[Path] = []
-    for project in _onboarded(manifest_file):
+    for project in federation(manifest_file):
         for root in _roots(project):
             candidate = root / REGISTRY_RELPATH
             if candidate.is_file():
@@ -61,17 +86,11 @@ def sibling_registries(manifest_file: Path | None = None) -> list[Path]:
     return found
 
 
-def federation(manifest_file: Path | None = None) -> list[Project]:
-    """Onboarded projects whose main checkout holds a rule registry."""
-    return [p for p in _onboarded(manifest_file)
-            if (p.checkout / REGISTRY_RELPATH).is_file()
-            or (p.checkout / FORGE_REGISTRY_RELPATH).is_file()]
-
-
 def wiring_locations(manifest_file: Path | None = None) -> dict[str, Path]:
     """`{resolved root: root/.claude/settings.json}` for every checkout and lane
-    worktree of every federation project. Keyed by the resolved path, never the
-    directory name, so two checkouts sharing a name both appear."""
+    worktree of every federation project, present or not. Keyed by the
+    resolved path, never the directory name, so two checkouts sharing a name
+    both appear."""
     out: dict[str, Path] = {}
     for project in federation(manifest_file):
         for root in _roots(project):

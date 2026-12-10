@@ -97,13 +97,13 @@ class SiblingSelection(Fixture):
     def test_tc2_every_sibling_is_compared(self) -> None:
         clean, bad1, bad2 = self.tmp / "clean", self.tmp / "bad1", self.tmp / "bad2"
         self.write(entry("clean", "A", clean), entry("bad1", "B", bad1), entry("bad2", "C", bad2))
-        self.sib(clean)
+        p0 = self.sib(clean)
         p1, p2 = self.sib(bad1, [1, 5000]), self.sib(bad2, [1, 5001])
         proc = self.run_cli("check_cross_registry.py")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn(str(p1), proc.stderr)
         self.assertIn(str(p2), proc.stderr)
-        self.assertIn("clean.", proc.stdout)
+        self.assertNotIn(str(p0), proc.stderr)
         self.write(entry("clean", "A", clean), entry("bad1", "B", bad1))
         proc = self.run_cli("check_cross_registry.py")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)

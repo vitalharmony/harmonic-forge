@@ -112,19 +112,24 @@ def matching_rules(registry_path: Path, root: Path) -> list[tuple[str, str]]:
     return hits
 
 
-def check(own_registry: Path, own_root: Path,
-          sibling_registry: Path, sibling_root: Path) -> list[str]:
-    own_data = load(own_registry)
-    sibling_data = load(sibling_registry)
-    own_by_id = {r["id"]: r for r in own_data.get("rule", []) if r.get("id")}
-    sibling_by_id = {r["id"]: r for r in sibling_data.get("rule", []) if r.get("id")}
-    all_by_id = {**own_by_id, **sibling_by_id}
+def check(own_registry: Path, own_root: Path, *siblings: tuple[Path, Path]) -> list[str]:
+    """Findings for the own registry and every `(sibling registry, sibling root)`
+    in one pass (harmonic-forge#1572 pass 1): the own registry's sites are
+    checked once, against the own rows plus every sibling's, and with more than
+    one sibling each sibling finding names its sibling."""
+    own_by_id = {r["id"]: r for r in load(own_registry).get("rule", []) if r.get("id")}
+    sibling_by_ids = [{r["id"]: r for r in load(reg).get("rule", []) if r.get("id")}
+                      for reg, _ in siblings]
+    every_sibling = {k: v for by_id in sibling_by_ids for k, v in by_id.items()}
+    sites = [(hit, {**every_sibling, **own_by_id}, "")
+             for hit in matching_rules(own_registry, own_root)]
+    for (registry, root), sibling_by_id in zip(siblings, sibling_by_ids):
+        tag = f"(sibling: {registry}) " if len(siblings) > 1 else ""
+        sites += [(hit, {**own_by_id, **sibling_by_id}, tag)
+                  for hit in matching_rules(registry, root)]
 
     failures: list[str] = []
-    own_hits = matching_rules(own_registry, own_root)
-    sibling_hits = matching_rules(sibling_registry, sibling_root)
-
-    for rid, phrase in own_hits + sibling_hits:
+    for (rid, phrase), all_by_id, tag in sites:
         rule = all_by_id.get(rid, {})
         named = excepters(rule)
         if named:
@@ -134,11 +139,11 @@ def check(own_registry: Path, own_root: Path,
                 excepter = all_by_id.get(name)
                 if excepter is None:
                     failures.append(
-                        f"{rid} names excepted_by={name!r}, which exists in neither registry."
+                        f"{tag}{rid} names excepted_by={name!r}, which exists in neither registry."
                     )
                 elif rid not in (excepter.get("exception_to") or []):
                     failures.append(
-                        f"{rid} states the close/merge absolute (matched {phrase!r}) and names "
+                        f"{tag}{rid} states the close/merge absolute (matched {phrase!r}) and names "
                         f"excepted_by={name!r}, but that rule's exception_to does "
                         f"not list {rid!r} back."
                     )
@@ -146,7 +151,7 @@ def check(own_registry: Path, own_root: Path,
         if rid in _ALLOWLIST:
             continue
         failures.append(
-            f"{rid} states the close/merge absolute (matched {phrase!r}) with no "
+            f"{tag}{rid} states the close/merge absolute (matched {phrase!r}) with no "
             f"excepted_by field and no _ALLOWLIST entry. If R-0351 (or its own successor) "
             f"is meant to except it, add excepted_by/exception_to to both rows; if this "
             f"rule is a genuinely different, still-consistent scope, add it to "
@@ -188,15 +193,15 @@ def main() -> int:
         print("  (single-repo checkout; this is not a pass, nothing was compared)")
         return 0
 
-    failures: list[str] = []
+    pairs: list[tuple[Path, Path]] = []
     for sibling in siblings:
         sibling_root = args.sibling_root or sibling.parent.parent.parent
         if not sibling_root.exists():
             print(f"check_absolutes: sibling-root {sibling_root} does not exist -- "
                   f"cross-repo spans cannot be read. Configuration error.", file=sys.stderr)
             return 2
-        failures += [f"(sibling: {sibling}) {f}" if len(siblings) > 1 else f
-                     for f in check(args.registry, args.root, sibling, sibling_root)]
+        pairs.append((sibling, sibling_root))
+    failures = check(args.registry, args.root, *pairs)
     if failures:
         print(f"check_absolutes: {len(failures)} finding(s)", file=sys.stderr)
         for failure in failures:
@@ -205,6 +210,7 @@ def main() -> int:
     print("check_absolutes: clean. Every close/merge-absolute site is either "
           "reciprocally excepted or allowlisted.")
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
