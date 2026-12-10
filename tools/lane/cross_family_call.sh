@@ -156,6 +156,25 @@ abort_preflight() {
 if [ "$caller" = gemini ] || [ "$families" = 3 ]; then
   abort_preflight "Gemini CLI retired (harmonic-forge#1113): --caller gemini and --families 3 are no longer supported; use --families 2"
 fi
+# harmonic-forge#1807: an --issue the preclose binding check cannot normalize
+# would make the envelope unusable after the call is spent, so it refuses here.
+# The value is an argument to the normalizer, never code; -I keeps the shell's
+# cwd off the import path, and the script's own directory is added explicitly.
+if [ -n "$issue" ]; then
+  issue_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  issue_err="$(mktemp)" || abort_preflight "the --issue check could not run: mktemp failed"
+  issue_rc=0
+  issue_key="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import xf_envelope; print(xf_envelope.normalized_issue(sys.argv[2]) or "")' \
+    "$issue_dir" "$issue" 2>"$issue_err")" || issue_rc=$?
+  issue_msg="$(head -c 400 "$issue_err" | tr '\n' ' ')"
+  rm -f "$issue_err"
+  if [ "$issue_rc" -ne 0 ]; then
+    abort_preflight "the --issue check could not run (harmonic-forge#1807): $issue_msg"
+  fi
+  if [ -z "$issue_key" ]; then
+    abort_preflight "--issue $issue is not F123 or owner/repo#N (harmonic-forge#1807)"
+  fi
+fi
 case "$caller" in
   claude|codex) ;;
   *) abort_preflight "--caller must be claude or codex" ;;

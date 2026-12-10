@@ -1636,6 +1636,86 @@ class TestPermittedShapeIsRunnable(unittest.TestCase):
         self.assertEqual("verify", envelope["posture"])
 
 
+class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
+    """harmonic-forge#1807: an --issue the preclose binding check cannot
+    normalize refuses before any model or ledger call, through abort_preflight,
+    so the --out envelope names the reason."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = make_stub_path(self.tmp.name)
+        self.ran = Path(self.tmp.name) / "codex.ran"
+        stub = Path(self.tmp.name) / "stubbin" / "codex"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            f'touch "{self.ran}"\n'
+            'echo \'{"type":"item.completed","item":{"type":"agent_message",'
+            '"text":"{\\"summary\\":\\"stub\\",\\"findings\\":[],\\"assumptions\\":[]}"}}\'\n'
+        )
+        stub.chmod(0o755)
+        self.brief = Path(self.tmp.name) / "brief.md"
+        self.brief.write_text("a cold brief\n")
+        self.out = Path(self.tmp.name) / "env.json"
+
+    def call(self, issue: str, script: Path = SCRIPT) -> subprocess.CompletedProcess:
+        env = dict(os.environ, PATH=self.path)
+        return subprocess.run(
+            ["bash", str(script), "--caller", "claude", "--families", "2", "--posture", "verify",
+             "--cwd", self.tmp.name, "--brief", str(self.brief), "--out", str(self.out),
+             "--issue", issue],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+
+    def assert_refused(self, result: subprocess.CompletedProcess, reason: str) -> None:
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertFalse(self.ran.exists(), "the model ran before the refusal")
+        record = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(record["status"], "process-error")
+        self.assertIn(reason, record["error"])
+
+    def test_unnormalizable_issue_refuses(self) -> None:
+        for issue in ("1806", "#5", "X99"):
+            with self.subTest(issue=issue):
+                self.ran.unlink(missing_ok=True)
+                self.assert_refused(self.call(issue), "is not F123 or owner/repo#N")
+
+    def test_normalizable_issue_proceeds(self) -> None:
+        for issue in ("F1806", "vitalharmony/harmonic-forge#1806", " F1806", "f1806"):
+            with self.subTest(issue=issue):
+                self.ran.unlink(missing_ok=True)
+                result = self.call(issue)
+                self.assertNotIn("harmonic-forge#1807", result.stderr)
+                self.assertTrue(self.ran.exists(), result.stderr)
+
+    def test_absent_issue_proceeds(self) -> None:
+        env = dict(os.environ, PATH=self.path)
+        result = subprocess.run(
+            ["bash", str(SCRIPT), "--caller", "claude", "--families", "2", "--posture", "verify",
+             "--cwd", self.tmp.name, "--brief", str(self.brief)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+        self.assertNotIn("harmonic-forge#1807", result.stderr)
+        self.assertTrue(self.ran.exists(), result.stderr)
+
+    def test_the_value_is_never_code(self) -> None:
+        sentinel = Path(self.tmp.name) / "sentinel"
+        payload = f'F1806" if open("{sentinel}","w") else "'
+        self.assert_refused(self.call(payload), "is not F123 or owner/repo#N")
+        self.assertFalse(sentinel.exists(), "the --issue value ran as code")
+
+    def test_a_failed_check_refuses(self) -> None:
+        fake_lane = Path(self.tmp.name) / "fakeforge" / "lane"
+        fake_lane.mkdir(parents=True)
+        script = fake_lane / SCRIPT.name
+        script.write_text(SCRIPT.read_text())
+        for sibling in SCRIPT.parent.iterdir():
+            if sibling.name not in (SCRIPT.name, "xf_envelope.py") \
+                    and not (fake_lane / sibling.name).exists():
+                (fake_lane / sibling.name).symlink_to(sibling)
+        (fake_lane / "xf_envelope.py").write_text("raise ImportError('planted')\n")
+        self.assert_refused(self.call("F1806", script=script), "the --issue check could not run")
+
+
 class StdinPromptTests(unittest.TestCase):
     """harmonic-forge#857: every reviewer CLI reads the prompt on stdin, never
     as an argument. Linux caps one argument at 128 KiB, so a brief embedding a
