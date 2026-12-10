@@ -1636,6 +1636,148 @@ class TestPermittedShapeIsRunnable(unittest.TestCase):
         self.assertEqual("verify", envelope["posture"])
 
 
+class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
+    """harmonic-forge#1807: an --issue the preclose binding check cannot
+    normalize refuses before any model or ledger call, through abort_preflight,
+    so the --out envelope names the reason.
+
+    A `python3` shim on PATH records every python3 argv the script makes, then
+    execs the real interpreter, so the tests assert what reached python (the
+    normalizer's program text, the ledger call), not only what it left behind
+    (preclose pass 2 survivors 3 and 4)."""
+
+    REAL_PYTHON = shutil.which("python3")
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = make_stub_path(self.tmp.name)
+        stubbin = Path(self.tmp.name) / "stubbin"
+        self.ran = Path(self.tmp.name) / "codex.ran"
+        stub = stubbin / "codex"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            f'touch "{self.ran}"\n'
+            'echo \'{"type":"item.completed","item":{"type":"agent_message",'
+            '"text":"{\\"summary\\":\\"stub\\",\\"findings\\":[],\\"assumptions\\":[]}"}}\'\n'
+        )
+        stub.chmod(0o755)
+        self.calls_dir = Path(self.tmp.name) / "python-calls"
+        self.calls_dir.mkdir()
+        shim = stubbin / "python3"
+        shim.write_text(
+            '#!/bin/bash\n'
+            f'f="$(mktemp "{self.calls_dir}/call.XXXXXX")"\n'
+            'printf \'%s\\0\' "$@" >"$f"\n'
+            f'exec "{self.REAL_PYTHON}" "$@"\n'
+        )
+        shim.chmod(0o755)
+        self.brief = Path(self.tmp.name) / "brief.md"
+        self.brief.write_text("a cold brief\n")
+        self.out = Path(self.tmp.name) / "env.json"
+
+    def python_calls(self) -> list[list[bytes]]:
+        return [f.read_bytes().split(b"\0")[:-1] for f in sorted(self.calls_dir.iterdir())]
+
+    def normalizer_program(self) -> bytes:
+        programs = [argv[argv.index(b"-c") + 1] for argv in self.python_calls()
+                    if b"-c" in argv and b"xf_envelope" in argv[argv.index(b"-c") + 1]]
+        self.assertEqual(len(programs), 1, programs)
+        return programs[0]
+
+    def ledger_called(self) -> bool:
+        return any(arg.endswith(b"xf_ledger.py") for argv in self.python_calls() for arg in argv)
+
+    def call(self, issue: str, script: Path = SCRIPT) -> subprocess.CompletedProcess:
+        for f in self.calls_dir.iterdir():
+            f.unlink()
+        self.ran.unlink(missing_ok=True)
+        env = dict(os.environ, PATH=self.path)
+        return subprocess.run(
+            ["bash", str(script), "--caller", "claude", "--families", "2", "--posture", "verify",
+             "--cwd", self.tmp.name, "--brief", str(self.brief), "--out", str(self.out),
+             "--issue", issue],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+
+    def assert_refused(self, result: subprocess.CompletedProcess, reason: str) -> None:
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertFalse(self.ran.exists(), "the model ran before the refusal")
+        self.assertFalse(self.ledger_called(), "the ledger was called before the refusal")
+        lines = self.out.read_bytes().decode("utf-8").splitlines()
+        self.assertEqual(len(lines), 1, "the --out record is one line")
+        record = json.loads(lines[0])
+        self.assertEqual(record["status"], "process-error")
+        self.assertIn(reason, record["error"])
+
+    def test_unnormalizable_issue_refuses(self) -> None:
+        for issue in ("1806", "#5", "X99"):
+            with self.subTest(issue=issue):
+                self.assert_refused(self.call(issue), "is not F123 or owner/repo#N")
+
+    def test_normalizable_issue_proceeds(self) -> None:
+        for issue in ("F1806", "vitalharmony/harmonic-forge#1806", " F1806", "f1806"):
+            with self.subTest(issue=issue):
+                result = self.call(issue)
+                self.assertNotIn("harmonic-forge#1807", result.stderr)
+                self.assertTrue(self.ran.exists(), result.stderr)
+                self.assertTrue(self.ledger_called(), "a proceeding call reaches the ledger")
+
+    def test_absent_issue_proceeds(self) -> None:
+        env = dict(os.environ, PATH=self.path)
+        result = subprocess.run(
+            ["bash", str(SCRIPT), "--caller", "claude", "--families", "2", "--posture", "verify",
+             "--cwd", self.tmp.name, "--brief", str(self.brief)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+        self.assertNotIn("harmonic-forge#1807", result.stderr)
+        self.assertTrue(self.ran.exists(), result.stderr)
+
+    def test_the_value_is_never_code(self) -> None:
+        """The normalizer's program text is the same for any two values and
+        holds neither: a splice in any quoting style changes it."""
+        programs = []
+        for issue in ("X99", "F1806'\"\"\"$(x)"):
+            with self.subTest(issue=issue):
+                self.call(issue)
+                program = self.normalizer_program()
+                self.assertNotIn(issue.encode(), program)
+                argv = next(a for a in self.python_calls() if program in a)
+                self.assertIn(issue.encode(), argv, "the value reaches python as its own argument")
+                programs.append(program)
+        self.assertEqual(programs[0], programs[1])
+
+    def test_a_refusal_record_is_one_utf8_json_line(self) -> None:
+        for issue in ("F1806\nF1807", "X\t99", "1806\r", "X99\udcff"):
+            with self.subTest(issue=repr(issue)):
+                self.assert_refused(self.call(issue), "is not F123 or owner/repo#N")
+
+    def plant(self, module: str) -> Path:
+        fake_lane = Path(self.tmp.name) / "fakeforge" / "lane"
+        fake_lane.mkdir(parents=True, exist_ok=True)
+        script = fake_lane / SCRIPT.name
+        script.write_text(SCRIPT.read_text())
+        for sibling in SCRIPT.parent.iterdir():
+            if sibling.name not in (SCRIPT.name, "xf_envelope.py", "__pycache__") \
+                    and not (fake_lane / sibling.name).exists():
+                (fake_lane / sibling.name).symlink_to(sibling)
+        (fake_lane / "xf_envelope.py").write_text(module)
+        return script
+
+    def test_a_failed_check_refuses(self) -> None:
+        script = self.plant("raise ImportError('planted')\n")
+        self.assert_refused(self.call("F1806", script=script), "the --issue check could not run")
+
+    def test_normalizer_output_never_accepts(self) -> None:
+        script = self.plant(
+            "import sys\n"
+            "print('noise')\n"
+            "sys.stderr.write('SyntaxWarning: planted\\n')\n"
+            "def normalized_issue(value):\n"
+            "    print('vitalharmony/harmonic-forge#1')\n"
+            "    return None\n")
+        self.assert_refused(self.call("X99", script=script), "is not F123 or owner/repo#N")
+
+
 class StdinPromptTests(unittest.TestCase):
     """harmonic-forge#857: every reviewer CLI reads the prompt on stdin, never
     as an argument. Linux caps one argument at 128 KiB, so a brief embedding a

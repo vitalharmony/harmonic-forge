@@ -156,6 +156,25 @@ abort_preflight() {
 if [ "$caller" = gemini ] || [ "$families" = 3 ]; then
   abort_preflight "Gemini CLI retired (harmonic-forge#1113): --caller gemini and --families 3 are no longer supported; use --families 2"
 fi
+# harmonic-forge#1807: an --issue the preclose binding check cannot normalize
+# would make the envelope unusable after the call is spent, so it refuses here.
+# The value is an argument to the normalizer, never code; -I keeps the shell's
+# cwd off the import path, and the script's own directory is added explicitly.
+# The decision is the exit code alone (0 accepted, 3 refused): nothing is
+# captured, so no output of the normalizer can change it, and its stderr goes
+# to this script's stderr. The refusal names the accepted forms, never the
+# value, which the envelope already records as `binding.issue` through jq.
+if [ -n "$issue" ]; then
+  issue_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  issue_rc=0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import xf_envelope; sys.exit(0 if xf_envelope.normalized_issue(sys.argv[2]) else 3)' \
+    "$issue_dir" "$issue" >/dev/null || issue_rc=$?
+  case "$issue_rc" in
+    0) ;;
+    3) abort_preflight "--issue is not F123 or owner/repo#N (harmonic-forge#1807)" ;;
+    *) abort_preflight "the --issue check could not run (python exit $issue_rc; see stderr) (harmonic-forge#1807)" ;;
+  esac
+fi
 case "$caller" in
   claude|codex) ;;
   *) abort_preflight "--caller must be claude or codex" ;;
