@@ -354,6 +354,11 @@
             "type": "command",
             "command": "python3 \"@FORGE_ROOT@/tools/hooks/compaction_marker.py\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/role_digest.py\"",
+            "timeout": 10
           }
         ]
       },
@@ -368,6 +373,11 @@
           {
             "type": "command",
             "command": "python3 \"@FORGE_ROOT@/tools/hooks/tmp_pressure_notice.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/role_digest.py\"",
             "timeout": 10
           }
         ]
