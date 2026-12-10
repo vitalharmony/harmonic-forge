@@ -963,7 +963,7 @@ above is what stands in.
 ## PROTOCOL FAILURES ARE CAPTURED AT ONCE (harmonic-forge#1390)
 
 <!-- R-0432 -->
-The moment a protocol failure is noticed, or the operator names one (a hook denial counts), the session invokes the `protocol-failure` skill in the same turn without asking first, and records only through that skill's own command, never a `capture_failure.py` call composed outside it.
+The moment a protocol failure is noticed, or the operator names one (a hook denial counts, except a precheck gate refusal, whose reason begins `precheck gate (harmonic-forge#1291):`: the gate has already logged it and `gate_report.py` surfaces the cases that are failures, so the session runs the precheck form the refusal prints and, once it passes, the call it pre-checked, capturing nothing and asking nothing; a call that needs changing is changed and pre-checked again. Any other hook denial, a precheck form that fails, a second gate refusal of a call whose precheck form passed, or a refusal the session clears any other way is captured), the session invokes the `protocol-failure` skill in the same turn without asking first, and records only through that skill's own command, never a `capture_failure.py` call composed outside it.
 <!-- /R-0432 -->
 
 ## ISSUE TRACKING

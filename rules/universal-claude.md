@@ -165,6 +165,12 @@ An Artifact `open` result is not evidence the operator can see the artifact. Ope
 <!-- R-0438 -->
 A `!` or `/` command the operator types while a turn runs waits until that turn ends, so after handing the operator a command the session ends its turn promptly. It never hands a command and also runs it on its own initiative. If the operator then tells the session to run that command instead, the session first checks the command's effect (the comment, receipt or state it writes) to confirm the operator's copy has not already run, then runs it once from this session (R-0414).
 <!-- /R-0438 -->
+<!-- R-0444 -->
+R-0376's Claude Code column, stated as a prohibition: no wait runs in the foreground of a turn (no `sleep`, `until` or polling loop). Start it in the background as R-0376's table says, keep to R-0376's read-only work while it runs, and act on the completion notice. When R-0413 rule 4's Stop block fires on the waiting entry, set it `pending` with its `bg` owner and end the turn with one line naming the job; that line is a wait state, not a status or an ask, under every end-of-turn rule. Codex lanes keep R-0376's foreground poll.
+<!-- /R-0444 -->
+<!-- R-0446 -->
+**Reserved (harmonic-forge#1766).** This ID is held for the start-time rule deferred to harmonic-forge#1810 and is never allocated to another rule.
+<!-- /R-0446 -->
 <!-- R-0439 -->
 The model-tier note `tier_model_trigger_check.py` adds to the session's context is advisory only on an Opus or Fable model. The session reads the model id in its own system prompt. On an Opus or Fable model it proceeds without asking for `/model`, whatever the note says. On any other model it does not start the issues the note names and asks the operator for `/model`.
 <!-- /R-0439 -->
