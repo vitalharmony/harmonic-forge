@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "prompt_marker.py"
@@ -100,7 +102,23 @@ class Marker(unittest.TestCase):
         self.assertEqual(self.rows()[0]["reason"], "headless")
 
     def test_classify_reuses_batch_provenance(self) -> None:
-        self.assertEqual(prompt_marker.classify("<command-name>/afk</command-name>")[:9], "injected:")
+        """The classification follows what batch_provenance says about each
+        prompt: an envelope, a non-interactive entrypoint, or neither."""
+        import batch_provenance  # noqa: PLC0415
+        cases = [("<command-name>/afk</command-name>", "cli", "injected:"),
+                 ("hello", "cli", "operator"),
+                 ("hello", "sdk-cli", "headless")]
+        for prompt, entrypoint, expected in cases:
+            with self.subTest(prompt=prompt, entrypoint=entrypoint), \
+                    mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": entrypoint}):
+                envelope = batch_provenance.injected_envelope(prompt)
+                self.assertEqual(envelope is not None, expected == "injected:")
+                got = prompt_marker.classify(prompt)
+                if envelope is None:
+                    self.assertEqual(got, expected)
+                else:
+                    slug = re.sub(r"[^a-z0-9]+", "-", envelope.lower()).strip("-")
+                    self.assertEqual(got, f"injected:{'-'.join(slug.split('-')[:4])}")
 
     def test_bad_input_writes_nothing_and_exits_zero(self) -> None:
         for payload in ("not json", "[]", {"prompt": "x"}, {"session_id": "s"}, {"session_id": "s", "prompt": 5}):

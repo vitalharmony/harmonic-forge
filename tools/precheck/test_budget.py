@@ -110,8 +110,21 @@ class Runs(StoreCase):
         self.assertEqual(found["no_session"], 5)
 
     def test_a_session_with_no_operator_prompt_is_counted(self) -> None:
-        found = budget.runs([row("refused"), row("refused", sid="other"), prompt(sid="other")])
+        """Only an `operator` prompt row counts: a refusing session whose only
+        prompt rows are `headless` or `injected:` still has no operator prompt."""
+        found = budget.runs([row("refused"), prompt("headless"), prompt("injected:a-background-task-or"),
+                             row("refused", sid="other"), prompt(sid="other")])
         self.assertEqual(found["sessions_without_prompt"], 1)
+
+    def test_tail_lines_keeps_a_row_cut_by_a_chunk_boundary(self) -> None:
+        """A row straddling two backward chunks comes back whole (the carry)."""
+        self.write(row("refused"), prompt(), row("precheck", B), row("refused", B), prompt("headless"))
+        data = self.log.read_bytes()
+        with mock.patch.object(budget, "CHUNK", 37):
+            items = list(budget._tail_lines(self.log, len(data), time.monotonic() + 60))
+        self.assertEqual(items[-1], (b"", True))
+        self.assertEqual([line for line, _ in items[:-1]], list(reversed(data.splitlines())))
+        self.assertTrue(all(not complete for _, complete in items[:-1]))
 
 
 class ShadowCheck(StoreCase):
@@ -198,6 +211,16 @@ class ShadowCheck(StoreCase):
         self.assertIsNone(budget.shadow_check(self.store, SESSION, *A, end=None))
         self.assertIsNone(budget.shadow_check(self.store, SESSION, *B, end=end))
         self.assertIsNone(budget.shadow_check(self.store, "other", *A, end=end))
+        self.assertEqual(self.shadows(), [])
+
+    def test_a_refusal_on_another_key_at_the_offset_writes_nothing(self) -> None:
+        """The offset names a refusal on B while A already has three refusals
+        before it in the session: the row at the offset is not A's refusal,
+        so nothing is placed and nothing is written."""
+        self.write(row("refused"), row("refused"), row("refused"))
+        end = self.write(row("refused", B))
+        self.assertIsNone(budget.position(self.log, SESSION, A, end))
+        self.assertIsNone(budget.shadow_check(self.store, SESSION, *A, end=end))
         self.assertEqual(self.shadows(), [])
 
     def test_an_operator_prompt_starts_a_new_run_that_can_shadow_again(self) -> None:
@@ -473,8 +496,10 @@ class GateSites(GateCase):
 
     def test_a_raising_check_still_refuses_at_the_backstop(self) -> None:
         argv = shlex.split(FORCE_CMD)[2:]
-        with mock.patch.object(budget, "shadow_check", side_effect=RuntimeError("boom")):
+        with mock.patch.object(R, "_test_targets_real_store", return_value=False), \
+                mock.patch.object(budget, "shadow_check", side_effect=RuntimeError("boom")) as spy:
             self.assertIsNotNone(R.consume(KILL, argv, cwd=self.repo))
+        spy.assert_called_once()  # the backstop reached the check that raised
 
 
 #: Runs the real PreToolUse hook's `main` in a fresh interpreter, with the FORCE
