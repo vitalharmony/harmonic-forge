@@ -2596,7 +2596,7 @@ id = "R-0386"
 file = "rules/universal-agent.md"
 anchor = "citing-github-ids-harmonic-forge979"
 statement = "A comment, run or PR ID cited in a post is fetched in the same command that builds the post, never recalled."
-text_sha = "de83b9253e0ad930"
+text_sha = "d6a729547c8ee107"
 hooks = ["tools/precheck/provenance.py"]
 excepted_by = "R-0441"
 

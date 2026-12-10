@@ -783,9 +783,9 @@ def layerset(registry: dict | None = None, design: Path = DESIGN_LAYER_SET) -> d
 
 #: harmonic-forge#1293 DJC 1(d), re-measured under the P7 ruling
 #: (issuecomment-7568738661): the structural rules' refusals the command
-#: sample may hold. DJC 1(b): the posts sample holds none.
+#: sample may hold. The posts bar (DJC 1(b)) moved to the follow-up with the
+#: posts join (handoff amendment item 6): this layer adds no bar key.
 PROVENANCE_SAMPLE_MAX = 2
-PROVENANCE_POSTS_MAX = 0
 
 
 def provenance_covered_tools(registry: dict) -> list[str]:
@@ -804,7 +804,7 @@ def provenance_layer(registry: dict | None = None, design: Path = DESIGN_LAYER_S
     """The provenance layer (harmonic-forge#1293): design-v1's provenance bar,
     its claims generated per covered tool (never `*|provenance`, which would
     hand it every provenance slip and hold by definition), the module, and the
-    two sample bars."""
+    command-sample bar."""
     registry = registry if registry is not None else load()
     layer = next(layer for layer in json.loads(design.read_text(encoding="utf-8"))["layers"]
                  if layer["name"] == "provenance")
@@ -812,7 +812,6 @@ def provenance_layer(registry: dict | None = None, design: Path = DESIGN_LAYER_S
     bar = json.loads(json.dumps(layer["bar"]))
     bar["replay"]["tools"] = tools
     bar["sample_max_refusals"] = PROVENANCE_SAMPLE_MAX
-    bar["posts_max_refusals"] = PROVENANCE_POSTS_MAX
     return {"name": "provenance", "claims": [f"{tool}|provenance" for tool in tools],
             "claims_basis": "validated", "module": "../provenance.py", "bar": bar}
 

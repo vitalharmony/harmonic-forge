@@ -4,19 +4,41 @@
 A post's cited values and its claims must come from what the session saw. For
 every call to an external-publish mode whose registry entry declares an author
 body (`provenance = {body = [...]}` in tools/registry/effects.toml, DJC 5),
-`decide` reads the body the call would publish and checks it against a
-per-session evidence index built from the session's transcripts:
+`decide` reads the body the call would publish.
+
+**What enforces, and what runs in shadow** (the issue's handoff amendment,
+items 1-10). Two checks enforce: the body-location check
+(DJC 5: the body is readable, and the publishing call is alone in its command)
+and the parse rule (DJC 4). The value check (DJC 3) and the claim check
+(DJC 8) run in **shadow** while `SHADOW` is True: `decide` allows, and
+`shadow_check` records a `would-refuse` where the enforcing form would have
+refused. `SHADOW` is a code constant, never an env var or config file
+(hostile-author threat model: an author who could set it would switch the
+check off). The evidence index is built only by the value and claim checks,
+so in shadow an index failure (deadline, warming, shape, lock) is recorded and
+never denies.
 
 - **Values** (DJC 2): comment ids, SHAs, URLs, branch names in fixed contexts,
-  `path:line` citations and labels presented as generated. Each must appear in
-  the output of an earlier allowlisted Bash call (git, gh, a registry tool,
-  directly, through python3 or a mapped mise task; pure filters in a pipeline)
-  that exited 0 and was not backgrounded, or in a message the operator typed
-  (DJC 3). A value that is literal in the producing command's own argv does
-  not count, except in a resource position whose exit 0 proves it exists (a
-  `gh api` GET path; the object of `git cat-file -e|-t`, `git rev-parse
-  --verify`, `git show`, `git log`). A `path:line` is covered by a `Read`, by
-  `grep -n`/`git grep -n`/`rg -n` output, or by `cat -n`/`sed -n` of the path.
+  `path:line` citations and labels presented as generated. Evidence (DJC 3,
+  amended to E1W+E2T+E3):
+  - the output of an earlier allowlisted Bash call (git, gh, a registry tool,
+    directly, through python3 or a mapped mise task; pure filters in a
+    pipeline) that exited 0 and was not backgrounded, less any value literal in
+    the call's own argv outside a resource position whose exit 0 proves it
+    exists (a `gh api` GET path; the object of `git cat-file -e|-t`,
+    `git rev-parse --verify`, `git show`, `git log`);
+  - a message the operator typed;
+  - 3a (E1W): a `Read` result, unless the session wrote a file of that
+    basename (a Write, Edit or NotebookEdit target, or a Bash `>`, `>>` or
+    `tee` target);
+  - 3b (E2T): the output of a git read subcommand or a registry-`read` gh call
+    (exit 0, not backgrounded) with no output-shaping or search flag
+    (`E2T_FLAGS`), and not `git grep`, `git config`, `gh search` or
+    `gh api search/...`, counts for SHAs, argv literals included (except what
+    `rev-parse` echoes), and for the file of a `path:line`;
+  - 3c (E3): a `path:line` already cited in any of the evidence above;
+  - a `path:line` is also covered by a `Read`, by `grep -n`/`git grep -n`/
+    `rg -n` output, or by `cat -n`/`sed -n` of the path, covering the line.
 - **Claims** (DJC 8): each sweep or ready-for-l3 `n. TCn` item, and the
   `**Result:**` line of an AE, an L2D (`l2_post --kind completion`) or an L3P
   (`post_lane_discussion --kind gate-result` under a PASS heading), carries a
@@ -25,32 +47,39 @@ per-session evidence index built from the session's transcripts:
 
 Evidence produced in the publishing call's own assistant message never counts
 (P2: a parallel sibling's result is not written yet), and a backgrounded call
-is never evidence (P4). Not evidence either: `Write`/`Edit` inputs, `Read`
-results for values, `<task-notification>` text, a subagent's final report.
+is never evidence (P4). Not evidence either: `Write`/`Edit` inputs,
+`<task-notification>` text, a subagent's final report.
 
-The step fails closed (DJC 4): `deadline`, `shape`, `index`, `body-unreadable`
-and `parse` each refuse, naming the cause. The publishing call must be alone
-in its command; only `cd`, registry `read` commands and the P7 companions
-(`head`, `tail`, `sort`, `uniq`, `cut`, `wc`, `grep`, `sed` without `-i`,
-`sleep`) may share it.
+The enforcing checks fail closed (DJC 4): `body-unreadable` and `parse` refuse,
+naming the cause. The publishing call must be alone in its command; only `cd`,
+registry `read` commands and the P7 companions (`head`, `tail`, `sort`,
+`uniq`, `cut`, `wc`, `grep`, `sed` without `-i`, `sleep`) may share it.
+
+The shadow record: `gate.py` writes one `would-refuse` row to the decision log
+(no value, argv or body, like every row), and `record_shadow` appends the
+unmatched values and unbacked claims to `shadow.jsonl` in the session's index
+directory, a separate local store, never `decisions.jsonl`.
 
 The index (`~/.claude/state/provenance-index/<sha256(session)[:32]>/`, or
 `PROVENANCE_INDEX_DIR`) holds per-file `{inode, size, offset}` for the main
 transcript and its `subagents/*.jsonl`, and digests only: `sha256(kind|value)[:16]`
-per value, argv digests per Bash call, and `path digest -> line ranges`. No
-transcript text. It grows by byte offset; at the deadline it saves the offsets
-it reached and raises `IndexWarming`, and the next call resumes there (P5a).
+per value, argv digests per Bash call, written basenames, and
+`path digest -> line ranges`. No transcript text. It grows by byte offset; at
+the deadline it saves the offsets it reached and raises `IndexWarming`, and the
+next call resumes there (P5a).
 
 Residuals (named): a deliberate multi-step launder (post a scratch comment that
 holds a value, then fetch it) leaves a transcript trail and passes. A label is
 "presented as generated" only as `mechanism X` or a cell under a
 `GENERATED_COLUMNS` header. A publisher reached through a name the command
-text does not spell (a variable, an unregistered symlink) is not seen.
+text does not spell (a variable, an unregistered symlink) is not seen. A file
+the session wrote through a path no `>`, `>>`, `tee` or Write/Edit names (a
+script, `cp`, `sed -i`) still counts under 3a.
 
 Harness: `refuses(command, cwd, env_names)` applies the structural rules only
-(DJC 1(d)); `refuses_post(body)` joins a sampled post to its publishing
-session (DJC 1(b)) under `PROVENANCE_TRANSCRIPTS` (default
-`~/.claude/projects`) and value-checks its author input. No join raises.
+(DJC 1(d)); the sample has no files and no session. The posts sample and its
+join (DJC 1(b)) moved to the follow-up (amendment item 6), so this module has
+no `refuses_post`.
 """
 from __future__ import annotations
 
@@ -78,9 +107,15 @@ for _extra in (HERE, FORGE_ROOT / "tools" / "hooks", FORGE_ROOT / "tools" / "reg
 import shell_parse  # noqa: E402
 
 INDEX_ENV = "PROVENANCE_INDEX_DIR"
-TRANSCRIPTS_ENV = "PROVENANCE_TRANSCRIPTS"
-POSTS_ENV = "PROVENANCE_POSTS_SAMPLE"
-INDEX_VERSION = 1
+#: Amendment item 5: the value check (DJC 3) and the claim check (DJC 8) only
+#: record what they would refuse. A code constant, never an env var or config
+#: file: under the hostile-author threat model, an author who could set the
+#: switch could turn the check off. Changing it is a reviewed code change.
+SHADOW = True
+#: The outcome a shadow check records; the call proceeds (amendment item 4).
+WOULD_REFUSE = "would-refuse"
+SHADOW_FILE = "shadow.jsonl"
+INDEX_VERSION = 2
 BODY_MAX = 1024 * 1024
 #: DJC 2: a table column whose cells are presented as generated.
 GENERATED_COLUMNS = ("Verdict", "Mechanism", "Outcome", "Exit")
@@ -131,10 +166,6 @@ class BodyUnreadable(ProvenanceError):
 
 class Unparsed(ProvenanceError):
     reason = "parse"
-
-
-class NoJoin(Exception):
-    """refuses_post: the post joins no publishing call (DJC 1(b)); never an allow."""
 
 
 # --------------------------------------------------------------------------
@@ -319,6 +350,11 @@ def evidence_values(text: str) -> set[tuple[str, str]]:
             name = _branch(name)
             if name:
                 out.add(("branch", name))
+    # 3c (E3): a `path:line` evidence already cites, under every path suffix,
+    # so a body citing `x.py:12` or `tools/x.py:12` matches `a/tools/x.py:12`.
+    for path, start, end in PATH_LINE.findall(text):
+        span = f"{start}-{end or start}"
+        out.update(("pathcite", f"{suffix}:{span}") for suffix in _path_suffixes(_norm_path(path)))
     scan = text[:LABEL_SCAN_MAX]
     out.update(("label", f"mechanism {m}") for m in MECHANISM.findall(scan))
     out.update(("label", w) for w in WORD.findall(scan))
@@ -771,7 +807,10 @@ def _shape_ok(item: dict) -> bool:
 
 
 def _empty_file() -> dict:
-    return {"inode": None, "size": 0, "offset": 0, "head": "", "pending": {}, "ev": {}, "lines": {}, "bash": {}}
+    # `rev`: value digest -> [pos, msg, basename digest] from Read results
+    # (3a); `wrote`: basename digests the session wrote (3a).
+    return {"inode": None, "size": 0, "offset": 0, "head": "", "pending": {}, "ev": {}, "lines": {}, "bash": {},
+            "rev": {}, "wrote": {}}
 
 
 HEAD_BYTES = 4096
@@ -782,6 +821,14 @@ def _head(handle, length: int) -> str:
     truncated and rewritten in place, same inode and no smaller, is still seen."""
     handle.seek(0)
     return hashlib.sha256(handle.read(min(length, HEAD_BYTES))).hexdigest()[:16]
+
+
+def _note_read(table: dict, key: str, pos: str, msg: str, base: str) -> None:
+    """3a: as `_note`, per basename, so one written file never hides another."""
+    seen = table.setdefault(key, [])
+    mine = [e for e in seen if e[2] == base]
+    if len(seen) < 16 and (not mine or (len(mine) == 1 and mine[0][1] != msg)):
+        seen.append([pos, msg, base])
 
 
 def _note(table: dict, key: str, pos: str, msg: str) -> None:
@@ -805,6 +852,100 @@ def _ran_digests(command: str) -> list[str]:
     with contextlib.suppress(ProvenanceError):
         out += [_argv_digest(argv) for argv, _item, _top in _items(command)]
     return sorted(set(out))
+
+
+#: 3b (E2T): the git read subcommands whose output counts for SHAs and files.
+#: never_refuse_sample.GIT_READ without `grep` (git grep prints the working
+#: tree's text, which the session may have written).
+E2T_GIT = frozenset({"log", "status", "diff", "show", "rev-parse", "ls-files", "ls-tree", "ls-remote",
+                     "cat-file", "blame", "describe", "merge-base", "shortlog", "for-each-ref"})
+#: 3b: any of these makes the output the author's, not the repository's: a
+#: format or template prints its own text, a search flag matches the author's
+#: pattern, `--no-index` diffs any file, and rev-parse's quoting forms echo argv.
+E2T_LONG = ("--format", "--pretty", "--jq", "--template", "--grep", "--author", "--committer",
+            "--no-index", "--sq-quote", "--sq", "--parseopt")
+E2T_SHORT = frozenset("qtSG")
+#: A path-shaped token in output: 3b counts it for the file of a `path:line`.
+PATH_TOKEN = re.compile(r"(?<![\w./-])([\w./-]+\.\w+)(?![\w/-])")
+
+
+def _e2t_flag(token: str) -> bool:
+    if token.startswith("--"):
+        name = token.split("=", 1)[0]
+        # git and gh accept an unambiguous prefix of a long option.
+        return len(name) > 2 and any(flag.startswith(name) for flag in E2T_LONG)
+    if token.startswith("-") and len(token) > 1:
+        cluster = token[1:]
+        return cluster[0] in E2T_SHORT or (cluster.isalpha() and any(c in E2T_SHORT for c in cluster))
+    return False
+
+
+def _e2t_call(argv: list[str]) -> bool:
+    """3b: one git read subcommand or registry-`read` gh call, with no E2T flag."""
+    if not argv:
+        return False
+    program = Path(argv[0]).name
+    if program == "git":
+        rest = argv[1:]
+        while rest[:1] == ["-C"] and len(rest) > 1:
+            rest = rest[2:]  # `-c` is not accepted: a config value can set a format
+        if not rest or rest[0] not in E2T_GIT:
+            return False
+        return not any(_e2t_flag(t) for t in rest[1:])
+    if program in GH_PROGRAMS:
+        args = argv[1:]
+        if args[:1] == ["search"]:
+            return False
+        if args[:1] == ["api"] and any(t.lstrip("/").startswith("search/") for t in args[1:]
+                                       if not t.startswith("-")):
+            return False
+        if any(_e2t_flag(t) for t in args):
+            return False
+        outside = _effects().classify_outside(argv, _registry())
+        return outside is not None and outside.read
+    return False
+
+
+def _e2t_echoes(argv: list[str]) -> bool:
+    """`git rev-parse` prints a full-length hex argument back whether or not
+    the object exists, so its argv literals never count."""
+    rest = argv[1:] if argv and Path(argv[0]).name == "git" else []
+    while rest[:1] == ["-C"] and len(rest) > 1:
+        rest = rest[2:]
+    return rest[:1] == ["rev-parse"]
+
+
+def _e2t(items: list[tuple]) -> bool:
+    """3b: the Bash call is E2T calls, `cd`, and pure filters in a pipeline."""
+    found = False
+    for argv, item, _top in items:
+        program = Path(argv[0]).name if argv else ""
+        if program == "cd" or (program in EVIDENCE_FILTERS and item.sep_before in ("|", "|&")):
+            continue
+        if not _e2t_call(argv):
+            return False
+        found = True
+    return found
+
+
+#: Bash redirect operators that write their target (3a).
+WRITE_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", ">&", "<>"})
+
+
+def _base(path: str) -> str:
+    return digest("base", Path(path.rstrip("/")).name)
+
+
+def _written(items: list[tuple]) -> list[str]:
+    """3a: the basename digests a Bash call writes through `>`, `>>` or `tee`."""
+    out: list[str] = []
+    for argv, item, _top in items:
+        for op, target in item.redirects:
+            if op in WRITE_REDIRECTS and target and target != "/dev/null":
+                out.append(_base(target))
+        if argv and Path(argv[0]).name == "tee":
+            out += [_base(a) for a in argv[1:] if not a.startswith("-")]
+    return out
 
 
 def _allowlisted(items: list[tuple]) -> bool:
@@ -977,12 +1118,19 @@ def _process_record(state: dict, record: dict) -> None:
                     items = _items(command)
                 except ProvenanceError:
                     items = []
+                for base in _written(items):
+                    state["wrote"][base] = 1
                 if items and _allowlisted(items):
                     resource = _resource_values(items)
                     lits = evidence_values(command)
                     entry["allow"] = True
                     entry["res"] = sorted(digest(*v) for v in resource)
                     entry["lit"] = sorted(digest(*v) for v in lits - resource)
+                if items and _e2t(items):
+                    # 3b: argv literals count, except what rev-parse echoes.
+                    echoes = any(_e2t_echoes(argv) for argv, _item, _top in items)
+                    entry["e2t"] = sorted(digest(*v) for v in evidence_values(command)
+                                          if v[0] == "sha") if echoes else []
                 plan = _path_line_plan(items) if items else None
                 if plan:
                     entry["pl"] = plan
@@ -991,10 +1139,15 @@ def _process_record(state: dict, record: dict) -> None:
                 if not isinstance(path, str):
                     continue
                 entry["read"] = _path_digests(path)
+                entry["base"] = _base(path)
                 offset, limit = data.get("offset"), data.get("limit")
                 entry["fallback"] = [offset if isinstance(offset, int) else 1,
                                      limit if isinstance(limit, int) else 2000]
             else:
+                if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+                    target = data.get("file_path") if name != "NotebookEdit" else data.get("notebook_path")
+                    if isinstance(target, str) and target:
+                        state["wrote"][_base(target)] = 1  # 3a
                 entry = {"m": msg, "n": "other"}
             state["pending"][tuid] = entry
     elif rtype == "user":
@@ -1030,6 +1183,14 @@ def _process_record(state: dict, record: dict) -> None:
                             _note(state["ev"], d, pos, entry["m"])
                     for d in entry.get("res", []):
                         _note(state["ev"], d, pos, entry["m"])
+                if "e2t" in entry:
+                    echoed = set(entry["e2t"])
+                    for value in evidence_values(text):
+                        if value[0] == "sha" and digest(*value) not in echoed:
+                            _note(state["ev"], digest(*value), pos, entry["m"])
+                    for path in set(PATH_TOKEN.findall(text)):
+                        for suffix in _path_suffixes(_norm_path(path)):
+                            _note(state["ev"], digest("pathfile", suffix), pos, entry["m"])
                 plan = entry.get("pl")
                 if plan and plan["mode"] == "range":
                     for d in plan["single"]:
@@ -1049,6 +1210,8 @@ def _process_record(state: dict, record: dict) -> None:
                         else tuple(entry["fallback"])
                 if count > 0:
                     _add_range(state, entry["read"], start, start + count - 1, pos, entry["m"])
+                for value in evidence_values(text):  # 3a (E1W)
+                    _note_read(state["rev"], digest(*value), pos, entry["m"], entry["base"])
 
 
 #: Only lines naming one of these are parsed: nothing else can hold evidence.
@@ -1193,19 +1356,36 @@ def _seen(entries: list, exclude: str | None, before: str | None) -> bool:
     return False
 
 
+def _seen_key(key: str, index: dict, message_id: str | None, before: str | None, written: set) -> bool:
+    """A digest in operator text, in qualifying tool output, or in a Read of a
+    file whose basename the session never wrote (3a)."""
+    if any(key in digests for digests in index.get("prompts", {}).values()):
+        return True
+    for f in index["files"].values():
+        if _seen(f["ev"].get(key, []), message_id, before):
+            return True
+        for pos, msg, base in f.get("rev", {}).get(key, []):
+            if base not in written and (message_id is None or msg != message_id) \
+                    and (before is None or pos < before):
+                return True
+    return False
+
+
 def _verified(value: Value, index: dict, message_id: str | None, before: str | None = None) -> bool:
     files = index["files"].values()
+    written = {base for f in files for base in f.get("wrote", {})}
     if value.kind == "path":
         path, _, span = value.value.rpartition(":")
         start, _, end = span.partition("-")
         key = digest("path", path)
         ranges = [r for f in files for r in f["lines"].get(key, [])
                   if (message_id is None or r[3] != message_id) and (before is None or r[2] < before)]
-        return all(any(r[0] <= int(line) <= r[1] for r in ranges) for line in (start, end))
-    key = digest(value.kind, value.value)
-    if any(key in digests for digests in index.get("prompts", {}).values()):
-        return True
-    return any(_seen(f["ev"].get(key, []), message_id, before) for f in files)
+        if all(any(r[0] <= int(line) <= r[1] for r in ranges) for line in (start, end)):
+            return True
+        # 3c (E3): the same citation in evidence; 3b (E2T): the file in git/gh output.
+        return (_seen_key(digest("pathcite", value.value), index, message_id, before, written)
+                or _seen_key(digest("pathfile", path), index, message_id, before, written))
+    return _seen_key(digest(value.kind, value.value), index, message_id, before, written)
 
 
 def _seen_in_message(value: Value, index: dict, message_id: str | None) -> bool:
@@ -1311,13 +1491,34 @@ class Refusal:
     claims: list[str] = dataclasses.field(default_factory=list)
     detail: str = ""
     same_message: bool = False
+    #: Set on a shadow allow: the value and claim checks `shadow_check` runs.
+    pending: Pending | None = None
+
+
+@dataclasses.dataclass
+class Pending:
+    """The value and claim checks for one readable body (DJC 3, DJC 8)."""
+
+    call: Call
+    fp: str
+    body: str
+    kind: str | None
+    sid: str
+    transcript_path: str | None
+    agent_id: str | None
+    tool_use_id: str | None
 
 
 def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_id: str | None,
            tool_use_id: str | None, deadline: float) -> tuple[str | None, str | None, Refusal | None]:
     """(outcome, reason, refusal): (None, None, None) when no checked publish
     call is in the command; ("allowed-provenance", None, <the call's record>)
-    when its body passes; ("refused-provenance", reason, Refusal) otherwise."""
+    when its body passes; ("refused-provenance", reason, Refusal) otherwise.
+
+    Only the enforcing checks run here: parse, alone-in-its-command and the
+    body's location. With SHADOW set, a body citing values or making claims
+    is allowed with `refusal.pending` set, and the caller runs `shadow_check`;
+    no evidence index is built here, so its failure can never deny."""
     if not names_publisher(command):
         return None, None, None
     problem = structural(command)
@@ -1345,21 +1546,71 @@ def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_
     kind = _flag(call.rest, "--kind")
     if not extract_values(body) and not claims(body, kind, call.name):
         return "allowed-provenance", None, allowed  # nothing cited, nothing claimed: no index needed
+    pending = Pending(call, fp, body, kind, sid, transcript_path, agent_id, tool_use_id)
+    if SHADOW:
+        allowed.pending = pending
+        return "allowed-provenance", None, allowed
+    return evidence(pending, deadline)
+
+
+def evidence(pending: Pending, deadline: float) -> tuple[str, str | None, Refusal]:
+    """The value and claim checks (DJC 3, DJC 8) against the session's
+    evidence index: ("allowed-provenance", None, record) or
+    ("refused-provenance", reason, Refusal). This is the seam where unmatched
+    values and unbacked claims merge into one refusal; an index failure is a
+    refusal naming its cause."""
+    call, fp, body, kind = pending.call, pending.fp, pending.body, pending.kind
+    allowed = Refusal("", call, fp)
     if time.monotonic() > deadline:
         return "refused-provenance", "deadline", Refusal("deadline", call, fp, detail="the deadline passed")
-    if not transcript_path:
+    if not pending.transcript_path:
         return "refused-provenance", "index", Refusal("index", call, fp, detail="the call carries no transcript")
     try:
-        index = build_index(sid, transcript_path, agent_id, deadline)
+        index = build_index(pending.sid, pending.transcript_path, pending.agent_id, deadline)
     except ProvenanceError as exc:
         return "refused-provenance", exc.reason, Refusal(exc.reason, call, fp, detail=str(exc))
-    message = _own_message(index, tool_use_id)
+    message = _own_message(index, pending.tool_use_id)
     values = unmatched_values(body, index, message)
     unbacked = unbacked_claims(body, kind, call.name, index, message)
     if not values and not unbacked:
         return "allowed-provenance", None, allowed
     same = any(_seen_in_message(v, index, message) for v in values)
     return "refused-provenance", "unmatched", Refusal("unmatched", call, fp, values, unbacked, same_message=same)
+
+
+def shadow_check(pending: Pending, deadline: float) -> tuple[str, str | None, Refusal]:
+    """Amendment item 3: the evidence checks in shadow. (WOULD_REFUSE, reason,
+    Refusal) where `evidence` would refuse, else its allow. The caller records
+    it and lets the call proceed."""
+    outcome, reason, refusal = evidence(pending, deadline)
+    return (WOULD_REFUSE if outcome == "refused-provenance" else outcome), reason, refusal
+
+
+def record_shadow(sid: str, refusal: Refusal, tool_use_id: str | None) -> None:
+    """Amendment item 4: a would-refuse's unmatched values and unbacked claims,
+    appended to the session's `shadow.jsonl` beside its index: a local store,
+    never `decisions.jsonl` (whose rows hold no value) and never forge."""
+    call = refusal.call
+    entry = {"ts": time.time(), "tuid": digest("tuid", tool_use_id) if tool_use_id else None,
+             "tool": call.name if call is not None else None, "mode": call.mode if call is not None else None,
+             "reason": refusal.reason, "fp": refusal.fp, "values": [v.show() for v in refusal.values],
+             "claims": list(refusal.claims), "same_message": refusal.same_message, "detail": refusal.detail}
+    directory = index_dir(sid)
+    directory.mkdir(parents=True, exist_ok=True)
+    line = (json.dumps(entry, separators=(",", ":")) + "\n").encode("utf-8")
+    fd = os.open(directory / SHADOW_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, line)
+    finally:
+        os.close(fd)
+
+
+def read_shadow(sid: str) -> list[dict]:
+    """The session's shadow records, oldest first."""
+    path = index_dir(sid) / SHADOW_FILE
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def refusal_text(refusal: Refusal, rid: str | None, key: str) -> str:
@@ -1396,192 +1647,3 @@ def refuses(command: str, cwd: str | None, env_names) -> str | None:  # noqa: AN
     (DJC 1(d)); the sample has no files and no session."""
     problem = structural(command)
     return f"provenance {problem[0]}: {problem[1]}" if problem else None
-
-
-def _transcripts_root() -> Path:
-    override = os.environ.get(TRANSCRIPTS_ENV)
-    return Path(override) if override else Path.home() / ".claude" / "projects"
-
-
-def _posts_sample() -> Path:
-    override = os.environ.get(POSTS_ENV)
-    if override:
-        return Path(override)
-    import never_refuse_posts  # noqa: PLC0415
-    return Path(never_refuse_posts.DEFAULT_OUT)
-
-
-@functools.lru_cache(maxsize=1)
-def _post_rows() -> dict:
-    """body sha256 -> (repo, issue, kind) from the frozen posts sample, when present."""
-    out: dict = {}
-    with contextlib.suppress(OSError, ValueError):
-        for line in _posts_sample().read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
-            out[row["body_digest"]] = (row["repo"], row["issue"], row["kind"])
-    return out
-
-
-@functools.lru_cache(maxsize=1)
-def _publish_corpus(root: str) -> list[dict]:
-    """Every body publish call in the transcripts: where it is and what it names."""
-    pattern = _names_pattern()
-    out: list[dict] = []
-    files = sorted(glob.glob(str(Path(root) / "*" / "*.jsonl"))
-                   + glob.glob(str(Path(root) / "*" / "*" / "subagents" / "*.jsonl")))
-    for path in files:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            for line_no, line in enumerate(handle, 1):
-                if '"Bash"' not in line or '"tool_use"' not in line or not pattern.search(line):
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                message = record.get("message") if isinstance(record, dict) else None
-                if not isinstance(message, dict) or not isinstance(message.get("content"), list):
-                    continue
-                for item in message["content"]:
-                    if not (isinstance(item, dict) and item.get("type") == "tool_use" and item.get("name") == "Bash"):
-                        continue
-                    command = (item.get("input") or {}).get("command")
-                    if not isinstance(command, str):
-                        continue
-                    try:
-                        calls = [c for c in publish_calls(command) if c.kind == "publish-body"]
-                    except Unparsed:
-                        continue
-                    for call in calls[:1]:
-                        out.append({"path": path, "line": line_no, "ts": str(record.get("timestamp") or ""),
-                                    "tuid": str(item.get("id") or ""), "cwd": record.get("cwd") or "",
-                                    "command": command, "call": call,
-                                    "repo": _flag(call.rest, "--repo"), "issue": _flag(call.rest, "--issue"),
-                                    "kind": _flag(call.rest, "--kind")})
-    return out
-
-
-def _files_before(path: str, line_no: int) -> dict:
-    """path -> content as Write/Edit left it in this transcript before `line_no`."""
-    files: dict[str, str] = {}
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for number, line in enumerate(handle, 1):
-            if number >= line_no:
-                break
-            if '"Write"' not in line and '"Edit"' not in line:
-                continue
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            message = record.get("message") if isinstance(record, dict) else None
-            for item in (message or {}).get("content", []) if isinstance(message, dict) else []:
-                if not isinstance(item, dict) or item.get("type") != "tool_use":
-                    continue
-                data = item.get("input") if isinstance(item.get("input"), dict) else {}
-                target = data.get("file_path")
-                if not isinstance(target, str):
-                    continue
-                if item.get("name") == "Write" and isinstance(data.get("content"), str):
-                    files[target] = data["content"]
-                elif item.get("name") == "Edit" and target in files:
-                    old, new = data.get("old_string"), data.get("new_string")
-                    if isinstance(old, str) and isinstance(new, str) and old:
-                        files[target] = (files[target].replace(old, new) if data.get("replace_all")
-                                         else files[target].replace(old, new, 1))
-    return files
-
-
-def _author_input(entry: dict) -> str | None:
-    """The body the call read, rebuilt from the transcript, or None."""
-    call, command, cwd = entry["call"], entry["command"], Path(entry["cwd"] or "/")
-    written = None
-    pieces: list[str] = []
-    flags = list(call.decl["body"])
-    heredocs = _heredoc_map(command)
-    for flag, value in _flag_values(call.rest, flags):
-        target = None
-        if flag in FILE_FLAGS and value != "-":
-            target = value
-        elif flag in FIELD_FLAGS and value.partition("=")[2].startswith("@"):
-            if value.partition("=")[0] not in ("body", "title"):
-                continue
-            target = value.partition("=")[2][1:]
-        if target is not None and target != "-":
-            if written is None:
-                written = _files_before(entry["path"], entry["line"])
-            path = Path(os.path.expanduser(target))
-            path = path if path.is_absolute() else cwd / path
-            if str(path) not in written:
-                return None
-            pieces.append(written[str(path)])
-            continue
-        try:
-            single = dataclasses.replace(call, rest=[flag, value])
-            pieces.append(body_of(single, command, cwd, heredocs))
-        except BodyUnreadable:
-            return None
-    return "\n\n".join(pieces)
-
-
-def _contained(author: str, posted: str) -> bool:
-    def norm(text: str) -> str:
-        return "\n".join(line.rstrip() for line in strip_footer(text).strip().splitlines())
-    author_text = norm(author)
-    return bool(author_text) and author_text in norm(posted)
-
-
-@functools.lru_cache(maxsize=4)
-def _session_index(main_path: str) -> dict:
-    """An in-memory index of one session (main plus its subagents), no deadline."""
-    data: dict = {"v": INDEX_VERSION, "files": {}, "prompts": {}}
-    for path in transcript_files(main_path):
-        state = _empty_file()
-        _scan(path, state, None)
-        data["files"][str(path)] = state
-    return data
-
-
-def _main_of(path: str) -> str:
-    p = Path(path)
-    if p.parent.name == "subagents":
-        return str(p.parent.parent.with_suffix(".jsonl"))
-    return path
-
-
-def refuses_post(body: str) -> str | None:
-    """DJC 1(b): join the sampled post to the call that published it (same
-    repo and issue, same kind, its author input inside the posted body with the
-    footer stripped), then value-check that author input against the evidence
-    written before the call. No join raises (NoJoin)."""
-    row = _post_rows().get(hashlib.sha256(body.encode("utf-8")).hexdigest())
-    import never_refuse_posts  # noqa: PLC0415
-    kind = never_refuse_posts.marker_fields(body)[0]
-    repo, issue = (row[0], str(row[1])) if row else (None, None)
-    for entry in _publish_corpus(str(_transcripts_root())):
-        if entry["kind"] is not None and kind is not None and entry["kind"] != kind:
-            continue
-        if issue is not None and entry["issue"] != issue:
-            continue
-        if repo is not None and entry["repo"] is not None and entry["repo"].lower() != repo.lower():
-            continue
-        author = _author_input(entry)
-        if author is None or not _contained(author, body):
-            continue
-        index = _session_index(_main_of(entry["path"]))
-        message = _post_message(entry)
-        values = unmatched_values(author, index, message, before=entry["ts"] or None)
-        if values:
-            return "provenance unmatched: " + ", ".join(v.kind for v in values[:5])
-        return None
-    raise NoJoin("the post joins no publishing call in the transcripts")
-
-
-def _post_message(entry: dict) -> str | None:
-    with open(entry["path"], encoding="utf-8", errors="replace") as handle:
-        for number, line in enumerate(handle, 1):
-            if number == entry["line"]:
-                with contextlib.suppress(ValueError):
-                    record = json.loads(line)
-                    return _msg_digest((record.get("message") or {}).get("id"))
-                return None
-    return None

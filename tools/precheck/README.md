@@ -213,11 +213,11 @@ fails); 4 a bar fails; 2 refused; 3 any other error. Never 1.
     `effects.py layerset` too: it claims, and is scoped to, the replay tools
     of every mode or outside family declaring `provenance = {body = [...]}`,
     and runs `../provenance.py`. Its `refuses` scores only the structural
-    rules (a publisher not alone in its command, or not parseable); its
-    `refuses_post` joins each posted body to the session that wrote it and
-    runs the value and claim checks against that session's evidence, raising
-    `NoJoin` when nothing joins. Its bars are `sample_max_refusals = 2` and
-    `posts_max_refusals = 0`.
+    rules (a publisher not alone in its command, or not parseable), and its
+    bars are the replay bar and `sample_max_refusals = 2`. It has no
+    `refuses_post` and sets no `posts_max_refusals`: the posts join and the
+    200-post bar are a follow-up's, and the value and claim checks run in
+    shadow at the gate (they record `would-refuse` and never refuse).
   - The scope is per tool alias, an approximation of the written bar
     ("registered shared-state-or-above modes"): an ungated mode of a gated
     tool is counted too. Gated modes with no replay alias are invisible to

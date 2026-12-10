@@ -393,10 +393,12 @@ PROVENANCE_PRECEDENT = ("Precedent: R-0386: two invented comment IDs (2026-10-10
 
 def _provenance_decide(command: str, sid: str, cwd: str, *, tuid: str | None, transcript_path: str | None,
                        agent_id: str | None, join: bool = True) -> str | None:
-    """Fails closed (DJC 4): any exception is a `refused-provenance` row with
-    reason `fault`, and a deny. A refusal bound to a call may be released by a
-    `FORCE <KEY> gate <id>` grant on its tool, `provenance:<mode>` and body
-    fingerprint, which this step spends itself (DJC 6)."""
+    """Fails closed (DJC 4): any exception in the enforcing checks is a
+    `refused-provenance` row with reason `fault`, and a deny. A refusal bound
+    to a call may be released by a `FORCE <KEY> gate <id>` grant on its tool,
+    `provenance:<mode>` and body fingerprint, which this step spends itself
+    (DJC 6). The value and claim checks run in shadow (`provenance.SHADOW`):
+    `_provenance_shadow` records what they would refuse and never denies."""
     deadline = time.monotonic() + PROVENANCE_DEADLINE_S
     try:
         import provenance  # noqa: PLC0415
@@ -407,6 +409,9 @@ def _provenance_decide(command: str, sid: str, cwd: str, *, tuid: str | None, tr
         tool_name = call.name if call is not None else None
         mode = call.mode if call is not None else None
         if outcome == "allowed-provenance":
+            if refusal is not None and refusal.pending is not None:
+                _provenance_shadow(provenance, refusal, join=join, sid=sid, tuid=tuid, deadline=deadline)
+                return None
             _log_provenance("allowed-provenance", join=join, tool=tool_name, mode=mode, klass="external-publish",
                             sid=sid, tuid=tuid)
             return None
@@ -435,6 +440,32 @@ def _provenance_decide(command: str, sid: str, cwd: str, *, tuid: str | None, tr
         return ("provenance check (harmonic-forge#1293, R-0386): refused (fault): the check itself failed, "
                 "so this call is denied rather than posted unchecked. Retry it; if it repeats, the check "
                 "needs a fix.")
+
+
+def _provenance_shadow(provenance, allowed, *, join: bool, sid: str, tuid: str | None,  # noqa: ANN001
+                       deadline: float) -> None:
+    """Amendment item 3: the value and claim checks in shadow, in their own
+    `try`. The call proceeds whatever happens here: a would-refuse writes one
+    `would-refuse` row (no value, like every row) and puts its values in the
+    shadow store; an error records a `would-refuse` row with reason `fault`;
+    and a failure to record is swallowed, so the shadow record cannot deny."""
+    call = allowed.call
+    fields = {"tool": call.name if call is not None else None, "mode": call.mode if call is not None else None,
+              "klass": "external-publish", "sid": sid, "tuid": tuid}
+    try:
+        outcome, why, found = provenance.shadow_check(allowed.pending, deadline)
+    except Exception:  # noqa: BLE001 - shadow: an error is recorded, never a deny
+        outcome, why, found = provenance.WOULD_REFUSE, "fault", None
+    if outcome == provenance.WOULD_REFUSE:
+        with contextlib.suppress(Exception):
+            if found is not None:
+                provenance.record_shadow(sid, found, tuid)
+        with contextlib.suppress(Exception):
+            _log_provenance(provenance.WOULD_REFUSE, join=join, fp=found.fp if found is not None else None,
+                            reason=why, **fields)
+        return
+    with contextlib.suppress(Exception):
+        _log_provenance("allowed-provenance", join=join, **fields)
 
 
 def decide(payload: dict) -> str | None:

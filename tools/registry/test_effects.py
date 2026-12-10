@@ -612,6 +612,9 @@ class TestGenerated(unittest.TestCase):
         # harmonic-forge#1293: the provenance layer is generated from the registry too.
         provenance = next(lay for lay in document["layers"] if lay["name"] == "provenance")
         self.assertEqual(provenance, effects.provenance_layer(REGISTRY))
+        # Handoff amendment items 6-7: the command-sample bar stays 2 and no bar key is added.
+        self.assertEqual(sorted(provenance["bar"]), ["replay", "sample_max_refusals"])
+        self.assertEqual(provenance["bar"]["sample_max_refusals"], 2)
         self.assertEqual([lay["name"] for lay in parsed["layers"]], ["lint", "registry", "provenance"])
         cited = {f"{tool}|{klass}" for tool, klass, cite in effects.claims(REGISTRY) if cite}
         for claim in layer["claims"]:
