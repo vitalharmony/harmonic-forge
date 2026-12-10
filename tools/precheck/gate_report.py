@@ -310,10 +310,13 @@ def capture_line(row: dict, mask: Masker) -> str:
 def print_budget(all_rows: list[dict], cutoff: float, mask: Masker) -> None:
     """Counts only: per masked key, the number of runs, the longest, how many
     reached 3, 5 and 10, and the run-length distribution (`length:count`);
-    then the shadow rows, the unrecorded crossings, the no-session bucket and
-    the sessions with no operator prompt row. Never a session, fp, tuid or argv field. Runs are
-    counted over the whole log and reported when they end inside the window
-    (harmonic-forge#1770 pass 1)."""
+    then two raw window counts side by side, the runs that reached 3 and the
+    `budget-shadow` rows, with nothing matched between them (harmonic-forge#1770
+    sticky-wicket PATCH, survivor 2: their gap is the online check's misses);
+    then the no-session bucket and the sessions with no operator prompt row.
+    Never a session, fp, tuid or argv field. Runs are counted over the whole
+    log and reported when they end inside the window (harmonic-forge#1770
+    pass 1); shadow rows are counted when they were written inside it."""
     import budget  # noqa: PLC0415
 
     recent = [r for r in all_rows if r["ts"] >= cutoff]
@@ -328,10 +331,9 @@ def print_budget(all_rows: list[dict], cutoff: float, mask: Masker) -> None:
         spread = ",".join(f"{n}:{lengths.count(n)}" for n in sorted(set(lengths)))
         print("\t".join([*masked, str(len(lengths)), str(max(lengths)),
                          *(str(sum(1 for n in lengths if n >= t)) for t in (3, 5, 10)), spread]))
+    reached = sum(1 for lengths in found["runs"].values() for n in lengths if n >= budget.THRESHOLD)
+    print(f"runs reaching 3\t{reached}")
     print(f"budget-shadow rows\t{sum(1 for r in recent if r.get('outcome') == 'budget-shadow')}")
-    # harmonic-forge#1770 reforge: a shadow read cut by its cap or deadline
-    # writes nothing, so a run can reach 3 with no row; counted, never guessed.
-    print(f"unrecorded crossings (runs reaching 3 with no budget-shadow row)\t{found['unrecorded']}")
     print(f"no-session refusals (not counted as runs)\t{found['no_session']}")
     print(f"sessions refusing with no operator prompt row\t{found['sessions_without_prompt']}")
 

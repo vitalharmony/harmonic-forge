@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import random
 import re
 import shlex
 import subprocess
@@ -182,12 +183,14 @@ class ShadowCheck(StoreCase):
         self.assertEqual(len(self.shadows()), 1)
 
     def test_a_cut_read_at_the_third_refusal_writes_nothing_and_is_reported(self) -> None:
+        """The run still reaches 3 in `runs()`, so the report's two raw counts
+        (runs reaching 3, shadow rows) show the miss."""
         self.refuse()
         self.filler(budget.TAIL_MAX_BYTES)
         self.refuse()
         self.assertIsNone(self.refuse())
         self.assertEqual(self.shadows(), [])
-        self.assertEqual(budget.runs(self.rows())["unrecorded"], 1)
+        self.assertEqual(budget.runs(self.rows())["runs"][A], [3])
 
     def test_an_expired_deadline_writes_nothing(self) -> None:
         self.write(row("refused"), row("refused"))
@@ -288,15 +291,17 @@ class Boundaries(StoreCase):
                 self.assertEqual(found["runs"][A], [2, 1])
                 self.assertEqual(found["runs"][B], [1])
 
-    def test_a_pass_sharing_the_refusals_tuid_is_not_a_boundary(self) -> None:
-        """Pass 2 #3: `kill_check.py run ... --validate && kill_check.py run ...`
-        logs `precheck` then `refused` under one tuid; five retries are one run."""
+    def test_a_pass_sharing_the_refusals_tuid_is_a_boundary(self) -> None:
+        """Sticky-wicket PATCH survivor 1: a row's role depends on that row
+        alone, so a `precheck` logged under the tuid of a later refusal still
+        ends the run (the compound-command undercount is the enforcement
+        issue's). Five validate-then-run retries are five runs of 1."""
         results = []
         for n in range(5):
             self.write(row("precheck", tuid=f"t{n}"))
             results.append(self.refuse(tuid=f"t{n}"))
-        self.assertEqual(results, [None, None, 3, None, None])
-        self.assertEqual(budget.runs(self.rows())["runs"][A], [5])
+        self.assertEqual(results, [None] * 5)
+        self.assertEqual(budget.runs(self.rows())["runs"][A], [1] * 5)
 
     def test_a_pass_with_another_tuid_still_resets(self) -> None:
         self.refuse(tuid="t0")
@@ -340,7 +345,8 @@ class Boundaries(StoreCase):
 
 class ReforgePassOne(StoreCase):
     """Reforge pass 1 at 3e2a12bd: one `_walk` places every refusal for both
-    readers; shadow rows are matched one-to-one with crossings."""
+    readers. The shadow-row crediting it added is gone (sticky-wicket PATCH,
+    survivor 2)."""
 
     def test_a_headless_prompt_resets_nothing_on_either_path(self) -> None:
         """#1: the scan path is exercised with `headless`, not only `injected:`."""
@@ -364,45 +370,39 @@ class ReforgePassOne(StoreCase):
         self.assertEqual(found["runs"][A], [2, 1])
         self.assertEqual(found["runs"][B], [2, 1])
 
-    def test_a_late_shadow_row_credits_the_run_it_was_written_for(self) -> None:
-        """#2: the third refusal's shadow row lands after an operator prompt."""
-        found = budget.runs([row("refused")] * 3 + [prompt(), row("budget-shadow", reason="3")])
-        self.assertEqual(found["runs"][A], [3])
-        self.assertEqual(found["unrecorded"], 0)
-
-    def test_two_late_shadow_rows_credit_two_runs(self) -> None:
-        """#9: each shadow row credits one crossing, never the same one twice."""
-        log = ([row("refused")] * 3 + [prompt()] + [row("refused")] * 3 + [prompt()]
-               + [row("budget-shadow", reason="3")] * 2)
-        found = budget.runs(log)
-        self.assertEqual(found["runs"][A], [3, 3])
-        self.assertEqual(found["unrecorded"], 0)
+    def test_shadow_rows_change_nothing_runs_returns(self) -> None:
+        """Sticky-wicket PATCH survivor 2 (replaces the #2 and #9 crediting
+        tests): no shadow row is matched to a run, so `runs()` returns the
+        same with the shadow rows in the log as without them."""
+        log = ([row("refused")] * 3 + [prompt()] + [row("refused")] * 4 + [prompt()]
+               + [row("budget-shadow", reason="3")])
+        self.assertEqual(budget.runs(log), budget.runs([r for r in log if r["outcome"] != "budget-shadow"]))
+        self.assertEqual(set(budget.runs(log)), {"runs", "no_session", "sessions_without_prompt"})
 
     def test_two_writers_on_one_key_agree_on_every_position(self) -> None:
         """#4: a foreground validate-then-post (precheck(T) ... refused(T))
-        with a background refusal landing between its two rows. The report
-        places every refusal where the scan placed it."""
+        with a background refusal landing between its two rows. The precheck
+        is a boundary whatever refusal follows it (survivor 1), so the scan
+        and the report place every refusal the same way."""
         self.refuse(tuid="t0")
         self.refuse(tuid="t1")
         self.write(row("precheck", tuid="T"))
         ends = [self.write(row("refused", tuid="x")), self.write(row("refused", tuid="T")),
                 self.write(row("refused", tuid="y"))]
         scanned = [budget.position(self.log, SESSION, A, end) for end in ends]
-        self.assertEqual(scanned, [1, 4, 4])
-        found = budget.runs(self.rows())
-        # The scan placed x at 1, so the stretch before it is its own run.
-        self.assertEqual(found["runs"][A], [2, 5])
-        self.assertEqual(found["unrecorded"], 1)  # a run past 3 with no refusal at exactly 3
+        self.assertEqual(scanned, [1, 2, 3])
+        self.assertEqual(budget.runs(self.rows())["runs"][A], [2, 3])
 
-    def test_a_refused_commands_pass_on_another_key_is_not_a_boundary(self) -> None:
-        """#5: precheck(T) on A, refused(T) on B: the command was denied
-        whole, so A's run continues through its precheck."""
+    def test_a_refused_commands_pass_on_another_key_is_a_boundary(self) -> None:
+        """#5, reversed by survivor 1: precheck(T) on A ends A's run even when
+        the same command is then refused on B."""
         self.refuse()
         self.refuse()
         self.write(row("precheck", tuid="T"))
         self.refuse(B, tuid="T")
-        self.assertEqual(self.refuse(), 3)
-        self.assertEqual(budget.runs(self.rows())["runs"][A], [3])
+        self.assertIsNone(self.refuse())
+        self.assertEqual(budget.runs(self.rows())["runs"][A], [2, 1])
+        self.assertEqual(budget.runs(self.rows())["runs"][B], [1])
 
     def test_no_row_is_written_past_the_deadline(self) -> None:
         """#12: the deadline bounds the shadow write, not only the read."""
@@ -432,6 +432,71 @@ class ReforgePassOne(StoreCase):
         """#14: the prompt bounds the session's runs from before the window."""
         found = budget.runs([{**prompt(), "ts": 100.0}, {**row("refused"), "ts": 200.0}], since=150.0)
         self.assertEqual(found["sessions_without_prompt"], 0)
+
+
+class InterleavedWriters(StoreCase):
+    """Sticky-wicket PATCH survivor 1: several sessions, keys and same-session
+    writers, interleaved in many orders, each refusal shadow-checked online as
+    the gate does. For every order, each run reaching 3 has exactly one shadow
+    row, and the run lengths add up to the refusals."""
+
+    SESSIONS = (SESSION, "other")
+
+    @staticmethod
+    def writers() -> list[list[dict]]:
+        s1, s2 = InterleavedWriters.SESSIONS
+        return [
+            # s1: a retry loop on A
+            [row("refused", A, s1, tuid=f"r{n}") for n in range(4)],
+            # s1: validate-then-run compound commands, refused on A and on B
+            [row("precheck", A, s1, tuid="T"), row("refused", A, s1, tuid="T"),
+             row("precheck", A, s1, tuid="U"), row("refused", B, s1, tuid="U"),
+             row("precheck", B, s1, tuid="V"), row("refused", A, s1, tuid="V")],
+            # s1: a B loop through an operator prompt
+            [row("refused", B, s1, tuid="b0"), prompt(sid=s1)]
+            + [row("refused", B, s1, tuid=f"b{n}") for n in range(1, 5)],
+            # s2: A through a pass, with its own compound command
+            [row("refused", A, s2, tuid=f"o{n}") for n in range(3)]
+            + [row("allowed-receipt", A, s2, tuid="W"), row("refused", A, s2, tuid="W")]
+            + [row("refused", A, s2, tuid=f"o{n}") for n in range(3, 6)],
+            # s2: B through a headless prompt
+            [row("refused", B, s2, tuid="p0"), prompt("headless", s2),
+             row("precheck", B, s2, tuid="X"), row("refused", B, s2, tuid="X"),
+             row("refused-backstop", B, s2), row("refused", B, s2, tuid="p1")],
+        ]
+
+    def orders(self) -> list[list[dict]]:
+        writers = self.writers()
+        out = [[r for w in writers for r in w], [r for w in reversed(writers) for r in w]]
+        for seed in range(150):
+            rng, queues, merged = random.Random(seed), [list(w) for w in writers], []
+            while any(queues):
+                merged.append(rng.choice([q for q in queues if q]).pop(0))
+            out.append(merged)
+        return out
+
+    def test_every_order_gives_one_shadow_row_per_run_and_lengths_summing_to_refusals(self) -> None:
+        for n, order in enumerate(self.orders()):
+            with self.subTest(order=n):
+                self.log.unlink(missing_ok=True)
+                for r in order:
+                    end = self.write(r)
+                    if r["outcome"] in budget.REFUSED:
+                        sid = next(s for s in self.SESSIONS if decision_row.digest(s) == r["session"])
+                        budget.shadow_check(self.store, sid, r["tool"], r["mode"], r["class"], end=end)
+                logged = self.rows()
+                refusals = sum(1 for r in logged if r["outcome"] in budget.REFUSED)
+                total = 0
+                for sid in self.SESSIONS:
+                    mine = [r for r in logged if r["session"] == decision_row.digest(sid)]
+                    found = budget.runs(mine)["runs"]
+                    total += sum(sum(lengths) for lengths in found.values())
+                    for key in (A, B):
+                        reached = sum(1 for length in found.get(key, []) if length >= budget.THRESHOLD)
+                        shadows = sum(1 for r in mine
+                                      if r["outcome"] == "budget-shadow" and budget._key(r) == key)
+                        self.assertEqual(shadows, reached, (sid, key))
+                self.assertEqual(total, refusals)
 
 
 class Malformed(StoreCase):
@@ -570,16 +635,18 @@ class Report(GateCase):
         text = self.report(*[row("refused")] * 3, row("budget-shadow", reason="3"), prompt(),
                            *[row("refused-backstop", sid=budget.NO_SESSION)] * 2)
         self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t1\t3\t1\t0\t0\t3:1", text)
-        self.assertIn("budget-shadow rows\t1", text)
-        self.assertIn("unrecorded crossings (runs reaching 3 with no budget-shadow row)\t0", text)
+        self.assertIn("runs reaching 3\t1\nbudget-shadow rows\t1\n", text)
         self.assertIn("no-session refusals (not counted as runs)\t2", text)
         for token in (SESSION, decision_row.digest(SESSION), "tuid", "fp"):
             self.assertNotIn(token, text)
 
-    def test_a_run_reaching_3_without_a_shadow_row_is_an_unrecorded_crossing(self) -> None:
+    def test_runs_reaching_3_and_shadow_rows_are_two_raw_counts(self) -> None:
+        """Sticky-wicket PATCH survivor 2: two runs reach 3 and one shadow row
+        was written; both are printed as counted, nothing is matched."""
         text = self.report(*[row("refused")] * 4, prompt(), *[row("refused")] * 3,
                            row("budget-shadow", reason="3"))
-        self.assertIn("unrecorded crossings (runs reaching 3 with no budget-shadow row)\t1", text)
+        self.assertIn("runs reaching 3\t2\nbudget-shadow rows\t1\n", text)
+        self.assertNotIn("unrecorded", text)
 
     # TC5: neither new outcome is a new case or a pair
     def test_new_cases_skips_both_new_outcomes(self) -> None:
@@ -620,7 +687,7 @@ class Report(GateCase):
         budget.shadow_check(store, SESSION, *A, end=end)
         text = self.report()
         self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t1\t3\t1\t0\t0\t3:1", text)
-        self.assertIn("unrecorded crossings (runs reaching 3 with no budget-shadow row)\t0", text)
+        self.assertIn("runs reaching 3\t1\nbudget-shadow rows\t1\n", text)
 
     def test_malformed_rows_do_not_crash_the_report(self) -> None:
         """Pass 1 #4, pass 2 #7: a list class, a 401-digit ts, a NaN ts."""
@@ -636,6 +703,25 @@ class Report(GateCase):
         self.assertEqual(found["runs"][A], [3])
         ended = budget.runs([*old, {**row("precheck"), "ts": 102.0}], since=150.0)
         self.assertEqual(ended["runs"], {})
+
+    def test_print_budget_counts_a_run_straddling_the_window_whole(self) -> None:
+        """Sticky-wicket PATCH survivor 4, through `print_budget`: one run
+        straddles the window start and crosses 3 inside it (its shadow row is
+        in the window); another crossed 3 before the window and ends inside it
+        (its shadow row is not). Both report their full length; the two raw
+        counts differ by the out-of-window row."""
+        now = time.time()
+        cutoff, before = now - 7 * 86400, now - 8 * 86400
+        rows = [{**row("refused"), "ts": before}, {**row("refused"), "ts": before + 1},
+                {**row("refused"), "ts": now}, {**row("budget-shadow", reason="3"), "ts": now}]
+        rows += [{**row("refused", sid="other"), "ts": before + n} for n in range(3)]
+        rows += [{**row("budget-shadow", sid="other", reason="3"), "ts": before + 3},
+                 {**row("refused", sid="other"), "ts": now}]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            gate_report.print_budget(rows, cutoff, gate_report.Masker())
+        text = out.getvalue()
+        self.assertIn(f"{KILL}\t{MODE}\t{KLASS}\t2\t4\t2\t0\t0\t3:1,4:1\n", text)
+        self.assertIn("runs reaching 3\t2\nbudget-shadow rows\t1\n", text)
 
 
 if __name__ == "__main__":
