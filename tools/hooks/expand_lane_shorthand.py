@@ -711,21 +711,43 @@ def read_issue_labels(repo: str, number: int,
 
 
 def authorize_imc(prompt: str, session_id: str | None, lane: str | None,
-                  label_reader=None, now=None) -> str:
+                  label_reader=None, now=None, dry_run: bool = False):
     """Record an IMC waiver for each key after `IMC` on the BATCH line
     (harmonic-forge#895). Mints NOTHING: the merge grant is `authorize_batch`'s,
     and nothing here touches the batch state, so no refusal here can affect it.
 
     Returns a receipt for `additionalContext`, or "" when the prompt carries no
     IMC token at all. Every refusal names its key and reason. Never raises.
+
+    `dry_run=True` (harmonic-forge#1775, as #1639 for FORCE/PARK/SCAN/UI) runs
+    the placement, provenance, LANE, key-map and home-repo checks, then stops
+    before the label read and the write; it returns a `DryRun`, or None when
+    the prompt carries no IMC token.
     """
     try:
-        return _authorize_imc(prompt, session_id, lane, label_reader or read_issue_labels, now)
+        result = _authorize_imc(prompt, session_id, lane, label_reader or read_issue_labels,
+                                now, dry_run)
     except Exception as exc:  # noqa: BLE001 - fail closed: nothing recorded
-        return f"IMC REFUSED: the IMC check failed ({type(exc).__name__}: {exc}). No waiver recorded."
+        result = f"IMC REFUSED: the IMC check failed ({type(exc).__name__}: {exc}). No waiver recorded."
+    return _dry(result) if dry_run else result
 
 
-def _authorize_imc(prompt, session_id, lane, label_reader, now) -> str:
+def imc_keys(line: str) -> list[str] | None:
+    """The issue keys after uppercase `IMC` on a BATCH line, in order,
+    deduplicated, real repo prefixes only; None when the line has no `IMC`.
+
+    The pure key parse `_authorize_imc` runs, shared with `grant_reference.py`
+    (harmonic-forge#1775) so the two hooks cannot disagree about which keys a
+    line names."""
+    imc = _IMC_RE.search(line)
+    if imc is None:
+        return None
+    valid = _valid_prefixes()
+    keys = [k.upper() for k in _BATCH_KEY_RE.findall(line[imc.end():])]
+    return list(dict.fromkeys(k for k in keys if k[0] in valid))
+
+
+def _authorize_imc(prompt, session_id, lane, label_reader, now, dry_run=False):
     directive = dict(directive_lines(prompt))
     lines = prompt.splitlines()
     scan = _scan_batch(prompt)
@@ -743,14 +765,11 @@ def _authorize_imc(prompt, session_id, lane, label_reader, now) -> str:
     if batch_index is None:
         return " ".join(dict.fromkeys(notes))
     line = lines[batch_index]
-    imc = _IMC_RE.search(line)
-    if imc is None:
+    keys = imc_keys(line)
+    if keys is None:
         if _IMC_ANY_CASE_RE.search(line):
             notes.append("IMC REFUSED: `imc` must be uppercase IMC. No waiver recorded.")
         return " ".join(dict.fromkeys(notes))
-    valid = _valid_prefixes()
-    keys = [k.upper() for k in _BATCH_KEY_RE.findall(line[imc.end():])]
-    keys = list(dict.fromkeys(k for k in keys if k[0] in valid))
     if not keys:
         notes.append("IMC REFUSED: no issue keys follow IMC on the BATCH line.")
         return " ".join(notes)
@@ -784,6 +803,9 @@ def _authorize_imc(prompt, session_id, lane, label_reader, now) -> str:
         if not imc.is_home_repo(repo):
             refused.append(f"{key}: {repo} is a cross-account repo, and IMC fails closed there")
             continue
+        if dry_run:  # stop before the label read and the write
+            recorded.append(key)
+            continue
         labels, why = label_reader(repo, number)
         if labels is None:
             refused.append(f"{key}: {why}")
@@ -797,6 +819,8 @@ def _authorize_imc(prompt, session_id, lane, label_reader, now) -> str:
             "session_id": session_id or "", "line": line, "hook_version": imc.HOOK_VERSION,
         })
         recorded.append(key)
+    if dry_run and recorded:
+        return DryRun(True, f"IMC: would check labels and record {', '.join(recorded)}")
     if recorded:
         notes.append(f"IMC: waiver hook record written for {', '.join(recorded)} "
                      f"({imc.TTL_HOURS:g}h to start the run; R-0384). Next: "

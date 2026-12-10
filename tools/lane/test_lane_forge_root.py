@@ -74,7 +74,7 @@ class OutsideHome(_Tmp):
         core = hs.load_set(forge / "tools" / "lane" / "lane_hooks.json", forge_root=forge)
         effective = hs.load_effective(forge / "tools" / "lane" / "lane_hooks.json", "operator",
                                       forge_root=forge)
-        for data, count in ((core, 49), (effective, 58)):
+        for data, count in ((core, 50), (effective, 59)):  # +1: grant_reference (harmonic-forge#1775)
             commands = _commands(data)
             self.assertEqual(len(commands), count)
             for command in commands:

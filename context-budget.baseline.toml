@@ -9,16 +9,16 @@
 # `bytes` are re-measured here, not copied. An entry that does not
 # match the real delta fails the check.
 
-total_bytes = 45456
+total_bytes = 46320
 ceiling_bytes = 48000
 target_bytes = 24000
 outside_files = ["~/.claude/CLAUDE.md", "~/Harmonic_Projects/operator-memory/MEMORY.md"]
 
 [files]
-".claude/rules/lane-shorthand.md" = 18351
-"CLAUDE.md" = 865
-"~/.claude/CLAUDE.md" = 6782
-"~/Harmonic_Projects/operator-memory/MEMORY.md" = 19458
+".claude/rules/lane-shorthand.md" = 21128
+"CLAUDE.md" = 889
+"~/.claude/CLAUDE.md" = 6955
+"~/Harmonic_Projects/operator-memory/MEMORY.md" = 17348
 
 [[increase]]
 date = "2026-09-09"
@@ -311,4 +311,16 @@ table's `rebase <sha>` row (the line the operator types for a hostile-author iss
 rebase), "Seven modes" (ci-outage was already live, pitch N6), and one R-0418 sentence: a rebase
 grant is spent last, never on a refused or reviewed head. The mechanics are in the preclose-check
 skill and preclose_check.py's --rebase-verdict docstring.
+"""
+
+[[increase]]
+date = "2026-12-09"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 282
+why = """
+harmonic-forge#1775 preclose round 1, survivor 7: the kept grammar of IMC, FORCE and UI gets the
+`Direction:` line every other grant section keeps (Scope 1 of the handoff), and BATCH's Grammar
+points R-0341 at its Mechanism text instead of the stale "below". Grammar a session reads before typing
+the line, so it stays always-loaded; the mechanism text it points at is in
+rules/lane-tooling-reference.md and returned by grant_reference.py.
 """

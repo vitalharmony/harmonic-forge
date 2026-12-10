@@ -1943,7 +1943,7 @@ id = "R-0229"
 file = "3-lane-protocol.md"
 anchor = "Tooling Exception — Dev/Test Tooling Skips the Full Loop"
 statement = "The exception requires one human-reviewed pass before the work becomes irreversible -- before commit for a single implementer, before merge/close for a delegated batch -- checking scope, containment, and honesty. This pass cannot be delegated to the implementing agent, and a delegated batch's completion is verified against live GitHub state, never the subagent's own self-report."
-text_sha = "16ccb6998f584710"
+text_sha = "4bea40a3605bf7ba"
 excepted_by = "R-0384"
 hooks = []
 
@@ -1952,7 +1952,7 @@ id = "R-0230"
 file = "3-lane-protocol.md"
 anchor = "Tooling Exception — Dev/Test Tooling Skips the Full Loop"
 statement = "Even under the exception the implementer never grades its own verification — get a second read before trusting the result."
-text_sha = "69a1f4110b3de9a3"
+text_sha = "a3bf0787a9674e07"
 excepted_by = "R-0384"
 hooks = []
 
@@ -2227,7 +2227,7 @@ text_sha = "293a6a8f0d46b166"
 
 [[rule]]
 id = "R-0341"
-file = "rules/lane-shorthand.md"
+file = "rules/lane-tooling-reference.md"
 anchor = "batch"
 statement = "A chat message containing uppercase BATCH followed by issue keys on one line creates the authorization automatically on UserPromptSubmit, before the turn's first tool call: two merge targets per key, 12-hour TTL; it grants merges only, never a close target (harmonic-forge#612), and a batched issue closes by an explicit close command after its merge (harmonic-forge#911)."
 text_sha = "3e2b959be4793b4a"
@@ -2235,7 +2235,7 @@ hooks = [{ script = "tools/hooks/expand_lane_shorthand.py", events = ["UserPromp
 
 [[rule]]
 id = "R-0342"
-file = "rules/lane-shorthand.md"
+file = "rules/lane-tooling-reference.md"
 anchor = "batch"
 statement = "A gh pr merge carries no issue number, so it is authorized only via a recorded link-pr; when a merge is refused the prompt names which of four states applies -- no authorization, expired, consumed, or PR not linked."
 text_sha = "a18d6dc818d665a0"
@@ -2574,7 +2574,7 @@ hooks = []
 
 [[rule]]
 id = "R-0384"
-file = "rules/lane-shorthand.md"
+file = "rules/lane-tooling-reference.md"
 anchor = "imc"
 statement = "IMC on an operator-typed BATCH line records a per-issue waiver of R-0229 and R-0230 for a LANE=1, vitalharmony, tooling-exception issue, minting no authority; imc_waiver.py record writes a pending receipt before posting and refetching the fixed-format waiver comment, then marks it recorded; while the receipt exists (an unparseable one counts) preclose_check forces the cross-family gate and refuses --force, --allow-dirty, --reforge, --cluster-verdict --force, --not-triggered and the in-family fallback. Like BATCH, IMC trusts the operator-typed line and the session; the receipt and comment are an audit trail, not proof against a session that can write files (harmonic-forge#895)."
 text_sha = "7dd49859ecc5973a"
@@ -2842,7 +2842,7 @@ hooks = []
 
 [[rule]]
 id = "R-0418"
-file = "rules/lane-shorthand.md"
+file = "rules/lane-tooling-reference.md"
 anchor = "force"
 statement = "An operator-typed first-line FORCE <KEY> [reforge <sha> | route <sha> | rebase <sha> | cluster]: <reason> writes one 1h grant of that mode; each preclose override (--force, --force --reforge, --cluster-verdict --force, a hostile-author --rebase-verdict) requires and consumes a grant of its own mode bound to its head (a reforge grant to the typed SHA prefix, a route or rebase grant to the full SHA), a route grant releases one merge past the route recheck only and is spent before the merge runs, an unknown or malformed mode writes nothing, a cluster grant is reserved only after every validation, and a rebase grant is spent last, never on a refused or reviewed head (harmonic-forge#1174, #1244, #1756)."
 text_sha = "708492b7d4a3115d"
@@ -2860,7 +2860,7 @@ hooks = []
 
 [[rule]]
 id = "R-0420"
-file = "rules/lane-shorthand.md"
+file = "rules/lane-tooling-reference.md"
 anchor = "ui"
 statement = "An operator-typed first-line UI <KEY>[ <digest>]: <reason> writes a pending plan or merge UI grant; a plan grant has no expiry, is posted on its issue by the next l1_post.py handoff on the key or Lane 1's belt sweep, and drops when its number is a PR or another author's issue, or the issue closes, moves or is deleted; UI <KEY> drop removes a pending entry, never a posted record, and the handoff re-owe runs in the session the line was typed in or holding the key's lane1 task; a merge grant stays pending 7 days and ui_grant.py record posts it on the one PR naming the key at that head digest; every home-repo handoff declares **UI change:**, a declared change needs the plan record, and a PR changing a repo's UI corpus, version file or font pin merges only once its required ui-approval status finds a record for its head digest; nothing is spent and BATCH, R-0351, R-0415 and close approve nothing there (harmonic-forge#1274, #1453)."
 text_sha = "2e9359090d973e82"
@@ -2870,7 +2870,7 @@ hooks = [
 
 [[rule]]
 id = "R-0421"
-file = "rules/lane-shorthand.md"
+file = "rules/lane-tooling-reference.md"
 anchor = "park"
 statement = "An operator-typed first-line PARK <KEY>[: <reason>] in a LANE-set session writes one 1h grant bound to that session and key; the R-0413 hold consumes it to let that open issue's last task-list entry be completed or deleted once, makes no GitHub read for it, denies while an entry update is owed for the key (keeping the grant), and parking writes nothing to GitHub (harmonic-forge#1281)."
 text_sha = "9dc63377575926d0"
@@ -2897,7 +2897,7 @@ hooks = []
 
 [[rule]]
 id = "R-0427"
-file = "rules/lane-shorthand.md"
+file = "rules/lane-tooling-reference.md"
 anchor = "scan"
 statement = "An operator-typed first-line SCAN <letter> <scope>: <reason> in any session writes one 2h grant bound to that session, repo and scope; tools/gh/bounded_scan.py is the only sanctioned scan route and needs that grant, refuses a scan crossing the REST floor or with an unknown REST budget, reuses ETag snapshots and writes a receipt per run; the gh shim admits a bounded_scan call only in that tool's GET shape under a live grant for that repo (harmonic-forge#1363)."
 text_sha = "92bdfc1555613bdd"

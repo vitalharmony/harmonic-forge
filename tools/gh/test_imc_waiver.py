@@ -753,7 +753,8 @@ class EndTests(unittest.TestCase):
 
 class EndRuleTextTests(unittest.TestCase):
     def test_r0384_names_end_and_r0229(self) -> None:
-        text = (HERE.parent.parent / "rules" / "lane-shorthand.md").read_text(encoding="utf-8")
+        # harmonic-forge#1775: R-0384 moved out of the always-loaded lane-shorthand.md.
+        text = (HERE.parent.parent / "rules" / "lane-tooling-reference.md").read_text(encoding="utf-8")
         span = text.split("<!-- R-0384 -->", 1)[1].split("<!-- /R-0384 -->", 1)[0]
         flat = " ".join(span.split())
         self.assertIn("imc_waiver.py end --key <K>", flat)
