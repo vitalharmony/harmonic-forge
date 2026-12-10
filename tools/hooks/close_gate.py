@@ -128,6 +128,24 @@ def shim_verdict(argv: list[str], *, cwd: str, real_gh: str) -> str | None:
     return None
 
 
+def _merge_flags(target, argv: list[str]) -> str:
+    """The retype form keeps a merge's method flag and `--match-head-commit` from
+    the bound argv, so the printed line is one gh accepts non-interactively
+    (harmonic-forge#1577 reforge pass 2, survivor 2)."""
+    if target.kind != "pr":
+        return ""
+    kept: list[str] = []
+    words = list(argv)
+    for i, word in enumerate(words):
+        if word in ("--squash", "--merge", "--rebase", "-s", "-m", "-r"):
+            kept.append(word)
+        elif word == "--match-head-commit" and i + 1 < len(words):
+            kept += [word, words[i + 1]]
+        elif word.startswith("--match-head-commit="):
+            kept.append(word)
+    return "".join(f" {word}" for word in kept)
+
+
 def _consent_verdict(target, argv: list[str], env: dict[str, str]) -> str | None:
     """harmonic-forge#1577 AC5: in a lane (LANE 1-3, or GH_CONFIG_DIR naming a
     lane slot, whether or not GH_TOKEN was already set) a bound close or merge
@@ -142,7 +160,7 @@ def _consent_verdict(target, argv: list[str], env: dict[str, str]) -> str | None
         return None
     verb = "issue close" if target.kind == "issue" else "pr merge"
     repo = target.repo
-    retype = f"`gh {verb} {target.number} -R {repo or 'owner/repo'}`"
+    retype = f"`gh {verb} {target.number} -R {repo or 'owner/repo'}{_merge_flags(target, argv)}`"
     if not consent_ticket.named_repo(argv, repo):
         return (PREFIX + f"`gh {verb} {target.number}` does not name its repository with -R: "
                 "in a lane a close or merge runs only with an explicit `-R owner/repo` "

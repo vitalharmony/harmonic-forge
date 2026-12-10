@@ -15,14 +15,17 @@ cannot disagree about which target a ticket is for. `-R` overrides the cwd and
 `--hostname`, a non-home repo, an issue REST mutation, a wrapper) has no
 ticket and is refused with the bound retype form.
 
-A ticket is a file `<state>/<owner>__<repo>_<number>_<kind>.json` holding its
-expiry (TTL 60 minutes, minted when the hook allows or asks, so the clock runs
-while the operator answers) and the digest of the exact gh argv the hook
-approved (reforge pass 1 fixes). Spending renames it to a unique `.spent-*`
-name first, so two spenders cannot both win, then checks the expiry and the
-argv digest. The shim spends at its first decision for the target, before any
-other gate, so a call the shim then refuses has used its ticket, and a call
-with other flags (`--admin`, no `--match-head-commit`) consumes and voids it.
+A ticket is a file `<state>/<owner>__<repo>_<number>_<kind>_<argv16>.json`
+holding its expiry (TTL 60 minutes, minted when the hook allows or asks, so the
+clock runs while the operator answers) and the digest of the exact gh argv the
+hook approved (reforge pass 1 fixes). The file name carries the first 16 hex of
+that digest, so a second ask for the same target with another argv mints a
+second ticket instead of replacing the first (reforge pass 2, survivor 4).
+Spending renames every ticket for the target to a unique `.spent-*` name first,
+so two spenders cannot both win, then checks the expiry and the argv digest.
+The shim spends at its first decision for the target, before any other gate,
+so a call the shim then refuses has used its tickets, and a call with other
+flags (`--admin`, no `--match-head-commit`) consumes and voids them.
 
 A ticket lives for one Bash call: on every Bash PreToolUse, batch_gate voids
 the tickets that session's earlier calls minted (`void_session`) before it
@@ -32,11 +35,17 @@ unhookable spelling (`G=gh; $G ...`) in a later call finds none. The session id
 only scopes that voiding: the shim never reads it, so the key stays the
 command's words.
 
+Only literal words mint: a segment holding `$`, a backtick, a leading `~` or a
+redirection word mints nothing, because the shell rewrites those words before
+gh sees them and the shim digests what gh sees (reforge pass 2, survivor 2).
+In a lane, batch_gate denies such a close or merge outright instead of asking.
+
 Accepted residuals: a same-user process can write a ticket file (a); a ticket
-is live from its ask until the session's next Bash PreToolUse, so a process of
+is live until the minting session's next Bash call, and for its full TTL when
+that session makes none (after `/clear`, an exit or a crash), so a process of
 another session, or a tool the Bash hook does not see (Monitor), could spend
-it with the identical argv inside that window (b, narrowed from "for its
-TTL"); an approval given more than 60 minutes after the ask is refused and
+it with the identical argv inside that window (b; dominated by (a), operator
+ruling PATCH on reforge pass 2, issuecomment-7573280077); an approval given more than 60 minutes after the ask is refused and
 retyped (c, fails closed); a close or merge in a call that runs in the
 background, or alongside a parallel Bash call, can find its ticket voided by
 the next call's hook and is refused (d, fails closed: retype it in its own Bash
@@ -64,7 +73,7 @@ class TicketError(ValueError):
     """A ticket key that cannot name a file safely."""
 
 
-def _path(repo: str, number: int | str, kind: str, root: Path | None = None) -> Path:
+def _prefix(repo: str, number: int | str, kind: str) -> str:
     owner, _, name = (repo or "").lower().partition("/")
     if not (re.fullmatch(r"[a-z0-9][a-z0-9-]*", owner) and re.fullmatch(r"[a-z0-9._-]+", name)
             and name not in (".", "..")):
@@ -73,7 +82,11 @@ def _path(repo: str, number: int | str, kind: str, root: Path | None = None) -> 
         raise TicketError(f"number {number!r} is not an issue or PR number")
     if kind not in KINDS:
         raise TicketError(f"kind {kind!r} is not one of {KINDS}")
-    return (root or state_dir()) / f"{owner}__{name}_{int(number)}_{kind}.json"
+    return f"{owner}__{name}_{int(number)}_{kind}_"
+
+
+def _path(repo: str, number: int | str, kind: str, argv, root: Path | None = None) -> Path:
+    return (root or state_dir()) / f"{_prefix(repo, number, kind)}{argv_digest(argv)[:16]}.json"
 
 
 def argv_digest(argv) -> str:
@@ -88,7 +101,7 @@ def mint(repo: str, number: int | str, kind: str, argv, *, session: str | None =
          now: float | None = None, root: Path | None = None) -> Path:
     """Write (or refresh) the ticket for one target and the exact `argv` approved
     for it; returns its path. `session` only scopes `void_session`."""
-    path = _path(repo, number, kind, root)
+    path = _path(repo, number, kind, argv, root)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     minted = time.time() if now is None else now
     body = {"repo": repo.lower(), "number": int(number), "kind": kind,
@@ -107,25 +120,33 @@ def mint(repo: str, number: int | str, kind: str, argv, *, session: str | None =
 def spend(repo: str, number: int | str, kind: str, argv, *, now: float | None = None,
           root: Path | None = None) -> bool:
     """True once for a live ticket for this target minted for exactly `argv`;
-    False otherwise (no ticket, an expired one, another argv, or a bad key). Any
-    ticket for the target is consumed either way, so a mismatched call voids it."""
+    False otherwise (no ticket, an expired one, another argv, or a bad key). Every
+    ticket for the target is consumed either way, so a mismatched call voids them."""
     try:
-        path = _path(repo, number, kind, root)
+        prefix = _prefix(repo, number, kind)
     except TicketError:
         return False
-    spent = path.with_name(f"{path.name}.spent-{uuid.uuid4().hex}")
+    directory = root or state_dir()
     try:
-        os.rename(path, spent)
+        names = [p for p in directory.iterdir()
+                 if p.name.startswith(prefix) and p.name.endswith(".json")]
     except OSError:
         return False
-    try:
-        body = json.loads(spent.read_text())
-    except (OSError, ValueError):
-        return False
     current = time.time() if now is None else now
-    return (isinstance(body, dict) and body.get("repo") == repo.lower() and body.get("number") == int(number)
-            and body.get("kind") == kind and body.get("argv") == argv_digest(argv)
-            and isinstance(body.get("expires"), (int, float)) and current <= body["expires"])
+    want = argv_digest(argv)
+    ok = False
+    for path in names:
+        spent = path.with_name(f"{path.name}.spent-{uuid.uuid4().hex}")
+        try:
+            os.rename(path, spent)
+            body = json.loads(spent.read_text())
+        except (OSError, ValueError):
+            continue
+        if (isinstance(body, dict) and body.get("repo") == repo.lower() and body.get("number") == int(number)
+                and body.get("kind") == kind and body.get("argv") == want
+                and isinstance(body.get("expires"), (int, float)) and current <= body["expires"]):
+            ok = True
+    return ok
 
 
 def void_session(session: str | None, *, root: Path | None = None) -> int:
@@ -190,6 +211,33 @@ def named_repo(tokens: list[str] | tuple[str, ...], repo: str | None) -> bool:
     return False
 
 
+def literal_word(word: str) -> bool:
+    """False for a word the shell rewrites before gh sees it: one holding `$` or
+    a backtick, a leading `~`, or a redirection (`<`, `>`). The hook digests
+    the command's words and the shim digests gh's argv, so only a word the shell
+    passes through unchanged can bind a ticket. Quoting is not inspected: a
+    quoted `$` refuses too, which fails closed (reforge pass 2, survivor 2)."""
+    return not ("$" in word or "`" in word or word.startswith("~") or "<" in word or ">" in word)
+
+
+def closes_and_merges(command: str) -> int:
+    """How many segments of `command` begin `gh issue close` or `gh pr merge`, read
+    from the words alone (an argv the classifier cannot bind still counts, so a
+    lane never asks about a call that would mint nothing); 0 when the command
+    cannot be split."""
+    import batch_auth  # noqa: PLC0415
+    try:
+        segments = batch_auth.command_segments(command)
+    except ValueError:
+        return 0
+    count = 0
+    for raw in segments:
+        words = tuple(batch_auth.strip_invocation_prefix(raw))[:3]
+        if words in (("gh", "issue", "close"), ("gh", "pr", "merge")):
+            count += 1
+    return count
+
+
 def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     """`(repo, number, kind, argv)` for every close and merge in `command` that the
     shared classifier binds (`gh_argv_adapters.classify`, the grammar the shim's
@@ -207,6 +255,8 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     found: list[tuple[str, int, str, tuple[str, ...]]] = []
     for raw in segments:
         tokens = batch_auth.strip_invocation_prefix(raw)
+        if any(not literal_word(word) for word in tokens):
+            continue  # reforge pass 2, survivor 2: the shell rewrites it before gh sees it
         result = gh_argv_adapters.classify(list(tokens))
         if result.outcome != gh_argv_adapters.BOUND or result.kind not in ("issue", "pr"):
             continue

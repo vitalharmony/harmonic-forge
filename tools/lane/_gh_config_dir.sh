@@ -52,7 +52,36 @@ import manifest_slots
 sys.exit(manifest_slots.main(["launch", *sys.argv[2:]]))
 ' "$_gh_forge" "$_gh_remote" "$target" "${LANE:-}" 2>/dev/null)" || _gh_rc=$?
 { read -r _gh_mode; read -r _gh_account; read -r _gh_dir; read -r _gh_tokfile; } <<<"$_gh_out" || true
-_gh_done() { unset _gh_remote _gh_forge _gh_rc _gh_out _gh_mode _gh_account _gh_dir _gh_tokfile _gh_tok; unset -f _gh_done; }
+_gh_done() { unset _gh_remote _gh_forge _gh_rc _gh_out _gh_mode _gh_account _gh_dir _gh_tokfile _gh_tok; unset -f _gh_done _gh_real_gh _gh_shimless_refuse; }
+# harmonic-forge#1577 reforge pass 2, survivor 3: the gh a call reaches when it skips
+# the shim -- the first gh on PATH that is not the shim, else /usr/bin/gh (the shim's
+# own `_resolve_real_gh` rule).
+_gh_real_gh() {
+  local shim d c IFS=:
+  shim="$(readlink -f "$_gh_forge/tools/gh/gh_shim" 2>/dev/null || true)"
+  for d in $PATH; do
+    c="$d/gh"
+    [ -f "$c" ] && [ -x "$c" ] || continue
+    [ -n "$shim" ] && [ "$(readlink -f "$c" 2>/dev/null)" = "$shim" ] && continue
+    printf '%s\n' "$c"; return 0
+  done
+  printf '%s\n' /usr/bin/gh
+}
+# AC1/AC2 checked as the property itself: with no token in the environment, that gh
+# must find no credential in the slot from any source (hosts.yml oauth_token, or the
+# keyring login for the hosts.yml user). Refuses and returns 1 when it finds one.
+_gh_shimless_refuse() {
+  local real user
+  real="$(_gh_real_gh)"
+  if env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$_gh_dir" "$real" auth token >/dev/null 2>&1; then
+    user="$(awk '/^[[:space:]]*user:/ {print $2; exit}' "$_gh_dir/hosts.yml" 2>/dev/null)"
+    echo "lane$LANE: a gh that skips the shim would be authenticated in $_gh_dir (its hosts.yml oauth_token, or a keyring login for its user) -- refusing to launch (harmonic-forge#1577)." >&2
+    echo "Move a hosts.yml token with:  python3 $_gh_forge/tools/gh/projects_token.py migrate $(basename "$_gh_dir")" >&2
+    echo "Remove a keyring login with:  GH_CONFIG_DIR=$_gh_dir $real auth logout -h github.com -u ${user:-<user>}" >&2
+    return 1
+  fi
+  return 0
+}
 if [ "$_gh_rc" -ne 0 ] || [ -z "$_gh_account" ]; then
   echo "lane${LANE:-?}: origin '${_gh_remote:-none}' is not registered in projects.toml or .claude/forge.toml -- refusing to launch on the global gh login (harmonic-forge#1507)." >&2
   _gh_done; return 1 2>/dev/null || exit 1
@@ -67,12 +96,9 @@ case "$_gh_mode" in
     # and passed only to the identity probe. The session exports GH_CONFIG_DIR alone,
     # so a gh or git that skips the PATH shim is unauthenticated; the shim and
     # slot_credential_helper supply the slot token.
-    # harmonic-forge#1577 pass 1: a slot whose hosts.yml still holds an oauth_token
-    # (never migrated, or logged in again) would authenticate a gh that skips the
-    # shim, so it refuses (AC1, AC2).
-    if grep -qE '^[[:space:]]*oauth_token:' "$_gh_dir/hosts.yml" 2>/dev/null; then
-      echo "lane$LANE: $_gh_dir/hosts.yml holds an oauth_token, so a gh that skips the shim would be authenticated -- refusing to launch (harmonic-forge#1577)." >&2
-      echo "Move it with:   python3 $_gh_forge/tools/gh/projects_token.py migrate $(basename "$_gh_dir")" >&2
+    # harmonic-forge#1577: a slot a gh that skips the shim can authenticate from
+    # (a hosts.yml oauth_token, or a keyring login) refuses (AC1, AC2; reforge pass 2).
+    if ! _gh_shimless_refuse; then
       _gh_done; return 1 2>/dev/null || exit 1
     fi
     case "$_gh_tokfile" in
@@ -103,9 +129,7 @@ case "$_gh_mode" in
         # account (lane_slots = false) obeys the lane-slot rule: no oauth_token in
         # hosts.yml, so a gh that skips the shim is unauthenticated, and the probe
         # reads the bare token file the shim serves.
-        if grep -qE '^[[:space:]]*oauth_token:' "$_gh_dir/hosts.yml" 2>/dev/null; then
-          echo "lane$LANE: $_gh_dir/hosts.yml holds an oauth_token, so a gh that skips the shim would be authenticated -- refusing to launch (harmonic-forge#1577)." >&2
-          echo "Move it with:   python3 $_gh_forge/tools/gh/projects_token.py migrate $(basename "$_gh_dir")" >&2
+        if ! _gh_shimless_refuse; then
           _gh_done; return 1 2>/dev/null || exit 1
         fi
         _gh_tok="$(tr -d '[:space:]' < "$_gh_dir/token" 2>/dev/null || true)"

@@ -77,6 +77,17 @@ class Helper(unittest.TestCase):
         # Control: the same basename inside the root is served.
         self.assertIn("password=VH", self.ask([str(self.root / "vitalharmony"), "get"]))
 
+    def test_an_inherited_gh_token_never_changes_the_answer(self):
+        # Reforge pass 2, survivor 5 (test honesty): git runs the helper with the
+        # session's env, so an inherited GH_TOKEN or GITHUB_TOKEN reaches it; the
+        # helper still answers the slot's own token, as a real process run.
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "GH_ACCT_HOME": str(self.root),
+               "LANE": "2", "GH_TOKEN": "INHERITED", "GITHUB_TOKEN": "INHERITED"}
+        result = subprocess.run([sys.executable, str(HELPER), "get"], input=REQUEST,
+                                capture_output=True, text=True, env=env)
+        self.assertEqual(result.stdout, "username=x-access-token\npassword=L2\n")
+        self.assertNotIn("INHERITED", result.stdout)
+
     def test_the_real_gh_is_never_run(self):
         env = {**os.environ, "GH_ACCT_HOME": str(self.root), "PATH": "/nonexistent"}
         env.pop("LANE", None)

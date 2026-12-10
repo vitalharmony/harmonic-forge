@@ -26,6 +26,7 @@ call fails, also asks on a covered command.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -111,8 +112,35 @@ def _gate(unarmable: _Unarmable | None) -> None:
         return
     decision, reason = result
     if decision in ("allow", "ask"):
+        unmintable = _unmintable(command)
+        if unmintable:
+            _emit("deny", unmintable)
+            return
         _mint_tickets(command, session)
     _emit(decision, reason)
+
+
+#: harmonic-forge#1577 reforge pass 2, survivor 2: never ask the operator to approve
+#: a lane close or merge the shim will refuse for want of a ticket.
+DENY_UNMINTABLE = (
+    "In a lane, a close or merge runs only as a consent ticket this hook mints, and it "
+    "mints one only for a `gh issue close N -R owner/repo` or `gh pr merge N -R owner/repo` "
+    "written with literal values: no `$...`, `$(...)`, backtick, `~` or redirection, in "
+    "its own Bash call (harmonic-forge#1577). Retype it that way.")
+
+
+def _unmintable(command: str) -> str | None:
+    """The deny reason when this process is in a lane and some close or merge in
+    `command` would mint no ticket; None otherwise. A failure to tell denies,
+    which the operator answers by retyping, never by approving a refused call."""
+    try:
+        import consent_ticket  # noqa: PLC0415
+        if not consent_ticket.required(dict(os.environ)):
+            return None
+        wanted = max(1, consent_ticket.closes_and_merges(command))
+        return DENY_UNMINTABLE if len(consent_ticket.targets(command)) < wanted else None
+    except Exception:  # noqa: BLE001 - a lane close or merge with no ticket fails closed
+        return DENY_UNMINTABLE
 
 
 def _void_earlier_tickets(session: str) -> None:

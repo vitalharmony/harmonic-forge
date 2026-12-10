@@ -11,6 +11,7 @@ confirm that)."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,16 @@ def tearDownModule():
     _isatty_patcher.stop()
 
 
+
+def _hook_env(tmp: str, lane: str | None) -> dict[str, str]:
+    """The hook's env with no lane of the session running the suite, and a scratch
+    consent store, so a run never reads or voids real tickets (harmonic-forge#1577)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("LANE", "GH_CONFIG_DIR")}
+    env["HF_CONSENT_DIR"] = str(Path(tmp) / "consent")
+    if lane is not None:
+        env["LANE"] = lane
+    return env
+
 class BatchGateEndToEndTests(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
@@ -47,7 +58,7 @@ class BatchGateEndToEndTests(unittest.TestCase):
     def tearDown(self):
         self.tmpdir.cleanup()
 
-    def _run(self, hook: Path, command: str) -> tuple[int, str]:
+    def _run(self, hook: Path, command: str, lane: str | None = None) -> tuple[int, str]:
         bootstrap = (
             f"import sys; sys.path.insert(0, {str(HOOK_DIR)!r})\n"
             f"from pathlib import Path\n"
@@ -62,6 +73,7 @@ class BatchGateEndToEndTests(unittest.TestCase):
             input=json.dumps(payload),
             capture_output=True,
             text=True,
+            env=_hook_env(self.tmpdir.name, lane),
         )
         return proc.returncode, proc.stdout
 
@@ -81,6 +93,23 @@ class BatchGateEndToEndTests(unittest.TestCase):
         )
         decision = json.loads(out)["hookSpecificOutput"]["permissionDecision"]
         self.assertEqual(decision, "ask")
+
+    def test_in_a_lane_an_unmintable_close_is_denied_not_asked(self):
+        """harmonic-forge#1577 reforge pass 2, survivor 2: in a lane, a close the
+        hook cannot mint a ticket for is denied, so the operator is never asked to
+        approve a call the shim would refuse; the literal spelling still asks."""
+        for command in ("gh issue close 12 -R vitalharmony/hrse 2>&1",
+                        "gh issue close 12 -R vitalharmony/hrse; "
+                        "gh pr merge 7 -R vitalharmony/hrse --match-head-commit `git rev-parse HEAD`",
+                        "gh issue close $N -R vitalharmony/hrse",
+                        "gh api repos/vitalharmony/hrse/issues/395 -X PATCH -f state=closed"):
+            with self.subTest(command=command):
+                _rc, out = self._run(GATE, command, lane="1")
+                hook = json.loads(out)["hookSpecificOutput"]
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("literal values", hook["permissionDecisionReason"])
+        _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse", lane="1")
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "ask")
 
     def test_an_uncovered_command_is_silent(self):
         _rc, out = self._run(GATE, "git clean -fd")
@@ -120,7 +149,7 @@ class HookOrderIndependenceTests(unittest.TestCase):
     def tearDown(self):
         self.tmpdir.cleanup()
 
-    def _run(self, hook: Path, command: str) -> tuple[int, str]:
+    def _run(self, hook: Path, command: str, lane: str | None = None) -> tuple[int, str]:
         bootstrap = (
             f"import sys; sys.path.insert(0, {str(HOOK_DIR)!r})\n"
             f"from pathlib import Path\n"
@@ -135,6 +164,7 @@ class HookOrderIndependenceTests(unittest.TestCase):
             input=json.dumps(payload),
             capture_output=True,
             text=True,
+            env=_hook_env(self.tmpdir.name, lane),
         )
         return proc.returncode, proc.stdout
 

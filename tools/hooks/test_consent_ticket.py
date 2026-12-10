@@ -54,6 +54,18 @@ class Tickets(unittest.TestCase):
         self.assertTrue(ct.spend(REPO, 12, "issue", ARGV, now=1001, root=self.root))
         self.assertFalse(ct.spend(REPO, 12, "issue", ARGV, now=1002, root=self.root))
 
+    def test_two_argvs_for_one_target_keep_both_tickets(self):
+        # Reforge pass 2, survivor 4: the file name carries the argv digest, so a
+        # second ask for the same target with another argv does not replace the
+        # first; spending one consumes both (a mismatched call still voids).
+        other = ("issue", "close", "12", "-R", REPO, "--comment", "done")
+        ct.mint(REPO, 12, "issue", ARGV, now=1000, root=self.root)
+        ct.mint(REPO, 12, "issue", other, now=1000, root=self.root)
+        self.assertEqual(len([p for p in self.root.iterdir() if p.name.endswith(".json")]), 2)
+        self.assertTrue(ct.spend(REPO, 12, "issue", ARGV, now=1001, root=self.root))
+        self.assertEqual([p for p in self.root.iterdir() if p.name.endswith(".json")], [])
+        self.assertFalse(ct.spend(REPO, 12, "issue", other, now=1002, root=self.root))
+
     def test_ttl_is_sixty_minutes(self):
         # Reforge, pass 2 survivor 3: the clock runs while the operator answers
         # the ask, so 15m01s still passes; past 60 minutes is refused (residual c).
@@ -130,6 +142,36 @@ class Targets(unittest.TestCase):
                         "gh pr merge --squash",
                         "GH_REPO=vitalharmony/hrse gh issue close 12"):
             self.assertEqual(ct.targets(unbound), [], unbound)
+
+    def test_a_shell_rewritten_word_mints_nothing(self):
+        # Reforge pass 2, survivor 2: the shim digests the argv gh receives, after
+        # the shell expands `$SHA`; the hook sees the word `$SHA`. Only literal
+        # words mint, so the two digests can never disagree.
+        sha = "f" * 40
+        literal = f"gh pr merge 7 -R {REPO} --squash --match-head-commit {sha}"
+        self.assertEqual(len(ct.targets(literal)), 1)
+        for rewritten in ("gh pr merge 7 -R vitalharmony/hrse --squash --match-head-commit $SHA",
+                          "gh pr merge 7 -R vitalharmony/hrse --match-head-commit $(git rev-parse HEAD)",
+                          "gh pr merge 7 -R vitalharmony/hrse --match-head-commit `git rev-parse HEAD`",
+                          "gh issue close $N -R vitalharmony/hrse",
+                          "gh issue close 12 -R vitalharmony/hrse 2>/dev/null",
+                          "gh issue close 12 -R vitalharmony/hrse --body-file ~/x.md"):
+            self.assertEqual(ct.targets(rewritten), [], rewritten)
+            self.assertEqual(ct.closes_and_merges(rewritten), 1, rewritten)
+
+    def test_a_literal_mint_spends_and_an_expanded_argv_does_not(self):
+        # The end-to-end shape survivor 2 named: a ticket minted for the literal
+        # argv spends for exactly that argv, never for another SHA.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sha = "f" * 40
+            (target,) = ct.targets(f"gh pr merge 7 -R {REPO} --squash --match-head-commit {sha}")
+            repo, number, kind, argv = target
+            ct.mint(repo, number, kind, argv, root=root)
+            moved = tuple("e" * 40 if w == sha else w for w in argv)
+            self.assertFalse(ct.spend(repo, number, kind, moved, root=root))
+            ct.mint(repo, number, kind, argv, root=root)
+            self.assertTrue(ct.spend(repo, number, kind, argv, root=root))
 
     def test_cross_account_repo_mints(self):
         # Reforge pass 1, survivor 4 (operator ruling): a repo that is not a home
@@ -257,6 +299,16 @@ class ShimSpends(unittest.TestCase):
         self.assertIn("does not name its repository with -R",
                       self.verdict({"LANE": "1"}, argv=bare, repo=None))
         self.assertIsNone(self.verdict({"LANE": "1"}))
+
+    def test_a_merge_retype_keeps_its_method_and_head_flags(self):
+        # Reforge pass 2, survivor 2: the printed retype is one gh runs as typed.
+        import close_gate
+        import gh_argv
+        target = gh_argv.Target(REPO, "7", "pr", False, ("gh", "pr", "merge", "7"))
+        argv = ["pr", "merge", "7", "-R", REPO, "--squash", "--match-head-commit", "f" * 40]
+        with mock.patch.dict(os.environ, {"HF_CONSENT_DIR": str(self.root)}):
+            out = close_gate._consent_verdict(target, argv, {"LANE": "1"})
+        self.assertIn(f"`gh pr merge 7 -R {REPO} --squash --match-head-commit {'f' * 40}`", out)
 
     def test_outside_a_lane_no_ticket_is_needed(self):
         self.assertIsNone(self.verdict({}))
