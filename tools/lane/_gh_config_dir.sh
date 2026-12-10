@@ -73,7 +73,7 @@ _gh_real_gh() {
 _gh_shimless_refuse() {
   local real user
   real="$(_gh_real_gh)"
-  if env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$_gh_dir" "$real" auth token >/dev/null 2>&1; then
+  if env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR="$_gh_dir" "$real" auth token --hostname github.com >/dev/null 2>&1; then
     user="$(awk '/^[[:space:]]*user:/ {print $2; exit}' "$_gh_dir/hosts.yml" 2>/dev/null)"
     echo "lane$LANE: a gh that skips the shim would be authenticated in $_gh_dir (its hosts.yml oauth_token, or a keyring login for its user) -- refusing to launch (harmonic-forge#1577)." >&2
     echo "Move a hosts.yml token with:  python3 $_gh_forge/tools/gh/projects_token.py migrate $(basename "$_gh_dir")" >&2

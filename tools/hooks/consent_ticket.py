@@ -216,11 +216,12 @@ def named_repo(tokens: list[str] | tuple[str, ...], repo: str | None) -> bool:
 def literal_word(word: str) -> bool:
     """False for a word the shell rewrites before gh sees it: one holding `$` or
     a backtick, a leading `~`, a redirection (`<`, `>`), or a brace or glob
-    character (`{ } * ? [`, post-verdict check). The hook digests
+    character (`{ } * ? [`, post-verdict check), or a backslash or newline (a
+    line continuation the shell joins, post-verdict check 2). The hook digests
     the command's words and the shim digests gh's argv, so only a word the shell
     passes through unchanged can bind a ticket. Quoting is not inspected: a
     quoted `$` refuses too, which fails closed (reforge pass 2, survivor 2)."""
-    return not (word.startswith("~") or any(ch in word for ch in "$`<>{}*?["))
+    return not (word.startswith("~") or any(ch in word for ch in "$`<>{}*?[\\\n"))
 
 
 def closes_and_merges(command: str) -> int:

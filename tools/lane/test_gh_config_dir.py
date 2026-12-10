@@ -54,8 +54,13 @@ lane_slots = false
 #: `gh api user` answers the slot's `login` file, only for its token if it has one (#1528).
 #: `gh auth token` answers as real gh does (harmonic-forge#1577 reforge pass 2): the env
 #: token, then hosts.yml's oauth_token, then a keyring login, modelled by a `keyring` file.
+#: Without `--hostname` it reads GH_HOST's host, as real gh does; the stub holds
+#: github.com credentials only (post-verdict check 2).
 STUB_GH = """#!/bin/sh
-if [ "$*" = "auth token" ]; then
+if [ "$*" = "auth token" ] && [ -n "$GH_HOST" ] && [ "$GH_HOST" != github.com ]; then
+  echo "no oauth token found for $GH_HOST" >&2; exit 1
+fi
+if [ "$*" = "auth token" ] || [ "$*" = "auth token --hostname github.com" ]; then
   [ -n "$GH_TOKEN" ] && { echo "$GH_TOKEN"; exit 0; }
   t=$(awk '/oauth_token:/ {print $2; exit}' "$GH_CONFIG_DIR/hosts.yml" 2>/dev/null)
   [ -n "$t" ] && { echo "$t"; exit 0; }
@@ -334,6 +339,10 @@ class GhConfigDir(unittest.TestCase):
         self.assertIn("auth logout -h github.com -u vitalharmony", err)
         self.assertIn("projects_token.py migrate vitalharmony-lane2", err)
         self.assertNotIn("gho_keyring", err)
+        _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
+                                  {"LANE": "2", "GH_HOST": "ghe.example.com"})
+        self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)  # post-verdict check 2: GH_HOST
+        self.assertIn("would be authenticated", err)
         slot = self.slot("harmonicarchitect")
         (slot / "token").write_text("hatok\n")
         (slot / "hosts.yml").write_text("github.com:\n    user: harmonicarchitect\n")

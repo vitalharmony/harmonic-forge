@@ -166,7 +166,11 @@ class Targets(unittest.TestCase):
                           "gh issue close 12 -R vitalharmony/hrse 2>/dev/null",
                           "gh issue close 12 -R vitalharmony/hrse --comment ~/done",
                           "gh issue close 12 -R vitalharmony/hrse --comment=review{ed,ing}",
-                          "gh issue close 12 -R vitalharmony/hrse --comment=done*"):
+                          "gh issue close 12 -R vitalharmony/hrse --comment=done*",
+                          # Post-verdict check 2: bash joins a backslash-newline
+                          # continuation, so the word the hook sees is not gh's.
+                          'gh issue close 12 -R vitalharmony/hrse --comment "done \\\n now"',
+                          "gh issue close 12 -R vitalharmony/hrse --comment done\\\nnow"):
             self.assertEqual(ct.targets(rewritten), [], rewritten)
             self.assertEqual(ct.closes_and_merges(rewritten), 1, rewritten)
 
