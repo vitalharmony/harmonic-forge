@@ -273,10 +273,14 @@ class ShimBashBypass(unittest.TestCase):
         self.assertEqual(done.returncode, 4, done.stderr)
         self.assertEqual(self.closes_sent(), [])
 
-    def test_gh_repo_disagreeing_with_repo_refuses(self):
+    def test_an_explicit_repo_wins_over_gh_repo(self):
+        """harmonic-forge#1577 reforge: -R overrides GH_REPO, as in gh itself, so the
+        gate decides the named repository and an inherited GH_REPO refuses nothing."""
         done = self.run_bash("gh issue close 5 -R o/r", INSPECTED, {"GH_REPO": "o/other"})
-        self.assertEqual(done.returncode, 4)
-        self.assertIn("disagree", done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(["issue", "close", "5", "-R", "o/r"], self.sent())
+        done = self.run_bash("gh issue close 5 -R o/r", UNINSPECTED, {"GH_REPO": "o/other"})
+        self.assertEqual(done.returncode, 4, done.stderr)
 
     def test_an_unreadable_label_refuses(self):
         """AC4: strict reads fail closed and name the read."""
@@ -397,7 +401,10 @@ class MergeGate(unittest.TestCase):
         self.pre, self.ph = pre, ph
         from unittest import mock
         self.mock = mock
-        env = mock.patch.dict(os.environ, {"GH_REPO": "", "GH_HOST": ""})
+        # harmonic-forge#1577: not a lane, so no consent ticket is required here
+        # (the ticket rule is tested in tools/hooks/test_consent_ticket.py).
+        env = mock.patch.dict(os.environ, {"GH_REPO": "", "GH_HOST": "", "LANE": "",
+                                           "GH_CONFIG_DIR": ""})
         env.start()
         self.addCleanup(env.stop)
         for target, name, value in ((pre, "issues_closed_by_pr", ["5"]), (pre, "_pr_head_sha", "a" * 40),

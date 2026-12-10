@@ -219,7 +219,7 @@ class LaneSlotToken(unittest.TestCase):
     def _env(self, env):
         base = {k: v for k, v in os.environ.items()
                 if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "GH_ACCT_HOME",
-                             "GH_SHIM_CALLER")}
+                             "GH_SHIM_CALLER", "LANE")}
         base["GH_ACCT_HOME"] = str(self.root)
         base.update(env)
         return base
@@ -280,24 +280,70 @@ class LaneSlotToken(unittest.TestCase):
             execv.assert_called_once()
             self.assertEqual(seen["exec"], "X" if key == "GH_TOKEN" else None, key)
 
-    def test_auth_is_never_modified(self):
+    def test_auth_login_logout_refresh_setup_git_are_never_modified(self):
         d = self._slot("vitalharmony-lane1", token="T1")
-        for argv in (["auth", "login", "--with-token"], ["auth", "token"]):
+        for argv in (["auth", "login", "--with-token"], ["auth", "logout"], ["auth", "refresh"],
+                     ["auth", "setup-git"], ["auth", "switch"], ["auth"]):
             code, seen, execv = self._main(argv, {"GH_CONFIG_DIR": str(d)})
             self.assertIsNone(code, argv)
             execv.assert_called_once()
             self.assertIsNone(seen["exec"], argv)
 
-    def test_other_slots_and_outside_dirs_are_unchanged(self):
-        dirs = [self._slot(n, token="T") for n in
-                ("vitalharmony", "harmonicarchitect", "vitalharmony-projects")]
-        dirs.append(self._slot("vitalharmony-lane1", token="T",
-                               root=Path(self._tmp.name) / "elsewhere"))
-        for d in dirs:
-            code, seen, execv = self._main(["pr", "view", "5"], {"GH_CONFIG_DIR": str(d)})
+    def test_auth_token_and_git_credential_are_served(self):
+        # harmonic-forge#1577 AC3 / TC3.
+        d = self._slot("vitalharmony-lane1", token="T1")
+        for argv in (["auth", "token"], ["auth", "git-credential", "get"]):
+            code, seen, _ = self._main(argv, {"GH_CONFIG_DIR": str(d), "LANE": "1"})
+            self.assertIsNone(code, argv)
+            self.assertEqual(seen["exec"], "T1", argv)
+
+    def test_a_non_lane_slot_with_a_token_file_is_served_outside_a_lane(self):
+        # harmonic-forge#1577 AC3 / TC3: bare `token` file first.
+        for name in ("vitalharmony", "harmonicarchitect"):
+            d = self._slot(name, token="HOSTS")
+            (d / "token").write_text("BARE\n", encoding="utf-8")
+            code, seen, _ = self._main(["pr", "view", "5"], {"GH_CONFIG_DIR": str(d)})
+            self.assertIsNone(code, name)
+            self.assertEqual(seen["exec"], "BARE", name)
+
+    def test_a_non_lane_slot_with_no_token_file_is_left_to_gh(self):
+        d = self._slot("vitalharmony")
+        code, seen, _ = self._main(["pr", "view", "5"], {"GH_CONFIG_DIR": str(d)})
+        self.assertIsNone(code)
+        self.assertIsNone(seen["exec"])
+
+    def test_the_projects_slot_is_never_served(self):
+        # harmonic-forge#1577 AC3 / TC6.
+        d = self._slot("vitalharmony-projects", token="ADMIN")
+        for env in ({}, {"LANE": "2"}):
+            with mock.patch("sys.stderr"):
+                code, seen, execv = self._main(["pr", "view", "5"], {"GH_CONFIG_DIR": str(d), **env})
+            self.assertEqual(code, 4, env)
+            execv.assert_not_called()
+
+    def test_a_lane_serves_only_its_own_vitalharmony_slot(self):
+        # harmonic-forge#1577 AC3 / TC6: LANE=2 refuses lane1 and the bare slot,
+        # serves its own, and serves another account's slot (gh-as harmonicarchitect).
+        own = self._slot("vitalharmony-lane2", token="T2")
+        other = self._slot("vitalharmony-lane1", token="T1")
+        bare = self._slot("vitalharmony", token="ADMINISH")
+        ha = self._slot("harmonicarchitect", token="HA")
+        for d in (other, bare):
+            with mock.patch("sys.stderr"):
+                code, _, execv = self._main(["pr", "view", "5"], {"GH_CONFIG_DIR": str(d), "LANE": "2"})
+            self.assertEqual(code, 4, d)
+            execv.assert_not_called()
+        for d, want in ((own, "T2"), (ha, "HA")):
+            code, seen, _ = self._main(["pr", "view", "5"], {"GH_CONFIG_DIR": str(d), "LANE": "2"})
             self.assertIsNone(code, d)
-            execv.assert_called_once()
-            self.assertIsNone(seen["exec"], d)
+            self.assertEqual(seen["exec"], want, d)
+
+    def test_a_slot_outside_the_accounts_root_is_unchanged(self):
+        d = self._slot("vitalharmony-lane1", token="T", root=Path(self._tmp.name) / "elsewhere")
+        code, seen, execv = self._main(["pr", "view", "5"], {"GH_CONFIG_DIR": str(d)})
+        self.assertIsNone(code)
+        execv.assert_called_once()
+        self.assertIsNone(seen["exec"])
 
     def test_an_error_identifying_the_slot_fails_open(self):
         shim = _load_shim()

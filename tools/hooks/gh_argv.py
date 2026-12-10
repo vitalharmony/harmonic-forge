@@ -240,23 +240,22 @@ def _host_ok(host: str | None) -> bool:
 
 
 def _resolve_repo(parsed: Parsed, env: dict) -> tuple[str | None, str | None]:
-    """(repo or None, refusal or None) from -R/--repo, GH_REPO and GH_HOST."""
+    """(repo or None, refusal or None) from -R/--repo, GH_REPO and GH_HOST.
+
+    `-R`/`--repo` wins over GH_REPO, as in gh itself (cmdutil's repo override
+    reads GH_REPO only when the flag is empty), so an inherited GH_REPO never
+    refuses a call that names its repository (harmonic-forge#1577 reforge)."""
     gh_host = (env.get("GH_HOST") or "").strip()
     if gh_host and not _host_ok(gh_host):
         return None, f"GH_HOST={gh_host} names another host; the gate checks github.com only"
     flag = parsed.last("--repo")
-    env_repo = (env.get("GH_REPO") or "").strip()
-    repo = None
-    for source in (flag, env_repo):
-        if not source:
-            continue
-        host, slug = _repo_arg(source)
-        if not _host_ok(host):
-            return None, f"repository {source!r} is on another host; the gate checks github.com only"
-        if repo and repo.lower() != slug.lower():
-            return None, f"GH_REPO={env_repo} and --repo {flag} disagree"
-        repo = repo or slug
-    return repo, None
+    source = flag or (env.get("GH_REPO") or "").strip()
+    if not source:
+        return None, None
+    host, slug = _repo_arg(source)
+    if not _host_ok(host):
+        return None, f"repository {source!r} is on another host; the gate checks github.com only"
+    return slug, None
 
 
 def _bind_positional(value: str, url_pattern: re.Pattern[str]) -> tuple[str | None, str] | None:

@@ -3,6 +3,10 @@ Description=Harmonic Forge: remove implementation worktrees whose issue has clos
 
 [Service]
 Type=oneshot
+# harmonic-forge#1577: gh is the PATH shim, which supplies the slot's file token; the
+# real /usr/bin/gh alone is unauthenticated (no keyring login, no token in the env).
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GH_CONFIG_DIR=%h/.config/gh-accounts/vitalharmony
 ExecStart=/usr/bin/python3 %h/harmonic-forge/tools/worktree/worktree_gc.py --execute
 StandardOutput=append:%h/Harmonic_Projects/logs/forge-worktree-gc.log
 StandardError=append:%h/Harmonic_Projects/logs/forge-worktree-gc.log

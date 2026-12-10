@@ -52,9 +52,24 @@ lane_slots = false
 lane_slots = false
 """
 #: `gh api user` answers the slot's `login` file, only for its token if it has one (#1528).
+#: `gh auth token` answers as real gh does (harmonic-forge#1577 reforge pass 2): the env
+#: token, then hosts.yml's oauth_token, then a keyring login, modelled by a `keyring` file.
+#: Without `--hostname` it reads GH_HOST's host, as real gh does; the stub holds
+#: github.com credentials only (post-verdict check 2).
 STUB_GH = """#!/bin/sh
+if [ "$*" = "auth token" ] && [ -n "$GH_HOST" ] && [ "$GH_HOST" != github.com ]; then
+  echo "no oauth token found for $GH_HOST" >&2; exit 1
+fi
+if [ "$*" = "auth token" ] || [ "$*" = "auth token --hostname github.com" ]; then
+  [ -n "$GH_TOKEN" ] && { echo "$GH_TOKEN"; exit 0; }
+  t=$(awk '/oauth_token:/ {print $2; exit}' "$GH_CONFIG_DIR/hosts.yml" 2>/dev/null)
+  [ -n "$t" ] && { echo "$t"; exit 0; }
+  [ -s "$GH_CONFIG_DIR/keyring" ] && { cat "$GH_CONFIG_DIR/keyring"; exit 0; }
+  echo "no oauth token found for github.com" >&2; exit 1
+fi
 [ "$*" = "api user --jq .login" ] || exit 1
-tok=$(awk '/oauth_token:/ {print $2; exit}' "$GH_CONFIG_DIR/hosts.yml" 2>/dev/null)
+tok=$(tr -d '[:space:]' < "$GH_CONFIG_DIR/token" 2>/dev/null)
+[ -n "$tok" ] || tok=$(awk '/oauth_token:/ {print $2; exit}' "$GH_CONFIG_DIR/hosts.yml" 2>/dev/null)
 [ -z "$tok" ] || [ "$GH_TOKEN" = "$tok" ] || exit 1
 cat "$GH_CONFIG_DIR/login" 2>/dev/null || exit 1
 """
@@ -88,16 +103,20 @@ class GhConfigDir(unittest.TestCase):
             (path / "hosts.yml").write_text(f"github.com:\n    oauth_token: {token}\n")
         return path
 
-    def launch(self, origin: str | None, extra_env: dict[str, str] | None = None) -> tuple[int, str, str]:
+    def launch(self, origin: str | None, extra_env: dict[str, str] | None = None,
+               *, github_token: bool = False) -> tuple[int, str, str]:
         repo = self.root / f"repo{len(list(self.root.iterdir()))}"
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         if origin is not None:
             subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", origin], check=True)
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.root),
                "GH_ACCT_HOME": str(self.slots), **(extra_env or {})}
+        # With `github_token`, the line also reports GITHUB_TOKEN (`gtok=`), the
+        # second token variable AC1 covers (reforge, pass 2 survivor 7).
+        line = 'echo "rc=$rc dir=${GH_CONFIG_DIR:-UNSET} tok=${GH_TOKEN:-UNSET}'
+        line += ' gtok=${GITHUB_TOKEN:-UNSET}"' if github_token else '"'
         proc = subprocess.run(
-            ["bash", "-c", f'target="{repo}"; source "{self.script}"; rc=$?; '
-                           'echo "rc=$rc dir=${GH_CONFIG_DIR:-UNSET} tok=${GH_TOKEN:-UNSET}"'],
+            ["bash", "-c", f'target="{repo}"; source "{self.script}"; rc=$?; {line}'],
             capture_output=True, text=True, env=env)
         return proc.returncode, proc.stdout.strip(), proc.stderr
 
@@ -258,12 +277,88 @@ class GhConfigDir(unittest.TestCase):
         _, out, err = self.launch("https://github.com/vitalharmony/hrse.git")
         self.assertEqual(out, f"rc=0 dir={self.slots / 'vitalharmony'} tok=UNSET", err)
 
-    # TC4: [accounts.vitalharmony] lane_slots = true, LANE=2: the lane slot and its token.
-    def test_a_lane_slots_account_in_a_lane_exports_the_lane_slot_and_token(self) -> None:
+    # TC4: [accounts.vitalharmony] lane_slots = true, LANE=2: the lane slot, probed with
+    # its token. harmonic-forge#1577 AC1 / TC1: the session exports no token at all.
+    def test_a_lane_slots_account_in_a_lane_exports_the_lane_slot_and_no_token(self) -> None:
+        lane = self.slot("vitalharmony-lane2")
+        (lane / "token").write_text("lane2tok\n")
+        (lane / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
+        _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
+                                  {"LANE": "2", "GH_TOKEN": "inherited", "GITHUB_TOKEN": "inherited"},
+                                  github_token=True)
+        self.assertEqual(out, f"rc=0 dir={lane} tok=UNSET gtok=UNSET", err)
+        self.assertNotIn("oauth_token", (lane / "hosts.yml").read_text())
+
+    # Reforge, pass 2 survivor 4 and X1: a slot account (lane_slots = false) in a
+    # lane obeys the lane-slot rule, so a gh that skips the shim is unauthenticated.
+    def test_a_slot_account_in_a_lane_refuses_a_hosts_yml_token(self) -> None:
+        slot = self.slot("harmonicarchitect", token="hatok")
+        _, out, err = self.launch("https://github.com/kenekted/kenekted-ai.git",
+                                  {"LANE": "2", "GITHUB_TOKEN": "inherited"}, github_token=True)
+        self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)
+        self.assertIn("would be authenticated", err)
+        self.assertIn("projects_token.py migrate harmonicarchitect", err)
+        self.assertNotIn("hatok", err)
+        # Control: the same slot migrated launches, probed with its bare token, and
+        # exports neither token variable.
+        (slot / "hosts.yml").write_text("github.com:\n    user: harmonicarchitect\n")
+        (slot / "token").write_text("hatok\n")
+        _, out, err = self.launch("https://github.com/kenekted/kenekted-ai.git",
+                                  {"LANE": "2", "GITHUB_TOKEN": "inherited"}, github_token=True)
+        self.assertEqual(out, f"rc=0 dir={slot} tok=UNSET gtok=UNSET", err)
+
+    def test_a_slot_account_in_a_lane_with_no_token_file_refuses(self) -> None:
+        _, out, err = self.launch("https://github.com/kenekted/kenekted-ai.git", {"LANE": "1"})
+        self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)
+        self.assertIn("no token in", err)
+
+    def test_a_lane_slot_whose_hosts_yml_holds_a_token_refuses(self) -> None:
+        """harmonic-forge#1577 pass 1 (AC1, AC2): a never-migrated or re-logged-in
+        slot would authenticate a gh that skips the shim, so the launch refuses."""
         lane = self.slot("vitalharmony-lane2", token="lane2tok")
+        (lane / "token").write_text("lane2tok\n")
+        _, out, err = self.launch("https://github.com/vitalharmony/hrse.git", {"LANE": "2"})
+        self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)
+        self.assertIn("would be authenticated", err)
+        self.assertIn("projects_token.py migrate vitalharmony-lane2", err)
+        self.assertNotIn("lane2tok", err)
+
+    def test_a_keyring_login_for_the_slot_user_refuses(self) -> None:
+        """harmonic-forge#1577 reforge pass 2, survivor 3 (AC2): a migrated slot
+        whose user has a keyring login (`gh-as --init` with default storage, or a
+        default `gh auth login`) authenticates a gh that skips the shim, so the
+        launch refuses, though hosts.yml holds no oauth_token, in both lane branches."""
+        lane = self.slot("vitalharmony-lane2")
+        (lane / "token").write_text("lane2bare\n")
+        (lane / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
+        (lane / "keyring").write_text("gho_keyring\n")
         _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
                                   {"LANE": "2", "GH_TOKEN": "inherited"})
-        self.assertEqual(out, f"rc=0 dir={lane} tok=lane2tok", err)
+        self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)
+        self.assertIn("would be authenticated", err)
+        self.assertIn("auth logout -h github.com -u vitalharmony", err)
+        self.assertIn("projects_token.py migrate vitalharmony-lane2", err)
+        self.assertNotIn("gho_keyring", err)
+        _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
+                                  {"LANE": "2", "GH_HOST": "ghe.example.com"})
+        self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)  # post-verdict check 2: GH_HOST
+        self.assertIn("would be authenticated", err)
+        slot = self.slot("harmonicarchitect")
+        (slot / "token").write_text("hatok\n")
+        (slot / "hosts.yml").write_text("github.com:\n    user: harmonicarchitect\n")
+        (slot / "keyring").write_text("gho_keyring\n")
+        _, out, err = self.launch("https://github.com/kenekted/kenekted-ai.git", {"LANE": "1"})
+        self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)
+        self.assertIn("would be authenticated", err)
+
+    def test_launcher_exports_no_token_for_a_migrated_lane_slot(self) -> None:
+        """harmonic-forge#1577 AC1/AC6: a slot whose token is in its bare `token`
+        file is probed with that token and exports only GH_CONFIG_DIR."""
+        lane = self.slot("vitalharmony-lane2")
+        (lane / "token").write_text("lane2bare\n")
+        (lane / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
+        _, out, err = self.launch("https://github.com/vitalharmony/hrse.git", {"LANE": "2"})
+        self.assertEqual(out, f"rc=0 dir={lane} tok=UNSET", err)
 
     def test_a_lane_slot_with_no_token_refuses(self) -> None:
         self.slot("vitalharmony-lane2")
@@ -289,11 +384,12 @@ class GhConfigDir(unittest.TestCase):
                                           {"LANE": "2", "GH_TOKEN": "inherited"})
                 self.assertTrue(out.startswith("rc=1 dir=UNSET"), out)
                 self.assertNotIn("ambient", err)
-        lane = self.slot("vitalharmony-lane2", token="lane2tok")
+        lane = self.slot("vitalharmony-lane2")
+        (lane / "token").write_text("lane2tok\n")  # migrated (harmonic-forge#1577)
         manifest.write_text(MANIFEST.replace("[accounts.vitalharmony]", "[accounts.VitalHarmony]"))
         _, out, err = self.launch("https://github.com/vitalharmony/hrse.git",
                                   {"LANE": "2", "GH_TOKEN": "inherited"})
-        self.assertEqual(out, f"rc=0 dir={lane} tok=lane2tok", err)
+        self.assertEqual(out, f"rc=0 dir={lane} tok=UNSET", err)
 
 
 if __name__ == "__main__":

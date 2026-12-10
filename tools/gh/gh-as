@@ -18,10 +18,15 @@
 # Accounts live in $GH_ACCT_HOME (default ~/.config/gh-accounts/<account>).
 #
 # A lane slot (vitalharmony-lane<N>, harmonic-forge#1396) is not set up with
-# --init: its token lives in the slot's own hosts.yml as `oauth_token:`, and
-# gh-as never falls back to the keyring for it. Store a lane's token with
+# --init: its token lives in the slot's own bare `token` file (or, before
+# `projects_token.py migrate`, hosts.yml's `oauth_token:`), and gh-as never falls
+# back to the keyring for it. Store a lane's token with
 # `gh auth login --with-token --insecure-storage`, run with GH_CONFIG_DIR set
-# to the slot directory and GH_TOKEN unset.
+# to the slot directory and GH_TOKEN unset, then `projects_token.py migrate <slot>`.
+#
+# harmonic-forge#1577: the command runs with GH_CONFIG_DIR set and NO token in
+# its environment; the gh shim supplies the slot's token, so a gh that skips the
+# shim is unauthenticated. gh-as's own identity probes pass the token inline.
 
 set -euo pipefail
 
@@ -33,8 +38,17 @@ ACCT_HOME="${GH_ACCT_HOME:-$HOME/.config/gh-accounts}"
 # identity probe below and the exec. Cleared once, before either.
 unset GH_TOKEN GITHUB_TOKEN
 
+# harmonic-forge#1577 AC6: a slot's file token, bare `token` file first, then
+# hosts.yml's oauth_token (projects_token.slot_token semantics).
+file_token() {
+  local t=""
+  if [ -f "$1/token" ]; then t="$(tr -d '[:space:]' < "$1/token" 2>/dev/null || true)"; fi
+  if [ -z "$t" ]; then t="$(awk '/^[[:space:]]*oauth_token:/ {print $2; exit}' "$1/hosts.yml" 2>/dev/null || true)"; fi
+  printf '%s' "$t"
+}
+
 usage() {
-  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-1}"
 }
 
@@ -48,7 +62,7 @@ case "$1" in
         [ -d "$d" ] || continue
         acct="$(basename "$d")"
         # harmonic-forge#1396: the slot's own file token, never the keyring's.
-        tok="$(awk '/^[[:space:]]*oauth_token:/ {print $2; exit}' "$d/hosts.yml" 2>/dev/null || true)"
+        tok="$(file_token "$d")"
         if [ -n "$tok" ]; then
           who="$(GH_TOKEN="$tok" GH_CONFIG_DIR="$d" gh api user --jq .login 2>/dev/null || echo '(not authenticated)')"
           src="file"
@@ -70,8 +84,12 @@ case "$1" in
     chmod 700 "$ACCT_HOME" "$dir"
     echo "Authenticating '$acct' into $dir"
     echo "Choose the '$acct' account when prompted."
-    GH_CONFIG_DIR="$dir" gh auth login --hostname github.com --git-protocol https --web
-    actual="$(GH_CONFIG_DIR="$dir" gh api user --jq .login)"
+    # harmonic-forge#1577 reforge pass 2, survivor 3: store the token in hosts.yml,
+    # never the shared keyring (a keyring login authenticates a gh that skips the
+    # shim), then move it to the slot's bare 0600 `token` file.
+    GH_CONFIG_DIR="$dir" gh auth login --hostname github.com --git-protocol https --web --insecure-storage
+    python3 "$(dirname "$(readlink -f "$0")")/projects_token.py" migrate "$acct" || exit 1
+    actual="$(GH_TOKEN="$(tr -d '[:space:]' < "$dir/token")" GH_CONFIG_DIR="$dir" gh api user --jq .login)"
     if [ "$actual" != "$acct" ]; then
       echo "WARNING: authenticated as '$actual', but this slot is named '$acct'." >&2
       echo "Re-run --init and pick the right account, or use '$actual' as the name." >&2
@@ -97,7 +115,7 @@ dir="$ACCT_HOME/$slot"
 # harmonic-forge#1425: a lane slot's message names the slot and points at
 # --help; it prints no shell command (three preclose findings in a row were the
 # printed command failing in some shell or path).
-lane_help="Lane slot '$slot' keeps its own token in its hosts.yml; see: gh-as --help"
+lane_help="Lane slot '$slot' keeps its own token in its slot files; see: gh-as --help"
 if [ ! -d "$dir" ]; then
   echo "gh-as: no config for account '$acct' (slot '$slot')." >&2
   [ "$lane_slot" = 1 ] && echo "A lane never falls back to the shared slot (harmonic-forge#1396)." >&2
@@ -115,15 +133,21 @@ fi
 # slot's hosts.yml, and every vitalharmony slot logs in as the same user, so
 # GH_CONFIG_DIR alone resolves to the keyring's (admin) token. A slot whose
 # file holds a token passes it explicitly; a lane slot without one refuses.
-slot_token="$(awk '/^[[:space:]]*oauth_token:/ {print $2; exit}' "$dir/hosts.yml" 2>/dev/null || true)"
-if [ -n "$slot_token" ]; then
-  export GH_TOKEN="$slot_token"
-elif [ "$lane_slot" = 1 ]; then
-  echo "gh-as: lane slot '$slot' has no token in $dir/hosts.yml; refusing rather than using the keyring." >&2
+# harmonic-forge#1577: the token is passed inline to gh-as's own calls (slot_gh)
+# and never exported to the command it runs.
+slot_token="$(file_token "$dir")"
+if [ -z "$slot_token" ] && [ "$lane_slot" = 1 ]; then
+  echo "gh-as: lane slot '$slot' has no token in $dir (token file or hosts.yml); refusing rather than using the keyring." >&2
   echo "$lane_help" >&2
   exit 1
 fi
-unset slot_token
+slot_gh() {
+  if [ -n "$slot_token" ]; then
+    GH_TOKEN="$slot_token" GH_CONFIG_DIR="$dir" gh "$@"
+  else
+    GH_CONFIG_DIR="$dir" gh "$@"
+  fi
+}
 
 # harmonic-forge#957: a probe that succeeded under the slot's CURRENT token is
 # remembered for GH_AS_IDENTITY_TTL seconds (default 900; 0 disables), keyed by
@@ -135,7 +159,7 @@ case "$ttl" in ''|*[!0-9]*) ttl=900 ;; esac
 memo="$dir/.identity-memo"
 fp=""
 if [ "$ttl" -gt 0 ]; then
-  fp="$(GH_CONFIG_DIR="$dir" gh auth token 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1 || true)"
+  fp="$(slot_gh auth token 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1 || true)"
   # An empty token hashes to this; treat it as unreadable (AC3).
   [ "$fp" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ] && fp=""
 fi
@@ -147,6 +171,7 @@ if [ -n "$fp" ] && [ -f "$memo" ]; then
   case "${m_time:-}" in ''|*[!0-9]*) m_time="" ;; esac
   if [ "${m_fp:-}" = "$fp" ] && [ "${m_acct:-}" = "$acct" ] \
      && [ -n "$m_time" ] && [ $((now - m_time)) -lt "$ttl" ] && [ $((now - m_time)) -ge 0 ]; then
+    unset slot_token
     export GH_CONFIG_DIR="$dir"
     exec "$@"
   fi
@@ -156,7 +181,7 @@ fi
 # run against the wrong identity because a token was replaced out of band.
 # A probe that exits nonzero is a failed probe, whatever it printed (preclose
 # cross-family check).
-if ! actual="$(GH_CONFIG_DIR="$dir" gh api user --jq .login 2>/dev/null)"; then
+if ! actual="$(slot_gh api user --jq .login 2>/dev/null)"; then
   actual=""
 fi
 if [ -z "$actual" ]; then
@@ -176,7 +201,7 @@ fi
 # Remember only if the token is still the one fingerprinted before the probe,
 # so one token's hash can never be tied to another token's login (pass 1).
 if [ -n "$fp" ]; then
-  fp_after="$(GH_CONFIG_DIR="$dir" gh auth token 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1 || true)"
+  fp_after="$(slot_gh auth token 2>/dev/null | sha256sum 2>/dev/null | cut -d' ' -f1 || true)"
   if [ "$fp_after" != "$fp" ]; then
     # The token changed during verification, so the command would run under a
     # token nobody probed: refuse (fails closed; preclose cross-family check).
@@ -190,5 +215,6 @@ if [ -n "$fp" ]; then
     && chmod 600 "$tmp" && mv -f "$tmp" "$memo" || rm -f "${tmp:-}"
 fi
 
+unset slot_token
 export GH_CONFIG_DIR="$dir"
 exec "$@"

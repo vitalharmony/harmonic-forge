@@ -179,7 +179,15 @@ LANE_SLOT_MISSING_TOKEN = "lane-slot-has-no-token-harmonic-forge-1396"
 
 
 def _hosts_file_token(slot: Path) -> str:
-    """The `oauth_token` a `--insecure-storage` login wrote to the slot's hosts.yml."""
+    """The slot's file token: its bare `token` file first (harmonic-forge#1577 AC6,
+    `projects_token.slot_token` semantics, written by `projects_token.py migrate`),
+    else the `oauth_token` a `--insecure-storage` login wrote to its hosts.yml."""
+    try:
+        bare = (slot / "token").read_text(encoding="utf-8").strip()
+        if bare:
+            return bare
+    except (OSError, ValueError):
+        pass
     try:
         for line in (slot / "hosts.yml").read_text(encoding="utf-8").splitlines():
             match = re.match(r"\s*oauth_token:\s*(\S+)", line)
@@ -294,8 +302,8 @@ def apply_project_identity(repo: str, path: Path | None = None) -> str:
     slot, lane_token = manifest_slots.selection(account, os.environ.get("LANE"), path)
     if lane_token == "":
         raise SystemExit(
-            f"identity: lane {os.environ.get('LANE')} has no token in {slot}/hosts.yml; refusing to "
-            f"fall back to the shared {account} slot (harmonic-forge#1470)")
+            f"identity: lane {os.environ.get('LANE')} has no token in {slot} (its token file "
+            f"or hosts.yml); refusing to fall back to the shared {account} slot (harmonic-forge#1470)")
     os.environ["GH_CONFIG_DIR"] = str(slot)
     for var in STRIPPED_TOKEN_VARS:
         os.environ.pop(var, None)

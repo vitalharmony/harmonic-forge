@@ -674,10 +674,11 @@ class RegistryIntegrity(unittest.TestCase):
 # TC4 -- LANE and LANE_AGENT reach the child and cannot be set by passthrough
 # ---------------------------------------------------------------------------
 class LaneSlotCredential(unittest.TestCase):
-    """harmonic-forge#1396 AC4: a lane launches only on its own slot's token,
-    passed as GH_TOKEN, and refuses rather than falling back to the shared slot."""
+    """harmonic-forge#1396 AC4: a lane launches only on its own slot's token, and
+    refuses rather than falling back to the shared slot. harmonic-forge#1577 AC1:
+    the token is checked at launch but never reaches the agent's environment."""
 
-    def test_each_lane_exports_its_own_slot_and_token(self):
+    def test_each_lane_exports_its_own_slot_and_no_token(self):
         with _FixtureTree() as tree:
             for lane in ("1", "2", "3"):
                 with self.subTest(lane=lane):
@@ -685,8 +686,8 @@ class LaneSlotCredential(unittest.TestCase):
                     self.assertTrue(cell["launched"], cell.get("stderr"))
                     self.assertEqual(cell["env"]["GH_CONFIG_DIR"],
                                      str(tree.home / ".config" / "gh-accounts" / f"vitalharmony-lane{lane}"))
-                    # Preclose pass 1 (test-honesty): the token itself reaches the agent.
-                    self.assertEqual(cell["env"]["GH_TOKEN"], bc.FIXTURE_LANE_TOKENS[lane])
+                    # harmonic-forge#1577 AC1 / kill check 1: no token reaches the agent.
+                    self.assertIsNone(cell["env"]["GH_TOKEN"])
 
     def test_a_missing_or_bad_lane_token_refuses_and_launches_nothing(self):
         for damage in ("no-slot", "no-token", "bad-token"):
@@ -695,10 +696,9 @@ class LaneSlotCredential(unittest.TestCase):
                 if damage == "no-slot":
                     shutil.rmtree(slot)
                 elif damage == "no-token":
-                    (slot / "hosts.yml").write_text("github.com:\n    user: vitalharmony\n")
+                    (slot / "token").unlink()
                 else:
-                    (slot / "hosts.yml").write_text(
-                        "github.com:\n    users:\n        vitalharmony:\n            oauth_token: wrong\n")
+                    (slot / "token").write_text("wrong\n")
                 cell = tree.run("1", [], LANE_CLI="claude")
                 self.assertFalse(cell["launched"])
                 self.assertIn("harmonic-forge#1396", cell.get("stderr", ""))

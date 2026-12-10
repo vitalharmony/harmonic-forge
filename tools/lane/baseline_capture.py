@@ -200,14 +200,16 @@ echo "gh stub: unexpected call: $*" >&2; exit 1
 
 
 def write_lane_slots(home: Path) -> None:
-    """Each lane's `vitalharmony-lane<N>` slot with its fixture token in
-    hosts.yml, as `gh auth login --insecure-storage` writes it (harmonic-forge#1396)."""
+    """Each lane's `vitalharmony-lane<N>` slot as `projects_token.py migrate`
+    leaves it: the fixture token in the bare `token` file (0600) and none in
+    hosts.yml, which the launcher refuses (harmonic-forge#1396, #1577)."""
     for lane, token in FIXTURE_LANE_TOKENS.items():
         slot = home / ".config" / "gh-accounts" / f"vitalharmony-lane{lane}"
         slot.mkdir(parents=True, exist_ok=True)
-        (slot / "hosts.yml").write_text(
-            "github.com:\n    users:\n        vitalharmony:\n"
-            f"            oauth_token: {token}\n    user: vitalharmony\n")
+        (slot / "hosts.yml").write_text("github.com:\n    git_protocol: https\n")
+        bare = slot / "token"
+        bare.write_text(f"{token}\n")
+        bare.chmod(0o600)
 
 
 def build_fixture_tree(
@@ -539,10 +541,12 @@ def _apply_declared_deltas(cell: dict, agent: str, key: str | None = None) -> di
     if lane_env in ("1", "2", "3") and \
             updated["env"].get("GH_CONFIG_DIR") == "<HOME>/.config/gh-accounts/vitalharmony":
         updated["env"]["GH_CONFIG_DIR"] = f"<HOME>/.config/gh-accounts/vitalharmony-lane{lane_env}"
-    # harmonic-forge#1396 preclose pass 1: the lane token itself reaches the
-    # agent, as GH_TOKEN (the baseline captured no GH_TOKEN, so it is null there).
-    if lane_env in ("1", "2", "3") and updated["env"].get("GH_TOKEN") is None:
-        updated["env"]["GH_TOKEN"] = FIXTURE_LANE_TOKENS[lane_env]
+    # harmonic-forge#1577 AC1: the lane token no longer reaches the agent (it did
+    # as GH_TOKEN under #1396); the session carries GH_CONFIG_DIR alone, so
+    # GH_TOKEN is null. The fixture predates GH_TOKEN as a captured key, so the
+    # key is written here, explicitly unset, rather than left absent.
+    if lane_env in ("1", "2", "3"):
+        updated["env"]["GH_TOKEN"] = None
     updated["argv"] = [
         arg.replace("Claude Code", AGENT_DISPLAY[agent])
         if arg.startswith("--why=") else arg

@@ -26,6 +26,7 @@ call fails, also asks on a covered command.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -89,6 +90,13 @@ def _gate(unarmable: _Unarmable | None) -> None:
     except Exception:
         return  # can't even read the payload -- nothing to classify, stay silent
 
+    # harmonic-forge#1577 reforge pass 1 fixes: a ticket lives for one Bash call.
+    # Void what this session's earlier calls minted before anything else, so a
+    # ticket left by a call a sibling hook denied, or an ask the operator
+    # declined, is gone before this call (an unhookable `$G` spelling) runs.
+    session = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
+    _void_earlier_tickets(session)
+
     if payload.get("tool_name") != "Bash":
         return
     command = (payload.get("tool_input") or {}).get("command", "")
@@ -103,7 +111,75 @@ def _gate(unarmable: _Unarmable | None) -> None:
             detail=f"the overlay refusal could not be imported or armed ({unarmable.error})"))
         return
     decision, reason = result
+    if decision in ("allow", "ask"):
+        unmintable = _unmintable(command)
+        if unmintable:
+            _emit("deny", unmintable)
+            return
+        if not _mint_tickets(command, session) and _in_lane():
+            # Post-verdict check: a ticket that could not be written leaves the
+            # shim nothing to spend, so the operator is never asked about it.
+            _emit("deny", DENY_UNMINTABLE)
+            return
     _emit(decision, reason)
+
+
+def _in_lane() -> bool:
+    try:
+        import consent_ticket  # noqa: PLC0415
+        return consent_ticket.required(dict(os.environ))
+    except Exception:  # noqa: BLE001 - cannot tell: treat as a lane, which denies
+        return True
+
+
+#: harmonic-forge#1577 reforge pass 2, survivor 2: never ask the operator to approve
+#: a lane close or merge the shim will refuse for want of a ticket.
+DENY_UNMINTABLE = (
+    "In a lane, a close or merge runs only as a consent ticket this hook mints, and it "
+    "mints one only for a `gh issue close N -R owner/repo` or `gh pr merge N -R owner/repo` "
+    "written with literal values: no `$...`, `$(...)`, backtick, `~` or redirection, in "
+    "its own Bash call (harmonic-forge#1577). Retype it that way.")
+
+
+def _unmintable(command: str) -> str | None:
+    """The deny reason when this process is in a lane and some close or merge in
+    `command` would mint no ticket; None otherwise. A failure to tell denies,
+    which the operator answers by retyping, never by approving a refused call."""
+    try:
+        import consent_ticket  # noqa: PLC0415
+        if not consent_ticket.required(dict(os.environ)):
+            return None
+        wanted = max(1, consent_ticket.closes_and_merges(command))
+        return DENY_UNMINTABLE if len(consent_ticket.targets(command)) < wanted else None
+    except Exception:  # noqa: BLE001 - a lane close or merge with no ticket fails closed
+        return DENY_UNMINTABLE
+
+
+def _void_earlier_tickets(session: str) -> None:
+    """Best effort: a failure leaves earlier tickets to their TTL (residual b's
+    window), never changes this call's decision."""
+    try:
+        import consent_ticket  # noqa: PLC0415
+        consent_ticket.void_session(session)
+    except Exception:  # noqa: BLE001 - never crash the hook on the ticket store
+        pass
+
+
+def _mint_tickets(command: str, session: str) -> bool:
+    """harmonic-forge#1577 AC5: one single-use consent ticket per close or merge
+    target this command names (a literal number and `-R owner/repo`), bound to
+    that segment's exact gh argv, so the gh shim can run exactly the close or
+    merge this hook allowed or asked about. Never on deny. Returns False when
+    a ticket could not be written, which in a lane turns the decision into a
+    deny (post-verdict check). The key is the command's words; `session` only
+    scopes the next call's voiding."""
+    try:
+        import consent_ticket  # noqa: PLC0415
+        for repo, number, kind, argv in consent_ticket.targets(command):
+            consent_ticket.mint(repo, number, kind, argv, session=session)
+    except Exception:  # noqa: BLE001 - a ticket is optional here; its absence fails closed later
+        return False
+    return True
 
 
 if __name__ == "__main__":

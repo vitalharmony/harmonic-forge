@@ -111,6 +111,14 @@ class CheckIdentityTests(IdentityBase):
         self.assertEqual(check.status, fi.FAIL)
         self.assertIn("authenticates as someoneelse", check.detail)
 
+    def test_the_expected_helper_is_the_slot_credential_helper(self) -> None:
+        """harmonic-forge#1577 AC4: never `gh auth git-credential`, which needs a
+        token in the environment; the helper reads the slot's file token itself."""
+        line = fi.expected_helper(Path("/s/vitalharmony"))
+        self.assertTrue(line.startswith("!/"), line)
+        self.assertTrue(line.endswith("/tools/gh/slot_credential_helper /s/vitalharmony"), line)
+        self.assertNotIn("git-credential", line)
+
     def test_a_missing_helper_fails_and_shows_what_git_will_use(self) -> None:
         """With nothing local, git consults the GLOBAL helper: that is what the
         report must show, not "(none)"."""
@@ -208,6 +216,93 @@ class ApplyIdentityTests(IdentityBase):
         self.assertEqual(fi.apply_identity(self.project(path=None), fo.Check), [])
 
 
+class GlobalHelperTests(IdentityBase):
+    """harmonic-forge#1577 reforge, X3: the unpinned slot helper replaces
+    `!/usr/bin/gh auth git-credential` as the only global github.com helper, so a
+    fresh clone with no per-repo helper never reaches the real gh's credential."""
+
+    def global_helpers(self) -> list[str]:
+        out = subprocess.run(["git", "config", "--global", "--get-all", fi.HELPER_KEY],
+                             capture_output=True, text=True).stdout
+        return out.split("\n")[:-1]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.real_global_account = fi.global_account
+        patch = mock.patch.object(fi, "global_account", return_value="acct")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def default_slot(self, token: str | None = "github_pat_DEFAULT") -> Path:
+        slot = self.slots / "acct"
+        slot.mkdir(parents=True, exist_ok=True)
+        if token:
+            (slot / "token").write_text(token + "\n")
+        return slot
+
+    def test_replaces_the_real_gh_helper_and_a_fresh_clone_consults_only_it(self) -> None:
+        self.default_slot()
+        done = fi.apply_global_helper(fo.Check)
+        self.assertEqual([c.status for c in done], [fi.OK], done)
+        want = f"!{fi.credential_helper()} acct"
+        self.assertEqual(self.global_helpers(), ["", want])
+        # A checkout with no local helper (a fresh clone) consults only the slot helper.
+        self.assertEqual(fi.effective_helpers(self.repo), [want])
+        self.assertNotIn("/usr/bin/gh", self.global_config.read_text())
+
+    def test_the_installed_global_helper_serves_the_manifest_accounts_token(self) -> None:
+        """Reforge pass 1 fixes, survivor 7: the account onboarding read from the
+        manifest is the one the helper serves, proven by git running the helper
+        against this fixture with no LANE, not by reading the config lines."""
+        self.default_slot()
+        env = mock.patch.dict(os.environ, {"HARMONIC_FORGE_ROOT": str(HERE.parents[1]),
+                                           "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false"})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("LANE", None)
+        os.environ.pop("SSH_ASKPASS", None)
+        self.assertEqual([c.status for c in fi.apply_global_helper(fo.Check)], [fi.OK])
+        filled = subprocess.run(["git", "credential", "fill"], cwd=self.repo, capture_output=True,
+                                text=True, input="protocol=https\nhost=github.com\n\n")
+        self.assertEqual(filled.returncode, 0, filled.stderr)
+        self.assertIn("password=github_pat_DEFAULT", filled.stdout.splitlines())
+
+    def test_is_idempotent(self) -> None:
+        self.default_slot()
+        fi.apply_global_helper(fo.Check)
+        self.assertIn("already", fi.apply_global_helper(fo.Check)[0].detail)
+        self.assertEqual(len(self.global_helpers()), 2)
+
+    def test_skips_and_writes_nothing_while_the_default_slot_has_no_token(self) -> None:
+        before = self.global_config.read_text()
+        self.default_slot(token=None)
+        done = fi.apply_global_helper(fo.Check)
+        self.assertEqual(done[0].status, fi.SKIP, done)
+        self.assertEqual(self.global_config.read_text(), before)
+
+    def test_skips_when_no_single_lane_slots_account_is_declared(self) -> None:
+        self.default_slot()
+        before = self.global_config.read_text()
+        with mock.patch.object(fi, "global_account", return_value=None):
+            self.assertEqual(fi.apply_global_helper(fo.Check)[0].status, fi.SKIP)
+        self.assertEqual(self.global_config.read_text(), before)
+
+    def test_global_account_is_the_one_lane_slots_account(self) -> None:
+        import manifest_slots
+        with mock.patch.object(manifest_slots, "accounts",
+                               return_value={"a": {"lane_slots": True}, "b": {"lane_slots": False}}):
+            self.assertEqual(self.real_global_account(), "a")
+        with mock.patch.object(manifest_slots, "accounts",
+                               return_value={"a": {"lane_slots": True}, "b": {"lane_slots": True}}):
+            self.assertIsNone(self.real_global_account())
+
+    def test_dry_run_writes_nothing(self) -> None:
+        self.default_slot()
+        before = self.global_config.read_text()
+        self.assertIn("would set", fi.apply_global_helper(fo.Check, dry_run=True)[0].detail)
+        self.assertEqual(self.global_config.read_text(), before)
+
+
 class GitConsultsHelpersInOrderTests(IdentityBase):
     """The mechanism the fix rests on, proven by running git rather than by reading
     config: with fake helpers that log when they are called, `git credential fill`
@@ -245,11 +340,13 @@ class GitConsultsHelpersInOrderTests(IdentityBase):
 
 
 class HelperHardeningTests(IdentityBase):
-    def test_the_helper_strips_inherited_tokens(self) -> None:
-        """preclose: `gh` ranks GH_TOKEN above GH_CONFIG_DIR, so the helper must clear both."""
+    def test_the_helper_never_reads_an_inherited_token(self) -> None:
+        """preclose (#804): `gh` ranks GH_TOKEN above GH_CONFIG_DIR. harmonic-forge#1577
+        drops `gh` from the helper: it names the slot and reads that slot's file."""
         line = fi.expected_helper(Path("/x/slot"))
-        self.assertIn("env -u GH_TOKEN -u GITHUB_TOKEN", line)
-        self.assertIn("GH_CONFIG_DIR=/x/slot", line)
+        self.assertNotIn("GH_TOKEN", line)
+        self.assertNotIn("/usr/bin/gh", line)
+        self.assertTrue(line.endswith("slot_credential_helper /x/slot"), line)
 
     def test_apply_refuses_when_the_slot_is_missing_and_writes_nothing(self) -> None:
         results = fi.apply_identity(self.project(), fo.Check)
@@ -264,7 +361,7 @@ class HelperHardeningTests(IdentityBase):
         real = fi._git_config
 
         def flaky(checkout, *args):
-            if args[:1] == ("--add",) and args[-1].startswith("!env"):
+            if args[:1] == ("--add",) and "slot_credential_helper" in args[-1]:
                 return 255, "could not lock config file"
             return real(checkout, *args)
 
@@ -306,7 +403,7 @@ class SecondPassTests(IdentityBase):
         real = fi._git_config
 
         def interrupted(checkout, *args):
-            if args[:1] == ("--add",) and args[-1].startswith("!env"):
+            if args[:1] == ("--add",) and "slot_credential_helper" in args[-1]:
                 raise KeyboardInterrupt
             return real(checkout, *args)
 

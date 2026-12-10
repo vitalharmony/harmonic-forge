@@ -221,3 +221,82 @@ def _pin_lane_token(env: dict[str, str], root: str) -> None:
     lane_token = slot_token(slot.name, root)
     if lane_token:
         env["GH_TOKEN"] = lane_token
+
+
+class MigrateError(RuntimeError):
+    """`migrate` could not move a slot's token; nothing was changed."""
+
+
+def migrate(slot: str, home: str | None = None) -> str:
+    """harmonic-forge#1577 step 2: move a slot's hosts.yml `oauth_token` into its
+    bare `token` file (mode 0600) and remove that line from hosts.yml, so gh
+    itself finds no token in the slot and only the shim (or
+    slot_credential_helper) supplies it. Idempotent: a slot whose bare file
+    already holds a token and whose hosts.yml holds none is left as it is. A
+    hosts.yml token that differs from the bare file's is a re-login after
+    migration, and replaces it (the rotation recipe is login, then migrate).
+    The token file is written and synced before hosts.yml is rewritten, so a
+    crash never leaves the slot with no token. Returns a one-line report."""
+    root = _accounts_root(home)
+    if not slot or "/" in slot or slot in (".", ".."):
+        raise MigrateError(f"not a slot name: {slot!r}")
+    slot_dir = root / slot
+    if not slot_dir.is_dir():
+        raise MigrateError(f"no slot directory {slot_dir}")
+    hosts = slot_dir / "hosts.yml"
+    lines = hosts.read_text(encoding="utf-8").splitlines(keepends=True) if hosts.is_file() else []
+    found = [m.group(1) for m in (re.match(r"\s*oauth_token:\s*(\S+)", ln) for ln in lines) if m]
+    bare_path = slot_dir / "token"
+    bare = bare_path.read_text(encoding="utf-8").strip() if bare_path.is_file() else ""
+    if not found:
+        if bare:
+            return f"{slot}: already migrated (bare token file, none in hosts.yml)"
+        raise MigrateError(f"{slot}: no oauth_token in {hosts} and no bare token file")
+    if len(set(found)) > 1:
+        raise MigrateError(f"{slot}: hosts.yml holds {len(found)} different oauth_tokens; migrate by hand")
+    token = found[0]
+    # A token in hosts.yml beside a different bare one is a re-login: the
+    # documented rotation (gh auth login, then migrate) writes the new token
+    # to hosts.yml, so hosts.yml wins (harmonic-forge#1577 pass 1).
+    if bare != token:
+        tmp = slot_dir / ".token.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (token + "\n").encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, bare_path)
+    kept = [ln for ln in lines if not re.match(r"\s*oauth_token:\s*\S+", ln)]
+    tmp_hosts = slot_dir / ".hosts.yml.tmp"
+    fd = os.open(tmp_hosts, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, "".join(kept).encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp_hosts, hosts)
+    return f"{slot}: token moved to {bare_path} (0600); oauth_token removed from {hosts}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+    parser = argparse.ArgumentParser(description="Slot token maintenance (harmonic-forge#1577).")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    m = sub.add_parser("migrate", help="move a slot's hosts.yml oauth_token to its bare token file")
+    m.add_argument("slots", nargs="+")
+    args = parser.parse_args(argv)
+    rc = 0
+    for slot in args.slots:
+        try:
+            print(migrate(slot))
+        except (MigrateError, OSError, ValueError) as exc:
+            print(f"migrate: {exc}", file=sys.stderr)
+            rc = 1
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

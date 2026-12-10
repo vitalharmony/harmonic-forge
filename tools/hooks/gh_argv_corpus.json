@@ -471,8 +471,14 @@
     "-R",
     "o/r"
    ],
-   "expect": "refuse",
-   "note": "GH_REPO and --repo disagree",
+   "expect": "gate",
+   "target": [
+    "o/r",
+    "5",
+    "issue",
+    false
+   ],
+   "note": "-R wins over a disagreeing GH_REPO, as in gh (harmonic-forge#1577 reforge)",
    "env": {
     "GH_REPO": "o/other"
    }

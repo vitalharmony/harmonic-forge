@@ -30,12 +30,28 @@ OK, FAIL, SKIP = "ok", "FAIL", "skip"
 HELPER_KEY = "credential.https://github.com.helper"
 
 
+#: harmonic-forge#1577: the helper lives in the canonical forge checkout (`~/harmonic-forge`),
+#: never a worktree that `git worktree remove` would take away from every push.
+
+
+def credential_helper() -> Path:
+    """The helper in the forge root a launcher resolves (harmonic-forge#1566),
+    never this file's own checkout when that is a linked worktree."""
+    import sys  # noqa: PLC0415
+    hooks = Path(__file__).resolve().parents[1] / "hooks"
+    if str(hooks) not in sys.path:
+        sys.path.insert(0, str(hooks))
+    import hook_forge_root  # noqa: PLC0415
+    return hook_forge_root.resolve(__file__) / "tools" / "gh" / "slot_credential_helper"
+
+
 def expected_helper(slot: Path) -> str:
-    """The credential helper line that authenticates a push as the slot's account."""
-    # `gh` ranks GH_TOKEN/GITHUB_TOKEN above GH_CONFIG_DIR, so an exported token would
-    # silently make a push authenticate as the token's account. Strip both, exactly as
-    # `gh-as` and `manifest_identity` do (harmonic-forge#804 preclose).
-    return f"!env -u GH_TOKEN -u GITHUB_TOKEN GH_CONFIG_DIR={slot} /usr/bin/gh auth git-credential"
+    """The credential helper line that authenticates a push as the slot's account.
+
+    harmonic-forge#1577 AC4: `slot_credential_helper` reads the slot's file token itself,
+    so neither a token in the environment nor the real `gh` is involved; in a lane it
+    serves the lane's own slot for the vitalharmony account (its Delegated decision)."""
+    return f"!{credential_helper()} {slot}"
 
 
 def _git_config(checkout: Path, *args: str) -> tuple[int, str]:
@@ -220,6 +236,82 @@ def _restore_helpers(checkout: Path, prior: list[str]) -> None:
     _git_config(checkout, "--unset-all", HELPER_KEY)
     for value in prior:
         _git_config(checkout, "--add", HELPER_KEY, value)
+
+
+def global_account() -> str | None:
+    """The account `slot_credential_helper` serves with no pinned slot and no LANE:
+    the one projects.toml account with `lane_slots = true`, else None."""
+    import manifest_slots  # noqa: PLC0415
+    try:
+        lane = [name for name, entry in manifest_slots.accounts().items() if entry.get("lane_slots")]
+    except Exception:  # noqa: BLE001 - an unreadable manifest names no account
+        return None
+    return lane[0] if len(lane) == 1 else None
+
+
+def _has_file_token(slot: Path) -> bool:
+    """The slot holds a token the helper can serve: a non-empty bare `token` file,
+    or an `oauth_token` line in hosts.yml (the helper reads both)."""
+    try:
+        if (slot / "token").read_text(encoding="utf-8").strip():
+            return True
+    except (OSError, ValueError):
+        pass
+    try:
+        text = (slot / "hosts.yml").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    return any(line.strip().startswith("oauth_token:") and line.split(":", 1)[1].strip()
+               for line in text.splitlines())
+
+
+def _global_helpers() -> list[str]:
+    """The `--global` github.com helpers git consults, after the last reset."""
+    result = subprocess.run(["git", "config", "--global", "--get-all", HELPER_KEY],
+                            capture_output=True, text=True)
+    helpers: list[str] = []
+    for value in (result.stdout.split("\n")[:-1] if result.returncode == 0 else []):
+        helpers = [] if value == "" else [*helpers, value]
+    return helpers
+
+
+def _git_global(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "config", "--global", *args], capture_output=True, text=True)
+
+
+def apply_global_helper(check_cls, dry_run: bool = False) -> list:
+    """harmonic-forge#1577 step 6 (reforge, X3): make `slot_credential_helper`, pinned
+    to the lane_slots account's slot by name, the only `--global` github.com helper,
+    replacing `!/usr/bin/gh auth git-credential`, so a fresh clone with no per-repo
+    helper never reaches the real gh's credential. Pinned by name, the helper serves
+    the lane's own slot with LANE set (for the vitalharmony account) and that
+    account's slot otherwise; the pin is what onboarding read from the manifest, so
+    the helper never falls back to its own hard-coded account (reforge pass 1
+    fixes, survivor 7). Skips, writing nothing, while that slot has no readable
+    token: the global helper would then answer every push with nothing (the
+    handoff's Precondition 1, operator-owed)."""
+    account = global_account()
+    if account is None:
+        return [check_cls("global helper", SKIP,
+                          "projects.toml names no single lane_slots account to serve; "
+                          "not making the slot helper the global one")]
+    want = f"!{credential_helper()} {account}"
+    if _global_helpers() == [want]:
+        return [check_cls("global helper", OK, "already the only global github.com helper")]
+    slot = slot_dir(account)
+    if not _has_file_token(slot):
+        return [check_cls("global helper", SKIP,
+                          f"slot {slot} has no readable token; not making the slot "
+                          "helper the global one (store it, then: python3 "
+                          f"tools/gh/projects_token.py migrate {account})")]
+    if dry_run:
+        return [check_cls("global helper", OK, f"would set --global {HELPER_KEY}")]
+    result = _git_global("--replace-all", HELPER_KEY, "")
+    if result.returncode == 0:
+        result = _git_global("--add", HELPER_KEY, want)
+    return [check_cls("global helper", OK if result.returncode == 0 else FAIL,
+                      f"set --global {HELPER_KEY}" if result.returncode == 0
+                      else result.stderr.strip())]
 
 
 def apply_identity(project: Project, check_cls, dry_run: bool = False) -> list:
