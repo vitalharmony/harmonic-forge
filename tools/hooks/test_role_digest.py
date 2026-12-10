@@ -229,9 +229,11 @@ class Exceptions(unittest.TestCase):
 
 
 class Overflow(unittest.TestCase):
-    """TC9: a fixture manifest padded past the cap names the first overflowing id."""
+    """TC9: a fixture manifest padded past the cap names the first overflowing id;
+    TC9b: at run time the hook still emits it, with one stderr line naming that id."""
 
-    def test_padding_names_the_first_overflowing_id(self):
+    def _padded(self) -> tuple[Path, str]:
+        """A fixture digests dir whose lane2.txt overflows; and the first overflowing id."""
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         digests = _fixture(tmp)
         longest = sorted(ROWS.values(), key=lambda r: -len(rd.render_line(r)))
@@ -249,8 +251,32 @@ class Overflow(unittest.TestCase):
                 break
         lane.write_text(text, encoding="utf-8")
         self.assertIsNotNone(first)
+        return digests, first
+
+    def test_padding_names_the_first_overflowing_id(self):
+        digests, first = self._padded()
         self.assertEqual(rd.overflow("2", ROWS, digests), first)
         self.assertGreaterEqual(len(rd.context("2", ROWS, digests)), CONTEXT_LIMIT)
+
+    def test_a_run_time_overflow_is_emitted_with_one_stderr_line(self):
+        """Operator ruling 2026-12-09 ("1 y"): the hook still emits an overflowing
+        context, and writes one stderr line naming the role file and the first id."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / "tools" / "hooks").mkdir(parents=True)
+        (tmp / "tools" / "rules").mkdir(parents=True)
+        for name in ("role_digest.py", "compaction_marker.py"):
+            shutil.copy(HERE / name, tmp / "tools" / "hooks" / name)
+        shutil.copy(REGISTRY, tmp / "tools" / "rules" / "registry.toml")
+        (tmp / "rules").mkdir()
+        digests, first = self._padded()
+        shutil.copytree(digests, tmp / "rules" / "digests")
+        proc = run("2", {"source": "startup"}, tmp / "tools" / "hooks" / "role_digest.py")
+        self.assertEqual(proc.returncode, 0)
+        self.assertGreaterEqual(len(emitted(proc)), CONTEXT_LIMIT)
+        lines = proc.stderr.splitlines()
+        self.assertEqual(len(lines), 1, proc.stderr)
+        self.assertIn("lane2.txt", lines[0])
+        self.assertIn(first, lines[0])
 
 
 class LaneCrossCheck(unittest.TestCase):
