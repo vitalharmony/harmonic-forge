@@ -155,7 +155,7 @@ class Targets(unittest.TestCase):
                           "gh pr merge 7 -R vitalharmony/hrse --match-head-commit `git rev-parse HEAD`",
                           "gh issue close $N -R vitalharmony/hrse",
                           "gh issue close 12 -R vitalharmony/hrse 2>/dev/null",
-                          "gh issue close 12 -R vitalharmony/hrse --body-file ~/x.md"):
+                          "gh issue close 12 -R vitalharmony/hrse --comment ~/done"):
             self.assertEqual(ct.targets(rewritten), [], rewritten)
             self.assertEqual(ct.closes_and_merges(rewritten), 1, rewritten)
 

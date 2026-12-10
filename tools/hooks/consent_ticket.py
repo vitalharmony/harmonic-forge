@@ -63,10 +63,6 @@ from pathlib import Path
 
 TTL_S = 60 * 60
 KINDS = ("issue", "pr")
-#: The two subcommands a consent ticket covers, without the program word, so
-#: test_gh_argv's tool-shape scan does not read the constant as a gh call.
-GH = "gh"
-CLOSE_OR_MERGE = (("issue", "close"), ("pr", "merge"))
 
 
 def state_dir() -> Path:
@@ -225,19 +221,21 @@ def literal_word(word: str) -> bool:
 
 
 def closes_and_merges(command: str) -> int:
-    """How many segments of `command` begin `gh issue close` or `gh pr merge`, read
-    from the words alone (an argv the classifier cannot bind still counts, so a
-    lane never asks about a call that would mint nothing); 0 when the command
-    cannot be split."""
+    """How many segments of `command` the shared classifier reads as a close or
+    merge (`gh_argv_adapters.classify` gives a kind whether or not it can bind
+    the target, so an unbindable spelling still counts and a lane never asks
+    about a call that would mint nothing); 0 when the command cannot be split."""
     import batch_auth  # noqa: PLC0415
+    import gh_argv_adapters  # noqa: PLC0415
     try:
         segments = batch_auth.command_segments(command)
     except ValueError:
         return 0
     count = 0
     for raw in segments:
-        words = tuple(batch_auth.strip_invocation_prefix(raw))[:3]
-        if words[:1] == (GH,) and words[1:] in CLOSE_OR_MERGE:
+        result = gh_argv_adapters.classify(list(batch_auth.strip_invocation_prefix(raw)))
+        if result.kind in KINDS and result.outcome not in (gh_argv_adapters.ALLOWED,
+                                                           gh_argv_adapters.NOT_GATED):
             count += 1
     return count
 
