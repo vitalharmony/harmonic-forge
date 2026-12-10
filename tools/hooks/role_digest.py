@@ -24,12 +24,14 @@ resumed or forked session's transcript already holds the digest. A payload
 with no `source`, an empty one or an unparseable one emits, so the hook can be
 probed by hand.
 
-A missing or unreadable manifest, card or registry, or an id the registry does
-not hold, prints nothing on stdout and one stderr line naming the file (and
-the id); the hook exits 0 on every path. Output is never truncated at run
-time; a context that reaches 10,000 characters (only an uncommitted edit can)
-is still emitted, with one stderr line naming the role file and the first
-overflowing id. `test_role_digest.py` is the stop, through `overflow` (the 10,000
+A missing or unreadable manifest, card or registry, a malformed manifest line,
+a registry row missing a field the renderer reads (or carrying the wrong type),
+or an id the registry does not hold, prints nothing on stdout and one stderr
+line naming the file (and the line or id); the hook exits 0 on every path.
+Output is never truncated at run time; a context that reaches 10,000
+characters (only an uncommitted edit can) is still emitted, with one stderr
+line naming the role file and the rule whose line holds character 10,000,
+found by walking the lines in the order they are emitted. `test_role_digest.py` is the stop, through `overflow` (the 10,000
 character cap) and `pin_drift` (each manifest pin is `pin_of` the row, so a
 change to the source rule or to its `statement` fails the test until the slot
 is re-checked).
@@ -70,12 +72,12 @@ MANIFEST_LINE = re.compile(r"^(R-\d{4}) ([0-9a-f]{8})$")
 
 
 class Unreadable(Exception):
-    """A manifest, card or registry that cannot be used; `path` names it, `rid` an unknown id."""
+    """A manifest, card or registry that cannot be used; `path` names it, `detail` says why."""
 
-    def __init__(self, path: Path, rid: str | None = None):
-        super().__init__(f"{path}" + (f": {rid} is not in the registry" if rid else ""))
+    def __init__(self, path: Path, detail: str | None = None):
+        super().__init__(f"{path}" + (f": {detail}" if detail else ""))
         self.path = path
-        self.rid = rid
+        self.detail = detail
 
 
 def role_file(lane: str | None) -> str:
@@ -96,12 +98,38 @@ def parse(raw: str) -> object:
         return None
 
 
+def _row_problem(row: object) -> str | None:
+    """Why a registry row cannot be rendered or pinned, else None. Checks every field
+    `render_line` and `pin_of` read, so a bad row fails here, naming the registry."""
+    if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+        return "a [[rule]] row has no string id"
+    for field in ("statement", "text_sha"):
+        if field not in row:
+            return f"{row['id']}: {field} is missing"
+        if not isinstance(row[field], str):
+            return f"{row['id']}: {field} is not a string"
+    exc = row.get("excepted_by")
+    if exc is not None and not isinstance(exc, str) and not (
+            isinstance(exc, list) and all(isinstance(x, str) for x in exc)):
+        return f"{row['id']}: excepted_by is not a string or a list of strings"
+    return None
+
+
 def load_registry(path: Path = REGISTRY) -> dict[str, dict]:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-        return {row["id"]: row for row in data["rule"]}
+        table = data["rule"]
+        if not isinstance(table, list):
+            raise TypeError("rule is not an array of tables")
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
         raise Unreadable(path) from exc
+    rows = {}
+    for row in table:
+        problem = _row_problem(row)
+        if problem:
+            raise Unreadable(path, problem)
+        rows[row["id"]] = row
+    return rows
 
 
 def read_manifest(path: Path) -> list[tuple[str, str, int]]:
@@ -117,7 +145,7 @@ def read_manifest(path: Path) -> list[tuple[str, str, int]]:
             continue
         match = MANIFEST_LINE.match(line)
         if match is None:
-            raise Unreadable(path)
+            raise Unreadable(path, f"line {number} is not `R-NNNN <8 hex pin>`")
         out.append((match.group(1), match.group(2), number))
     return out
 
@@ -142,24 +170,34 @@ def pin_of(row: dict) -> str:
     return hashlib.sha256((row["text_sha"] + "\n" + row["statement"]).encode("utf-8")).hexdigest()[:8]
 
 
-def _block(heading: str, path: Path, rows: dict[str, dict]) -> list[str]:
-    lines = [heading]
+def _block(heading: str, name: str, rows: dict[str, dict], digests: Path) -> list[tuple[str, str]]:
+    """(label, line) per output line: the heading labelled with its manifest file name,
+    then each rule line labelled with its id."""
+    path = digests / name
+    lines = [(name, heading)]
     for rid, _pin, _number in read_manifest(path):
         if rid not in rows:
-            raise Unreadable(path, rid)
-        lines.append(render_line(rows[rid]))
+            raise Unreadable(path, f"{rid} is not in the registry")
+        lines.append((rid, render_line(rows[rid])))
     return lines
 
 
 def card(rows: dict[str, dict], digests: Path = DIGESTS) -> str:
-    return "\n".join(_block(CARD_HEADING, digests / CARD_FILE, rows))
+    return "\n".join(line for _label, line in _block(CARD_HEADING, CARD_FILE, rows, digests))
+
+
+def lines_of(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS) -> list[tuple[str, str]]:
+    """Every (label, line) of the context in emitted order: heading + rule lines, blank
+    line, card heading + card lines. `context` joins these and `overflow` walks them, so
+    the id `overflow` names is always the line that holds character LIMIT."""
+    name = role_file(lane)
+    return (_block(HEADINGS[name], name, rows, digests) + [(CARD_FILE, "")]
+            + _block(CARD_HEADING, CARD_FILE, rows, digests))
 
 
 def context(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS) -> str:
     """heading + rule lines, blank line, card heading + card lines."""
-    name = role_file(lane)
-    digest = "\n".join(_block(HEADINGS[name], digests / name, rows))
-    return digest + "\n\n" + card(rows, digests)
+    return "\n".join(line for _label, line in lines_of(lane, rows, digests))
 
 
 def pin_drift(rows: dict[str, dict], digests: Path = DIGESTS) -> list[str]:
@@ -180,17 +218,14 @@ def pin_drift(rows: dict[str, dict], digests: Path = DIGESTS) -> list[str]:
 
 
 def overflow(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS) -> str | None:
-    """The first manifest id whose line takes the full context to LIMIT or more, else None.
-
-    The card is counted first, since it is in every context whatever the role holds."""
-    name = role_file(lane)
-    total = len(card(rows, digests)) + 2 + len(HEADINGS[name])
-    if total >= LIMIT:
-        return CARD_FILE
-    for rid, _pin, _number in read_manifest(digests / name):
-        total += 1 + len(render_line(rows[rid]))
+    """The label of the first line, in emitted order, that takes the context to LIMIT or
+    more characters (a rule id, or a manifest file name for a heading or the blank line
+    before the card), else None. Walks `lines_of`, the sequence `context` joins."""
+    total = 0
+    for index, (label, line) in enumerate(lines_of(lane, rows, digests)):
+        total += len(line) + (1 if index else 0)
         if total >= LIMIT:
-            return rid
+            return label
     return None
 
 

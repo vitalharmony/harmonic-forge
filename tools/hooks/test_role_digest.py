@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests for role_digest.py (harmonic-forge#1776, reforge epoch 2): the size
-limit (AC1), the card and verbatim rendering (AC2), pin drift (AC3), a missing
-file (AC5), the SessionStart source filter, the lane cross-check (survivor 7)
+limit (AC1), the card and verbatim rendering (AC2), pin drift (AC3), a missing,
+unreadable or malformed manifest and a malformed registry row (AC5), the
+overflow id in emitted order, the SessionStart source filter, the lane cross-check (survivor 7)
 and per-role selection (survivor 8). The limits are literals here, never read
 from the module, so raising the module's idea of a limit cannot pass AC1.
 
@@ -33,17 +34,26 @@ CONTEXT_LIMIT = 10_000
 CARD_LIMIT = 1_000
 LANES = ("1", "2", "3", None)
 ROLE_FILES = ("lane1.txt", "lane2.txt", "lane3.txt", "nolane.txt")
-NEUTRAL = tempfile.mkdtemp(prefix="role-digest-neutral-")
+NEUTRAL = ""  # set by setUpModule, removed by tearDownModule: no temp dir outlives the run
+
+
+def setUpModule():
+    global NEUTRAL
+    NEUTRAL = tempfile.mkdtemp(prefix="role-digest-neutral-")
+
+
+def tearDownModule():
+    shutil.rmtree(NEUTRAL, ignore_errors=True)
 
 
 def run(lane: str | None, payload: dict | str | None, script: Path = SCRIPT,
-        cwd: str = NEUTRAL) -> subprocess.CompletedProcess:
-    """Run the hook. A dict payload gets `cwd` set to `cwd` unless it names one."""
+        cwd: str | None = None) -> subprocess.CompletedProcess:
+    """Run the hook. A dict payload gets `cwd` (default NEUTRAL) unless it names one."""
     env = {k: v for k, v in os.environ.items() if k != "LANE"}
     if lane is not None:
         env["LANE"] = lane
     if isinstance(payload, dict):
-        payload = json.dumps({"cwd": cwd, **payload})
+        payload = json.dumps({"cwd": cwd or NEUTRAL, **payload})
     return subprocess.run([sys.executable, str(script)], input=payload or "", capture_output=True,
                           text=True, env=env, cwd=NEUTRAL, timeout=30)
 
@@ -166,6 +176,55 @@ class MissingFile(unittest.TestCase):
         line = self._one_stderr_line(tmp, "3", str(tmp / "rules" / "digests" / "lane3.txt"))
         self.assertIn("R-9999", line)
 
+    def test_a_malformed_manifest_line_names_the_manifest(self):
+        tmp = self._tree()
+        lane1 = tmp / "rules" / "digests" / "lane1.txt"
+        with lane1.open("a", encoding="utf-8") as fh:
+            fh.write("R-0419 zz\n")
+        number = len(lane1.read_text(encoding="utf-8").splitlines())
+        line = self._one_stderr_line(tmp, "1", str(lane1))
+        self.assertIn(f"line {number}", line)
+
+    def test_an_unreadable_manifest_names_the_manifest(self):
+        for how in ("not utf-8", "a directory"):
+            with self.subTest(how=how):
+                tmp = self._tree()
+                lane2 = tmp / "rules" / "digests" / "lane2.txt"
+                if how == "not utf-8":
+                    lane2.write_bytes(b"R-0419 180983fe\n\xff\xfe\n")
+                else:
+                    lane2.unlink()
+                    lane2.mkdir()
+                self._one_stderr_line(tmp, "2", str(lane2))
+
+    def _bad_registry_row(self, old: str, new: str) -> Path:
+        """A tree whose registry row R-0091 (cited by lane1.txt) has `old` replaced by `new`."""
+        tmp = self._tree()
+        registry = tmp / "tools" / "rules" / "registry.toml"
+        text = registry.read_text(encoding="utf-8")
+        head, row = text.split('id = "R-0091"\n', 1)
+        self.assertIn(old, row.split("[[rule]]", 1)[0])
+        registry.write_text(head + 'id = "R-0091"\n' + row.replace(old, new, 1), encoding="utf-8")
+        return tmp
+
+    def _registry_row_fails(self, tmp: Path, why: str):
+        line = self._one_stderr_line(tmp, "1", str(tmp / "tools" / "rules" / "registry.toml"))
+        self.assertIn("R-0091", line)
+        self.assertIn(why, line)
+
+    def test_a_registry_row_missing_its_statement(self):
+        statement = 'statement = "' + ROWS["R-0091"]["statement"] + '"\n'
+        self._registry_row_fails(self._bad_registry_row(statement, ""), "statement is missing")
+
+    def test_a_registry_row_with_a_non_string_statement(self):
+        statement = 'statement = "' + ROWS["R-0091"]["statement"] + '"\n'
+        self._registry_row_fails(self._bad_registry_row(statement, "statement = 42\n"),
+                                 "statement is not a string")
+
+    def test_a_registry_row_with_a_non_list_excepted_by(self):
+        tmp = self._bad_registry_row('excepted_by = ["R-0351", "R-0415"]\n', "excepted_by = 7\n")
+        self._registry_row_fails(tmp, "excepted_by is not a string or a list of strings")
+
 
 class SourceFilter(unittest.TestCase):
     """TC6: resume and fork emit nothing; startup, clear, compact and empty stdin emit."""
@@ -239,7 +298,9 @@ class Overflow(unittest.TestCase):
         longest = sorted(ROWS.values(), key=lambda r: -len(rd.render_line(r)))
         lane = digests / "lane2.txt"
         text = lane.read_text(encoding="utf-8")
-        total = len(rd.context("2", ROWS, digests))
+        # Padding lands before the blank line and card, so count only the role block:
+        # the padded rule that takes it to the cap holds character 10,000.
+        total = len(rd.context("2", ROWS, digests)) - len("\n\n" + rd.card(ROWS, digests))
         first = None
         for row in longest:
             if row["id"] in ids_of("lane2.txt"):
@@ -277,6 +338,53 @@ class Overflow(unittest.TestCase):
         self.assertEqual(len(lines), 1, proc.stderr)
         self.assertIn("lane2.txt", lines[0])
         self.assertIn(first, lines[0])
+
+    def _card_overflows(self) -> tuple[Path, str]:
+        """A fixture digests dir whose lane1.txt is padded to just under the cap and whose
+        card.txt gains one more rule, `last`, whose line holds character 10,000."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        digests = _fixture(tmp)
+        taken = set(ids_of("lane1.txt")) | set(ids_of("card.txt"))
+        spare = sorted((r for r in ROWS.values() if r["id"] not in taken),
+                       key=lambda r: -len(rd.render_line(r)))
+        last, padding = spare[0], spare[1:]
+        room = CONTEXT_LIMIT - (1 + len(rd.render_line(last)))
+        lane = digests / "lane1.txt"
+        text = lane.read_text(encoding="utf-8")
+        total = len(rd.context("1", ROWS, digests))
+        for row in padding:
+            if total + 1 + len(rd.render_line(row)) <= CONTEXT_LIMIT - 1:
+                text += f"{row['id']} {rd.pin_of(row)}\n"
+                total += 1 + len(rd.render_line(row))
+        lane.write_text(text, encoding="utf-8")
+        self.assertGreaterEqual(total, room, "padding left too wide a gap for the card rule")
+        self.assertLess(len(rd.context("1", ROWS, digests)), CONTEXT_LIMIT)
+        with (digests / "card.txt").open("a", encoding="utf-8") as fh:
+            fh.write(f"{last['id']} {rd.pin_of(last)}\n")
+        full = rd.context("1", ROWS, digests)
+        self.assertTrue(full.endswith("\n" + rd.render_line(last)))
+        self.assertGreaterEqual(len(full), CONTEXT_LIMIT)  # character 10,000 is in that line
+        return digests, last["id"]
+
+    def test_a_card_rule_that_overflows_is_the_one_named(self):
+        """Character 10,000 lies in the card's last line, so that card rule is named,
+        not the role manifest's last rule (overflow walks lines in emitted order)."""
+        digests, last = self._card_overflows()
+        self.assertEqual(rd.overflow("1", ROWS, digests), last)
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / "tools" / "hooks").mkdir(parents=True)
+        (tmp / "tools" / "rules").mkdir(parents=True)
+        for name in ("role_digest.py", "compaction_marker.py"):
+            shutil.copy(HERE / name, tmp / "tools" / "hooks" / name)
+        shutil.copy(REGISTRY, tmp / "tools" / "rules" / "registry.toml")
+        (tmp / "rules").mkdir()
+        shutil.copytree(digests, tmp / "rules" / "digests")
+        proc = run("1", {"source": "startup"}, tmp / "tools" / "hooks" / "role_digest.py")
+        self.assertEqual(proc.returncode, 0)
+        self.assertGreaterEqual(len(emitted(proc)), CONTEXT_LIMIT)
+        lines = proc.stderr.splitlines()
+        self.assertEqual(len(lines), 1, proc.stderr)
+        self.assertIn(f"at {last}:", lines[0])
 
 
 class LaneCrossCheck(unittest.TestCase):
