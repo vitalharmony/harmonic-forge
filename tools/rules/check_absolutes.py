@@ -19,9 +19,17 @@ for the absolute's known phrasings, and fails if any matching rule lacks an
 `excepted_by` field (or an explicit allowlist entry for a rule that legitimately
 restates the absolute in a narrower, still-consistent scope).
 
-Exit 0 clean, 1 on a real finding, 2 on a missing sibling (informational,
-matching check_cross_registry.py's convention -- a single-repo checkout is
-not "clean," it's "nothing was compared").
+The siblings are every onboarded project's `.claude/rules/registry.toml`,
+derived by `registry_sources.sibling_registries()` (harmonic-forge#1572), each
+read against its own checkout root. An explicit `--sibling` never reads the
+manifest; `--sibling-root` is accepted only with it, because one root cannot
+serve several derived siblings.
+
+Exit 0 clean or skipped (no sibling found by derivation: not "clean," it's
+"nothing was compared," matching check_cross_registry.py), 1 on a real
+finding, 2 on a configuration error: a stale explicit `--sibling`, a
+`--sibling-root` without `--sibling`, a missing sibling root, or an
+unreadable manifest.
 """
 
 from __future__ import annotations
@@ -38,11 +46,8 @@ from check_rule_drift import excepters, extract_spans  # noqa: E402
 _HERE = Path(__file__).resolve().parent
 _DEFAULT_REGISTRY = _HERE / "registry.toml"
 
-_SIBLING_CANDIDATES = (
-    "Harmonic_Projects/HRSE2/.claude/rules/registry.toml",
-    "Harmonic_Projects/HRSE2-lane2/.claude/rules/registry.toml",
-    "Harmonic_Projects/HRSE2-lane3/.claude/rules/registry.toml",
-)
+import registry_sources  # noqa: E402
+from check_cross_registry import NO_SIBLING, find_siblings  # noqa: E402
 
 #: Phrasings observed live across the corpus naming the close/merge-authority
 #: absolute. Not a semantic parser -- a documented, extendable allowlist of
@@ -82,17 +87,6 @@ _ALLOWLIST: dict[str, str] = {
 def load(path: Path) -> dict:
     with path.open("rb") as handle:
         return tomllib.load(handle)
-
-
-def find_sibling(explicit: Path | None) -> Path | None:
-    if explicit is not None:
-        return explicit if explicit.exists() else None
-    home = Path.home()
-    for rel in _SIBLING_CANDIDATES:
-        candidate = home / rel
-        if candidate.exists():
-            return candidate
-    return None
 
 
 def matching_rules(registry_path: Path, root: Path) -> list[tuple[str, str]]:
@@ -169,30 +163,40 @@ def main() -> int:
     parser.add_argument("--sibling-root", type=Path, default=None)
     args = parser.parse_args()
 
-    sibling = find_sibling(args.sibling)
-    if sibling is None:
+    if args.sibling_root is not None and args.sibling is None:
+        print("check_absolutes: --sibling-root needs an explicit --sibling; the derived "
+              "siblings each use their own checkout root.", file=sys.stderr)
+        return 2
+    try:
+        siblings = find_siblings(args.sibling, args.registry)
+    except registry_sources.ManifestError as exc:
+        print(f"check_absolutes: cannot derive the sibling registries: {exc}", file=sys.stderr)
+        return 2
+    if not siblings:
         # harmonic-forge#524 round 3: an explicit --sibling/--sibling-root
-        # that goes stale (the registry moved or was renamed -- the reason
-        # _SIBLING_CANDIDATES exists at all) must fail loudly, not read as
-        # the routine "single-repo checkout, nothing to compare" case. Only
-        # the auto-discovery path (no --sibling given) gets the informational
-        # exit 0 that matches check_cross_registry.py's own convention.
+        # that goes stale (the registry moved or was renamed) must fail
+        # loudly, not read as the routine "single-repo checkout, nothing to
+        # compare" case. Only the derived path (no --sibling given) gets the
+        # informational exit 0 that matches check_cross_registry.py's own
+        # convention.
         if args.sibling is not None:
             print(f"check_absolutes: --sibling {args.sibling} does not exist. "
                   f"This is a configuration error, not a single-repo checkout -- "
                   f"an explicit path was given and it is wrong.", file=sys.stderr)
             return 2
-        looked = ", ".join(str(Path.home() / r) for r in _SIBLING_CANDIDATES)
-        print(f"check_absolutes SKIPPED — sibling registry not found at {looked}")
+        print(f"check_absolutes SKIPPED — {NO_SIBLING}")
         print("  (single-repo checkout; this is not a pass, nothing was compared)")
         return 0
 
-    sibling_root = args.sibling_root or sibling.parent.parent.parent
-    if not sibling_root.exists():
-        print(f"check_absolutes: sibling-root {sibling_root} does not exist -- "
-              f"cross-repo spans cannot be read. Configuration error.", file=sys.stderr)
-        return 2
-    failures = check(args.registry, args.root, sibling, sibling_root)
+    failures: list[str] = []
+    for sibling in siblings:
+        sibling_root = args.sibling_root or sibling.parent.parent.parent
+        if not sibling_root.exists():
+            print(f"check_absolutes: sibling-root {sibling_root} does not exist -- "
+                  f"cross-repo spans cannot be read. Configuration error.", file=sys.stderr)
+            return 2
+        failures += [f"(sibling: {sibling}) {f}" if len(siblings) > 1 else f
+                     for f in check(args.registry, args.root, sibling, sibling_root)]
     if failures:
         print(f"check_absolutes: {len(failures)} finding(s)", file=sys.stderr)
         for failure in failures:
@@ -201,7 +205,6 @@ def main() -> int:
     print("check_absolutes: clean. Every close/merge-absolute site is either "
           "reciprocally excepted or allowlisted.")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
