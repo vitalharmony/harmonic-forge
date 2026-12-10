@@ -1,6 +1,7 @@
 """harmonic-forge#1338: the `/afk` toggle (UserPromptSubmit) against a temporary HOME."""
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -384,7 +385,8 @@ class OwedCase(unittest.TestCase):
     def test_tc5_background_entry_listed_with_bg_ref(self):
         self.task("me", "1", "F30 check running", owner="bg", bg_ref="bash:abc123")
         message = self.off()
-        self.assertIn('  background: "F30 check running"; bg_ref: "bash:abc123"', message)
+        self.assertIn('Background, check:\n  Session me, lane 1: "F30 check running"; '
+                      'bg_ref: "bash:abc123"', message)
         self.assertIn("0 task-list entries wait on you, 1 background (1 live sessions)",
                       message.splitlines()[0])
 
@@ -481,8 +483,8 @@ class OwedCase(unittest.TestCase):
             message = self.off()
         first = message.splitlines()[0]
         self.assertLessEqual(len(first), 400)
-        self.assertTrue(first.startswith("afk is OFF; queue archived to "))
-        self.assertIn("1 task-list entries wait on you, 1 background", first)
+        self.assertTrue(first.startswith("afk is OFF; 1 task-list entries wait on you, "
+                                         "1 background (1 live sessions); queue archived to "))
 
     def test_tc11_listed_newest_first(self):
         self.task("me", "a", "F91 newest", mtime=3000)
@@ -550,6 +552,12 @@ class OwedCase(unittest.TestCase):
         w1 = message.index('Session w1sessio, lane 2, cwd "/w1":\n  waiting on you: "F111 w1"')
         self.assertLess(null, w1)
 
+    def test_record_with_no_cwd_reads_proc_cwd(self):
+        self.fake_proc(703, environ={"LANE": "2"}, cwd="/from-proc")
+        self.record(703, "proccwdsess", omit_cwd=True)
+        self.task("proccwdsess", "1", "F112 proc cwd")
+        self.assertIn('Session proccwds, lane 2, cwd "/from-proc":', self.off())
+
     def test_tc16_shared_task_list_not_read(self):
         self.fake_proc(801, environ={"LANE": "1", "CLAUDE_CODE_TASK_LIST_ID": "x"})
         self.record(801, "sharedsess")
@@ -590,6 +598,195 @@ class OwedCase(unittest.TestCase):
                                     proc_root=str(self.proc))
         self.assertEqual(message, "afk is OFF. The queue was left in place for an interactive "
                                   "`/afk off` (this entrypoint is not one an operator types into).")
+
+    # -- pass-1 findings (harmonic-forge#1794 reforge) ------------------------
+    def test_long_queued_command_never_clipped(self):
+        command = "gh issue close 7 --comment \"" + "x" * 600 + "\" 2>&1 | tail -2"
+        afk_toggle.state_dir().mkdir(parents=True, exist_ok=True)
+        afk_toggle.state_path().write_text("{}")
+        afk_toggle.queue_path().write_text(json.dumps({"cwd": "/q", "command": command}) + "\n")
+        message = self.off()
+        self.assertIn(f"command: {json.dumps(command)}", message)
+        self.assertNotIn("…", message)
+
+    def test_queue_cut_whole_with_archive_pointer(self):
+        afk_toggle.state_dir().mkdir(parents=True, exist_ok=True)
+        afk_toggle.state_path().write_text("{}")
+        commands = [f"gh issue close {i} --comment \"" + str(i) * 2000 + "\"" for i in range(6)]
+        with afk_toggle.queue_path().open("w") as fh:
+            fh.write("\n")  # a blank line: archive line numbers differ from command numbers
+            for command in commands:
+                fh.write(json.dumps({"cwd": "/q", "command": command}) + "\n")
+        message = self.off()
+        self.assertLess(len(message), 9000)
+        self.assertNotIn("…", message)
+        archive = min(afk_toggle.state_dir().glob("drained-*.jsonl"))
+        shown = [l for l in message.splitlines() if l[:1].isdigit()]
+        self.assertTrue(shown)
+        for line in shown:
+            n = int(line.split(".", 1)[0])
+            self.assertTrue(line.endswith(f"command: {json.dumps(commands[n - 1])}"), line[:80])
+        match = re.search(r"^\+(\d+) queued command\(s\) not shown \(message budget\), from number "
+                          r"(\d+) at line (\d+) of (\".*\"); read them there\.$", message, re.MULTILINE)
+        self.assertIsNotNone(match, message[-400:])
+        count, number, lineno, path = (int(match[1]), int(match[2]), int(match[3]),
+                                       json.loads(match[4]))
+        self.assertEqual(path, str(archive))
+        self.assertEqual(count + len(shown), 6)
+        self.assertEqual(number, len(shown) + 1)
+        self.assertEqual(json.loads(archive.read_text().splitlines()[lineno - 1])["command"],
+                         commands[number - 1])
+        self.assertTrue(message.endswith(afk_toggle.RERUN_SENTENCE))
+
+    def test_one_queued_command_over_budget_is_omitted_whole(self):
+        command = "gh issue close 1 --comment \"" + "y" * 10000 + "\""
+        afk_toggle.state_dir().mkdir(parents=True, exist_ok=True)
+        afk_toggle.state_path().write_text("{}")
+        afk_toggle.queue_path().write_text(json.dumps({"cwd": "/q", "command": command}) + "\n")
+        message = self.off()
+        self.assertLess(len(message), 9000)
+        self.assertNotIn("yyyy", message)
+        self.assertIn("+1 queued command(s) not shown (message budget), from number 1 at line 1 of ",
+                      message)
+
+    def test_unreadable_environ_named_not_read(self):
+        self.fake_proc(951, environ={"LANE": "2"})
+        (self.proc / "951" / "environ").unlink()
+        self.record(951, "envunreadable")
+        self.task("envunreadable", "1", "F150 stale per-session entry")
+        message = self.off()
+        self.assertNotIn("F150", message)
+        group = message.split('Session envunrea, lane ?, cwd "/w":\n', 1)[1].splitlines()
+        self.assertEqual(group, [("  environment unreadable, so the task list mode is unknown; "
+                                  "not read")])
+        self.assertIn("0 task-list entries wait on you", message.splitlines()[0])
+
+    def test_typing_session_also_live_listed_once(self):
+        self.live(901, "me", lane="1", cwd="/me")
+        self.task("me", "1", "F1 approve")
+        message = self.off()
+        self.assertEqual(message.count('waiting on you: "F1 approve"'), 1, message)
+        self.assertEqual(message.count("Session me,"), 1, message)
+        self.assertIn("1 task-list entries wait on you, 0 background (1 live sessions)",
+                      message.splitlines()[0])
+
+    def test_two_operator_entries_same_issue_key_both_listed(self):
+        self.task("me", "1", "F1703 rule A")
+        self.task("me", "2", "F1703 rule B")
+        message = self.off()
+        self.assertIn('  waiting on you: "F1703 rule A"', message)
+        self.assertIn('  waiting on you: "F1703 rule B"', message)
+        self.assertIn("2 task-list entries wait on you", message.splitlines()[0])
+
+    def test_background_check_group_follows_every_operator_entry(self):
+        self.task("me", "1", "F1 bg newest", owner="bg", bg_ref="r1", mtime=3000)
+        self.task("me", "2", "F2 op oldest", mtime=1000)
+        self.live(902, "othersession", lane="2", cwd="/o")
+        self.task("othersession", "1", "F3 op other", mtime=500)
+        self.task("othersession", "2", "F4 bg other", owner="bg", bg_ref="r2", mtime=4000)
+        lines = self.off().splitlines()[1:]
+        self.assertEqual(lines, [
+            'Session me, lane 1, cwd "/me" (this session):',
+            '  waiting on you: "F2 op oldest"',
+            'Session otherses, lane 2, cwd "/o":',
+            '  waiting on you: "F3 op other"',
+            "Background, check:",
+            '  Session me, lane 1: "F1 bg newest"; bg_ref: "r1"',
+            '  Session otherses, lane 2: "F4 bg other"; bg_ref: "r2"',
+        ])
+
+    def test_unreadable_registry_record_named(self):
+        self.fake_proc(903)
+        d = self.home / ".claude" / "sessions"
+        d.mkdir(parents=True)
+        (d / "903.json").write_text("{bad")
+        self.task("me", "1", "F5 owed")
+        message = self.off()
+        self.assertEqual(message.splitlines()[1], "1 live-session records unreadable")
+        self.assertIn('  waiting on you: "F5 owed"', message)
+
+    def test_unlistable_registry_named_typing_session_still_read(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lists a mode-000 directory")
+        d = self.home / ".claude" / "sessions"
+        d.mkdir(parents=True)
+        d.chmod(0)
+        self.addCleanup(d.chmod, 0o700)
+        self.task("me", "1", "F6 owed")
+        message = self.off()
+        self.assertEqual(message.splitlines()[1], "live sessions not read (PermissionError)")
+        self.assertIn('  waiting on you: "F6 owed"', message)
+
+    def test_typing_session_id_validated(self):
+        self.task("../evil", "1", "F9 traversal")
+        self.assertEqual(self.off(sid="../evil"), "afk is OFF. Nothing was queued.")
+
+    def test_empty_archive_head_keeps_counts(self):
+        afk_toggle.state_dir().mkdir(parents=True, exist_ok=True)
+        afk_toggle.state_path().write_text("{}")
+        afk_toggle.queue_path().write_text("")
+        self.task("me", "1", "F3 owed")
+        first = self.off().splitlines()[0]
+        archive = min(afk_toggle.state_dir().glob("drained-*.jsonl"))
+        self.assertEqual(first, "afk is OFF. Nothing was queued; 1 task-list entries wait on you, "
+                                f"0 background (1 live sessions) (empty archive {archive}).")
+
+    def test_archive_failure_head_keeps_counts(self):
+        self.queue_lines(1)
+        self.task("me", "1", "F4 owed")
+        with mock.patch.object(afk_toggle.os, "replace", side_effect=OSError("nope")):
+            message = self.off()
+        first = message.splitlines()[0]
+        self.assertTrue(first.startswith("afk is OFF; 1 task-list entries wait on you, 0 background "
+                                         "(1 live sessions); the queue could not be archived "
+                                         "(OSError)."), first)
+
+    def test_failure_lines_survive_the_budget_cut(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lists a mode-000 directory")
+        self.queue_lines(300)
+        for i in range(50):
+            self.task("me", f"{i:03d}", f"F{i} owed entry number {i}")
+        (self.home / ".claude" / "tasks" / "me" / "zz.json").write_text("{bad")
+        d = self.home / ".claude" / "sessions"
+        d.mkdir(parents=True)
+        d.chmod(0)
+        self.addCleanup(d.chmod, 0o700)
+        message = self.off()
+        self.assertLess(len(message), 9000)
+        lines = message.splitlines()
+        self.assertIn("live sessions not read (PermissionError)", lines)
+        self.assertIn("  1 task file(s) unreadable (JSONDecodeError)", lines)
+        self.assertIn('Session me, lane 1, cwd "/me" (this session):', lines)
+        self.assertRegex(message, r"\+\d+ queued command\(s\) not shown")
+
+    def test_long_archive_path_keeps_counts_in_line_one(self):
+        deep = self.home / ("d" * 200) / ("e" * 200)
+        deep.mkdir(parents=True)
+        self.task("me", "1", "F7 owed", home=deep)
+        with mock.patch.dict(os.environ, {"HOME": str(deep)}):
+            self.queue_lines(1)
+            message = self.off()
+        first = message.splitlines()[0]
+        self.assertLessEqual(len(first), 400)
+        self.assertIn("1 task-list entries wait on you, 0 background (1 live sessions)", first)
+
+    def test_symlinked_store_and_task_file_not_followed(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "1.json").write_text(json.dumps({"subject": "OUTSIDE entry", "status": "pending",
+                                                    "metadata": {"owner": "operator"}}))
+        tasks = self.home / ".claude" / "tasks"
+        tasks.mkdir(parents=True)
+        os.symlink(outside, tasks / "linkedsess")
+        self.live(904, "linkedsess", cwd="/s")
+        self.task("me", "1", "F8 real entry")
+        os.symlink(outside / "1.json", tasks / "me" / "9.json")
+        message = self.off()
+        self.assertNotIn("OUTSIDE", message)
+        self.assertIn('  waiting on you: "F8 real entry"', message)
+        self.assertEqual([l for l in message.splitlines() if "unreadable" in l],
+                         ["  1 task file(s) unreadable (symlink not followed)"] * 2)
 
 
 if __name__ == "__main__":
