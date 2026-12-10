@@ -133,13 +133,11 @@ now_ms() {
 # `error` (harmonic-forge#1744: "no Codex model resolvable" must be readable
 # from the envelope, not only from a stderr nobody reads). Escaped here, not
 # with `json_escape`, which is defined below this point in the script.
-# Control characters become spaces first, so a reason carrying a caller's
-# value (harmonic-forge#1807 pass 1, survivor 2) is still one valid JSON line.
 write_process_error() {
   [ -n "$out" ] || return 0
   mkdir -p "$(dirname "$out")" 2>/dev/null || return 0
   local tmp error=null
-  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | tr '\001-\037\177' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')\""
+  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')\""
   tmp="$(mktemp "${out}.tmp.XXXXXX")" || return 0
   printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s,"error":%s}\n' \
     "${duration_ms:-null}" "${binding_json:-null}" "$error" >"$tmp"
@@ -162,19 +160,20 @@ fi
 # would make the envelope unusable after the call is spent, so it refuses here.
 # The value is an argument to the normalizer, never code; -I keeps the shell's
 # cwd off the import path, and the script's own directory is added explicitly.
-# Its stderr is captured with its stdout and read only when it fails, so the
-# check creates no temp file a signal could strand (pass 1, survivor 3).
+# The decision is the exit code alone (0 accepted, 3 refused): nothing is
+# captured, so no output of the normalizer can change it, and its stderr goes
+# to this script's stderr. The refusal names the accepted forms, never the
+# value, which the envelope already records as `binding.issue` through jq.
 if [ -n "$issue" ]; then
   issue_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   issue_rc=0
-  issue_key="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import xf_envelope; print(xf_envelope.normalized_issue(sys.argv[2]) or "")' \
-    "$issue_dir" "$issue" 2>&1)" || issue_rc=$?
-  if [ "$issue_rc" -ne 0 ]; then
-    abort_preflight "the --issue check could not run (harmonic-forge#1807): ${issue_key:0:400}"
-  fi
-  if [ -z "$issue_key" ]; then
-    abort_preflight "--issue $issue is not F123 or owner/repo#N (harmonic-forge#1807)"
-  fi
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import xf_envelope; sys.exit(0 if xf_envelope.normalized_issue(sys.argv[2]) else 3)' \
+    "$issue_dir" "$issue" >/dev/null || issue_rc=$?
+  case "$issue_rc" in
+    0) ;;
+    3) abort_preflight "--issue is not F123 or owner/repo#N (harmonic-forge#1807)" ;;
+    *) abort_preflight "the --issue check could not run (python exit $issue_rc; see stderr) (harmonic-forge#1807)" ;;
+  esac
 fi
 case "$caller" in
   claude|codex) ;;
