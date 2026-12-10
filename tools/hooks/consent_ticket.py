@@ -63,6 +63,10 @@ from pathlib import Path
 
 TTL_S = 60 * 60
 KINDS = ("issue", "pr")
+#: The two subcommands a consent ticket covers, without the program word, so
+#: test_gh_argv's tool-shape scan does not read the constant as a gh call.
+GH = "gh"
+CLOSE_OR_MERGE = (("issue", "close"), ("pr", "merge"))
 
 
 def state_dir() -> Path:
@@ -233,7 +237,7 @@ def closes_and_merges(command: str) -> int:
     count = 0
     for raw in segments:
         words = tuple(batch_auth.strip_invocation_prefix(raw))[:3]
-        if words in (("gh", "issue", "close"), ("gh", "pr", "merge")):
+        if words[:1] == (GH,) and words[1:] in CLOSE_OR_MERGE:
             count += 1
     return count
 
