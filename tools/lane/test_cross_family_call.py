@@ -1659,6 +1659,8 @@ class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
         self.out = Path(self.tmp.name) / "env.json"
 
     def call(self, issue: str, script: Path = SCRIPT) -> subprocess.CompletedProcess:
+        ledger = Path(os.environ["XF_LEDGER_ROOT"])
+        self.ledger_before = sorted(ledger.rglob("*")) if ledger.exists() else []
         env = dict(os.environ, PATH=self.path)
         return subprocess.run(
             ["bash", str(script), "--caller", "claude", "--families", "2", "--posture", "verify",
@@ -1670,6 +1672,10 @@ class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn(reason, result.stderr)
         self.assertFalse(self.ran.exists(), "the model ran before the refusal")
+        ledger = Path(os.environ["XF_LEDGER_ROOT"])
+        self.assertEqual(sorted(ledger.rglob("*")) if ledger.exists() else [], self.ledger_before,
+                         "the ledger was written before the refusal")
+        self.assertEqual(len(self.out.read_text().splitlines()), 1, "the --out record is one line")
         record = json.loads(self.out.read_text().splitlines()[0])
         self.assertEqual(record["status"], "process-error")
         self.assertIn(reason, record["error"])
@@ -1687,6 +1693,9 @@ class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
                 result = self.call(issue)
                 self.assertNotIn("harmonic-forge#1807", result.stderr)
                 self.assertTrue(self.ran.exists(), result.stderr)
+                ledger = Path(os.environ["XF_LEDGER_ROOT"])
+                self.assertNotEqual(sorted(ledger.rglob("*")), self.ledger_before,
+                                    "a proceeding call writes the ledger")
 
     def test_absent_issue_proceeds(self) -> None:
         env = dict(os.environ, PATH=self.path)
@@ -1699,9 +1708,19 @@ class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
 
     def test_the_value_is_never_code(self) -> None:
         sentinel = Path(self.tmp.name) / "sentinel"
-        payload = f'F1806" if open("{sentinel}","w") else "'
-        self.assert_refused(self.call(payload), "is not F123 or owner/repo#N")
-        self.assertFalse(sentinel.exists(), "the --issue value ran as code")
+        for payload in (f'F1806" if open("{sentinel}","w") else "',
+                        f"F1806' if open('{sentinel}','w') else '",
+                        f"__import__('pathlib').Path('{sentinel}').touch() or 'X99'"):
+            with self.subTest(payload=payload):
+                self.ran.unlink(missing_ok=True)
+                self.call(payload)
+                self.assertFalse(sentinel.exists(), "the --issue value ran as code")
+
+    def test_a_control_character_refusal_is_one_json_line(self) -> None:
+        for issue in ("F1806\nF1807", "X\t99", "1806\r"):
+            with self.subTest(issue=repr(issue)):
+                self.ran.unlink(missing_ok=True)
+                self.assert_refused(self.call(issue), "is not F123 or owner/repo#N")
 
     def test_a_failed_check_refuses(self) -> None:
         fake_lane = Path(self.tmp.name) / "fakeforge" / "lane"
