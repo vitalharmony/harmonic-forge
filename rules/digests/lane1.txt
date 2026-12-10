@@ -1,0 +1,33 @@
+# lane1.txt: hand-ordered R-id manifest for role_digest.py (harmonic-forge#1776).
+# One `R-NNNN <pin>` per line, in digest order. The pin is the first 8 hex of
+# sha256(text_sha + "\n" + statement); test_role_digest.py fails when it drifts.
+R-0091 bd503369
+R-0351 cf263606
+R-0415 2d3a9e0a
+R-0224 e294210b
+R-0089 39e74beb
+R-0228 63894946
+R-0229 7a41e9d8
+R-0230 e90a28f6
+R-0207 a47f30f2
+R-0208 d2a3a1ba
+R-0209 93c96663
+R-0401 af99819b
+R-0217 3a5c09bf
+R-0221 95cfe62d
+R-0099 b5043c46
+R-0400 3ef254e7
+R-0238 def14f98
+R-0380 196049ca
+R-0381 91c8bf1f
+R-0383 96177637
+R-0404 75ecb2ed
+R-0103 6527652b
+R-0105 01f18d89
+R-0391 0c30b67e
+R-0392 22bbc0e0
+R-0393 b009ccc5
+R-0108 d9c58d25
+R-0330 3bff7b52
+R-0386 bde98b72
+R-0422 edb42b81
