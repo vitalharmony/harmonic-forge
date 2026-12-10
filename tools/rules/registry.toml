@@ -2365,7 +2365,7 @@ anchor = "report-discipline"
 statement = "Scope: a STATUS REPORT to the operator -- what a lane says in chat about where it is. NOT a protocol artifact; a handoff, test spec, gate report, issue comment or PR body has its own mandated shape and is untouched. A status report carries only what the operator must decide or must know: bottom line, outcome, then the operator's own actions. Never paste a raw INPUT -- a subagent's return, an issue body, a comment thread, a log you read to reach a conclusion, a file you opened; relay the verdict and the action. This does not license silence and PROGRESS NOTES ARE EXEMPT from the three-part shape: narrating as you work is expected and must not stop, a one-line note is a complete report, and the rule is about volume and content, not frequency."
 text_sha = "7db371401769df86"
 hooks = []
-excepted_by = "R-0357"
+excepted_by = ["R-0357", "R-0445"]
 
 [[rule]]
 id = "R-0357"
@@ -3048,6 +3048,15 @@ hooks = []
 id = "R-0445"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "Narrows the global BLUF rule and belt rule 8 for Lane 3: a Lane 3 turn omits their next-actions and decisions sections and puts no discretionary question to the operator; a turn that posts a status ends with that token and the issue link, and anything another lane or the operator must act on goes in the posted comment; every ask another rule requires of Lane 3 (R-0173, R-0181, R-0201, R-0211) stands, as do R-0208's relay line, R-0444's wait line, R-0432's precheck path and R-0375's silent tick (harmonic-forge#1766)."
-text_sha = "7ffd4b6b0c7c6142"
+statement = "Narrows the global BLUF rule, R-0356's status-report shape and belt rule 8 for Lane 3: a Lane 3 turn omits their next-actions and decisions sections and puts no discretionary question to the operator; a turn that posts a status ends with that token and the issue link, and anything another lane or the operator must act on goes in the posted comment; every ask another rule requires of Lane 3 (R-0173, R-0181, R-0201, R-0211) stands, as do R-0208's relay line, R-0444's wait line, R-0432's precheck path and R-0409's silent tick (harmonic-forge#1766)."
+text_sha = "12cc2f0dec872c8f"
+hooks = []
+exception_to = ["R-0356"]
+
+[[rule]]
+id = "R-0446"
+file = "rules/universal-claude.md"
+anchor = "tool-use-safeguards"
+statement = "Reserved (harmonic-forge#1766): this ID is held for the start-time rule deferred to harmonic-forge#1810 and is never allocated to another rule."
+text_sha = "4c68aba3b91c8adc"
 hooks = []
