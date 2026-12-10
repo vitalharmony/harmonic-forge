@@ -927,14 +927,11 @@ class PostsSample(Harness):
         self.assertNotIn("posts:", out)
 
     def test_existing_layer_sets_do_not_change(self):
-        # harmonic-forge#1293 sets the one posts bar: registry-v1's provenance layer, at 0.
+        # harmonic-forge#1293's posts bar moved to its follow-up (handoff amendment item 6).
         for path in sorted((HERE / "layersets").glob("*.json")):
             with self.subTest(layer_set=path.name):
                 parsed = rh.load_layer_set(path)
-                bars = {layer["name"]: layer["posts_max_refusals"] for layer in parsed["layers"]}
-                expected = {name: (0 if (path.name, name) == ("registry-v1.json", "provenance") else None)
-                            for name in bars}
-                self.assertEqual(bars, expected)
+                self.assertTrue(all(layer["posts_max_refusals"] is None for layer in parsed["layers"]))
 
     def test_controls_run_on_posts(self):
         code, out, _err = self.run_posts(self.posts_layer(self.BOTH), "--control")

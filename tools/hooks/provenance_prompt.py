@@ -11,7 +11,8 @@ digests of the prompt's values into the session's provenance index, keyed by
 evidence. Digests only, never the prompt's text.
 
 It never blocks and prints nothing: a failure here only means the operator's
-value is not yet evidence, which the provenance check then refuses on.
+value is not yet evidence, which the provenance check then records as a
+`would-refuse` (the value check runs in shadow).
 """
 from __future__ import annotations
 

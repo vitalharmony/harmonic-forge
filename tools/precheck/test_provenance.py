@@ -1,6 +1,13 @@
 """harmonic-forge#1293: the provenance check. Synthetic fixtures only (AC3):
 every transcript here is written by this file into a temp directory, with
-made-up values; no real transcript text, sample row or failure data."""
+made-up values; no real transcript text, sample row or failure data.
+
+The value check (DJC 3) and the claim check (DJC 8) run in shadow (handoff
+amendment items 1-5): `Case.check` runs `decide` and then the shadow step, so
+its outcome is what the evidence checks reach (`would-refuse` where the
+enforcing form would refuse). `Case.gate` runs the whole hook decision, where
+a would-refuse writes its row and the call proceeds. `enforcing()` flips the
+code constant for the tests of the enforcing form the follow-up switches on."""
 from __future__ import annotations
 
 import json
@@ -21,6 +28,8 @@ sys.path.insert(0, str(FORGE / "tools" / "hooks"))
 import force_grant  # noqa: E402
 import gate  # noqa: E402
 import provenance as P  # noqa: E402
+
+WOULD = "would-refuse"
 
 SESSION = "sess-prov-1293"
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -78,11 +87,18 @@ class Transcript:
         self.result(tuid, ("Exit code 1\n" + output) if error else output, error, path=path)
         return tuid
 
-    def read(self, file_path: str, start: int, count: int) -> None:
+    def read(self, file_path: str, start: int, count: int, lines: list[str] | None = None) -> None:
         tuid = self.use("Read", {"file_path": file_path})
-        body = "\n".join(f"{start + i}\tline" for i in range(count))
+        texts = lines if lines is not None else ["line"] * count
+        body = "\n".join(f"{start + i}\t{text}" for i, text in enumerate(texts))
         self.result(tuid, body, extra={"toolUseResult": {"type": "text", "file": {
-            "filePath": file_path, "content": "", "startLine": start, "numLines": count, "totalLines": 999}}})
+            "filePath": file_path, "content": "", "startLine": start, "numLines": len(texts),
+            "totalLines": 999}}})
+
+    def write(self, file_path: str, content: str, tool: str = "Write") -> None:
+        data = {"file_path": file_path, "content": content} if tool == "Write" else \
+            {"file_path": file_path, "old_string": "a", "new_string": content}
+        self.result(self.use(tool, data), "written")
 
     def prompt(self, text: str, origin: str = "human") -> None:
         record = {"type": "user", "timestamp": self._ts(), "origin": {"kind": origin},
@@ -122,9 +138,17 @@ class Case(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def check(self, command: str, msg: str | None = None, agent: str | None = None) -> tuple:
+    def decide(self, command: str, msg: str | None = None, agent: str | None = None) -> tuple:
+        """The enforcing decision alone: what the hook allows or denies."""
         tuid = self.t.pending(command, msg)
         return P.decide(command, SESSION, str(self.cwd), str(self.t.path), agent, tuid, time.monotonic() + 30)
+
+    def check(self, command: str, msg: str | None = None, agent: str | None = None) -> tuple:
+        """`decide`, then the shadow step when `decide` deferred to it."""
+        outcome = self.decide(command, msg, agent)
+        if outcome[0] == "allowed-provenance" and outcome[2].pending is not None:
+            return P.shadow_check(outcome[2].pending, time.monotonic() + 30)
+        return outcome
 
     def gate(self, command: str, msg: str | None = None) -> str | None:
         tuid = self.t.pending(command, msg)
@@ -135,15 +159,26 @@ class Case(unittest.TestCase):
         path = self.root / "store" / "decisions.jsonl"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def outcomes(self) -> list[tuple]:
+        return [(r["outcome"], r["reason"]) for r in self.rows()]
+
+
+def enforcing():  # noqa: ANN201 - a patcher
+    """The enforcing form (SHADOW off), as the follow-up will switch it on."""
+    return mock.patch.object(P, "SHADOW", False)
+
 
 # --------------------------------------------------------------------------
 # Kill checks 1, 2, 3, 12, 18: the value check and what counts as evidence.
 
 class ValueCheck(Case):
-    def test_kc1_an_unobserved_sha_refuses_listing_it(self) -> None:
+    def test_kc1_an_unobserved_sha_records_a_would_refuse_and_proceeds(self) -> None:
         self.body(f"Merged at {SHA}.\n")
+        self.assertIsNone(self.gate(POST))
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
+        self.assertIn(f"sha {SHA}", P.read_shadow(SESSION)[-1]["values"])
         outcome, reason, refusal = self.check(POST)
-        self.assertEqual((outcome, reason), ("refused-provenance", "unmatched"))
+        self.assertEqual((outcome, reason), (WOULD, "unmatched"))
         self.assertIn(P.Value("sha", SHA), refusal.values)
 
     def test_a_sha_from_git_output_is_allowed(self) -> None:
@@ -160,7 +195,9 @@ class ValueCheck(Case):
         sub = self.t.subagent("a1b2")
         self.t.bash("git rev-parse HEAD", SHA + "\n", path=sub)
         self.body(f"Merged at {SHA}.\n")
-        self.assertEqual(self.check(POST)[0], "allowed-provenance")
+        self.assertIsNone(self.gate(POST))
+        self.assertEqual(self.outcomes(), [("allowed-provenance", None)])
+        self.assertEqual(P.read_shadow(SESSION), [])
 
     def test_kc2_a_subagents_own_call_reads_its_own_file(self) -> None:
         sub = self.t.subagent("c3d4")
@@ -168,7 +205,7 @@ class ValueCheck(Case):
         self.body(f"Merged at {SHA}.\n")
         tuid = self.t.use("Bash", {"command": POST}, path=sub)
         outcome = P.decide(POST, SESSION, str(self.cwd), str(self.t.path), "c3d4", tuid, time.monotonic() + 30)
-        self.assertEqual(outcome[0], "allowed-provenance")
+        self.assertEqual(P.shadow_check(outcome[2].pending, time.monotonic() + 30)[0], "allowed-provenance")
 
     def test_kc3_operator_text_counts(self) -> None:
         self.t.prompt(f"post it against {SHA} please")
@@ -178,18 +215,21 @@ class ValueCheck(Case):
     def test_kc3_a_task_notification_never_counts(self) -> None:
         self.t.prompt(f"<task-notification>the agent saw {SHA}</task-notification>", origin="task-notification")
         self.body(f"Merged at {SHA}.\n")
-        self.assertEqual(self.check(POST)[1], "unmatched")
+        self.assertIsNone(self.gate(POST))
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_kc12_a_value_only_in_its_own_argv_never_counts(self) -> None:
         self.t.bash(f"gh api repos/o/r/commits/main --jq '\"{SHA}\"'", SHA + "\n")
         self.body(f"Merged at {SHA}.\n")
-        self.assertEqual(self.check(POST)[1], "unmatched")
+        self.assertIsNone(self.gate(POST))
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_kc12_echo_and_cat_are_not_evidence(self) -> None:
         self.t.bash(f"echo {SHA}", SHA + "\n")
         self.t.bash("cat notes.txt", SHA + "\n")
         self.body(f"Merged at {SHA}.\n")
-        self.assertEqual(self.check(POST)[1], "unmatched")
+        self.assertIsNone(self.gate(POST))
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_kc12_a_comment_id_in_a_get_path_is_a_resource(self) -> None:
         self.t.bash(f"gh api repos/o/r/issues/comments/{COMMENT} --jq .user.login", "someone\n")
@@ -207,15 +247,15 @@ class ValueCheck(Case):
         self.body(f"Merged at {SHA}.\n")
         self.assertEqual(self.check(POST)[1], "unmatched")
 
-    def test_kc18_evidence_in_the_publishing_message_refuses(self) -> None:
+    def test_p2_evidence_in_the_publishing_message_never_counts(self) -> None:
         self.t.bash("git rev-parse HEAD", SHA + "\n", msg="msg_same")
         self.body(f"Merged at {SHA}.\n")
         outcome, reason, refusal = self.check(POST, msg="msg_same")
-        self.assertEqual((outcome, reason), ("refused-provenance", "unmatched"))
+        self.assertEqual((outcome, reason), (WOULD, "unmatched"))
         self.assertTrue(refusal.same_message)
         self.assertIn("earlier message", P.refusal_text(refusal, "abcdef012345", "F1293"))
 
-    def test_kc18_the_same_evidence_one_message_earlier_counts(self) -> None:
+    def test_p2_the_same_evidence_one_message_earlier_counts(self) -> None:
         self.t.bash("git rev-parse HEAD", SHA + "\n", msg="msg_before")
         self.body(f"Merged at {SHA}.\n")
         self.assertEqual(self.check(POST, msg="msg_after")[0], "allowed-provenance")
@@ -225,7 +265,7 @@ class ValueCheck(Case):
         self.body("Cites tools/x.py:310-339.\n")
         self.assertEqual(self.check(POST)[0], "allowed-provenance")
         self.body("Cites tools/x.py:310-345.\n")
-        self.assertEqual(self.check(POST)[1], "unmatched")
+        self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
 
     def test_path_line_from_grep_n(self) -> None:
         self.t.bash("grep -n needle tools/y.py", "12:needle here\n")
@@ -242,10 +282,76 @@ class ValueCheck(Case):
         refused = self.check(POST)[2]
         self.assertEqual({v.kind for v in refused.values}, {"url", "label"})
 
+    def test_a_failed_call_is_not_evidence_and_rows_say_so(self) -> None:
+        self.t.bash("git rev-parse HEAD", SHA + "\n", error=True)
+        self.body(f"Merged at {SHA}.\n")
+        self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
+
     def test_issue_references_and_footers_are_never_checked(self) -> None:
         self.body("Fixes #12 and https://github.com/o/r/issues/7, H123 too.\n"
                   "<!-- l1-post v1; kind=ae; body-sha256=" + "ab" * 32 + " -->\n")
         self.assertEqual(self.check(POST)[0], "allowed-provenance")
+
+
+# --------------------------------------------------------------------------
+# Amendment item 1: DJC 3's rules E1W (3a), E2T (3b) and E3 (3c).
+
+class AmendedEvidence(Case):
+    def test_3a_a_read_counts_for_values(self) -> None:
+        self.t.read(str(self.root / "repo" / "notes.md"), 1, 0, [f"merged at {SHA}"])
+        self.body(f"Merged at {SHA}.\n")
+        self.assertEqual(self.check(POST)[0], "allowed-provenance")
+
+    def test_3a_a_read_of_a_file_the_session_wrote_never_counts(self) -> None:
+        for name, write in (("w.md", lambda p: self.t.write(p, f"at {SHA}")),
+                            ("e.md", lambda p: self.t.write(p, f"at {SHA}", tool="Edit")),
+                            ("r.md", lambda p: self.t.bash(f"echo {SHA} > {p}", "")),
+                            ("a.md", lambda p: self.t.bash(f"echo {SHA} >> {p}", "")),
+                            ("t.md", lambda p: self.t.bash(f"echo {SHA} | tee -a {p}", SHA + "\n"))):
+            with self.subTest(write=name):
+                self.setUp()
+                elsewhere = str(self.root / "other" / name)
+                write(elsewhere)  # by basename: another directory's file of the same name
+                self.t.read(str(self.root / "repo" / name), 1, 0, [f"merged at {SHA}"])
+                self.body(f"Merged at {SHA}.\n")
+                self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
+
+    def test_3b_git_read_output_counts_for_an_argv_sha(self) -> None:
+        # Not a resource position, so the argv-literal rule alone refused it.
+        self.t.bash(f"git merge-base {SHA} HEAD", SHA + "\n")
+        self.body(f"Based on {SHA}.\n")
+        self.assertEqual(self.check(POST)[0], "allowed-provenance")
+
+    def test_3b_rev_parse_and_output_shaping_flags_never_count_an_argv_sha(self) -> None:
+        for command in (f"git rev-parse {SHA}", f"git merge-base --format=x {SHA} HEAD",
+                        f"gh pr view 5 --jq '\"{SHA}\"'"):
+            with self.subTest(command=command):
+                self.setUp()
+                self.t.bash(command, SHA + "\n")
+                self.body(f"Based on {SHA}.\n")
+                self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
+
+    def test_3b_a_file_in_git_output_counts_for_its_path_line(self) -> None:
+        self.t.bash("git diff --stat HEAD~1", " tools/z.py | 3 +-\n 1 file changed\n")
+        self.body("Cites tools/z.py:40.\n")
+        self.assertEqual(self.check(POST)[0], "allowed-provenance")
+
+    def test_3b_excluded_calls_never_count_a_file(self) -> None:
+        for command in ("git log --format=tools/z.py -1", "git grep -l needle", "gh search code needle",
+                        "git -c core.x=y diff --stat", "gh api search/code -f q=x"):
+            with self.subTest(command=command):
+                self.setUp()
+                self.t.bash(command, "tools/z.py\n")
+                self.body("Cites tools/z.py:40.\n")
+                self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
+
+    def test_3c_a_path_line_already_cited_in_evidence_counts(self) -> None:
+        # `--jq` keeps the file-level rule (3b) out, so only the citation counts.
+        self.t.bash("gh issue view 5 --json body --jq .body", "the bug is at tools/w.py:77 per the report\n")
+        self.body("Cites tools/w.py:77.\n")
+        self.assertEqual(self.check(POST)[0], "allowed-provenance")
+        self.body("Cites tools/w.py:78.\n")
+        self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
 
 
 # --------------------------------------------------------------------------
@@ -273,12 +379,13 @@ class Coverage(Case):
     NEVER = ("python3 tools/gh/force_grant.py record --key F1293", "git push origin feat/x",
              "python3 tools/lane/ntfy.py push --key k --text t", "gh pr merge 5 --squash")
 
-    def test_kc4_every_body_row_refuses_an_unmatched_value(self) -> None:
+    def test_kc4_every_body_row_records_a_would_refuse_and_proceeds(self) -> None:
         self.body(f"at {SHA}\n")
         for name, command in self.ROWS:
             with self.subTest(row=name):
+                self.assertEqual(self.decide(command)[:2], ("allowed-provenance", None))
                 outcome, reason, refusal = self.check(command)
-                self.assertEqual((outcome, reason), ("refused-provenance", "unmatched"))
+                self.assertEqual((outcome, reason), (WOULD, "unmatched"))
                 self.assertIn(P.Value("sha", SHA), refusal.values)
 
     def test_kc4_minted_no_body_and_operator_chat_are_never_checked(self) -> None:
@@ -295,7 +402,7 @@ class Coverage(Case):
 
 
 # --------------------------------------------------------------------------
-# Kill check 5: claims (DJC 8).
+# Kill check 5: claims (DJC 8), in shadow.
 
 class ClaimCheck(Case):
     SWEEP = "python3 tools/gh/l1_post.py --issue 1293 --kind sweep --sha HEAD --file body.md"
@@ -308,11 +415,11 @@ class ClaimCheck(Case):
         self.sweep("python3 -m pytest -q tools/x_test.py")
         self.assertEqual(self.check(self.SWEEP)[0], "allowed-provenance")
 
-    def test_kc5_a_claim_naming_an_exit_1_call_refuses(self) -> None:
+    def test_kc5_a_claim_naming_an_exit_1_call_would_refuse(self) -> None:
         self.t.bash("python3 -m pytest -q tools/x_test.py", "1 failed\n", error=True)
         self.sweep("python3 -m pytest -q tools/x_test.py")
-        _outcome, reason, refusal = self.check(self.SWEEP)
-        self.assertEqual((reason, refusal.claims), ("unmatched", ["TC1"]))
+        outcome, reason, refusal = self.check(self.SWEEP)
+        self.assertEqual((outcome, reason, refusal.claims), (WOULD, "unmatched", ["TC1"]))
 
     def test_kc5_a_claim_naming_no_call_refuses(self) -> None:
         self.sweep("python3 -m pytest -q tools/x_test.py")
@@ -347,14 +454,23 @@ class ClaimCheck(Case):
 # Kill checks 6, 7, 8, 11, 14: the gate step.
 
 class GateStep(Case):
-    def test_kc6_the_refusal_lists_every_value_and_claim(self) -> None:
+    LANE3 = "mise run lane-comment -- --issue 1293 --kind gate-result --file body.md"
+
+    def test_kc6_the_shadow_store_lists_every_value_and_claim(self) -> None:
+        self.body(f"## Gate PASS\n**Result:** passes at {SHA} and {SHA2}.\n")
+        self.assertIsNone(self.gate(self.LANE3))
+        record = P.read_shadow(SESSION)[-1]
+        self.assertEqual(record["values"], [f"sha {SHA}", f"sha {SHA2}"])
+        self.assertEqual(record["claims"], ["**Result:** line"])
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
+
+    def test_the_enforcing_refusal_text_lists_every_value_and_claim(self) -> None:
         self.body(f"## Sweep\n\nat {SHA} and {SHA2}\n\n1. TC1 holds.\n   Ran: `true`\n")
-        reason = self.gate("python3 tools/gh/post_comment.py --repo vitalharmony/harmonic-forge --issue 1293 "
-                           "--file body.md")
-        self.assertIn(SHA, reason)
-        self.assertIn(SHA2, reason)
-        self.assertIn("Refusal id: ", reason)
-        self.assertIn("FORCE F1293 gate ", reason)
+        with enforcing():
+            reason = self.gate("python3 tools/gh/post_comment.py --repo vitalharmony/harmonic-forge "
+                               "--issue 1293 --file body.md")
+        for needle in (SHA, SHA2, "Refusal id: ", "FORCE F1293 gate "):
+            self.assertIn(needle, reason)
         sweep = "python3 tools/gh/l1_post.py --repo vitalharmony/harmonic-forge --issue 1293 --kind sweep " \
                 "--sha HEAD --file body.md"
         refusal = self.check(sweep)[2]
@@ -370,7 +486,10 @@ class GateStep(Case):
                                                 "arg_fp": refusal["fp"], "gate_refusal_id": rid})
         force_grant.imc_waiver.write_json_atomic(force_grant.grant_path("F1293"), {**grant, "status": "usable"})
 
-    def test_kc7_a_grant_releases_one_call_and_never_an_edited_body(self) -> None:
+    # DJC 6's FORCE binding (old kill check 7) is vacuous in shadow: no value
+    # refusal is printed. These keep the enforcing form tested for the follow-up.
+    @enforcing()
+    def test_enforcing_a_grant_releases_one_call_and_never_an_edited_body(self) -> None:
         self.body(f"at {SHA}\n")
         rid = self.gate(POST).split("Refusal id: ")[1][:12]
         record = gate.read_refusal(rid)
@@ -386,7 +505,8 @@ class GateStep(Case):
         self.assertEqual(force_grant.read_grant("F1293")["status"], "consumed")
         self.assertIsNotNone(self.gate(POST))
 
-    def test_kc7_a_precheck_fingerprint_never_releases_a_provenance_refusal(self) -> None:
+    @enforcing()
+    def test_enforcing_a_precheck_fingerprint_never_releases_a_provenance_refusal(self) -> None:
         self.body(f"at {SHA}\n")
         rid = self.gate(POST).split("Refusal id: ")[1][:12]
         self._grant(rid)
@@ -395,7 +515,8 @@ class GateStep(Case):
         force_grant.imc_waiver.write_json_atomic(force_grant.grant_path("F1293"), {**grant, "arg_fp": precheck_fp})
         self.assertIsNotNone(self.gate(POST))
 
-    def test_kc7_a_literal_body_is_stored_as_its_digest(self) -> None:
+    @enforcing()
+    def test_enforcing_a_literal_body_is_stored_as_its_digest(self) -> None:
         command = f"gh pr create --title T --body 'at {SHA}'"
         rid = self.gate(command).split("Refusal id: ")[1][:12]
         text = json.dumps(gate.read_refusal(rid))
@@ -407,9 +528,7 @@ class GateStep(Case):
         self.gate(POST)
         self.t.bash("git rev-parse HEAD", SHA + "\n")
         self.gate(POST)
-        rows = self.rows()
-        self.assertEqual([r["outcome"] for r in rows], ["refused-provenance", "allowed-provenance"])
-        self.assertEqual(rows[0]["reason"], "unmatched")
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched"), ("allowed-provenance", None)])
         text = (self.root / "store" / "decisions.jsonl").read_text()
         for token in (SHA, SHA[:12], "vitalharmony", "body.md", "--issue", SESSION):
             self.assertNotIn(token, text)
@@ -428,24 +547,74 @@ class GateStep(Case):
         self.assertEqual(json.loads(path.read_text())["outcome"], "error")
         self.assertEqual(self.rows()[-1]["outcome"], "allowed-provenance")
 
-    def test_kc11_a_deadline_or_shape_drift_refuses_naming_the_cause(self) -> None:
+    def test_kc11_a_deadline_or_shape_drift_is_recorded_naming_the_cause(self) -> None:
         self.body(f"at {SHA}\n")
         with mock.patch.object(P, "build_index", side_effect=P.Deadline("slow")):
-            self.assertIn("refused (deadline)", self.gate(POST))
+            self.assertIsNone(self.gate(POST))
         self.t.use("Bash", {"command": "git status"})
         with self.t.path.open("a") as fh:
             fh.write(json.dumps({"type": "user", "message": {"content": [
                 {"type": "tool_result", "tool_use_id": f"toolu_synthetic_{self.t.n}", "content": 42}]}}) + "\n")
-        self.assertIn("refused (shape)", self.gate(POST))
-        self.assertEqual(self.rows()[-1]["reason"], "shape")
+        self.assertIsNone(self.gate(POST))
+        self.assertEqual(self.outcomes(), [(WOULD, "deadline"), (WOULD, "shape")])
 
-    def test_kc11_l1_post_fails_closed_too(self) -> None:
+    def test_kc11_l1_post_records_too(self) -> None:
         self.body(f"at {SHA}\n")
         command = "python3 tools/gh/l1_post.py --issue 1293 --kind handoff --sha HEAD --file body.md"
         with mock.patch.object(P, "build_index", side_effect=P.IndexWarming("cold")):
             outcome = self.check(command)
-        self.assertEqual(outcome[:2], ("refused-provenance", "index"))
+        self.assertEqual(outcome[:2], (WOULD, "index"))
         self.assertIn("Index warming, retry", P.refusal_text(outcome[2], None, "<KEY>"))
+
+    def test_kc_index_failure_on_a_values_only_body_never_denies(self) -> None:
+        """Amendment item 3, first path: the index is built only by the shadow
+        checks, so a warming, deadline, shape or lock failure records and the
+        call proceeds."""
+        self.body(f"at {SHA}\n")
+        for error in (P.IndexWarming("cold"), P.Deadline("locked"), P.Shape("drift")):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(P, "build_index", side_effect=error):
+                    self.assertIsNone(self.gate(POST))
+                self.assertEqual(self.outcomes()[-1], (WOULD, error.reason))
+
+    def test_kc_a_shadow_error_records_and_never_denies(self) -> None:
+        """Amendment item 3, second path: the shadow step has its own try."""
+        self.body(f"at {SHA}\n")
+        with mock.patch.object(P, "shadow_check", side_effect=RuntimeError("boom")):
+            self.assertIsNone(self.gate(POST))
+        self.assertEqual(self.outcomes(), [(WOULD, "fault")])
+
+    def test_kc_the_shadow_record_cannot_deny(self) -> None:
+        """Amendment item 3, third path: a failing store or row write is swallowed."""
+        self.body(f"at {SHA}\n")
+        with mock.patch.object(P, "record_shadow", side_effect=OSError("disk")):
+            self.assertIsNone(self.gate(POST))
+        with mock.patch.object(gate, "_log_provenance", side_effect=OSError("disk")):
+            self.assertIsNone(self.gate(POST))
+
+    def test_kc_the_shadow_constant_decides_the_outcome(self) -> None:
+        """Amendment item 5: flipping the constant changes the outcome."""
+        self.body(f"at {SHA}\n")
+        self.assertIs(P.SHADOW, True)
+        self.assertIsNone(self.gate(POST))
+        with enforcing():
+            reason = self.gate(POST)
+        self.assertIn("refused (unmatched)", reason)
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched"), ("refused-provenance", "unmatched")])
+
+    def test_the_shadow_switch_is_no_env_var_or_config(self) -> None:
+        self.body(f"at {SHA}\n")
+        names = {k: "0" for k in ("PROVENANCE_SHADOW", "PROVENANCE_ENFORCE", "SHADOW", "HF_PROVENANCE")}
+        with mock.patch.dict(os.environ, names):
+            self.assertIsNone(self.gate(POST))
+        source = (HERE / "provenance.py").read_text(encoding="utf-8")
+        self.assertIn("\nSHADOW = True\n", source)
+        self.assertNotIn("SHADOW =", source.replace("\nSHADOW = True\n", ""))
+
+    def test_enforcing_an_index_failure_still_refuses(self) -> None:
+        self.body(f"at {SHA}\n")
+        with enforcing(), mock.patch.object(P, "build_index", side_effect=P.Deadline("slow")):
+            self.assertIn("refused (deadline)", self.gate(POST))
 
     def test_kc11_a_fault_is_a_deny(self) -> None:
         self.body(f"at {SHA}\n")
@@ -453,11 +622,12 @@ class GateStep(Case):
             self.assertIn("refused (fault)", self.gate(POST))
         self.assertEqual(self.rows()[-1]["reason"], "fault")
 
-    def test_kc11_no_transcript_refuses_a_body_with_values(self) -> None:
+    def test_kc11_no_transcript_records_a_body_with_values(self) -> None:
         self.body(f"at {SHA}\n")
         reason = gate.decide({"tool_name": "Bash", "tool_input": {"command": POST}, "session_id": SESSION,
                               "cwd": str(self.cwd)})
-        self.assertIn("refused (index)", reason)
+        self.assertIsNone(reason)
+        self.assertEqual(self.outcomes(), [(WOULD, "index")])
 
     def test_kc14_precheck_refusals_hold_with_provenance_allowing_all(self) -> None:
         repo = self.root / "repo"
@@ -597,7 +767,7 @@ class PromptRecord(Case):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}):
             self.assertFalse(P.record_prompt(self.payload(f"use {SHA}")))
         self.body(f"at {SHA}\n")
-        self.assertEqual(self.check(POST)[1], "unmatched")
+        self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
 
     def test_the_hook_never_blocks_and_prints_nothing(self) -> None:
         hook = FORGE / "tools" / "hooks" / "provenance_prompt.py"
@@ -608,45 +778,6 @@ class PromptRecord(Case):
 
 
 # --------------------------------------------------------------------------
-# The harness's posts join (DJC 1(b)).
-
-class PostsJoin(Case):
-    def setUp(self) -> None:
-        super().setUp()
-        for fn in (P._publish_corpus, P._session_index, P._post_rows):
-            fn.cache_clear()
-        self.addCleanup(lambda: [fn.cache_clear() for fn in (P._publish_corpus, P._session_index, P._post_rows)])
-        env = mock.patch.dict(os.environ, {"PROVENANCE_TRANSCRIPTS": str(self.root / "projects"),
-                                           "PROVENANCE_POSTS_SAMPLE": str(self.root / "none.jsonl")})
-        env.start()
-        self.addCleanup(env.stop)
-
-    def post(self, author: str) -> str:
-        target = str(self.cwd / "post.md")
-        tuid = self.t.use("Write", {"file_path": target, "content": author})
-        self.t.result(tuid, "written")
-        command = f"cd {self.cwd} && mise run lane-comment -- --issue 9 --kind discussion --file {target}"
-        self.t.bash(command, "posted\n")
-        return author + "\n<!-- l1-post v1; kind=discussion; posted-by=LANE1 -->\n"
-
-    def test_a_joined_post_with_evidence_passes(self) -> None:
-        self.t.bash("git rev-parse HEAD", SHA + "\n")
-        self.assertIsNone(P.refuses_post(self.post(f"## Note\nAt {SHA}.\n")))
-
-    def test_a_joined_post_without_evidence_refuses(self) -> None:
-        self.assertIn("unmatched", P.refuses_post(self.post(f"## Note\nAt {SHA}.\n")))
-
-    def test_evidence_written_after_the_post_never_counts(self) -> None:
-        body = self.post(f"## Note\nAt {SHA}.\n")
-        self.t.bash("git rev-parse HEAD", SHA + "\n")
-        self.assertIn("unmatched", P.refuses_post(body))
-
-    def test_no_join_raises(self) -> None:
-        with self.assertRaises(P.NoJoin):
-            P.refuses_post("## Never posted\nby any session.\n<!-- l1-post v1; kind=discussion -->\n")
-
-
-# --------------------------------------------------------------------------
 # The layer set (step 8).
 
 class LayerSet(unittest.TestCase):
@@ -654,7 +785,10 @@ class LayerSet(unittest.TestCase):
         layers = json.loads((HERE / "layersets" / "registry-v1.json").read_text())["layers"]
         layer = next(lay for lay in layers if lay["name"] == "provenance")
         self.assertEqual(layer["module"], "../provenance.py")
-        self.assertEqual((layer["bar"]["sample_max_refusals"], layer["bar"]["posts_max_refusals"]), (2, 0))
+        self.assertEqual(layer["bar"]["sample_max_refusals"], 2)
+        # The posts bar and its join moved to the follow-up (amendment item 6).
+        self.assertNotIn("posts_max_refusals", layer["bar"])
+        self.assertFalse(hasattr(P, "refuses_post"))
         self.assertNotIn("*|provenance", layer["claims"])
         self.assertNotIn("preclose_check|provenance", layer["claims"])
         self.assertEqual(len(layer["bar"]["replay"]["tools"]), 10)
