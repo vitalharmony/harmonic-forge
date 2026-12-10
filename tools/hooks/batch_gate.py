@@ -116,8 +116,20 @@ def _gate(unarmable: _Unarmable | None) -> None:
         if unmintable:
             _emit("deny", unmintable)
             return
-        _mint_tickets(command, session)
+        if not _mint_tickets(command, session) and _in_lane():
+            # Post-verdict check: a ticket that could not be written leaves the
+            # shim nothing to spend, so the operator is never asked about it.
+            _emit("deny", DENY_UNMINTABLE)
+            return
     _emit(decision, reason)
+
+
+def _in_lane() -> bool:
+    try:
+        import consent_ticket  # noqa: PLC0415
+        return consent_ticket.required(dict(os.environ))
+    except Exception:  # noqa: BLE001 - cannot tell: treat as a lane, which denies
+        return True
 
 
 #: harmonic-forge#1577 reforge pass 2, survivor 2: never ask the operator to approve
@@ -153,19 +165,21 @@ def _void_earlier_tickets(session: str) -> None:
         pass
 
 
-def _mint_tickets(command: str, session: str) -> None:
+def _mint_tickets(command: str, session: str) -> bool:
     """harmonic-forge#1577 AC5: one single-use consent ticket per close or merge
     target this command names (a literal number and `-R owner/repo`), bound to
     that segment's exact gh argv, so the gh shim can run exactly the close or
-    merge this hook allowed or asked about. Never on deny. A failure mints
-    nothing and never changes the decision: the shim then refuses. The key is
-    the command's words; `session` only scopes the next call's voiding."""
+    merge this hook allowed or asked about. Never on deny. Returns False when
+    a ticket could not be written, which in a lane turns the decision into a
+    deny (post-verdict check). The key is the command's words; `session` only
+    scopes the next call's voiding."""
     try:
         import consent_ticket  # noqa: PLC0415
         for repo, number, kind, argv in consent_ticket.targets(command):
             consent_ticket.mint(repo, number, kind, argv, session=session)
     except Exception:  # noqa: BLE001 - a ticket is optional here; its absence fails closed later
-        pass
+        return False
+    return True
 
 
 if __name__ == "__main__":

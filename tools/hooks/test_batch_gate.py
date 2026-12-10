@@ -111,6 +111,17 @@ class BatchGateEndToEndTests(unittest.TestCase):
         _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse", lane="1")
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "ask")
 
+    def test_in_a_lane_a_ticket_that_cannot_be_written_denies(self):
+        """Post-verdict check, survivor 1: a mint that fails leaves the shim
+        nothing to spend, so a lane is denied instead of asked; outside a lane
+        the decision stands."""
+        blocked = Path(self.tmpdir.name) / "consent"
+        blocked.write_text("a file where the consent directory should be")
+        _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse", lane="1")
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+        _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse")
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "ask")
+
     def test_an_uncovered_command_is_silent(self):
         _rc, out = self._run(GATE, "git clean -fd")
         self.assertEqual(out.strip(), "")

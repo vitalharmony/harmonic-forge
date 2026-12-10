@@ -66,6 +66,15 @@ class Tickets(unittest.TestCase):
         self.assertEqual([p for p in self.root.iterdir() if p.name.endswith(".json")], [])
         self.assertFalse(ct.spend(REPO, 12, "issue", other, now=1002, root=self.root))
 
+    def test_a_spend_never_takes_a_ticket_whose_repo_extends_the_prefix(self):
+        # Post-verdict check, survivor 3: repo `repo_12_issue_suffix` #17 has a file
+        # name starting with example/repo#12's prefix; spending #12 leaves it alone.
+        other = ("issue", "close", "17", "-R", "example/repo_12_issue_suffix")
+        ct.mint("example/repo_12_issue_suffix", 17, "issue", other, now=1000, root=self.root)
+        self.assertFalse(ct.spend("example/repo", 12, "issue", ARGV, now=1001, root=self.root))
+        self.assertTrue(ct.spend("example/repo_12_issue_suffix", 17, "issue", other, now=1002,
+                                 root=self.root))
+
     def test_ttl_is_sixty_minutes(self):
         # Reforge, pass 2 survivor 3: the clock runs while the operator answers
         # the ask, so 15m01s still passes; past 60 minutes is refused (residual c).
@@ -155,7 +164,9 @@ class Targets(unittest.TestCase):
                           "gh pr merge 7 -R vitalharmony/hrse --match-head-commit `git rev-parse HEAD`",
                           "gh issue close $N -R vitalharmony/hrse",
                           "gh issue close 12 -R vitalharmony/hrse 2>/dev/null",
-                          "gh issue close 12 -R vitalharmony/hrse --comment ~/done"):
+                          "gh issue close 12 -R vitalharmony/hrse --comment ~/done",
+                          "gh issue close 12 -R vitalharmony/hrse --comment=review{ed,ing}",
+                          "gh issue close 12 -R vitalharmony/hrse --comment=done*"):
             self.assertEqual(ct.targets(rewritten), [], rewritten)
             self.assertEqual(ct.closes_and_merges(rewritten), 1, rewritten)
 
@@ -309,6 +320,10 @@ class ShimSpends(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HF_CONSENT_DIR": str(self.root)}):
             out = close_gate._consent_verdict(target, argv, {"LANE": "1"})
         self.assertIn(f"`gh pr merge 7 -R {REPO} --squash --match-head-commit {'f' * 40}`", out)
+        argv = ["pr", "merge", "7", "-R", REPO, "--squash=true", "--match-head-commit", "f" * 40]
+        with mock.patch.dict(os.environ, {"HF_CONSENT_DIR": str(self.root)}):
+            out = close_gate._consent_verdict(target, argv, {"LANE": "1"})
+        self.assertIn(f"`gh pr merge 7 -R {REPO} --squash=true --match-head-commit {'f' * 40}`", out)
 
     def test_outside_a_lane_no_ticket_is_needed(self):
         self.assertIsNone(self.verdict({}))

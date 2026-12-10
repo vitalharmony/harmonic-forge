@@ -137,7 +137,8 @@ def _merge_flags(target, argv: list[str]) -> str:
     kept: list[str] = []
     words = list(argv)
     for i, word in enumerate(words):
-        if word in ("--squash", "--merge", "--rebase", "-s", "-m", "-r"):
+        if word in ("--squash", "--merge", "--rebase", "-s", "-m", "-r") or word.startswith(
+                ("--squash=", "--merge=", "--rebase=")):
             kept.append(word)
         elif word == "--match-head-commit" and i + 1 < len(words):
             kept += [word, words[i + 1]]

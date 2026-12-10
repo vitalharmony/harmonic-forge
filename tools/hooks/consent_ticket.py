@@ -127,9 +127,11 @@ def spend(repo: str, number: int | str, kind: str, argv, *, now: float | None = 
     except TicketError:
         return False
     directory = root or state_dir()
+    # Exactly `<prefix><16 hex>.json`: a prefix match alone would take a ticket of a
+    # repo whose name extends this prefix (post-verdict check, survivor 3).
+    own = re.compile(re.escape(prefix) + r"[0-9a-f]{16}\.json")
     try:
-        names = [p for p in directory.iterdir()
-                 if p.name.startswith(prefix) and p.name.endswith(".json")]
+        names = [p for p in directory.iterdir() if own.fullmatch(p.name)]
     except OSError:
         return False
     current = time.time() if now is None else now
@@ -213,11 +215,12 @@ def named_repo(tokens: list[str] | tuple[str, ...], repo: str | None) -> bool:
 
 def literal_word(word: str) -> bool:
     """False for a word the shell rewrites before gh sees it: one holding `$` or
-    a backtick, a leading `~`, or a redirection (`<`, `>`). The hook digests
+    a backtick, a leading `~`, a redirection (`<`, `>`), or a brace or glob
+    character (`{ } * ? [`, post-verdict check). The hook digests
     the command's words and the shim digests gh's argv, so only a word the shell
     passes through unchanged can bind a ticket. Quoting is not inspected: a
     quoted `$` refuses too, which fails closed (reforge pass 2, survivor 2)."""
-    return not ("$" in word or "`" in word or word.startswith("~") or "<" in word or ">" in word)
+    return not (word.startswith("~") or any(ch in word for ch in "$`<>{}*?["))
 
 
 def closes_and_merges(command: str) -> int:
