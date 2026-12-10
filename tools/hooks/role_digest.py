@@ -27,7 +27,9 @@ probed by hand.
 A missing or unreadable manifest, card or registry, or an id the registry does
 not hold, prints nothing on stdout and one stderr line naming the file (and
 the id); the hook exits 0 on every path. Output is never truncated at run
-time: `test_role_digest.py` is the stop, through `overflow` (the 10,000
+time; a context that reaches 10,000 characters (only an uncommitted edit can)
+is still emitted, with one stderr line naming the role file and the first
+overflowing id. `test_role_digest.py` is the stop, through `overflow` (the 10,000
 character cap) and `pin_drift` (each manifest pin is `pin_of` the row, so a
 change to the source rule or to its `statement` fails the test until the slot
 is re-checked).
@@ -204,10 +206,17 @@ def main() -> int:
         cwd = payload.get("cwd") if isinstance(payload, dict) else None
         lane, _ = resolve_lane(dict(os.environ), cwd if isinstance(cwd, str) and cwd else os.getcwd())
         try:
-            text = context(lane, load_registry())
+            rows = load_registry()
+            text = context(lane, rows)
         except Unreadable as exc:
             print(f"role_digest: cannot read {exc}: no digest emitted", file=sys.stderr)
             return 0
+        if len(text) >= LIMIT:
+            # Operator ruling 2026-12-09 ("1 y"): the build test is the stop, and a
+            # run-time overflow (an uncommitted edit) still says which rule did it.
+            print(f"role_digest: {role_file(lane)} reaches {len(text)} characters (cap {LIMIT}) at "
+                  f"{overflow(lane, rows)}: Claude Code will show a 2,000-character preview",
+                  file=sys.stderr)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                                  "additionalContext": text}}))
     except Exception as exc:  # noqa: BLE001 - a SessionStart reminder never fails a session start
