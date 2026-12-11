@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""The provenance check (harmonic-forge#1293): R-0386's enforcer.
+"""The provenance check (harmonic-forge#1293): R-0386's measurement.
 
 A post's cited values and its claims must come from what the session saw. For
 every call to an external-publish mode whose registry entry declares an author
 body (`provenance = {body = [...]}` in tools/registry/effects.toml, DJC 5),
 `decide` reads the body the call would publish.
 
-**What enforces, and what runs in shadow** (the issue's handoff amendment,
-items 1-10). Two checks enforce: the body-location check
-(DJC 5: the body is readable, and the publishing call is alone in its command)
-and the parse rule (DJC 4). The value check (DJC 3) and the claim check
-(DJC 8) run in **shadow** while `SHADOW` is True: `decide` allows, and
-`shadow_check` records a `would-refuse` where the enforcing form would have
-refused. `SHADOW` is a code constant, never an env var or config file
-(hostile-author threat model: an author who could set it would switch the
-check off). The evidence index is built only by the value and claim checks,
-so in shadow an index failure (deadline, warming, shape, lock) is recorded and
-never denies.
+**It records and never denies** (the R1 reforge: sticky-wicket verdict on
+pass 1 at 86563cf8, R-0381). The body a call will post is decided by the
+shell, the publisher and the file at exec time, which a PreToolUse reading of
+the command text cannot know. So every finding of this step is a recorded
+`would-refuse` row, and the call proceeds: an unreadable body
+(`body-unreadable`), a publishing call that shares its command
+(`body-unreadable`, "not alone"), a command that does not parse (`parse`), a
+call that names a publisher this model cannot classify (`unclassified`), an
+evidence-index failure (`deadline`, `index`, `shape`), a fault in the step
+itself (`fault`), and the value and claim checks below (`unmatched`).
+Exec-point capture in the posting tools and the gh shim (R2) is the
+follow-up's design before any of this enforces.
 
 - **Values** (DJC 2): comment ids, SHAs, URLs, branch names in fixed contexts,
   `path:line` citations and labels presented as generated. Evidence (DJC 3,
@@ -50,36 +51,48 @@ Evidence produced in the publishing call's own assistant message never counts
 is never evidence (P4). Not evidence either: `Write`/`Edit` inputs,
 `<task-notification>` text, a subagent's final report.
 
-The enforcing checks fail closed (DJC 4): `body-unreadable` and `parse` refuse,
-naming the cause. The publishing call must be alone in its command; only `cd`,
-registry `read` commands and the P7 companions (`head`, `tail`, `sort`,
-`uniq`, `cut`, `wc`, `grep`, `sed` without `-i`, `sleep`) may share it.
+"Alone in its command" (DJC 5 with the P7 allowance): only `cd`, registry
+`read` commands and the companions `head`, `tail`, `sort`, `uniq`, `cut`,
+`wc`, `grep`, `sed` without `-i` and `sleep` may share a publishing call's
+command; anything else is recorded.
 
-The shadow record: `gate.py` writes one `would-refuse` row to the decision log
-(no value, argv or body, like every row), and `record_shadow` appends the
-unmatched values and unbacked claims to `shadow.jsonl` in the session's index
-directory, a separate local store, never `decisions.jsonl`.
+The record: `gate.py` writes one row per decision to the decision log (no
+value, argv or body, like every row), and `record_shadow` appends a
+would-refuse's unmatched values, unbacked claims and cause to `shadow.jsonl`
+in the session's index directory, a separate local store, never
+`decisions.jsonl`.
 
-The index (`~/.claude/state/provenance-index/<sha256(session)[:32]>/`, or
-`PROVENANCE_INDEX_DIR`) holds per-file `{inode, size, offset}` for the main
-transcript and its `subagents/*.jsonl`, and digests only: `sha256(kind|value)[:16]`
-per value, argv digests per Bash call, written basenames, and
+The index (`provenance-index/<sha256(session)[:32]>/` inside the precheck
+gate's store, `gate_receipt.store_dir()`, or `PROVENANCE_INDEX_DIR`) holds
+per-file `{inode, size, offset}` for the main transcript and its
+`subagents/*.jsonl`, and digests only: `sha256(kind|value)[:16]` per value,
+argv digests per Bash call, written basenames, prompt digests, and
 `path digest -> line ranges`. No transcript text. It grows by byte offset; at
 the deadline it saves the offsets it reached and raises `IndexWarming`, and the
-next call resumes there (P5a).
+next call resumes there (P5a). It sits in the gate's store so that
+`precheck_store_guard.py` denies a tool call naming it (pass-1 finding 10): the
+floor that guard claims, an audit trail and not proof. Residual (named): the
+transcript the index is built from is writable by the same user, so no
+transcript-derived index is more trustworthy than the transcript itself.
 
 Residuals (named): a deliberate multi-step launder (post a scratch comment that
 holds a value, then fetch it) leaves a transcript trail and passes. A label is
 "presented as generated" only as `mechanism X` or a cell under a
 `GENERATED_COLUMNS` header. A publisher reached through a name the command
-text does not spell (a variable, an unregistered symlink) is not seen. A file
-the session wrote through a path no `>`, `>>`, `tee` or Write/Edit names (a
-script, `cp`, `sed -i`) still counts under 3a.
+text does not spell (a variable, an unregistered symlink, a quoted name such
+as `g''h`) is not seen. A file the session wrote through a path no `>`, `>>`,
+`tee` or Write/Edit names (a script, `cp`, `sed -i`) still counts under 3a.
+The body read here is a hook-time model of the shell and the publisher, and
+where the model is wrong the record is wrong (pass-1 findings 0-7: per-family
+body flags, wrappers, `cd` scope, a companion rewriting the body file, a tool
+composing its own body); only R2 removes that class. An `unclassified` row is
+any simple command this model does not recognize whose words name a
+publisher, so a pathspec or a pattern naming one is recorded too.
 
-Harness: `refuses(command, cwd, env_names)` applies the structural rules only
-(DJC 1(d)); the sample has no files and no session. The posts sample and its
-join (DJC 1(b)) moved to the follow-up (amendment item 6), so this module has
-no `refuses_post`.
+Harness: `refuses(command, cwd, env_names)` never refuses, since this layer
+denies nothing, so its command-sample bar is 0. The posts sample and its join
+(DJC 1(b)) moved to the follow-up (amendment item 6), so this module has no
+`refuses_post`.
 """
 from __future__ import annotations
 
@@ -107,19 +120,14 @@ for _extra in (HERE, FORGE_ROOT / "tools" / "hooks", FORGE_ROOT / "tools" / "reg
 import shell_parse  # noqa: E402
 
 INDEX_ENV = "PROVENANCE_INDEX_DIR"
-#: Amendment item 5: the value check (DJC 3) and the claim check (DJC 8) only
-#: record what they would refuse. A code constant, never an env var or config
-#: file: under the hostile-author threat model, an author who could set the
-#: switch could turn the check off. Changing it is a reviewed code change.
-SHADOW = True
-#: The outcome a shadow check records; the call proceeds (amendment item 4).
+#: The outcome every finding records; the call proceeds (R1, amendment item 4).
 WOULD_REFUSE = "would-refuse"
 SHADOW_FILE = "shadow.jsonl"
 INDEX_VERSION = 2
 BODY_MAX = 1024 * 1024
 #: DJC 2: a table column whose cells are presented as generated.
 GENERATED_COLUMNS = ("Verdict", "Mechanism", "Outcome", "Exit")
-REASONS = ("unmatched", "deadline", "shape", "index", "body-unreadable", "parse", "fault")
+REASONS = ("unmatched", "deadline", "shape", "index", "body-unreadable", "parse", "unclassified", "fault")
 PYTHONS = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 GH_PROGRAMS = {"gh", "gha", "gh-as"}
@@ -136,14 +144,14 @@ CURL_DATA = {"-d", "--data", "--data-raw", "--data-binary"}
 VALUE_FLAGS_GH_API = {"-X", "--method", "-H", "--header", "-f", "-F", "--field", "--raw-field", "--jq", "-q",
                       "-t", "--template", "--input", "-p", "--preview", "--hostname", "--cache"}
 #: Static publisher names, used only when the registry cannot load, so a broken
-#: registry denies only a command that names a body publisher (DJC 4).
+#: registry still records (`fault`) a command that names a body publisher.
 FALLBACK_NAMES = ("l1_post.py", "l2_post.py", "post_comment.py", "post_lane_discussion.py", "gh_issue.py",
                   "post_lane1_issue.py", "l1-post", "l2-post", "post-comment", "lane-comment",
                   "gh-new-issue", "l1-issue", "gh", "gha", "gh-as", "curl", "wget")
 
 
 class ProvenanceError(Exception):
-    """A fail-closed cause; `reason` is one of REASONS."""
+    """A recorded cause; `reason` is one of REASONS."""
 
     reason = "fault"
 
@@ -319,10 +327,13 @@ DIGITS = re.compile(r"(?<!\d)\d{6,}(?!\d)")
 HEX_RUN = re.compile(r"\b[0-9a-f]{7,}\b")
 
 
-def evidence_values(text: str) -> set[tuple[str, str]]:
+def evidence_values(text: str, label_max: int | None = LABEL_SCAN_MAX) -> set[tuple[str, str]]:
     """Every (kind, value) a text can verify: the DJC 2 recognizers read
     liberally (any branch-shaped token, any digit run as a comment id, each
-    SHA's 7-12 prefixes) so a body value matches the output that printed it."""
+    SHA's 7-12 prefixes) so a body value matches the output that printed it.
+    Labels are read from the first `label_max` characters, a cap for tool
+    output only: operator text passes None and is read in full (pass-1
+    cross-family finding, a false would-refuse being an over-count, R-0423)."""
     out: set[tuple[str, str]] = set()
     for raw in URL.findall(text):
         url = _trim_url(raw)
@@ -355,7 +366,7 @@ def evidence_values(text: str) -> set[tuple[str, str]]:
     for path, start, end in PATH_LINE.findall(text):
         span = f"{start}-{end or start}"
         out.update(("pathcite", f"{suffix}:{span}") for suffix in _path_suffixes(_norm_path(path)))
-    scan = text[:LABEL_SCAN_MAX]
+    scan = text if label_max is None else text[:label_max]
     out.update(("label", f"mechanism {m}") for m in MECHANISM.findall(scan))
     out.update(("label", w) for w in WORD.findall(scan))
     for line in scan.splitlines():
@@ -447,10 +458,6 @@ class Call:
     index: int = 0  # the item's position among the command's simple commands
     top: int = -1  # its top-level position (heredocs attach there), -1 inside `sh -c`
 
-    @property
-    def record_mode(self) -> str:
-        return f"provenance:{self.mode or self.name}"
-
 
 def _is_help(argv: list[str]) -> bool:
     return any(t in ("-h", "--help") or (t.startswith("--he") and "--help".startswith(t)) for t in argv)
@@ -470,29 +477,31 @@ def _classify(argv: list[str]) -> Call:
                                      for a in argv[1:]):
         return Call("companion", argv)
     found = _tool_call(argv)
+    # A recognized call carries its `name`, whatever its kind: a call that
+    # names a publisher and carries none is `unclassified` (`decide`).
     if found is not None:
         tool, rest = found
         if _is_help(rest):
-            return Call("other", argv)
+            return Call("other", argv, name=tool["path"])
         import gate_receipt  # noqa: PLC0415
         precheck = gate_receipt.precheck_tool(tool["path"])
         if precheck is not None:
             verdict = gate_receipt.classify(precheck, list(rest))
             if verdict is not None and not verdict[1]:
-                return Call("other", argv)  # the precheck form publishes nothing
+                return Call("other", argv, name=tool["path"])  # the precheck form publishes nothing
         mode = effects.resolve_mode(reg, tool["path"], rest)
         if effects.RANK[mode["class"]] >= effects.RANK["external-publish"]:
             decl = mode.get("provenance")
             return Call("publish-body" if isinstance(decl, dict) else "publish-other", argv, name=tool["path"],
                         mode=mode["name"], decl=decl, rest=rest, replay_tools=tool["replay_tools"])
-        return Call("read" if mode["class"] == "read" else "other", argv)
+        return Call("read" if mode["class"] == "read" else "other", argv, name=tool["path"])
     outside = effects.classify_outside(argv, reg)
     if outside is None:
         return Call("other", argv)
     if outside.read:
-        return Call("read", argv)
+        return Call("read", argv, name=outside.family)
     if effects.RANK[outside.klass] < effects.RANK["external-publish"]:
-        return Call("other", argv)
+        return Call("other", argv, name=outside.family)
     entry = next(o for o in reg["outside"] if o["family"] == outside.family)
     decl = entry.get("provenance")
     programs = set(entry["programs"]) | (GH_PROGRAMS if "gh" in entry["programs"] else set())
@@ -572,7 +581,8 @@ def publish_calls(command: str) -> list[Call]:
 
 def structural(command: str) -> tuple[str, str] | None:
     """(reason, text) when the command breaks DJC 4's parse rule or DJC 5's
-    "alone in its command" rule (with the P7 allowance), else None."""
+    "alone in its command" rule (with the P7 allowance), else None. Recorded,
+    never refused."""
     if not names_publisher(command):
         return None
     try:
@@ -756,45 +766,16 @@ def _heredoc_map(command: str) -> dict:
     return out
 
 
-def canonical(call: Call) -> list[str]:
-    """The call's argv with every literal body value stored as its digest (DJC 6)."""
-    flags = list(call.decl["body"]) if isinstance(call.decl, dict) else []
-    literal_flags = {f for f in flags if f not in FILE_FLAGS}
-    out: list[str] = []
-    rest = list(call.rest)
-    index = 0
-    while index < len(rest):
-        token = rest[index]
-        name = token.split("=", 1)[0]
-        if name in literal_flags or (token.startswith("--") and any(f.startswith(name) and len(name) > 2
-                                                                    for f in literal_flags)):
-            if "=" in token and token.startswith("--"):
-                out.append(f"{name}=sha256:{hashlib.sha256(token.split('=', 1)[1].encode()).hexdigest()}")
-                index += 1
-                continue
-            out.append(token)
-            if index + 1 < len(rest):
-                out.append("sha256:" + hashlib.sha256(rest[index + 1].encode()).hexdigest())
-            index += 2
-            continue
-        out.append(token)
-        index += 1
-    return out
-
-
-def fingerprint(call: Call, body: str) -> str:
-    """DJC 6: sha256(json([tool path, mode name, canonical argv, sha256(body)]))."""
-    blob = json.dumps([call.name, call.record_mode, canonical(call),
-                       hashlib.sha256(body.encode("utf-8")).hexdigest()])
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
-
-
 # --------------------------------------------------------------------------
 # The evidence index (step 4).
 
 def index_root() -> Path:
+    """Inside the precheck gate's store, under its store guard (pass-1 finding 10)."""
     override = os.environ.get(INDEX_ENV)
-    return Path(override) if override else Path.home() / ".claude" / "state" / "provenance-index"
+    if override:
+        return Path(override)
+    import gate_receipt  # noqa: PLC0415
+    return gate_receipt.store_dir() / "provenance-index"
 
 
 def index_dir(sid: str) -> Path:
@@ -1154,7 +1135,7 @@ def _process_record(state: dict, record: dict) -> None:
         origin = record.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "human":
             text = content if isinstance(content, str) else _result_text(content)
-            for value in evidence_values(text):
+            for value in evidence_values(text, None):  # operator text: never capped
                 _note(state["ev"], digest(*value), pos, "operator")
         if not isinstance(content, list):
             return
@@ -1171,7 +1152,10 @@ def _process_record(state: dict, record: dict) -> None:
             if entry["n"] == "Bash":
                 for argv_digest in entry.get("a", []):
                     records = state["bash"].setdefault(argv_digest, [])
-                    if len(records) < 8:
+                    # The first 8 runs, plus the first exit-0 foreground run
+                    # whatever the cap: failures that come first never evict
+                    # the run a claim cites (pass-1 finding 9, R-0423).
+                    if len(records) < 8 or (ok and not entry["bg"] and not any(r[2] and not r[3] for r in records)):
                         records.append([pos, entry["m"], ok, entry["bg"]])
                 if not ok or entry["bg"]:
                     continue  # P4: a backgrounded call is never evidence
@@ -1341,7 +1325,7 @@ def record_prompt(payload: dict) -> bool:
     directory = index_dir(sid)
     with _locked(directory, time.monotonic() + 3.0):
         data = _load(directory)
-        data["prompts"][key] = sorted({digest(*v) for v in evidence_values(prompt)})
+        data["prompts"][key] = sorted({digest(*v) for v in evidence_values(prompt, None)})
         _save(directory, data)
     return True
 
@@ -1484,14 +1468,16 @@ def _flag(rest: list[str], flag: str) -> str | None:
 
 @dataclasses.dataclass
 class Refusal:
+    """One decision's record: its cause (`reason`, "" on an allow), its call,
+    and what a would-refuse found. Never a deny: nothing here refuses."""
+
     reason: str
     call: Call | None = None
-    fp: str | None = None
     values: list[Value] = dataclasses.field(default_factory=list)
     claims: list[str] = dataclasses.field(default_factory=list)
     detail: str = ""
     same_message: bool = False
-    #: Set on a shadow allow: the value and claim checks `shadow_check` runs.
+    #: Set when the body cites values or makes claims: `shadow_check` runs them.
     pending: Pending | None = None
 
 
@@ -1500,7 +1486,6 @@ class Pending:
     """The value and claim checks for one readable body (DJC 3, DJC 8)."""
 
     call: Call
-    fp: str
     body: str
     kind: str | None
     sid: str
@@ -1510,15 +1495,14 @@ class Pending:
 
 
 def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_id: str | None,
-           tool_use_id: str | None, deadline: float) -> tuple[str | None, str | None, Refusal | None]:
-    """(outcome, reason, refusal): (None, None, None) when no checked publish
-    call is in the command; ("allowed-provenance", None, <the call's record>)
-    when its body passes; ("refused-provenance", reason, Refusal) otherwise.
-
-    Only the enforcing checks run here: parse, alone-in-its-command and the
-    body's location. With SHADOW set, a body citing values or making claims
-    is allowed with `refusal.pending` set, and the caller runs `shadow_check`;
-    no evidence index is built here, so its failure can never deny."""
+           tool_use_id: str | None) -> tuple[str | None, str | None, Refusal | None]:
+    """(outcome, reason, record): (None, None, None) when the command names no
+    publisher, or every call naming one is classified and none has a checked
+    body; (WOULD_REFUSE, reason, Refusal) for a structural, unclassified or
+    body-location finding; otherwise ("allowed-provenance", None, record),
+    with `record.pending` set when the body cites values or makes claims, for
+    the caller's `shadow_check`. Nothing here refuses and no evidence index is
+    built here."""
     if not names_publisher(command):
         return None, None, None
     problem = structural(command)
@@ -1529,8 +1513,15 @@ def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_
     if problem is not None:
         reason, text = problem
         call = body_calls[0] if body_calls else None
-        return "refused-provenance", reason, Refusal(reason, call, None, detail=text)
+        return WOULD_REFUSE, reason, Refusal(reason, call, detail=text)
     if not body_calls:
+        # The verdict's silent branch, reversed: a call whose words name a
+        # publisher that this model does not recognize is recorded, never hidden.
+        blind = [c for c in calls if c.kind == "other" and not c.name and names_publisher(shlex.join(c.argv))]
+        if blind:
+            names = sorted({Path(c.argv[0]).name for c in blind})
+            return WOULD_REFUSE, "unclassified", Refusal(
+                "unclassified", detail="a call names a publisher this check cannot classify: " + ", ".join(names))
         return None, None, None
     call = body_calls[0]
     where = Path(cwd)
@@ -1540,60 +1531,46 @@ def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_
     try:
         body = body_of(call, command, where)
     except BodyUnreadable as exc:
-        return "refused-provenance", "body-unreadable", Refusal("body-unreadable", call, None, detail=str(exc))
-    fp = fingerprint(call, body)
-    allowed = Refusal("", call, fp)  # the decision's call, for the row
+        return WOULD_REFUSE, "body-unreadable", Refusal("body-unreadable", call, detail=str(exc))
+    allowed = Refusal("", call)  # the decision's call, for the row
     kind = _flag(call.rest, "--kind")
-    if not extract_values(body) and not claims(body, kind, call.name):
-        return "allowed-provenance", None, allowed  # nothing cited, nothing claimed: no index needed
-    pending = Pending(call, fp, body, kind, sid, transcript_path, agent_id, tool_use_id)
-    if SHADOW:
-        allowed.pending = pending
-        return "allowed-provenance", None, allowed
-    return evidence(pending, deadline)
+    if extract_values(body) or claims(body, kind, call.name):
+        allowed.pending = Pending(call, body, kind, sid, transcript_path, agent_id, tool_use_id)
+    return "allowed-provenance", None, allowed
 
 
-def evidence(pending: Pending, deadline: float) -> tuple[str, str | None, Refusal]:
+def shadow_check(pending: Pending, deadline: float) -> tuple[str, str | None, Refusal]:
     """The value and claim checks (DJC 3, DJC 8) against the session's
-    evidence index: ("allowed-provenance", None, record) or
-    ("refused-provenance", reason, Refusal). This is the seam where unmatched
-    values and unbacked claims merge into one refusal; an index failure is a
-    refusal naming its cause."""
-    call, fp, body, kind = pending.call, pending.fp, pending.body, pending.kind
-    allowed = Refusal("", call, fp)
+    evidence index (amendment item 3): ("allowed-provenance", None, record),
+    or (WOULD_REFUSE, reason, Refusal) where unmatched values and unbacked
+    claims merge, or where the index failed (its cause named). The caller
+    records it and the call proceeds."""
+    call, body, kind = pending.call, pending.body, pending.kind
     if time.monotonic() > deadline:
-        return "refused-provenance", "deadline", Refusal("deadline", call, fp, detail="the deadline passed")
+        return WOULD_REFUSE, "deadline", Refusal("deadline", call, detail="the deadline passed")
     if not pending.transcript_path:
-        return "refused-provenance", "index", Refusal("index", call, fp, detail="the call carries no transcript")
+        return WOULD_REFUSE, "index", Refusal("index", call, detail="the call carries no transcript")
     try:
         index = build_index(pending.sid, pending.transcript_path, pending.agent_id, deadline)
     except ProvenanceError as exc:
-        return "refused-provenance", exc.reason, Refusal(exc.reason, call, fp, detail=str(exc))
+        return WOULD_REFUSE, exc.reason, Refusal(exc.reason, call, detail=str(exc))
     message = _own_message(index, pending.tool_use_id)
     values = unmatched_values(body, index, message)
     unbacked = unbacked_claims(body, kind, call.name, index, message)
     if not values and not unbacked:
-        return "allowed-provenance", None, allowed
+        return "allowed-provenance", None, Refusal("", call)
     same = any(_seen_in_message(v, index, message) for v in values)
-    return "refused-provenance", "unmatched", Refusal("unmatched", call, fp, values, unbacked, same_message=same)
-
-
-def shadow_check(pending: Pending, deadline: float) -> tuple[str, str | None, Refusal]:
-    """Amendment item 3: the evidence checks in shadow. (WOULD_REFUSE, reason,
-    Refusal) where `evidence` would refuse, else its allow. The caller records
-    it and lets the call proceed."""
-    outcome, reason, refusal = evidence(pending, deadline)
-    return (WOULD_REFUSE if outcome == "refused-provenance" else outcome), reason, refusal
+    return WOULD_REFUSE, "unmatched", Refusal("unmatched", call, values, unbacked, same_message=same)
 
 
 def record_shadow(sid: str, refusal: Refusal, tool_use_id: str | None) -> None:
-    """Amendment item 4: a would-refuse's unmatched values and unbacked claims,
-    appended to the session's `shadow.jsonl` beside its index: a local store,
+    """Amendment item 4: a would-refuse's unmatched values, unbacked claims
+    and cause, appended to the session's `shadow.jsonl` beside its index: a local store,
     never `decisions.jsonl` (whose rows hold no value) and never forge."""
     call = refusal.call
     entry = {"ts": time.time(), "tuid": digest("tuid", tool_use_id) if tool_use_id else None,
              "tool": call.name if call is not None else None, "mode": call.mode if call is not None else None,
-             "reason": refusal.reason, "fp": refusal.fp, "values": [v.show() for v in refusal.values],
+             "reason": refusal.reason, "values": [v.show() for v in refusal.values],
              "claims": list(refusal.claims), "same_message": refusal.same_message, "detail": refusal.detail}
     directory = index_dir(sid)
     directory.mkdir(parents=True, exist_ok=True)
@@ -1613,37 +1590,10 @@ def read_shadow(sid: str) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def refusal_text(refusal: Refusal, rid: str | None, key: str) -> str:
-    """The deny text: every unmatched value and unbacked claim, the cause, the
-    refusal id and the FORCE line."""
-    call = refusal.call
-    what = f"{call.name} {call.mode or ''}".strip() if call is not None else "this command"
-    lines = [f"provenance check (harmonic-forge#1293, R-0386): {what} refused ({refusal.reason})."]
-    if refusal.reason == "unmatched":
-        lines.append("The body cites what no earlier tool output (git, gh or a registry tool, exit 0, not "
-                     "backgrounded) and no operator message shows:")
-        lines += [f"  - unmatched {v.show()}" for v in refusal.values]
-        lines += [f"  - unbacked claim {c}: no `Ran: \\`<command>\\`` line names a Bash call that exited 0"
-                  for c in refusal.claims]
-        if refusal.same_message:
-            lines.append("A value above appears only in this call's own assistant message: run the evidence "
-                         "command in an earlier message, then post this call unchanged.")
-        lines.append("Fetch each value in its own earlier call, then post this call unchanged.")
-    elif refusal.reason == "index":
-        lines.append(f"Index warming, retry this call unchanged ({refusal.detail}).")
-    else:
-        lines.append(f"Cause: {refusal.detail or refusal.reason}.")
-    if rid:
-        lines.append(f"Refusal id: {rid}. Only the operator can release this one call, by typing as a "
-                     f"prompt's first line: FORCE {key} gate {rid}: <reason>")
-    return "\n".join(lines)
-
-
 # --------------------------------------------------------------------------
 # The harness (step 8).
 
 def refuses(command: str, cwd: str | None, env_names) -> str | None:  # noqa: ANN001 - harness contract
-    """The replay harness's command-sample layer: the structural rules only
-    (DJC 1(d)); the sample has no files and no session."""
-    problem = structural(command)
-    return f"provenance {problem[0]}: {problem[1]}" if problem else None
+    """The replay harness's command-sample layer: None, always. This step
+    records and never denies (R1), so the sample bar is 0 refusals."""
+    return None

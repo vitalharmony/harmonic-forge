@@ -36,8 +36,7 @@ class Telemetry(Store):
         if not path.exists():
             return []
         rows = [json.loads(line) for line in path.read_text().splitlines()]
-        return [r for r in rows if not str(r.get("outcome", "")).endswith("-provenance")
-                and r.get("outcome") != "allowed-provenance-override"]
+        return [r for r in rows if r.get("outcome") not in ("allowed-provenance", "would-refuse")]
 
     def gate_with(self, command: str, tuid: str | None) -> str | None:
         payload = {"tool_name": "Bash", "tool_input": {"command": command},

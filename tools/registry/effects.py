@@ -996,11 +996,12 @@ def layerset(registry: dict | None = None, design: Path = DESIGN_LAYER_SET) -> d
             "bar": bar}
 
 
-#: harmonic-forge#1293 DJC 1(d), re-measured under the P7 ruling
-#: (issuecomment-7568738661): the structural rules' refusals the command
-#: sample may hold. The posts bar (DJC 1(b)) moved to the follow-up with the
-#: posts join (handoff amendment item 6): this layer adds no bar key.
-PROVENANCE_SAMPLE_MAX = 2
+#: harmonic-forge#1293 DJC 1(d): the provenance layer's refusals the command
+#: sample may hold. 0, DJC 1(d)'s original bar: the step records and never
+#: denies (the R1 reforge), so its harness layer refuses nothing. The posts
+#: bar (DJC 1(b)) moved to the follow-up with the posts join (handoff
+#: amendment item 6): this layer adds no bar key.
+PROVENANCE_SAMPLE_MAX = 0
 
 
 def provenance_covered_tools(registry: dict) -> list[str]:

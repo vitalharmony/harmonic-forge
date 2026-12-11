@@ -2,7 +2,8 @@
 """PreToolUse guard for the precheck gate's own store (harmonic-forge#1291,
 design alternative 8).
 
-Receipts, refusal records and the decision log live in
+Receipts, refusal records, the decision log and the provenance check's
+evidence index (`provenance-index/`, harmonic-forge#1293) live in
 `~/.claude/state/precheck-gate/`, which the agent could otherwise write. This
 hook denies any Bash/Write/Edit/MultiEdit/NotebookEdit call that names that
 directory (however spelled: `precheck-gate/`, `precheck_gate/`), or that names

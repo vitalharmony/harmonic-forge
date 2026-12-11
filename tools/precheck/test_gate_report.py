@@ -71,10 +71,10 @@ class Report(unittest.TestCase):
             self.assertNotIn(sentinel, text)
 
     def test_provenance_rows_print_unmasked(self) -> None:
-        """harmonic-forge#1293 kill check 17: the provenance step's outcomes, its
-        shadow `would-refuse` included, are known to the report, never masked."""
+        """harmonic-forge#1293 kill check 17: the provenance step's outcomes
+        (it records and never denies, R1) are known to the report, never masked."""
         post = "tools/gh/post_comment.py"
-        outcomes = ("refused-provenance", "allowed-provenance", "allowed-provenance-override", "would-refuse")
+        outcomes = ("allowed-provenance", "would-refuse")
         for outcome in outcomes:
             self.add(outcome, tool=post, mode="post", klass="external-publish", reason="unmatched")
         text = self.run_report()
