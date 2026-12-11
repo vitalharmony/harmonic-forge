@@ -1,0 +1,31 @@
+# nolane.txt: hand-ordered R-id manifest for role_digest.py (harmonic-forge#1776).
+# One `R-NNNN <pin>` per line, in digest order. The pin is the first 8 hex of
+# sha256(text_sha + "\n" + statement); test_role_digest.py fails when it drifts.
+R-0348 88455b56
+R-0344 1cee13ce
+R-0011 fd66b828
+R-0058 faf9a1e7
+R-0001 2f5d37fe
+R-0003 1dfe9c88
+R-0036 c62a14f7
+R-0417 dd7a7f75
+R-0397 c34f3522
+R-0039 5e5832b7
+R-0440 f35a58e7
+R-0013 3bb65173
+R-0429 74819fb5
+R-0395 f15ad0f7
+R-0396 2723bd77
+R-0386 bde98b72
+R-0422 edb42b81
+R-0432 19148387
+R-0007 b4b9787d
+R-0016 81ac0744
+R-0037 34dc595c
+R-0048 69b5a9b3
+R-0085 f8647155
+R-0435 1a09e0d9
+R-0438 7e0b0640
+R-0412 14c352fc
+R-0116 3a32703e
+R-0414 439e3e30
