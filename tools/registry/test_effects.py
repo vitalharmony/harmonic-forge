@@ -8,6 +8,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -329,8 +330,14 @@ class TestSchema(unittest.TestCase):
         self.refuses(self.BASE_MODE + 'class = "read"\n' + self.BASE_MODE.replace('"m"', '"n"').replace(
             "[]", '["x"]') + 'class = "read"\n', "must be last")
 
-    def test_citation_past_end_refuses(self):
-        self.refuses(self.BASE_MODE.replace(":1", ":99") + 'class = "read"\n', "past the end")
+    def test_citation_past_end_loads_but_validate_refuses(self):
+        # harmonic-forge#1827: load() reads no cited file; validate exits 2.
+        fx = fixture(tool(self.BASE_MODE.replace(":1", ":99") + 'class = "read"\n'))
+        self.addCleanup(fx.close)
+        fx.load()
+        status, err = self.run_validate(fx)
+        self.assertEqual(status, 2, err)
+        self.assertIn("past the end", err)
 
     PRECHECK = ('[[tool.mode]]\nname = "check"\nmatch = ["--check"]\nclass = "local-write"\n'
                 'cite = ["tools/gh/t.py:1"]\n' + BASE_MODE + 'class = "shared-state"\nprecheck = "check"\n')
@@ -403,12 +410,16 @@ class TestSchema(unittest.TestCase):
         """harmonic-forge#1771: `effects.py validate` over a fixture registry,
         load() included: (exit status, stderr). `remove` is a file deleted
         after load(), before the validate-path checks."""
-        import contextlib
-        import io
-        from unittest import mock
         fx = fixture(tool(self.PRECHECK + "binds = []\n" + gate),
                      files if files is not None else {"tools/gh/t.py": BACKSTOP_SCRIPT})
         self.addCleanup(fx.close)
+        return self.run_validate(fx, remove)
+
+    def run_validate(self, fx: Fixture, remove: str = "") -> tuple[int, str]:
+        """`effects.py validate` over any fixture: (exit status, stderr)."""
+        import contextlib
+        import io
+        from unittest import mock
         real_load = effects.load
 
         def load(repo_root=None):
@@ -546,6 +557,76 @@ class TestSchema(unittest.TestCase):
         with self.assertRaisesRegex(effects.RegistryError,
                                     r"backstop tools/gh/u\.py:2 is not in this mode's own tool file tools/gh/t\.py"):
             fx.load()
+
+    #: harmonic-forge#1827: one citation of each kind load() used to read.
+    CITES: ClassVar[dict[str, str]] = {"cite": "tools/gh/t.py:1", "binds_cite": "tools/gh/t.py:1-2",
+             "validates": "tools/gh/t.py:3", "sourced_by": "tools/lane/_lib.sh:1"}
+    STALE: ClassVar[dict[str, str]] = {"cite": "tools/gh/t.py:99", "binds_cite": "tools/gh/gone.py:1",
+             "validates": "tools/gh/t.py:3-99", "sourced_by": "tools/lane/gone:1"}
+
+    def cite_fixture(self, stale: str | None = None) -> Fixture:
+        cites = dict(self.CITES)
+        if stale is not None:
+            cites[stale] = self.STALE[stale]
+        cite = cites["cite"]
+        binds_cite = cites["binds_cite"]
+        validates = cites["validates"]
+        sourced_by = cites["sourced_by"]
+        modes = ('[[tool.mode]]\nname = "check"\nmatch = ["--check"]\nclass = "local-write"\n'
+                 f'cite = ["{cite}"]\n'
+                 '[[tool.mode]]\nname = "m"\nmatch = []\ncite = ["tools/gh/t.py:1"]\n'
+                 'class = "shared-state"\nprecheck = "check"\nbinds = []\n'
+                 f'binds_cite = "{binds_cite}"\n' + self.GATE
+                 + f'validates = [{{class = "receipt", cite = "{validates}"}}]\n')
+        registry = (tool(modes) + '\n[[library]]\npath = "tools/lane/_lib.sh"\n'
+                    f'sourced_by = "{sourced_by}"\n')
+        fx = fixture(registry, {"tools/gh/t.py": BACKSTOP_SCRIPT, "tools/lane/_lib.sh": "f() { :; }\n"})
+        self.addCleanup(fx.close)
+        return fx
+
+    def test_fresh_cites_of_every_kind_pass_cite_problems(self):
+        effects.cite_problems(self.cite_fixture().load())
+
+    def test_stale_cite_of_each_kind_loads_reading_no_fixture_file(self):
+        # harmonic-forge#1827 AC2: load() succeeds, and opens no fixture file
+        # but the registry itself.
+        from unittest import mock
+        real = Path.open
+        for kind in self.STALE:
+            with self.subTest(kind):
+                fx = self.cite_fixture(kind)
+                effects._line_count.cache_clear()
+                opened: list[str] = []
+
+                def open_(path, *args, _opened=opened, **kwargs):
+                    _opened.append(str(path))
+                    return real(path, *args, **kwargs)
+
+                with mock.patch.object(Path, "open", open_):
+                    fx.load()
+                inside = [p for p in opened if Path(p).is_relative_to(fx.root) and Path(p) != fx.base]
+                self.assertEqual(inside, [])
+
+    def test_stale_cite_of_each_kind_fails_validate_with_exit_2(self):
+        # harmonic-forge#1827 AC2: validate exits 2 naming the stale citation.
+        for kind, value in self.STALE.items():
+            with self.subTest(kind):
+                status, err = self.run_validate(self.cite_fixture(kind))
+                self.assertEqual(status, 2, err)
+                self.assertIn(f"citation {value} ", err)
+
+    def test_outside_validates_cite_is_checked_on_the_validate_path(self):
+        # harmonic-forge#1827: an outside entry's validates cite, under the forge root.
+        family = next(o for o in REGISTRY["outside"] if o["validates"])
+        registry = dict(REGISTRY, outside=[dict(family, validates=[
+            dict(family["validates"][0], cite="tools/gh/no_such_file.py:1")])])
+        with self.assertRaisesRegex(effects.RegistryError,
+                                    rf"outside {family['family']} validates: citation "
+                                    r"tools/gh/no_such_file\.py:1 names no file"):
+            effects.cite_problems(registry)
+
+    def test_live_registry_cites_all_resolve(self):
+        effects.cite_problems(REGISTRY)
 
     def test_gaps_lists_exactly_the_gap_entries(self):
         rows = effects.gaps(REGISTRY).splitlines()[2:]

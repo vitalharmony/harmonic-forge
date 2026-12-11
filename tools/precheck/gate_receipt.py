@@ -18,6 +18,7 @@ Two readers decide on the same receipt, so they can never disagree:
   harmonic-forge#1771 makes this backstop permanent and required per mode:
   each precheck mode's `backstop` in `tools/registry/effects.toml` cites the
   `require()` or consume call, and `effects.py` refuses a mode without one.
+  A tool path the registry does not hold refuses (harmonic-forge#1827).
 
 `consume()` does not spend a precheck receipt: the gate and the tool both read
 it, and the real run may be retried within the binding. With no receipt, it
@@ -627,9 +628,17 @@ def consume(tool_path: str, argv: list[str], preflight_cmd: str | None = None,
             extra: str | None = None) -> str | None:
     """The tool-side check: None when this real run may proceed, else the
     refusal. Reads the same state-bound receipt the gate reads; with none, it
-    spends a usable gate grant bound to this exact call."""
-    tool = precheck_tool(tool_path)
+    spends a usable gate grant bound to this exact call. A tool path the
+    registry does not hold refuses (harmonic-forge#1827)."""
     sid = session()
+    import effects  # noqa: PLC0415
+    try:
+        effects.find_tool(registry(), tool_path)
+    except KeyError:
+        _log_backstop({"path": tool_path}, None, None, sid, "unregistered")
+        return (f"{tool_path} is not a registered tool in tools/registry/effects.toml, so this "
+                "run's precheck receipt cannot be checked (harmonic-forge#1827)")
+    tool = precheck_tool(tool_path)
     if tool is None:
         return None
     found = classify(tool, list(argv))
