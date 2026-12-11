@@ -138,6 +138,10 @@ def record(payload: dict, watchdog=None, state: dict | None = None) -> None:  # 
         shadow = None
         try:
             import provenance  # noqa: PLC0415
+            # Operator ruling Q19: stale per-session indexes are pruned here,
+            # before `decide`, so a session resumed past the TTL rebuilds.
+            with contextlib.suppress(Exception):
+                provenance.prune_indexes()
             if provenance.names_publisher(command):
                 state.update(armed=True, sid=sid, tuid=tuid, fields=dict(fields))
             outcome, why, found = provenance.decide(

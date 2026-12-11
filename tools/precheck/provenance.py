@@ -47,11 +47,12 @@ parse, records nothing.
   - 3c (E3): a `path:line` already cited in any of the evidence above;
   - a `path:line` is also covered by a `Read`, by `grep -n`/`git grep -n`/
     `rg -n` output, or by `cat -n`/`sed -n` of the path, covering the line.
-- **Claims** (DJC 8): each sweep or ready-for-l3 `n. TCn` item, and the
-  `**Result:**` line of an AE, an L2D (`l2_post --kind completion`) or an L3P
-  (`post_lane_discussion --kind gate-result` under a PASS heading), carries a
-  `Ran: \\`<command>\\`` line whose argv equals a Bash call that exited 0, or the
-  `carried forward, not re-run: <link>` form.
+- **Claims** (DJC 8, as amended by the operator's Q20 ruling): each sweep or
+  ready-for-l3 `n. TCn` item carries a `Ran: \\`<command>\\`` line whose argv
+  equals a Bash call that exited 0, or the `carried forward, not re-run: <link>`
+  form. The `**Result:**`-line half (AE, L2D, L3P) is deleted under R-0381: no
+  publisher composes that line, so lead-line claims move to the follow-up,
+  which declares a claim format before `SHADOW` flips.
 
 Evidence produced in the publishing call's own assistant message never counts
 (P2: a parallel sibling's result is not written yet), nor anything after that
@@ -78,7 +79,9 @@ per-file `{inode, size, offset}` for the main transcript and its
 argv digests per Bash call, written basenames, prompt digests, and
 `path digest -> line ranges`. No transcript text. It grows by byte offset; at
 the deadline it saves the offsets it reached and raises `IndexWarming`, and the
-next call resumes there (P5a). It sits in the gate's store so that
+next call resumes there (P5a). The handler deletes any session's `index.json`
+older than `decision_row.CALL_TTL` (`prune_indexes`, operator ruling Q19),
+never its `shadow.jsonl`. It sits in the gate's store so that
 `precheck_store_guard.py` denies a tool call naming it (pass-1 finding 10): the
 floor that guard claims, an audit trail and not proof. Residual (named): the
 transcript the index is built from is writable by the same user, so no
@@ -829,6 +832,25 @@ def index_dir(sid: str) -> Path:
     return index_root() / hashlib.sha256(sid.encode("utf-8")).hexdigest()[:32]
 
 
+def prune_indexes(now: float | None = None) -> None:
+    """Operator ruling Q19 (pass-2 survivor 7): delete every
+    `provenance-index/*/index.json` older than `decision_row.CALL_TTL`, as
+    `decision_row.prune_calls` prunes call files. `shadow.jsonl` is never
+    touched. Every build saves its index, so only a session idle past the TTL
+    loses one; resumed, it rebuilds from offset 0 (an `index` row while it
+    warms)."""
+    import decision_row  # noqa: PLC0415
+    cutoff = (time.time() if now is None else now) - decision_row.CALL_TTL
+    with contextlib.suppress(OSError), os.scandir(index_root()) as entries:
+        for entry in entries:
+            with contextlib.suppress(OSError):
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                path = os.path.join(entry.path, "index.json")
+                if os.lstat(path).st_mtime < cutoff:
+                    os.unlink(path)
+
+
 def _shape_ok(item: dict) -> bool:
     import never_refuse_sample  # noqa: PLC0415
     return never_refuse_sample._shape_ok(item)
@@ -1534,7 +1556,6 @@ def unmatched_values(body: str, index: dict, message_id: str | None, before: str
     return [v for v in found if not _verified(v, index, message_id, before)]
 
 
-RESULT_LINE = re.compile(r"^\s*\*\*Result:\*\*")
 RAN = re.compile(r"Ran:\s*`([^`]+)`")
 #: R-0405 (survivor 4): the form names a URL or a comment id, never a bare token.
 CARRIED = re.compile(r"carried forward, not re-run:\s*(?:https?://\S+"
@@ -1549,10 +1570,6 @@ def claims(body: str, kind: str | None, tool: str) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     name = Path(tool).name
     tc = (name == "l1_post.py" and kind in ("sweep", "ready-for-l3", "ae-and-sweep"))
-    result = ((name == "l1_post.py" and kind in ("ae", "ae-and-sweep"))
-              or (name == "l2_post.py" and kind == "completion")
-              or (name == "post_lane_discussion.py" and kind == "gate-result"
-                  and any(re.match(r"^#+ .*\bPASS\b", line) for line in lines)))
     if tc:
         # Pass-2 survivor 1: the publisher's own case-line grammar, imported
         # and never restated, so every case line l1_post accepts is a claim.
@@ -1565,14 +1582,6 @@ def claims(body: str, kind: str | None, tool: str) -> list[tuple[str, str]]:
                     end = i
                     break
             out.append((f"TC{TC_ITEM.match(lines[start]).group(1)}", "\n".join(lines[start:end])))
-    if result:
-        for i, line in enumerate(lines):
-            if RESULT_LINE.match(line):
-                end = i + 1
-                while end < len(lines) and lines[end].strip() and not lines[end].lstrip().startswith(("#", "**Next")):
-                    end += 1
-                out.append(("**Result:** line", "\n".join(lines[i:end])))
-                break
     return out
 
 

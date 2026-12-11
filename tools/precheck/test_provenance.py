@@ -517,28 +517,19 @@ class ClaimCheck(Case):
         self.body(f"1. TC1 — carried forward, not re-run: https://github.com/o/r/issues/5#issuecomment-{COMMENT}\n")
         self.assertEqual(self.check(self.SWEEP)[0], "allowed-provenance")
 
-    def test_the_result_line_of_an_l2d_and_an_l3p(self) -> None:
-        self.t.bash("mise run check", "ok\n")
-        self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
-        command = "mise run l2-post -- --kind completion --issue 1293 --narrative-file body.md"
-        self.assertEqual(self.check(command)[0], "allowed-provenance")
-        self.body("## Gate PASS\n**Result:** passes.\n")
-        lane3 = "mise run lane-comment -- --issue 1293 --kind gate-result --file body.md"
-        self.assertEqual(self.check(lane3)[2].claims, ["**Result:** line"])
-
 
 # --------------------------------------------------------------------------
 # Kill checks 6, 7, 8, 11, 14: the step, in its own PostToolUse handler (decision 26).
 
 class GateStep(Case):
-    LANE3 = "mise run lane-comment -- --issue 1293 --kind gate-result --file body.md"
+    SWEEP = "python3 tools/gh/l1_post.py --issue 1293 --kind sweep --sha HEAD --file body.md"
 
     def test_kc6_the_shadow_store_lists_every_value_and_claim(self) -> None:
-        self.body(f"## Gate PASS\n**Result:** passes at {SHA} and {SHA2}.\n")
-        self.post(self.LANE3)
+        self.body(f"## Sweep\n\n1. TC1 passes at {SHA} and {SHA2}.\n")
+        self.post(self.SWEEP)
         record = P.read_shadow(SESSION)[-1]
         self.assertEqual(record["values"], [f"sha {SHA}", f"sha {SHA2}"])
-        self.assertEqual(record["claims"], ["**Result:** line"])
+        self.assertEqual(record["claims"], ["TC1"])
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_kc8_every_decision_is_one_row_with_no_value_or_argv(self) -> None:
@@ -603,15 +594,15 @@ class GateStep(Case):
                    "tool_use_id": tuid})
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
         self.setUp()
-        l2d = "mise run l2-post -- --kind completion --issue 1293 --narrative-file body.md"
-        self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
-        tuid = self.t.pending(l2d)
+        sweep = "python3 tools/gh/l1_post.py --issue 1293 --kind sweep --sha HEAD --file body.md"
+        self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `mise run check`\n")
+        tuid = self.t.pending(sweep)
         self.t.bash("mise run check", "ok\n", msg="msg_later")
-        rp.record({"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": l2d},
+        rp.record({"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": sweep},
                    "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
                    "tool_use_id": tuid})
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
-        self.assertEqual(P.read_shadow(SESSION)[-1]["claims"], ["**Result:** line"])
+        self.assertEqual(P.read_shadow(SESSION)[-1]["claims"], ["TC1"])
 
     def test_the_handler_script_records_never_blocks_and_prints_nothing(self) -> None:
         """Pitch change 3: the handler as the hook runs it, with a deadline
@@ -988,29 +979,29 @@ class IndexUnderStoreGuard(Case):
 # would-refuse is an over-count in the measurement (R-0423).
 
 class OverCount(Case):
-    L2D = "mise run l2-post -- --kind completion --issue 1293 --narrative-file body.md"
+    SWEEP = "python3 tools/gh/l1_post.py --issue 1293 --kind sweep --sha HEAD --file body.md"
 
     def test_c9_an_exit_0_run_after_eight_failures_backs_a_claim(self) -> None:
         for _ in range(8):
             self.t.bash("mise run check", "boom\n", error=True)
         self.t.bash("mise run check", "ok\n")
-        self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
-        self.assertEqual(self.check(self.L2D)[:2], ("allowed-provenance", None))
+        self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `mise run check`\n")
+        self.assertEqual(self.check(self.SWEEP)[:2], ("allowed-provenance", None))
 
     def test_c9_the_kept_record_keeps_its_message_for_p2(self) -> None:
         for _ in range(8):
             self.t.bash("mise run check", "boom\n", error=True)
         self.t.bash("mise run check", "ok\n", msg="msg_same")
-        self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
-        outcome, reason, record = self.check(self.L2D, msg="msg_same")
-        self.assertEqual((outcome, reason, record.claims), (WOULD, "unmatched", ["**Result:** line"]))
+        self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `mise run check`\n")
+        outcome, reason, record = self.check(self.SWEEP, msg="msg_same")
+        self.assertEqual((outcome, reason, record.claims), (WOULD, "unmatched", ["TC1"]))
 
     def test_c9_a_backgrounded_run_is_never_the_kept_record(self) -> None:
         for _ in range(8):
             self.t.bash("mise run check", "boom\n", error=True)
         self.t.bash("mise run check", "", background=True)
-        self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
-        self.assertEqual(self.check(self.L2D)[:2], (WOULD, "unmatched"))
+        self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `mise run check`\n")
+        self.assertEqual(self.check(self.SWEEP)[:2], (WOULD, "unmatched"))
 
     def kept(self, command: str) -> list:
         index = P.build_index(SESSION, self.t.path, None, None)
@@ -1040,16 +1031,16 @@ class OverCount(Case):
             with self.subTest(command=chained):
                 self.setUp()
                 self.t.bash(chained, "\n")
-                self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
-                self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
+                self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `mise run check`\n")
+                self.assertEqual(self.check(self.SWEEP)[2].claims, ["TC1"])
         self.setUp()
         self.t.bash("cd x && mise run check && wc -l out.txt", "\n")
-        self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
-        self.assertEqual(self.check(self.L2D)[:2], ("allowed-provenance", None))
+        self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `mise run check`\n")
+        self.assertEqual(self.check(self.SWEEP)[:2], ("allowed-provenance", None))
         self.setUp()
         self.t.bash("false; printf SENTINEL", "\n")
-        self.body("## L2D\n**Result:** all green.\nRan: `false`\n")
-        self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
+        self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `false`\n")
+        self.assertEqual(self.check(self.SWEEP)[2].claims, ["TC1"])
 
     def test_c9_a_poison_line_is_skipped_and_the_offset_advances(self) -> None:
         """Pass-1 finding 9: a tool_use line nested past the decoder's limit
@@ -1197,7 +1188,6 @@ class _Parsed(Exception):
 
 
 class Epoch3Survivors(Case):
-    L2D = "mise run l2-post -- --kind completion --issue 1293 --narrative-file body.md"
     SWEEP = "python3 tools/gh/l1_post.py --issue 1293 --kind sweep --sha HEAD --file body.md"
 
     def payload(self, command: str, tuid: str | None) -> dict:
@@ -1213,14 +1203,14 @@ class Epoch3Survivors(Case):
             with self.subTest(command=command):
                 self.setUp()
                 self.t.bash(command, "\n")
-                self.body(f"## L2D\n**Result:** all green.\nRan: `{command}`\n")
-                self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
+                self.body(f"## Sweep\n\n1. TC1 the check holds.\n   Ran: `{command}`\n")
+                self.assertEqual(self.check(self.SWEEP)[2].claims, ["TC1"])
                 self.assertFalse(P.creditable(command))
         self.setUp()
         command = "python3 -m pytest -q t.py > out.txt 2>&1"
         self.t.bash(command, "\n")
-        self.body(f"## L2D\n**Result:** all green.\nRan: `{command}`\n")
-        self.assertEqual(self.check(self.L2D)[:2], ("allowed-provenance", None))
+        self.body(f"## Sweep\n\n1. TC1 the check holds.\n   Ran: `{command}`\n")
+        self.assertEqual(self.check(self.SWEEP)[:2], ("allowed-provenance", None))
 
     def test_s1_s2_each_guard_holds_on_an_input_no_sibling_guard_catches(self) -> None:
         """Pass-2 survivors 8, 9: `! mise run check` reaches only the reserved
@@ -1232,8 +1222,8 @@ class Epoch3Survivors(Case):
                 self.setUp()
                 self.assertFalse(P.creditable(command))
                 self.t.bash(command, "\n")
-                self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
-                self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
+                self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `mise run check`\n")
+                self.assertEqual(self.check(self.SWEEP)[2].claims, ["TC1"])
 
     def test_s3_a_publisher_never_reads_an_abbreviated_kind(self) -> None:
         """Row 3: `--ki sweep` and `--kin=sweep` never parse as `--kind`, so
@@ -1332,13 +1322,13 @@ class Epoch3Survivors(Case):
 
     def test_s11_a_ran_line_matches_its_whole_command_and_ansi_is_stripped(self) -> None:
         """Row 11: `Ran: a && b` with only `a` in history is unbacked, and an
-        ANSI-wrapped Result label is still a claim."""
+        ANSI-wrapped TC label is still a claim."""
         self.t.bash("mise run check", "ok\n")
-        self.body("## L2D\n**Result:** all green.\nRan: `mise run check && mise run lint`\n")
-        self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
-        self.body("## L2D\n\x1b[1m**Result:**\x1b[0m all green.\n")
-        outcome, reason, refusal = self.check(self.L2D)
-        self.assertEqual((outcome, reason, refusal.claims), (WOULD, "unmatched", ["**Result:** line"]))
+        self.body("## Sweep\n\n1. TC1 the check holds.\n   Ran: `mise run check && mise run lint`\n")
+        self.assertEqual(self.check(self.SWEEP)[2].claims, ["TC1"])
+        self.body("## Sweep\n\n\x1b[1m1. TC1\x1b[0m the check holds.\n")
+        outcome, reason, refusal = self.check(self.SWEEP)
+        self.assertEqual((outcome, reason, refusal.claims), (WOULD, "unmatched", ["TC1"]))
 
     def test_s12_a_publish_with_no_tool_use_id_records_a_fault(self) -> None:
         """Row 12: the publish's echo already sits in the transcript, and the
@@ -1400,6 +1390,53 @@ class Epoch3Pass2Survivors(Case):
         rp.record(payload)
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
         self.assertEqual(len(P.read_shadow(SESSION)), 1)
+
+
+# --------------------------------------------------------------------------
+# Operator ruling Q19: the handler prunes per-session indexes older than
+# CALL_TTL, never a shadow.jsonl, and a session resumed past the TTL rebuilds.
+
+class IndexPrune(Case):
+    def aged(self) -> float:
+        return time.time() - decision_row.CALL_TTL - 60
+
+    def test_only_the_stale_index_json_is_deleted_and_every_shadow_stays(self) -> None:
+        stale, fresh = P.index_dir("sess-stale"), P.index_dir("sess-fresh")
+        for directory in (stale, fresh):
+            directory.mkdir(parents=True)
+            (directory / "index.json").write_text("{}")
+            (directory / P.SHADOW_FILE).write_text("{}\n")
+            os.utime(directory / P.SHADOW_FILE, (self.aged(), self.aged()))
+        os.utime(stale / "index.json", (self.aged(), self.aged()))
+        self.post("git status")
+        self.assertFalse((stale / "index.json").exists())
+        self.assertTrue((fresh / "index.json").exists())
+        self.assertTrue((stale / P.SHADOW_FILE).exists())
+        self.assertTrue((fresh / P.SHADOW_FILE).exists())
+
+    def test_a_session_resumed_past_the_ttl_rebuilds_and_records_an_index_row(self) -> None:
+        """The build runs with a deadline already passed (a whole-handler
+        deadline would stop at `shadow_check`'s own check, before any build):
+        a kept index needs only the new lines and finishes; a pruned one
+        restarts at offset 0 over ~600 lines and warms."""
+        real = P.build_index
+
+        def expired(sid: str, transcript_path: str, agent_id: str | None, deadline: float | None) -> dict:
+            return real(sid, transcript_path, agent_id, time.monotonic() - 1.0)
+        for i in range(299):
+            self.t.bash(f"git log --skip={i} -1", f"{i:040x}\n")
+        self.t.bash("git rev-parse HEAD", SHA + "\n")
+        self.body(f"Merged at {SHA}.\n")
+        self.post(POST)
+        self.assertEqual(self.outcomes(), [("allowed-provenance", None)])
+        index = P.index_dir(SESSION) / "index.json"
+        os.utime(index, (self.aged(), self.aged()))
+        with mock.patch.object(P, "build_index", side_effect=expired):
+            self.post(POST)
+        self.assertEqual(self.outcomes()[-1], (WOULD, "index"))
+        self.assertTrue(index.exists())
+        self.post(POST)
+        self.assertEqual(self.outcomes()[-1], ("allowed-provenance", None))
 
 
 if __name__ == "__main__":
