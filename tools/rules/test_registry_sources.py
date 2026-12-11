@@ -157,7 +157,8 @@ class NoOverlay(Fixture):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(app)
         self.assertEqual(rs.sibling_registries(), [])
-        self.assertEqual(rs.wiring_locations(), {})
+        self.assertEqual(set(rs.wiring_locations()),
+                         {str(self.tmp / n) for n in ("a", "a-lane2", "a-lane3")})
         self.assertIn("SKIPPED", self.run_cli("check_cross_registry.py", cwd=app).stdout)
 
     def test_tc4_r1_grep_never_lists_these_files(self) -> None:
@@ -173,15 +174,15 @@ class NoOverlay(Fixture):
 
 
 class Wiring(Fixture):
-    def test_tc5_federation_settings_keyed_by_resolved_root(self) -> None:
-        dot, forge, other = self.tmp / "dot", self.tmp / "forge", self.tmp / "other"
-        self.write(entry("dot", "A", dot), entry("forge", "B", forge), entry("other", "C", other))
+    def test_tc5_onboarded_settings_keyed_by_resolved_root(self) -> None:
+        dot, other = self.tmp / "dot", self.tmp / "other"
+        self.write(entry("dot", "A", dot), entry("other", "C", other),
+                   entry("off", "D", self.tmp / "off", onboarded=False))
         self.sib(dot)
-        registry(forge / rs.FORGE_REGISTRY_RELPATH, 1, 4999, [1])
         other.mkdir()
         got = rs.wiring_locations()
         roots = [dot, self.tmp / "dot-lane2", self.tmp / "dot-lane3",
-                 forge, self.tmp / "forge-lane2", self.tmp / "forge-lane3"]
+                 other, self.tmp / "other-lane2", self.tmp / "other-lane3"]
         self.assertEqual(got, {str(r): r / ".claude" / "settings.json" for r in roots})
         locations, error = query_rules.wiring_locations()
         self.assertIsNone(error)

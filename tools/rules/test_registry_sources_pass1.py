@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """harmonic-forge#1572 preclose passes 1 and 2: one test class per surviving
-finding, plus T1-T4 from the pass-2 sticky-wicket PATCH.
+finding, plus T1-T5 from the pass-2 sticky-wicket PATCH.
 
 Split from `test_registry_sources.py` for the 300-line cap; it reuses that
 file's scratch-manifest `Fixture`, so no operator path is ever read. The
@@ -51,7 +51,8 @@ class Report(Fixture):
 
 
 class Membership(Report):
-    """Finding 1: the hooks report and the sibling list share one membership rule."""
+    """Finding 1 and T5: every onboarded checkout is in the hooks report,
+    whatever registry it holds, absent ones reported absent."""
 
     def test_f1_absent_main_checkout_is_reported_absent(self) -> None:
         a = self.tmp / "a"
@@ -63,28 +64,36 @@ class Membership(Report):
         self.assertIn(f"  {a!s:<18} (settings file absent)", text.splitlines())
         self.assertEqual(status, 0, text)
 
-    def test_f1_main_checkout_without_a_registry_still_counts(self) -> None:
-        forge = self.tmp / "forge"
-        (forge / ".claude").mkdir(parents=True)
-        self.write(entry("forge", "F", forge))
-        registry(self.tmp / "forge-lane3" / rs.FORGE_REGISTRY_RELPATH, 1, 4999, [1])
-        self.assertEqual([p.name for p in rs.federation()], ["forge"])
-        self.assertIn(str(forge), rs.wiring_locations())
+    def test_t5_project_without_a_registry_is_wired_and_reported(self) -> None:
+        """T5, cut B: wiring does not depend on holding a rule registry."""
+        a, b = self.tmp / "a", self.tmp / "b"
+        self.write(entry("a", "A", a), entry("b", "B", b))
+        (a / ".claude").mkdir(parents=True)
+        command = {"hooks": [{"command": "python3 tools/hooks/x.py"}]}
+        (a / rs.SETTINGS_RELPATH).write_text(
+            json.dumps({"hooks": {"PreToolUse": [command]}}), encoding="utf-8")
+        rule = {"id": "R-0001", "file": "rules/x.md", "statement": "s",
+                "hooks": [{"script": "tools/hooks/x.py"}]}
+        self.assertEqual(rs.sibling_registries(), [])
+        status, text = self.report([rule])
+        self.assertIn(f"  {a!s:<18} 1 script(s)", text.splitlines())
+        self.assertIn(f"  {b!s:<18} (settings file absent)", text.splitlines())
+        self.assertEqual(status, 0, text)
 
-    def test_f1_every_sibling_project_is_a_federation_member(self) -> None:
+    def test_every_sibling_registry_project_is_wired(self) -> None:
+        """Subset, cut B: the project behind every sibling registry has its
+        roots in the wiring locations."""
         names = ("main", "lane2", "lane3", "none")
         self.write(*(entry(n, chr(65 + i), self.tmp / n) for i, n in enumerate(names)))
         self.sib(self.tmp / "main")
         self.sib(self.tmp / "lane2-lane2")
         self.sib(self.tmp / "lane3-lane3")
         (self.tmp / "none").mkdir()
-        members = {p.name for p in rs.federation()}
-        self.assertEqual(members, {"main", "lane2", "lane3"})
+        siblings = rs.sibling_registries()
+        self.assertEqual(len(siblings), 3)
         wired = rs.wiring_locations()
-        for sibling in rs.sibling_registries():
+        for sibling in siblings:
             self.assertIn(str(sibling.parents[2]), wired)
-        for name in members:
-            self.assertIn(str(self.tmp / name), wired)
 
 
 class ManifestExitIsolated(Report):
