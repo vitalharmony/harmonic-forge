@@ -415,6 +415,11 @@ _COUNTER = CallCounter()
 #: before, so the error semantics (AC6) are unchanged.
 _TICK_META: dict[tuple[str, int], tuple[str | None, set[str] | None, str | None]] = {}
 _TICK_THREADS: dict[tuple[str, int], list[dict]] = {}
+#: harmonic-forge#1830 AC4 (pass 1 survivor 1): the issues whose short read was
+#: already reported this tick. Two readers (the queue and the comment watch) can
+#: each reach the same short thread in one tick; the read is still retried by
+#: each, but the stderr note is printed once.
+_TICK_SHORT_NOTED: set[tuple[str, int]] = set()
 #: Off until the tick loop starts a tick: a caller outside the loop (a test,
 #: another module) never gets a cached read.
 _TICK_READS_ON = False
@@ -425,6 +430,7 @@ def _reset_tick_reads() -> None:
     _TICK_META.clear()
     _TICK_THREADS.clear()
     _TICK_RELEASE.clear()
+    _TICK_SHORT_NOTED.clear()
     _TICK_READS_ON = True
 
 
@@ -434,6 +440,7 @@ def _end_tick_reads() -> None:
     _TICK_META.clear()
     _TICK_THREADS.clear()
     _TICK_RELEASE.clear()
+    _TICK_SHORT_NOTED.clear()
 
 #: The full marker text, not just its `kind=` field (harmonic-forge#583) --
 #: `posted-by` has to be extracted from the SAME matched span, the same way
@@ -1667,8 +1674,11 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
             count = _ISSUE_COMMENTS.get((repo, issue))
             comments = _read_thread_pages(repo, issue, count)
             if comments is not None and len(comments) != count:
-                print(f"[watch_lane_posts] {repo}#{issue}: thread read short after retry "
-                      f"({len(comments)} of {count}); holding this tick", file=sys.stderr)
+                if not (_TICK_READS_ON and (repo, issue) in _TICK_SHORT_NOTED):
+                    print(f"[watch_lane_posts] {repo}#{issue}: thread read short after retry "
+                          f"({len(comments)} of {count}); holding this tick", file=sys.stderr)
+                if _TICK_READS_ON:
+                    _TICK_SHORT_NOTED.add((repo, issue))
                 return None
     if comments is not None and _TICK_READS_ON:
         _TICK_THREADS[(repo, issue)] = comments

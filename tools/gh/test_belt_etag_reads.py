@@ -157,6 +157,37 @@ class ThreadShapeTests(unittest.TestCase):
         self.assertIn(f"{REPO}#1", notes[0])
         self.assertIn("(1 of 5)", notes[0])
 
+    def test_two_readers_of_one_short_thread_in_a_tick_print_one_note(self):
+        # harmonic-forge#1830 AC4 (pass 1 survivor 1): the queue and the comment
+        # watch each reach the same short thread in one tick. Both get None, both
+        # re-read, but the note is printed once per tick; the next tick prints again.
+        Response = _etag_cache.Response
+        state = {"comment_reads": 0}
+
+        def cond(account, path, counter=None):
+            if "/comments" in path:
+                state["comment_reads"] += 1
+                return Response(200, json.dumps([comment(1)]), False)
+            return Response(200, json.dumps({"state": "open", "labels": [], "milestone": None,
+                                             "comments": 5}), False)
+        err = io.StringIO()
+        with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond), \
+                contextlib.redirect_stderr(err):
+            watch_lane_posts._reset_tick_reads()
+            first = watch_lane_posts._fetch_all_comments(REPO, 1)
+            second = watch_lane_posts._fetch_all_comments(REPO, 1)
+            reads_one_tick = state["comment_reads"]
+            watch_lane_posts._end_tick_reads()
+            watch_lane_posts._reset_tick_reads()
+            third = watch_lane_posts._fetch_all_comments(REPO, 1)
+            watch_lane_posts._end_tick_reads()
+        self.assertIsNone(first)
+        self.assertIsNone(second)
+        self.assertIsNone(third)
+        self.assertEqual(reads_one_tick, 4, "each reader still reads and retries")
+        notes = [ln for ln in err.getvalue().splitlines() if "thread read short after retry" in ln]
+        self.assertEqual(len(notes), 2, err.getvalue())
+
     def test_a_mismatch_the_retry_resolves_is_returned_whole(self):
         # harmonic-forge#1830 AC5: a complete read after the refreshed re-read is
         # returned as before, with no note.
