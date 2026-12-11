@@ -295,24 +295,28 @@ class GateMints(unittest.TestCase):
                                         agent_id="a1"))
         self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
 
-    def test_the_main_threads_next_call_voids_a_subagent_ticket(self):
-        self.assertEqual(self.run_gate("ask", agent_id="a1"), "ask")
-        self.assertIsNone(self.run_gate(None, command="G=gh; $G issue close 12 -R vitalharmony/hrse"))
-        self.assertFalse(ct.spend(REPO, 12, "issue", ARGV))
+    def test_a_subagents_lane_close_or_merge_is_denied_and_mints_nothing(self):
+        # Sticky-wicket PATCH (operator decision 24): a subagent never closes or
+        # merges in a lane, so no subagent ticket ever exists.
+        os.environ["LANE"] = "1"
+        merge = "gh pr merge 42 -R vitalharmony/harmonic-forge"
+        merge_argv = ("pr", "merge", "42", "-R", "vitalharmony/harmonic-forge")
+        for decision in ("allow", "ask"):
+            for command, repo, number, kind, argv in (
+                    ("gh issue close 12 -R vitalharmony/hrse", REPO, 12, "issue", ARGV),
+                    (merge, "vitalharmony/harmonic-forge", 42, "pr", merge_argv)):
+                with self.subTest(decision=decision, command=command):
+                    self.assertEqual(self.run_gate(decision, command=command, agent_id="a1"), "deny")
+                    self.assertEqual(list(Path(self._tmp.name).iterdir()), [])
+                    self.assertFalse(ct.spend(repo, number, kind, argv))
 
-    def test_a_subagent_reminting_the_same_command_is_voided_by_the_main_thread(self):
-        # The file name is the command's words, so the subagent's mint replaces
-        # the main thread's: the main thread's next call must still void it.
-        self.assertEqual(self.run_gate("ask"), "ask")
-        self.assertEqual(self.run_gate("ask", agent_id="a1"), "ask")
-        self.assertIsNone(self.run_gate(None, command="echo x"))
-        self.assertFalse(ct.spend(REPO, 12, "issue", ARGV))
-
-    def test_a_subagent_call_under_another_id_voids_a_subagent_ticket(self):
-        # anthropics/claude-code#90662: one subagent's calls under two ids.
-        self.assertEqual(self.run_gate("ask", agent_id="a1"), "ask")
-        self.assertIsNone(self.run_gate(None, command="echo x", agent_id="a2"))
-        self.assertFalse(ct.spend(REPO, 12, "issue", ARGV))
+    def test_a_subagent_call_voids_nothing(self):
+        ct.mint(REPO, 12, "issue", ARGV, session=SESSION)
+        ct.mint(REPO, 13, "issue", ("issue", "close", "13", "-R", REPO), session=SESSION, agent="a1")
+        self.assertEqual(ct.void_session(SESSION, "a1"), 0)
+        self.assertEqual(ct.void_session(SESSION, "a2"), 0)
+        self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
+        self.assertTrue(ct.spend(REPO, 13, "issue", ("issue", "close", "13", "-R", REPO)))
 
     def test_an_empty_or_non_string_agent_id_is_the_main_thread(self):
         for agent_id in ("", 7, ["a1"]):

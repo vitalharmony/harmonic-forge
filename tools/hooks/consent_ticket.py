@@ -31,13 +31,13 @@ A ticket lives for one Bash call of the thread that minted it: on every Bash
 PreToolUse, batch_gate voids tickets the session's earlier calls minted
 (`void_session`) before it decides. A ticket records its minting thread: `agent`
 is the payload's `agent_id`, empty on the main thread (harmonic-forge#1824). A
-main-thread call voids every ticket of the session; a subagent call voids only
-subagent-minted tickets, never a main-thread one, so a background agent's Bash
-call cannot void a close or merge the operator just approved. A ticket minted
-for a call a sibling hook then denies, or for an ask the operator declines, is
-gone before the minting thread's next call runs (and a subagent's, at the main
-thread's next call), so an unhookable spelling (`G=gh; $G ...`) in a later call
-finds none. The session id and agent only scope that voiding: the shim never
+main-thread call voids every ticket of the session; a subagent call voids
+nothing, so a background agent's Bash call cannot void a close or merge the
+operator just approved. In a lane a subagent never closes or merges: batch_gate
+denies it and mints nothing, so only the main thread mints there. A ticket
+minted for a call a sibling hook then denies, or for an ask the operator
+declines, is gone before the main thread's next call runs, so an unhookable
+spelling (`G=gh; $G ...`) in a later call finds none. The session id and agent only scope that voiding: the shim never
 reads them, so the key stays the command's words.
 
 Only literal words mint: a segment holding `$`, a backtick, a leading `~` or a
@@ -108,8 +108,8 @@ def argv_digest(argv) -> str:
 def mint(repo: str, number: int | str, kind: str, argv, *, session: str | None = None,
          agent: str | None = None, now: float | None = None, root: Path | None = None) -> Path:
     """Write (or refresh) the ticket for one target and the exact `argv` approved
-    for it; returns its path. `session` and `agent` (the minting thread's
-    `agent_id`, empty on the main thread) only scope `void_session`."""
+    for it; returns its path. `session` only scopes `void_session`; `agent` (the
+    minting thread's `agent_id`, empty on the main thread) is recorded only."""
     path = _path(repo, number, kind, argv, root)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     minted = time.time() if now is None else now
@@ -166,11 +166,12 @@ def void_session(session: str | None, agent: str | None = None, *,
     batch_gate runs this first on every Bash PreToolUse, so a ticket lives only
     until its thread's next call (reforge pass 1 fixes, survivor 1). A
     main-thread call (`agent` empty) voids every ticket of the session; a
-    subagent call voids only subagent-minted ones (harmonic-forge#1824). A
-    ticket with no `agent` key reads as main-thread."""
+    subagent call voids nothing, since in a lane batch_gate denies a subagent's
+    close or merge and so no subagent ticket exists (harmonic-forge#1824)."""
+    if agent:
+        return 0
     directory = root or state_dir()
     want = session or ""
-    subagent = bool(agent)
     voided = 0
     try:
         candidates = [p for p in directory.iterdir() if p.name.endswith(".json") and not p.name.startswith(".")]
@@ -183,8 +184,6 @@ def void_session(session: str | None, agent: str | None = None, *,
             continue
         if not isinstance(body, dict) or body.get("session", "") != want:
             continue
-        if subagent and not body.get("agent", ""):
-            continue  # a subagent never voids a main-thread ticket
         try:
             os.rename(path, path.with_name(f"{path.name}.void-{uuid.uuid4().hex}"))
             voided += 1

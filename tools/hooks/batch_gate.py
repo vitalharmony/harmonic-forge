@@ -94,8 +94,8 @@ def _gate(unarmable: _Unarmable | None) -> None:
     # of the thread that minted it. Void what this session's earlier calls minted
     # before anything else, so a ticket left by a call a sibling hook denied, or
     # an ask the operator declined, is gone before this call (an unhookable `$G`
-    # spelling) runs. A subagent's call never voids a main-thread ticket
-    # (harmonic-forge#1824).
+    # spelling) runs. A subagent's call voids nothing, and in a lane a subagent
+    # never mints (harmonic-forge#1824).
     session = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
     # harmonic-forge#1824: the minting thread; empty or non-string is the main thread.
     agent_id = payload.get("agent_id") if isinstance(payload, dict) else None
@@ -111,6 +111,9 @@ def _gate(unarmable: _Unarmable | None) -> None:
     result = batch_auth.decide(command)
     if result is None:
         return  # not gh issue close / gh pr merge -- not this hook's decision
+    if agent and _in_lane():
+        _emit("deny", DENY_SUBAGENT)  # mints nothing (harmonic-forge#1824)
+        return
     if unarmable is not None:
         _emit("ask", ASK_REFUSED.format(
             detail=f"the overlay refusal could not be imported or armed ({unarmable.error})"))
@@ -144,6 +147,13 @@ DENY_UNMINTABLE = (
     "mints one only for a `gh issue close N -R owner/repo` or `gh pr merge N -R owner/repo` "
     "written with literal values: no `$...`, `$(...)`, backtick, `~` or redirection, in "
     "its own Bash call (harmonic-forge#1577). Retype it that way.")
+
+#: harmonic-forge#1824 (sticky-wicket PATCH, operator decision 24): a payload with a
+#: non-empty `agent_id` comes from a subagent, which never closes or merges in a lane.
+DENY_SUBAGENT = (
+    "A subagent never closes or merges in a lane: the main thread does "
+    "(harmonic-forge#1824). This hook mints no consent ticket for it. "
+    "Return the close or merge to the main thread to run.")
 
 
 def _unmintable(command: str) -> str | None:
