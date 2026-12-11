@@ -751,6 +751,211 @@ class EndTests(unittest.TestCase):
         self.assertIn("no IMC waiver receipt", str(raised.exception))
 
 
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c",
+                           "commit.gpgsign=false", *args], cwd=cwd, capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
+class PostReviewHeadTests(unittest.TestCase):
+    """harmonic-forge#1826: the pass cap reached with a clean last pass, and a
+    PR head the merge gate refuses (a commit after the last reviewed pass)."""
+
+    REPO = "vitalharmony/harmonic-forge"
+    HEAD = "c" * 40
+    PR = "7"
+    RUN = {"completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}
+
+    def setUp(self) -> None:
+        EndTests.setUp(self)
+        import block_missing_preclose_inspection as gate  # noqa: PLC0415
+        self.gate = gate
+        self.preclose = self.clean_receipt()
+        self.checkout = "/cache/clone"
+        self.gate_ok: object = False
+        for name, value in (("_cache_checkout", lambda *a: self.answer(self.checkout)),
+                            ("_preclose_receipt_ok",
+                             lambda *a, **k: self.answer(self.gate_ok))):
+            patcher = patch.object(gate, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def answer(value):
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def clean_receipt(self, run: dict | None = None) -> dict:
+        run = run or self.RUN
+        return {"status": "complete", "pass_history": [
+            {"sha": "a", "surviving": 2, **run},
+            {"sha": "b", "surviving": 0, **run,
+             "change_identity": {"head_sha": "b" * 40, "merge_base_sha": "e" * 40}}]}
+
+    def stop(self, head=HEAD, pr=PR):
+        return imc_waiver.imc_stop(self.REPO, 892, imc_waiver._iso(self.now), head=head, pr=pr)
+
+    def end(self, gh=None, now=None, head=HEAD, pr=PR):
+        return imc_waiver.end(KEY, reason="post-review commit", now=now or self.now,
+                              batch_state_path=self.batch, runner=gh or EndGh(),
+                              head=head, pr=pr)
+
+    def test_an_uncovered_live_pr_head_is_a_stop(self) -> None:
+        """AC1, and the threat model pinned: a session holding a real uncovered
+        PR head can end the waiver; ending revokes BATCH and owes R-0229."""
+        self.assertIn("post-review commit", self.stop())
+        final = self.end()
+        self.assertEqual(final["status"], "ended")
+        self.assertIn("post-review commit", final["end_stop"])
+        self.assertFalse((self.state / f"{KEY}.waiver.json").exists())
+        self.assertFalse(imc_waiver.live_merge_grant(KEY, self.batch))
+
+    def test_no_head_or_pr_is_no_stop(self) -> None:
+        """AC2."""
+        self.assertIsNone(self.stop(head=None, pr=None))
+        self.assertIsNone(self.stop(pr=None))
+        self.assertIsNone(self.stop(head=None))
+        with self.assertRaises(SystemExit) as refused:
+            self.end(head=None, pr=None)
+        self.assertIn("--head <full PR head SHA> --pr <PR number>", str(refused.exception))
+
+    def test_an_abbreviated_head_is_no_stop(self) -> None:
+        """AC2."""
+        self.assertIsNone(self.stop(head=self.HEAD[:7]))
+        self.assertIsNone(self.stop(head=self.HEAD.upper()))
+
+    def test_a_non_numeric_pr_is_no_stop(self) -> None:
+        """AC2."""
+        self.assertIsNone(self.stop(pr="7a"))
+        self.assertIsNone(self.stop(pr="#7"))
+
+    def test_a_head_the_gate_accepts_is_no_stop(self) -> None:
+        """AC3."""
+        self.gate_ok = True
+        self.assertIsNone(self.stop())
+
+    def test_a_head_that_is_not_the_live_pr_head_is_no_stop(self) -> None:
+        """AC3: `_cache_checkout` returns None when the PR head is not `head`
+        or the fetch fails, even though the gate refuses the head."""
+        self.checkout = None
+        self.assertIsNone(self.stop())
+
+    def test_an_error_is_no_stop(self) -> None:
+        """AC3: either function raising gives no stop."""
+        self.checkout = RuntimeError("fetch")
+        self.assertIsNone(self.stop())
+        self.checkout = "/cache/clone"
+        self.gate_ok = RuntimeError("gate")
+        self.assertIsNone(self.stop())
+
+    def test_no_pass_under_the_waiver_is_no_stop(self) -> None:
+        """Post-grant passes, neither of which ran the forced cross-family call."""
+        for run in ({**self.RUN, "cross_family_ran": False},
+                    {**self.RUN, "cross_family_unrequired": True}):
+            with self.subTest(run=run):
+                self.preclose = self.clean_receipt(run)
+                self.assertIsNone(self.stop())
+
+    def test_below_the_cap_is_no_stop(self) -> None:
+        self.preclose = {"status": "complete", "pass_history": [
+            {"sha": "b", "surviving": 0, **self.RUN}]}
+        self.assertIsNone(self.stop())
+
+    def test_survivors_on_the_last_pass_keep_the_existing_stop(self) -> None:
+        self.preclose = {"status": "complete", "pass_history": [
+            {"sha": "a", "surviving": 0, **self.RUN}, {"sha": "b", "surviving": 1, **self.RUN}]}
+        self.assertIn("survivors on the last pass", self.stop(head=None, pr=None))
+        self.assertIn("survivors on the last pass", self.stop())
+
+    def test_cli_passes_head_and_pr_to_imc_stop(self) -> None:
+        seen: list = []
+
+        def fake(repo, issue, granted_at=None, head=None, pr=None):
+            seen.append((repo, issue, head, pr))
+            return None
+
+        import manifest_identity  # noqa: PLC0415
+        argv = ["imc_waiver.py", "end", "--key", KEY, "--reason", "r",
+                "--head", self.HEAD, "--pr", self.PR]
+        with patch.object(imc_waiver, "imc_stop", fake), \
+                patch.object(manifest_identity, "apply_project_identity", lambda repo: None), \
+                patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
+            imc_waiver.main()
+        self.assertEqual(seen, [(self.REPO, 892, self.HEAD, self.PR)])
+
+    def test_cli_head_without_pr_is_an_error(self) -> None:
+        for extra in (["--head", self.HEAD], ["--pr", self.PR]):
+            with self.subTest(extra=extra), \
+                    patch.object(sys, "argv", ["imc_waiver.py", "end", "--key", KEY,
+                                               "--reason", "r", *extra]), \
+                    patch("sys.stderr"), self.assertRaises(SystemExit) as raised:
+                imc_waiver.main()
+            self.assertEqual(raised.exception.code, 2)
+
+
+class PostReviewHeadRealGitTests(unittest.TestCase):
+    """harmonic-forge#1826 through the real merge-gate predicate and a real
+    cache clone fetched from a local bare repo standing in for GitHub."""
+
+    REPO = "vitalharmony/harmonic-forge"
+    PR = "7"
+
+    def setUp(self) -> None:
+        EndTests.setUp(self)
+        import block_missing_preclose_inspection as gate  # noqa: PLC0415
+        import preclose_passes  # noqa: PLC0415
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(root)], check=False))
+        self.work, self.remote = root / "work", root / "github.git"
+        self.work.mkdir()
+        _git(root, "init", "-q", "--bare", str(self.remote))
+        _git(self.remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+        for name, value in (("_cache_root", lambda: root / "clones"),
+                            ("_cache_remote_url", lambda repo: str(self.remote))):
+            patcher = patch.object(gate, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        _git(self.work, "init", "-q", "-b", "main")
+        self.commit("base.txt", "base\n")
+        _git(self.work, "checkout", "-q", "-b", "fix")
+        self.reviewed = self.commit("a.py", "print(1)\n")
+        ident = preclose_passes.change_identity(str(self.work), self.reviewed, "main")
+        run = {"completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}
+        self.preclose = {"status": "complete", "pass_history": [
+            {"sha": "a" * 40, "surviving": 2, **run},
+            {"sha": self.reviewed, "surviving": 0, "change_identity": ident, **run}]}
+
+    def commit(self, path: str, text: str) -> str:
+        (self.work / path).write_text(text)
+        _git(self.work, "add", path)
+        _git(self.work, "commit", "-q", "-m", path)
+        return _git(self.work, "rev-parse", "HEAD")
+
+    def publish(self) -> str:
+        _git(self.work, "push", "-q", "--force", str(self.remote), "main:refs/heads/main",
+             f"HEAD:refs/pull/{self.PR}/head")
+        return _git(self.work, "rev-parse", "HEAD")
+
+    def stop(self, head: str):
+        return imc_waiver.imc_stop(self.REPO, 892, imc_waiver._iso(self.now),
+                                   head=head, pr=self.PR)
+
+    def test_a_clean_rebase_onto_an_advanced_main_is_no_stop(self) -> None:
+        _git(self.work, "checkout", "-q", "main")
+        self.commit("other.txt", "other\n")
+        _git(self.work, "checkout", "-q", "fix")
+        _git(self.work, "rebase", "-q", "main")
+        head = self.publish()
+        self.assertNotEqual(head, self.reviewed)
+        self.assertIsNone(self.stop(head))
+
+    def test_the_reviewed_commit_plus_one_is_a_stop(self) -> None:
+        self.commit("extra.py", "print(2)\n")
+        head = self.publish()
+        self.assertIn("post-review commit", self.stop(head))
+
+
 class EndRuleTextTests(unittest.TestCase):
     def test_r0384_names_end_and_r0229(self) -> None:
         # harmonic-forge#1775: R-0384 moved out of the always-loaded lane-shorthand.md.

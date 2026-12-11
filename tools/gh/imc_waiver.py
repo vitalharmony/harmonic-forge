@@ -370,7 +370,8 @@ def _under_waiver(entry: dict, granted: datetime | None) -> bool:
             and not entry.get("cross_family_unrequired"))
 
 
-def imc_stop(repo: str, issue: int, granted_at: str | None = None) -> str | None:
+def imc_stop(repo: str, issue: int, granted_at: str | None = None,
+             head: str | None = None, pr: str | None = None) -> str | None:
     """AC2: the reason this issue is at an IMC stop, or None. Read from the
     preclose receipt through preclose_check's own reader and preclose_passes'
     own sticky-wicket and cluster logic (the test `post_verdict` applies).
@@ -422,6 +423,32 @@ def imc_stop(repo: str, issue: int, granted_at: str | None = None) -> str | None
             and int(passes[-1].get("surviving") or 0) > 0
             and any(_under_waiver(p, granted) for p in passes[-preclose_passes.MAX_PASSES:])):
         return "pass cap reached with survivors on the last pass and a pass under the waiver"
+    # harmonic-forge#1826: the cap reached with a clean last pass, and the PR's
+    # live head carries a commit no pass reviewed. No third pass can run, the
+    # merge gate refuses that head, and `--force` is refused under the waiver,
+    # so `end` is the only exit. The head must be a full SHA that the cache
+    # fetch confirms is PR `pr`'s live head, and the merge gate's own predicate
+    # must refuse it; any error gives no stop. Reachable on purpose: a session
+    # holding a real uncovered PR head can end the waiver. Ending costs only
+    # escalation (BATCH revoked, R-0229 owed, FORCE still the operator's): the
+    # harmonic-forge#1300 class.
+    if (head is not None and pr is not None
+            and re.fullmatch(r"[0-9a-f]{40}", str(head)) and re.fullmatch(r"\d+", str(pr))
+            and len(passes) >= preclose_passes.MAX_PASSES
+            and int(passes[-1].get("surviving") or 0) == 0
+            and any(_under_waiver(p, granted) for p in passes[-preclose_passes.MAX_PASSES:])):
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
+            import block_missing_preclose_inspection as gate  # noqa: PLC0415
+            last = preclose_passes.accepting_entry(receipt)
+            if (gate._cache_checkout(repo, str(pr), str(head),
+                                     preclose_passes.entry_identity(last)) is not None
+                    and gate._preclose_receipt_ok(repo, str(issue), str(head),
+                                                  via_pr=str(pr)) is False):
+                return ("pass cap reached with a clean last pass and a PR head the merge gate "
+                        "does not accept (a post-review commit)")
+        except Exception:  # noqa: BLE001 -- an error is never a stop
+            return None
     return None
 
 
@@ -507,7 +534,8 @@ def _existing_end_comment(repo: str, issue: int, key: str, run_id: str, runner) 
 
 
 def end(key: str, *, reason: str, now: datetime | None = None,
-        batch_state_path: Path | None = None, runner=subprocess.run) -> dict:
+        batch_state_path: Path | None = None, runner=subprocess.run,
+        head: str | None = None, pr: str | None = None) -> dict:
     """harmonic-forge#1042: end an IMC waiver at the IMC stop. Returns the
     final archived receipt (status `ended`).
 
@@ -536,7 +564,7 @@ def end(key: str, *, reason: str, now: datetime | None = None,
             if data.get("status") in ("ending", "ended") and data.get("ended_at"):
                 ending = data  # resume the journal: same run id, same reason
             else:
-                stop = imc_stop(repo, issue, data.get("granted_at"))
+                stop = imc_stop(repo, issue, data.get("granted_at"), head=head, pr=pr)
                 if stop is None:
                     raise SystemExit(
                         f"imc-waiver: {repo}#{issue} is not at an IMC stop: its preclose receipt "
@@ -546,7 +574,10 @@ def end(key: str, *, reason: str, now: datetime | None = None,
                         "already at the pass cap before the waiver, nor a pass cap reached with "
                         "survivors on the last pass and that pass or the one before it under "
                         "the waiver, nor a current-epoch REFORGE "
-                        "verdict whose passes all predate the waiver. `end` is the "
+                        "verdict whose passes all predate the waiver, nor a pass cap reached "
+                        "with a clean last pass and a PR head the merge gate does not accept "
+                        "(that stop needs `--head <full PR head SHA> --pr <PR number>`). "
+                        "`end` is the "
                         "exit from that stop, never a way around the forced cross-family pass.")
                 ending = {**data, "status": "ending", "end_reason": reason.strip(),
                           "ended_at": _iso(moment), "end_stop": stop}
@@ -717,6 +748,9 @@ def main() -> int:
     fin = sub.add_parser("end", help="end the waiver at an IMC stop (harmonic-forge#1042)")
     fin.add_argument("--key", required=True, help="the IMC key, e.g. F892")
     fin.add_argument("--reason", required=True, help="why the waiver ends")
+    fin.add_argument("--head", metavar="SHA",
+                     help="the PR's full head SHA, for a post-review commit (harmonic-forge#1826)")
+    fin.add_argument("--pr", metavar="N", help="the PR number --head is the head of")
     ret = sub.add_parser("retire", help="archive a closed issue's waiver (harmonic-forge#1124)")
     which = ret.add_mutually_exclusive_group(required=True)
     which.add_argument("--key", help="the IMC key, e.g. F892")
@@ -724,6 +758,8 @@ def main() -> int:
                        help="retire every stored key whose issue is closed")
     ret.add_argument("--reason", default="closed", help="why the waiver retires")
     args = parser.parse_args()
+    if args.command == "end" and (args.head is None) != (args.pr is None):
+        parser.error("end: --head and --pr each require the other")
     if args.command == "retire" and args.all_closed:
         return retire_all_closed()
     target = key_target(args.key)
@@ -736,7 +772,7 @@ def main() -> int:
             print(path)
         return 0
     if args.command == "end":
-        ended = end(args.key, reason=args.reason)
+        ended = end(args.key, reason=args.reason, head=args.head, pr=args.pr)
         print(f"imc-waiver: ended {ended.get('key', args.key.upper())} -- "
               f"{ended['end_comment_url']}")
         print(f"  archived receipt: {archive_dir()}")
