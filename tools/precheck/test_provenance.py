@@ -4,13 +4,15 @@ made-up values; no real transcript text, sample row or failure data.
 
 The step records and never denies (the R1 reforge): `Case.check` runs
 `decide` and then the value and claim checks, so its outcome is what the step
-records (`would-refuse` naming a cause, or `allowed-provenance`). `Case.gate`
-runs the whole hook decision, where every finding writes its row and the call
-proceeds."""
+records (`would-refuse` naming a cause, or `allowed-provenance`). `Case.post`
+runs the step where it lives since epoch 3, the PostToolUse recorder
+(`record_precheck_outcome.record`), where every finding writes its row after
+the call ran."""
 from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -24,9 +26,11 @@ FORGE = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(FORGE / "tools" / "gh"))
 sys.path.insert(0, str(FORGE / "tools" / "hooks"))
+import decision_row  # noqa: E402
 import force_grant  # noqa: E402
 import gate  # noqa: E402
 import provenance as P  # noqa: E402
+import record_precheck_outcome as rec  # noqa: E402
 
 WOULD = "would-refuse"
 
@@ -149,10 +153,15 @@ class Case(unittest.TestCase):
             return P.shadow_check(outcome[2].pending, time.monotonic() + 30)
         return outcome
 
-    def gate(self, command: str, msg: str | None = None) -> str | None:
+    def post(self, command: str, msg: str | None = None, **extra) -> None:
+        """The recorder's run of the step at PostToolUse (decision 26): the
+        call's tool_use is in the transcript and its result is not yet
+        (epoch-3 probe c). It returns nothing, so nothing here can deny."""
         tuid = self.t.pending(command, msg)
-        return gate.decide({"tool_name": "Bash", "tool_input": {"command": command}, "session_id": SESSION,
-                            "cwd": str(self.cwd), "transcript_path": str(self.t.path), "tool_use_id": tuid})
+        payload = {"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": command},
+                   "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
+                   "tool_use_id": tuid, **extra}
+        self.assertIsNone(rec.record({k: v for k, v in payload.items() if v is not None}))
 
     def rows(self) -> list[dict]:
         path = self.root / "store" / "decisions.jsonl"
@@ -168,7 +177,7 @@ class Case(unittest.TestCase):
 class ValueCheck(Case):
     def test_kc1_an_unobserved_sha_records_a_would_refuse_and_proceeds(self) -> None:
         self.body(f"Merged at {SHA}.\n")
-        self.assertIsNone(self.gate(POST))
+        self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
         self.assertIn(f"sha {SHA}", P.read_shadow(SESSION)[-1]["values"])
         outcome, reason, refusal = self.check(POST)
@@ -189,7 +198,7 @@ class ValueCheck(Case):
         sub = self.t.subagent("a1b2")
         self.t.bash("git rev-parse HEAD", SHA + "\n", path=sub)
         self.body(f"Merged at {SHA}.\n")
-        self.assertIsNone(self.gate(POST))
+        self.post(POST)
         self.assertEqual(self.outcomes(), [("allowed-provenance", None)])
         self.assertEqual(P.read_shadow(SESSION), [])
 
@@ -209,7 +218,7 @@ class ValueCheck(Case):
     def test_kc3_a_task_notification_never_counts(self) -> None:
         self.t.prompt(f"<task-notification>the agent saw {SHA}</task-notification>", origin="task-notification")
         self.body(f"Merged at {SHA}.\n")
-        self.assertIsNone(self.gate(POST))
+        self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_kc3_a_non_human_record_whose_line_names_human_never_counts(self) -> None:
@@ -219,20 +228,20 @@ class ValueCheck(Case):
                         "relayedFor": "human", "message": {"content": f"the agent saw {SHA}"}})
         self.assertIn('"human"', self.t.path.read_text(encoding="utf-8"))
         self.body(f"Merged at {SHA}.\n")
-        self.assertIsNone(self.gate(POST))
+        self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_kc12_a_value_only_in_its_own_argv_never_counts(self) -> None:
         self.t.bash(f"gh api repos/o/r/commits/main --jq '\"{SHA}\"'", SHA + "\n")
         self.body(f"Merged at {SHA}.\n")
-        self.assertIsNone(self.gate(POST))
+        self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_kc12_echo_and_cat_are_not_evidence(self) -> None:
         self.t.bash(f"echo {SHA}", SHA + "\n")
         self.t.bash("cat notes.txt", SHA + "\n")
         self.body(f"Merged at {SHA}.\n")
-        self.assertIsNone(self.gate(POST))
+        self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_kc12_a_comment_id_in_a_get_path_is_a_resource(self) -> None:
@@ -257,7 +266,7 @@ class ValueCheck(Case):
         outcome, reason, refusal = self.check(POST, msg="msg_same")
         self.assertEqual((outcome, reason), (WOULD, "unmatched"))
         self.assertTrue(refusal.same_message)
-        self.assertIsNone(self.gate(POST, msg="msg_same"))
+        self.post(POST, msg="msg_same")
         self.assertTrue(P.read_shadow(SESSION)[-1]["same_message"])
 
     def test_p2_the_same_evidence_one_message_earlier_counts(self) -> None:
@@ -404,33 +413,37 @@ class Coverage(Case):
                         "python3 tools/gh/post_comment.py --help", "grep -n x tools/gh/post_comment.py"):
             with self.subTest(command=command):
                 self.assertEqual(self.check(command), (None, None, None))
-                self.assertIsNone(self.gate(command))
+                self.post(command)
         self.assertEqual([r for r in self.outcomes() if r[0] in (WOULD, "allowed-provenance")], [])
 
 
 # --------------------------------------------------------------------------
-# R1: the silent branch reversed. A call whose words name a publisher that the
-# model cannot classify is recorded `unclassified`, never hidden.
+# Decision 25: only a positively classified call records. A publisher named
+# only in the command text, or in a command that does not parse, records
+# nothing: a named residual for R2's shim (pass-1 findings 1-6, 10).
 
-class Unclassified(Case):
-    SHAPES = ("mise post-comment --issue 5 --file body.md",
-              "mise run -f post-comment -- --issue 5 --file body.md",
-              "cat tools/gh/post_comment.py")
+class PositiveClassification(Case):
+    TEXT_ONLY = ("mise post-comment --issue 5 --file body.md",
+                 "mise run -f post-comment -- --issue 5 --file body.md",
+                 "git status && mise post-comment --issue 5 --file body.md",
+                 "xargs gh issue comment 5 --body hi",
+                 "setsid gh issue comment 5 --repo o/r --body abc1234def",
+                 "gh pr create --body 'unterminated",
+                 'git commit -m "fix the gh shim"',
+                 'rg "gh issue comment" tools/',
+                 "cat tools/gh/post_comment.py",
+                 "git fetch && gh pr view 5")
 
-    def test_an_unclassified_publisher_shape_records_a_row_and_proceeds(self) -> None:
+    def test_a_publisher_named_only_in_text_records_nothing(self) -> None:
         self.body(f"at {SHA}\n")
-        for command in self.SHAPES:
+        for command in self.TEXT_ONLY:
             with self.subTest(command=command):
-                outcome, reason, record = self.check(command)
-                self.assertEqual((outcome, reason), (WOULD, "unclassified"))
-                self.assertIn("cannot classify", record.detail)
-                self.assertIsNone(self.gate(command))
-                self.assertEqual(self.outcomes()[-1], (WOULD, "unclassified"))
-                self.assertEqual(P.read_shadow(SESSION)[-1]["reason"], "unclassified")
-
-    def test_a_classified_call_beside_it_never_hides_it(self) -> None:
-        command = "git status && mise post-comment --issue 5 --file body.md"
-        self.assertEqual(self.check(command)[:2], (WOULD, "unclassified"))
+                self.assertEqual(self.check(command), (None, None, None))
+                self.post(command)
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(P.read_shadow(SESSION), [])
+        self.assertNotIn("unclassified", P.REASONS)
+        self.assertNotIn("parse", P.REASONS)
 
 
 # --------------------------------------------------------------------------
@@ -483,14 +496,14 @@ class ClaimCheck(Case):
 
 
 # --------------------------------------------------------------------------
-# Kill checks 6, 7, 8, 11, 14: the gate step.
+# Kill checks 6, 7, 8, 11, 14: the step, in the PostToolUse recorder (decision 26).
 
 class GateStep(Case):
     LANE3 = "mise run lane-comment -- --issue 1293 --kind gate-result --file body.md"
 
     def test_kc6_the_shadow_store_lists_every_value_and_claim(self) -> None:
         self.body(f"## Gate PASS\n**Result:** passes at {SHA} and {SHA2}.\n")
-        self.assertIsNone(self.gate(self.LANE3))
+        self.post(self.LANE3)
         record = P.read_shadow(SESSION)[-1]
         self.assertEqual(record["values"], [f"sha {SHA}", f"sha {SHA2}"])
         self.assertEqual(record["claims"], ["**Result:** line"])
@@ -498,37 +511,42 @@ class GateStep(Case):
 
     def test_kc8_every_decision_is_one_row_with_no_value_or_argv(self) -> None:
         self.body(f"at {SHA}\n")
-        self.gate(POST)
+        self.post(POST)
         self.t.bash("git rev-parse HEAD", SHA + "\n")
-        self.gate(POST)
+        self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched"), ("allowed-provenance", None)])
         text = (self.root / "store" / "decisions.jsonl").read_text()
         for token in (SHA, SHA[:12], "vitalharmony", "body.md", "--issue", SESSION):
             self.assertNotIn(token, text)
 
-    def test_the_join_file_is_the_precheck_rows_when_there_is_one(self) -> None:
-        import decision_row  # noqa: PLC0415
+    def test_the_run_row_comes_first_and_the_step_row_carries_the_exit(self) -> None:
+        """Decision 26: the recorder writes the run's joined row before the
+        step's row, so a step the hook timeout kills never loses it; the step's
+        row carries the run's exit; and a failing join never skips the step."""
         command = "gh pr create --title T --body plain"
-        with mock.patch.object(gate, "_precheck_decide", return_value=None):
-            gate.decide_command(command, SESSION, str(self.cwd), tuid="t-none", transcript_path=str(self.t.path))
-        path = decision_row.call_path(self.root / "store", decision_row.digest(SESSION), decision_row.digest("t-none"))
-        self.assertEqual(json.loads(path.read_text())["outcome"], "allowed-provenance")
-        with mock.patch.object(gate, "_precheck_decide", side_effect=lambda *a, **k: (gate.log(
-                "error", sid=SESSION, tuid="t-pre", reason="fault"), None)[1]):
-            gate.decide_command(command, SESSION, str(self.cwd), tuid="t-pre", transcript_path=str(self.t.path))
-        path = decision_row.call_path(self.root / "store", decision_row.digest(SESSION), decision_row.digest("t-pre"))
-        self.assertEqual(json.loads(path.read_text())["outcome"], "error")
-        self.assertEqual(self.rows()[-1]["outcome"], "allowed-provenance")
+        tuid = self.t.pending(command)
+        decision_row.record_gate(self.root / "store", decision_row.row(
+            "precheck", tool="tools/x.py", mode="m", klass="", fp="e" * 64, sid=SESSION, tuid=tuid))
+        payload = {"tool_name": "Bash", "hook_event_name": "PostToolUseFailure", "tool_input": {"command": command},
+                   "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
+                   "tool_use_id": tuid, "error": "Exit code 4\nboom"}
+        rec.record(payload)
+        self.assertEqual([(r["outcome"], r["exit"]) for r in self.rows()],
+                         [("precheck", None), ("ran-failed", 4), ("allowed-provenance", 4)])
+        with mock.patch.object(rec, "_record_run", side_effect=RuntimeError("join")), \
+                self.assertRaises(RuntimeError):
+            rec.record({**payload, "hook_event_name": "PostToolUse"})
+        self.assertEqual((self.rows()[-1]["outcome"], self.rows()[-1]["exit"]), ("allowed-provenance", 0))
 
     def test_kc11_a_deadline_or_shape_drift_is_recorded_naming_the_cause(self) -> None:
         self.body(f"at {SHA}\n")
         with mock.patch.object(P, "build_index", side_effect=P.Deadline("slow")):
-            self.assertIsNone(self.gate(POST))
+            self.post(POST)
         self.t.use("Bash", {"command": "git status"})
         with self.t.path.open("a") as fh:
             fh.write(json.dumps({"type": "user", "message": {"content": [
                 {"type": "tool_result", "tool_use_id": f"toolu_synthetic_{self.t.n}", "content": 42}]}}) + "\n")
-        self.assertIsNone(self.gate(POST))
+        self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "deadline"), (WOULD, "shape")])
 
     def test_kc11_l1_post_records_too(self) -> None:
@@ -547,36 +565,33 @@ class GateStep(Case):
         for error in (P.IndexWarming("cold"), P.Deadline("locked"), P.Shape("drift")):
             with self.subTest(error=type(error).__name__):
                 with mock.patch.object(P, "build_index", side_effect=error):
-                    self.assertIsNone(self.gate(POST))
+                    self.post(POST)
                 self.assertEqual(self.outcomes()[-1], (WOULD, error.reason))
 
     def test_kc_a_shadow_error_records_and_never_denies(self) -> None:
         """Amendment item 3, second path: the shadow step has its own try."""
         self.body(f"at {SHA}\n")
         with mock.patch.object(P, "shadow_check", side_effect=RuntimeError("boom")):
-            self.assertIsNone(self.gate(POST))
+            self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "fault")])
 
     def test_kc_the_shadow_record_cannot_deny(self) -> None:
         """Amendment item 3, third path: a failing store or row write is swallowed."""
         self.body(f"at {SHA}\n")
         with mock.patch.object(P, "record_shadow", side_effect=OSError("disk")):
-            self.assertIsNone(self.gate(POST))
-        with mock.patch.object(gate, "_log_provenance", side_effect=OSError("disk")):
-            self.assertIsNone(self.gate(POST))
+            self.post(POST)
+        with mock.patch.object(decision_row, "append", side_effect=OSError("disk")):
+            self.post(POST)
 
     def test_r1_every_finding_is_recorded_and_never_denied(self) -> None:
-        """The R1 reforge: a body-unreadable, not-alone, parse, unclassified
-        or unmatched finding writes its `would-refuse` row, its cause goes to
-        the shadow store, and the gate returns no deny."""
+        """The R1 reforge: a body-unreadable, not-alone or unmatched finding
+        writes its `would-refuse` row and its cause goes to the shadow store."""
         self.body(f"at {SHA}\n")
         for command, why in (("python3 tools/gh/post_comment.py --issue 1 --file missing.md", "body-unreadable"),
                              (f"echo hi > body.md && {POST}", "body-unreadable"),
-                             ("gh pr create --body 'unterminated", "parse"),
-                             ("mise post-comment --issue 5 --file body.md", "unclassified"),
                              (POST, "unmatched")):
             with self.subTest(command=command):
-                self.assertIsNone(self.gate(command))
+                self.post(command)
                 self.assertEqual(self.outcomes()[-1], (WOULD, why))
                 self.assertEqual(P.read_shadow(SESSION)[-1]["reason"], why)
 
@@ -595,7 +610,7 @@ class GateStep(Case):
     def test_kc11_a_fault_is_recorded_and_never_denied(self) -> None:
         self.body(f"at {SHA}\n")
         with mock.patch.object(P, "decide", side_effect=RuntimeError("boom")):
-            self.assertIsNone(self.gate(POST))
+            self.post(POST)
         self.assertEqual(self.outcomes()[-1], (WOULD, "fault"))
 
     def test_kc20_a_broken_registry_still_records_a_named_publisher(self) -> None:
@@ -607,42 +622,29 @@ class GateStep(Case):
         P._names_pattern.cache_clear()
         self.addCleanup(P._registry.cache_clear)
         self.addCleanup(P._names_pattern.cache_clear)
-        with mock.patch.object(effects, "load", side_effect=effects.RegistryError("broken")), \
-                mock.patch.object(gate, "_precheck_decide", return_value=None):
-            self.assertIsNone(self.gate("git status"))
+        with mock.patch.object(effects, "load", side_effect=effects.RegistryError("broken")):
+            self.post("git status")
             self.assertEqual(self.rows(), [])
-            self.assertIsNone(self.gate(POST))
+            self.post(POST)
         self.assertEqual(self.outcomes(), [(WOULD, "fault")])
 
     def test_kc11_no_transcript_records_a_body_with_values(self) -> None:
         self.body(f"at {SHA}\n")
-        reason = gate.decide({"tool_name": "Bash", "tool_input": {"command": POST}, "session_id": SESSION,
-                              "cwd": str(self.cwd)})
-        self.assertIsNone(reason)
+        self.post(POST, transcript_path=None)
         self.assertEqual(self.outcomes(), [(WOULD, "index")])
 
-    def test_kc14_precheck_refusals_hold_with_provenance_allowing_all(self) -> None:
-        repo = self.root / "repo"
-        repo.mkdir()
-        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
-        (repo / "checks.json").write_text("[]\n")
-        payload = {"tool_name": "Bash", "tool_input": {"command": FORCE_CMD}, "session_id": SESSION,
-                   "cwd": str(repo)}
-        with mock.patch.object(P, "decide", return_value=("allowed-provenance", None, None)):
-            self.assertIn("real run with no live precheck receipt", gate.decide(payload))
-            self.assertIn("real run with no live precheck receipt",
-                          gate.decide({**payload, "tool_input": {
-                              "command": "python3 tools/gh/repo_hygiene.py --prune-worktrees"}}))
-
-    def test_the_harness_scores_the_precheck_alone(self) -> None:
-        """Pass-1 finding 25 (A26): the harness (`store=False`) never runs the
-        provenance step, so its gate layer never absorbs a provenance row."""
+    def test_the_precheck_gate_never_runs_the_step(self) -> None:
+        """Decision 26 (pass-1 findings 8 and 11): the PreToolUse gate
+        (`timeout: 10`, `onFailure: block`) never runs the step, so no
+        measurement there can become a deny; the harness scores it alone."""
         self.body(f"at {SHA}\n")
-        with mock.patch.object(P, "decide", side_effect=AssertionError("the harness ran provenance")) as ran:
+        with mock.patch.object(P, "decide", side_effect=AssertionError("the gate ran provenance")) as ran:
             for command in (POST, "echo x && gh pr create --title T --body x"):
                 self.assertIsNone(gate.refuses(command, str(self.cwd), frozenset()))
+                gate.decide({"tool_name": "Bash", "tool_input": {"command": command}, "session_id": SESSION,
+                             "cwd": str(self.cwd), "transcript_path": str(self.t.path), "tool_use_id": "t-g"})
             self.assertEqual(ran.call_count, 0)
-            self.assertIsNone(self.gate(POST))
+            self.post(POST)
             self.assertEqual(ran.call_count, 1)
 
 
@@ -688,9 +690,12 @@ class BodyLocation(Case):
                 self.assertEqual(self.check(f"cd {self.cwd} && {POST}{suffix}")[0], "allowed-provenance")
         self.assertEqual(self.check(f"{POST} | sed -i s/a/b/ f")[1], "body-unreadable")
 
-    def test_a_publisher_that_does_not_parse_is_recorded_and_nothing_else_is(self) -> None:
-        self.assertEqual(self.check("gh pr create --body 'unterminated")[:2], (WOULD, "parse"))
-        self.assertEqual(self.check("grep 'unterminated f"), (None, None, None))
+    def test_a_command_that_does_not_parse_records_nothing(self) -> None:
+        """Decision 25: an unparsed command classifies no call."""
+        for command in ("gh pr create --body 'unterminated", "grep 'unterminated f"):
+            with self.subTest(command=command):
+                self.assertIsNone(P.structural(command))
+                self.assertEqual(self.check(command), (None, None, None))
 
     def test_harness_refuses_nothing(self) -> None:
         """The command-sample bar is 0: the layer the harness scores denies nothing."""
@@ -911,6 +916,61 @@ class OverCount(Case):
         self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
         self.assertEqual(self.check(self.L2D)[:2], (WOULD, "unmatched"))
 
+    def kept(self, command: str) -> list:
+        index = P.build_index(SESSION, self.t.path, None, None)
+        key = P._argv_digest(P._normalize(shlex.split(command)))
+        return [r for f in index["files"].values() for r in f["bash"].get(key, [])]
+
+    def test_c7_backgrounded_runs_past_the_cap_are_never_kept(self) -> None:
+        """Pass-1 finding 7: past the cap, only a foreground exit-0 run is
+        kept, so 20 backgrounded runs after 8 failures leave 8 records."""
+        for _ in range(8):
+            self.t.bash("mise run check", "boom\n", error=True)
+        for _ in range(20):
+            self.t.bash("mise run check", "", background=True)
+        self.assertEqual(len(self.kept("mise run check")), 8)
+        self.t.bash("mise run check", "ok\n")
+        self.t.bash("mise run check", "ok\n")
+        records = self.kept("mise run check")
+        self.assertEqual(len(records), 9)
+        self.assertEqual(records[-1][2:], [True, False])
+
+    def test_c12_exit_0_credits_only_segments_that_must_have_run(self) -> None:
+        """Pass-1 finding 12: `true || printf S` exits 0 without running
+        printf; the last segment of a `;` or `|` chain and every segment of
+        an all-`&&` chain ran."""
+        for chained in ("true || printf SENTINEL", "(true || printf SENTINEL)", "git log || printf SENTINEL"):
+            with self.subTest(command=chained):
+                self.setUp()
+                self.t.bash(chained, "\n")
+                self.body("## L2D\n**Result:** all green.\nRan: `printf SENTINEL`\n")
+                self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
+        for chained, ran in (("false; printf SENTINEL", "printf SENTINEL"), ("git log | printf SENTINEL", "printf SENTINEL"),
+                             ("cd x && printf SENTINEL && wc -l", "printf SENTINEL")):
+            with self.subTest(command=chained):
+                self.setUp()
+                self.t.bash(chained, "\n")
+                self.body(f"## L2D\n**Result:** all green.\nRan: `{ran}`\n")
+                self.assertEqual(self.check(self.L2D)[:2], ("allowed-provenance", None))
+        self.setUp()
+        self.t.bash("false; printf SENTINEL", "\n")
+        self.body("## L2D\n**Result:** all green.\nRan: `false`\n")
+        self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
+
+    def test_c9_a_poison_line_is_skipped_and_the_offset_advances(self) -> None:
+        """Pass-1 finding 9: a tool_use line nested past the decoder's limit
+        raises RecursionError; it is skipped like any undecodable line, so a
+        value observed after it still verifies."""
+        nest = "[" * 20000 + "]" * 20000
+        with self.t.path.open("a", encoding="utf-8") as fh:
+            fh.write('{"type":"assistant","message":{"id":"msg_deep","content":[{"type":"tool_use",'
+                     '"id":"toolu_deep","name":"mcp__x__w","input":{"data":' + nest + '}}]}}\n')
+        self.body(f"Merged at {SHA}.\n")
+        self.post(POST)
+        self.t.bash("git rev-parse HEAD", SHA + "\n")
+        self.post(POST)
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched"), ("allowed-provenance", None)])
+
     def test_c_label_cap_applies_to_tool_output_never_to_operator_text(self) -> None:
         pad = "x " * (P.LABEL_SCAN_MAX // 2)
         self.body("Found (mechanism Q).\n")
@@ -986,13 +1046,25 @@ class LayerSet(unittest.TestCase):
         self.assertEqual(len(layer["bar"]["replay"]["tools"]), 10)
 
 
-class GateModuleText(unittest.TestCase):
-    def test_the_gate_wraps_the_precheck_decision_unchanged(self) -> None:
-        import inspect
-        source = inspect.getsource(gate._precheck_decide)
-        self.assertIn("fail open: the tool's own consume() still refuses", source)
-        self.assertIn("_precheck_decide(command, sid, cwd, store=store, tuid=tuid)",
-                      inspect.getsource(gate.decide_command))
+class GateModuleText(Case):
+    def test_the_gate_carries_no_step_and_keeps_its_receipt_decision(self) -> None:
+        """Decision 26: gate.py is back to main's, with no provenance seam.
+        Pass-1 finding 13: the receipt decision is pinned by what it decides,
+        so an early return before it fails here (kill check 14)."""
+        text = (HERE / "gate.py").read_text(encoding="utf-8")
+        for name in ("provenance", "_ROWS_LOGGED", "_log_provenance", "PROVENANCE_DEADLINE_S", "transcript_path"):
+            self.assertNotIn(name, text)
+        repo = self.root / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+        (repo / "checks.json").write_text("[]\n")
+        payload = {"tool_name": "Bash", "tool_input": {"command": FORCE_CMD}, "session_id": SESSION,
+                   "cwd": str(repo), "tool_use_id": "t-13"}
+        for command in (FORCE_CMD, "python3 tools/gh/repo_hygiene.py --prune-worktrees"):
+            with self.subTest(command=command):
+                reason = gate.decide({**payload, "tool_input": {"command": command}})
+                self.assertIn("real run with no live precheck receipt", reason)
+                self.assertEqual(self.rows()[-1]["outcome"], "refused")
 
 
 if __name__ == "__main__":

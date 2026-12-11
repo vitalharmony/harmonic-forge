@@ -254,27 +254,9 @@ def log(outcome: str, *, tool: str | None = None, mode: str | None = None, klass
         exit: int | None = None, reason: str | None = None) -> int | None:
     """Record one gate row; the end offset of its line in `decisions.jsonl`
     (harmonic-forge#1770), or None when it was not written whole."""
-    global _ROWS_LOGGED  # noqa: PLW0603 - counts rows only; harmonic-forge#1293
-    _ROWS_LOGGED += 1
     return decision_row.record_gate(receipts.store_dir(), decision_row.row(
         outcome, tool=tool, mode=mode, klass=klass, fp=fp, sid=sid, tuid=tuid, exit=exit,
         reason=reason, now=now))
-
-
-#: Rows `log` has written in this process. The provenance step reads it to
-#: tell whether the precheck decision already wrote this call's join row.
-_ROWS_LOGGED = 0
-
-
-def _log_provenance(outcome: str, *, join: bool, **fields: object) -> None:
-    """A provenance row (harmonic-forge#1293 ruling 4). It writes the call's
-    join file only when the precheck decision wrote no row for this call, so
-    the recorder keeps joining a precheck-gated run to the precheck's row."""
-    row = decision_row.row(outcome, **fields)
-    if join:
-        decision_row.record_gate(receipts.store_dir(), row)
-    else:
-        decision_row.append(receipts.store_dir() / "decisions.jsonl", row)
 
 
 def write_refusal(rid: str, sid: str, key: str | None, call: _Call, mode: dict, fp: str, ts: float) -> None:
@@ -345,10 +327,9 @@ def _cd_target(argv: list[str], cwd: str) -> str | None:
     return str(Path(cwd) / Path(argv[1]).expanduser())
 
 
-def _precheck_decide(command: str, sid: str, cwd: str, *, store: bool = True,
-                     tuid: str | None = None) -> str | None:
-    """The precheck gate's deny reason for one Bash command, or None
-    (harmonic-forge#1291; moved here unchanged by harmonic-forge#1293)."""
+def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
+                   tuid: str | None = None) -> str | None:
+    """The deny reason for one Bash command, or None."""
     deadline = time.monotonic() + receipts.DEADLINE_S
     try:
         calls, others, parsed = _calls_in(command)
@@ -384,59 +365,6 @@ def _precheck_decide(command: str, sid: str, cwd: str, *, store: bool = True,
         return None
 
 
-def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
-                   tuid: str | None = None, transcript_path: str | None = None,
-                   agent_id: str | None = None) -> str | None:
-    """The deny reason for one Bash command, or None: the precheck decision,
-    unchanged, then the provenance step (harmonic-forge#1293), which records
-    and never denies. The harness (`store=False`) scores the provenance layer
-    through its own module, so it runs the precheck decision alone."""
-    before = _ROWS_LOGGED
-    reason = _precheck_decide(command, sid, cwd, store=store, tuid=tuid)
-    if reason or not store:
-        return reason
-    _provenance_record(command, sid, cwd, tuid=tuid, transcript_path=transcript_path, agent_id=agent_id,
-                       join=_ROWS_LOGGED == before)
-    return None
-
-
-# --------------------------------------------------------------------------
-# The provenance step (harmonic-forge#1293).
-
-PROVENANCE_DEADLINE_S = 3.0
-
-
-def _provenance_record(command: str, sid: str, cwd: str, *, tuid: str | None, transcript_path: str | None,
-                       agent_id: str | None, join: bool = True) -> None:
-    """Records one row and never denies (the R1 reforge, R-0381): an
-    `allowed-provenance` row, or a `would-refuse` row naming its cause, with
-    the values, claims and cause in the provenance shadow store. The value and
-    claim checks run in their own `try`; an error anywhere is a `would-refuse`
-    row with reason `fault`, and a failure to record is swallowed, so nothing
-    here can turn into a deny."""
-    deadline = time.monotonic() + PROVENANCE_DEADLINE_S
-    fields: dict = {"klass": "external-publish", "sid": sid, "tuid": tuid}
-    try:
-        import provenance  # noqa: PLC0415
-        outcome, why, found = provenance.decide(command, sid, cwd, transcript_path, agent_id, tuid)
-        if outcome is None:
-            return
-        call = found.call if found is not None else None
-        fields.update(tool=call.name if call is not None else None, mode=call.mode if call is not None else None)
-        if found is not None and found.pending is not None:
-            try:
-                outcome, why, found = provenance.shadow_check(found.pending, deadline)
-            except Exception:  # noqa: BLE001 - recorded, never a deny
-                outcome, why, found = provenance.WOULD_REFUSE, "fault", None
-        if outcome == provenance.WOULD_REFUSE and found is not None:
-            with contextlib.suppress(Exception):
-                provenance.record_shadow(sid, found, tuid)
-    except Exception:  # noqa: BLE001 - recorded, never a deny
-        outcome, why = "would-refuse", "fault"
-    with contextlib.suppress(Exception):
-        _log_provenance(outcome, join=join, reason=why, **fields)
-
-
 def decide(payload: dict) -> str | None:
     if not isinstance(payload, dict) or payload.get("tool_name") not in ("Bash", None):
         return None
@@ -447,11 +375,7 @@ def decide(payload: dict) -> str | None:
     sid = str(payload.get("session_id") or "").strip() or receipts.NO_SESSION
     cwd = str(payload.get("cwd") or os.getcwd())
     tuid = payload.get("tool_use_id")
-    transcript = payload.get("transcript_path")
-    agent = payload.get("agent_id")
-    return decide_command(command, sid, cwd, tuid=tuid if isinstance(tuid, str) and tuid else None,
-                          transcript_path=transcript if isinstance(transcript, str) and transcript else None,
-                          agent_id=agent if isinstance(agent, str) and agent else None)
+    return decide_command(command, sid, cwd, tuid=tuid if isinstance(tuid, str) and tuid else None)
 
 
 def refuses(command: str, cwd: str | None, env_names) -> str | None:

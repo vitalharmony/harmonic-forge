@@ -7,17 +7,23 @@ body (`provenance = {body = [...]}` in tools/registry/effects.toml, DJC 5),
 `decide` reads the body the call would publish.
 
 **It records and never denies** (the R1 reforge: sticky-wicket verdict on
-pass 1 at 86563cf8, R-0381). The body a call will post is decided by the
-shell, the publisher and the file at exec time, which a PreToolUse reading of
-the command text cannot know. So every finding of this step is a recorded
-`would-refuse` row, and the call proceeds: an unreadable body
-(`body-unreadable`), a publishing call that shares its command
-(`body-unreadable`, "not alone"), a command that does not parse (`parse`), a
-call that names a publisher this model cannot classify (`unclassified`), an
-evidence-index failure (`deadline`, `index`, `shape`), a fault in the step
-itself (`fault`), and the value and claim checks below (`unmatched`).
-Exec-point capture in the posting tools and the gh shim (R2) is the
-follow-up's design before any of this enforces.
+pass 1 at 86563cf8, R-0381), and since epoch 3 (R1 narrowed and relocated,
+operator decisions 25 and 26) it runs after the call, in the
+PostToolUse/PostToolUseFailure recorder (`tools/hooks/record_precheck_outcome.py`),
+which can never block. So "never denies" holds by where the step runs, not by
+a deadline. The body a call posts is decided by the shell, the publisher and
+the file at exec time, which a reading of the command text cannot know. So
+every finding of this step is a recorded `would-refuse` row: an unreadable
+body (`body-unreadable`), a publishing call that shares its command
+(`body-unreadable`, "not alone"), an evidence-index failure (`deadline`,
+`index`, `shape`), a fault in the step itself (`fault`), and the value and
+claim checks below (`unmatched`). Exec-point capture in the posting tools and
+the gh shim (R2) is the follow-up's design before any of this enforces.
+
+It records only a call it positively classifies: a registry tool mode, a
+mapped `mise` task or an outside family whose registry entry declares a body
+(decision 25). A command that names a publisher only in its text, or does not
+parse, records nothing.
 
 - **Values** (DJC 2): comment ids, SHAs, URLs, branch names in fixed contexts,
   `path:line` citations and labels presented as generated. Evidence (DJC 3,
@@ -56,8 +62,8 @@ is never evidence (P4). Not evidence either: `Write`/`Edit` inputs,
 `wc`, `grep`, `sed` without `-i` and `sleep` may share a publishing call's
 command; anything else is recorded.
 
-The record: `gate.py` writes one row per decision to the decision log (no
-value, argv or body, like every row), and `record_shadow` appends a
+The record: the recorder writes one row per classified call to the decision
+log (no value, argv or body, like every row; its `exit` is the run's), and `record_shadow` appends a
 would-refuse's unmatched values, unbacked claims and cause to `shadow.jsonl`
 in the session's index directory, a separate local store, never
 `decisions.jsonl`.
@@ -78,16 +84,23 @@ transcript-derived index is more trustworthy than the transcript itself.
 Residuals (named): a deliberate multi-step launder (post a scratch comment that
 holds a value, then fetch it) leaves a transcript trail and passes. A label is
 "presented as generated" only as `mechanism X` or a cell under a
-`GENERATED_COLUMNS` header. A publisher reached through a name the command
-text does not spell (a variable, an unregistered symlink, a quoted name such
-as `g''h`) is not seen. A file the session wrote through a path no `>`, `>>`,
-`tee` or Write/Edit names (a script, `cp`, `sed -i`) still counts under 3a.
-The body read here is a hook-time model of the shell and the publisher, and
-where the model is wrong the record is wrong (pass-1 findings 0-7: per-family
-body flags, wrappers, `cd` scope, a companion rewriting the body file, a tool
-composing its own body); only R2 removes that class. An `unclassified` row is
-any simple command this model does not recognize whose words name a
-publisher, so a pathspec or a pattern naming one is recorded too.
+`GENERATED_COLUMNS` header. A publisher reached through any wrapper or text
+this step does not classify is not recorded (`xargs`, `sudo`, `eval`,
+`setsid`, a heredoc-fed shell, `sed .../e`, `GIT_EXTERNAL_DIFF`, a direct
+`gh_shim` path, a variable, an unregistered symlink, a quoted name such as
+`g''h`, a command that does not parse); R2's shim is the backstop (decision
+25). A file the session wrote through a path no `>`, `>>`, `tee` or
+Write/Edit names (a script, `cp`, `sed -i`) still counts under 3a. The body
+read here is a model of the shell and the publisher, read after the call ran,
+and where the model is wrong the record is wrong (pass-1 findings 0-7:
+per-family body flags, wrappers, `cd` scope, a companion rewriting the body
+file, a tool composing its own body); only R2 removes that class. Reading
+after the run adds two of the same class: a body file changed between exec
+and the read, and the hook's `cwd`, which already includes the command's own
+`cd`, so a relative `cd` before the publisher resolves a relative body path
+one level too deep (epoch-3 probe a, 91 of 5,100 Bash calls moved `cwd`).
+A `Ran:` match credits exit 0 to a segment `!` negated, since the parse drops
+the `!`.
 
 Harness: `refuses(command, cwd, env_names)` never refuses, since this layer
 denies nothing, so its command-sample bar is 0. The posts sample and its join
@@ -127,7 +140,7 @@ INDEX_VERSION = 2
 BODY_MAX = 1024 * 1024
 #: DJC 2: a table column whose cells are presented as generated.
 GENERATED_COLUMNS = ("Verdict", "Mechanism", "Outcome", "Exit")
-REASONS = ("unmatched", "deadline", "shape", "index", "body-unreadable", "parse", "unclassified", "fault")
+REASONS = ("unmatched", "deadline", "shape", "index", "body-unreadable", "fault")
 PYTHONS = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 GH_PROGRAMS = {"gh", "gha", "gh-as"}
@@ -173,6 +186,9 @@ class BodyUnreadable(ProvenanceError):
 
 
 class Unparsed(ProvenanceError):
+    """Raised by the parse and handled where it is raised; never recorded
+    (decision 25)."""
+
     reason = "parse"
 
 
@@ -477,8 +493,6 @@ def _classify(argv: list[str]) -> Call:
                                      for a in argv[1:]):
         return Call("companion", argv)
     found = _tool_call(argv)
-    # A recognized call carries its `name`, whatever its kind: a call that
-    # names a publisher and carries none is `unclassified` (`decide`).
     if found is not None:
         tool, rest = found
         if _is_help(rest):
@@ -580,15 +594,16 @@ def publish_calls(command: str) -> list[Call]:
 
 
 def structural(command: str) -> tuple[str, str] | None:
-    """(reason, text) when the command breaks DJC 4's parse rule or DJC 5's
+    """(reason, text) when a positively classified publish call breaks DJC 5's
     "alone in its command" rule (with the P7 allowance), else None. Recorded,
-    never refused."""
+    never refused. A command that does not parse classifies nothing, so it
+    records nothing (decision 25: its publisher is named only in its text)."""
     if not names_publisher(command):
         return None
     try:
         calls = publish_calls(command)
     except Unparsed:
-        return "parse", "the command does not parse, and it names a publisher whose body is checked"
+        return None
     if not any(c.kind == "publish-body" for c in calls):
         return None
     others = [c for c in calls if c.kind not in ("cd", "read", "companion")]
@@ -825,13 +840,20 @@ def _argv_digest(argv: list[str]) -> str:
 
 
 def _ran_digests(command: str) -> list[str]:
-    """The argv digests a `Ran:` line may match: the whole command split, and
-    each simple command (DJC 8)."""
+    """The argv digests a `Ran:` line may match (DJC 8): the whole command
+    split, and each simple command that must have run for the call to exit 0
+    (pass-1 finding 12): every one of an all-`&&` chain, otherwise the last
+    alone. None when an `||` or a subshell `(` can skip one, since the parse
+    drops the grouping that would say which."""
     out: list[str] = []
     with contextlib.suppress(ValueError):
         out.append(_argv_digest(_normalize(shlex.split(command))))
     with contextlib.suppress(ProvenanceError):
-        out += [_argv_digest(argv) for argv, _item, _top in _items(command)]
+        items = _items(command)
+        seps = [item.sep_before for _argv, item, _top in items[1:]]
+        if "||" not in command and "||" not in seps and "(" not in seps:
+            ran = items if all(sep == "&&" for sep in seps) else items[-1:]
+            out += [_argv_digest(argv) for argv, _item, _top in ran]
     return sorted(set(out))
 
 
@@ -1227,7 +1249,7 @@ def _scan(path: Path, state: dict, deadline: float | None) -> bool:
             if any(key in line for key in _LINE_KEYS):
                 try:
                     record = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):  # pass-1 finding 9: skip the line, the offset advances
                     record = None
                 if isinstance(record, dict):
                     _process_record(state, record)
@@ -1496,10 +1518,10 @@ class Pending:
 
 def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_id: str | None,
            tool_use_id: str | None) -> tuple[str | None, str | None, Refusal | None]:
-    """(outcome, reason, record): (None, None, None) when the command names no
-    publisher, or every call naming one is classified and none has a checked
-    body; (WOULD_REFUSE, reason, Refusal) for a structural, unclassified or
-    body-location finding; otherwise ("allowed-provenance", None, record),
+    """(outcome, reason, record): (None, None, None) when no call is
+    positively classified as a body publisher (decision 25: a publisher named
+    only in the text records nothing); (WOULD_REFUSE, reason, Refusal) for a
+    structural or body-location finding; otherwise ("allowed-provenance", None, record),
     with `record.pending` set when the body cites values or makes claims, for
     the caller's `shadow_check`. Nothing here refuses and no evidence index is
     built here."""
@@ -1515,13 +1537,6 @@ def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_
         call = body_calls[0] if body_calls else None
         return WOULD_REFUSE, reason, Refusal(reason, call, detail=text)
     if not body_calls:
-        # The verdict's silent branch, reversed: a call whose words name a
-        # publisher that this model does not recognize is recorded, never hidden.
-        blind = [c for c in calls if c.kind == "other" and not c.name and names_publisher(shlex.join(c.argv))]
-        if blind:
-            names = sorted({Path(c.argv[0]).name for c in blind})
-            return WOULD_REFUSE, "unclassified", Refusal(
-                "unclassified", detail="a call names a publisher this check cannot classify: " + ", ".join(names))
         return None, None, None
     call = body_calls[0]
     where = Path(cwd)
