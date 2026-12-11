@@ -830,5 +830,140 @@ class TestGateInputs(unittest.TestCase):
         self.assertFalse([m for t, m in modes if t["path"] == "tools/gh/preclose_check.py"])
 
 
+def live_copy(old: str, new: str) -> dict:
+    """harmonic-forge#1772: load() over the live registry with one exact edit."""
+    text = effects.BASE.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "effects.toml"
+        copy.write_text(text.replace(old, new), encoding="utf-8")
+        return effects.load(base=copy, forge_root=effects.FORGE_ROOT)
+
+
+#: harmonic-forge#1772: kill_check `run`'s live examples line.
+KILL_EXAMPLES = ('examples = {match = [["run", "--issue", "1"]], precheck = [["run", "--issue", "1", "--validate"]], '
+                 'not_match = [["waive", "--issue", "1"]]}')
+#: A fixture precheck tool whose prefix-resolved add token needs its --help option list.
+OPTIONS_SCRIPT = ("#!/usr/bin/env python3\n# _preflight.require('tools/gh/t.py', [])\nimport argparse\n"
+                  "if __name__ == \"__main__\":\n    p = argparse.ArgumentParser()\n"
+                  "    p.add_argument('--check', action='store_true')\n    p.add_argument('--x')\n"
+                  "    p.parse_args()\n")
+
+
+class TestExamples(unittest.TestCase):
+    """harmonic-forge#1772: example argvs, run through resolve_mode/classify at load."""
+
+    EXACT = TestUnmatchedCall.MODES.replace("{high}", "external-publish").replace(
+        'match = ["low"]', 'match = ["low"]\n    exact = true\n    examples = {EX}')
+
+    def exact_fixture(self, examples: str) -> Fixture:
+        fx = fixture(tool(self.EXACT.replace("{EX}", examples)))
+        self.addCleanup(fx.close)
+        return fx
+
+    def test_required_modes_carry_examples(self):
+        # AC1: every forge precheck and exact mode, 15 at d6455720.
+        self.assertEqual(effects.examples_missing(REGISTRY), [])
+        required = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"]
+                    if "precheck" in m or m.get("exact")}
+        carrying = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"] if "examples" in m}
+        self.assertEqual(carrying, required)
+        self.assertEqual(len(required), 15)
+
+    def test_a_missing_example_is_named_by_validate(self):
+        registry = live_copy(KILL_EXAMPLES, "")
+        self.assertEqual(effects.examples_missing(registry),
+                         [("tool tools/gh/kill_check.py (run): a precheck mode needs examples "
+                           "['match', 'not_match', 'precheck'] (harmonic-forge#1772)")])
+
+    def test_match_resolving_elsewhere_refuses(self):
+        # AC2: a fixture exact mode, and the live kill_check mode.
+        self.exact_fixture('{match = [["low"]], not_match = [["low", "x"]]}').load()  # the known positive
+        fx = self.exact_fixture('{match = [["low", "x"]], not_match = [["other"]]}')
+        with self.assertRaisesRegex(effects.RegistryError, r"tools/gh/t\.py \(low\).*\['low', 'x'\]"):
+            fx.load()
+        with self.assertRaisesRegex(effects.RegistryError,
+                                    r"tools/gh/kill_check\.py \(run\): match example \['waive'\]"):
+            live_copy('{match = [["run", "--issue", "1"]]', '{match = [["waive"]]')
+
+    def test_not_match_resolving_here_refuses(self):
+        # AC3.
+        fx = self.exact_fixture('{match = [["low"]], not_match = [["low"]]}')
+        with self.assertRaisesRegex(effects.RegistryError, r"tools/gh/t\.py \(low\): not_match example \['low'\]"):
+            fx.load()
+        with self.assertRaisesRegex(effects.RegistryError,
+                                    r"tools/gh/kill_check\.py \(run\): not_match example \['run', '--issue', '1'\]"):
+            live_copy('not_match = [["waive", "--issue", "1"]]', 'not_match = [["run", "--issue", "1"]]')
+
+    def test_l1_post_dry_run_is_the_precheck_form(self):
+        # AC4: the precheck example carries --dry-run and is not a real run; the match example is.
+        import gate_receipt  # noqa: PLC0415
+        tool_entry = effects.find_tool(REGISTRY, "tools/gh/l1_post.py")
+        mode = next(m for m in tool_entry["modes"] if "precheck" in m)
+        for argv in mode["examples"]["precheck"]:
+            self.assertIn("--dry-run", argv)
+            self.assertEqual(gate_receipt.classify(tool_entry, argv)[1], False)
+        for argv in mode["examples"]["match"]:
+            self.assertNotIn("--dry-run", argv)
+            self.assertEqual(gate_receipt.classify(tool_entry, argv)[1], True)
+        line = next(x for x in effects.BASE.read_text(encoding="utf-8").splitlines()
+                    if x.strip().startswith("examples =") and '"handoff"' in x)
+        with self.assertRaisesRegex(effects.RegistryError,
+                                    r"tools/gh/l1_post\.py \(post \(every --kind\)\): precheck example"):
+            live_copy(line, line.replace(', "--dry-run"]]', "]]"))
+
+    def test_precheck_examples_belong_to_a_precheck_mode(self):
+        fx = self.exact_fixture('{match = [["low"]], not_match = [["x"]], precheck = [["low"]]}')
+        with self.assertRaisesRegex(effects.RegistryError, r"\(low\): examples.precheck belongs to a precheck mode"):
+            fx.load()
+        for bad in ('{match = []}', '{match = [["low", ""]]}', '{match = ["low"]}', '{matches = [["low"]]}'):
+            with self.subTest(bad=bad), self.assertRaises(effects.RegistryError):
+                self.exact_fixture(bad).load()
+
+    def test_options_rebuild_never_checks_examples(self):
+        # Operator Q14: classify reads tool_options.json, so its rebuild loads
+        # without examples, and an unreadable file is a RegistryError.
+        import contextlib
+        import io
+        from unittest import mock
+
+        import gate_receipt  # noqa: PLC0415
+        modes = (TestSchema.PRECHECK + "binds = []\n" + TestSchema.GATE
+                 + 'examples = {match = [["--x", "1"]], precheck = [["--check"]], not_match = [["--help"]]}\n')
+        fx = fixture(tool(modes), {"tools/gh/t.py": OPTIONS_SCRIPT})
+        self.addCleanup(fx.close)
+        options = fx.root / "tool_options.json"
+        real_load = effects.load
+
+        def load(repo_root=None, **kwargs):
+            return real_load(repo_root, base=fx.base, forge_root=fx.root, **kwargs)
+
+        with mock.patch.object(effects, "TOOL_OPTIONS_FILE", options), \
+                mock.patch.object(gate_receipt, "tool_options",
+                                  lambda: json.loads(options.read_text(encoding="utf-8"))):
+            with self.assertRaisesRegex(effects.RegistryError, "tool_options.json is unreadable"):
+                fx.load()
+            options.write_text("{}\n", encoding="utf-8")
+            with self.assertRaisesRegex(effects.RegistryError, r"precheck example \['--check'\]"):
+                fx.load()
+            with mock.patch.object(effects, "load", load), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(effects.main(["options"]), 0)
+            self.assertIn("--check", json.loads(options.read_text(encoding="utf-8"))["tools/gh/t.py"])
+            fx.load()
+
+    def test_an_extension_needs_no_examples(self):
+        # The HRSE2 guard: an extension's exact mode without examples loads and is never required.
+        ext = TestExtension()
+        ext.addCleanup = self.addCleanup
+        modes = ('[[tool.mode]]\nname = "show"\nmatch = ["show"]\nexact = true\nclass = "read"\n'
+                 'cite = ["scripts/gate.py:1"]\n' + TestExtension.MODE)
+        root = ext.repo(tool(modes, path="scripts/gate.py"))
+        registry = effects.load(root)
+        self.assertEqual(effects.resolve_mode(registry, "scripts/gate.py", ["show"])["name"], "show")
+        self.assertFalse([p for p in effects.examples_missing(registry) if "scripts/gate.py" in p])
+        self.assertEqual(effects.examples_missing(registry), [])
+
+
 if __name__ == "__main__":
     unittest.main()

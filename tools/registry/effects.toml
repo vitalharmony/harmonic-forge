@@ -26,8 +26,19 @@
 # A mode below its tool's highest class is ever selected only by an exact
 # form: `exact = true` and the call's arguments equal `match`. Every other
 # call resolves to the tool's highest-class mode (decision 3); argv is never
-# parsed in between. A non-exact mode's `match` documents its shape only. Every `cite` is `path:line` at the
+# parsed in between. A non-exact mode's `match` documents its shape only;
+# its `examples` are what is checked. Every `cite` is `path:line` at the
 # commit this file is part of.
+#
+# A mode may carry `examples` (harmonic-forge#1772): lists of argv lists (no
+# program token) under `match`, `not_match` and, on a precheck mode only,
+# `precheck`. `effects.py` load() runs each one: a plain or exact mode's
+# `match` must resolve to it through resolve_mode and a `not_match` must not;
+# a precheck mode's `match` must classify (gate_receipt.classify) as its real
+# run and resolve to a mode of its class, its `precheck` must classify as its
+# precheck form, and a `not_match` as anything but its real run.
+# `effects.py validate` requires them on every forge precheck mode and every
+# `exact = true` mode.
 
 data = [
   "tools/gh/fixtures/spec_structure/hrse_spec_6807320243.md",
@@ -107,6 +118,7 @@ mise_tasks = [{task = "lane3-begin", prefix = ["--mark-active"]}]
   match = ["--mark-active"]
   class = "shared-state"
   precheck = "default"
+  examples = {match = [["--mark-active", "--repo", "o/r", "--issue", "1"]], precheck = [["--repo", "o/r", "--issue", "1"]], not_match = [["--help"]]}
   binds = []
   precheck_form = {strip = ["--mark-active"], add = []}
   bind_args = {}
@@ -160,6 +172,7 @@ wrapper = true
   name = "--list"
   match = ["--list"]
   exact = true
+  examples = {match = [["--list"]], not_match = [["--list", "--extra"], ["--init"]]}
   class = "read"
   cite = ["tools/gh/gh-as:39"]
   [[tool.mode]]
@@ -193,6 +206,7 @@ wrapper = true
   name = "auth token"
   match = ["auth", "token"]
   exact = true
+  examples = {match = [["auth", "token"]], not_match = [["auth", "token", "--extra"], ["api", "user"]]}
   class = "read"
   note = "passes through before the override"
   cite = ["tools/gh/gh_shim:73-74"]
@@ -200,6 +214,7 @@ wrapper = true
   name = "api user --jq .login"
   match = ["api", "user", "--jq", ".login"]
   exact = true
+  examples = {match = [["api", "user", "--jq", ".login"]], not_match = [["api", "user", "--jq", ".login", "--extra"], ["auth", "token"]]}
   class = "read"
   note = "passes through before the override"
   cite = ["tools/gh/gh_shim:73-74"]
@@ -279,6 +294,7 @@ mise_tasks = [{task = "kill-check", prefix = []}]
   match = ["run"]
   class = "shared-state"
   precheck = "run --validate"
+  examples = {match = [["run", "--issue", "1"]], precheck = [["run", "--issue", "1", "--validate"]], not_match = [["waive", "--issue", "1"]]}
   binds = ["head_sha", "checks_file", "args"]
   binds_cite = "tools/precheck/gate_receipt.py:287-296"
   precheck_form = {strip = [], add = ["--validate"]}
@@ -322,6 +338,7 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   class = "external-publish"
   note = "an AE released by a ci-outage grant consumes it under ~/.claude/state/force/ (harmonic-forge#1565); nothing else is written"
   precheck = "--dry-run"
+  examples = {match = [["--kind", "handoff", "--repo", "o/r", "--issue", "1", "--file", "f.md"]], precheck = [["--kind", "handoff", "--repo", "o/r", "--issue", "1", "--file", "f.md", "--dry-run"]], not_match = [["--help"]]}
   binds = ["head_sha", "body_content", "args"]
   binds_cite = "tools/gh/l1_post.py:3448-3466"
   precheck_form = {strip = [], add = ["--dry-run"]}
@@ -489,6 +506,7 @@ path = "tools/gh/preclose_enrollment.py"
   name = "--status"
   match = ["--status"]
   exact = true
+  examples = {match = [["--status"]], not_match = [["--status", "--extra"], ["--enroll"]]}
   class = "read"
   cite = ["tools/gh/preclose_enrollment.py:226"]
   [[tool.mode]]
@@ -553,6 +571,7 @@ path = "tools/gh/repo_hygiene.py"
   match = ["--prune-worktrees"]
   class = "irreversible"
   precheck = "--prune-worktrees --dry-run"
+  examples = {match = [["--prune-worktrees"]], precheck = [["--prune-worktrees", "--dry-run"]], not_match = [["--checkout", "x"]]}
   binds = []
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {}
@@ -603,6 +622,7 @@ path = "tools/gh/sticky_receipt.py"
   class = "shared-state"
   note = "released only by the operator's FORCE <KEY> gate <refusal-id> grant: its precheck form writes no receipt (harmonic-forge#1736 AC6)"
   precheck = "record --operator-ruling --dry-run"
+  examples = {match = [["record", "--operator-ruling", "--issue", "1"]], precheck = [["record", "--operator-ruling", "--issue", "1", "--dry-run"]], not_match = [["record", "--xf", "--issue", "1"]]}
   binds = []
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {}
@@ -849,6 +869,7 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   match = []
   class = "external-publish"
   precheck = "--check"
+  examples = {match = [["repo", "1", "branch"], ["repo", "1", "branch", "--check"]], precheck = [["--check", "repo", "1", "branch"]], not_match = [["--help"]]}
   binds = ["origin_branch_sha", "origin_main_sha", "args"]
   binds_cite = "tools/lane/lane1_rebase.py:808-810"
   precheck_form = {strip = [], add = ["--check"], add_at = 0}
@@ -906,6 +927,7 @@ path = "tools/lane/lane3_audit.py"
   name = "show"
   match = ["show"]
   exact = true
+  examples = {match = [["show"]], not_match = [["show", "--extra"], ["record"]]}
   class = "read"
   cite = ["tools/lane/lane3_audit.py:290"]
   [[tool.mode]]
@@ -921,6 +943,7 @@ path = "tools/lane/lane3_marker.py"
   name = "--print-owner"
   match = ["--print-owner"]
   exact = true
+  examples = {match = [["--print-owner"]], not_match = [["--print-owner", "--extra"], []]}
   class = "read"
   cite = ["tools/lane/lane3_marker.py:288-290"]
   [[tool.mode]]
@@ -960,6 +983,7 @@ path = "tools/lane/lanes-claude"
   name = "--dry-run"
   match = ["--dry-run"]
   exact = true
+  examples = {match = [["--dry-run"]], not_match = [["--dry-run", "--extra"], ["--stop-lanes"]]}
   class = "read"
   cite = ["tools/lane/lanes-claude:79", "tools/lane/lanes-claude:434"]
   [[tool.mode]]
@@ -991,6 +1015,7 @@ path = "tools/lane/lanes-claude"
   match = []
   class = "shared-state"
   precheck = "--dry-run"
+  examples = {match = [["--session", "s"]], precheck = [["--dry-run"]], not_match = [["--stop-lanes"]]}
   binds = []
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {}
@@ -1055,6 +1080,7 @@ path = "tools/lane/tmp_sweep.py"
   name = "--dry-run"
   match = ["--dry-run"]
   exact = true
+  examples = {match = [["--dry-run"]], not_match = [["--dry-run", "--extra"], []]}
   class = "read"
   note = "lists each match with its rule; removes nothing and writes no run log"
   cite = ["tools/lane/tmp_sweep.py:487-493", "tools/lane/tmp_sweep.py:624-633"]
