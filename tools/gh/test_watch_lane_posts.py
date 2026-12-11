@@ -1526,6 +1526,53 @@ class CommentWatchCycleTests(unittest.TestCase):
         self.assertEqual(self.wm.get("vitalharmony", self.key), before,
                          "a failed fetch must hold the watermark")
 
+    def test_a_thread_short_after_its_retry_holds_the_watermark_and_is_emitted_later(self):
+        """harmonic-forge#1830 AC2: the thread read stays one comment short after its
+        refreshed re-read (count 2, one comment listed twice). The real
+        `_fetch_all_comments` runs under a faked `conditional_get`. The cycle must
+        report fetch_failed and hold the watermark, so the handoff missing from the
+        short read is announced on the next cycle well past the overlap window, once
+        the thread reads whole."""
+        _etag_cache = watch_lane_posts._etag_cache
+        old = {"id": 90, "body": "note", "created_at": "2026-09-10T09:00:00Z",
+               "updated_at": "2026-09-10T09:00:00Z"}
+        handoff = {"id": 91, "body": self.HANDOFF, "created_at": "2026-09-10T11:59:00Z",
+                   "updated_at": "2026-09-10T11:59:00Z"}
+        thread = {"comments": [old]}
+
+        def cond(account, path, counter=None):
+            if "/comments" in path:
+                return _etag_cache.Response(200, json.dumps(thread["comments"]), False)
+            return _etag_cache.Response(200, json.dumps(
+                {"state": "open", "labels": [], "milestone": None, "comments": 2}), False)
+
+        def cycle(now):
+            deferred = []
+            watch_lane_posts._reset_tick_reads()
+            # The module stubs `_issue_meta` (no count); the real issue read is what
+            # records the comment count this test is about.
+            with patch.object(_etag_cache, "conditional_get", side_effect=cond), \
+                    patch.object(watch_lane_posts, "_issue_meta", watch_lane_posts._read_issue_meta), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                lines, failed = watch_lane_posts.comment_watch_cycle(
+                    self.target, {"l1"}, now, self.wm, self.seen, self.primed,
+                    deferred_advances=deferred)
+            watch_lane_posts.deliver_comment_lines(
+                lines, self.seen, self.wm, deferred, out=io.StringIO())
+            return lines, failed
+
+        held = watch_lane_posts._parse_iso("2026-09-10T10:00:00Z")
+        self.wm.advance("vitalharmony", self.key, held)
+        lines, failed = cycle(self.NOW)
+        self.assertTrue(failed, "a short thread is a failed read")
+        self.assertEqual(lines, [])
+        self.assertEqual(self.wm.get("vitalharmony", self.key), held,
+                         "a short thread must hold the watermark")
+        thread["comments"] = [old, handoff]
+        later, failed = cycle("2026-09-10T18:00:00Z")
+        self.assertFalse(failed)
+        self.assertTrue(any("handoff" in ln for ln in self._announced(later)), later)
+
     def test_a_successful_fetch_advances_the_watermark(self):
         self._cycle([])
         self.assertEqual(self.wm.get("vitalharmony", self.key),

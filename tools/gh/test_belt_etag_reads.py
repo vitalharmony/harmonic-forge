@@ -4,6 +4,8 @@ count comes from the issue's `comments`, and `_fetch_comments` filters the share
 Two layers: the first class fakes `_etag_cache.conditional_get` (thread shape and delivery);
 the second runs the real cache and `gh_as_raw` against a fake GitHub (what goes on the wire).
 """
+import contextlib
+import io
 import json
 import os
 import sys
@@ -87,8 +89,10 @@ class ThreadShapeTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
 
     def test_a_comment_deleted_between_two_page_reads_is_not_delivered_twice(self):
-        # page 1 was read as 1..100, then comment 50 was deleted, so page 2 now starts at 100
-        got = self.thread(200, {1: [comment(i) for i in range(1, 101)],
+        # page 1 was read as 1..100, then comment 50 was deleted, so page 2 now starts at 100;
+        # the issue's count is the post-deletion 199 (harmonic-forge#1830: a read that never
+        # matches its count is a failed read, so the count here is the consistent one)
+        got = self.thread(199, {1: [comment(i) for i in range(1, 101)],
                                 2: [comment(i) for i in range(100, 200)]})
         ids = [c["id"] for c in got]
         self.assertEqual(len(ids), len(set(ids)))
@@ -130,7 +134,10 @@ class ThreadShapeTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(state["issue_reads"], 2, "the count is refreshed once after the mismatch")
 
-    def test_a_thread_that_stays_inconsistent_is_returned_but_not_memoized(self):
+    def test_a_thread_that_stays_inconsistent_is_a_failed_read_and_not_memoized(self):
+        # harmonic-forge#1830: a thread still short after the refreshed re-read is
+        # None (a failed read every caller holds on), never the short list, with one
+        # stderr note naming the repo, issue and both counts.
         Response = _etag_cache.Response
 
         def cond(account, path, counter=None):
@@ -139,10 +146,69 @@ class ThreadShapeTests(unittest.TestCase):
             return Response(200, json.dumps({"state": "open", "labels": [], "milestone": None,
                                              "comments": 5}), False)
         watch_lane_posts._reset_tick_reads()
-        with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond):
+        err = io.StringIO()
+        with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond), \
+                contextlib.redirect_stderr(err):
             got = watch_lane_posts._fetch_all_comments(REPO, 1)
-        self.assertEqual(len(got), 1)
+        self.assertIsNone(got)
         self.assertNotIn((REPO, 1), watch_lane_posts._TICK_THREADS)
+        notes = [ln for ln in err.getvalue().splitlines() if "thread read short after retry" in ln]
+        self.assertEqual(len(notes), 1, err.getvalue())
+        self.assertIn(f"{REPO}#1", notes[0])
+        self.assertIn("(1 of 5)", notes[0])
+
+    def test_two_readers_of_one_short_thread_in_a_tick_print_one_note(self):
+        # harmonic-forge#1830 AC4 (pass 1 survivor 1): the queue and the comment
+        # watch each reach the same short thread in one tick. Both get None, both
+        # re-read, but the note is printed once per tick; the next tick prints again.
+        Response = _etag_cache.Response
+        state = {"comment_reads": 0}
+
+        def cond(account, path, counter=None):
+            if "/comments" in path:
+                state["comment_reads"] += 1
+                return Response(200, json.dumps([comment(1)]), False)
+            return Response(200, json.dumps({"state": "open", "labels": [], "milestone": None,
+                                             "comments": 5}), False)
+        err = io.StringIO()
+        with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond), \
+                contextlib.redirect_stderr(err):
+            watch_lane_posts._reset_tick_reads()
+            first = watch_lane_posts._fetch_all_comments(REPO, 1)
+            second = watch_lane_posts._fetch_all_comments(REPO, 1)
+            reads_one_tick = state["comment_reads"]
+            watch_lane_posts._end_tick_reads()
+            watch_lane_posts._reset_tick_reads()
+            third = watch_lane_posts._fetch_all_comments(REPO, 1)
+            watch_lane_posts._end_tick_reads()
+        self.assertIsNone(first)
+        self.assertIsNone(second)
+        self.assertIsNone(third)
+        self.assertEqual(reads_one_tick, 4, "each reader still reads and retries")
+        notes = [ln for ln in err.getvalue().splitlines() if "thread read short after retry" in ln]
+        self.assertEqual(len(notes), 2, err.getvalue())
+
+    def test_a_mismatch_the_retry_resolves_is_returned_whole(self):
+        # harmonic-forge#1830 AC5: a complete read after the refreshed re-read is
+        # returned as before, with no note.
+        Response = _etag_cache.Response
+        state = {"issue_reads": 0}
+
+        def cond(account, path, counter=None):
+            if "/comments" in path:
+                return Response(200, json.dumps([comment(1), comment(2)]), False)
+            state["issue_reads"] += 1
+            count = 3 if state["issue_reads"] == 1 else 2
+            return Response(200, json.dumps({"state": "open", "labels": [], "milestone": None,
+                                             "comments": count}), False)
+        watch_lane_posts._reset_tick_reads()
+        err = io.StringIO()
+        with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond), \
+                contextlib.redirect_stderr(err):
+            got = watch_lane_posts._fetch_all_comments(REPO, 1)
+        self.assertEqual([c["id"] for c in got], [1, 2])
+        self.assertEqual(state["issue_reads"], 2)
+        self.assertNotIn("thread read short", err.getvalue())
 
     def test_a_failed_page_fails_the_whole_read_never_a_short_thread(self):
         Response = _etag_cache.Response
