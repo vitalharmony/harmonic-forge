@@ -106,8 +106,11 @@ one level too deep and records `body-unreadable` or reads the wrong file
 operator decision 34, since a fix needs a new index field). A publish that
 posts and is then cancelled with Esc fires no PostToolUse/PostToolUseFailure
 and writes no row.
-A `Ran:` match credits exit 0 to a segment `!` negated, since the parse drops
-the `!`.
+Exit 0 is credited only to a command `creditable` passes, read over the raw
+token stream: its operators are `&&` and redirections alone, with no reserved
+word, command substitution, builtin but `cd`, pipe, `;`, newline, `&` or
+`eval`, a shell `-c` text held to the same rule (epoch-3 pass-1 survivors 1
+and 2). Anything else credits nothing, so a claim citing it is `unbacked`.
 
 Harness: `refuses(command, cwd, env_names)` never refuses, since this layer
 denies nothing, so its command-sample bar is 0. The posts sample and its join
@@ -133,11 +136,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FORGE_ROOT = HERE.parents[1]
-for _extra in (HERE, FORGE_ROOT / "tools" / "hooks", FORGE_ROOT / "tools" / "registry"):
+for _extra in (HERE, FORGE_ROOT / "tools" / "hooks", FORGE_ROOT / "tools" / "registry", FORGE_ROOT / "tools" / "gh"):
     if str(_extra) not in sys.path:
         sys.path.insert(0, str(_extra))
 
 import shell_parse  # noqa: E402
+from receipt_runner import strip_ansi  # noqa: E402 - as l2_post strips its narrative (survivor 11)
 
 INDEX_ENV = "PROVENANCE_INDEX_DIR"
 #: The outcome every finding records; the call proceeds (R1, amendment item 4).
@@ -145,6 +149,9 @@ WOULD_REFUSE = "would-refuse"
 SHADOW_FILE = "shadow.jsonl"
 INDEX_VERSION = 2
 BODY_MAX = 1024 * 1024
+#: Survivor 6: an index.json larger than this is never loaded or saved; the
+#: publish records an `index` would-refuse instead.
+INDEX_MAX = 32 * 1024 * 1024
 #: DJC 2: a table column whose cells are presented as generated.
 GENERATED_COLUMNS = ("Verdict", "Mechanism", "Outcome", "Exit")
 REASONS = ("unmatched", "deadline", "shape", "index", "body-unreadable", "fault")
@@ -177,6 +184,10 @@ class ProvenanceError(Exception):
 
 
 class IndexWarming(ProvenanceError):
+    reason = "index"
+
+
+class IndexTooLarge(ProvenanceError):
     reason = "index"
 
 
@@ -293,10 +304,12 @@ def extract_values(body: str) -> list[Value]:
     """The values a post body cites (DJC 2), in order, each once."""
     text = strip_footer(body)
     found: list[Value] = []
+    seen: set[Value] = set()  # survivor 5: a set, so dedup is linear
 
     def add(kind: str, value: str) -> None:
         item = Value(kind, value)
-        if item not in found:
+        if item not in seen:
+            seen.add(item)
             found.append(item)
 
     for label in _table_labels(text):
@@ -854,21 +867,97 @@ def _argv_digest(argv: list[str]) -> str:
     return digest("argv", json.dumps(argv))
 
 
+#: bash(1) RESERVED WORDS, the full list.
+BASH_RESERVED = frozenset({"!", "case", "coproc", "do", "done", "elif", "else", "esac", "fi", "for", "function",
+                           "if", "in", "select", "then", "time", "until", "while", "{", "}", "[[", "]]"})
+#: bash(1) SHELL BUILTIN COMMANDS; only `cd` may be credited.
+BASH_BUILTINS = frozenset({
+    ".", ":", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command", "compgen", "complete",
+    "compopt", "continue", "declare", "dirs", "disown", "echo", "enable", "eval", "exec", "exit", "export",
+    "false", "fc", "fg", "getopts", "hash", "help", "history", "jobs", "kill", "let", "local", "logout",
+    "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray", "readonly", "return", "set", "shift",
+    "shopt", "source", "suspend", "test", "times", "trap", "true", "type", "typeset", "ulimit", "umask",
+    "unalias", "unset", "wait"})
+#: The only operators a credited command may hold: `&&` and redirections.
+CREDIT_OPERATORS = frozenset({"&&", ">", ">>", ">|", "<", "<<", "<<<", "&>", "&>>", ">&", "<&", "<>"})
+_CREDIT_PUNCTUATION = ";&|()<>\n"
+
+
+def _shell_text(argv: list[str]) -> str | None:
+    """A shell's `-c` text (`-c`, `-lc`, `-ec`, `--command`), else None."""
+    for index, token in enumerate(argv[1:], 1):
+        if token == "--command" or (token.startswith("-") and not token.startswith("--") and "c" in token[1:]):
+            return argv[index + 1] if index + 1 < len(argv) else None
+        if not token.startswith("-"):
+            return None
+    return None
+
+
+def creditable(command: str, depth: int = 0) -> bool:
+    """Survivors 1 and 2: whether a Bash call's exit 0 may be credited to it,
+    read over the raw token stream, since `simple_commands` strips `!`, `if`
+    and `fi`. Its operators are `&&` and redirections alone; no bash reserved
+    word, no command substitution, no builtin but `cd`, no pipe, `;`,
+    newline, `&` or `eval`. A shell's `-c` text is held to the same rule, and
+    a shell with none (a script on stdin or in a file) credits nothing."""
+    if depth > 3 or "\n" in command or "$(" in command or "`" in command:
+        return False
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=_CREDIT_PUNCTUATION)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    head, target = True, False
+    try:
+        for token in lexer:
+            if token and all(c in _CREDIT_PUNCTUATION for c in token):
+                for op in shell_parse._split_operators(token):  # noqa: SLF001 - the same operator table
+                    if op not in CREDIT_OPERATORS:
+                        return False
+                    head, target = (True, False) if op == "&&" else (head, True)
+                continue
+            if target:
+                target = False
+                continue
+            if head and not shell_parse._ASSIGNMENT.match(token):  # noqa: SLF001
+                if token in BASH_RESERVED or (token in BASH_BUILTINS and token != "cd"):
+                    return False
+                head = False
+        items = _items(command)
+        shells = _shell_argvs(command)
+    except (ValueError, ProvenanceError):
+        return False
+    for argv, _item, _top in items:
+        # After a wrapper (`env`, `timeout`, `sudo`) is stripped. `_items`
+        # opens a plain `-c` text, so a shell still here has none it opened.
+        if argv and ((argv[0] in BASH_BUILTINS and argv[0] != "cd") or Path(argv[0]).name in SHELLS):
+            return False
+    for argv in shells:
+        text = _shell_text(argv)
+        if text is None or not creditable(text, depth + 1):
+            return False
+    return True
+
+
+def _shell_argvs(command: str) -> list[list[str]]:
+    """The normalized argv of every top-level simple command that runs a shell."""
+    out = []
+    for item in _simple(command):
+        argv = _normalize(list(item.argv))
+        if argv and Path(argv[0]).name in SHELLS:
+            out.append(argv)
+    return out
+
+
 def _ran_digests(command: str) -> list[str]:
-    """The argv digests a `Ran:` line may match (DJC 8): the whole command
-    split, and each simple command that must have run for the call to exit 0
-    (pass-1 finding 12): every one of an all-`&&` chain, otherwise the last
-    alone. None when an `||` or a subshell `(` can skip one, since the parse
-    drops the grouping that would say which."""
+    """The argv digests a Bash call in history credits (DJC 8): none unless
+    `creditable` passes; then the whole command split and each simple
+    command, every one of which ran, since `&&` is its only separator."""
+    if not creditable(command):
+        return []
     out: list[str] = []
     with contextlib.suppress(ValueError):
         out.append(_argv_digest(_normalize(shlex.split(command))))
     with contextlib.suppress(ProvenanceError):
-        items = _items(command)
-        seps = [item.sep_before for _argv, item, _top in items[1:]]
-        if "||" not in command and "||" not in seps and "(" not in seps:
-            ran = items if all(sep == "&&" for sep in seps) else items[-1:]
-            out += [_argv_digest(argv) for argv, _item, _top in ran]
+        out += [_argv_digest(argv) for argv, _item, _top in _items(command)]
     return sorted(set(out))
 
 
@@ -1309,6 +1398,14 @@ def _locked(directory: Path, deadline: float | None):  # noqa: ANN201 - a contex
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def _over_cap(directory: Path) -> bool:
+    """Survivor 6: index.json is over INDEX_MAX, by `stat`, before any load."""
+    try:
+        return (directory / "index.json").stat().st_size > INDEX_MAX
+    except OSError:
+        return False
+
+
 def _load(directory: Path) -> dict:
     try:
         data = json.loads((directory / "index.json").read_text(encoding="utf-8"))
@@ -1337,6 +1434,8 @@ def build_index(sid: str, transcript_path: str | Path, agent_id: str | None, dea
     the deadline it saves the offsets reached and raises IndexWarming (P5a)."""
     directory = index_dir(sid)
     with _locked(directory, deadline):
+        if _over_cap(directory):  # skip the load and the save
+            raise IndexTooLarge(f"the evidence index is over {INDEX_MAX} bytes")
         data = _load(directory)
         complete = True
         for path in transcript_files(transcript_path, agent_id):
@@ -1364,6 +1463,8 @@ def record_prompt(payload: dict) -> bool:
     key = digest("prompt", str(payload.get("prompt_id") or hashlib.sha256(prompt.encode()).hexdigest()))
     directory = index_dir(sid)
     with _locked(directory, time.monotonic() + 3.0):
+        if _over_cap(directory):
+            return False
         data = _load(directory)
         data["prompts"][key] = sorted({digest(*v) for v in evidence_values(prompt, None)})
         _save(directory, data)
@@ -1419,21 +1520,27 @@ def _seen_in_message(value: Value, index: dict, message_id: str | None) -> bool:
     return any(msg == message_id for f in index["files"].values() for _pos, msg in f["ev"].get(key, []))
 
 
-def unmatched_values(body: str, index: dict, message_id: str | None, before: str | None = None) -> list[Value]:
+def unmatched_values(body: str, index: dict, message_id: str | None, before: str | None = None,
+                     values: list[Value] | None = None) -> list[Value]:
     """DJC 2/3: each value the body cites that no evidence outside the
-    publishing call's own message (P2) verifies."""
-    return [v for v in extract_values(body) if not _verified(v, index, message_id, before)]
+    publishing call's own message (P2) verifies. `values`: the body's values
+    already extracted, so they are extracted once (survivor 5)."""
+    found = extract_values(body) if values is None else values
+    return [v for v in found if not _verified(v, index, message_id, before)]
 
 
 TC_ITEM = re.compile(r"^\s*(\d+)\.\s+(TC\d+)\b")
 RESULT_LINE = re.compile(r"^\s*\*\*Result:\*\*")
 RAN = re.compile(r"Ran:\s*`([^`]+)`")
-CARRIED = re.compile(r"carried forward, not re-run:\s*\S+")
+#: R-0405 (survivor 4): the form names a URL or a comment id, never a bare token.
+CARRIED = re.compile(r"carried forward, not re-run:\s*(?:https?://\S+"
+                     r"|(?<![\w-])(?:issuecomment-|discussion_r|pullrequestreview-)?\d{6,}\b)")
 
 
 def claims(body: str, kind: str | None, tool: str) -> list[tuple[str, str]]:
-    """(label, item text) for each DJC 8 claim in the body."""
-    text = strip_footer(body)
+    """(label, item text) for each DJC 8 claim in the body, read after
+    `strip_ansi`, as l2_post strips its narrative before posting (survivor 11)."""
+    text = strip_ansi(strip_footer(body))
     lines = text.splitlines()
     out: list[tuple[str, str]] = []
     name = Path(tool).name
@@ -1463,7 +1570,13 @@ def claims(body: str, kind: str | None, tool: str) -> list[tuple[str, str]]:
 
 
 def _ran_ok(command: str, index: dict, message_id: str | None, before: str | None) -> bool:
-    for argv_digest in _ran_digests(command):
+    """Survivor 11: a `Ran:` text matches on its whole-command digest only,
+    never on one of its segments."""
+    try:
+        whole = [_argv_digest(_normalize(shlex.split(command)))]
+    except ValueError:
+        return False
+    for argv_digest in whole:
         for f in index["files"].values():
             for pos, msg, ok, bg in f["bash"].get(argv_digest, []):
                 if ok and not bg and (message_id is None or msg != message_id) and (before is None or pos < before):
@@ -1536,6 +1649,8 @@ class Pending:
     transcript_path: str | None
     agent_id: str | None
     tool_use_id: str | None
+    #: The body's values, extracted once in `decide` (survivor 5).
+    values: list[Value] | None = None
 
 
 def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_id: str | None,
@@ -1571,9 +1686,27 @@ def decide(command: str, sid: str, cwd: str, transcript_path: str | None, agent_
         return WOULD_REFUSE, "body-unreadable", Refusal("body-unreadable", call, detail=str(exc))
     allowed = Refusal("", call)  # the decision's call, for the row
     kind = _flag(call.rest, "--kind")
-    if extract_values(body) or claims(body, kind, call.name):
-        allowed.pending = Pending(call, body, kind, sid, transcript_path, agent_id, tool_use_id)
+    values = extract_values(body)
+    if values or claims(body, kind, call.name):
+        allowed.pending = Pending(call, body, kind, sid, transcript_path, agent_id, tool_use_id, values)
     return "allowed-provenance", None, allowed
+
+
+def publishes(command: str) -> list[Call]:
+    """Survivors 7 and 8: one entry per publish the command makes, in order:
+    each publish call, and `l1_post --kind ae-and-sweep` twice (it posts the
+    AE and then the sweep). Empty when the command does not parse."""
+    try:
+        calls = publish_calls(command)
+    except Unparsed:
+        return []
+    out: list[Call] = []
+    for call in calls:
+        if call.kind in ("publish-body", "publish-other"):
+            out.append(call)
+            if Path(call.name).name == "l1_post.py" and _flag(call.rest, "--kind") == "ae-and-sweep":
+                out.append(call)
+    return out
 
 
 def shadow_check(pending: Pending, deadline: float) -> tuple[str, str | None, Refusal]:
@@ -1594,7 +1727,12 @@ def shadow_check(pending: Pending, deadline: float) -> tuple[str, str | None, Re
     # Evidence must come from before the publish call (pitch change 1): its
     # own output, echoing the body, never verifies the body.
     before, message = _own_use(index, pending.tool_use_id)
-    values = unmatched_values(body, index, message, before)
+    if before is None and message is None:
+        # Survivor 12: with no resolved tool_use, the ordering and
+        # same-message exclusions cannot hold, so nothing is checked without them.
+        return WOULD_REFUSE, "fault", Refusal("fault", call, detail="the publishing call's tool_use_id is "
+                                              "missing or not in the transcript")
+    values = unmatched_values(body, index, message, before, pending.values)
     unbacked = unbacked_claims(body, kind, call.name, index, message, before)
     if not values and not unbacked:
         return "allowed-provenance", None, Refusal("", call)

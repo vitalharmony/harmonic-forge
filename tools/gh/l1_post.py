@@ -4156,7 +4156,9 @@ def main() -> None:
     # harmonic-forge#1453: the pending plan keys are per run; a run that stopped
     # before its post must not hand its keys to the next run in this process.
     _UI_PLAN_TO_SETTLE.clear()
-    parser = argparse.ArgumentParser(description="Validate and atomically post a Lane 1 claim")
+    # harmonic-forge#1293 survivor 3: no abbreviations, so `--ki sweep` never
+    # posts as `--kind sweep` (the provenance step reads the literal `--kind`).
+    parser = argparse.ArgumentParser(description="Validate and atomically post a Lane 1 claim", allow_abbrev=False)
     parser.add_argument("--repo")
     parser.add_argument("--issue", type=int, required=True)
     # a private-repo incident: `rework` is a first-class kind, not a `discussion` a reader

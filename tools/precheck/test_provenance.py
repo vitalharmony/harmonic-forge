@@ -537,7 +537,7 @@ class GateStep(Case):
         self.assertEqual([(r["outcome"], r["exit"]) for r in self.rows()],
                          [("precheck", None), ("ran-failed", 4)])
         rp.record(payload)
-        rp.record({**payload, "hook_event_name": "PostToolUse"})
+        rp.record({**payload, "hook_event_name": "PostToolUse", "tool_use_id": self.t.pending(command)})
         self.assertEqual([(r["outcome"], r["exit"]) for r in self.rows()[2:]],
                          [("allowed-provenance", 4), ("allowed-provenance", 0)])
         for outcome in ("allowed-provenance", "would-refuse"):
@@ -975,21 +975,19 @@ class OverCount(Case):
 
     def test_c12_exit_0_credits_only_segments_that_must_have_run(self) -> None:
         """Pass-1 finding 12: `true || printf S` exits 0 without running
-        printf; the last segment of a `;` or `|` chain and every segment of
-        an all-`&&` chain ran."""
-        for chained in ("true || printf SENTINEL", "(true || printf SENTINEL)", "git log || printf SENTINEL"):
+        printf. Since epoch-3 survivors 1 and 2, only an all-`&&` chain
+        credits, every segment of it; a `;` or `|` chain credits nothing."""
+        for chained in ("true || printf SENTINEL", "(true || printf SENTINEL)", "git log || printf SENTINEL",
+                        "false; mise run check", "git log | mise run check"):
             with self.subTest(command=chained):
                 self.setUp()
                 self.t.bash(chained, "\n")
-                self.body("## L2D\n**Result:** all green.\nRan: `printf SENTINEL`\n")
+                self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
                 self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
-        for chained, ran in (("false; printf SENTINEL", "printf SENTINEL"), ("git log | printf SENTINEL", "printf SENTINEL"),
-                             ("cd x && printf SENTINEL && wc -l", "printf SENTINEL")):
-            with self.subTest(command=chained):
-                self.setUp()
-                self.t.bash(chained, "\n")
-                self.body(f"## L2D\n**Result:** all green.\nRan: `{ran}`\n")
-                self.assertEqual(self.check(self.L2D)[:2], ("allowed-provenance", None))
+        self.setUp()
+        self.t.bash("cd x && mise run check && wc -l out.txt", "\n")
+        self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
+        self.assertEqual(self.check(self.L2D)[:2], ("allowed-provenance", None))
         self.setUp()
         self.t.bash("false; printf SENTINEL", "\n")
         self.body("## L2D\n**Result:** all green.\nRan: `false`\n")
@@ -1118,6 +1116,155 @@ class GateModuleText(Case):
                 reason = gate.decide({**payload, "tool_input": {"command": command}})
                 self.assertIn("real run with no live precheck receipt", reason)
                 self.assertEqual(self.rows()[-1]["outcome"], "refused")
+
+
+# --------------------------------------------------------------------------
+# Epoch 3 pass 1 survivors, patched under the handoff amendment
+# (issuecomment-7625688335): one test per Patches row, on its kill-check input.
+
+class _Parsed(Exception):
+    """Raised right after a publisher's parse_args returned: nothing posts."""
+
+
+class Epoch3Survivors(Case):
+    L2D = "mise run l2-post -- --kind completion --issue 1293 --narrative-file body.md"
+    SWEEP = "python3 tools/gh/l1_post.py --issue 1293 --kind sweep --sha HEAD --file body.md"
+
+    def payload(self, command: str, tuid: str | None) -> dict:
+        payload = {"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": command},
+                   "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path)}
+        return {**payload, "tool_use_id": tuid} if tuid else payload
+
+    def test_s1_s2_exit_0_credits_only_and_chains_and_redirections(self) -> None:
+        """Rows 1, 2: each of these exits 0 without proving its command ran,
+        so a claim citing it is unbacked; a redirected run still credits."""
+        for command in ("false | true", "trap 'exit 0' EXIT && false", "bash -c 'false; true'", "! false",
+                        "if false; then printf X; fi"):
+            with self.subTest(command=command):
+                self.setUp()
+                self.t.bash(command, "\n")
+                self.body(f"## L2D\n**Result:** all green.\nRan: `{command}`\n")
+                self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
+                self.assertFalse(P.creditable(command))
+        self.setUp()
+        command = "python3 -m pytest -q t.py > out.txt 2>&1"
+        self.t.bash(command, "\n")
+        self.body(f"## L2D\n**Result:** all green.\nRan: `{command}`\n")
+        self.assertEqual(self.check(self.L2D)[:2], ("allowed-provenance", None))
+
+    def test_s3_a_publisher_never_reads_an_abbreviated_kind(self) -> None:
+        """Row 3: `--ki sweep` and `--kin=sweep` never parse as `--kind`, so
+        the publisher refuses them before posting anything."""
+        import argparse  # noqa: PLC0415
+        import l1_post  # noqa: PLC0415
+        import l2_post  # noqa: PLC0415
+        import post_lane_discussion  # noqa: PLC0415
+        original = argparse.ArgumentParser.parse_args
+
+        def parse_then_stop(parser, args=None, namespace=None):  # noqa: ANN001, ANN202
+            original(parser, args, namespace)
+            raise _Parsed
+
+        common = {"l1_post": ["--issue", "1293", "--sha", "HEAD", "--branch", "b", "--file", "body.md"],
+                  "l2_post": ["post", "--repo", "o/r", "--issue", "1293", "--narrative-file", "body.md"],
+                  "post_lane_discussion": ["--issue", "1293", "--file", "body.md"]}
+        kinds = {"l1_post": "sweep", "l2_post": "completion", "post_lane_discussion": "gate-result"}
+        for module in (l1_post, l2_post, post_lane_discussion):
+            name = module.__name__
+            for flag in (["--ki", kinds[name]], [f"--kin={kinds[name]}"]):
+                with self.subTest(publisher=name, flag=flag):
+                    argv = [f"{name}.py", *common[name], *flag]
+                    with mock.patch.object(sys, "argv", argv), \
+                            mock.patch.object(argparse.ArgumentParser, "parse_args", parse_then_stop), \
+                            mock.patch("sys.stderr"), self.assertRaises(SystemExit) as raised:
+                        module.main()
+                    self.assertEqual(raised.exception.code, 2)
+
+    def test_s4_carried_forward_needs_a_url_or_comment_id(self) -> None:
+        """Row 4: `carried forward, not re-run: earlier` names no link."""
+        self.body("## Sweep\n\n1. TC1 — carried forward, not re-run: earlier\n")
+        self.assertEqual(self.check(self.SWEEP)[2].claims, ["TC1"])
+        self.body(f"## Sweep\n\n1. TC1 — carried forward, not re-run: issuecomment-{COMMENT}\n")
+        self.t.bash(f"gh api repos/o/r/issues/comments/{COMMENT}", "{}\n")
+        self.assertEqual(self.check(self.SWEEP)[0], "allowed-provenance")
+
+    def test_s5_a_body_at_body_max_with_25000_hex_tokens_finishes_under_the_deadline(self) -> None:
+        """Row 5: set-based dedup, values extracted once."""
+        tokens = " ".join(f"a{i:011d}" for i in range(25_000))
+        text = tokens + "\n"
+        text += " " * (P.BODY_MAX - len(text.encode()))
+        self.assertEqual(len(text.encode()), P.BODY_MAX)
+        self.body(text)
+        start = time.monotonic()
+        self.post(POST)
+        self.assertLess(time.monotonic() - start, rp.PROVENANCE_DEADLINE_S)
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
+        self.assertEqual(len(P.read_shadow(SESSION)[-1]["values"]), 25_000)
+
+    def test_s6_an_index_one_byte_over_the_cap_is_never_loaded_or_saved(self) -> None:
+        """Row 6: stat before `_load`; over the cap, an `index` would-refuse
+        row, and neither the load nor the save."""
+        directory = P.index_dir(SESSION)
+        directory.mkdir(parents=True)
+        junk = b"x" * 1001
+        (directory / "index.json").write_bytes(junk)
+        self.body(f"Merged at {SHA}.\n")
+        with mock.patch.object(P, "INDEX_MAX", 1000):
+            self.post(POST)
+        self.assertEqual(self.outcomes(), [(WOULD, "index")])
+        self.assertEqual((directory / "index.json").read_bytes(), junk)
+        self.assertEqual(sorted(p.name for p in directory.glob(".index-*")), [])
+
+    def test_s7_s8_one_ae_and_sweep_call_delivered_twice_writes_exactly_two_rows(self) -> None:
+        """Rows 7, 8: one row per publish keyed (session, tool_use_id,
+        ordinal); a repeated delivery writes nothing new."""
+        self.body("plain ae\n", "ae.md")
+        self.body("plain sweep\n", "sweep.md")
+        command = ("python3 tools/gh/l1_post.py --issue 1293 --kind ae-and-sweep --sha HEAD "
+                   "--ae-file ae.md --sweep-file sweep.md")
+        payload = self.payload(command, self.t.pending(command))
+        rp.record(payload)
+        self.assertEqual(self.outcomes(), [("allowed-provenance", None)] * 2)
+        rp.record(payload)
+        self.assertEqual(self.outcomes(), [("allowed-provenance", None)] * 2)
+        two = "gh pr create --title T --body x && gh pr edit 5 --body y"
+        rp.record(self.payload(two, self.t.pending(two)))
+        self.assertEqual(self.outcomes()[2:], [(WOULD, "body-unreadable")] * 2)
+
+    def test_q7_a_classification_past_the_budget_leaves_one_deadline_row(self) -> None:
+        """Row Q7: the hook as it runs, with `_load` stubbed slow and the
+        watchdog at 1 s: one `deadline` row, exit 0, empty stdout."""
+        self.body(f"Merged at {SHA}.\n")
+        payload = self.payload(POST, self.t.pending(POST))
+        driver = ("import sys, time\n"
+                  f"sys.path[:0] = [{str(FORGE / 'tools' / 'hooks')!r}, {str(HERE)!r}]\n"
+                  "import provenance, record_provenance\n"
+                  "record_provenance.WATCHDOG_S = 1.0\n"
+                  "provenance._load = lambda directory: time.sleep(20)\n"
+                  "record_provenance.main()\n")
+        done = subprocess.run([sys.executable, "-c", driver], input=json.dumps(payload), capture_output=True,
+                              text=True, timeout=15, check=False)
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+        self.assertEqual(self.outcomes(), [(WOULD, "deadline")])
+
+    def test_s11_a_ran_line_matches_its_whole_command_and_ansi_is_stripped(self) -> None:
+        """Row 11: `Ran: a && b` with only `a` in history is unbacked, and an
+        ANSI-wrapped Result label is still a claim."""
+        self.t.bash("mise run check", "ok\n")
+        self.body("## L2D\n**Result:** all green.\nRan: `mise run check && mise run lint`\n")
+        self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
+        self.body("## L2D\n\x1b[1m**Result:**\x1b[0m all green.\n")
+        outcome, reason, refusal = self.check(self.L2D)
+        self.assertEqual((outcome, reason, refusal.claims), (WOULD, "unmatched", ["**Result:** line"]))
+
+    def test_s12_a_publish_with_no_tool_use_id_records_a_fault(self) -> None:
+        """Row 12: the publish's echo already sits in the transcript, and the
+        payload carries no tool_use_id: a `fault` row, never a self-verify."""
+        self.body(f"Merged at {SHA}.\n")
+        tuid = self.t.pending(POST)
+        self.t.result(tuid, f"posted: Merged at {SHA}.\n")
+        rp.record(self.payload(POST, None))
+        self.assertEqual(self.outcomes(), [(WOULD, "fault")])
 
 
 if __name__ == "__main__":

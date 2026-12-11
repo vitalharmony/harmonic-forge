@@ -2753,7 +2753,7 @@ id = "R-0405"
 file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "A sweep, AE or ready-for-l3 is composed from this file and `l1_post.py`'s `LEAD_FIELDS`, with per-case evidence. It is never copied from a prior post or scratch file."
-text_sha = "1f0f81b8a442019e"
+text_sha = "dc56e332faf34bcd"
 hooks = []
 
 [[rule]]
