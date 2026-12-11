@@ -1645,6 +1645,58 @@ class CommentWatchCycleTests(unittest.TestCase):
         self.assertFalse(failed)
         self.assertTrue(any("handoff" in ln for ln in self._announced(later)), later)
 
+    def test_a_page_shift_holds_the_watermark_and_the_settled_read_emits_the_handoff(self):
+        """harmonic-forge#1833 AC4: a 101-comment thread whose handoff is c101. While
+        cycle 1 reads it, c5 is deleted and c102 added after page 1, so pass 1 is the
+        right length (101) with the handoff missing. The cycle must fail and hold the
+        watermark; cycle 2 reads the settled thread and announces the handoff."""
+        _etag_cache = watch_lane_posts._etag_cache
+
+        def note(i, at="2026-09-10T09:00:00Z"):
+            return {"id": i, "body": f"note {i}", "created_at": at, "updated_at": at}
+        handoff = {"id": 101, "body": self.HANDOFF, "created_at": "2026-09-10T11:59:00Z",
+                   "updated_at": "2026-09-10T11:59:00Z"}
+        before = [note(i) for i in range(1, 101)] + [handoff]
+        settled = ([note(i) for i in range(1, 5)] + [note(i) for i in range(6, 101)]
+                   + [handoff, note(102, "2026-09-10T12:00:00Z")])
+        state = {"reads": 0, "shift": True}
+
+        def cond(account, path, counter=None):
+            if "/comments" in path:
+                n = int(path.rsplit("page=", 1)[1])
+                state["reads"] += 1
+                thread = before if state["shift"] and state["reads"] == 1 else settled
+                return _etag_cache.Response(
+                    200, json.dumps(thread[(n - 1) * 100:n * 100]), False)
+            return _etag_cache.Response(200, json.dumps(
+                {"state": "open", "labels": [], "milestone": None, "comments": 101}), False)
+
+        def cycle(now):
+            deferred = []
+            state["reads"] = 0
+            watch_lane_posts._reset_tick_reads()
+            with patch.object(_etag_cache, "conditional_get", side_effect=cond), \
+                    patch.object(watch_lane_posts, "_issue_meta", watch_lane_posts._read_issue_meta), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                lines, failed = watch_lane_posts.comment_watch_cycle(
+                    self.target, {"l1"}, now, self.wm, self.seen, self.primed,
+                    deferred_advances=deferred)
+            watch_lane_posts.deliver_comment_lines(
+                lines, self.seen, self.wm, deferred, out=io.StringIO())
+            return lines, failed
+
+        held = watch_lane_posts._parse_iso("2026-09-10T10:00:00Z")
+        self.wm.advance("vitalharmony", self.key, held)
+        lines, failed = cycle(self.NOW)
+        self.assertTrue(failed, "a thread that moved during its read is a failed read")
+        self.assertEqual(lines, [])
+        self.assertEqual(self.wm.get("vitalharmony", self.key), held,
+                         "a moved thread must hold the watermark")
+        state["shift"] = False
+        later, failed = cycle("2026-09-10T18:00:00Z")
+        self.assertFalse(failed)
+        self.assertTrue(any("handoff" in ln for ln in self._announced(later)), later)
+
     def test_a_successful_fetch_advances_the_watermark(self):
         self._cycle([])
         self.assertEqual(self.wm.get("vitalharmony", self.key),

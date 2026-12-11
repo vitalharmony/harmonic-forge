@@ -61,13 +61,17 @@ class ThreadShapeTests(unittest.TestCase):
     def test_the_page_count_comes_from_the_issues_comment_count(self):
         got = self.thread(101, {1: [comment(i) for i in range(1, 101)], 2: [comment(101)]})
         self.assertEqual([c["id"] for c in got], list(range(1, 102)))
-        self.assertEqual(len(self.pages_read()), 2)
+        # harmonic-forge#1833: a multi-page thread is read in two passes
+        self.assertEqual(len(self.pages_read()), 4)
+        self.assertEqual({p.rsplit("page=", 1)[1] for p in self.pages_read()}, {"1", "2"})
 
     def test_exactly_100_comments_is_one_page_and_101_opens_page_2(self):
         self.thread(100, {1: [comment(i) for i in range(1, 101)]})
         self.assertEqual(len(self.pages_read()), 1)
         self.thread(101, {1: [comment(i) for i in range(1, 101)], 2: [comment(101)]})
-        self.assertEqual(len(self.pages_read()), 2)
+        # harmonic-forge#1833: two passes of pages 1 and 2
+        self.assertEqual(len(self.pages_read()), 4)
+        self.assertEqual({p.rsplit("page=", 1)[1] for p in self.pages_read()}, {"1", "2"})
 
     def test_pages_are_read_even_when_the_issue_read_is_a_304(self):
         """An edit changes a page's ETag but not the issue's (measured on harmonic-forge#1393)."""
@@ -209,6 +213,86 @@ class ThreadShapeTests(unittest.TestCase):
         self.assertEqual([c["id"] for c in got], [1, 2])
         self.assertEqual(state["issue_reads"], 2)
         self.assertNotIn("thread read short", err.getvalue())
+
+    # harmonic-forge#1833: a multi-page read is accepted only when a second pass of its
+    # pages returns the same comment-id sequence.
+
+    def _shifting(self, count, before, after, *, shift_after, page_status=None):
+        """A `conditional_get` whose thread is `before` until `shift_after` comment-page
+        reads have been served, then `after`. `page_status(read_no, page)` may return an
+        HTTP status to answer a comment-page read with instead."""
+        Response = _etag_cache.Response
+        state = {"reads": 0}
+        self.paths = []
+
+        def pages_of(thread, n):
+            return thread[(n - 1) * 100:n * 100]
+
+        def cond(account, path, counter=None):
+            self.paths.append(path)
+            if "/comments" in path:
+                n = int(path.rsplit("page=", 1)[1])
+                state["reads"] += 1
+                if page_status is not None:
+                    status = page_status(state["reads"], n)
+                    if status is not None:
+                        return Response(status, None, False)
+                thread = before if state["reads"] <= shift_after else after
+                return Response(200, json.dumps(pages_of(thread, n)), False)
+            return Response(200, json.dumps({"state": "open", "labels": [], "milestone": None,
+                                             "comments": count}), False)
+        return cond
+
+    def _read(self, cond):
+        watch_lane_posts._reset_tick_reads()
+        err = io.StringIO()
+        with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond), \
+                contextlib.redirect_stderr(err):
+            got = watch_lane_posts._fetch_all_comments(REPO, 1)
+        return got, err.getvalue()
+
+    def test_a_page_shift_with_an_equal_length_is_a_failed_read(self):
+        """AC1/AC2: c5 is deleted and c102 added after page 1 is read. Pass 1 is
+        c1-c100 + [c102]: 101 comments, the count, with c101 missing."""
+        before = [comment(i) for i in range(1, 102)]
+        after = [comment(i) for i in list(range(1, 5)) + list(range(6, 103))]
+        got, err = self._read(self._shifting(101, before, after, shift_after=1))
+        self.assertIsNone(got)
+        self.assertNotIn((REPO, 1), watch_lane_posts._TICK_THREADS)
+        notes = [ln for ln in err.splitlines() if "thread moved during its read" in ln]
+        self.assertEqual(len(notes), 1, err)
+        self.assertIn(f"{REPO}#1", notes[0])
+
+    def test_an_unchanged_multi_page_thread_is_returned_as_today(self):
+        """AC4 second bullet: 201 comments over three static pages."""
+        thread = [comment(i) for i in range(1, 202)]
+        got, err = self._read(self._shifting(201, thread, thread, shift_after=0))
+        self.assertEqual([c["id"] for c in got], list(range(1, 202)))
+        pages = [p.rsplit("page=", 1)[1] for p in self.pages_read()]
+        self.assertEqual(sorted(pages), ["1", "1", "2", "2", "3", "3"])
+        self.assertNotIn("thread moved", err)
+
+    def test_a_comment_posted_between_the_passes_is_held_then_accepted(self):
+        """A lane posts c102 after pass 1 of a 101-comment read: pass 2's page 2 is
+        [c101, c102]. Held; the next tick reads count 102 and accepts both."""
+        before = [comment(i) for i in range(1, 102)]
+        after = [comment(i) for i in range(1, 103)]
+        got, _err = self._read(self._shifting(101, before, after, shift_after=2))
+        self.assertIsNone(got)
+        self.assertNotIn((REPO, 1), watch_lane_posts._TICK_THREADS)
+        got, err = self._read(self._shifting(102, after, after, shift_after=0))
+        ids = [c["id"] for c in got]
+        self.assertEqual(ids, list(range(1, 103)))
+        self.assertNotIn("thread moved", err)
+
+    def test_a_failed_second_pass_is_a_failed_read(self):
+        """Page 2 answers 500 on the second pass only (read 4 of a 101-comment thread)."""
+        thread = [comment(i) for i in range(1, 102)]
+        cond = self._shifting(101, thread, thread, shift_after=0,
+                              page_status=lambda read_no, page: 500 if read_no == 4 else None)
+        got, _err = self._read(cond)
+        self.assertIsNone(got)
+        self.assertNotIn((REPO, 1), watch_lane_posts._TICK_THREADS)
 
     def test_a_failed_page_fails_the_whole_read_never_a_short_thread(self):
         Response = _etag_cache.Response

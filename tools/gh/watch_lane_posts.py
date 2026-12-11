@@ -1650,7 +1650,9 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
     `None` also covers a thread that could not be read whole this tick
     (harmonic-forge#1830): its length still differs from the issue's
     comment count after the one refreshed re-read. A partial thread is
-    never returned, because no caller can tell it from a complete one."""
+    never returned, because no caller can tell it from a complete one.
+    It also covers a multi-page thread whose second pass returns a
+    different comment-id sequence (harmonic-forge#1833)."""
     cached = _TICK_THREADS.get((repo, issue)) if _TICK_READS_ON else None
     if cached is not None:
         return cached  # harmonic-forge#958 AC5: one full-thread read per issue per tick
@@ -1684,6 +1686,13 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
                 if _TICK_READS_ON:
                     _TICK_SHORT_NOTED.add((repo, issue))
                 return None
+    if comments is not None and not _same_thread_again(repo, issue, comments):
+        # harmonic-forge#1833: the pages moved during the read (a second pass differs), so
+        # the right length is not a whole thread. The #1830 failed read: None, nothing
+        # memoized, the next tick re-reads.
+        print(f"[watch_lane_posts] {repo}#{issue}: thread moved during its read "
+              f"({len(comments)} comments, second pass differs); holding this tick", file=sys.stderr)
+        return None
     if comments is not None and _TICK_READS_ON:
         _TICK_THREADS[(repo, issue)] = comments
     return comments
@@ -1729,6 +1738,20 @@ def _read_thread_pages(repo: str, issue: int, count: int | None) -> list[dict] |
         if count is None and len(items) < _PAGE_SIZE:
             break  # no count to bound the loop: stop at the first short page
     return comments
+
+
+def _same_thread_again(repo: str, issue: int, comments: list[dict]) -> bool:
+    """harmonic-forge#1833: whether a second pass of the thread's pages returns the same
+    comment-id sequence. A deletion plus an insertion between two page reads keeps the
+    length equal to the count while a comment moves onto a page already read, so length
+    alone cannot accept a multi-page read. One page is one GET and cannot shift across a
+    boundary, so a thread of at most `_PAGE_SIZE` comments (or an unknown count, which the
+    length check also skips) is accepted as read. Unchanged pages come back 304."""
+    count = _ISSUE_COMMENTS.get((repo, issue))
+    if count is None or count <= _PAGE_SIZE:
+        return True
+    again = _read_thread_pages(repo, issue, count)
+    return again is not None and [c.get("id") for c in again] == [c.get("id") for c in comments]
 
 
 #: Comments per thread page, and a ceiling on pages read for one issue (a 5,000-comment
