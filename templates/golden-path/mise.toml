@@ -139,7 +139,7 @@ usage = '''
 flag "--title <title>" help="Issue title" required=#true
 flag "--body <body>" help="Issue body" default="*Created via mise gh-new-issue*"
 flag "--labels <labels>" help="Comma-separated labels" default="feature"
-flag "--no-prior-owner <reason>" help="R-0397 (harmonic-forge#1032): file even though the pre-create title search printed candidate prior owners; the reason says why none of them owns this work."
+flag "--no-prior-owner <reason>" help="R-0397 (harmonic-forge#1032): file even though the pre-create title search printed candidate prior owners, or the follow-up check (harmonic-forge#1825) found an open issue cross-referencing the same parent; the reason says why none of them owns this work, and is written into the issue body."
 '''
 run = """
 set -e

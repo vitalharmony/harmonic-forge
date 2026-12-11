@@ -154,15 +154,18 @@ _PRIOR_OWNER_MAX_KEYWORDS = 5
 _TITLE_TOKEN_RE = re.compile(r"[\w.\-]+")
 
 
-def title_keywords(title: str) -> list[str]:
-    """Up to five distinctive lowercase title tokens, in title order."""
+def title_keywords(title: str, limit: int | None = _PRIOR_OWNER_MAX_KEYWORDS) -> list[str]:
+    """Up to `limit` distinctive lowercase title tokens, in title order.
+
+    harmonic-forge#1825: `limit=None` returns every keyword (the follow-up
+    overlap filter); the default keeps R-0397's five-keyword query unchanged."""
     seen: list[str] = []
     for token in _TITLE_TOKEN_RE.findall(title.lower()):
         token = token.strip(".-_")
         if len(token) < 4 or token in PRIOR_OWNER_STOPWORDS or token in seen:
             continue
         seen.append(token)
-        if len(seen) == _PRIOR_OWNER_MAX_KEYWORDS:
+        if limit is not None and len(seen) == limit:
             break
     return seen
 
@@ -222,6 +225,74 @@ def find_prior_owners(repo: str, title: str) -> list[tuple[int, str, str]] | Non
     if not keywords:
         return None
     return _search_titles(repo, " ".join(keywords))
+
+
+#: harmonic-forge#1825. A follow-up title ends `(follow-up to <name>#N)` or
+#: `(follow-up to <owner>/<name>#N)`; the guard reads only that shape.
+_FOLLOWUP_SUFFIX = re.compile(
+    r"\s*\(follow-up to (?:(?P<owner>[\w.-]+)/)?(?P<name>[\w.-]+)#(?P<number>\d+)\)\s*$",
+    re.IGNORECASE)
+#: Shared title keywords (suffix stripped from both) that make an open
+#: cross-referencing issue a duplicate candidate rather than a sibling.
+_FOLLOWUP_MIN_SHARED = 3
+_TIMELINE_JQ = ('.[] | select(.event=="cross-referenced") | [.source.issue.number, '
+                '.source.issue.state, (.source.issue.pull_request != null), '
+                '.source.issue.repository.full_name, .source.issue.title] | @tsv')
+
+
+def _followup_refusal(repo: str, why: str) -> SystemExit:
+    return SystemExit(
+        f"[GH] follow-up read failed for {repo}: {why}\n"
+        "[GH] refusing to file -- the follow-up duplicate check (harmonic-forge#1825) "
+        "needs the parent's timeline; retry, or pass "
+        '--no-prior-owner "follow-up read unavailable: <why>".'
+    )
+
+
+def _strip_followup(title: str) -> str:
+    return _FOLLOWUP_SUFFIX.sub("", title)
+
+
+def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
+    """Open same-repo issues cross-referencing this follow-up's parent whose
+    titles share at least `_FOLLOWUP_MIN_SHARED` keywords with it.
+
+    harmonic-forge#1825. R-0397's AND search misses a twin worded differently
+    (#1817 against #1808); both referenced the parent, so one paginated read
+    of the parent's timeline finds it. No suffix, or a parent in another
+    repo: `[]` and no call. Never None; a read that fails or does not parse
+    raises (fail closed), never reads as "no follow-ups". GH_SHIM_CALLER is
+    deliberately unset, so the shim's scan check sees this read.
+    """
+    match = _FOLLOWUP_SUFFIX.search(title)
+    if match is None:
+        return []
+    owner, name = repo.lower().split("/", 1) if "/" in repo else ("", repo.lower())
+    if match["name"].lower() != name or (match["owner"] and match["owner"].lower() != owner):
+        return []
+    parent = int(match["number"])
+    result = _run(
+        ["gh", "api", "--paginate", f"repos/{repo}/issues/{parent}/timeline?per_page=100",
+         "--jq", _TIMELINE_JQ],
+        check=False,
+    )
+    if result.returncode != 0:
+        raise _followup_refusal(repo, (result.stderr or "").strip() or f"exit {result.returncode}")
+    mine = set(title_keywords(_strip_followup(title), None))
+    found: list[tuple[int, str]] = []
+    for line in result.stdout.splitlines():
+        parts = line.split("\t")
+        if (len(parts) != 5 or not parts[0].isdigit() or not parts[3]
+                or parts[1] not in ("open", "closed") or parts[2] not in ("true", "false")):
+            raise _followup_refusal(repo, f"unparseable timeline row: {line!r}")
+        number, state, is_pr, full_name, row_title = parts
+        if (state != "open" or is_pr == "true" or full_name.lower() != repo.lower()
+                or int(number) == parent):
+            continue
+        shared = mine & set(title_keywords(_strip_followup(row_title), None))
+        if len(shared) >= _FOLLOWUP_MIN_SHARED:
+            found.append((int(number), row_title))
+    return found
 
 
 def fetch_milestones(repo: str) -> dict[str, int]:
@@ -1228,8 +1299,10 @@ def main() -> int:
     parser.add_argument(
         "--no-prior-owner", default=None, metavar="REASON",
         help="R-0397 (harmonic-forge#1032): file even though the pre-create "
-             "title search printed candidate prior owners. The reason says "
-             "why none of them owns this work. Never skips the search.",
+             "title search printed candidate prior owners, or the follow-up "
+             "check (harmonic-forge#1825) found an open issue cross-referencing "
+             "the same parent. The reason says why none of them owns this work, "
+             "and is written into the issue body. Never skips either check.",
     )
     parser.add_argument(
         "--escape-of", default=None, metavar="KEY",
@@ -1334,8 +1407,18 @@ def main() -> int:
                     body = handle.read()
         except OSError as exc:
             parser.error(f"cannot read --body-file {args.body_file}: {exc}")
+    # harmonic-forge#1825: the override reason is recorded on the issue, before
+    # the Escape-of line (which stays last). Sanitized so free text can add no
+    # backticked path for the route reader and no heading; and the label check,
+    # the retired-citation warning and the route reader read `check_body`, the
+    # body as it would be without this line.
+    check_body = body
+    if args.no_prior_owner is not None:
+        reason = " ".join(args.no_prior_owner.replace("`", "'").split())
+        body = f"{body or ''}\n\nPrior-owner override (R-0397): {reason}\n"
     if args.escape_of is not None:
         body = f"{body or ''}\n\nEscape-of: {args.escape_of}\n"
+        check_body = f"{check_body or ''}\n\nEscape-of: {args.escape_of}\n"
 
     tier = args.tier
 
@@ -1406,7 +1489,7 @@ def main() -> int:
     # harmonic-forge#379: warn, never block -- a cleanup issue legitimately
     # names the thing it's cleaning up (e.g. harmonic-forge#319, "Devin
     # scrub, remaining corpus"), so this must never stop the filing.
-    for name, note in find_retired_citations(body):
+    for name, note in find_retired_citations(check_body):
         print(
             f"[GH] WARNING: body backtick-cites `{name}`, which is retired "
             f"-- {note}. Filing anyway; fix the citation if this wasn't "
@@ -1424,7 +1507,7 @@ def main() -> int:
     # create_issue() -- like every other parser.error() above -- so a
     # missing label fails the run without having filed anything, rather than
     # leaving a live, unarmed issue behind a confusing later refusal.
-    if _TOOLING_EXCEPTION_BODY_RE.search(body) and "tooling-exception" not in labels:
+    if _TOOLING_EXCEPTION_BODY_RE.search(check_body) and "tooling-exception" not in labels:
         parser.error(
             "the body declares Tooling Exception but --labels lacks "
             "tooling-exception (harmonic-forge#778) -- add "
@@ -1451,6 +1534,23 @@ def main() -> int:
                 "not a stopword), so no prior-owner search could run. Use a "
                 'more specific title, or pass --no-prior-owner "<reason>".')
         candidates = []
+    # harmonic-forge#1825: an open issue cross-referencing a follow-up's parent
+    # on the same subject joins the candidates, under the same refusal and
+    # override. A failed read is overridable like a failed search.
+    candidates = list(candidates)
+    try:
+        followups = find_open_followups(args.repo, args.title)
+    except SystemExit as exc:
+        if args.no_prior_owner is None:
+            raise
+        print(f"{exc.code}\n[GH] follow-up read failed; proceeding on --no-prior-owner.",
+              file=sys.stderr)
+        followups = []
+    known = {number for number, _, _ in candidates}
+    for number, title in followups:
+        if number not in known:
+            candidates.append((number, "open", title))
+            known.add(number)
     for number, state, title in candidates:
         print(f"[GH] candidate prior owner: {args.repo}#{number} ({state}) {title}",
               file=sys.stderr)
@@ -1503,7 +1603,7 @@ def main() -> int:
             unfinished.append(f"obligation record: not stored, so no Stop hook will name it; {repair}")
         # harmonic-forge#1232: before `_discharge_exception`, which can return 1,
         # so the filing checkpoint is recorded on every exit below.
-        route_path = _route_at_filing(args.repo, body, labels, issue_number, unfinished)
+        route_path = _route_at_filing(args.repo, check_body, labels, issue_number, unfinished)
         if args.escape_of is not None:
             _record_escape(args.repo, issue_number, args.escape_of)
         if parking:

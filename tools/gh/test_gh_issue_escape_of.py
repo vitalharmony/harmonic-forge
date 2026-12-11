@@ -110,7 +110,10 @@ class EscapeOf(unittest.TestCase):
 
     def test_without_the_flag_the_body_is_unchanged(self):
         _, create = self._main()
-        self.assertEqual(create.call_args.args[2], BODY)
+        # harmonic-forge#1825: the fixture's --no-prior-owner reason is recorded;
+        # nothing else is added without --escape-of.
+        self.assertEqual(create.call_args.args[2],
+                         f"{BODY}\n\nPrior-owner override (R-0397): test fixture\n")
         self.assertEqual(self.events(), [])
 
 

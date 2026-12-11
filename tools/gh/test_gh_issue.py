@@ -2008,6 +2008,215 @@ class TestPriorOwnerSearch(unittest.TestCase):
                          ["thing", "breaks"])
         self.assertEqual(gh_issue.title_keywords("a b c"), [])
 
+    def test_title_keywords_limit_none_returns_all(self):
+        """harmonic-forge#1825: the default stays five; None returns every keyword."""
+        title = "alpha bravo charlie delta echoes foxtrot golfs"
+        self.assertEqual(len(gh_issue.title_keywords(title)), 5)
+        self.assertEqual(len(gh_issue.title_keywords(title, None)), 7)
+
+
+class TestFollowupDuplicate(unittest.TestCase):
+    """harmonic-forge#1825: a follow-up is refused when an open issue that
+    cross-references the same parent shares its subject. Fixture rows are the
+    live probe of harmonic-forge#1293's timeline, with the real titles."""
+
+    REPO = "vitalharmony/harmonic-forge"
+    T1817 = ("Provenance value and claim checks leave shadow: J1 join, 200-post "
+             "re-measure, and a posts bar ruled by the operator (follow-up to "
+             "harmonic-forge#1293)")
+    T1808 = ("Promote the provenance value-evidence and claim checks from shadow to "
+             "enforce once a rule meets an operator-set bar on a labeled post sample")
+    T1450 = ("Never-refuse post sample: a local tool builds 200 past lane posts never "
+             "later corrected, through bounded_scan, for the provenance check's pass bar")
+    T1806 = ("The effects registry accepts an optional provenance key with "
+             "harmonic-forge#1293's grammar, so hrse#3049 can declare it before #1293 "
+             "makes it required")
+
+    @classmethod
+    def row(cls, number, state, pr, repo, title):
+        return f"{number}\t{state}\t{pr}\t{repo}\t{title}\n"
+
+    @classmethod
+    def live_rows(cls, state_1808="open"):
+        r = cls.REPO
+        return (cls.row(1279, "closed", "false", r, "older work")
+                + cls.row(1806, "closed", "false", r, cls.T1806)
+                + cls.row(1808, state_1808, "false", r, cls.T1808)
+                + cls.row(1450, "closed", "false", r, cls.T1450))
+
+    def _main(self, extra=(), title=None, search="", timeline=None):
+        """main() with a scripted search and timeline; returns (exit, created, stderr).
+
+        `timeline` is the stdout of the timeline read, or an int exit code."""
+        self.timeline_calls = []
+
+        def fake_run(cmd, check=True, env=None):
+            if cmd[:5] == ["gh", "api", "-X", "GET", "search/issues"]:
+                return _completed("incomplete\tfalse\n" + search)
+            if cmd[:3] == ["gh", "api", "--paginate"] and "/timeline" in cmd[3]:
+                self.timeline_calls.append((cmd, env))
+                if isinstance(timeline, int):
+                    failed = _completed("", returncode=timeline)
+                    failed.stderr = "HTTP 502: Bad Gateway"
+                    return failed
+                return _completed(timeline if timeline is not None else self.live_rows())
+            raise AssertionError(f"unexpected call {cmd}")
+
+        argv = ["gh_issue.py", "--repo", self.REPO, "--title",
+                self.T1817 if title is None else title, *extra]
+        err = io.StringIO()
+        with patch.object(sys, "argv", argv), \
+             patch("gh_issue.find_prior_owners", _ORIGINAL_FIND_PRIOR_OWNERS), \
+             patch("gh_issue._run", side_effect=fake_run), \
+             patch("gh_issue.fetch_milestones", return_value={}), \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue.create_issue", return_value=None) as created, \
+             contextlib.redirect_stderr(err):
+            try:
+                code = gh_issue.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, created, err.getvalue()
+
+    # AC1
+    def test_open_twin_refuses_and_names_it(self):
+        code, created, err = self._main()
+        self.assertEqual(code, 2)
+        self.assertIn(f"candidate prior owner: {self.REPO}#1808 (open)", err)
+        self.assertIn("--no-prior-owner", err)
+        self.assertNotIn(f"{self.REPO}#1806", err)
+        created.assert_not_called()
+        self.assertEqual(len(self.timeline_calls), 1)
+        self.assertIn(f"repos/{self.REPO}/issues/1293/timeline?per_page=100",
+                      self.timeline_calls[0][0])
+
+    # AC2
+    def test_override_files_and_records_the_reason(self):
+        code, created, _ = self._main(extra=["--no-prior-owner", "r"])
+        created.assert_called_once()
+        self.assertIn("Prior-owner override (R-0397): r", created.call_args[0][2])
+
+    def test_override_with_no_candidates_still_records_the_reason(self):
+        _, created, _ = self._main(extra=["--no-prior-owner", "r"],
+                                   title="gh_issue.py prints candidate prior owners")
+        created.assert_called_once()
+        self.assertIn("Prior-owner override (R-0397): r", created.call_args[0][2])
+
+    def test_override_reason_is_sanitized_and_route_unchanged(self):
+        """Pitch-inspection finding 1: free text cannot add a path or a heading."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
+        import gates  # noqa: PLC0415
+        import scope  # noqa: PLC0415
+        body = "plain body with no path"
+        reason = "see `tools/hooks/x.py`\n## not a heading"
+        _, created, _ = self._main(extra=["--body", body, "--no-prior-owner", reason])
+        filed = created.call_args[0][2]
+        self.assertIn("Prior-owner override (R-0397): see 'tools/hooks/x.py' ## not a heading",
+                      filed)
+        self.assertNotIn("\n## ", filed)
+        self.assertEqual(scope.paths_from_body(filed), scope.paths_from_body(body))
+
+        def route(b):
+            r = gates.evaluate(scope.scope_for_filing(self.REPO, b, []))
+            return (r.path, r.gate_id)
+        self.assertEqual(route(filed), route(body))
+
+    def test_override_reason_never_trips_the_tooling_exception_label_check(self):
+        _, created, _ = self._main(
+            extra=["--no-prior-owner", "not a tooling exception duplicate"])
+        created.assert_called_once()
+
+    # AC3
+    def test_rows_that_do_not_refuse(self):
+        r = self.REPO
+        suffix_only = "Widget cleanup routine (follow-up to harmonic-forge#1293)"
+        cases = {
+            "closed": self.row(1808, "closed", "false", r, self.T1808),
+            "pull request": self.row(1808, "open", "true", r, self.T1808),
+            "other repo": self.row(1808, "open", "false", "vitalharmony/hrse", self.T1808),
+            "two shared keywords": self.row(1450, "open", "false", r, self.T1450),
+            "suffix only": self.row(1830, "open", "false", r, suffix_only),
+        }
+        for name, rows in cases.items():
+            with self.subTest(name):
+                code, created, err = self._main(timeline=rows)
+                self.assertNotIn("candidate prior owner", err)
+                created.assert_called_once()
+
+    def test_suffix_only_titles_share_nothing_once_stripped(self):
+        _, created, _ = self._main(
+            title="Gadget polish pass (follow-up to harmonic-forge#1293)",
+            timeline=self.row(1830, "open", "false", self.REPO,
+                              "Widget cleanup routine (follow-up to harmonic-forge#1293)"))
+        created.assert_called_once()
+
+    def test_candidate_found_by_both_checks_is_listed_once(self):
+        code, created, err = self._main(search=f"1808\topen\t{self.T1808}\n")
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count(f"candidate prior owner: {self.REPO}#1808"), 1)
+        created.assert_not_called()
+
+    def test_parent_row_itself_is_skipped(self):
+        _, created, _ = self._main(
+            timeline=self.row(1293, "open", "false", self.REPO, self.T1817))
+        created.assert_called_once()
+
+    # AC4
+    def test_no_suffix_makes_no_timeline_read(self):
+        _, created, _ = self._main(title="gh_issue.py prints candidate prior owners")
+        self.assertEqual(self.timeline_calls, [])
+        created.assert_called_once()
+
+    def test_suffix_naming_another_repo_makes_no_timeline_read(self):
+        for title in ("Provenance claim checks shadow (follow-up to hrse#1293)",
+                      "Provenance claim checks shadow (follow-up to other/harmonic-forge#1293)"):
+            with self.subTest(title):
+                self._main(title=title)
+                self.assertEqual(self.timeline_calls, [])
+
+    def test_owner_qualified_suffix_is_read(self):
+        title = self.T1817.replace("harmonic-forge#1293", "vitalharmony/Harmonic-Forge#1293")
+        code, _, _ = self._main(title=title)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(self.timeline_calls), 1)
+
+    # AC5
+    def test_failed_or_unparseable_read_fails_closed(self):
+        r = self.REPO
+        bad = {
+            "non-zero exit": 1,
+            "three fields": "1808\topen\tfalse\n",
+            "empty repository": self.row(1808, "open", "false", "", self.T1808),
+            "null pr field": self.row(1808, "open", "", r, self.T1808),
+            "unexpected state": self.row(1808, "", "false", r, self.T1808),
+            "non-digit number": self.row("x", "open", "false", r, self.T1808),
+        }
+        for name, timeline in bad.items():
+            with self.subTest(name):
+                code, created, _ = self._main(timeline=timeline)
+                self.assertIn("follow-up read failed", str(code))
+                self.assertIn("--no-prior-owner", str(code))
+                created.assert_not_called()
+                _, created, err = self._main(
+                    extra=["--no-prior-owner", "follow-up read unavailable"], timeline=timeline)
+                created.assert_called_once()
+                self.assertIn("proceeding on --no-prior-owner", err)
+
+    def test_find_open_followups_never_returns_none(self):
+        with patch("gh_issue._run", return_value=_completed("")):
+            self.assertEqual(gh_issue.find_open_followups(self.REPO, self.T1817), [])
+        self.assertEqual(gh_issue.find_open_followups(self.REPO, "no suffix here"), [])
+
+    # AC6
+    def test_timeline_read_is_not_a_scan_and_paginates(self):
+        import gh_scan_patterns  # noqa: PLC0415
+        self._main()
+        cmd, env = self.timeline_calls[0]
+        self.assertEqual(cmd[0], "gh")
+        self.assertIsNone(gh_scan_patterns.scan_reason(cmd[1:]))
+        self.assertIn("--paginate", cmd)
+        self.assertNotIn("GH_SHIM_CALLER", env or {})
+
 
 class ExceptionRecordsDeferralTests(unittest.TestCase):
     """harmonic-forge#1564 AC1 (amended): a recorded exception whose comment
