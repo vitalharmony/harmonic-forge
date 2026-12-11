@@ -429,7 +429,7 @@ class EndTests(unittest.TestCase):
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 8, "completed_at": "2026-10-16T22:00:00Z", "cross_family_ran": True},
             {"sha": "b", "surviving": 0, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
-        self.assertEqual(self.end()["end_stop"], "pass cap reached with a pass under the waiver")
+        self.assertEqual(self.end()["end_stop"], "pass cap reached with a pass under the waiver among the last two")
         self.assertFalse((self.state / f"{KEY}.waiver.json").exists())
 
     def test_cap_with_survivors_and_a_waived_pass_is_the_stop(self) -> None:
@@ -439,7 +439,7 @@ class EndTests(unittest.TestCase):
             {"sha": "a", "surviving": 0, "completed_at": "2026-10-16T22:00:00Z", "cross_family_ran": True},
             {"sha": "b", "surviving": 3, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
         self.assertEqual(imc_waiver.imc_stop("o/r", 1, imc_waiver._iso(self.now)),
-                         "pass cap reached with a pass under the waiver")
+                         "pass cap reached with a pass under the waiver among the last two")
 
     def test_clean_cap_with_no_pass_under_the_waiver_is_no_stop(self) -> None:
         """harmonic-forge#1826 reforge: the cap alone is not the stop; neither
@@ -582,7 +582,7 @@ class EndTests(unittest.TestCase):
         with a pass under the waiver."""
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 2, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}, {"sha": "b", "surviving": 0, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
-        self.assertEqual(self.end()["end_stop"], "pass cap reached with a pass under the waiver")
+        self.assertEqual(self.end()["end_stop"], "pass cap reached with a pass under the waiver among the last two")
 
     def test_end_accepts_a_current_epoch_cluster_verdict(self) -> None:
         self.preclose = {"status": "complete", "pass_history": [

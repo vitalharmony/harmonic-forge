@@ -425,7 +425,7 @@ def imc_stop(repo: str, issue: int, granted_at: str | None = None) -> str | None
     # already accepted in the REFORGE-before-the-waiver stop above.
     if (len(passes) >= preclose_passes.MAX_PASSES
             and any(_under_waiver(p, granted) for p in passes[-preclose_passes.MAX_PASSES:])):
-        return "pass cap reached with a pass under the waiver"
+        return "pass cap reached with a pass under the waiver among the last two"
     return None
 
 
