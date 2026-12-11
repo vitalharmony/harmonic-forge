@@ -297,7 +297,7 @@ class GateMints(unittest.TestCase):
 
     def test_a_subagents_lane_close_or_merge_is_denied_and_mints_nothing(self):
         # Sticky-wicket PATCH (operator decision 24): a subagent never closes or
-        # merges in a lane, so no subagent ticket ever exists.
+        # merges, in a lane or not, so no subagent ticket ever exists.
         os.environ["LANE"] = "1"
         merge = "gh pr merge 42 -R vitalharmony/harmonic-forge"
         merge_argv = ("pr", "merge", "42", "-R", "vitalharmony/harmonic-forge")
@@ -310,13 +310,53 @@ class GateMints(unittest.TestCase):
                     self.assertEqual(list(Path(self._tmp.name).iterdir()), [])
                     self.assertFalse(ct.spend(repo, number, kind, argv))
 
-    def test_a_subagent_call_voids_nothing(self):
+    def test_a_subagent_call_voids_only_subagent_tickets(self):
+        # Sticky-wicket PATCH item 2 (issuecomment-7610392145): defense in depth.
+        # A subagent call voids the session's subagent-minted tickets, never a
+        # main-thread one (AC1), and never another session's.
+        close13 = ("issue", "close", "13", "-R", REPO)
+        close14 = ("issue", "close", "14", "-R", REPO)
         ct.mint(REPO, 12, "issue", ARGV, session=SESSION)
-        ct.mint(REPO, 13, "issue", ("issue", "close", "13", "-R", REPO), session=SESSION, agent="a1")
+        ct.mint(REPO, 13, "issue", close13, session=SESSION, agent="a1")
+        ct.mint(REPO, 14, "issue", close14, session="other", agent="a1")
+        self.assertEqual(ct.void_session(SESSION, "a2"), 1)
         self.assertEqual(ct.void_session(SESSION, "a1"), 0)
-        self.assertEqual(ct.void_session(SESSION, "a2"), 0)
         self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
-        self.assertTrue(ct.spend(REPO, 13, "issue", ("issue", "close", "13", "-R", REPO)))
+        self.assertFalse(ct.spend(REPO, 13, "issue", close13))
+        self.assertTrue(ct.spend(REPO, 14, "issue", close14))
+
+    def test_a_subagent_gate_call_voids_a_subagent_ticket_not_the_main_one(self):
+        # Item 2 through the hook: a stray subagent ticket is gone at the
+        # subagent's next call; the main thread's ticket survives it.
+        close13 = ("issue", "close", "13", "-R", REPO)
+        self.assertEqual(self.run_gate("ask"), "ask")
+        ct.mint(REPO, 13, "issue", close13, session=SESSION, agent="a1")
+        self.assertIsNone(self.run_gate(None, command="echo x", agent_id="a1"))
+        self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
+        self.assertFalse(ct.spend(REPO, 13, "issue", close13))
+
+    def test_a_subagents_lane_prefixed_merge_outside_a_lane_is_denied_and_mints_nothing(self):
+        # Sticky-wicket PATCH item 3 (pass 2 survivor, issuecomment-7610390007): the
+        # hook's own environment has no LANE, but the command names a lane slot, so
+        # the shim would require (and spend) a ticket. The deny is unconditional.
+        os.environ.pop("LANE", None)
+        os.environ.pop("GH_CONFIG_DIR", None)
+        command = ("GH_CONFIG_DIR=/home/x/.config/gh-vitalharmony-lane1 "
+                   "gh pr merge 42 -R vitalharmony/harmonic-forge --squash")
+        argv = ("pr", "merge", "42", "-R", "vitalharmony/harmonic-forge", "--squash")
+        for decision in ("allow", "ask"):
+            with self.subTest(decision=decision):
+                self.assertEqual(self.run_gate(decision, command=command, agent_id="a1"), "deny")
+                self.assertEqual(list(Path(self._tmp.name).iterdir()), [])
+                self.assertFalse(ct.spend("vitalharmony/harmonic-forge", 42, "pr", argv))
+
+    def test_a_subagents_close_outside_a_lane_is_denied(self):
+        os.environ.pop("LANE", None)
+        os.environ.pop("GH_CONFIG_DIR", None)
+        for decision in ("allow", "ask"):
+            with self.subTest(decision=decision):
+                self.assertEqual(self.run_gate(decision, agent_id="a1"), "deny")
+                self.assertEqual(list(Path(self._tmp.name).iterdir()), [])
 
     def test_an_empty_or_non_string_agent_id_is_the_main_thread(self):
         for agent_id in ("", 7, ["a1"]):

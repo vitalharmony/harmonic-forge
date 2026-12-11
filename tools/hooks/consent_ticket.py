@@ -31,10 +31,12 @@ A ticket lives for one Bash call of the thread that minted it: on every Bash
 PreToolUse, batch_gate voids tickets the session's earlier calls minted
 (`void_session`) before it decides. A ticket records its minting thread: `agent`
 is the payload's `agent_id`, empty on the main thread (harmonic-forge#1824). A
-main-thread call voids every ticket of the session; a subagent call voids
-nothing, so a background agent's Bash call cannot void a close or merge the
-operator just approved. In a lane a subagent never closes or merges: batch_gate
-denies it and mints nothing, so only the main thread mints there. A ticket
+main-thread call voids every ticket of the session; a subagent call voids only
+the session's subagent-minted tickets, never a main-thread one, so a background
+agent's Bash call cannot void a close or merge the operator just approved. A
+subagent never closes or merges, in a lane or not: batch_gate denies it and
+mints nothing, whatever the hook's own environment, so only the main thread
+mints (sticky-wicket PATCH, issuecomment-7610392145). A ticket
 minted for a call a sibling hook then denies, or for an ask the operator
 declines, is gone before the main thread's next call runs, so an unhookable
 spelling (`G=gh; $G ...`) in a later call finds none. The session id and agent only scope that voiding: the shim never
@@ -166,10 +168,10 @@ def void_session(session: str | None, agent: str | None = None, *,
     batch_gate runs this first on every Bash PreToolUse, so a ticket lives only
     until its thread's next call (reforge pass 1 fixes, survivor 1). A
     main-thread call (`agent` empty) voids every ticket of the session; a
-    subagent call voids nothing, since in a lane batch_gate denies a subagent's
-    close or merge and so no subagent ticket exists (harmonic-forge#1824)."""
-    if agent:
-        return 0
+    subagent call voids only the session's tickets whose stored `agent` is
+    non-empty and never a main-thread one (harmonic-forge#1824). batch_gate
+    denies every subagent close or merge, so none should exist; voiding them is
+    defense in depth (sticky-wicket PATCH, issuecomment-7610392145)."""
     directory = root or state_dir()
     want = session or ""
     voided = 0
@@ -184,6 +186,8 @@ def void_session(session: str | None, agent: str | None = None, *,
             continue
         if not isinstance(body, dict) or body.get("session", "") != want:
             continue
+        if agent and not body.get("agent"):
+            continue  # a subagent call never voids a main-thread ticket
         try:
             os.rename(path, path.with_name(f"{path.name}.void-{uuid.uuid4().hex}"))
             voided += 1
