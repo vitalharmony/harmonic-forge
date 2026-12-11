@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests for role_digest.py (harmonic-forge#1776, reforge epoch 2): the size
 limit (AC1), the card and verbatim rendering (AC2), pin drift (AC3), a missing,
-unreadable or malformed manifest and a malformed registry row (AC5), the
+unreadable or malformed manifest, a malformed or duplicate registry row, an
+escaped id and an import-time failure (AC5), the
 overflow id in emitted order, the SessionStart source filter, the lane cross-check (survivor 7)
 and per-role selection (survivor 8). The limits are literals here, never read
 from the module, so raising the module's idea of a limit cannot pass AC1.
@@ -225,6 +226,48 @@ class MissingFile(unittest.TestCase):
         tmp = self._bad_registry_row('excepted_by = ["R-0351", "R-0415"]\n', "excepted_by = 7\n")
         self._registry_row_fails(tmp, "excepted_by is not a string or a list of strings")
 
+    def test_a_duplicate_registry_id_is_refused(self):
+        """A second row for R-0091 is refused naming the id, never kept last-wins."""
+        tmp = self._tree()
+        registry = tmp / "tools" / "rules" / "registry.toml"
+        with registry.open("a", encoding="utf-8") as fh:
+            fh.write('\n[[rule]]\nid = "R-0091"\nstatement = "A later row."\ntext_sha = "0"\n')
+        self._registry_row_fails(tmp, "duplicate id")
+
+    def test_an_id_with_a_newline_stays_one_stderr_line(self):
+        """A row whose id holds a newline and lacks its statement: the echoed id is escaped."""
+        statement = 'statement = "' + ROWS["R-0091"]["statement"] + '"\n'
+        tmp = self._bad_registry_row(statement, "")
+        registry = tmp / "tools" / "rules" / "registry.toml"
+        text = registry.read_text(encoding="utf-8")
+        registry.write_text(text.replace('id = "R-0091"\n', 'id = "R-0091\\nsecond line"\n', 1),
+                            encoding="utf-8")
+        line = self._one_stderr_line(tmp, "1", str(registry))
+        self.assertIn("R-0091\\nsecond line: statement is missing", line)
+
+    def test_an_import_time_failure_is_one_stderr_line(self):
+        """compaction_marker raising at import (no writable temp dir) reaches main's catch-all."""
+        import builtins
+        import contextlib
+        import io
+        from unittest import mock
+        real_import = builtins.__import__
+
+        def failing_import(name, *args, **kwargs):
+            if name == "compaction_marker":
+                raise FileNotFoundError("No usable temporary directory found")
+            return real_import(name, *args, **kwargs)
+
+        out, err = io.StringIO(), io.StringIO()
+        stdin = io.StringIO(json.dumps({"source": "startup", "cwd": NEUTRAL}))
+        with mock.patch.object(builtins, "__import__", failing_import), \
+                mock.patch.object(sys, "stdin", stdin), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = rd.main()
+        self.assertEqual((rc, out.getvalue()), (0, ""))
+        self.assertEqual(err.getvalue().splitlines(),
+                         ["role_digest: FileNotFoundError: no digest emitted"])
+
 
 class SourceFilter(unittest.TestCase):
     """TC6: resume and fork emit nothing; startup, clear, compact and empty stdin emit."""
@@ -277,6 +320,22 @@ class Drift(unittest.TestCase):
         for name in ("lane2.txt", "card.txt"):
             with self.subTest(name=name):
                 self._assert_drift(name, "statement")
+
+    def test_a_zeroed_pin_in_every_manifest_is_drift(self):
+        """Every manifest is scanned: a zeroed pin in each one, lane3 and nolane included."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        digests = _fixture(tmp)
+        for name in ROLE_FILES + ("card.txt",):
+            path = digests / name
+            rid, pin, _n = rd.read_manifest(path)[0]
+            path.write_text(path.read_text(encoding="utf-8").replace(f"{rid} {pin}\n",
+                                                                     f"{rid} 00000000\n", 1),
+                            encoding="utf-8")
+        problems = rd.pin_drift(ROWS, digests)
+        for name in ROLE_FILES + ("card.txt",):
+            with self.subTest(name=name):
+                self.assertEqual(len([p for p in problems
+                                      if p.startswith(f"rules/digests/{name}:")]), 1, problems)
 
 
 class Exceptions(unittest.TestCase):

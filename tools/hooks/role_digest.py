@@ -26,8 +26,10 @@ probed by hand.
 
 A missing or unreadable manifest, card or registry, a malformed manifest line,
 a registry row missing a field the renderer reads (or carrying the wrong type),
-or an id the registry does not hold, prints nothing on stdout and one stderr
-line naming the file (and the line or id); the hook exits 0 on every path.
+a registry id held by two rows, or an id the registry does not hold, prints
+nothing on stdout and one stderr line naming the file (and the line or id,
+newlines and control characters escaped); the hook exits 0 on every path,
+an import-time failure included.
 Output is never truncated at run time; a context that reaches 10,000
 characters (only an uncommitted edit can) is still emitted, with one stderr
 line naming the role file and the rule whose line holds character 10,000,
@@ -48,8 +50,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from compaction_marker import resolve_lane  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "tools" / "rules" / "registry.toml"
 DIGESTS = ROOT / "rules" / "digests"
@@ -59,7 +59,7 @@ EMIT_SOURCES = frozenset({"startup", "clear", "compact"})
 ROLE_FILES = {"1": "lane1.txt", "2": "lane2.txt", "3": "lane3.txt"}
 NOLANE_FILE = "nolane.txt"
 CARD_FILE = "card.txt"
-MANIFEST_FILES = ("lane1.txt", "lane2.txt", "lane3.txt", NOLANE_FILE, CARD_FILE)
+MANIFEST_FILES = (*ROLE_FILES.values(), NOLANE_FILE, CARD_FILE)
 _BODY = ": rules to follow before your first tool call (harmonic-forge#1776)"
 HEADINGS = {
     "lane1.txt": "# Lane 1 digest" + _BODY,
@@ -71,11 +71,18 @@ CARD_HEADING = "# Precheck card"
 MANIFEST_LINE = re.compile(r"^(R-\d{4}) ([0-9a-f]{8})$")
 
 
+def one_line(text: str) -> str:
+    """`text` with every newline and other non-printable character escaped, so a
+    message that echoes file content stays one stderr line."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
 class Unreadable(Exception):
-    """A manifest, card or registry that cannot be used; `path` names it, `detail` says why."""
+    """A manifest, card or registry that cannot be used; `path` names it, `detail` says why.
+    The message is `one_line`: a detail may echo registry content (an id)."""
 
     def __init__(self, path: Path, detail: str | None = None):
-        super().__init__(f"{path}" + (f": {detail}" if detail else ""))
+        super().__init__(one_line(f"{path}" + (f": {detail}" if detail else "")))
         self.path = path
         self.detail = detail
 
@@ -128,6 +135,8 @@ def load_registry(path: Path = REGISTRY) -> dict[str, dict]:
         problem = _row_problem(row)
         if problem:
             raise Unreadable(path, problem)
+        if row["id"] in rows:
+            raise Unreadable(path, f"{row['id']}: duplicate id")
         rows[row["id"]] = row
     return rows
 
@@ -239,6 +248,10 @@ def main() -> int:
         if not should_emit(payload):
             return 0
         cwd = payload.get("cwd") if isinstance(payload, dict) else None
+        # Imported here, not at module level: compaction_marker does work at import
+        # (MARKER_DIR from tempfile.gettempdir()), and a failure there must reach the
+        # catch-all below, not escape as a traceback (AC5).
+        from compaction_marker import resolve_lane
         lane, _ = resolve_lane(dict(os.environ), cwd if isinstance(cwd, str) and cwd else os.getcwd())
         try:
             rows = load_registry()
