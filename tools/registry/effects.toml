@@ -327,7 +327,7 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {head_sha = "--sha", body_content = ["--file", "--ae-file", "--sweep-file"]}
   receipt_writer = true
-  backstop = "tools/gh/l1_post.py:4307"
+  backstop = "tools/gh/l1_post.py:4308"
   prefix = true
   cite = ["tools/gh/l1_post.py:3496", "tools/gh/l1_post.py:3650-3655", "tools/gh/l1_post.py:3801"]
   validates = [
