@@ -600,6 +600,27 @@ class PlainWordsMintAndSpend(unittest.TestCase):
         self.assertEqual(self.run_gate("ask", command=command), "ask")
         self.assertEqual([p.name.rsplit("_", 1)[0] for p in self.root.iterdir()], ["o__rr_7_issue"])
 
+    def test_pass1_s2_a_word_after_a_mid_word_hash_mints_nothing(self):
+        # Preclose pass 1, survivor 2 (operator ruling Q21): the shlex reading
+        # ends at `-t fix-issue`, so the ask never sees `-d`; plain_words mints
+        # it. The keys agree, so only the per-target word comparison refuses.
+        import batch_gate
+        command = "gh pr merge 6 -R o/rr --squash -t fix-issue#12 -d"
+        self.assertEqual(ct.targets(command), [])
+        os.environ["LANE"] = "1"
+        self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+        self.assertEqual(self.run_gate("ask", command=command), "deny")
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_pass1_s2_a_hash_tail_on_the_final_word_still_mints(self):
+        # Q21: the one difference allowed is a `#…` tail on the final word.
+        command = "gh issue close 7 -R o/rr --comment done#now"
+        argv = ("issue", "close", "7", "-R", "o/rr", "--comment", "done#now")
+        self.assertEqual(ct.targets(command), [("o/rr", 7, "issue", argv)])
+        os.environ["LANE"] = "1"
+        self.assertEqual(self.run_gate("ask", command=command), "ask")
+        self.assertEqual([p.name.rsplit("_", 1)[0] for p in self.root.iterdir()], ["o__rr_7_issue"])
+
 
 class MergeRetypeReadsGhArgv(unittest.TestCase):
     """TC3 (AC3): the merge retype keeps the method a short-flag cluster sets."""

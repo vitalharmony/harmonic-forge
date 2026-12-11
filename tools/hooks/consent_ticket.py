@@ -347,7 +347,9 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     (`command_segments`, the one `batch_auth.decide` and `closes_and_merges` use)
     binds the same `(repo, number, kind)` (the number normalized, so `007` is
     `7`), compared by count, so a key may mint no more times than the shlex
-    reading binds it. When any target fails that, or the shlex reading unwraps a
+    reading binds it, and each target's words equal one unused shlex segment's
+    words of that key, except that the final word may carry a `#…` tail the shlex
+    reading dropped. When any target fails that, or the shlex reading unwraps a
     nested shell that `plain_words` keeps as one word, the command mints nothing
     at all, so `_unmintable` denies it in a lane and no ticket is minted for a
     close or merge the ask never described."""
@@ -361,6 +363,8 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     except ValueError:
         return []
     bound: collections.Counter[tuple[str, str, str]] = collections.Counter()
+    # Each bound shlex segment's words, by key, for the per-target word check.
+    shlex_words: dict[tuple[str, str, str], list[tuple[str, ...]]] = {}
     for raw in shlex_segments:
         unwrapped = batch_auth.strip_invocation_prefix(raw)
         if unwrapped != batch_auth.strip_invocation_prefix(raw, unwrap_shells=False):
@@ -375,7 +379,9 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
             # are, so `007` and `7` agree (gh reads both as #7).
             raw_number = str(result.number or "")
             number = str(int(raw_number)) if raw_number.isdigit() else raw_number
-            bound[((result.repo or "").lower(), number, result.kind)] += 1
+            key = ((result.repo or "").lower(), number, result.kind)
+            bound[key] += 1
+            shlex_words.setdefault(key, []).append(tuple(unwrapped))
     found: list[tuple[str, int, str, tuple[str, ...]]] = []
     for raw in segments:
         tokens = batch_auth.strip_invocation_prefix(raw, unwrap_shells=False)
@@ -388,11 +394,25 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
         repo = result.repo
         if not named_repo(tokens[1:], repo):
             continue
-        if (repo.lower(), str(int(number)), result.kind) not in bound:
+        key = (repo.lower(), str(int(number)), result.kind)
+        if key not in bound:
             # harmonic-forge#1814: the hook's two readings disagree, so the whole
             # command mints nothing and a lane denies it (a per-target skip would
             # leave the count equal when shlex hides a segment, as in TC11).
             return []
+        # Survivor 2 (operator ruling Q21): the minted words must be the words
+        # the ask was built from, except that `plain_words` may extend the
+        # final shlex word with a `#…` tail. A word after that tail (`-d` after
+        # `fix-issue#12`) is one the ask never saw, so the command mints nothing.
+        mine = tuple(tokens)
+        candidates = shlex_words.get(key, [])
+        match = next((i for i, words in enumerate(candidates)
+                      if words == mine
+                      or (len(words) == len(mine) and words[:-1] == mine[:-1]
+                          and mine[-1].startswith(words[-1] + "#"))), None)
+        if match is None:
+            return []
+        candidates.pop(match)
         # Every named repo mints, home project or not: a cross-account repo
         # (K/Y/D/P) is closed and merged under the same consent as a home one
         # (harmonic-forge#1577 reforge pass 1, survivor 4, operator ruling).
