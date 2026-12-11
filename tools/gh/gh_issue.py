@@ -1454,7 +1454,9 @@ def main() -> int:
         reason = " ".join(args.no_prior_owner.replace("`", "'").split())
         body = f"{body or _PLACEHOLDER_BODY}\n\nPrior-owner override (R-0397): {reason}\n"
     if args.escape_of is not None:
-        body = f"{body or ''}\n\nEscape-of: {args.escape_of}\n"
+        # harmonic-forge#1825: with no body this builds on the placeholder, as
+        # the override line does, so post_lane1_issue still reads a stub.
+        body = f"{body or _PLACEHOLDER_BODY}\n\nEscape-of: {args.escape_of}\n"
         check_body = f"{check_body or ''}\n\nEscape-of: {args.escape_of}\n"
 
     tier = args.tier

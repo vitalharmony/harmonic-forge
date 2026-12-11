@@ -2200,6 +2200,33 @@ class TestFollowupDuplicate(unittest.TestCase):
             extra=["--no-prior-owner", "not a tooling exception duplicate"])
         created.assert_called_once()
 
+    def _mode_for(self, current):
+        """post_lane1_issue's own mode inference on an issue whose body is `current`."""
+        import post_lane1_issue  # noqa: PLC0415
+
+        class Stop(Exception):
+            pass
+
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            body = Path(tmp) / "body.md"
+            body.write_text("## Problem\n\nA body.\n")
+            argv = ["post_lane1_issue.py", "--repo", self.REPO, "--issue", "1",
+                    "--body-file", str(body)]
+            with patch.object(sys, "argv", argv), \
+                 patch.object(post_lane1_issue, "run",
+                              side_effect=AssertionError("no gh")), \
+                 patch.object(post_lane1_issue, "resolve_repo", return_value=self.REPO), \
+                 patch.object(post_lane1_issue, "apply_project_identity"), \
+                 patch.object(post_lane1_issue, "issue_body", return_value=current), \
+                 patch.object(post_lane1_issue, "issue_labels", return_value=[]), \
+                 patch.object(post_lane1_issue, "validate_body", side_effect=Stop), \
+                 patch.object(post_lane1_issue, "validate_amendment", side_effect=Stop), \
+                 contextlib.redirect_stdout(out):
+                with self.assertRaises(Stop):
+                    post_lane1_issue.main()
+        return out.getvalue()
+
     # T10 / pass-1 finding 3: no body + override still files a stub
     def test_override_with_no_body_still_files_a_stub(self):
         import post_lane1_issue  # noqa: PLC0415
@@ -2207,34 +2234,22 @@ class TestFollowupDuplicate(unittest.TestCase):
         filed = created.call_args[0][2]
         self.assertTrue(filed.startswith(post_lane1_issue.PLACEHOLDER_BODY))
         self.assertIn("Prior-owner override (R-0397): r", filed)
-
-        class Stop(Exception):
-            pass
-
-        def mode_for(current):
-            out = io.StringIO()
-            with tempfile.TemporaryDirectory() as tmp:
-                body = Path(tmp) / "body.md"
-                body.write_text("## Problem\n\nA body.\n")
-                argv = ["post_lane1_issue.py", "--repo", self.REPO, "--issue", "1",
-                        "--body-file", str(body)]
-                with patch.object(sys, "argv", argv), \
-                     patch.object(post_lane1_issue, "run",
-                                  side_effect=AssertionError("no gh")), \
-                     patch.object(post_lane1_issue, "resolve_repo", return_value=self.REPO), \
-                     patch.object(post_lane1_issue, "apply_project_identity"), \
-                     patch.object(post_lane1_issue, "issue_body", return_value=current), \
-                     patch.object(post_lane1_issue, "issue_labels", return_value=[]), \
-                     patch.object(post_lane1_issue, "validate_body", side_effect=Stop), \
-                     patch.object(post_lane1_issue, "validate_amendment", side_effect=Stop), \
-                     contextlib.redirect_stdout(out):
-                    with self.assertRaises(Stop):
-                        post_lane1_issue.main()
-            return out.getvalue()
-        self.assertIn("[l1-issue] fill mode", mode_for(filed))
+        self.assertIn("[l1-issue] fill mode", self._mode_for(filed))
         # The predicate discriminates: the pre-fix body reads as substantive.
         self.assertIn("[l1-issue] amend mode",
-                      mode_for("\n\nPrior-owner override (R-0397): r\n"))
+                      self._mode_for("\n\nPrior-owner override (R-0397): r\n"))
+
+    # Pass-2 follow-on: the --escape-of append, with no body, also builds on the stub
+    def test_escape_of_with_no_body_still_files_a_stub(self):
+        import post_lane1_issue  # noqa: PLC0415
+        _, created, _ = self._main(extra=["--escape-of", "F1230"],
+                                   title="gh_issue.py prints candidate prior owners")
+        created.assert_called_once()
+        filed = created.call_args[0][2]
+        self.assertEqual(filed, f"{post_lane1_issue.PLACEHOLDER_BODY}\n\nEscape-of: F1230\n")
+        self.assertIn("[l1-issue] fill mode", self._mode_for(filed))
+        # The predicate discriminates: the pre-fix body reads as substantive.
+        self.assertIn("[l1-issue] amend mode", self._mode_for("\n\nEscape-of: F1230\n"))
 
     # AC3 / T7
     def test_rows_that_do_not_refuse(self):
