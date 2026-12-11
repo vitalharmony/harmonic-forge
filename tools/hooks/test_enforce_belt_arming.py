@@ -1116,6 +1116,22 @@ class OneLoopPerClaudeProcess(unittest.TestCase):
                 self._post("CronList", {}, response)
                 self.assertEqual(old.exists(), kept)
 
+    def test_iii_d_a_listing_whose_entries_carry_no_string_id_keeps_the_record(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronList", {}, {"jobs": [{"jobId": "cron-old"}]})
+        self.assertTrue(old.exists())
+        self.assertIn("cron-old", self._decide() or "")
+
+    def test_iii_e_one_bad_entry_among_good_ones_keeps_the_record(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronList", {}, {"jobs": [{"id": "cron-old"}, {"id": 7}]})
+        self.assertTrue(old.exists())
+
+    def test_iii_f_an_empty_listing_is_authoritative_and_prunes(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronList", {}, {"jobs": []})
+        self.assertFalse(old.exists())
+
     def test_iv_another_live_owner_never_refuses_and_is_never_pruned(self):
         self._fake_process(5555, after_boot=10)
         other = self._record("sess-other", id="cron-other", owner_pid=5555)

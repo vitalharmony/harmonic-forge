@@ -611,7 +611,9 @@ def _retire(path: Path, reason: str) -> None:
 def _listed_job_ids(response: object) -> set[str] | None:
     """The job ids in a CronList result (`{"jobs": [{"id": ...}, ...]}`, or that object as
     a JSON string), or None when the result cannot be read: an unreadable result must
-    change nothing (harmonic-forge#1843, R-0383)."""
+    change nothing (harmonic-forge#1843, R-0383). A listing with any entry lacking a
+    non-empty string id is unreadable as a whole; an empty `jobs` list is a valid
+    empty listing."""
     if isinstance(response, str):
         try:
             response = json.loads(response)
@@ -619,8 +621,11 @@ def _listed_job_ids(response: object) -> set[str] | None:
             return None
     if not isinstance(response, dict) or not isinstance(response.get("jobs"), list):
         return None
-    return {job["id"] for job in response["jobs"]
-            if isinstance(job, dict) and isinstance(job.get("id"), str)}
+    jobs = response["jobs"]
+    if not all(isinstance(job, dict) and isinstance(job.get("id"), str) and job["id"]
+               for job in jobs):
+        return None
+    return {job["id"] for job in jobs}
 
 
 def record_post_tool_use(payload: dict[str, Any], lane: str | None,
