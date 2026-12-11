@@ -2637,6 +2637,20 @@ def comment_watch_cycle(
                   "watermark held, window will be re-read", file=sys.stderr)
             fetch_failed = True
             continue
+        # harmonic-forge#1828 AC7 (operator decision 39): a Tooling Exception
+        # issue is Lane 1's, so Lane 2 and 3 get no line for any post on it.
+        # A successful fetch already filled the tick's meta cache, so this read
+        # costs no REST call. Unreadable labels cannot rule a Tooling Exception
+        # out, so the target defers like a failed fetch: watermark held.
+        te_hold = False
+        if self_lane in ("l2", "l3"):
+            _state, labels, *_ = _issue_meta(repo, issue)
+            if labels is None:
+                print(f"[watch_lane_posts] {target}: labels unreadable -- "
+                      "watermark held, window will be re-read", file=sys.stderr)
+                fetch_failed = True
+                continue
+            te_hold = "tooling-exception" in labels
         priming = first_sight or (unreadable and allow_priming
                                   and target not in primed_targets)
         emitted_here = False
@@ -2655,6 +2669,11 @@ def comment_watch_cycle(
                 except Exception as exc:
                     print(f"[watch_lane_posts] {target}: task-list marker failed: {exc}",
                           file=sys.stderr)
+            # harmonic-forge#1828 AC7: after the task-list refresh above, so only
+            # the emitted line changes. Not owed and not deferred: the watermark
+            # advances as for any read target.
+            if te_hold:
+                continue
             # harmonic-forge#1099 (preclose survivor 2): a gate report is never
             # Lane 2's news, whatever its footer's kind or posted-by says.
             if self_lane == "l2" and _is_gate_report(detail, comment.get("body", "")):

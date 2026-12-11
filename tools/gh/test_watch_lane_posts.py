@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import belt_candidates
 import deferral_store  # harmonic-forge#1564
@@ -3306,6 +3306,93 @@ class UnreadableLabelsHoldL2L3Tests(unittest.TestCase):
             self.assertFalse(watch_lane_posts._fail_may_reach(self.REPO, 1690, "l2"))
             self.assertFalse(watch_lane_posts._fail_may_reach(self.REPO, 1690, "l3"))
             self.assertTrue(watch_lane_posts._fail_may_reach(self.REPO, 1690, "l1"))
+
+
+class CommentWatchToolingExceptionHoldTests(unittest.TestCase):
+    """harmonic-forge#1828 AC7 (operator decision 39, preclose pass-1 finding 1):
+    Lane 2's belt printed a Lane 1 handoff on a Tooling Exception issue through
+    the comment watch, whatever the labels. For `self_lane` l2/l3 the comment
+    watch now emits no line for any post on a `tooling-exception` issue; an
+    unreadable label set defers the issue through the fetch-failure path; Lane
+    1's comment watch is unchanged."""
+
+    NOW = "2026-12-10T12:00:00Z"
+    LATER = "2026-12-10T12:05:00Z"
+    REPO = "vitalharmony/harmonic-forge"
+    ISSUE = 1828
+    TE = ("open", {"tooling-exception", "tooling", "infrastructure"}, None)
+    PLAIN = ("open", {"tooling", "infrastructure"}, None)
+    UNREADABLE = (None, None, None)
+    BODIES = (_marker("handoff", extra=" plan-first=false;"),
+              _marker("ready-for-l3"),
+              _marker("discussion"),
+              # Markerless: classifies by heading alone, as an l2 status post.
+              "## L2D — F1828\n\nImplementation posted.")
+    WATCH = {"l1": {"l2", "l3"}, "l2": {"l1"}, "l3": {"l1", "l2"}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.account = watch_lane_posts._account_of(self.REPO)
+        self.key = watch_lane_posts._wm_key(self.REPO, self.ISSUE)
+
+    def _state(self, name):
+        return Watermarks(self.root / name / "wm"), SeenSet(self.root / name / "seen.tsv")
+
+    def _cycle(self, lane, meta, bodies, state, now=None, rec=None):
+        wm, seen = state
+        comments = [{"id": str(i), "body": b, "created_at": self.NOW,
+                     "updated_at": self.NOW} for i, b in enumerate(bodies, 1)]
+        with patch("watch_lane_posts._fetch_comments", return_value=comments), \
+             patch("watch_lane_posts._issue_meta", return_value=meta), \
+             patch.object(watch_lane_posts._tasklist_owed, "record_if_stale",
+                          rec or MagicMock()), \
+             patch("sys.stderr", io.StringIO()):
+            lines, fetch_failed = watch_lane_posts.comment_watch_cycle(
+                [(self.REPO, self.ISSUE)], self.WATCH[lane], now or self.NOW, wm, seen,
+                # An already-armed target (harmonic-forge#1469).
+                {f"{self.REPO}#{self.ISSUE}"}, allow_priming=False,
+                deferred_advances=[], self_lane=lane)
+        return lines, fetch_failed
+
+    def test_a_te_issue_gives_l2_and_l3_no_line_and_still_reaches_l1(self):
+        for lane in ("l2", "l3"):
+            with self.subTest(lane=lane):
+                control, _ = self._cycle(lane, self.PLAIN, self.BODIES, self._state(f"{lane}-plain"))
+                self.assertTrue(control, f"the same posts must reach {lane} off a TE issue")
+                state = self._state(f"{lane}-te")
+                rec = MagicMock()
+                lines, fetch_failed = self._cycle(lane, self.TE, self.BODIES, state, rec=rec)
+                self.assertEqual(lines, [], f"a TE issue must give {lane} no line: {lines!r}")
+                self.assertFalse(fetch_failed)
+                # Skip sits after the task-list refresh, and is not a deferral.
+                self.assertTrue(rec.called, "the task-list refresh must still run on a TE issue")
+                self.assertIsNotNone(state[0].get(self.account, self.key),
+                                     "a TE issue's watermark advances: its posts are not owed")
+        lines, _ = self._cycle("l1", self.TE, self.BODIES, self._state("l1-te"))
+        self.assertIn(f"{self.REPO}#{self.ISSUE} l2 — ## L2D — F1828", lines)
+
+    def test_unreadable_labels_defer_the_issue_and_emit_once_readable(self):
+        state = self._state("l2-unreadable")
+        lines, fetch_failed = self._cycle("l2", self.UNREADABLE, self.BODIES[:1], state)
+        self.assertEqual(lines, [])
+        self.assertTrue(fetch_failed)
+        self.assertIsNone(state[0].get(self.account, self.key),
+                          "an unreadable label set must hold the watermark")
+        lines, fetch_failed = self._cycle("l2", self.PLAIN, self.BODIES[:1], state, now=self.LATER)
+        self.assertFalse(fetch_failed)
+        self.assertEqual([l.rsplit(" — ", 1)[1] for l in lines], ["handoff"])
+        # Lane 1 reads no labels here: unchanged on the same stub.
+        lines, fetch_failed = self._cycle("l1", self.UNREADABLE, self.BODIES[3:], self._state("l1-u"))
+        self.assertFalse(fetch_failed)
+        self.assertTrue(lines)
+
+    def test_a_non_te_issues_plan_first_discussion_still_reaches_l2(self):
+        lines, fetch_failed = self._cycle("l2", self.PLAIN, (_marker("discussion"),),
+                                          self._state("l2-discussion"))
+        self.assertFalse(fetch_failed)
+        self.assertEqual([l.rsplit(" — ", 1)[1] for l in lines], ["discussion"])
 
 
 class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
