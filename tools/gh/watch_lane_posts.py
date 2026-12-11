@@ -1634,7 +1634,12 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
     correctly kept a rate-limited issue as a candidate, but this function
     still silently returned `[]` for it, so it was excluded from `queued`
     anyway and reported as `left-queue-for-l1` -- indistinguishable from
-    the issue actually having been resolved."""
+    the issue actually having been resolved.
+
+    `None` also covers a thread that could not be read whole this tick
+    (harmonic-forge#1830): its length still differs from the issue's
+    comment count after the one refreshed re-read. A partial thread is
+    never returned, because no caller can tell it from a complete one."""
     cached = _TICK_THREADS.get((repo, issue)) if _TICK_READS_ON else None
     if cached is not None:
         return cached  # harmonic-forge#958 AC5: one full-thread read per issue per tick
@@ -1653,11 +1658,18 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
             # The thread moved while its pages were read (a comment deleted or added
             # between two page reads shifts every boundary): refresh the count once and
             # read the pages again (harmonic-forge#1393 AC3). A thread still off after
-            # that is returned for this tick but not memoized; the next tick re-reads it.
+            # that is not a complete read, so it is a failed one (harmonic-forge#1830):
+            # `None`, which every caller already holds on, never the short list, which a
+            # caller would take as the whole thread (the comment watch then advanced its
+            # watermark past the missing comment for good). Nothing is memoized, so the
+            # next tick re-reads it.
             _note_read_state(repo, issue, _read_issue_meta(repo, issue)[0])
-            comments = _read_thread_pages(repo, issue, _ISSUE_COMMENTS.get((repo, issue)))
-            if comments is not None and len(comments) != _ISSUE_COMMENTS.get((repo, issue)):
-                return comments
+            count = _ISSUE_COMMENTS.get((repo, issue))
+            comments = _read_thread_pages(repo, issue, count)
+            if comments is not None and len(comments) != count:
+                print(f"[watch_lane_posts] {repo}#{issue}: thread read short after retry "
+                      f"({len(comments)} of {count}); holding this tick", file=sys.stderr)
+                return None
     if comments is not None and _TICK_READS_ON:
         _TICK_THREADS[(repo, issue)] = comments
     return comments
