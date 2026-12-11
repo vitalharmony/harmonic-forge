@@ -3061,8 +3061,16 @@ def queue_cycle(
                   f"{len(unread)} previously-queued issue(s) forward, not retracting",
                   file=sys.stderr)
             for issue, marker in unread.items():
-                if issue not in retired:
-                    queue[(repo, issue)] = marker
+                if issue in retired:
+                    continue
+                if issue not in checked and (  # `checked` is always a set here (:3041)
+                        recorded_only or belt_candidates.closed_marked(repo, issue)):
+                    # harmonic-forge#1834: the success branch's two exits (:3111-3117) apply
+                    # to a carried-forward issue too; retired_pairs makes the retraction
+                    # pass emit its line, since this repo is not in ok_repos.
+                    retired_pairs.add((repo, issue))
+                    continue
+                queue[(repo, issue)] = marker
             for issue, marker in read.items():
                 read_pairs.add((repo, issue))
                 if marker is not None:
