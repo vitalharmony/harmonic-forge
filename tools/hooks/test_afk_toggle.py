@@ -894,6 +894,28 @@ class OwedCase(unittest.TestCase):
         self.task("me", "1", "F4 owed")
         self.assertIn("(3 live sessions; 0 not read)", self.off().splitlines()[0])
 
+    def test_denied_proc_read_on_live_pid_counted_not_stale(self):
+        self.live(301, "sessiona", lane="1", cwd="/a")
+        self.task("sessiona", "1", "F8 healthy owed")
+        self.live(302, "sessionb", lane="2", cwd="/b")
+        self.task("sessionb", "1", "F9 denied owed")
+        real_open = open
+        for denied in ("stat", "cmdline"):
+            with self.subTest(denied=denied):
+                target = f"{self.proc}/302/{denied}"
+
+                def deny(path, *args, _target=target, **kwargs):
+                    if str(path) == _target:
+                        raise PermissionError(13, "Permission denied", str(path))
+                    return real_open(path, *args, **kwargs)
+
+                with mock.patch("builtins.open", deny):
+                    message = self.off()
+                self.assertIn("(2 live sessions; 1 not read)", message.splitlines()[0])
+                self.assertIn('Session sessiona, lane 1, cwd "/a":\n  waiting on you: '
+                              '"F8 healthy owed"', message)
+                self.assertNotIn("F9", message)
+
     def test_fifo_task_file_does_not_hang(self):
         self.task("me", "1", "F5 owed")
         os.mkfifo(self.home / ".claude" / "tasks" / "me" / "2.json")

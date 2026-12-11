@@ -233,8 +233,8 @@ def _proc_environ(proc_root: str, pid: int) -> dict[str, str] | None:
 def _live_sessions(home: Path, proc_root: str) -> tuple[list[Session], list[str], int]:
     """Every live Claude Code session in Claude Code's own registry,
     `<home>/.claude/sessions/<pid>.json`, its failure lines and not-read count. A
-    record is skipped silently only as provably stale: a dead or non-`claude` pid,
-    or a well-typed `pid`/`procStart` that differs. Any other failure on a record
+    record is skipped silently only as provably stale: a gone pid, a readable
+    non-`claude` pid, or a well-typed `pid`/`procStart` that differs. Any other failure on a record
     counts (a missing registry is none; an unlistable one counts 1)."""
     try:
         import session_model  # noqa: PLC0415
@@ -256,7 +256,16 @@ def _live_sessions(home: Path, proc_root: str) -> tuple[list[Session], list[str]
             pid = int(name[:-len(".json")])
             start = session_model.process_start(pid, proc_root)
             if start is None or session_model.claude_pid(proc_root, pid=pid) != pid:
-                continue  # stale: dead, or not a claude process
+                # Both helpers read a failure as None: re-read so that only a gone pid
+                # (ENOENT/ESRCH) or a readable non-claude one is stale; any other failure raises.
+                try:
+                    open(f"{proc_root}/{pid}/stat", "rb").close()
+                    argv, _ = session_model._proc_argv_parent(proc_root, pid)
+                except (FileNotFoundError, ProcessLookupError):
+                    continue  # stale: the pid is gone
+                if start is None or (argv and os.path.basename(argv[0]) == "claude"):
+                    raise ValueError("live pid's /proc stat or argv unreadable")
+                continue  # stale: readable, and not a claude process
             record = json.loads((registry / name).read_text(encoding="utf-8"))
             field_pid, field_start = record["pid"], record["procStart"]
             if type(field_pid) is not int or not isinstance(field_start, str):
