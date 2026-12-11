@@ -573,6 +573,20 @@ class PlainWordsMintAndSpend(unittest.TestCase):
                 self.assertEqual(self.run_gate("ask", command=command), "deny")
                 self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_pass1_k10_a_hidden_same_word_duplicate_mints_nothing(self):
+        # Kill check k10: shlex sees one merge of 6 (`--subject a`, the tail is
+        # a comment); plain_words sees two whose words both match that one shlex
+        # segment (`a#b` by its allowed `#` tail, `a` exactly). Each shlex
+        # segment may be matched once and the key counted, so it mints nothing.
+        import batch_gate
+        command = "gh pr merge 6 -R o/rr --subject a#b; gh pr merge 6 -R o/rr --subject a"
+        self.assertEqual(ct.closes_and_merges(command), 1)
+        self.assertEqual(ct.targets(command), [])
+        os.environ["LANE"] = "1"
+        self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+        self.assertEqual(self.run_gate("ask", command=command), "deny")
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_pass1_s1_a_nested_shell_decoy_the_hook_unwraps_mints_nothing(self):
         # Preclose pass 1, survivor 1: the shlex reading unwraps the nested shell
         # and binds its merge of 6 once; plain_words keeps it as one word and
