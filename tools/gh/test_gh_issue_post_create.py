@@ -30,7 +30,8 @@ POSTED = json.dumps({"id": 1, "user": {"login": "vitalharmony"}})
 CTX = {"project_id": "PVT_1", "fields": []}
 #: `_contained`'s step label for each ROWS call.
 LABELS = {"handoff_owed.record": "obligation record", "_post_deferral": "R-0352 deferral",
-          "_discharge_exception": "R-0039 exception record", "add_to_board": "board add"}
+          "_discharge_exception": "R-0039 exception record",
+          "_post_comment": "R-0397 override comment", "add_to_board": "board add"}
 
 
 def _drive(argv, post_stdout="", **over):

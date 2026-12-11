@@ -235,9 +235,6 @@ _FOLLOWUP_SUFFIX = re.compile(
 #: Shared title keywords (suffix stripped from both) that make an open
 #: cross-referencing issue a duplicate candidate rather than a sibling.
 _FOLLOWUP_MIN_SHARED = 3
-#: The body filed when none is given; post_lane1_issue.py's stub check reads
-#: a body starting with it as a stub (harmonic-forge#1825 finding 3).
-_PLACEHOLDER_BODY = "*Created via mise gh-new-issue*"
 
 
 def _followup_refusal(repo: str, why: str) -> SystemExit:
@@ -266,10 +263,11 @@ def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
 
     The timeline is decoded as JSON, never projected to delimited text: a
     title is an opaque string, so no character in it can change the row set
-    (pass-1 sticky-wicket PATCH). `--paginate` may emit several arrays back
-    to back; zero pages, invalid JSON, a page that is not a list, an event
-    that is not an object, or a cross-referenced event whose fields break
-    GitHub's schema all refuse.
+    (pass-1 sticky-wicket PATCH). `--paginate --slurp` wraps the pages in one
+    array, decoded strictly (NaN/Infinity refuse; pass-2 F5). Zero pages,
+    invalid JSON, a page that is not a list, an event that is not an object
+    or has no string `event`, or a cross-referenced event whose fields
+    (`pull_request` included; pass-2 F4) break GitHub's schema all refuse.
     """
     match = _FOLLOWUP_SUFFIX.search(title)
     if match is None:
@@ -279,25 +277,21 @@ def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
         return []
     parent = int(match["number"])
     result = _run(
-        ["gh", "api", "--paginate", f"repos/{repo}/issues/{parent}/timeline?per_page=100"],
+        ["gh", "api", "--paginate", "--slurp",
+         f"repos/{repo}/issues/{parent}/timeline?per_page=100"],
         check=False,
     )
     if result.returncode != 0:
         raise _followup_refusal(repo, (result.stderr or "").strip() or f"exit {result.returncode}")
-    text = result.stdout or ""
-    decoder = json.JSONDecoder()
-    pages: list[Any] = []
-    pos = 0
+
+    def _no_constant(name: str) -> Any:
+        raise ValueError(f"non-JSON constant {name}")
     try:
-        while True:
-            while pos < len(text) and text[pos].isspace():
-                pos += 1
-            if pos >= len(text):
-                break
-            page, pos = decoder.raw_decode(text, pos)
-            pages.append(page)
+        pages = json.loads(result.stdout or "", parse_constant=_no_constant)
     except ValueError as exc:
         raise _followup_refusal(repo, f"timeline is not JSON: {exc}") from None
+    if not isinstance(pages, list):
+        raise _followup_refusal(repo, f"timeline pages are not a list: {type(pages).__name__}")
     if not pages:
         raise _followup_refusal(repo, "empty timeline output")
     mine = set(title_keywords(_strip_followup(title), None))
@@ -308,7 +302,10 @@ def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
         for event in page:
             if not isinstance(event, dict):
                 raise _followup_refusal(repo, f"timeline event is not an object: {event!r}")
-            if event.get("event") != "cross-referenced":
+            if not isinstance(event.get("event"), str):
+                raise _followup_refusal(
+                    repo, f"timeline event name is not a string: {json.dumps(event)[:300]}")
+            if event["event"] != "cross-referenced":
                 continue
             source = event.get("source")
             issue = source.get("issue") if isinstance(source, dict) else None
@@ -320,7 +317,9 @@ def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
             if (not isinstance(number, int) or isinstance(number, bool)
                     or state not in ("open", "closed")
                     or not isinstance(full_name, str) or not full_name
-                    or not isinstance(row_title, str)):
+                    or not isinstance(row_title, str)
+                    or not (issue.get("pull_request") is None
+                            or isinstance(issue.get("pull_request"), dict))):
                 raise _followup_refusal(
                     repo, f"unexpected timeline event shape: {json.dumps(source)[:300]}")
             if (state != "open" or issue.get("pull_request") is not None
@@ -780,7 +779,7 @@ def create_issue(repo: str, title: str, body: str, labels: list[str],
     create_cmd = [
         "gh", "api", f"repos/{repo}/issues", "-X", "POST",
         "-f", f"title={title}",
-        "-f", f"body={body or _PLACEHOLDER_BODY}",
+        "-f", f"body={body or '*Created via mise gh-new-issue*'}",
     ]
     for label in labels:
         create_cmd += ["-f", f"labels[]={label}"]
@@ -1339,7 +1338,7 @@ def main() -> int:
              "title search printed candidate prior owners, or the follow-up "
              "check (harmonic-forge#1825) found an open issue cross-referencing "
              "the same parent. The reason says why none of them owns this work, "
-             "and is written into the issue body. Never skips either check.",
+             "and is posted as a comment on the created issue. Never skips either check.",
     )
     parser.add_argument(
         "--escape-of", default=None, metavar="KEY",
@@ -1444,20 +1443,8 @@ def main() -> int:
                     body = handle.read()
         except OSError as exc:
             parser.error(f"cannot read --body-file {args.body_file}: {exc}")
-    # harmonic-forge#1825: the override reason is recorded on the issue, before
-    # the Escape-of line (which stays last). Sanitized so free text can add no
-    # backticked path for the route reader and no heading; and the label check,
-    # the retired-citation warning and the route reader read `check_body`, the
-    # body as it would be without this line.
-    check_body = body
-    if args.no_prior_owner is not None:
-        reason = " ".join(args.no_prior_owner.replace("`", "'").split())
-        body = f"{body or _PLACEHOLDER_BODY}\n\nPrior-owner override (R-0397): {reason}\n"
     if args.escape_of is not None:
-        # harmonic-forge#1825: with no body this builds on the placeholder, as
-        # the override line does, so post_lane1_issue still reads a stub.
-        body = f"{body or _PLACEHOLDER_BODY}\n\nEscape-of: {args.escape_of}\n"
-        check_body = f"{check_body or ''}\n\nEscape-of: {args.escape_of}\n"
+        body = f"{body or ''}\n\nEscape-of: {args.escape_of}\n"
 
     tier = args.tier
 
@@ -1528,7 +1515,7 @@ def main() -> int:
     # harmonic-forge#379: warn, never block -- a cleanup issue legitimately
     # names the thing it's cleaning up (e.g. harmonic-forge#319, "Devin
     # scrub, remaining corpus"), so this must never stop the filing.
-    for name, note in find_retired_citations(check_body):
+    for name, note in find_retired_citations(body):
         print(
             f"[GH] WARNING: body backtick-cites `{name}`, which is retired "
             f"-- {note}. Filing anyway; fix the citation if this wasn't "
@@ -1546,7 +1533,7 @@ def main() -> int:
     # create_issue() -- like every other parser.error() above -- so a
     # missing label fails the run without having filed anything, rather than
     # leaving a live, unarmed issue behind a confusing later refusal.
-    if _TOOLING_EXCEPTION_BODY_RE.search(check_body) and "tooling-exception" not in labels:
+    if _TOOLING_EXCEPTION_BODY_RE.search(body) and "tooling-exception" not in labels:
         parser.error(
             "the body declares Tooling Exception but --labels lacks "
             "tooling-exception (harmonic-forge#778) -- add "
@@ -1620,11 +1607,15 @@ def main() -> int:
         print(f"[GH] escape-of: not recorded — no issue number in {issue_url}", file=sys.stderr)
     if issue_number is None:
         # harmonic-forge#1578 P4: an unparseable creation URL skips every numbered step.
-        skipped = ("R-0352 deferral" if parking else
-                   "R-0039 exception record" if args.handoff_exception else "")
+        skipped = [step for step in (
+            "R-0352 deferral" if parking else
+            "R-0039 exception record" if args.handoff_exception else "",
+            "R-0397 override comment" if args.no_prior_owner is not None else "") if step]
+        steps = ("route filing checkpoint" + "".join(f", the {s}" for s in skipped[:-1])
+                 + (f" and the {skipped[-1]}" if skipped else ""))
         unfinished.append(
             f"issue number: none could be read from {issue_url}, so the obligation record, the "
-            f"route filing checkpoint{' and the ' + skipped if skipped else ''} were not "
+            f"{steps} were not "
             "attempted; read the number from the URL and do them on that issue by hand")
     else:
         owed_route = ({"kind": "deferral", "milestone": args.milestone,
@@ -1642,9 +1633,26 @@ def main() -> int:
             unfinished.append(f"obligation record: not stored, so no Stop hook will name it; {repair}")
         # harmonic-forge#1232: before `_discharge_exception`, which can return 1,
         # so the filing checkpoint is recorded on every exit below.
-        route_path = _route_at_filing(args.repo, check_body, labels, issue_number, unfinished)
+        route_path = _route_at_filing(args.repo, body, labels, issue_number, unfinished)
         if args.escape_of is not None:
             _record_escape(args.repo, issue_number, args.escape_of)
+        # harmonic-forge#1825 (operator decision 38): the R-0397 override reason
+        # is recorded as one comment on the created issue, never in the body,
+        # which post_lane1_issue.py owns. Sanitized so free text adds no
+        # heading, no extra line and no backticked path.
+        if args.no_prior_owner is not None:
+            reason = " ".join(args.no_prior_owner.replace("`", "'").split())
+            override = f"Prior-owner override (R-0397): {reason}"
+            # In plain words, never a command: P2's closed set of repairs stays four.
+            by_hand = f"post a comment on {issue_url} carrying the line {override}"
+            posted = _contained(unfinished, "R-0397 override comment", by_hand,
+                                _post_comment, args.repo, issue_number, override)
+            # None: `_contained` already recorded the raise. Anything with no
+            # zero `returncode` (a False included) is a failed post.
+            if posted is not None and getattr(posted, "returncode", None) != 0:
+                print(f"[GH] ERROR: the R-0397 override comment could not be posted to "
+                      f"{issue_url}:\n{getattr(posted, 'stderr', '')}", file=sys.stderr)
+                unfinished.append(f"R-0397 override comment: not posted; {by_hand}")
         if parking:
             if _contained(unfinished, "R-0352 deferral", repair, _post_deferral,
                           args, issue_number, issue_url) is False:

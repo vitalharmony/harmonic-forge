@@ -6,6 +6,7 @@ Run: `python3 -m unittest tools.gh.test_gh_issue_escape_of`."""
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,8 @@ class EscapeOf(unittest.TestCase):
              create_cm as create, \
              patch("gh_issue.handoff_owed.record"), \
              patch("gh_issue._discharge_exception", return_value=True), \
+             patch("gh_issue._post_comment",  # harmonic-forge#1825: the override comment
+                   return_value=subprocess.CompletedProcess([], 0, "", "")), \
              patch("gh_issue.resolve_board_for_repo", return_value=("o", "1")), \
              patch("gh_issue.add_to_board", return_value=True):
             return gh_issue.main(), create
@@ -110,10 +113,7 @@ class EscapeOf(unittest.TestCase):
 
     def test_without_the_flag_the_body_is_unchanged(self):
         _, create = self._main()
-        # harmonic-forge#1825: the fixture's --no-prior-owner reason is recorded;
-        # nothing else is added without --escape-of.
-        self.assertEqual(create.call_args.args[2],
-                         f"{BODY}\n\nPrior-owner override (R-0397): test fixture\n")
+        self.assertEqual(create.call_args.args[2], BODY)
         self.assertEqual(self.events(), [])
 
 
