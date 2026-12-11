@@ -544,54 +544,6 @@ count = 1
 
 [[finding]]
 rule = "gh-slot"
-path = "tools/rules/check_absolutes.py"
-text = "\"Harmonic_Projects/HRSE2-lane2/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/check_absolutes.py"
-text = "\"Harmonic_Projects/HRSE2-lane3/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/check_cross_registry.py"
-text = "\"Harmonic_Projects/HRSE2-lane2/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/check_cross_registry.py"
-text = "\"Harmonic_Projects/HRSE2-lane3/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/query_rules.py"
-text = "\"HRSE2-lane2\": _HOME / \"Harmonic_Projects\" / \"HRSE2-lane2\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/query_rules.py"
-text = "\"HRSE2-lane3\": _HOME / \"Harmonic_Projects\" / \"HRSE2-lane3\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/query_rules.py"
-text = "\"forge-lane2\": _HOME / \"Harmonic_Projects\" / \"harmonic-forge-lane2\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/query_rules.py"
-text = "\"forge-lane3\": _HOME / \"Harmonic_Projects\" / \"harmonic-forge-lane3\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "anchor = \"opted-in-lane3-preflight-checks-each-checkable-lane3-begin-refusal\""
 count = 1
@@ -1948,24 +1900,6 @@ count = 1
 
 [[finding]]
 rule = "project-name"
-path = "tools/rules/query_rules.py"
-text = "\"forge\": _HOME / \"harmonic-forge\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/query_rules.py"
-text = "\"forge-lane2\": _HOME / \"Harmonic_Projects\" / \"harmonic-forge-lane2\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/query_rules.py"
-text = "\"forge-lane3\": _HOME / \"Harmonic_Projects\" / \"harmonic-forge-lane3\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "project-name"
 path = "tools/rules/registry.toml"
 text = "anchor = \"the-ci-standard-every-onboarded-repo-meets-verify-runs-ci-check-harmonic-forge-802\""
 count = 1
@@ -2136,72 +2070,6 @@ count = 1
 rule = "projects-root"
 path = "tools/lane/orphan_reap.py"
 text = "ORIGIN_DIRS = (Path.home() / \".cache\" / \"hrse-scratch\", Path.home() / \"Harmonic_Projects\" / \".worktrees\")"
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/check_absolutes.py"
-text = "\"Harmonic_Projects/HRSE2-lane2/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/check_absolutes.py"
-text = "\"Harmonic_Projects/HRSE2-lane3/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/check_absolutes.py"
-text = "\"Harmonic_Projects/HRSE2/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/check_cross_registry.py"
-text = "\"Harmonic_Projects/HRSE2-lane2/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/check_cross_registry.py"
-text = "\"Harmonic_Projects/HRSE2-lane3/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/check_cross_registry.py"
-text = "\"Harmonic_Projects/HRSE2/.claude/rules/registry.toml\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/query_rules.py"
-text = "\"HRSE2\": _HOME / \"Harmonic_Projects\" / \"HRSE2\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/query_rules.py"
-text = "\"HRSE2-lane2\": _HOME / \"Harmonic_Projects\" / \"HRSE2-lane2\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/query_rules.py"
-text = "\"HRSE2-lane3\": _HOME / \"Harmonic_Projects\" / \"HRSE2-lane3\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/query_rules.py"
-text = "\"forge-lane2\": _HOME / \"Harmonic_Projects\" / \"harmonic-forge-lane2\" / \".claude\" / \"settings.json\","
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/rules/query_rules.py"
-text = "\"forge-lane3\": _HOME / \"Harmonic_Projects\" / \"harmonic-forge-lane3\" / \".claude\" / \"settings.json\","
 count = 1
 
 [[finding]]

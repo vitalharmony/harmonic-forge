@@ -17,7 +17,16 @@ WHY A MISSING SIBLING IS NOT "CLEAN"
 A single-repo checkout has no sibling to compare against. Reporting that as a
 pass would be the harmonic-forge#440 shape: a check that silently no-ops looks
 exactly like a check that passed. This prints an explicit `skipped` line naming
-the path it looked for, and the caller can tell the two apart.
+where it looked, and the caller can tell the two apart.
+
+WHERE THE SIBLINGS COME FROM
+-------------------------------
+`registry_sources.sibling_registries()` (harmonic-forge#1572): the
+`.claude/rules/registry.toml` of the one onboarded project in `projects.toml`
+that holds one. More than one is refused (exit 2, every path named): name one
+with `--sibling`. An explicit `--sibling` never reads the
+manifest, so a caller that names its sibling (hrse's CI does) cannot fail on a
+fault in forge's manifest. With no `--sibling`, an unreadable manifest exits 2.
 
 THE ACCEPTED OUT-OF-BAND RANGE
 ---------------------------------
@@ -27,7 +36,8 @@ whole product of harmonic-forge#447. The exception is declared in the owning
 registry's own `accepted_out_of_band` key, not hardcoded here, so it is visible
 to anyone reading that file and a second exception needs no code change.
 
-Exit 0 clean or skipped, 1 on a real finding.
+Exit 0 clean or skipped, 1 on a real finding, 2 on an unreadable manifest or
+more than one derived sibling.
 """
 
 from __future__ import annotations
@@ -41,14 +51,12 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 _DEFAULT_REGISTRY = _HERE / "registry.toml"
 
-#: Where the sibling registry lives, relative to $HOME. Checked in order; the
-#: first that exists wins. A lane worktree is a legitimate checkout, so the
-#: lane variants are included rather than assuming the canonical path.
-_SIBLING_CANDIDATES = (
-    "Harmonic_Projects/HRSE2/.claude/rules/registry.toml",
-    "Harmonic_Projects/HRSE2-lane2/.claude/rules/registry.toml",
-    "Harmonic_Projects/HRSE2-lane3/.claude/rules/registry.toml",
-)
+sys.path.insert(0, str(_HERE))
+import registry_sources  # noqa: E402
+
+#: The SKIPPED line's account of where it looked (harmonic-forge#1572).
+NO_SIBLING = ("no onboarded project in projects.toml has "
+              f"{registry_sources.REGISTRY_RELPATH}")
 
 _RANGE = re.compile(r"^R-(\d{4})\.\.R-(\d{4})$")
 
@@ -110,32 +118,41 @@ def check(own_path: Path, sibling_path: Path) -> list[str]:
     return failures
 
 
-def find_sibling(explicit: Path | None) -> Path | None:
+def find_siblings(explicit: Path | None, own: Path | None = None) -> list[Path]:
+    """`[explicit]` when given (and existing, else `[]`), never reading the
+    manifest; otherwise the one project's sibling registry, minus `own`.
+    Raises `ManifestError` only on the derived path, including when more than
+    one sibling remains (harmonic-forge#1572 sticky-wicket cut A)."""
     if explicit is not None:
-        return explicit if explicit.exists() else None
-    home = Path.home()
-    for rel in _SIBLING_CANDIDATES:
-        candidate = home / rel
-        if candidate.exists():
-            return candidate
-    return None
+        return [explicit] if explicit.exists() else []
+    mine = own.resolve() if own is not None else None
+    found = [s for s in registry_sources.sibling_registries() if s.resolve() != mine]
+    if len(found) > 1:
+        raise registry_sources.ManifestError(
+            f"{len(found)} onboarded projects hold a sibling registry "
+            f"({', '.join(sorted(map(str, found)))}); name one with `--sibling`")
+    return found
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--registry", type=Path, default=_DEFAULT_REGISTRY)
     parser.add_argument("--sibling", type=Path, default=None,
-                        help="sibling registry; auto-discovered when omitted")
+                        help="sibling registry; derived from projects.toml when omitted")
     args = parser.parse_args()
 
-    sibling = find_sibling(args.sibling)
-    if sibling is None:
-        looked = str(args.sibling) if args.sibling else ", ".join(
-            str(Path.home() / r) for r in _SIBLING_CANDIDATES)
-        print(f"cross-registry check SKIPPED — sibling registry not found at {looked}")
+    try:
+        siblings = find_siblings(args.sibling, args.registry)
+    except registry_sources.ManifestError as exc:
+        print(f"cross-registry: cannot derive the sibling registries: {exc}", file=sys.stderr)
+        return 2
+    if not siblings:
+        looked = f"sibling registry not found at {args.sibling}" if args.sibling else NO_SIBLING
+        print(f"cross-registry check SKIPPED — {looked}")
         print("  (single-repo checkout; this is not a pass, nothing was compared)")
         return 0
 
+    sibling = siblings[0]
     failures = check(args.registry, sibling)
     if failures:
         print(f"cross-registry: {len(failures)} finding(s)", file=sys.stderr)

@@ -20,6 +20,10 @@ A scalar `enforcement` field would therefore be false somewhere no matter
 what it said. So the registry stores `hooks = [{script, events, wired_in}]`
 and every count here names the scope it was taken in.
 
+Per-checkout scopes come from `registry_sources.wiring_locations()`
+(harmonic-forge#1572), named by resolved path; only `--hooks-report` reads the
+manifest, and an unreadable one is a `manifest (unreadable: ...)` line, exit 1.
+
 Two hooks are easy to miss and are why this scans frontmatter and
 `tools/gh/` too, not just `tools/hooks/` in one settings file:
 
@@ -45,17 +49,14 @@ _PLATFORM_ROOT = _HERE.parent.parent
 _DEFAULT_REGISTRY = _HERE / "registry.toml"
 _HOME = Path.home()
 
-#: Every location that wires a hook, checked live. Missing paths are
+sys.path.insert(0, str(_HERE))
+import registry_sources  # noqa: E402
+
+#: Every static location that wires a hook, checked live. Missing paths are
 #: reported as absent rather than skipped silently — an absent checkout
 #: changes what "mechanized" means and the reader must see that.
 _WIRING_LOCATIONS = {
     "user-global": _HOME / ".claude" / "settings.json",
-    "HRSE2": _HOME / "Harmonic_Projects" / "HRSE2" / ".claude" / "settings.json",
-    "HRSE2-lane2": _HOME / "Harmonic_Projects" / "HRSE2-lane2" / ".claude" / "settings.json",
-    "HRSE2-lane3": _HOME / "Harmonic_Projects" / "HRSE2-lane3" / ".claude" / "settings.json",
-    "forge": _HOME / "harmonic-forge" / ".claude" / "settings.json",
-    "forge-lane2": _HOME / "Harmonic_Projects" / "harmonic-forge-lane2" / ".claude" / "settings.json",
-    "forge-lane3": _HOME / "Harmonic_Projects" / "harmonic-forge-lane3" / ".claude" / "settings.json",
     # harmonic-forge#1307: the Forge lane hook set every Claude lane launch
     # passes as `--settings`, in any project. Read from THIS checkout.
     "forge-lane-set": _PLATFORM_ROOT / "tools" / "lane" / "lane_hooks.json",
@@ -111,9 +112,21 @@ def _scripts_in_agent_frontmatter(root: Path) -> dict[str, set[str]]:
     return found
 
 
-def live_wiring(root: Path) -> dict[str, dict[str, set[str]]]:
+def wiring_locations() -> tuple[dict[str, Path], str | None]:
+    """`({scope: settings path}, manifest error or None)`: `user-global`, the
+    derived per-checkout scopes, then the other static entries."""
+    static = list(_WIRING_LOCATIONS.items())
+    try:
+        derived, error = registry_sources.wiring_locations(), None
+    except registry_sources.ManifestError as exc:
+        derived, error = {}, str(exc)
+    return {**dict(static[:1]), **derived, **dict(static[1:])}, error
+
+
+def live_wiring(root: Path, locations: dict[str, Path] | None = None) -> dict[str, dict[str, set[str]]]:
     """`{scope: {script: {events}}}` across every wiring location."""
-    wiring = {scope: _scripts_in_settings(path) for scope, path in _WIRING_LOCATIONS.items()}
+    locations = wiring_locations()[0] if locations is None else locations
+    wiring = {scope: _scripts_in_settings(path) for scope, path in locations.items()}
     wiring["agent-frontmatter"] = _scripts_in_agent_frontmatter(root)
     return wiring
 
@@ -183,16 +196,19 @@ def claims_by_script(rules: list[dict]) -> tuple[dict[str, set[str]], list[str]]
 def hooks_report(rules: list[dict], root: Path) -> int:
     """AC3, both directions: an unbacked `hook` claim and an unmapped live
     hook are each a finding, not a silent pass."""
-    wiring = live_wiring(root)
+    locations, manifest_error = wiring_locations()
+    wiring = live_wiring(root, locations)
     live_scripts: dict[str, set[str]] = defaultdict(set)
     for scope, scripts in wiring.items():
         for script in scripts:
             live_scripts[script].add(scope)
 
     print("=== live hook wiring, by scope ===")
-    for scope in list(_WIRING_LOCATIONS) + ["agent-frontmatter"]:
+    if manifest_error is not None:
+        print(f"  manifest (unreadable: {manifest_error})")
+    for scope in list(locations) + ["agent-frontmatter"]:
         scripts = wiring.get(scope, {})
-        path = _WIRING_LOCATIONS.get(scope)
+        path = locations.get(scope)
         if path is not None and not path.exists():
             print(f"  {scope:<18} (settings file absent)")
         else:
@@ -214,9 +230,9 @@ def hooks_report(rules: list[dict], root: Path) -> int:
             print(f"  {script}  wired in {sorted(live_scripts[script])}")
     if malformed:
         print(f"\nMALFORMED `hooks` entries ({len(malformed)}):", *malformed, sep="\n  ")
-    if not unbacked and not unmapped and not malformed:
+    if not unbacked and not unmapped and not malformed and manifest_error is None:
         print("\nEvery claimed hook is live and every live hook maps to a rule.")
-    return 1 if (unbacked or unmapped or malformed) else 0
+    return 1 if (unbacked or unmapped or malformed or manifest_error) else 0
 
 
 def folded_report(rules: list[dict]) -> int:

@@ -3,7 +3,8 @@
 a rule's `hooks` entry (a table or a bare path string) and report any other
 type as a finding instead of crashing.
 
-Every test patches `_WIRING_LOCATIONS` to temp files, so the operator's real
+Every test patches `_WIRING_LOCATIONS` to temp files and the derived
+per-checkout scopes (harmonic-forge#1572) to none, so the operator's real
 settings are never read.
 """
 
@@ -33,9 +34,12 @@ class HooksReportShapes(unittest.TestCase):
         settings = self.root / "settings.json"
         command = {"hooks": [{"command": "python3 tools/hooks/x.py"}]}
         settings.write_text(json.dumps({"hooks": {"PreToolUse": [command]}}), encoding="utf-8")
-        patcher = mock.patch.object(query, "_WIRING_LOCATIONS", {"only": settings})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for target, name, value in ((query, "_WIRING_LOCATIONS", {"only": settings}),
+                                    # harmonic-forge#1572: no derived checkout scope either.
+                                    (query.registry_sources, "wiring_locations", lambda: {})):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _report(self, rules: list[dict]) -> tuple[int, str]:
         out = io.StringIO()
