@@ -90,12 +90,17 @@ def _gate(unarmable: _Unarmable | None) -> None:
     except Exception:
         return  # can't even read the payload -- nothing to classify, stay silent
 
-    # harmonic-forge#1577 reforge pass 1 fixes: a ticket lives for one Bash call.
-    # Void what this session's earlier calls minted before anything else, so a
-    # ticket left by a call a sibling hook denied, or an ask the operator
-    # declined, is gone before this call (an unhookable `$G` spelling) runs.
+    # harmonic-forge#1577 reforge pass 1 fixes: a ticket lives for one Bash call
+    # of the thread that minted it. Void what this session's earlier calls minted
+    # before anything else, so a ticket left by a call a sibling hook denied, or
+    # an ask the operator declined, is gone before this call (an unhookable `$G`
+    # spelling) runs. A subagent's call never voids a main-thread ticket
+    # (harmonic-forge#1824).
     session = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
-    _void_earlier_tickets(session)
+    # harmonic-forge#1824: the minting thread; empty or non-string is the main thread.
+    agent_id = payload.get("agent_id") if isinstance(payload, dict) else None
+    agent = agent_id if isinstance(agent_id, str) else ""
+    _void_earlier_tickets(session, agent)
 
     if payload.get("tool_name") != "Bash":
         return
@@ -116,7 +121,7 @@ def _gate(unarmable: _Unarmable | None) -> None:
         if unmintable:
             _emit("deny", unmintable)
             return
-        if not _mint_tickets(command, session) and _in_lane():
+        if not _mint_tickets(command, session, agent) and _in_lane():
             # Post-verdict check: a ticket that could not be written leaves the
             # shim nothing to spend, so the operator is never asked about it.
             _emit("deny", DENY_UNMINTABLE)
@@ -155,28 +160,28 @@ def _unmintable(command: str) -> str | None:
         return DENY_UNMINTABLE
 
 
-def _void_earlier_tickets(session: str) -> None:
+def _void_earlier_tickets(session: str, agent: str = "") -> None:
     """Best effort: a failure leaves earlier tickets to their TTL (residual b's
     window), never changes this call's decision."""
     try:
         import consent_ticket  # noqa: PLC0415
-        consent_ticket.void_session(session)
+        consent_ticket.void_session(session, agent)
     except Exception:  # noqa: BLE001 - never crash the hook on the ticket store
         pass
 
 
-def _mint_tickets(command: str, session: str) -> bool:
+def _mint_tickets(command: str, session: str, agent: str = "") -> bool:
     """harmonic-forge#1577 AC5: one single-use consent ticket per close or merge
     target this command names (a literal number and `-R owner/repo`), bound to
     that segment's exact gh argv, so the gh shim can run exactly the close or
     merge this hook allowed or asked about. Never on deny. Returns False when
     a ticket could not be written, which in a lane turns the decision into a
-    deny (post-verdict check). The key is the command's words; `session` only
-    scopes the next call's voiding."""
+    deny (post-verdict check). The key is the command's words; `session` and
+    `agent` only scope the next call's voiding (harmonic-forge#1824)."""
     try:
         import consent_ticket  # noqa: PLC0415
         for repo, number, kind, argv in consent_ticket.targets(command):
-            consent_ticket.mint(repo, number, kind, argv, session=session)
+            consent_ticket.mint(repo, number, kind, argv, session=session, agent=agent)
     except Exception:  # noqa: BLE001 - a ticket is optional here; its absence fails closed later
         return False
     return True
