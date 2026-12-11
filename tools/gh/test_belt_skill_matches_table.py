@@ -116,8 +116,11 @@ class BeltSkillMatchesCanonicalTableTests(unittest.TestCase):
             for lane in ("1", "2", "3"):
                 with self.subTest(lane=lane):
                     # harmonic-forge#1746: a lane session exports LANE_ROUTE_MOD.
+                    # harmonic-forge#1844: the reap is off, so this run never
+                    # signals a real watcher.
                     env = {**{k: v for k, v in os.environ.items() if k != "LANE_ROUTE_MOD"},
-                           "LANE": lane, "FORGE_PROJECTS_MANIFEST": str(manifest)}
+                           "LANE": lane, "FORGE_PROJECTS_MANIFEST": str(manifest),
+                           "BELT_PLAN_NO_REAP": "1"}
                     out = subprocess.run([sys.executable, str(_BELT_PLAN)], env=env,
                                          cwd=str(checkout), capture_output=True,
                                          text=True, check=True)

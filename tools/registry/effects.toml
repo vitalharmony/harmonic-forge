@@ -726,8 +726,10 @@ path = "tools/lane/belt_plan.py"
   [[tool.mode]]
   name = "--repo"
   match = []
-  class = "read"
-  cite = ["tools/lane/belt_plan.py:105", "tools/lane/belt_plan.py:127"]
+  class = "shared-state"
+  note = "SIGTERMs this claude process's earlier-conversation watcher of the same scope"
+  gap = "signals a process with no dry run; /proc identity is re-checked, not pinned, before the signal (harmonic-forge#1844 Q2)"
+  cite = ["tools/lane/belt_plan.py:110", "tools/lane/belt_plan.py:132", "tools/lane/belt_plan.py:400", "tools/lane/belt_plan.py:471"]
 
 [[tool]]
 path = "tools/lane/build_cross_family_brief.py"

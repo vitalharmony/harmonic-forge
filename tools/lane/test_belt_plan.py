@@ -30,12 +30,26 @@ PROTOCOL = (
     'gate_checkout_task = "gate-checkout"\nlane3_begin_task = "lane3-begin"\n'
     'lane3_end_task = "lane3-end"\ngate_task = "check"\nruns_lane3 = true\n')
 
+_REAP_PATCH = unittest.mock.patch.object(belt_plan, "REAP_ENABLED", False)
+
+
+def setUpModule():
+    # harmonic-forge#1844: no in-process `main()` in this module reaps against the
+    # real /proc; the reap tests turn it on only around fixture fakes.
+    _REAP_PATCH.start()
+
+
+def tearDownModule():
+    _REAP_PATCH.stop()
+
 
 def _run(lane, cwd=REPO, env_extra=None, args=()):
     # harmonic-forge#1746: LANE_ROUTE_MOD is scrubbed too; a lane session exports it.
     env = {k: v for k, v in os.environ.items() if k not in ("LANE", "LANE_ROUTE_MOD")}
     if lane is not None:
         env["LANE"] = lane
+    # harmonic-forge#1844: the subprocess never signals a real watcher.
+    env["BELT_PLAN_NO_REAP"] = "1"
     env.update(env_extra or {})
     return subprocess.run([sys.executable, str(SCRIPT), *args], env=env, cwd=str(cwd),
                           capture_output=True, text=True)
@@ -247,6 +261,7 @@ def _in_process(lane, *args, cwd, env_extra=None, live=True):
                                            watch_lane_posts._build_plugin_belts(canon)), \
                 unittest.mock.patch.object(belt_plan, "claim_is_live", return_value=live), \
                 unittest.mock.patch.object(belt_plan, "PLUGIN_CLAIM_WAIT_S", 0), \
+                unittest.mock.patch.object(belt_plan, "REAP_ENABLED", False), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 rc = belt_plan.main(list(args))
@@ -338,6 +353,7 @@ class PluginMonitor(unittest.TestCase):
                                                                     "report": ""}), \
                 unittest.mock.patch.object(belt_plan, "claim_is_live", return_value=True), \
                 unittest.mock.patch.object(belt_plan, "PLUGIN_CLAIM_WAIT_S", 0), \
+                unittest.mock.patch.object(belt_plan, "REAP_ENABLED", False), \
                 unittest.mock.patch.dict(os.environ, {"LANE": "1", "LANE_ROUTE_MOD": "1"}), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             # The control: the same stubs serve the plugin belt's own repo.
@@ -605,6 +621,186 @@ class SupervisorLoop(unittest.TestCase):
         out, runs, _head, _root = self._run([75] * 12 + [0], times=range(0, 2600, 200))
         self.assertEqual(out.returncode, 0, out.stdout)
         self.assertEqual(len(runs), 13)
+
+
+#: harmonic-forge#1844 fixtures. Every pid is above any real pid_max, the /proc
+#: tree is a temp directory, and `kill` only records: nothing here can signal a
+#: real process.
+_CLAUDE, _OTHER_CLAUDE = 9_000_000, 9_000_900
+_NOW, _EARLIER = "now-conversation", "earlier-conversation"
+_HOME = "/home/tester"
+_UNSCOPED = ("python3 " + belt_plan.WATCHER + " --all-worktrees --queue-for l1 --watch l2"
+             " --watch l3 --interval 300 --deadline-seconds 1800 --workspace vh")
+_SCOPED = _UNSCOPED + " --scope-repo o/alpha"
+
+
+def _expanded(command):
+    """The argv the kernel shows once the Monitor's shell expanded `~`."""
+    return [t.replace("~", _HOME, 1) if t.startswith("~/") else t for t in command.split()]
+
+
+class _Proc:
+    """A fixture `/proc`: `cmdline` and `environ` as the kernel writes them, plus
+    the `claude` ancestor and start time the fake helpers read."""
+
+    def __init__(self, test):
+        tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.killed = []
+
+    def add(self, pid, command, *, claude=_CLAUDE, session=_EARLIER, start=100):
+        d = self.root / str(pid)
+        d.mkdir()
+        (d / "cmdline").write_bytes(("\0".join(_expanded(command)) + "\0").encode())
+        env = [f"HOME={_HOME}"] + ([f"CLAUDE_CODE_SESSION_ID={session}"] if session else [])
+        (d / "environ").write_bytes(("\0".join(env) + "\0").encode())
+        (d / "claude").write_text(str(claude))
+        (d / "start").write_text(str(start))
+        return pid
+
+    def session_pid(self, pid):
+        try:
+            return int((self.root / str(pid) / "claude").read_text())
+        except OSError:
+            return None
+
+    def start_time(self, pid):
+        try:
+            return int((self.root / str(pid) / "start").read_text())
+        except OSError:
+            return None
+
+    def kill(self, pid, sig):
+        """Records the signal and marks the pid dead, as SIGTERM does the watcher."""
+        self.killed.append((pid, sig))
+        (self.root / str(pid) / "start").unlink(missing_ok=True)
+
+    def reap(self, command, **kw):
+        kw.setdefault("kill", self.kill)
+        kw.setdefault("start_time", self.start_time)
+        return _REAL_REAP(command, proc_root=self.root, my_session=_NOW, my_claude=_CLAUDE,
+                          session_pid=self.session_pid, **kw)
+
+
+_REAL_REAP = belt_plan.reap_stale_watchers
+
+
+class ReapsStaleWatchers(unittest.TestCase):
+    """harmonic-forge#1844: `belt_plan.py` SIGTERMs this claude process's
+    earlier-conversation watcher of the same scope, and nothing else."""
+
+    def setUp(self):
+        patcher = unittest.mock.patch.dict(os.environ, {"HOME": _HOME})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_i_an_earlier_conversations_watcher_is_killed_and_reported(self):
+        proc = _Proc(self)
+        pid = proc.add(9_000_001, _UNSCOPED)
+        self.assertEqual(proc.reap(_UNSCOPED), {"reaped": [pid], "survivors": []})
+        self.assertEqual(proc.killed, [(pid, belt_plan.signal.SIGTERM)])
+
+    def test_ii_another_claudes_watcher_is_never_killed(self):
+        proc = _Proc(self)
+        proc.add(9_000_001, _UNSCOPED, claude=_OTHER_CLAUDE)
+        self.assertEqual(proc.reap(_UNSCOPED)["reaped"], [])
+        self.assertEqual(proc.killed, [])
+
+    def test_iii_no_other_scope_lane_or_workspace_is_killed_either_way(self):
+        others = {
+            "lane": _UNSCOPED.replace("--queue-for l1", "--queue-for l2"),
+            "workspace": _UNSCOPED.replace("--workspace vh", "--workspace leasepal"),
+            "other scope": _UNSCOPED + " --scope-repo o/beta",
+        }
+        for plan, mine, theirs in ((_UNSCOPED, _UNSCOPED, _SCOPED),
+                                   (_SCOPED, _SCOPED, _UNSCOPED)):
+            with self.subTest(plan=plan):
+                proc = _Proc(self)
+                target = proc.add(9_000_001, mine)
+                proc.add(9_000_002, theirs)
+                for n, command in enumerate(others.values(), start=3):
+                    proc.add(9_000_000 + n, command)
+                read = []
+
+                def start_time(pid):
+                    read.append(pid)
+                    return proc.start_time(pid)
+                self.assertEqual(proc.reap(plan, start_time=start_time)["reaped"], [target])
+                self.assertEqual([pid for pid, _ in proc.killed], [target])
+                # Never even selected: the pre-signal re-check repeats the argv
+                # test, so only this read shows the selection itself is exact.
+                self.assertEqual(set(read), {target})
+
+    def _main(self, proc, calls, *, served=False, **reap_kw):
+        """`main()` with the reap on, served by the fixture, and the plan stubbed
+        to `calls`. Returns the printed JSON."""
+        entry = {"workspace": "vh", "repo": "o/alpha", "argv": []}
+        env = {"LANE": "1", "LANE_ROUTE_MOD": "1"} if served else {"LANE": "1"}
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch.object(belt_plan, "REAP_ENABLED", True), \
+                unittest.mock.patch.object(belt_plan, "reap_stale_watchers",
+                                           side_effect=lambda c: proc.reap(c, **reap_kw)), \
+                unittest.mock.patch.object(belt_plan, "workspace_for", return_value="vh"), \
+                unittest.mock.patch.object(belt_plan, "plugin_belt", return_value=entry), \
+                unittest.mock.patch.object(belt_plan, "canonical_calls",
+                                           side_effect=lambda *_a: json.loads(json.dumps(calls))), \
+                unittest.mock.patch.object(belt_plan, "claim_is_live", return_value=True), \
+                unittest.mock.patch.object(belt_plan, "PLUGIN_CLAIM_WAIT_S", 0), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            if not served:
+                os.environ.pop("LANE_ROUTE_MOD", None)
+            self.assertEqual(belt_plan.main(["--repo", "o/alpha"]), 0)
+        return json.loads(out.getvalue())
+
+    def test_iv_the_plugin_served_plan_reaps_nothing(self):
+        proc = _Proc(self)
+        proc.add(9_000_001, _SCOPED)
+        plan = self._main(proc, {"monitor": {"command": _SCOPED}, "loop": {}, "report": ""},
+                          served=True)
+        self.assertIn("plugin_monitor", plan)
+        self.assertEqual(plan["reaped"], [])
+        self.assertEqual(proc.killed, [])
+
+    def test_v_nothing_to_reap_leaves_every_other_key_unchanged(self):
+        proc = _Proc(self)
+        proc.add(9_000_001, _SCOPED, claude=_OTHER_CLAUDE)
+        calls = {"monitor": {"command": _SCOPED, "description": "d", "timeout_ms": 1},
+                 "loop": {"skill": "loop", "args": "a"}, "report": "r", "heartbeat": "h"}
+        self.assertEqual(self._main(proc, calls), {**calls, "reaped": []})
+        self.assertEqual(proc.killed, [])
+
+    def test_vi_the_current_conversations_live_belt_is_never_killed(self):
+        proc = _Proc(self)
+        proc.add(9_000_001, _UNSCOPED, session=_NOW)
+        proc.add(9_000_002, _UNSCOPED, session=None)
+        self.assertEqual(proc.reap(_UNSCOPED)["reaped"], [])
+        self.assertEqual(proc.killed, [])
+
+    def test_vii_a_pid_whose_start_time_changes_before_the_signal_is_not_killed(self):
+        proc = _Proc(self)
+        pid = proc.add(9_000_001, _UNSCOPED)
+        reads = []
+
+        def start_time(p):
+            # Selection reads 100; by the re-check the pid has been reused.
+            reads.append(p)
+            return 100 if len(reads) == 1 else 200
+        self.assertEqual(proc.reap(_UNSCOPED, start_time=start_time)["reaped"], [])
+        self.assertEqual(proc.killed, [])
+        self.assertEqual(reads[:2], [pid, pid])
+
+    def test_viii_a_pid_that_does_not_die_is_a_survivor(self):
+        proc = _Proc(self)
+        pid = proc.add(9_000_001, _SCOPED)
+        sent = []
+        result = proc.reap(_SCOPED, kill=lambda p, s: sent.append(p), wait_s=0.0)
+        self.assertEqual(result, {"reaped": [pid], "survivors": [pid]})
+        plan = self._main(proc, {"monitor": {"command": _SCOPED}, "loop": {}, "report": ""},
+                          kill=lambda p, s: sent.append(p), wait_s=0.0)
+        self.assertEqual(plan["reaped"], [pid])
+        self.assertEqual(plan["reap_survivors"], [pid])
+        self.assertEqual(sent, [pid, pid])
 
 
 if __name__ == "__main__":

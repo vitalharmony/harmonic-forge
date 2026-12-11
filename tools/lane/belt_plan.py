@@ -20,6 +20,9 @@ Prints a JSON object:
     loop     -- the `Skill` tool input: {"skill": "loop", "args": ...}, i.e.
                 the literal `/loop 30m proactively find work to do`.
     report   -- what to report once both are armed.
+    reaped   -- pids of this claude process's earlier-conversation watchers of
+                the same scope that the plan stopped (harmonic-forge#1844);
+                `reap_survivors`, only when non-empty, those still alive.
 
 Exits 2 when `LANE` is not 1, 2 or 3: no lane means no protocols. Exits 2 too
 when the current directory belongs to no onboarded project: the Monitor command
@@ -31,6 +34,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -309,6 +314,103 @@ def heartbeat_command(lane: str, workspace: str, repo: str | None = None) -> str
     return command + (f" --scope {repo}" if repo else "")
 
 
+#: harmonic-forge#1844: the seam every test that runs the real `main()` closes,
+#: so no test reads the real `/proc` for a target or signals a real process.
+REAP_ENABLED = os.environ.get("BELT_PLAN_NO_REAP") != "1"
+REAP_POLL_S = 0.2
+
+
+def _proc_cmdline(proc_root: str | Path, pid: int) -> list[str] | None:
+    """`<proc_root>/<pid>/cmdline` split on NUL, the trailing empty item dropped."""
+    try:
+        raw = (Path(proc_root) / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return None
+    parts = raw.decode("utf-8", errors="replace").split("\0")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return parts
+
+
+def _proc_session_id(proc_root: str | Path, pid: int) -> str | None:
+    """The `CLAUDE_CODE_SESSION_ID` in `<proc_root>/<pid>/environ`, or None."""
+    try:
+        raw = (Path(proc_root) / str(pid) / "environ").read_bytes()
+    except OSError:
+        return None
+    for item in raw.split(b"\0"):
+        if item.startswith(b"CLAUDE_CODE_SESSION_ID="):
+            return item.split(b"=", 1)[1].decode("utf-8", errors="replace") or None
+    return None
+
+
+def reap_stale_watchers(command, *, proc_root="/proc",
+                        my_session=os.environ.get("CLAUDE_CODE_SESSION_ID"),
+                        my_claude=None, session_pid=_nearest_session_pid,
+                        start_time=_process_start_time, kill=os.kill,
+                        wait_s=5.0) -> dict:
+    """SIGTERM every watcher an earlier conversation of this `claude` process
+    armed for the same lane, workspace and scope (harmonic-forge#1844).
+
+    A target's argv equals `command` (each `~` token expanded), its nearest
+    `claude` ancestor is the caller's, and its `CLAUDE_CODE_SESSION_ID` is
+    present and differs from the caller's, so the current conversation's own
+    live belt is never one. Its cmdline and start time are re-read just before
+    the signal; the window after that re-check is the accepted residual
+    (`orphan_reap.py`'s REFORGE ruling, operator Q2). Waits up to `wait_s` for
+    each signalled pid to exit, so the next Monitor finds the flock free.
+    Returns `{"reaped": [...], "survivors": [...]}`.
+    """
+    empty: dict[str, list[int]] = {"reaped": [], "survivors": []}
+    if not my_session:
+        return empty
+    my_claude = my_claude or session_pid(os.getpid())
+    if my_claude is None:
+        return empty
+    want = [os.path.expanduser(t) for t in shlex.split(command)]
+    try:
+        entries = os.listdir(proc_root)
+    except OSError:
+        return empty
+    candidates: list[tuple[int, int]] = []
+    for name in entries:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid == os.getpid():
+            continue
+        if _proc_cmdline(proc_root, pid) != want:
+            continue
+        if session_pid(pid) != my_claude:
+            continue
+        other = _proc_session_id(proc_root, pid)
+        if other is None or other == my_session:
+            continue
+        started = start_time(pid)
+        if started is None:  # gone already, or its identity cannot be pinned
+            continue
+        candidates.append((pid, started))
+    reaped: list[tuple[int, int]] = []
+    for pid, started in sorted(candidates):
+        # Re-check immediately before the signal: a pid reused since selection
+        # changes its start time or its argv.
+        if _proc_cmdline(proc_root, pid) != want or start_time(pid) != started:
+            continue
+        try:
+            kill(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            continue
+        reaped.append((pid, started))
+    deadline = time.monotonic() + wait_s
+    pending = list(reaped)
+    while True:
+        pending = [(pid, started) for pid, started in pending if start_time(pid) == started]
+        if not pending or time.monotonic() >= deadline:
+            break
+        time.sleep(REAP_POLL_S)
+    return {"reaped": [pid for pid, _ in reaped], "survivors": [pid for pid, _ in pending]}
+
+
 def main(argv: list[str] | None = None) -> int:
     # allow_abbrev=False: `--exec-p` must not reach `--exec-plugin-monitor` past
     # the arming hook's substring deny (harmonic-forge#1746, N6).
@@ -360,6 +462,16 @@ def main(argv: list[str] | None = None) -> int:
               "one of its worktrees, so it can be scoped to that checkout's workspace "
               "(harmonic-forge#917).", file=sys.stderr)
         return 2
+    # harmonic-forge#1844: stop this claude process's earlier-conversation watcher
+    # of the same scope, which would hold the flock the new Monitor needs. A
+    # plugin-served plan makes no Monitor call, so it reaps nothing.
+    if "plugin_monitor" in calls or not REAP_ENABLED:
+        calls["reaped"] = []
+    else:
+        result = reap_stale_watchers(calls["monitor"]["command"])
+        calls["reaped"] = result["reaped"]
+        if result["survivors"]:
+            calls["reap_survivors"] = result["survivors"]
     print(json.dumps(calls, indent=2))
     return 0
 
