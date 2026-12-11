@@ -593,7 +593,7 @@ count = 3
 [[finding]]
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
-text = "{ script = \"remind_gate_readiness_sweep.py\", events = [\"PostToolUse\"], wired_in = [\"HRSE2\", \"HRSE2-lane2\", \"HRSE2-lane3\", \"tools/lane/lane_hooks.json\"] },"
+text = "{ script = \"remind_gate_readiness_sweep.py\", events = [\"PostToolUse\"], wired_in = [\"HRSE2\", \"HRSE2-lane2\", \"HRSE2-lane3\"] },"
 count = 1
 
 [[finding]]
@@ -1992,12 +1992,6 @@ count = 5
 rule = "project-name"
 path = "tools/rules/registry.toml"
 text = "{ script = \"precheck_gate.py\", events = [\"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"remind_gate_readiness_sweep.py\", events = [\"PostToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
 count = 1
 
 [[finding]]

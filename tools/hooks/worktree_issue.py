@@ -1,6 +1,7 @@
 """Which issue a lane worktree is building (harmonic-forge#843 reforge).
 
-The downshift reminder's one resolver for its two "deep issue in hand" probes.
+Written as the retired downshift reminder's resolver (harmonic-forge#1777 removed
+that hook); the worktree GC (`tools/worktree/worktree_gc.py`) still reads it.
 It owns its git reads rather than reusing the belt's `watch_lane_posts`
 resolver, whose `_run_git` neither checks the exit code nor sets a timeout, so a
 git failure there read as "this worktree builds nothing" (the original false

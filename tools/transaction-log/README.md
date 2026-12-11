@@ -12,8 +12,8 @@ to skip. The view hands it that summary at session start without a query.
 
 ## How it is delivered
 
-- **Session start:** `tools/hooks/transaction_log_context.py` is a
-  SessionStart hook. It emits the view as
+- **Session start (optional, per repo):** `tools/hooks/transaction_log_context.py`
+  is a SessionStart hook. It emits the view as
   `hookSpecificOutput.additionalContext`, capped at 40 entries / 6000
   characters by default, and exits 0 with no output on any failure, so it
   never blocks a session.
@@ -21,8 +21,9 @@ to skip. The view hands it that summary at session start without a query.
   task calls `transaction_log.py`. `--all` drops the caps; `--out` writes a
   file (for example, a scratch file for release-notes synthesis).
 
-A repo opts in by registering the hook in its own `.claude/settings.json`
-and adding the task to its own `mise.toml`, each with its own boundary.
+A repo adds the task to its own `mise.toml`, with its own boundary. The hook
+is optional: harmonic-forge does not register it (harmonic-forge#1777);
+HRSE2 does, in its own `.claude/settings.json`.
 
 ## The renderer
 

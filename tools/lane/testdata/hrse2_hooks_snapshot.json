@@ -2,9 +2,9 @@
   "schema": 1,
   "source": {
     "repo": "vitalharmony/hrse",
-    "commit": "82f28bf949c21de5bd4633c4c1d05a9c9387a95c",
+    "commit": "0bc68f66abf94a00092414fc0717ded135cffc25",
     "path": ".claude/settings.json",
-    "blob": "aaad559c5bc55725c3dc25a86f6bda683c00a321"
+    "blob": "9c0ca08067ed7ea21d374ade42f830b4ca3efa1f"
   },
   "entries": [
     {
@@ -176,12 +176,6 @@
       "timeout": 10
     },
     {
-      "event": "PreToolUse",
-      "matcher": "TaskUpdate",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 10
-    },
-    {
       "event": "PostToolUse",
       "matcher": "CronCreate|CronDelete",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
@@ -196,20 +190,8 @@
     {
       "event": "PostToolUse",
       "matcher": "Bash",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_tasklist_post.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 90
-    },
-    {
-      "event": "PostToolUse",
-      "matcher": "Bash",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/report_open_dependents_on_close.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 60
-    },
-    {
-      "event": "PostToolUse",
-      "matcher": "TaskCreate|TaskUpdate",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 10
     },
     {
       "event": "UserPromptSubmit",
@@ -244,20 +226,8 @@
     {
       "event": "UserPromptSubmit",
       "matcher": null,
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tier_model_trigger_check.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 30
-    },
-    {
-      "event": "UserPromptSubmit",
-      "matcher": null,
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/memory_fold_notice.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 15
-    },
-    {
-      "event": "UserPromptSubmit",
-      "matcher": null,
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/grant_ci_plan_override.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 10
     },
     {
       "event": "Stop",
@@ -274,12 +244,6 @@
     {
       "event": "Stop",
       "matcher": null,
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tier_downshift_reminder.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 25
-    },
-    {
-      "event": "Stop",
-      "matcher": null,
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/enforce_handoff_owed.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 10
     },
@@ -287,12 +251,6 @@
       "event": "Stop",
       "matcher": null,
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/require_probed_operator_commands.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 10
-    },
-    {
-      "event": "Stop",
-      "matcher": null,
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 10
     },
     {
@@ -346,32 +304,14 @@
     {
       "event": "SessionStart",
       "matcher": "startup|resume|clear|fork",
-      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/lane_launch_notice.py\"",
-      "timeout": 10
-    },
-    {
-      "event": "SessionStart",
-      "matcher": "startup|resume|clear|fork",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/memory_fold_notice.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 15
     },
     {
       "event": "PostToolUseFailure",
       "matcher": "Bash",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_tasklist_post.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 90
-    },
-    {
-      "event": "PostToolUseFailure",
-      "matcher": "Bash",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_failed_command.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 5
-    },
-    {
-      "event": "PostToolUseFailure",
-      "matcher": "TaskUpdate",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 10
     }
   ],
   "project_specific": [
@@ -434,6 +374,12 @@
       "matcher": "Bash",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/report_open_dependents_on_close.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "reason": "HRSE2's wiring of the harmonic-forge#1381 close hook; not in the Forge lane set"
+    },
+    {
+      "event": "PostToolUse",
+      "matcher": "Bash",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/remind_gate_readiness_sweep.py\"",
+      "reason": "HRSE2 still wires it, unguarded (HRSE2 .claude/settings.json:241); the Forge lane set dropped it and the script is an exit-0 no-op until that entry is gone (harmonic-forge#1777)"
     }
   ]
 }

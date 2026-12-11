@@ -138,12 +138,12 @@ class DecisionTests(unittest.TestCase):
         out, _ = run("Plan H1830", "claude-fable-5", {(HRSE, 1830): "deep"})
         self.assertIsNone(out)
 
-    def test_fast_on_opus_suggests_sonnet(self):
-        """TC3 offline / AC3."""
-        out, _ = run("Implement H1824", "claude-opus-5", {(HRSE, 1824): "fast"})
-        self.assertNotIn("decision", out)
-        self.assertEqual(out["systemMessage"],
-                         "vitalharmony/hrse#1824 is Tier fast; /model sonnet is sufficient.")
+    def test_fast_on_opus_is_silent(self):
+        """harmonic-forge#1777 AC4: no downshift suggestion on a high model."""
+        for tier in ("fast", "standard"):
+            with self.subTest(tier=tier):
+                out, _ = run("Implement H1824", "claude-opus-5", {(HRSE, 1824): tier})
+                self.assertIsNone(out)
 
     def test_fast_on_sonnet_is_silent(self):
         out, _ = run("Implement H1824", "claude-sonnet-5", {(HRSE, 1824): "fast"})
@@ -1052,8 +1052,9 @@ class RouteFloorRaise(unittest.TestCase):
         # With the mod and no marker, a high reading is not a high session: nothing to lower.
         out, _ = self._run("Implement H1830", "claude-opus-5", {(HRSE, 1830): "fast"})
         self.assertNotIn("/model sonnet", json.dumps(out))
+        # harmonic-forge#1777 AC4: an unmodded high session gets no suggestion either.
         out, _ = self._run("Implement H1830", "claude-opus-5", {(HRSE, 1830): "fast"}, extra_env={})
-        self.assertIn("/model sonnet", out["systemMessage"])
+        self.assertIsNone(out)
 
 
 if __name__ == "__main__":

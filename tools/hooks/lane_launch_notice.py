@@ -74,8 +74,8 @@ def build_notice(env: dict) -> str | None:
     if status:
         if status == "updated":
             lines.append(f"Lane launcher: checkout was behind and was updated at launch, {from_sha[:12]} -> {to_sha[:12]}.")
-        elif status == "current":
-            lines.append(f"Lane launcher: checkout is current at {to_sha[:12] or from_sha[:12]}.")
+        # harmonic-forge#1777: `current` adds no launcher line; Lane 3's gate
+        # line below still states it.
         elif status == "ack-stale":
             lines.append("Lane launcher: staleness acknowledged (--ack-stale); the checkout was not updated.")
         elif status == "skipped-dirty":

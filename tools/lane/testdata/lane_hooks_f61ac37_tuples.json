@@ -12,12 +12,6 @@
     ],
     [
       "PostToolUse",
-      "Bash",
-      "python3 \"${HOME}/harmonic-forge/tools/hooks/remind_gate_readiness_sweep.py\"",
-      10
-    ],
-    [
-      "PostToolUse",
       "CronCreate|CronDelete",
       "f=\"${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       10
@@ -289,12 +283,6 @@
     [
       "Stop",
       null,
-      "f=\"${HOME}/harmonic-forge/tools/hooks/tier_downshift_reminder.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      25
-    ],
-    [
-      "Stop",
-      null,
       "f=\"${HOME}/harmonic-forge/tools/hooks/tier_model_stop_backstop.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       25
     ],
@@ -351,7 +339,6 @@
     "record_tasklist_post.py",
     "require_ci_plan.py",
     "tasklist_hold.py",
-    "tier_downshift_reminder.py",
     "tier_model_trigger_check.py"
   ]
 }

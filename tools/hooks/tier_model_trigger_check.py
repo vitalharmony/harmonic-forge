@@ -31,9 +31,8 @@ too, so `vitalharmony/hrse#1830 queued-for-l2` is checked like a trigger.
 - Tier unreadable, model not high (AC2): block with the error and the ways
   forward. On a high model: proceed with a visible note, so a rate-limit
   window cannot wedge the lanes.
-- Tier `fast`/`standard`, model high (AC3): proceed, suggesting
-  `/model sonnet` -- unless another ref in the same prompt needs the high
-  model, where that suggestion would be wrong.
+- Tier `fast`/`standard`: proceed silently. The `/model sonnet` suggestion
+  this once made on a high model was retired (harmonic-forge#1777).
 - A number GitHub has no issue for (a PR number) is skipped with a note,
   never a block; only a real failure (403, timeout, network) is unreadable.
 - A repo with no known board is noted on a non-high model, never read as
@@ -230,8 +229,7 @@ def lookup_tier(repo: str, number: int, boards: dict[str, str], ttl: float = 0):
     """`(tier, error)`; `(NO_BOARD, None)` for a repo with no board.
 
     `ttl=0` by default (preclose fix 7): a trigger is the moment a raised Tier
-    must be seen, so it never reads the edit gate's 120 s cache. The advisory
-    downshift reminder passes the cache TTL instead (harmonic-forge#843 AC2).
+    must be seen, so it never reads the edit gate's 120 s cache.
     """
     board = boards.get(repo.lower())
     if board is None:
@@ -272,8 +270,7 @@ def decide(refs: list[tuple[str, int]], model: str | None, lookup,
     """The hook's JSON output for these refs, or None for a silent allow.
 
     `raise_floor`, when given, writes this session's marker and says whether it did.
-    `raised` means the session held a marker when the prompt arrived, so `/model
-    sonnet` would not lower it and is not suggested (AC8).
+    `raised` means the session held a marker when the prompt arrived.
     `trusted` False means a high reading in an eligible session with no marker: the
     transcript's model came from a marker that is gone, so it says nothing about this
     turn's requests, and every branch that would block on a low model raises instead.
@@ -286,8 +283,6 @@ def decide(refs: list[tuple[str, int]], model: str | None, lookup,
     deep_refs: list[str] = []
     reasons: list[str] = []  # what each block is about, in the raise line's words
     notes: list[str] = []
-    suggestions: list[str] = []
-    needs_high = False
     for repo, number in checked:
         ref = f"{repo}#{number}"
         tier, error = lookup(repo, number)
@@ -297,7 +292,6 @@ def decide(refs: list[tuple[str, int]], model: str | None, lookup,
         elif tier is model_tier_gate.NOT_AN_ISSUE:
             notes.append(f"{ref} is not an issue (a PR number, or no such issue); Tier not checked.")
         elif tier is model_tier_gate.LOOKUP_FAILED:
-            needs_high = True
             error_text = (error or "unknown error")[:_ERROR_CHARS]
             if high:
                 notes.append(f"Tier for {ref} could not be read ({error_text}).")
@@ -310,7 +304,6 @@ def decide(refs: list[tuple[str, int]], model: str | None, lookup,
                     f"LANE_MODEL set."
                 )
         elif tier in model_tier_gate.ESCALATING_TIERS:
-            needs_high = True
             if not high:
                 deep_refs.append(f"{ref} is Tier {tier}")
                 reasons.append(f"{ref} is Tier {tier}")
@@ -318,10 +311,6 @@ def decide(refs: list[tuple[str, int]], model: str | None, lookup,
                     f"{ref} is Tier {tier}; this session is {model_label}. "
                     f"Run /model opus (or /model fable) and resend."
                 )
-        elif tier in ("fast", "standard") and high and not raised:
-            suggestions.append(f"{ref} is Tier {tier}; /model sonnet is sufficient.")
-    if not needs_high:
-        notes += suggestions
     if unchecked:
         unchecked_text = ", ".join(f"{repo}#{number}" for repo, number in unchecked)
         if high:

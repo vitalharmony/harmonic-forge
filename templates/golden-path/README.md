@@ -64,8 +64,7 @@ reading why is how the incident recurs.
   probe cycle — the default restart policy doesn't force a fresh
   readiness evaluation on its own.
 - **The `commit` task only stages and commits; it writes no log.** The
-  transaction-log view is rendered from git when it is read — a
-  SessionStart hook (`tools/hooks/transaction_log_context.py`) and a
+  transaction-log view is rendered from git when it is read — the
   `transaction-log` mise task — so nothing is committed that could go
   stale or collide between branches. Every committed variant failed:
   a post-commit append left the tree dirty (hrse#242), an anchored append
@@ -104,9 +103,8 @@ project-specific anymore, see `tools/gh/README.md` in this repo:
 - `scripts/bump_version.py` — reads/writes your project's version file.
 - `scripts/git_commit.py` — the three-tier commit-message hierarchy
   (explicit override > auto-bump message > default). For the
-  transaction-log view, register `tools/hooks/transaction_log_context.py`
-  as a SessionStart hook and call `tools/transaction-log/transaction_log.py`
-  from a `transaction-log` task, rather than reimplementing either.
+  transaction-log view, call `tools/transaction-log/transaction_log.py`
+  from a `transaction-log` task, rather than reimplementing it.
 - `[env]`'s `GH_REPO` (and, if this project has a board,
   `GH_PROJECT_OWNER`/`GH_PROJECT_NUMBER`) — the only project-specific input
   `tools/gh/gh_issue.py`/`post_comment.py` need; see `mise.toml` above.
