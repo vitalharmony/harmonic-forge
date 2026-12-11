@@ -154,15 +154,18 @@ _PRIOR_OWNER_MAX_KEYWORDS = 5
 _TITLE_TOKEN_RE = re.compile(r"[\w.\-]+")
 
 
-def title_keywords(title: str) -> list[str]:
-    """Up to five distinctive lowercase title tokens, in title order."""
+def title_keywords(title: str, limit: int | None = _PRIOR_OWNER_MAX_KEYWORDS) -> list[str]:
+    """Up to `limit` distinctive lowercase title tokens, in title order.
+
+    harmonic-forge#1825: `limit=None` returns every keyword (the follow-up
+    overlap filter); the default keeps R-0397's five-keyword query unchanged."""
     seen: list[str] = []
     for token in _TITLE_TOKEN_RE.findall(title.lower()):
         token = token.strip(".-_")
         if len(token) < 4 or token in PRIOR_OWNER_STOPWORDS or token in seen:
             continue
         seen.append(token)
-        if len(seen) == _PRIOR_OWNER_MAX_KEYWORDS:
+        if limit is not None and len(seen) == limit:
             break
     return seen
 
@@ -222,6 +225,110 @@ def find_prior_owners(repo: str, title: str) -> list[tuple[int, str, str]] | Non
     if not keywords:
         return None
     return _search_titles(repo, " ".join(keywords))
+
+
+#: harmonic-forge#1825. A follow-up title ends `(follow-up to <name>#N)` or
+#: `(follow-up to <owner>/<name>#N)`; the guard reads only that shape.
+_FOLLOWUP_SUFFIX = re.compile(
+    r"\s*\(follow-up to (?:(?P<owner>[\w.-]+)/)?(?P<name>[\w.-]+)#(?P<number>\d+)\)\s*$",
+    re.IGNORECASE)
+#: Shared title keywords (suffix stripped from both) that make an open
+#: cross-referencing issue a duplicate candidate rather than a sibling.
+_FOLLOWUP_MIN_SHARED = 3
+
+
+def _followup_refusal(repo: str, why: str) -> SystemExit:
+    return SystemExit(
+        f"[GH] follow-up read failed for {repo}: {why}\n"
+        "[GH] refusing to file -- the follow-up duplicate check (harmonic-forge#1825) "
+        "needs the parent's timeline; retry, or pass "
+        '--no-prior-owner "follow-up read unavailable: <why>".'
+    )
+
+
+def _strip_followup(title: str) -> str:
+    return _FOLLOWUP_SUFFIX.sub("", title)
+
+
+def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
+    """Open same-repo issues cross-referencing this follow-up's parent whose
+    titles share at least `_FOLLOWUP_MIN_SHARED` keywords with it.
+
+    harmonic-forge#1825. R-0397's AND search misses a twin worded differently
+    (#1817 against #1808); both referenced the parent, so one paginated read
+    of the parent's timeline finds it. No suffix, or a parent in another
+    repo: `[]` and no call. Never None; a read that fails or does not parse
+    raises (fail closed), never reads as "no follow-ups". GH_SHIM_CALLER is
+    deliberately unset, so the shim's scan check sees this read.
+
+    The timeline is decoded as JSON, never projected to delimited text: a
+    title is an opaque string, so no character in it can change the row set
+    (pass-1 sticky-wicket PATCH). `--paginate --slurp` wraps the pages in one
+    array, decoded strictly (NaN/Infinity refuse; pass-2 F5). Zero pages,
+    invalid JSON, a page that is not a list, an event that is not an object
+    or has no string `event`, or a cross-referenced event whose fields
+    (`pull_request` included; pass-2 F4) break GitHub's schema all refuse.
+    """
+    match = _FOLLOWUP_SUFFIX.search(title)
+    if match is None:
+        return []
+    owner, name = repo.lower().split("/", 1) if "/" in repo else ("", repo.lower())
+    if match["name"].lower() != name or (match["owner"] and match["owner"].lower() != owner):
+        return []
+    parent = int(match["number"])
+    result = _run(
+        ["gh", "api", "--paginate", "--slurp",
+         f"repos/{repo}/issues/{parent}/timeline?per_page=100"],
+        check=False,
+    )
+    if result.returncode != 0:
+        raise _followup_refusal(repo, (result.stderr or "").strip() or f"exit {result.returncode}")
+
+    def _no_constant(name: str) -> Any:
+        raise ValueError(f"non-JSON constant {name}")
+    try:
+        pages = json.loads(result.stdout or "", parse_constant=_no_constant)
+    except ValueError as exc:
+        raise _followup_refusal(repo, f"timeline is not JSON: {exc}") from None
+    if not isinstance(pages, list):
+        raise _followup_refusal(repo, f"timeline pages are not a list: {type(pages).__name__}")
+    if not pages:
+        raise _followup_refusal(repo, "empty timeline output")
+    mine = set(title_keywords(_strip_followup(title), None))
+    found: list[tuple[int, str]] = []
+    for page in pages:
+        if not isinstance(page, list):
+            raise _followup_refusal(repo, f"timeline page is not a list: {type(page).__name__}")
+        for event in page:
+            if not isinstance(event, dict):
+                raise _followup_refusal(repo, f"timeline event is not an object: {event!r}")
+            if not isinstance(event.get("event"), str):
+                raise _followup_refusal(
+                    repo, f"timeline event name is not a string: {json.dumps(event)[:300]}")
+            if event["event"] != "cross-referenced":
+                continue
+            source = event.get("source")
+            issue = source.get("issue") if isinstance(source, dict) else None
+            if not isinstance(issue, dict):
+                issue = {}
+            repository = issue.get("repository")
+            full_name = repository.get("full_name") if isinstance(repository, dict) else None
+            number, state, row_title = issue.get("number"), issue.get("state"), issue.get("title")
+            if (not isinstance(number, int) or isinstance(number, bool)
+                    or state not in ("open", "closed")
+                    or not isinstance(full_name, str) or not full_name
+                    or not isinstance(row_title, str)
+                    or not (issue.get("pull_request") is None
+                            or isinstance(issue.get("pull_request"), dict))):
+                raise _followup_refusal(
+                    repo, f"unexpected timeline event shape: {json.dumps(source)[:300]}")
+            if (state != "open" or issue.get("pull_request") is not None
+                    or full_name.lower() != repo.lower() or number == parent):
+                continue
+            shared = mine & set(title_keywords(_strip_followup(row_title), None))
+            if len(shared) >= _FOLLOWUP_MIN_SHARED:
+                found.append((number, row_title))
+    return found
 
 
 def fetch_milestones(repo: str) -> dict[str, int]:
@@ -1228,8 +1335,10 @@ def main() -> int:
     parser.add_argument(
         "--no-prior-owner", default=None, metavar="REASON",
         help="R-0397 (harmonic-forge#1032): file even though the pre-create "
-             "title search printed candidate prior owners. The reason says "
-             "why none of them owns this work. Never skips the search.",
+             "title search printed candidate prior owners, or the follow-up "
+             "check (harmonic-forge#1825) found an open issue cross-referencing "
+             "the same parent. The reason says why none of them owns this work, "
+             "and is posted as a comment on the created issue. Never skips either check.",
     )
     parser.add_argument(
         "--escape-of", default=None, metavar="KEY",
@@ -1451,6 +1560,23 @@ def main() -> int:
                 "not a stopword), so no prior-owner search could run. Use a "
                 'more specific title, or pass --no-prior-owner "<reason>".')
         candidates = []
+    # harmonic-forge#1825: an open issue cross-referencing a follow-up's parent
+    # on the same subject joins the candidates, under the same refusal and
+    # override. A failed read is overridable like a failed search.
+    candidates = list(candidates)
+    try:
+        followups = find_open_followups(args.repo, args.title)
+    except SystemExit as exc:
+        if args.no_prior_owner is None:
+            raise
+        print(f"{exc.code}\n[GH] follow-up read failed; proceeding on --no-prior-owner.",
+              file=sys.stderr)
+        followups = []
+    known = {number for number, _, _ in candidates}
+    for number, title in followups:
+        if number not in known:
+            candidates.append((number, "open", title))
+            known.add(number)
     for number, state, title in candidates:
         print(f"[GH] candidate prior owner: {args.repo}#{number} ({state}) {title}",
               file=sys.stderr)
@@ -1481,11 +1607,15 @@ def main() -> int:
         print(f"[GH] escape-of: not recorded — no issue number in {issue_url}", file=sys.stderr)
     if issue_number is None:
         # harmonic-forge#1578 P4: an unparseable creation URL skips every numbered step.
-        skipped = ("R-0352 deferral" if parking else
-                   "R-0039 exception record" if args.handoff_exception else "")
+        skipped = [step for step in (
+            "R-0352 deferral" if parking else
+            "R-0039 exception record" if args.handoff_exception else "",
+            "R-0397 override comment" if args.no_prior_owner is not None else "") if step]
+        steps = ("route filing checkpoint" + "".join(f", the {s}" for s in skipped[:-1])
+                 + (f" and the {skipped[-1]}" if skipped else ""))
         unfinished.append(
             f"issue number: none could be read from {issue_url}, so the obligation record, the "
-            f"route filing checkpoint{' and the ' + skipped if skipped else ''} were not "
+            f"{steps} were not "
             "attempted; read the number from the URL and do them on that issue by hand")
     else:
         owed_route = ({"kind": "deferral", "milestone": args.milestone,
@@ -1506,6 +1636,25 @@ def main() -> int:
         route_path = _route_at_filing(args.repo, body, labels, issue_number, unfinished)
         if args.escape_of is not None:
             _record_escape(args.repo, issue_number, args.escape_of)
+        # harmonic-forge#1825 (operator decision 38): the R-0397 override reason
+        # is recorded as one comment on the created issue, never in the body,
+        # which post_lane1_issue.py owns. Sanitized so free text adds no
+        # heading, no extra line and no backticked path.
+        if args.no_prior_owner is not None:
+            reason = " ".join(args.no_prior_owner.replace("`", "'").split())
+            override = f"Prior-owner override (R-0397): {reason}"
+            # Sticky-wicket PATCH (AC2 corrected): plain words, in the shape of the
+            # obligation record's repair; the reason is the override line printed above.
+            by_hand = (f"post the R-0397 override reason printed above as a comment on "
+                       f"{issue_url} by hand")
+            posted = _contained(unfinished, "R-0397 override comment", by_hand,
+                                _post_comment, args.repo, issue_number, override)
+            # None: `_contained` already recorded the raise. Anything with no
+            # zero `returncode` (a False included) is a failed post.
+            if posted is not None and getattr(posted, "returncode", None) != 0:
+                print(f"[GH] ERROR: the R-0397 override comment could not be posted to "
+                      f"{issue_url}:\n{getattr(posted, 'stderr', '')}", file=sys.stderr)
+                unfinished.append(f"R-0397 override comment: not posted; {by_hand}")
         if parking:
             if _contained(unfinished, "R-0352 deferral", repair, _post_deferral,
                           args, issue_number, issue_url) is False:

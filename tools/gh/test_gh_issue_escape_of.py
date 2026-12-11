@@ -6,6 +6,7 @@ Run: `python3 -m unittest tools.gh.test_gh_issue_escape_of`."""
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,8 @@ class EscapeOf(unittest.TestCase):
              create_cm as create, \
              patch("gh_issue.handoff_owed.record"), \
              patch("gh_issue._discharge_exception", return_value=True), \
+             patch("gh_issue._post_comment",  # harmonic-forge#1825: the override comment
+                   return_value=subprocess.CompletedProcess([], 0, "", "")), \
              patch("gh_issue.resolve_board_for_repo", return_value=("o", "1")), \
              patch("gh_issue.add_to_board", return_value=True):
             return gh_issue.main(), create

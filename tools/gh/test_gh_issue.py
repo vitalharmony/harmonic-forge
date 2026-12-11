@@ -788,6 +788,20 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
         self.assertIn("**Trigger:** 0.4 planning", comment)
         self.assertIn("**Owner:** operator", comment)
 
+    def test_later_with_override_posts_both_comments(self):
+        """Preclose pass 1 survivor 3: a parking filing with --no-prior-owner
+        posts the override comment and the deferral comment."""
+        code, created, _record, discharge, posts, err = self._main(
+            ["--repo", FORGE, "--milestone", "Later", "--no-prior-owner", "r"] + DEFER,
+            FORGE_MILESTONES)
+        self.assertEqual(code, 0, err)
+        created.assert_called_once()
+        discharge.assert_called_once_with(FORGE, 42)
+        bodies = [c[-1] for c in self._comments(posts)]
+        self.assertEqual(len(bodies), 2, bodies)
+        self.assertIn("body=Prior-owner override (R-0397): r", bodies)
+        self.assertEqual(sum("R-0352 deferral" in b for b in bodies), 1, bodies)
+
     def test_later_without_deferral_is_refused_naming_the_flag(self):
         code, created, *_rest, err = self._main(
             ["--repo", FORGE, "--milestone", "Later"], FORGE_MILESTONES)
@@ -881,12 +895,18 @@ class TestPostCreateFailureTable(unittest.TestCase):
     PARKING = ["--repo", FORGE, "--milestone", "Later"] + DEFER
     EXCEPTION = ["--repo", FORGE, "--milestone", "0.3", "--handoff-exception",
                  "parent-epic", "--handoff-exception-reason", "children carry it"]
+    OVERRIDE = ["--repo", FORGE, "--milestone", "0.3", "--no-prior-owner", "r"]
 
     #: step -> (call in `main()`, argv, failure, repair text, later steps run: all do, 2026-11-25).
     ROWS = {
         "record": ("handoff_owed.record", PARKING, "record", "--defer-existing 42", True),
         "deferral": ("_post_deferral", PARKING, "post", "--defer-existing 42", True),
         "exception": ("_discharge_exception", EXCEPTION, "post", "Re-run the comment", True),
+        # harmonic-forge#1825 (operator decision 38): the R-0397 override comment.
+        "override": ("_post_comment", OVERRIDE, "post",
+                     "post the R-0397 override reason printed above as a comment on "
+                     "https://github.com/o/r/issues/42 by hand",
+                     True),
         "board": ("add_to_board", PARKING, "board", "board add or field write", True),
     }
     #: Post-create calls that are fail-open or cannot fail the filing, so they
@@ -2007,6 +2027,516 @@ class TestPriorOwnerSearch(unittest.TestCase):
         self.assertEqual(gh_issue.title_keywords("Fix the bug in a thing when it breaks"),
                          ["thing", "breaks"])
         self.assertEqual(gh_issue.title_keywords("a b c"), [])
+
+    def test_title_keywords_limit_none_returns_all(self):
+        """harmonic-forge#1825: the default stays five; None returns every keyword."""
+        title = "alpha bravo charlie delta echoes foxtrot golfs"
+        self.assertEqual(len(gh_issue.title_keywords(title)), 5)
+        self.assertEqual(len(gh_issue.title_keywords(title, None)), 7)
+
+
+class TestFollowupDuplicate(unittest.TestCase):
+    """harmonic-forge#1825: a follow-up is refused when an open issue that
+    cross-references the same parent shares its subject. Fixture events are
+    shaped like the live probe of harmonic-forge#1293's timeline, with the
+    real titles, and the timeline read returns `--paginate --slurp` JSON."""
+
+    REPO = "vitalharmony/harmonic-forge"
+    URL = "https://github.com/vitalharmony/harmonic-forge/issues/77"
+    T1817 = ("Provenance value and claim checks leave shadow: J1 join, 200-post "
+             "re-measure, and a posts bar ruled by the operator (follow-up to "
+             "harmonic-forge#1293)")
+    T1808 = ("Promote the provenance value-evidence and claim checks from shadow to "
+             "enforce once a rule meets an operator-set bar on a labeled post sample")
+    T1450 = ("Never-refuse post sample: a local tool builds 200 past lane posts never "
+             "later corrected, through bounded_scan, for the provenance check's pass bar")
+    T1806 = ("The effects registry accepts an optional provenance key with "
+             "harmonic-forge#1293's grammar, so hrse#3049 can declare it before #1293 "
+             "makes it required")
+    #: Pass-2 F3: exactly three (`checks`, `claim`, `shadow`) and exactly two
+    #: (`claim`, `shadow`) keywords shared with T1817, the threshold's two sides.
+    SHARES_3 = "Shadow claim checks get a dashboard widget"
+    SHARES_2 = "Shadow claim tally for the weekly digest"
+    #: Events that are not cross-references; the read must skip them.
+    DECOYS = [
+        {"event": "labeled", "label": {"name": "tooling-exception"}},
+        {"event": "commented", "body": "see #1808\tand\n#1817"},
+        {"event": "referenced", "commit_id": "abc123"},
+    ]
+
+    @classmethod
+    def event(cls, number, state, pr, repo, title):
+        issue = {"number": number, "state": state, "title": title,
+                 "repository": {"full_name": repo}}
+        if pr:
+            issue["pull_request"] = {"url": "https://example/pulls/1"}
+        return {"event": "cross-referenced",
+                "source": {"type": "issue", "issue": issue}}
+
+    @classmethod
+    def slurp(cls, *pages):
+        """`gh api --paginate --slurp` stdout: one array holding every page."""
+        return json.dumps([list(p) for p in pages])
+
+    @classmethod
+    def page(cls, *events):
+        """Slurped stdout of a one-page timeline."""
+        return cls.slurp(events)
+
+    @classmethod
+    def live_events(cls, state_1808="open"):
+        r = cls.REPO
+        return [cls.DECOYS[0],
+                cls.event(1279, "closed", False, r, "older work"),
+                cls.DECOYS[1],
+                cls.event(1806, "closed", False, r, cls.T1806),
+                cls.event(1808, state_1808, False, r, cls.T1808),
+                cls.DECOYS[2],
+                cls.event(1450, "closed", False, r, cls.T1450)]
+
+    def _fake_run(self, search, timeline):
+        self.timeline_calls = []
+
+        def fake_run(cmd, check=True, env=None):
+            if cmd[:5] == ["gh", "api", "-X", "GET", "search/issues"]:
+                return _completed("incomplete\tfalse\n" + search)
+            if cmd[:3] == ["gh", "api", "--paginate"] and "/timeline" in cmd[-1]:
+                self.timeline_calls.append((cmd, env))
+                if isinstance(timeline, tuple):  # (exit code, stdout)
+                    failed = _completed(timeline[1], returncode=timeline[0])
+                    failed.stderr = "HTTP 502: Bad Gateway"
+                    return failed
+                if isinstance(timeline, int):
+                    failed = _completed("", returncode=timeline)
+                    failed.stderr = "HTTP 502: Bad Gateway"
+                    return failed
+                return _completed(timeline if timeline is not None
+                                  else self.page(*self.live_events()))
+            raise AssertionError(f"unexpected call {cmd}")
+        return fake_run
+
+    def _main(self, extra=(), title=None, search="", timeline=None):
+        """main() with a scripted search and timeline; returns (exit, created, stderr).
+
+        `timeline` is the raw stdout of the timeline read, or an int exit code."""
+        argv = ["gh_issue.py", "--repo", self.REPO, "--title",
+                self.T1817 if title is None else title, *extra]
+        err = io.StringIO()
+        with patch.object(sys, "argv", argv), \
+             patch("gh_issue.find_prior_owners", _ORIGINAL_FIND_PRIOR_OWNERS), \
+             patch("gh_issue._run", side_effect=self._fake_run(search, timeline)), \
+             patch("gh_issue.fetch_milestones", return_value={}), \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue.create_issue", return_value=None) as created, \
+             contextlib.redirect_stderr(err):
+            try:
+                code = gh_issue.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, created, err.getvalue()
+
+    def _file(self, extra=(), title=None, timeline=None, url=None, post=None):
+        """main() through the post-create steps (AC2); returns
+        (exit, created, post_comment, add_to_board, stderr)."""
+        argv = ["gh_issue.py", "--repo", self.REPO, "--title",
+                self.T1817 if title is None else title, *extra]
+        err = io.StringIO()
+        post_kw = ({"side_effect": post} if callable(post) or isinstance(post, Exception)
+                   else {"return_value": post or _completed("{}")})
+        with patch.object(sys, "argv", argv), \
+             patch("gh_issue.find_prior_owners", _ORIGINAL_FIND_PRIOR_OWNERS), \
+             patch("gh_issue._run", side_effect=self._fake_run("", timeline)), \
+             patch("gh_issue.fetch_milestones", return_value={}), \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue.create_issue", return_value=url or self.URL) as created, \
+             patch("gh_issue.handoff_owed.record"), \
+             patch("gh_issue._route_at_filing", return_value=None), \
+             patch("gh_issue._discharge_exception", return_value=True), \
+             patch("gh_issue._post_comment", **post_kw) as posted, \
+             patch("gh_issue.resolve_board_for_repo", return_value=("o", "1")), \
+             patch("gh_issue.add_to_board", return_value=True) as added, \
+             contextlib.redirect_stderr(err):
+            try:
+                code = gh_issue.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, created, posted, added, err.getvalue()
+
+    def assert_refuses_read(self, timeline):
+        code, created, _ = self._main(timeline=timeline)
+        self.assertIn("follow-up read failed", str(code))
+        self.assertIn("--no-prior-owner", str(code))
+        created.assert_not_called()
+        _, created, err = self._main(
+            extra=["--no-prior-owner", "follow-up read unavailable"], timeline=timeline)
+        created.assert_called_once()
+        self.assertIn("proceeding on --no-prior-owner", err)
+
+    # AC1 / T1: raw events with decoys; the cross-referenced event name is read
+    def test_open_twin_refuses_and_names_it(self):
+        code, created, err = self._main()
+        self.assertEqual(code, 2)
+        self.assertIn(f"candidate prior owner: {self.REPO}#1808 (open)", err)
+        self.assertIn("--no-prior-owner", err)
+        self.assertNotIn(f"{self.REPO}#1806", err)
+        created.assert_not_called()
+        self.assertEqual(len(self.timeline_calls), 1)
+        self.assertIn(f"repos/{self.REPO}/issues/1293/timeline?per_page=100",
+                      self.timeline_calls[0][0])
+
+    def test_twin_under_a_decoy_event_name_is_not_read(self):
+        """T1: only `cross-referenced` events count; the same issue under
+        another event name is skipped, so the event filter is load-bearing."""
+        twin = self.event(1808, "open", False, self.REPO, self.T1808)
+        for name in ("cross_referenced", "referenced", "connected"):
+            with self.subTest(name):
+                _, created, err = self._main(timeline=self.page({**twin, "event": name}))
+                self.assertNotIn("candidate prior owner", err)
+                created.assert_called_once()
+
+    # T2: #1808 on page 2 of two slurped pages
+    def test_twin_on_the_second_page_is_named(self):
+        first = [e for e in self.live_events() if e.get("source", {}).get("issue", {})
+                 .get("number") != 1808]
+        second = [self.DECOYS[0], self.event(1808, "open", False, self.REPO, self.T1808)]
+        code, created, err = self._main(timeline=self.slurp(first, second))
+        self.assertEqual(code, 2)
+        self.assertIn(f"candidate prior owner: {self.REPO}#1808 (open)", err)
+        created.assert_not_called()
+
+    # T3: line breakers and separators inside titles change nothing
+    def test_separators_in_titles_never_change_the_row_set(self):
+        r = self.REPO
+        for ch in (" ", " ", "\x85", "\x0b", "\x0c", "\x1c", "\x1e", "\t", "\n"):
+            with self.subTest(char=repr(ch)):
+                closed = self.event(1279, "closed", False, r, f"Old note{ch}second line")
+                twin = self.event(1808, "open", False, r, self.T1808)
+                code, created, err = self._main(timeline=self.page(closed, twin))
+                self.assertEqual(code, 2)
+                self.assertNotIn("follow-up read failed", str(code))
+                self.assertIn(f"candidate prior owner: {r}#1808", err)
+                created.assert_not_called()
+                odd_twin = self.event(1808, "open", False, r,
+                                      self.T1808.replace(" shadow ", f" shadow{ch}"))
+                code, created, err = self._main(timeline=self.page(closed, odd_twin))
+                self.assertEqual(code, 2)
+                self.assertIn(f"candidate prior owner: {r}#1808", err)
+                created.assert_not_called()
+                _, created, _ = self._main(timeline=self.page(closed))
+                created.assert_called_once()
+
+    # AC2 (amended, operator decision 38): the reason is one post-create comment
+    LINE = "Prior-owner override (R-0397): r"
+
+    def test_override_posts_one_comment_with_the_exact_line(self):
+        for name, title in (("twin refused without it", None),
+                            ("no candidates at all", "gh_issue.py prints candidate prior owners")):
+            with self.subTest(name):
+                code, created, posted, added, err = self._file(
+                    extra=["--no-prior-owner", "r"], title=title)
+                self.assertEqual(code, 0, err)
+                created.assert_called_once()
+                posted.assert_called_once_with(self.REPO, 77, self.LINE)
+                added.assert_called_once()
+
+    def test_without_override_no_comment_is_posted(self):
+        code, _, posted, _, err = self._file(title="gh_issue.py prints candidate prior owners")
+        self.assertEqual(code, 0, err)
+        posted.assert_not_called()
+
+    def test_override_leaves_the_body_as_main_files_it(self):
+        """The body-line tests are retargeted: the override adds nothing to the body."""
+        title = "gh_issue.py prints candidate prior owners"
+        for extra in ((), ("--body", "plain body"), ("--escape-of", "F1230"),
+                      ("--body", "plain body", "--escape-of", "F1230")):
+            with self.subTest(extra=extra), patch("gh_issue._record_escape"):
+                _, without, _, _, _ = self._file(extra=list(extra), title=title)
+                _, with_it, _, _, _ = self._file(
+                    extra=[*extra, "--no-prior-owner", "r"], title=title)
+                self.assertEqual(with_it.call_args[0][2], without.call_args[0][2])
+                self.assertNotIn("Prior-owner override", str(with_it.call_args[0][2]))
+
+    def test_failed_comment_exits_one_and_the_board_still_runs(self):
+        failed = _completed("", returncode=1)
+        failed.stderr = "HTTP 502"
+        code, created, posted, added, err = self._file(
+            extra=["--no-prior-owner", "r"], post=failed)
+        self.assertEqual(code, 1)
+        created.assert_called_once()
+        posted.assert_called_once()
+        added.assert_called_once()
+        # Sticky-wicket PATCH (AC2 corrected): the repair is plain words, since Lane 1's
+        # own hook denies a literal `gh api .../comments -X POST`; the reason is printed above.
+        repair = (f"post the R-0397 override reason printed above as a comment on "
+                  f"{self.URL} by hand")
+        entry = next(line for line in err.splitlines() if "- R-0397 override comment:" in line)
+        self.assertTrue(entry.endswith(f"- R-0397 override comment: not posted; {repair}"), entry)
+        self.assertIn("[GH] R-0397 override: r", err)
+        self.assertNotIn("gh api", entry)
+
+    def test_raising_comment_is_contained(self):
+        code, _, _, added, err = self._file(
+            extra=["--no-prior-owner", "r"], post=RuntimeError("boom"))
+        self.assertEqual(code, 1)
+        added.assert_called_once()
+        self.assertIn("- R-0397 override comment: raised RuntimeError", err)
+
+    def test_override_reason_is_sanitized_to_one_line(self):
+        """Free text adds no heading, no extra line and no backticked path."""
+        reason = "see `tools/hooks/x.py`\n## not a heading\t  end"
+        _, _, posted, _, _ = self._file(extra=["--no-prior-owner", reason])
+        comment = posted.call_args[0][2]
+        self.assertEqual(comment, "Prior-owner override (R-0397): see 'tools/hooks/x.py' "
+                                  "## not a heading end")
+        self.assertEqual(len(comment.splitlines()), 1)
+
+    def test_unread_issue_number_names_the_comment_as_not_attempted(self):
+        code, _, posted, _, err = self._file(
+            extra=["--no-prior-owner", "r"], url="https://github.com/o/r/pull/7")
+        self.assertEqual(code, 1)
+        posted.assert_not_called()
+        self.assertIn("the obligation record, the route filing checkpoint and the "
+                      "R-0397 override comment were not attempted", err)
+
+    # AC3 / T7
+    def test_rows_that_do_not_refuse(self):
+        r = self.REPO
+        suffix_only = "Widget cleanup routine (follow-up to harmonic-forge#1293)"
+        cases = {
+            "closed": self.event(1808, "closed", False, r, self.T1808),
+            "pull request": self.event(1808, "open", True, r, self.T1808),
+            "empty pull_request object": {**self.event(1808, "open", False, r, self.T1808),
+                                          "source": {"type": "issue", "issue": {
+                                              **self.event(1808, "open", False, r,
+                                                           self.T1808)["source"]["issue"],
+                                              "pull_request": {}}}},
+            "other repo": self.event(1808, "open", False, "vitalharmony/hrse", self.T1808),
+            "two shared keywords": self.event(1450, "open", False, r, self.T1450),
+            "suffix only": self.event(1830, "open", False, r, suffix_only),
+        }
+        for name, ev in cases.items():
+            with self.subTest(name):
+                code, created, err = self._main(timeline=self.page(ev))
+                self.assertNotIn("candidate prior owner", err)
+                created.assert_called_once()
+
+    # Pass-2 F3: both sides of the threshold
+    def test_exactly_three_shared_keywords_refuses(self):
+        code, created, err = self._main(
+            timeline=self.page(self.event(1840, "open", False, self.REPO, self.SHARES_3)))
+        self.assertEqual(code, 2)
+        self.assertIn(f"candidate prior owner: {self.REPO}#1840 (open)", err)
+        created.assert_not_called()
+
+    def test_shared_keywords_after_the_rows_first_five_refuse(self):
+        """Pass-2 F2: the twin's title is read whole, never capped at R-0397's
+        five keywords; its five leading keywords share nothing with T1817."""
+        late = "Widget gadget sprocket flange gizmo: provenance claim shadow"
+        self.assertFalse(set(gh_issue.title_keywords(late))
+                         & set(gh_issue.title_keywords(gh_issue._strip_followup(self.T1817), None)))
+        code, created, err = self._main(
+            timeline=self.page(self.event(1842, "open", False, self.REPO, late)))
+        self.assertEqual(code, 2)
+        self.assertIn(f"candidate prior owner: {self.REPO}#1842 (open)", err)
+        created.assert_not_called()
+
+    def test_exactly_two_shared_keywords_files(self):
+        code, created, err = self._main(
+            timeline=self.page(self.event(1841, "open", False, self.REPO, self.SHARES_2)))
+        self.assertNotIn("candidate prior owner", err)
+        created.assert_called_once()
+
+    def test_null_pull_request_is_not_a_pr(self):
+        ev = self.event(1808, "open", False, self.REPO, self.T1808)
+        ev["source"]["issue"]["pull_request"] = None
+        code, created, err = self._main(timeline=self.page(ev))
+        self.assertEqual(code, 2)
+        self.assertIn(f"candidate prior owner: {self.REPO}#1808", err)
+        created.assert_not_called()
+
+    def test_repo_match_is_case_insensitive(self):
+        ev = self.event(1808, "open", False, "VitalHarmony/Harmonic-Forge", self.T1808)
+        code, created, _ = self._main(timeline=self.page(ev))
+        self.assertEqual(code, 2)
+        created.assert_not_called()
+
+    def test_suffix_repo_match_is_case_insensitive(self):
+        """Guard sweep: a mixed-case --repo still reads a lower-case suffix's parent."""
+        for title in ("x (follow-up to harmonic-forge#1293)",
+                      "x (follow-up to vitalharmony/harmonic-forge#1293)"):
+            with self.subTest(title), patch("gh_issue._run", return_value=_completed("[[]]")) as run:
+                self.assertEqual(
+                    gh_issue.find_open_followups("VitalHarmony/Harmonic-Forge", title), [])
+                run.assert_called_once()
+
+    def test_twin_cross_referenced_twice_is_listed_once(self):
+        """Guard sweep: `known` also dedupes repeated timeline rows."""
+        twin = self.event(1808, "open", False, self.REPO, self.T1808)
+        code, created, err = self._main(timeline=self.page(twin, twin))
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count(f"candidate prior owner: {self.REPO}#1808"), 1)
+        created.assert_not_called()
+
+    def test_suffix_only_titles_share_nothing_once_stripped(self):
+        _, created, _ = self._main(
+            title="Gadget polish pass (follow-up to harmonic-forge#1293)",
+            timeline=self.page(self.event(
+                1830, "open", False, self.REPO,
+                "Widget cleanup routine (follow-up to harmonic-forge#1293)")))
+        created.assert_called_once()
+
+    def test_candidate_found_by_both_checks_is_listed_once(self):
+        code, created, err = self._main(search=f"1808\topen\t{self.T1808}\n")
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count(f"candidate prior owner: {self.REPO}#1808"), 1)
+        created.assert_not_called()
+
+    def test_parent_row_itself_is_skipped(self):
+        _, created, _ = self._main(
+            timeline=self.page(self.event(1293, "open", False, self.REPO, self.T1817)))
+        created.assert_called_once()
+
+    # AC4
+    def test_no_suffix_makes_no_timeline_read(self):
+        _, created, _ = self._main(title="gh_issue.py prints candidate prior owners")
+        self.assertEqual(self.timeline_calls, [])
+        created.assert_called_once()
+
+    def test_mid_title_suffix_makes_no_timeline_read(self):
+        """Pass-2 F3: the suffix counts only at the end of the title."""
+        _, created, _ = self._main(
+            title="Provenance claim checks (follow-up to harmonic-forge#1293) leave shadow")
+        self.assertEqual(self.timeline_calls, [])
+        created.assert_called_once()
+
+    def test_suffix_naming_another_repo_makes_no_timeline_read(self):
+        for title in ("Provenance claim checks shadow (follow-up to hrse#1293)",
+                      "Provenance claim checks shadow (follow-up to other/harmonic-forge#1293)"):
+            with self.subTest(title):
+                self._main(title=title)
+                self.assertEqual(self.timeline_calls, [])
+
+    def test_owner_qualified_suffix_is_read(self):
+        title = self.T1817.replace("harmonic-forge#1293", "vitalharmony/Harmonic-Forge#1293")
+        code, _, _ = self._main(title=title)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(self.timeline_calls), 1)
+
+    # AC5
+    def test_failed_read_fails_closed(self):
+        self.assert_refuses_read(1)
+
+    def test_failed_read_with_valid_json_still_fails_closed(self):
+        """Preclose pass 1 survivor 2: a non-zero exit refuses on its own, even
+        when stdout holds a valid empty slurp that would otherwise file."""
+        self.assert_refuses_read((1, "[[]]"))
+
+    # T4: a null or missing title refuses, never drops the twin
+    def test_null_or_missing_title_refuses(self):
+        for name in ("null", "missing"):
+            with self.subTest(name):
+                ev = self.event(1808, "open", False, self.REPO, None)
+                if name == "missing":
+                    del ev["source"]["issue"]["title"]
+                self.assert_refuses_read(self.page(ev))
+
+    # T5 and pass-2 F5: wrong top-level shapes and non-strict JSON refuse
+    def test_unparseable_or_misshapen_timeline_refuses(self):
+        one = self.page(*self.live_events())
+        bad = {
+            "object instead of array": '{"message": "x"}',
+            "empty stdout": "",
+            "whitespace only": " \n",
+            "no pages": "[]",
+            "non-list pages": "[1, 2]",
+            "non-object events": "[[1, 2]]",
+            "not json": "not json",
+            "truncated": one[:-1],
+            "object as second page": self.slurp(self.live_events(), [])[:-1]
+                                     + ', {"message": "x"}]',
+            "two documents back to back": one + one,
+            "two documents split by U+2028": one + " " + one,
+            "NaN in a page": "[[NaN]]",
+            "Infinity in a page": '[[{"event": "labeled", "n": Infinity}]]',
+            "-Infinity in a page": '[[{"event": "labeled", "n": -Infinity}]]',
+        }
+        for name, stdout in bad.items():
+            with self.subTest(name):
+                self.assert_refuses_read(stdout)
+
+    # T6: one sub-case per field check on an event
+    def test_each_field_check_refuses(self):
+        r = self.REPO
+
+        def mutated(path, value, *, delete=False):
+            ev = self.event(1279, "closed", False, r, "older work")
+            target = ev
+            for key in path[:-1]:
+                target = target[key]
+            if delete:
+                del target[path[-1]]
+            else:
+                target[path[-1]] = value
+            return self.page(ev)
+        bad = {
+            "source null": mutated(("source",), None),
+            "source missing": mutated(("source",), None, delete=True),
+            "issue not a dict": mutated(("source", "issue"), [1808]),
+            "issue missing": mutated(("source", "issue"), None, delete=True),
+            "number as str": mutated(("source", "issue", "number"), "1808"),
+            "number as bool": mutated(("source", "issue", "number"), True),
+            "number missing": mutated(("source", "issue", "number"), None, delete=True),
+            "state OPEN": mutated(("source", "issue", "state"), "OPEN"),
+            "state null": mutated(("source", "issue", "state"), None),
+            "repository null": mutated(("source", "issue", "repository"), None),
+            "repository missing": mutated(("source", "issue", "repository"), None,
+                                          delete=True),
+            "full_name empty": mutated(("source", "issue", "repository", "full_name"), ""),
+            "full_name null": mutated(("source", "issue", "repository", "full_name"), None),
+            "title not a str": mutated(("source", "issue", "title"), 7),
+            # Pass-2 F4: the event name and the PR marker are shape-checked too.
+            "event missing": mutated(("event",), None, delete=True),
+            "event null": mutated(("event",), None),
+            "event numeric": mutated(("event",), 7),
+            "pull_request a string": mutated(("source", "issue", "pull_request"), "yes"),
+            "pull_request a list": mutated(("source", "issue", "pull_request"), []),
+            "pull_request true": mutated(("source", "issue", "pull_request"), True),
+            "pull_request false": mutated(("source", "issue", "pull_request"), False),
+        }
+        for name, stdout in bad.items():
+            with self.subTest(name):
+                self.assert_refuses_read(stdout)
+
+    def test_non_string_event_on_a_decoy_refuses(self):
+        """Pass-2 F4: a misshapen event refuses even where no twin is present."""
+        for value in (None, 7, ["cross-referenced"]):
+            with self.subTest(value=value):
+                self.assert_refuses_read(self.page({"event": value}, *self.live_events()))
+
+    # T9
+    def test_find_open_followups_never_returns_none(self):
+        with patch("gh_issue._run", return_value=_completed("[[]]")):
+            self.assertEqual(gh_issue.find_open_followups(self.REPO, self.T1817), [])
+        for stdout in ("", "[]"):
+            with self.subTest(stdout=stdout), \
+                 patch("gh_issue._run", return_value=_completed(stdout)):
+                with self.assertRaises(SystemExit) as caught:
+                    gh_issue.find_open_followups(self.REPO, self.T1817)
+                self.assertIn("follow-up read failed", str(caught.exception.code))
+        self.assertEqual(gh_issue.find_open_followups(self.REPO, "no suffix here"), [])
+
+    # AC6 / T8, on the --slurp argv
+    def test_timeline_read_is_not_a_scan_and_paginates(self):
+        import gh_scan_patterns  # noqa: PLC0415
+        self._main()
+        cmd, env = self.timeline_calls[0]
+        self.assertEqual(cmd[0], "gh")
+        self.assertIsNone(gh_scan_patterns.scan_reason(cmd[1:]))
+        self.assertIn("--paginate", cmd)
+        self.assertIn("--slurp", cmd)
+        self.assertNotIn("--jq", cmd)
+        self.assertNotIn("GH_SHIM_CALLER", env or {})
+        self.assertFalse(hasattr(gh_issue, "_TIMELINE_JQ"))
 
 
 class ExceptionRecordsDeferralTests(unittest.TestCase):

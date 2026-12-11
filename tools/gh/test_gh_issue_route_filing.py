@@ -163,6 +163,8 @@ class MainWiring(TempStore):
              patch("gh_issue.create_issue", return_value=URL), \
              patch("gh_issue.handoff_owed.record"), \
              patch("gh_issue._discharge_exception", return_value=discharge_ok), \
+             patch("gh_issue._post_comment",  # harmonic-forge#1825: the override comment
+                   return_value=SimpleNamespace(returncode=0, stdout="", stderr="")), \
              patch("gh_issue.resolve_board_for_repo", return_value=("o", "1")), \
              patch("gh_issue.add_to_board", return_value=True) as add:
             return gh_issue.main(), add

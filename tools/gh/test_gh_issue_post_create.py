@@ -30,7 +30,8 @@ POSTED = json.dumps({"id": 1, "user": {"login": "vitalharmony"}})
 CTX = {"project_id": "PVT_1", "fields": []}
 #: `_contained`'s step label for each ROWS call.
 LABELS = {"handoff_owed.record": "obligation record", "_post_deferral": "R-0352 deferral",
-          "_discharge_exception": "R-0039 exception record", "add_to_board": "board add"}
+          "_discharge_exception": "R-0039 exception record",
+          "_post_comment": "R-0397 override comment", "add_to_board": "board add"}
 
 
 def _drive(argv, post_stdout="", **over):
@@ -331,6 +332,7 @@ _REPO = r"[\w.-]+/[\w.-]+"
 #: The closed set, each matched whole: the discharge and route `python3 -c`
 #: programs (checked by `_program_ok`), the `--defer-existing` retry, and the
 #: deferral watch record (a command when the login was read, else in words).
+#: The R-0397 override comment's repair is plain words (harmonic-forge#1825).
 CLOSED = re.compile(
     rf"python3 -c (?P<prog>{_WORD})"
     rf"|python3 \"\$\{{HARMONIC_FORGE_ROOT:-\$HOME/harmonic-forge\}}/tools/gh/gh_issue\.py\" "
@@ -429,6 +431,19 @@ class P2RepairsAreAClosedSet(unittest.TestCase):
                 self.assertTrue(entries, err)
                 for entry in entries:
                     self.assert_closed(entry)
+
+    def test_an_override_reason_with_a_quote_and_a_flag_stays_plain_words(self):
+        """harmonic-forge#1825 sticky-wicket PATCH: the override repair never embeds
+        the reason, so a quote or `--x` in it cannot reach the repair."""
+        argv = ["--repo", FORGE, "--milestone", "0.3", "--no-prior-owner", "it's --x \"q\""]
+        for name, over in (("fails", {"_post_comment": {"return_value": False}}),
+                           ("raises", {"_post_comment": {"side_effect": OSError("no gh")}})):
+            with self.subTest(name):
+                code, err, _ = _drive(argv, **over)
+                self.assertEqual(code, 1, err)
+                entry = next(e for e in _entries(err) if e.startswith("R-0397 override comment"))
+                self.assert_closed(entry)
+                self.assertNotIn("--x", entry)
 
     def test_the_route_entry_is_in_the_closed_set(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
