@@ -213,8 +213,9 @@ fails); 4 a bar fails; 2 refused; 3 any other error. Never 1.
     `effects.py layerset` too: it claims, and is scoped to, the replay tools
     of every mode or outside family declaring `provenance = {body = [...]}`,
     and runs `../provenance.py`. The step records and never denies (the R1
-    reforge), and runs after the call in the PostToolUse recorder
-    (`../hooks/record_precheck_outcome.py`), never in this gate: every
+    reforge), and runs after the call in its own PostToolUse and
+    PostToolUseFailure handler (`../hooks/record_provenance.py`), never in
+    this gate and never in the #1448 recorder: every
     finding is a `would-refuse` row. So its `refuses` refuses nothing, and its bars are the replay
     bar and `sample_max_refusals = 0`. It has no `refuses_post` and sets no
     `posts_max_refusals`: the posts join and the 200-post bar are a

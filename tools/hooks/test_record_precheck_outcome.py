@@ -52,8 +52,7 @@ class Recorder(unittest.TestCase):
 
     def payload(self, event="PostToolUse", **extra) -> dict:
         return {"tool_name": "Bash", "hook_event_name": event, "session_id": SESSION,
-                # Not a publisher, so the provenance step (harmonic-forge#1293) adds no row here.
-                "tool_use_id": TUID, "tool_input": {"command": "python3 tools/x.py --secret-arg"},
+                "tool_use_id": TUID, "tool_input": {"command": "python3 tools/gh/l1_post.py --secret-arg"},
                 **extra}
 
     def test_ran_ok_row_joins_gate_row_by_tuid(self) -> None:
@@ -64,30 +63,6 @@ class Recorder(unittest.TestCase):
                          ("ran-ok", 0, "tools/gh/l1_post.py", "post", "github-write"))
         self.assertEqual((post["tuid"], post["session"], post["fp"]),
                          (decision_row.digest(TUID), decision_row.digest(SESSION), "f" * 12))
-
-    def test_the_provenance_step_runs_here_after_the_run_row(self) -> None:
-        """harmonic-forge#1293 decision 26: the provenance step runs in this
-        hook, which never blocks, after the run's own row. A publisher with a
-        plain body writes one `allowed-provenance` row; a non-publisher none."""
-        self.gate_row()
-        body = Path(self.store.parent) / "body.md"
-        body.write_text("plain\n", encoding="utf-8")
-        command = f"python3 tools/gh/post_comment.py --issue 1 --file {body}"
-        rec.record(self.payload(tool_input={"command": command}))
-        self.assertEqual([r["outcome"] for r in self.rows()],
-                         ["allowed-receipt", "ran-ok", "allowed-provenance"])
-        rec.record(self.payload(tool_use_id="toolu_other", tool_input={"command": "git status"}))
-        self.assertEqual(len(self.rows()), 3)
-
-    def test_a_provenance_fault_never_leaves_the_hook(self) -> None:
-        """harmonic-forge#1293 decision 26: a step fault is a `would-refuse`
-        row with reason `fault`; the hook still exits 0 and prints nothing."""
-        self.gate_row()
-        import provenance  # noqa: PLC0415
-        with mock.patch.object(provenance, "decide", side_effect=RecursionError("deep")):
-            rec.record(self.payload(tool_input={"command": "gh pr create --title T --body x"}))
-        self.assertEqual((self.rows()[-1]["outcome"], self.rows()[-1]["reason"]), ("would-refuse", "fault"))
-        self.assertNotIn("allowed-provenance", rec.GATE_OUTCOMES)
 
     def _malformed_receipt(self, fp) -> None:
         bad = decision_row.row("allowed-receipt", tool="tools/gh/l1_post.py", mode="post",

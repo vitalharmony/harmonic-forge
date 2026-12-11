@@ -12,13 +12,6 @@ its tool_response has no exit field) or `ran-failed` (exit from a strict
 `Exit code N` first line of the harness's `error`, else null; stderr is never
 read). Never an argv token.
 
-After that row, the provenance step (harmonic-forge#1293, R1 narrowed and
-relocated) measures the call: one `allowed-provenance` or `would-refuse` row,
-its `exit` the run's, with a would-refuse's values and claims in the
-provenance shadow store. It runs here, after the tool ran, because this hook
-can never block: a slow or failing measurement is never a deny. It runs after
-the run row, so a measurement killed by the hook timeout never loses that row.
-
 A recorder fault never affects the session (record_failed_command.py's AC6
 rule): the whole body is inside `except Exception: pass`, nothing is printed,
 and the exit is always 0.
@@ -27,18 +20,14 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import re
 import sys
-import time
 from pathlib import Path
 
 EXIT_LINE = re.compile(r"^Exit code (-?\d+)$")
 #: The gate's per-call decisions a post-run row may join to.
 GATE_OUTCOMES = ("precheck", "allowed-receipt", "allowed-override", "refused",
                  "guarded-elsewhere", "error")
-#: The provenance step's time budget, inside this hook's own timeout.
-PROVENANCE_DEADLINE_S = 3.0
 
 
 def exit_code(payload: dict) -> int | None:
@@ -77,64 +66,13 @@ def gate_row(store: Path, session: str, tuid: str) -> dict | None:
 def record(payload: dict) -> None:
     here = Path(__file__).resolve().parent
     sys.path.insert(0, str(here.parent / "precheck"))
-    if payload.get("tool_name") != "Bash":
-        return
-    if payload.get("hook_event_name") not in ("PostToolUse", "PostToolUseFailure"):
-        return
-    try:
-        _record_run(payload)
-    finally:
-        record_provenance(payload)
-
-
-def _str(value: object) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-def record_provenance(payload: dict) -> None:
-    """The provenance step (harmonic-forge#1293): one row for a call it
-    positively classifies as a body publisher, and nothing otherwise. Never
-    raises: an error anywhere is a `would-refuse` row with reason `fault`, and
-    a failure to record is swallowed."""
-    with contextlib.suppress(Exception):
-        import decision_row  # noqa: PLC0415
-        import gate_receipt  # noqa: PLC0415
-        command = (payload.get("tool_input") or {}).get("command")
-        if not isinstance(command, str) or not command.strip():
-            return
-        deadline = time.monotonic() + PROVENANCE_DEADLINE_S
-        sid = str(payload.get("session_id") or "").strip() or gate_receipt.NO_SESSION
-        tuid = _str(payload.get("tool_use_id"))
-        failed = payload.get("hook_event_name") == "PostToolUseFailure"
-        fields: dict = {"klass": "external-publish", "sid": sid, "tuid": tuid,
-                        "exit": exit_code(payload) if failed else 0}
-        try:
-            import provenance  # noqa: PLC0415
-            outcome, why, found = provenance.decide(
-                command, sid, str(payload.get("cwd") or os.getcwd()), _str(payload.get("transcript_path")),
-                _str(payload.get("agent_id")), tuid)
-            if outcome is None:
-                return
-            call = found.call if found is not None else None
-            fields.update(tool=call.name if call is not None else None, mode=call.mode if call is not None else None)
-            if found is not None and found.pending is not None:
-                try:
-                    outcome, why, found = provenance.shadow_check(found.pending, deadline)
-                except Exception:  # noqa: BLE001 - recorded, never raised
-                    outcome, why, found = provenance.WOULD_REFUSE, "fault", None
-            if outcome == provenance.WOULD_REFUSE and found is not None:
-                with contextlib.suppress(Exception):
-                    provenance.record_shadow(sid, found, tuid)
-        except Exception:  # noqa: BLE001 - recorded, never raised
-            outcome, why = "would-refuse", "fault"
-        decision_row.append(gate_receipt.store_dir() / "decisions.jsonl",
-                            decision_row.row(outcome, reason=why, **fields))
-
-
-def _record_run(payload: dict) -> None:
     import decision_row  # noqa: PLC0415
     import gate_receipt  # noqa: PLC0415
+    if payload.get("tool_name") != "Bash":
+        return
     event = payload.get("hook_event_name")
+    if event not in ("PostToolUse", "PostToolUseFailure"):
+        return
     raw_tuid = payload.get("tool_use_id")
     if not isinstance(raw_tuid, str) or not raw_tuid:
         return

@@ -76,8 +76,9 @@ class OutsideHome(_Tmp):
                                       forge_root=forge)
         # +1: grant_reference (harmonic-forge#1775); +1: prompt_marker (harmonic-forge#1770);
         # +2: role_digest (harmonic-forge#1776); +1: CronList arming prune (harmonic-forge#1843);
-        # -2: downshift and sweep reminders (harmonic-forge#1777); +1: provenance_prompt (harmonic-forge#1293)
-        for data, count in ((core, 52), (effective, 62)):
+        # -2: downshift and sweep reminders (harmonic-forge#1777); +1: provenance_prompt
+        # and +2: record_provenance PostToolUse and PostToolUseFailure (harmonic-forge#1293)
+        for data, count in ((core, 54), (effective, 64)):
             commands = _commands(data)
             self.assertEqual(len(commands), count)
             for command in commands:

@@ -8,9 +8,10 @@ body (`provenance = {body = [...]}` in tools/registry/effects.toml, DJC 5),
 
 **It records and never denies** (the R1 reforge: sticky-wicket verdict on
 pass 1 at 86563cf8, R-0381), and since epoch 3 (R1 narrowed and relocated,
-operator decisions 25 and 26) it runs after the call, in the
-PostToolUse/PostToolUseFailure recorder (`tools/hooks/record_precheck_outcome.py`),
-which can never block. So "never denies" holds by where the step runs, not by
+operator decisions 25 and 26) it runs after the call, in its own
+PostToolUse/PostToolUseFailure handler (`tools/hooks/record_provenance.py`,
+pitch change 3: not the #1448 recorder, whose `ran-ok`/`ran-failed` row stays
+clear of this step's run time), which can never block. So "never denies" holds by where the step runs, not by
 a deadline. The body a call posts is decided by the shell, the publisher and
 the file at exec time, which a reading of the command text cannot know. So
 every finding of this step is a recorded `would-refuse` row: an unreadable
@@ -53,8 +54,10 @@ parse, records nothing.
   `carried forward, not re-run: <link>` form.
 
 Evidence produced in the publishing call's own assistant message never counts
-(P2: a parallel sibling's result is not written yet), and a backgrounded call
-is never evidence (P4). Not evidence either: `Write`/`Edit` inputs,
+(P2: a parallel sibling's result is not written yet), nor anything after that
+call's own tool_use, so a publish echoing its body never verifies itself: both
+come from a tool_use id -> (pos, msg) map the index never pops (pitch change
+1). A backgrounded call is never evidence (P4). Not evidence either: `Write`/`Edit` inputs,
 `<task-notification>` text, a subagent's final report.
 
 "Alone in its command" (DJC 5 with the P7 allowance): only `cd`, registry
@@ -62,7 +65,7 @@ is never evidence (P4). Not evidence either: `Write`/`Edit` inputs,
 `wc`, `grep`, `sed` without `-i` and `sleep` may share a publishing call's
 command; anything else is recorded.
 
-The record: the recorder writes one row per classified call to the decision
+The record: the handler writes one row per classified call to the decision
 log (no value, argv or body, like every row; its `exit` is the run's), and `record_shadow` appends a
 would-refuse's unmatched values, unbacked claims and cause to `shadow.jsonl`
 in the session's index directory, a separate local store, never
@@ -98,7 +101,11 @@ file, a tool composing its own body); only R2 removes that class. Reading
 after the run adds two of the same class: a body file changed between exec
 and the read, and the hook's `cwd`, which already includes the command's own
 `cd`, so a relative `cd` before the publisher resolves a relative body path
-one level too deep (epoch-3 probe a, 91 of 5,100 Bash calls moved `cwd`).
+one level too deep and records `body-unreadable` or reads the wrong file
+(epoch-3 probe a, 91 of 5,100 Bash calls moved `cwd`; a residual for R2 by
+operator decision 34, since a fix needs a new index field). A publish that
+posts and is then cancelled with Esc fires no PostToolUse/PostToolUseFailure
+and writes no row.
 A `Ran:` match credits exit 0 to a segment `!` negated, since the parse drops
 the `!`.
 
@@ -597,7 +604,14 @@ def structural(command: str) -> tuple[str, str] | None:
     """(reason, text) when a positively classified publish call breaks DJC 5's
     "alone in its command" rule (with the P7 allowance), else None. Recorded,
     never refused. A command that does not parse classifies nothing, so it
-    records nothing (decision 25: its publisher is named only in its text)."""
+    records nothing (decision 25: its publisher is named only in its text).
+
+    What it guards now that the step runs after the call (operator decisions
+    34 and 35): anything that touches the body after the publisher (`POST &&
+    echo x > body.md`, `POST; sed -i ... body.md`), whose body read here was
+    never posted, and a second publisher in the same command (`POST_A &&
+    POST_B`), whose body `decide` never reads, since it reads only the first
+    publish call's. A writer before the publisher is recorded here too."""
     if not names_publisher(command):
         return None
     try:
@@ -804,9 +818,10 @@ def _shape_ok(item: dict) -> bool:
 
 def _empty_file() -> dict:
     # `rev`: value digest -> [pos, msg, basename digest] from Read results
-    # (3a); `wrote`: basename digests the session wrote (3a).
+    # (3a); `wrote`: basename digests the session wrote (3a); `tu`: tool_use
+    # id digest -> [pos, msg], never popped (pitch change 1).
     return {"inode": None, "size": 0, "offset": 0, "head": "", "pending": {}, "ev": {}, "lines": {}, "bash": {},
-            "rev": {}, "wrote": {}}
+            "rev": {}, "wrote": {}, "tu": {}}
 
 
 HEAD_BYTES = 4096
@@ -1112,6 +1127,9 @@ def _process_record(state: dict, record: dict) -> None:
                 continue
             name, data = item.get("name"), item.get("input") if isinstance(item.get("input"), dict) else {}
             tuid = digest("tuid", str(item["id"]))
+            # Never popped: the publish's own position and message survive
+            # its tool_result being folded (pitch change 1).
+            state.setdefault("tu", {})[tuid] = [pos, msg]
             entry: dict = {"m": msg, "n": name}
             if name == "Bash":
                 command = data.get("command") if isinstance(data.get("command"), str) else ""
@@ -1467,15 +1485,19 @@ def unbacked_claims(body: str, kind: str | None, tool: str, index: dict, message
     return out
 
 
-def _own_message(index: dict, tool_use_id: str | None) -> str | None:
+def _own_use(index: dict, tool_use_id: str | None) -> tuple[str | None, str | None]:
+    """(pos, msg) of the publishing call's own tool_use, from the map
+    `_process_record` never pops (pitch change 1): at PostToolUse the call's
+    tool_result may already be folded, so `pending` no longer holds it. (None,
+    None) when the tool_use is not in the index yet."""
     if not tool_use_id:
-        return None
+        return None, None
     key = digest("tuid", tool_use_id)
     for f in index["files"].values():
-        entry = f["pending"].get(key)
+        entry = f.get("tu", {}).get(key)
         if entry is not None:
-            return entry["m"]
-    return None
+            return entry[0], entry[1]
+    return None, None
 
 
 def _flag(rest: list[str], flag: str) -> str | None:
@@ -1569,9 +1591,11 @@ def shadow_check(pending: Pending, deadline: float) -> tuple[str, str | None, Re
         index = build_index(pending.sid, pending.transcript_path, pending.agent_id, deadline)
     except ProvenanceError as exc:
         return WOULD_REFUSE, exc.reason, Refusal(exc.reason, call, detail=str(exc))
-    message = _own_message(index, pending.tool_use_id)
-    values = unmatched_values(body, index, message)
-    unbacked = unbacked_claims(body, kind, call.name, index, message)
+    # Evidence must come from before the publish call (pitch change 1): its
+    # own output, echoing the body, never verifies the body.
+    before, message = _own_use(index, pending.tool_use_id)
+    values = unmatched_values(body, index, message, before)
+    unbacked = unbacked_claims(body, kind, call.name, index, message, before)
     if not values and not unbacked:
         return "allowed-provenance", None, Refusal("", call)
     same = any(_seen_in_message(v, index, message) for v in values)

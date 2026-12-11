@@ -5,9 +5,9 @@ made-up values; no real transcript text, sample row or failure data.
 The step records and never denies (the R1 reforge): `Case.check` runs
 `decide` and then the value and claim checks, so its outcome is what the step
 records (`would-refuse` naming a cause, or `allowed-provenance`). `Case.post`
-runs the step where it lives since epoch 3, the PostToolUse recorder
-(`record_precheck_outcome.record`), where every finding writes its row after
-the call ran."""
+runs the step where it lives since epoch 3, its own PostToolUse handler
+(`record_provenance.record`, pitch change 3), where every finding writes its
+row after the call ran."""
 from __future__ import annotations
 
 import json
@@ -31,6 +31,7 @@ import force_grant  # noqa: E402
 import gate  # noqa: E402
 import provenance as P  # noqa: E402
 import record_precheck_outcome as rec  # noqa: E402
+import record_provenance as rp  # noqa: E402
 
 WOULD = "would-refuse"
 
@@ -154,14 +155,14 @@ class Case(unittest.TestCase):
         return outcome
 
     def post(self, command: str, msg: str | None = None, **extra) -> None:
-        """The recorder's run of the step at PostToolUse (decision 26): the
+        """The handler's run of the step at PostToolUse (decision 26): the
         call's tool_use is in the transcript and its result is not yet
         (epoch-3 probe c). It returns nothing, so nothing here can deny."""
         tuid = self.t.pending(command, msg)
         payload = {"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": command},
                    "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
                    "tool_use_id": tuid, **extra}
-        self.assertIsNone(rec.record({k: v for k, v in payload.items() if v is not None}))
+        self.assertIsNone(rp.record({k: v for k, v in payload.items() if v is not None}))
 
     def rows(self) -> list[dict]:
         path = self.root / "store" / "decisions.jsonl"
@@ -496,7 +497,7 @@ class ClaimCheck(Case):
 
 
 # --------------------------------------------------------------------------
-# Kill checks 6, 7, 8, 11, 14: the step, in the PostToolUse recorder (decision 26).
+# Kill checks 6, 7, 8, 11, 14: the step, in its own PostToolUse handler (decision 26).
 
 class GateStep(Case):
     LANE3 = "mise run lane-comment -- --issue 1293 --kind gate-result --file body.md"
@@ -519,10 +520,11 @@ class GateStep(Case):
         for token in (SHA, SHA[:12], "vitalharmony", "body.md", "--issue", SESSION):
             self.assertNotIn(token, text)
 
-    def test_the_run_row_comes_first_and_the_step_row_carries_the_exit(self) -> None:
-        """Decision 26: the recorder writes the run's joined row before the
-        step's row, so a step the hook timeout kills never loses it; the step's
-        row carries the run's exit; and a failing join never skips the step."""
+    def test_the_step_row_carries_the_exit_and_the_recorder_runs_no_step(self) -> None:
+        """Pitch changes 3 and 4: the step runs in its own handler, never in
+        the #1448 recorder, so the recorder's `ran-failed`/`ran-ok` row never
+        waits on it and its join set holds no provenance outcome; the step's
+        own row carries the run's status and exit."""
         command = "gh pr create --title T --body plain"
         tuid = self.t.pending(command)
         decision_row.record_gate(self.root / "store", decision_row.row(
@@ -530,13 +532,48 @@ class GateStep(Case):
         payload = {"tool_name": "Bash", "hook_event_name": "PostToolUseFailure", "tool_input": {"command": command},
                    "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
                    "tool_use_id": tuid, "error": "Exit code 4\nboom"}
-        rec.record(payload)
+        with mock.patch.object(P, "decide", side_effect=AssertionError("the recorder ran provenance")):
+            rec.record(payload)
         self.assertEqual([(r["outcome"], r["exit"]) for r in self.rows()],
-                         [("precheck", None), ("ran-failed", 4), ("allowed-provenance", 4)])
-        with mock.patch.object(rec, "_record_run", side_effect=RuntimeError("join")), \
-                self.assertRaises(RuntimeError):
-            rec.record({**payload, "hook_event_name": "PostToolUse"})
-        self.assertEqual((self.rows()[-1]["outcome"], self.rows()[-1]["exit"]), ("allowed-provenance", 0))
+                         [("precheck", None), ("ran-failed", 4)])
+        rp.record(payload)
+        rp.record({**payload, "hook_event_name": "PostToolUse"})
+        self.assertEqual([(r["outcome"], r["exit"]) for r in self.rows()[2:]],
+                         [("allowed-provenance", 4), ("allowed-provenance", 0)])
+        for outcome in ("allowed-provenance", "would-refuse"):
+            self.assertNotIn(outcome, rec.GATE_OUTCOMES)
+
+    def test_evidence_must_come_from_before_the_publish_call(self) -> None:
+        """Pitch change 1: the step reads the publish's own position and
+        message from a map the index never pops, so once the publish's own
+        tool_result is folded (a `gh api` POST echoing its body), that output
+        never verifies the body, and neither does a later message's."""
+        self.body(f"Merged at {SHA}.\n")
+        tuid = self.t.pending(POST)
+        self.t.result(tuid, f"posted: Merged at {SHA}.\n")
+        self.t.bash("git rev-parse HEAD", SHA + "\n", msg="msg_later")
+        payload = {"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": POST},
+                   "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
+                   "tool_use_id": tuid}
+        rp.record(payload)
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
+        self.assertEqual(P.read_shadow(SESSION)[-1]["values"], [f"sha {SHA}"])
+
+    def test_the_handler_script_records_never_blocks_and_prints_nothing(self) -> None:
+        """Pitch change 3: the handler as the hook runs it, with a deadline
+        under its 10-second timeout."""
+        self.assertLess(rp.PROVENANCE_DEADLINE_S, 10)
+        self.body("plain\n")
+        tuid = self.t.pending(POST)
+        payload = {"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": POST},
+                   "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
+                   "tool_use_id": tuid}
+        hook = FORGE / "tools" / "hooks" / "record_provenance.py"
+        for stdin in (json.dumps(payload), "not json", "[]"):
+            done = subprocess.run([sys.executable, str(hook)], input=stdin, capture_output=True, text=True,
+                                  timeout=30, check=False)
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+        self.assertEqual(self.outcomes(), [("allowed-provenance", None)])
 
     def test_kc11_a_deadline_or_shape_drift_is_recorded_naming_the_cause(self) -> None:
         self.body(f"at {SHA}\n")
@@ -602,7 +639,8 @@ class GateStep(Case):
             self.assertFalse(hasattr(P, name), name)
         self.assertFalse(hasattr(gate, "PROVENANCE_PRECEDENT"))
         for path in (HERE / "provenance.py", HERE / "gate.py", HERE / "gate_report.py",
-                     FORGE / "tools" / "hooks" / "record_precheck_outcome.py"):
+                     FORGE / "tools" / "hooks" / "record_precheck_outcome.py",
+                     FORGE / "tools" / "hooks" / "record_provenance.py"):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("refused-provenance", text, path.name)
             self.assertNotIn("allowed-provenance-override", text, path.name)
@@ -1044,6 +1082,21 @@ class LayerSet(unittest.TestCase):
         self.assertNotIn("*|provenance", layer["claims"])
         self.assertNotIn("preclose_check|provenance", layer["claims"])
         self.assertEqual(len(layer["bar"]["replay"]["tools"]), 10)
+
+    def test_the_handler_is_wired_alike_in_settings_and_the_lane_hookset(self) -> None:
+        """Pitch change 2: one PostToolUse and one PostToolUseFailure Bash
+        entry for the handler in each file, the same entry but for the forge
+        root, so lane sessions outside forge stay measured."""
+        def entries(path: Path, root: str) -> list:
+            hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
+            return [(event, block["matcher"], json.dumps({**h, "command": h["command"].replace(root, "<root>")},
+                                                          sort_keys=True))
+                    for event in ("PostToolUse", "PostToolUseFailure") for block in hooks.get(event, [])
+                    for h in block["hooks"] if "tools/hooks/record_provenance.py" in h["command"]]
+        settings = entries(FORGE / ".claude" / "settings.json", "${HOME}/harmonic-forge")
+        lane = entries(FORGE / "tools" / "lane" / "lane_hooks.json", "@FORGE_ROOT@")
+        self.assertEqual([(e, m) for e, m, _h in settings], [("PostToolUse", "Bash"), ("PostToolUseFailure", "Bash")])
+        self.assertEqual(settings, lane)
 
 
 class GateModuleText(Case):
