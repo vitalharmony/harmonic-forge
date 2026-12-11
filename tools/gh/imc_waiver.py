@@ -414,14 +414,18 @@ def imc_stop(repo: str, issue: int, granted_at: str | None = None) -> str | None
         if not post_grant:
             return ("REFORGE verdict before the waiver (the new epoch needs --force --reforge, "
                     "which the waiver refuses)")
-    # harmonic-forge#1310: the cap reached with the waiver partway through it. No
-    # third pass can run and `--force` is refused while the receipt exists, so
-    # `end` is the only exit, whether or not the first of the two left survivors,
-    # and at least one of the two ran the forced cross-family call.
+    # harmonic-forge#1310, reforged by harmonic-forge#1826: the cap reached with
+    # a pass among the last two under the waiver is the stop, whether or not
+    # the last pass left survivors. No third pass can run and `--force` is
+    # refused while the receipt exists, so `end` is the only exit, and at least
+    # one of the two ran the forced cross-family call. Ending only escalates:
+    # BATCH is revoked, R-0229 is restored, and FORCE stays the operator's.
+    # Residual: a session can end the waiver needlessly at the cap on a clean,
+    # accepted head. That costs escalation only: the harmonic-forge#1300 class
+    # already accepted in the REFORGE-before-the-waiver stop above.
     if (len(passes) >= preclose_passes.MAX_PASSES
-            and int(passes[-1].get("surviving") or 0) > 0
             and any(_under_waiver(p, granted) for p in passes[-preclose_passes.MAX_PASSES:])):
-        return "pass cap reached with survivors on the last pass and a pass under the waiver"
+        return "pass cap reached with a pass under the waiver among the last two"
     return None
 
 
@@ -544,8 +548,7 @@ def end(key: str, *, reason: str, now: datetime | None = None,
                         "cross-family) that both left surviving findings nor a current-epoch "
                         "PATCH/REFORGE mechanism-cluster verdict after such a pass, nor an epoch "
                         "already at the pass cap before the waiver, nor a pass cap reached with "
-                        "survivors on the last pass and that pass or the one before it under "
-                        "the waiver, nor a current-epoch REFORGE "
+                        "the last pass or the one before it under the waiver, nor a current-epoch REFORGE "
                         "verdict whose passes all predate the waiver. `end` is the "
                         "exit from that stop, never a way around the forced cross-family pass.")
                 ending = {**data, "status": "ending", "end_reason": reason.strip(),

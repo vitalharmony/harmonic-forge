@@ -422,11 +422,42 @@ class EndTests(unittest.TestCase):
             self.end()
         self.assertIn("not at an IMC stop", str(refused.exception))
 
-    def test_end_refuses_a_cap_whose_last_pass_is_clean(self) -> None:
-        """harmonic-forge#1310 AC3."""
+    def test_end_stops_on_a_cap_whose_last_pass_is_clean(self) -> None:
+        """harmonic-forge#1826 reforge (supersedes harmonic-forge#1310 AC3): the
+        cap with a pass under the waiver is the stop even when the last pass
+        left no survivors."""
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 8, "completed_at": "2026-10-16T22:00:00Z", "cross_family_ran": True},
             {"sha": "b", "surviving": 0, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
+        self.assertEqual(self.end()["end_stop"], "pass cap reached with a pass under the waiver among the last two")
+        self.assertFalse((self.state / f"{KEY}.waiver.json").exists())
+
+    def test_cap_with_survivors_and_a_waived_pass_is_the_stop(self) -> None:
+        """harmonic-forge#1826 reforge: survivors on the last pass still stop."""
+        import imc_waiver  # noqa: PLC0415
+        self.preclose = {"status": "complete", "pass_history": [
+            {"sha": "a", "surviving": 0, "completed_at": "2026-10-16T22:00:00Z", "cross_family_ran": True},
+            {"sha": "b", "surviving": 3, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
+        self.assertEqual(imc_waiver.imc_stop("o/r", 1, imc_waiver._iso(self.now)),
+                         "pass cap reached with a pass under the waiver among the last two")
+
+    def test_clean_cap_with_no_pass_under_the_waiver_is_no_stop(self) -> None:
+        """harmonic-forge#1826 reforge: the cap alone is not the stop; neither
+        post-grant pass ran the forced cross-family call."""
+        import imc_waiver  # noqa: PLC0415
+        self.preclose = {"status": "complete", "pass_history": [
+            {"sha": "a", "surviving": 2, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": False},
+            {"sha": "b", "surviving": 0, "completed_at": "2026-10-17T03:00:00Z", "cross_family_ran": False}]}
+        self.assertIsNone(imc_waiver.imc_stop("o/r", 1, imc_waiver._iso(self.now)))
+        with self.assertRaises(SystemExit):
+            self.end()
+
+    def test_one_clean_waived_pass_below_the_cap_is_no_stop(self) -> None:
+        """harmonic-forge#1826 reforge: below the cap a pass can still run."""
+        import imc_waiver  # noqa: PLC0415
+        self.preclose = {"status": "complete", "pass_history": [
+            {"sha": "a", "surviving": 0, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
+        self.assertIsNone(imc_waiver.imc_stop("o/r", 1, imc_waiver._iso(self.now)))
         with self.assertRaises(SystemExit):
             self.end()
 
@@ -546,11 +577,12 @@ class EndTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.end()
 
-    def test_end_refuses_when_second_pass_was_clean(self) -> None:
+    def test_end_stops_when_both_passes_are_waived_and_the_second_was_clean(self) -> None:
+        """harmonic-forge#1826 reforge: not the sticky-wicket stop, but the cap
+        with a pass under the waiver."""
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 2, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}, {"sha": "b", "surviving": 0, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
-        with self.assertRaises(SystemExit):
-            self.end()
+        self.assertEqual(self.end()["end_stop"], "pass cap reached with a pass under the waiver among the last two")
 
     def test_end_accepts_a_current_epoch_cluster_verdict(self) -> None:
         self.preclose = {"status": "complete", "pass_history": [
