@@ -7,7 +7,6 @@ import inspect
 import io
 import json
 import os
-import shlex
 import sys
 import tempfile
 import unittest
@@ -905,8 +904,8 @@ class TestPostCreateFailureTable(unittest.TestCase):
         "exception": ("_discharge_exception", EXCEPTION, "post", "Re-run the comment", True),
         # harmonic-forge#1825 (operator decision 38): the R-0397 override comment.
         "override": ("_post_comment", OVERRIDE, "post",
-                     f"gh api repos/{FORGE}/issues/42/comments -X POST "
-                     "-f body='Prior-owner override (R-0397): r'",
+                     "post the R-0397 override reason printed above as a comment on "
+                     "https://github.com/o/r/issues/42 by hand",
                      True),
         "board": ("add_to_board", PARKING, "board", "board add or field write", True),
     }
@@ -2266,14 +2265,14 @@ class TestFollowupDuplicate(unittest.TestCase):
         created.assert_called_once()
         posted.assert_called_once()
         added.assert_called_once()
-        # Amended AC2 (issuecomment-7610094491): the repair is the literal POST.
-        command = (f"gh api repos/{self.REPO}/issues/77/comments -X POST "
-                   "-f body='Prior-owner override (R-0397): r'")
+        # Sticky-wicket PATCH (AC2 corrected): the repair is plain words, since Lane 1's
+        # own hook denies a literal `gh api .../comments -X POST`; the reason is printed above.
+        repair = (f"post the R-0397 override reason printed above as a comment on "
+                  f"{self.URL} by hand")
         entry = next(line for line in err.splitlines() if "- R-0397 override comment:" in line)
-        self.assertTrue(entry.endswith(f"- R-0397 override comment: not posted; {command}"), entry)
-        self.assertEqual(shlex.split(command),
-                         ["gh", "api", f"repos/{self.REPO}/issues/77/comments", "-X", "POST",
-                          "-f", f"body={self.LINE}"])
+        self.assertTrue(entry.endswith(f"- R-0397 override comment: not posted; {repair}"), entry)
+        self.assertIn("[GH] R-0397 override: r", err)
+        self.assertNotIn("gh api", entry)
 
     def test_raising_comment_is_contained(self):
         code, _, _, added, err = self._file(
@@ -2329,6 +2328,18 @@ class TestFollowupDuplicate(unittest.TestCase):
         self.assertIn(f"candidate prior owner: {self.REPO}#1840 (open)", err)
         created.assert_not_called()
 
+    def test_shared_keywords_after_the_rows_first_five_refuse(self):
+        """Pass-2 F2: the twin's title is read whole, never capped at R-0397's
+        five keywords; its five leading keywords share nothing with T1817."""
+        late = "Widget gadget sprocket flange gizmo: provenance claim shadow"
+        self.assertFalse(set(gh_issue.title_keywords(late))
+                         & set(gh_issue.title_keywords(gh_issue._strip_followup(self.T1817), None)))
+        code, created, err = self._main(
+            timeline=self.page(self.event(1842, "open", False, self.REPO, late)))
+        self.assertEqual(code, 2)
+        self.assertIn(f"candidate prior owner: {self.REPO}#1842 (open)", err)
+        created.assert_not_called()
+
     def test_exactly_two_shared_keywords_files(self):
         code, created, err = self._main(
             timeline=self.page(self.event(1841, "open", False, self.REPO, self.SHARES_2)))
@@ -2347,6 +2358,23 @@ class TestFollowupDuplicate(unittest.TestCase):
         ev = self.event(1808, "open", False, "VitalHarmony/Harmonic-Forge", self.T1808)
         code, created, _ = self._main(timeline=self.page(ev))
         self.assertEqual(code, 2)
+        created.assert_not_called()
+
+    def test_suffix_repo_match_is_case_insensitive(self):
+        """Guard sweep: a mixed-case --repo still reads a lower-case suffix's parent."""
+        for title in ("x (follow-up to harmonic-forge#1293)",
+                      "x (follow-up to vitalharmony/harmonic-forge#1293)"):
+            with self.subTest(title), patch("gh_issue._run", return_value=_completed("[[]]")) as run:
+                self.assertEqual(
+                    gh_issue.find_open_followups("VitalHarmony/Harmonic-Forge", title), [])
+                run.assert_called_once()
+
+    def test_twin_cross_referenced_twice_is_listed_once(self):
+        """Guard sweep: `known` also dedupes repeated timeline rows."""
+        twin = self.event(1808, "open", False, self.REPO, self.T1808)
+        code, created, err = self._main(timeline=self.page(twin, twin))
+        self.assertEqual(code, 2)
+        self.assertEqual(err.count(f"candidate prior owner: {self.REPO}#1808"), 1)
         created.assert_not_called()
 
     def test_suffix_only_titles_share_nothing_once_stripped(self):
@@ -2371,6 +2399,13 @@ class TestFollowupDuplicate(unittest.TestCase):
     # AC4
     def test_no_suffix_makes_no_timeline_read(self):
         _, created, _ = self._main(title="gh_issue.py prints candidate prior owners")
+        self.assertEqual(self.timeline_calls, [])
+        created.assert_called_once()
+
+    def test_mid_title_suffix_makes_no_timeline_read(self):
+        """Pass-2 F3: the suffix counts only at the end of the title."""
+        _, created, _ = self._main(
+            title="Provenance claim checks (follow-up to harmonic-forge#1293) leave shadow")
         self.assertEqual(self.timeline_calls, [])
         created.assert_called_once()
 

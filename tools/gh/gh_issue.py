@@ -1643,9 +1643,10 @@ def main() -> int:
         if args.no_prior_owner is not None:
             reason = " ".join(args.no_prior_owner.replace("`", "'").split())
             override = f"Prior-owner override (R-0397): {reason}"
-            # Amended AC2: the literal by-hand POST, a fifth member of P2's closed set.
-            by_hand = (f"gh api repos/{args.repo}/issues/{issue_number}/comments -X POST "
-                       f"-f body={shlex.quote(override)}")
+            # Sticky-wicket PATCH (AC2 corrected): plain words, in the shape of the
+            # obligation record's repair; the reason is the override line printed above.
+            by_hand = (f"post the R-0397 override reason printed above as a comment on "
+                       f"{issue_url} by hand")
             posted = _contained(unfinished, "R-0397 override comment", by_hand,
                                 _post_comment, args.repo, issue_number, override)
             # None: `_contained` already recorded the raise. Anything with no
