@@ -42,10 +42,16 @@ declines, is gone before the main thread's next call runs, so an unhookable
 spelling (`G=gh; $G ...`) in a later call finds none. The session id and agent only scope that voiding: the shim never
 reads them, so the key stays the command's words.
 
-Only literal words mint: a segment holding `$`, a backtick, a leading `~` or a
-redirection word mints nothing, because the shell rewrites those words before
-gh sees them and the shim digests what gh sees (reforge pass 2, survivor 2).
-In a lane, batch_gate denies such a close or merge outright instead of asking.
+Only `plain_words` text mints (harmonic-forge#1814): the hook reads the command
+through that one closed grammar, whose words equal bash's argv because it admits
+no character whose meaning depends on an expansion or a shell option, and the
+whole command mints nothing when any other character appears. It mints only a
+target the hook's shlex reading (`command_segments`, which `batch_auth.decide`
+and `closes_and_merges` use) also binds, so the ask never describes a close or
+merge other than the one a ticket is minted for. The shell rewrites any other
+text before gh sees it, and the shim digests what gh sees (reforge pass 2,
+survivor 2). In a lane, batch_gate denies such a close or merge outright instead
+of asking.
 
 Accepted residuals: a same-user process can write a ticket file (a); a ticket
 is live until the minting session's next Bash call, and for its full TTL when
@@ -67,12 +73,16 @@ import hashlib
 import json
 import os
 import re
+import string
 import time
 import uuid
 from pathlib import Path
 
 TTL_S = 60 * 60
 KINDS = ("issue", "pr")
+
+#: The characters `plain_words` admits unquoted (harmonic-forge#1814).
+PLAIN = frozenset(string.ascii_letters + string.digits + "_./:=@%+,-")
 
 
 def state_dir() -> Path:
@@ -206,41 +216,98 @@ def required(env: dict[str, str]) -> bool:
     return re.fullmatch(r".+-lane[123]", os.path.basename(os.path.normpath(config_dir))) is not None
 
 
-def named_repo(tokens: list[str] | tuple[str, ...], repo: str | None) -> bool:
-    """True when the argv names `repo` itself with `-R`/`--repo` (`-R X`,
-    `-RX`, `--repo X`, `--repo=X`; an optional `github.com/` host prefix).
-    The gate's repo can also come from `GH_REPO`; only a repo written in the
-    command binds a ticket (harmonic-forge#1577 reforge)."""
+def named_repo(argv: list[str] | tuple[str, ...], repo: str | None) -> bool:
+    """True when the gh argv (after `gh`) names `repo` itself with `-R`/`--repo`
+    (an optional `github.com/` host prefix). The flag is read by the contract
+    owner `gh_argv.parse` (harmonic-forge.gh-argv-parser), the parser the shim's
+    gate decides with, so a short-flag cluster such as `-dR X` binds and the last
+    `--repo` wins, as in pflag (harmonic-forge#1814). An argv it cannot parse
+    names no repo. The gate's repo can also come from `GH_REPO`; only a repo
+    written in the command binds a ticket (harmonic-forge#1577 reforge)."""
+    import gh_argv  # noqa: PLC0415
     if not repo:
         return False
+    try:
+        value = gh_argv.parse(list(argv)).last("--repo")
+    except gh_argv.ArgvError:
+        return False
+    if value is None:
+        return False
     want = repo.lower()
-    words = list(tokens)
-    for i, word in enumerate(words):
-        if word == "--":
-            break
-        if word in ("-R", "--repo"):
-            value = words[i + 1] if i + 1 < len(words) else ""
-        elif word.startswith("--repo="):
-            value = word[len("--repo="):]
-        elif word.startswith("-R") and len(word) > 2:
-            value = word[2:]
-        else:
+    return value.lower() in (want, f"github.com/{want}")
+
+
+def plain_words(command: str) -> list[list[str]] | None:
+    """The command's segments as bash's words, or None when the text is outside
+    the one closed grammar that mints (harmonic-forge#1814).
+
+    One left-to-right scan builds the words itself; `shlex` is never called. It
+    performs bash's quote removal (bash manual §3.1.2, Quoting) and admits no
+    character that triggers an expansion (§3.5, Shell Expansions), so every word
+    it returns is the word bash passes on:
+
+    - unquoted, only `PLAIN` (`[A-Za-z0-9_./:=@%+,-]`), plus `#` once a word is
+      open (a word-initial `#` starts a comment, §3.1.3);
+    - `'...'`: any character but a newline, taken literally (§3.1.2.2);
+    - `"..."`: any character but `$`, backtick, `\\` or a newline, the only ones
+      bash treats specially inside double quotes apart from `!` (§3.1.2.3;
+      history expansion is off in a non-interactive shell);
+    - a space or tab ends a word; `;`, `&`, `|` or a newline ends the word and
+      the segment; any control character other than tab and newline, DEL, or
+      any other unquoted character (including non-ASCII) refuses the command.
+
+    Each expansion's trigger is excluded: brace `{}`; tilde `~`; parameter and
+    arithmetic `$`; command substitution `$(` and backtick; process substitution
+    `<(` `>(`; filename `*?[`. Word splitting and quote removal act only on
+    expansion results and quotes, which the scan performs itself. Unquoted `!`,
+    `\\`, `(`, `)`, `<`, `>` and `^` are refused too, so no shell option
+    (extglob, history, interactive_comments) changes a word. An alias is the one
+    shell-state effect left: it changes the argv, the digests then differ, and
+    the call fails closed. tools/hooks/test_consent_ticket.py checks this
+    grammar against bash itself (TC6)."""
+    segments: list[list[str]] = [[]]
+    word: list[str] = []
+    is_open = False  # a word is open (a quote opens one, so `''` is an empty word)
+    state = "out"
+    for ch in command:
+        code = ord(ch)
+        if (code < 32 and ch not in "\t\n") or code == 127:
+            return None
+        if state == "sq":
+            if ch == "'":
+                state = "out"
+            elif ch == "\n":
+                return None
+            else:
+                word.append(ch)
             continue
-        value = value.lower()
-        if value in (want, f"github.com/{want}"):
-            return True
-    return False
-
-
-def literal_word(word: str) -> bool:
-    """False for a word the shell rewrites before gh sees it: one holding `$` or
-    a backtick, a leading `~`, a redirection (`<`, `>`), or a brace or glob
-    character (`{ } * ? [`, post-verdict check), or a backslash or newline (a
-    line continuation the shell joins, post-verdict check 2). The hook digests
-    the command's words and the shim digests gh's argv, so only a word the shell
-    passes through unchanged can bind a ticket. Quoting is not inspected: a
-    quoted `$` refuses too, which fails closed (reforge pass 2, survivor 2)."""
-    return not (word.startswith("~") or any(ch in word for ch in "$`<>{}*?[\\\n"))
+        if state == "dq":
+            if ch == '"':
+                state = "out"
+            elif ch in "$`\\\n":
+                return None
+            else:
+                word.append(ch)
+            continue
+        if ch in PLAIN or (ch == "#" and is_open):
+            word.append(ch)
+            is_open = True
+        elif ch in "'\"":
+            is_open = True
+            state = "sq" if ch == "'" else "dq"
+        elif ch in " \t;&|\n":
+            if is_open:
+                segments[-1].append("".join(word))
+                word, is_open = [], False
+            if ch not in " \t":
+                segments.append([])
+        else:
+            return None
+    if state != "out":
+        return None
+    if is_open:
+        segments[-1].append("".join(word))
+    return [segment for segment in segments if segment]
 
 
 def closes_and_merges(command: str) -> int:
@@ -270,18 +337,33 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     named with `-R` in the same argv (`named_repo`), home project or not. `argv`
     is the segment's words after `gh`, the argv the ticket binds.
     Anything else binds nothing: the cwd is never read, so no directory change
-    can move a ticket to another repo (harmonic-forge#1577 reforge)."""
+    can move a ticket to another repo (harmonic-forge#1577 reforge).
+
+    The words are `plain_words`'s, so they equal bash's (harmonic-forge#1814); a
+    command outside that grammar mints nothing. A nested shell (`bash -c '...'`)
+    is not unwrapped, because its inner text would be a second re-parse. The
+    key-agreement guard: a target mints only when the hook's shlex reading
+    (`command_segments`, the one `batch_auth.decide` and `closes_and_merges` use)
+    binds the same `(repo, number, kind)`. When any target fails that, the
+    command mints nothing at all, so `_unmintable` denies it in a lane and no
+    ticket is minted for a close or merge the ask never described."""
     import batch_auth  # noqa: PLC0415
     import gh_argv_adapters  # noqa: PLC0415
+    segments = plain_words(command)
+    if segments is None:
+        return []
     try:
-        segments = batch_auth.command_segments(command)
+        shlex_segments = batch_auth.command_segments(command)
     except ValueError:
         return []
+    bound: set[tuple[str, str, str]] = set()
+    for raw in shlex_segments:
+        result = gh_argv_adapters.classify(list(batch_auth.strip_invocation_prefix(raw)))
+        if result.outcome == gh_argv_adapters.BOUND and result.kind in ("issue", "pr"):
+            bound.add(((result.repo or "").lower(), str(result.number or ""), result.kind))
     found: list[tuple[str, int, str, tuple[str, ...]]] = []
     for raw in segments:
-        tokens = batch_auth.strip_invocation_prefix(raw)
-        if any(not literal_word(word) for word in tokens):
-            continue  # reforge pass 2, survivor 2: the shell rewrites it before gh sees it
+        tokens = batch_auth.strip_invocation_prefix(raw, unwrap_shells=False)
         result = gh_argv_adapters.classify(list(tokens))
         if result.outcome != gh_argv_adapters.BOUND or result.kind not in ("issue", "pr"):
             continue
@@ -289,8 +371,13 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
         if not number.isdigit() or number not in tokens:
             continue
         repo = result.repo
-        if not named_repo(tokens, repo):
+        if not named_repo(tokens[1:], repo):
             continue
+        if (repo.lower(), number, result.kind) not in bound:
+            # harmonic-forge#1814: the hook's two readings disagree, so the whole
+            # command mints nothing and a lane denies it (a per-target skip would
+            # leave the count equal when shlex hides a segment, as in TC11).
+            return []
         # Every named repo mints, home project or not: a cross-account repo
         # (K/Y/D/P) is closed and merged under the same consent as a home one
         # (harmonic-forge#1577 reforge pass 1, survivor 4, operator ruling).

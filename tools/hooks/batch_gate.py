@@ -148,8 +148,13 @@ def _in_lane() -> bool:
 DENY_UNMINTABLE = (
     "In a lane, a close or merge runs only as a consent ticket this hook mints, and it "
     "mints one only for a `gh issue close N -R owner/repo` or `gh pr merge N -R owner/repo` "
-    "written with literal values: no `$...`, `$(...)`, backtick, `~` or redirection, in "
-    "its own Bash call (harmonic-forge#1577). Retype it that way.")
+    "written with literal values in the plain-words grammar, in its own Bash call (harmonic-forge#1577, "
+    "harmonic-forge#1814): unquoted, only letters, digits and `_./:=@%+,-` (plus a "
+    "mid-word `#`), and quoted text with no `$`, backtick or `\\` inside double quotes. "
+    "Anything else refuses, such as `~`, unquoted `!`, a glob, a brace, a redirection or "
+    "a nested `bash -c`; so does a target the hook's two readings of the command disagree "
+    "on. The full grammar is the docstring of `plain_words` in "
+    "tools/hooks/consent_ticket.py. Retype it that way.")
 
 #: harmonic-forge#1824 (sticky-wicket PATCH, operator decision 24; issuecomment-7610392145):
 #: a payload with a non-empty `agent_id` comes from a subagent, which never closes or
