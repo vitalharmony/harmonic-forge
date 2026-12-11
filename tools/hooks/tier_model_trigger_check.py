@@ -303,14 +303,13 @@ def decide(refs: list[tuple[str, int]], model: str | None, lookup,
                     f"for the rate-limit reset and resend, or relaunch the lane with "
                     f"LANE_MODEL set."
                 )
-        elif tier in model_tier_gate.ESCALATING_TIERS:
-            if not high:
-                deep_refs.append(f"{ref} is Tier {tier}")
-                reasons.append(f"{ref} is Tier {tier}")
-                blocks.append(
-                    f"{ref} is Tier {tier}; this session is {model_label}. "
-                    f"Run /model opus (or /model fable) and resend."
-                )
+        elif tier in model_tier_gate.ESCALATING_TIERS and not high:
+            deep_refs.append(f"{ref} is Tier {tier}")
+            reasons.append(f"{ref} is Tier {tier}")
+            blocks.append(
+                f"{ref} is Tier {tier}; this session is {model_label}. "
+                f"Run /model opus (or /model fable) and resend."
+            )
     if unchecked:
         unchecked_text = ", ".join(f"{repo}#{number}" for repo, number in unchecked)
         if high:

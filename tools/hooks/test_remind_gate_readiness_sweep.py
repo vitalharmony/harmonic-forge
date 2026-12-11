@@ -38,7 +38,7 @@ class AC3NoOp(unittest.TestCase):
 
     def test_a_spec_review_comment_prints_nothing(self):
         """The one path that used to print the reminder now prints nothing too."""
-        import tempfile  # noqa: PLC0415
+        import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             body = Path(tmp) / "c.md"
             body.write_text(f"## {SPEC_REVIEW}\n", encoding="utf-8")
