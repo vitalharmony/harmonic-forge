@@ -136,6 +136,7 @@ path = "tools/gh/force_grant.py"
   guard_kind = "operator-grant"
   guard = "FORCE line, any mode incl. `ci-outage <sha>`: refuses with no operator-typed grant (tools/gh/force_grant.py:170-172)"
   cite = ["tools/gh/force_grant.py:170-172", "tools/gh/force_grant.py:181"]
+  provenance = "minted"
   [[tool.mode]]
   name = "status"
   match = ["status"]
@@ -177,6 +178,7 @@ wrapper = true
 [[tool]]
 path = "tools/gh/gh_issue.py"
 replay_tool = "gh-new-issue"
+mise_tasks = [{task = "gh-new-issue", prefix = []}]
   [[tool.mode]]
   name = "create"
   match = []
@@ -184,6 +186,7 @@ replay_tool = "gh-new-issue"
   gap = "no dry run"
   guard_note = "deny_advisory_subagent_gh_writes.py:89 covers subagents only"
   cite = ["tools/gh/gh_issue.py:336"]
+  provenance = {body = ["--body-file", "--body", "--title"]}
 
 [[tool]]
 path = "tools/gh/gh_shim"
@@ -235,12 +238,14 @@ replay_tool = "imc_waiver"
   guard_kind = "operator-grant"
   guard = "IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:303-306)"
   cite = ["tools/gh/imc_waiver.py:303-306", "tools/gh/imc_waiver.py:325"]
+  provenance = "minted"
   [[tool.mode]]
   name = "end"
   match = ["end"]
   class = "external-publish"
   gap = "posts the end comment and archives the receipt with no dry run"
   cite = ["tools/gh/imc_waiver.py:563"]
+  provenance = "minted"
   [[tool.mode]]
   name = "retire --all-closed"
   match = ["retire", "--all-closed"]
@@ -332,10 +337,12 @@ mise_tasks = [{task = "l1-post", prefix = []}]
     {class = "freshness", cite = "tools/gh/l1_post.py:3448-3466"},
     {class = "freshness", cite = "tools/gh/l1_post.py:3618-3622"},
   ]
+  provenance = {body = ["--file", "--ae-file", "--sweep-file"]}
 
 [[tool]]
 path = "tools/gh/l2_post.py"
 replay_tool = "l2_post"
+mise_tasks = [{task = "l2-post", prefix = ["post"]}]
   [[tool.mode]]
   name = "snapshot"
   match = ["snapshot"]
@@ -354,6 +361,7 @@ replay_tool = "l2_post"
   class = "external-publish"
   gap = "no dry run"
   cite = ["tools/gh/l2_post.py:554"]
+  provenance = {body = ["--narrative-file", "--real-run"]}
 
 [[tool]]
 path = "tools/gh/lane_transition_report.py"
@@ -384,6 +392,7 @@ path = "tools/gh/pitch_receipt.py"
 [[tool]]
 path = "tools/gh/post_comment.py"
 replay_tool = "post-comment"
+mise_tasks = [{task = "post-comment", prefix = []}]
   [[tool.mode]]
   name = "post"
   match = []
@@ -391,19 +400,23 @@ replay_tool = "post-comment"
   gap = "role-scoped hooks only"
   guard_note = "deny_lane3_ae_self_post.py:204 acts in Lane 3 on AE or sweep content only; block_lane1_status_claims.py:328-331 is HRSE2-only; deny_advisory_subagent_gh_writes.py:89 covers subagents only"
   cite = ["tools/gh/post_comment.py:46"]
+  provenance = {body = ["--file", "--body"]}
 
 [[tool]]
 path = "tools/gh/post_lane1_issue.py"
+mise_tasks = [{task = "l1-issue", prefix = []}]
   [[tool.mode]]
   name = "fill or amend"
   match = []
   class = "external-publish"
   gap = "validates before the PATCH, no dry run"
   cite = ["tools/gh/post_lane1_issue.py:154", "tools/gh/post_lane1_issue.py:209"]
+  provenance = {body = ["--body-file"]}
 
 [[tool]]
 path = "tools/gh/post_lane_discussion.py"
 replay_tool = "post-lane-discussion"
+mise_tasks = [{task = "lane-comment", prefix = []}]
   [[tool.mode]]
   name = "post (every --kind)"
   match = []
@@ -411,6 +424,7 @@ replay_tool = "post-lane-discussion"
   gap = "no dry run"
   guard_note = "deny_lane3_ae_self_post.py:204 covers Lane 3 only"
   cite = ["tools/gh/post_lane_discussion.py:136", "tools/gh/post_lane_discussion.py:618"]
+  provenance = {body = ["--file"]}
 
 [[tool]]
 path = "tools/gh/preclose_check.py"
@@ -550,6 +564,7 @@ path = "tools/gh/repo_hygiene.py"
   match = ["--prune-worktrees"]
   class = "irreversible"
   precheck = "--prune-worktrees --dry-run"
+  provenance = "no-body"
   binds = []
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {}
@@ -654,6 +669,7 @@ path = "tools/gh/ui_grant.py"
   guard_kind = "operator-grant"
   guard = "UI line: record refuses with no hook-written pending grant (tools/gh/ui_grant.py:825)"
   cite = ["tools/gh/ui_grant.py:825", "tools/gh/ui_grant.py:820", "tools/gh/ui_grant.py:830"]
+  provenance = "minted"
   [[tool.mode]]
   name = "sweep"
   match = ["sweep"]
@@ -661,6 +677,7 @@ path = "tools/gh/ui_grant.py"
   guard_kind = "operator-grant"
   guard = "UI line: sweep posts only a hook-written pending plan entry whose stored target equals its key's (tools/gh/ui_grant.py:762)"
   cite = ["tools/gh/ui_grant.py:762", "tools/gh/ui_grant.py:947"]
+  provenance = "minted"
 
 [[tool]]
 path = "tools/gh/verification_report.py"
@@ -848,6 +865,7 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   binds_cite = "tools/lane/lane1_rebase.py:808-810"
   precheck_form = {strip = [], add = ["--check"], add_at = 0}
   bind_args = {origin_branch_sha = "#2", origin_main_sha = "main", git_dir = "#0"}
+  provenance = "no-body"
   receipt_writer = true
   prefix = false
   note = "a lease-guarded push; the worktree it removes is its own"
@@ -1025,6 +1043,7 @@ path = "tools/lane/ntfy.py"
   note = "one ntfy POST to the operator's reminder topic, at most one per lane-plus-key per hour"
   gap = "no hook or grant: any session can push to the operator's phone, bounded only by the per-lane-plus-key hourly limit"
   cite = ["tools/lane/ntfy.py:68", "tools/lane/ntfy.py:107"]
+  provenance = "operator-chat"
 
 [[tool]]
 path = "tools/lane/queue_resume_args.sh"
@@ -1197,6 +1216,7 @@ guard_kind = "hook"
 guard = "block_unchecked_push.py:118 (check_receipt.push_refusal), and check_receipt.py verify at pre-push (:203)"
 guard_note = "refuses a Tooling Exception branch with no check receipt; other pushes pass"
 replay_tool = "git-push"
+provenance = "no-body"
 validates = [
   {class = "receipt", cite = "tools/hooks/check_receipt.py:140"},
   {class = "receipt", cite = "tools/hooks/block_unchecked_push.py:118"},
@@ -1211,6 +1231,7 @@ read_shape = "none"
 guard_kind = "hook"
 guard = "batch_gate.py:50 (batch_auth.decide: allow on a live BATCH grant, else ask)"
 replay_tool = "gh-pr-merge"
+provenance = "no-body"
 validates = [
   {class = "receipt", cite = "tools/hooks/batch_auth.py:1363-1417"},
   {class = "receipt", cite = "tools/hooks/batch_gate.py:50"},
@@ -1225,6 +1246,7 @@ read_shape = "none"
 guard_kind = "hook"
 guard = "batch_gate.py:50 (batch_auth.decide asks on every close, batch_auth.py:1344-1353)"
 replay_tool = "gh-issue-close"
+provenance = {body = ["--comment", "-c"]}
 
 [[outside]]
 family = "gh"
@@ -1234,6 +1256,8 @@ read_shape = "gh-permitted"
 gap = "no guard on a gh write outside the named families"
 guard_note = "read shape is deny_advisory_subagent_gh_writes._gh_permitted (:321)"
 replay_tool = ["gh-api", "gh-pr-create", "gh-workflow-run", "gh-issue-list"]
+# harmonic-forge#1293 DJC 5: `-F`/`-f`/`--field`/`--raw-field` count only for `body=` and `title=`.
+provenance = {body = ["--body", "-b", "--body-file", "-F", "-f", "--field", "--raw-field", "--input", "--title", "-t"]}
 
 [[outside]]
 family = "curl, wget"
@@ -1241,6 +1265,7 @@ programs = ["curl", "wget"]
 class = "external-publish"
 read_shape = "flag-allowlist"
 gap = "no guard on an HTTP write"
+provenance = {body = ["-d", "--data", "--data-raw", "--data-binary"]}
   [outside.flags.curl]
   no_value = ["-s", "--silent", "-S", "--show-error", "-f", "--fail", "-L", "--location", "-i", "--include", "-I", "--head", "-v", "--verbose", "--compressed"]
   with_value = ["-o", "--output", "-m", "--max-time", "--connect-timeout", "--retry", "-w", "--write-out"]

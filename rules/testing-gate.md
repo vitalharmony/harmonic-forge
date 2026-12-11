@@ -101,6 +101,7 @@ for the UI-only variant.
 <!-- /R-0128 -->
 <!-- R-0405 -->
 A sweep, AE or ready-for-l3 is composed from this file and `l1_post.py`'s `LEAD_FIELDS`, with per-case evidence. It is never copied from a prior post or scratch file.
+Each case's evidence names the command it ran, on its own line in the item: ``Ran: `<command>` ``, matching a Bash call earlier in the session that exited 0, or the `carried forward, not re-run: <link>` form. A backgrounded call is not evidence (harmonic-forge#1293).
 <!-- /R-0405 -->
 <!-- R-0335 -->
    - **The sweep leads with its own summary block, above any evidence

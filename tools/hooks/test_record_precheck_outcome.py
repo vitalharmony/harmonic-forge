@@ -64,6 +64,13 @@ class Recorder(unittest.TestCase):
         self.assertEqual((post["tuid"], post["session"], post["fp"]),
                          (decision_row.digest(TUID), decision_row.digest(SESSION), "f" * 12))
 
+    def test_a_would_refuse_row_is_joined(self) -> None:
+        """harmonic-forge#1293 amendment item 4: a shadow would-refuse lets the
+        call run, so its run row joins the would-refuse row."""
+        self.gate_row(outcome="would-refuse")
+        rec.record(self.payload())
+        self.assertEqual(self.rows()[-1]["outcome"], "ran-ok")
+
     def _malformed_receipt(self, fp) -> None:
         bad = decision_row.row("allowed-receipt", tool="tools/gh/l1_post.py", mode="post",
                                klass="github-write", fp="f" * 64, sid=SESSION, tuid=TUID)

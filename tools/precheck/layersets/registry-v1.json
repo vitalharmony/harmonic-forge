@@ -66,18 +66,39 @@
     {
       "name": "provenance",
       "claims": [
-        "*|provenance"
+        "gh-api|provenance",
+        "gh-issue-close|provenance",
+        "gh-issue-list|provenance",
+        "gh-new-issue|provenance",
+        "gh-pr-create|provenance",
+        "gh-workflow-run|provenance",
+        "l1_post|provenance",
+        "l2_post|provenance",
+        "post-comment|provenance",
+        "post-lane-discussion|provenance"
       ],
       "claims_basis": "validated",
-      "module": null,
+      "module": "../provenance.py",
       "bar": {
         "replay": {
           "classes": [
             "provenance"
           ],
-          "min_share": 1.0
+          "min_share": 1.0,
+          "tools": [
+            "gh-api",
+            "gh-issue-close",
+            "gh-issue-list",
+            "gh-new-issue",
+            "gh-pr-create",
+            "gh-workflow-run",
+            "l1_post",
+            "l2_post",
+            "post-comment",
+            "post-lane-discussion"
+          ]
         },
-        "sample_max_refusals": null
+        "sample_max_refusals": 2
       }
     }
   ],

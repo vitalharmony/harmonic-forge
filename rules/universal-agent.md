@@ -37,7 +37,11 @@ harmonic-forge/rules/universal-*.md
 <!-- R-0386 -->
 A comment, run or PR ID cited in a post is fetched in the same command that
 builds the post, never recalled from memory (two invented comment IDs on
-2026-10-10; one wrong SHA on 2026-10-13).
+2026-10-10; one wrong SHA on 2026-10-13). `tools/precheck/provenance.py`
+checks it at the gate (harmonic-forge#1293): a publishing call's body must be
+readable and the call alone in its command, or it is refused; a value the body
+cites that no earlier tool output or operator text holds is recorded as a
+`would-refuse` (shadow) and does not yet refuse the post.
 <!-- /R-0386 -->
 
 ## VERIFICATION GATE (HARD REQUIREMENT)

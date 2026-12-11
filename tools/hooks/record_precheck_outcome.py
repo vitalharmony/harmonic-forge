@@ -27,7 +27,11 @@ from pathlib import Path
 EXIT_LINE = re.compile(r"^Exit code (-?\d+)$")
 #: The gate's per-call decisions a post-run row may join to.
 GATE_OUTCOMES = ("precheck", "allowed-receipt", "allowed-override", "refused",
-                 "guarded-elsewhere", "error")
+                 "guarded-elsewhere", "error",
+                 # harmonic-forge#1293: the provenance step's rows.
+                 "refused-provenance", "allowed-provenance", "allowed-provenance-override",
+                 # The shadow record (amendment item 4): the call proceeded, so its run joins it.
+                 "would-refuse")
 
 
 def exit_code(payload: dict) -> int | None:

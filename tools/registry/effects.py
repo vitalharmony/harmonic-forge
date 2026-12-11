@@ -80,8 +80,8 @@ OUTSIDE_MATCH_KEYS = {"any_token", "adjacent", "recognizer"}
 VALIDATES_KEYS = {"class", "cite"}
 #: harmonic-forge#1293 DJC 5: a `provenance` declaration is one of these words
 #: (no author body to check) or `{body = [flags]}` (the flags the body is read
-#: from). Optional until harmonic-forge#1293 makes it required on every mode and
-#: outside family at external-publish or above (harmonic-forge#1806).
+#: from). harmonic-forge#1806 added the key as optional; harmonic-forge#1293
+#: makes it required on every mode and outside family at external-publish or above.
 PROVENANCE_WORDS = ("minted", "no-body", "operator-chat")
 PROVENANCE_KEYS = {"body"}
 PUBLISH = "external-publish"
@@ -230,15 +230,16 @@ def _mode(raw, where: str, classes: set[str], roots: list[Path]) -> dict:
 
 def _provenance(entry: dict, where: str) -> None:
     """harmonic-forge#1293 DJC 5: an external-publish (or higher) mode or
-    outside family may declare where its body is; a lower one declares nothing.
-    Optional until harmonic-forge#1293 refuses a missing declaration
-    (harmonic-forge#1806); a present one is checked with #1293's grammar now."""
+    outside family declares where its body is; a lower one declares nothing.
+    harmonic-forge#1806 accepted an absent key so HRSE2 could declare first;
+    a missing declaration now refuses, so a new publish mode cannot go unchecked."""
     if RANK[entry["class"]] < RANK[PUBLISH]:
         if "provenance" in entry:
             raise RegistryError(f"{where}: provenance belongs to an {PUBLISH} mode or above")
         return
     if "provenance" not in entry:
-        return
+        raise RegistryError(f"{where}: an {PUBLISH} mode or above needs provenance "
+                            f"({', '.join(PROVENANCE_WORDS)} or {{body = [flags]}}; harmonic-forge#1293)")
     value = entry["provenance"]
     if isinstance(value, str):
         if value not in PROVENANCE_WORDS:
@@ -780,12 +781,51 @@ def layerset(registry: dict | None = None, design: Path = DESIGN_LAYER_SET) -> d
             "bar": bar}
 
 
+#: harmonic-forge#1293 DJC 1(d), re-measured under the P7 ruling
+#: (issuecomment-7568738661): the structural rules' refusals the command
+#: sample may hold. The posts bar (DJC 1(b)) moved to the follow-up with the
+#: posts join (handoff amendment item 6): this layer adds no bar key.
+PROVENANCE_SAMPLE_MAX = 2
+
+
+def provenance_covered_tools(registry: dict) -> list[str]:
+    """The replay-tool aliases of every mode and outside family whose body the
+    provenance check reads (`provenance = {body = [...]}`): the provenance
+    layer's claims and its replay bar's scope (DJC 1(a)). A minted, no-body or
+    operator-chat declaration covers nothing, so its slips stay UNCOVERED."""
+    scope = {name for t in registry["tools"] for m in t["modes"]
+             if isinstance(m.get("provenance"), dict) for name in t["replay_tools"]}
+    scope |= {name for o in registry["outside"] if isinstance(o.get("provenance"), dict)
+              for name in o["replay_tools"]}
+    return sorted(scope)
+
+
+def provenance_layer(registry: dict | None = None, design: Path = DESIGN_LAYER_SET) -> dict:
+    """The provenance layer (harmonic-forge#1293): design-v1's provenance bar,
+    its claims generated per covered tool (never `*|provenance`, which would
+    hand it every provenance slip and hold by definition), the module, and the
+    command-sample bar."""
+    registry = registry if registry is not None else load()
+    layer = next(layer for layer in json.loads(design.read_text(encoding="utf-8"))["layers"]
+                 if layer["name"] == "provenance")
+    tools = provenance_covered_tools(registry)
+    bar = json.loads(json.dumps(layer["bar"]))
+    bar["replay"]["tools"] = tools
+    bar["sample_max_refusals"] = PROVENANCE_SAMPLE_MAX
+    return {"name": "provenance", "claims": [f"{tool}|provenance" for tool in tools],
+            "claims_basis": "validated", "module": "../provenance.py", "bar": bar}
+
+
 def layer_set_document(registry: dict | None = None, design: Path = DESIGN_LAYER_SET) -> str:
     """registry-v1.json: design-v1 with its gate layer replaced, at the same
-    index, by the registry layer."""
+    index, by the registry layer, and its provenance layer by the generated
+    one (harmonic-forge#1293)."""
+    registry = registry if registry is not None else load()
     document = json.loads(design.read_text(encoding="utf-8"))
     index = next(i for i, layer in enumerate(document["layers"]) if layer["name"] == "gate")
     document["layers"][index] = layerset(registry, design)
+    index = next(i for i, layer in enumerate(document["layers"]) if layer["name"] == "provenance")
+    document["layers"][index] = provenance_layer(registry, design)
     return json.dumps(document, indent=2) + "\n"
 
 

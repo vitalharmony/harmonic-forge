@@ -235,6 +235,7 @@ class TestUnmatchedCall(unittest.TestCase):
     class = "{high}"
     gap = "g"
     cite = ["tools/gh/t.py:1"]
+    provenance = "no-body"
     [[tool.mode]]
     name = "mid"
     match = ["mid"]
@@ -327,6 +328,35 @@ class TestSchema(unittest.TestCase):
         self.refuses(self.BASE_MODE + 'class = "read"\n' + self.BASE_MODE.replace('"m"', '"n"').replace(
             "[]", '["x"]') + 'class = "read"\n', "must be last")
 
+    def test_a_publish_mode_without_provenance_refuses(self):
+        """harmonic-forge#1293 kill check 15: DJC 5's declaration is required."""
+        self.refuses(self.BASE_MODE + 'class = "external-publish"\ngap = "g"\n', "needs provenance")
+        self.refuses(self.BASE_MODE + 'class = "irreversible"\ngap = "g"\n', "needs provenance")
+
+    def test_provenance_values_are_validated(self):
+        mode = self.BASE_MODE + 'class = "external-publish"\ngap = "g"\n'
+        self.refuses(mode + 'provenance = "posted"\n', "is not one of")
+        self.refuses(mode + 'provenance = {body = []}\n', "non-empty list")
+        self.refuses(mode + 'provenance = {body = ["file"]}\n', "option flags")
+        self.refuses(mode + 'provenance = {file = ["--file"]}\n', "unknown key")
+        self.refuses(self.BASE_MODE + 'class = "shared-state"\ngap = "g"\nprovenance = "minted"\n',
+                     "belongs to an external-publish")
+        for value in ('"minted"', '"no-body"', '"operator-chat"', '{body = ["--file", "-b"]}'):
+            fx = fixture(tool(mode + f"provenance = {value}\n"))
+            self.addCleanup(fx.close)
+            self.assertIn("provenance", fx.load()["tools"][0]["modes"][0])
+
+    def test_every_forge_publish_mode_declares_provenance(self):
+        rank = effects.RANK["external-publish"]
+        entries = [m for t in REGISTRY["tools"] for m in t["modes"] if effects.RANK[m["class"]] >= rank]
+        entries += [o for o in REGISTRY["outside"] if effects.RANK[o["class"]] >= rank]
+        self.assertTrue(entries)
+        for entry in entries:
+            self.assertIn("provenance", entry)
+        self.assertEqual(effects.provenance_covered_tools(REGISTRY),
+                         ["gh-api", "gh-issue-close", "gh-issue-list", "gh-new-issue", "gh-pr-create",
+                          "gh-workflow-run", "l1_post", "l2_post", "post-comment", "post-lane-discussion"])
+
     def test_citation_past_end_refuses(self):
         self.refuses(self.BASE_MODE.replace(":1", ":99") + 'class = "read"\n', "past the end")
 
@@ -410,7 +440,8 @@ PUBLISH_MODE = ('[[tool.mode]]\nname = "m"\nmatch = []\nclass = "external-publis
 
 
 class TestProvenance(unittest.TestCase):
-    """harmonic-forge#1806: provenance is optional, and a present one is checked with #1293's grammar."""
+    """harmonic-forge#1806 added provenance with #1293's grammar; harmonic-forge#1293
+    makes it required at external-publish and above (handoff amendment item 10)."""
 
     def load_mode(self, extra: str, cls: str = "external-publish"):
         mode = PUBLISH_MODE.format(cite="tools/gh/t.py:1").replace('"external-publish"', f'"{cls}"')
@@ -432,8 +463,10 @@ class TestProvenance(unittest.TestCase):
     def mode(self, registry):
         return effects.resolve_mode(registry, "tools/gh/t.py", [])
 
-    def test_absent_provenance_loads(self):
-        self.assertNotIn("provenance", self.mode(self.load_mode("")))
+    def test_absent_provenance_refuses(self):
+        # #1806 accepted an absent key; #1293 refuses it (kill check 15's mechanism).
+        self.assertIn("needs provenance", self.refusal(""))
+        self.assertIn("needs provenance", self.refusal("", cls="irreversible"))
 
     def test_each_word_loads(self):
         for word in effects.PROVENANCE_WORDS:
@@ -481,9 +514,13 @@ class TestProvenance(unittest.TestCase):
             self.load_outside("shared-state", 'provenance = "minted"\n')
         self.assert_message(str(caught.exception), BELOW_PUBLISH)
 
-    def test_shipped_registry_declares_none(self):
-        self.assertFalse([m for t in REGISTRY["tools"] for m in t["modes"] if "provenance" in m])
-        self.assertFalse([o for o in REGISTRY["outside"] if "provenance" in o])
+    def test_shipped_registry_declares_every_publish_entry(self):
+        # #1806 shipped none; #1293 declares every one (test_every_forge_publish_mode_declares_provenance).
+        rank = effects.RANK[effects.PUBLISH]
+        self.assertFalse([m["name"] for t in REGISTRY["tools"] for m in t["modes"]
+                          if effects.RANK[m["class"]] >= rank and "provenance" not in m])
+        self.assertFalse([o["family"] for o in REGISTRY["outside"]
+                          if effects.RANK[o["class"]] >= rank and "provenance" not in o])
 
 
 class TestExtension(unittest.TestCase):
@@ -526,9 +563,11 @@ class TestExtension(unittest.TestCase):
         mode = effects.resolve_mode(effects.load(root), "scripts/gate.py", [])
         self.assertEqual(mode["provenance"], {"body": ["--file"]})
 
-    def test_extension_publish_mode_without_provenance_loads(self):
+    def test_extension_publish_mode_without_provenance_refuses(self):
+        # #1806 loaded it so hrse#3049 could declare first; #1293 refuses it.
         root = self.repo(tool(PUBLISH_MODE.format(cite="scripts/gate.py:1"), path="scripts/gate.py"))
-        self.assertNotIn("provenance", effects.resolve_mode(effects.load(root), "scripts/gate.py", []))
+        with self.assertRaisesRegex(effects.RegistryError, "needs provenance"):
+            effects.load(root)
 
     def test_outside_table_refuses(self):
         root = self.repo('[[outside]]\nfamily = "rm"\nprograms = ["rm"]\nclass = "irreversible"\n'
@@ -568,8 +607,14 @@ class TestGenerated(unittest.TestCase):
         design_bar["replay"]["tools"] = effects.gated_replay_tools(REGISTRY)
         self.assertEqual(layer["bar"], design_bar)
         for other in document["layers"]:
-            if other["name"] != "registry":
+            if other["name"] not in ("registry", "provenance"):
                 self.assertNotIn("tools", other["bar"]["replay"] or {})
+        # harmonic-forge#1293: the provenance layer is generated from the registry too.
+        provenance = next(lay for lay in document["layers"] if lay["name"] == "provenance")
+        self.assertEqual(provenance, effects.provenance_layer(REGISTRY))
+        # Handoff amendment items 6-7: the command-sample bar stays 2 and no bar key is added.
+        self.assertEqual(sorted(provenance["bar"]), ["replay", "sample_max_refusals"])
+        self.assertEqual(provenance["bar"]["sample_max_refusals"], 2)
         self.assertEqual([lay["name"] for lay in parsed["layers"]], ["lint", "registry", "provenance"])
         cited = {f"{tool}|{klass}" for tool, klass, cite in effects.claims(REGISTRY) if cite}
         for claim in layer["claims"]:
