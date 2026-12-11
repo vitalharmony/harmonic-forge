@@ -424,7 +424,8 @@ def panel_size(reasons: list[str], tier: str | None, lines: int | None = None,
         return TIER_PANEL["fast"], f"small fast diff ({lines} lines), no flagged path: 1 refuter"
     if tier in TIER_PANEL:
         return TIER_PANEL[tier], f"Tier {tier}"
-    # An unset Tier is not an error (population is lazy, per planning.md), but
+    # An unset Tier is not an error (population is lazy, per HRSE2's planning
+    # rules (R-0268–R-0274)), but
     # it is also not a reason to skip: default to the middle, because the cheap
     # direction to be wrong is one refuter too many.
     return TIER_PANEL["standard"], "Tier unset — defaulting to standard"

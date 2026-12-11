@@ -1500,9 +1500,10 @@ more of its mechanisms each touch a high-blast surface as
   bundles, not single mechanisms.
 - It applies at filing. An issue already filed is re-split only on the operator's
   word.
-- HRSE2's `.claude/rules/planning.md` 13-point decomposition threshold still
+- The 13-point decomposition threshold in HRSE2's planning rules (R-0268–R-0274,
+  `.claude/skills/lane1-gate/SKILL.md` § Estimation and decomposition) still
   applies to all issues; this rule is narrower and earlier (Tooling Exception
-  only, from 8 points). planning.md's three exceptions (research spike,
+  only, from 8 points). Those rules' three exceptions (research spike,
   production fire, single-line fix) do not carry over here; only the operator's
   override does.
 
@@ -1518,9 +1519,10 @@ authorization path.
 (harmonic-forge#856). Any mechanism that mints, relaxes or bypasses an
 authorization is filed as its own issue at any Tier, carries board Tier `deep`
 whatever its point estimate, and runs `preclose-check` with `--tier deep`.
-This Tier overrides HRSE2 `.claude/rules/planning.md`'s point-to-Tier table for
-such an issue. That table is a default mapping from points, and planning.md
-itself calls Tier "a model-routing signal, not a forecast" whose one live
+This Tier overrides the point-to-Tier table in HRSE2's planning rules
+(R-0268–R-0274, `.claude/skills/lane1-gate/SKILL.md` § Estimation and
+decomposition) for such an issue. That table is a default mapping from points,
+and those rules themselves call Tier "a model-routing signal, not a forecast" whose one live
 consumer is the model-tier gate, so routing an authorization mechanism to `deep`
 at a low point count uses the field as designed. The free-text estimate still
 records the actual points, and a lane session on the issue needs the high-tier

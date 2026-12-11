@@ -1896,8 +1896,9 @@ def read_board_fields(repo: str, owner: str, number: str, issue: int,
 
 def validate_board_fields_set(repo: str, issue: int) -> None:
     """a private-repo incident: a handoff must not post if the target issue's board
-    Tier field is unset (harmonic-forge#257 — was Estimate) -- .claude/rules/planning.md already requires
-    it in prose, but harmonic-forge#202's model-tier gate silently no-ops
+    Tier field is unset (harmonic-forge#257 — was Estimate) -- HRSE2's planning rules (R-0268–R-0274,
+    .claude/skills/lane1-gate/SKILL.md § Estimation and decomposition) already
+    require it in prose, but harmonic-forge#202's model-tier gate silently no-ops
     without it (a missing estimate reads identically to "below 8 points").
     Found live 2026-08-09: a private-repo incident and a private-repo incident both had handoffs posted
     with a stated point estimate that was never written to the board.
@@ -1926,7 +1927,7 @@ def validate_board_fields_set(repo: str, issue: int) -> None:
     flags = " ".join(f"--{name.lower()} <{name}>" for name in missing)
     fail(
         f"{repo}#{issue} has no board {', '.join(missing)} set on project {owner}#{number} -- "
-        "required before a handoff can post (.claude/rules/planning.md; hrse "
+        "required before a handoff can post (HRSE2's planning rules R-0268–R-0274, .claude/skills/lane1-gate/SKILL.md § Estimation and decomposition; hrse "
         "docs/BOARD-FIELDS.md; harmonic-forge#202's model-tier gate silently "
         "no-ops without a Tier). Set them with:\n"
         f"  python3 ~/harmonic-forge/tools/gh/board_fields.py set --repo {repo} --issue {issue} {flags}\n"

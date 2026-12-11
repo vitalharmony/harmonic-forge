@@ -1656,7 +1656,8 @@ class TestFindRetiredCitations(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_estimate_free_text_line_does_not_warn(self):
-        # planning.md requires every issue to state a free-text estimate.
+        # HRSE2's planning rules (R-0268–R-0274) require every issue to state
+        # a free-text estimate.
         # That line is never backtick-quoted, so it must be silent by
         # construction, not by a special case in the matcher.
         hits = gh_issue.find_retired_citations(
