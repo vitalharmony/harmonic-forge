@@ -287,17 +287,17 @@ class Build(_Tmp):
                 self.assertNotIn("HOME", handler["command"])
                 self.assertIn("@FORGE_ROOT@/tools/hooks/", handler["command"])
 
-    def test_the_core_set_holds_50_entries(self):
+    def test_the_core_set_holds_51_entries(self):
         # +1: TaskCreate tasklist_hold (harmonic-forge#1477); +1: UserPromptSubmit
         # surface_dry_run_failures (harmonic-forge#1544); -9: the operator
         # overlay (harmonic-forge#1525); +1: PreToolUse worktree_busy_guard
         # (harmonic-forge#1560); +1: SessionStart tmp_pressure_notice
         # (harmonic-forge#1656); +1: UserPromptSubmit grant_reference
-        # (harmonic-forge#1775)
-        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 50)
+        # (harmonic-forge#1775); +1: UserPromptSubmit prompt_marker (harmonic-forge#1770)
+        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 51)
 
-    def test_the_effective_operator_set_holds_59_entries(self):
-        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 59)
+    def test_the_effective_operator_set_holds_60_entries(self):
+        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 60)
 
 
 PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 30, SET_FILE: 29, OVERLAY_FILE: 3}
@@ -864,11 +864,13 @@ class Overlay(_Tmp):
         data = _effective()
         # harmonic-forge#1560 adds exactly one PreToolUse row, worktree_busy_guard,
         # harmonic-forge#1656 one SessionStart row, tmp_pressure_notice, and
-        # harmonic-forge#1775 one UserPromptSubmit row, grant_reference, after
+        # harmonic-forge#1775 one UserPromptSubmit row, grant_reference, and
+        # harmonic-forge#1770 one UserPromptSubmit row, prompt_marker, after
         # f61ac37; every other handler is f61ac37's.
         added = [t for t in _tuples(data) if "worktree_busy_guard.py" in t[2]
-                 or "tmp_pressure_notice.py" in t[2] or "grant_reference.py" in t[2]]
-        self.assertEqual(sorted(t[0] for t in added), ["PreToolUse", "SessionStart", "UserPromptSubmit"])
+                 or "tmp_pressure_notice.py" in t[2] or "grant_reference.py" in t[2]
+                 or "prompt_marker.py" in t[2]]
+        self.assertEqual(sorted(t[0] for t in added), ["PreToolUse", "SessionStart", "UserPromptSubmit", "UserPromptSubmit"])
         self.assertEqual([t for t in _tuples(data) if t not in added],
                          sorted(want["handlers"], key=_tuple_key))
         self.assertEqual(sorted(data["lane_only"]), want["lane_only"])
@@ -1019,7 +1021,7 @@ class Overlay(_Tmp):
         proc = self.cli("build", "--set", str(SET_FILE))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(_named(json.loads(proc.stdout)) & SIX, SIX)
-        self.assertIn("50 core + 9 operator", proc.stderr)
+        self.assertIn("51 core + 9 operator", proc.stderr)
         self.assertIn(str(config), proc.stderr)
 
 

@@ -239,8 +239,10 @@ def refusals_dir() -> Path:
 
 def log(outcome: str, *, tool: str | None = None, mode: str | None = None, klass: str | None = None,
         fp: str | None = None, sid: str = "", now: float | None = None, tuid: str | None = None,
-        exit: int | None = None, reason: str | None = None) -> None:
-    decision_row.record_gate(receipts.store_dir(), decision_row.row(
+        exit: int | None = None, reason: str | None = None) -> int | None:
+    """Record one gate row; the end offset of its line in `decisions.jsonl`
+    (harmonic-forge#1770), or None when it was not written whole."""
+    return decision_row.record_gate(receipts.store_dir(), decision_row.row(
         outcome, tool=tool, mode=mode, klass=klass, fp=fp, sid=sid, tuid=tuid, exit=exit,
         reason=reason, now=now))
 
@@ -295,7 +297,15 @@ def _decide_call(call: _Call, sid: str, cwd: str, deadline: float, *, store: boo
     ts = time.time()
     rid = refusal_id(sid, call.tool, mode, fp, ts)
     write_refusal(rid, sid, _issue_key(call.argv), call, mode, fp, ts)
-    log("refused", tool=call.tool["path"], mode=mode["name"], klass=mode["class"], fp=fp, sid=sid, tuid=tuid)
+    end = log("refused", tool=call.tool["path"], mode=mode["name"], klass=mode["class"], fp=fp, sid=sid,
+              tuid=tuid)
+    # harmonic-forge#1770: shadow denial budget, read back from this refusal's
+    # own row. Never changes the refusal: a raise reaching the outer `except`
+    # below would turn it into an allow.
+    with contextlib.suppress(Exception):
+        import budget  # noqa: PLC0415
+        budget.shadow_check(receipts.store_dir(), sid, call.tool["path"], mode["name"], mode["class"],
+                            end=end)
     return refusal_text(call, mode, fp, rid)
 
 

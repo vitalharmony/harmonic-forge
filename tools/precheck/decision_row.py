@@ -27,6 +27,27 @@ def digest(value: str | None) -> str | None:
     return hashlib.sha256(value.encode()).hexdigest()[:16] if value else None
 
 
+#: A log line whose content is longer than this is skipped unparsed
+#: (harmonic-forge#1448 pass 2). One limit for every reader: `gate_report`'s
+#: whole-log read and `budget`'s backward scan (harmonic-forge#1770 reforge
+#: pass 1 #13).
+LINE_MAX_BYTES = 64 * 1024
+
+
+def parse_line(line: bytes) -> object:
+    """One log line as JSON, the same way for every reader: a trailing newline
+    dropped, content over LINE_MAX_BYTES skipped, invalid UTF-8 replaced, and
+    anything that does not parse returned as None, never raised."""
+    if line.endswith(b"\n"):
+        line = line[:-1]
+    if len(line) > LINE_MAX_BYTES:
+        return None
+    try:
+        return json.loads(line.decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001 -- RecursionError, MemoryError: a bad line is skipped
+        return None
+
+
 def row(outcome: str, *, tool: str | None = None, mode: str | None = None, klass: str | None = None,
         fp: str | None = None, sid: str = "", tuid: str | None = None, exit: int | None = None,
         reason: str | None = None, now: float | None = None, hashed: bool = False,
@@ -44,12 +65,35 @@ def row(outcome: str, *, tool: str | None = None, mode: str | None = None, klass
     return out
 
 
-def append(path: Path, data: dict) -> None:
-    """Append one row; a store problem is never surfaced."""
+def append(path: Path, data: dict, *, regular_only: bool = False) -> int | None:
+    """Append one row; a store problem is never surfaced.
+
+    Returns the file offset just past the row written, or None when nothing
+    was written whole (harmonic-forge#1770 reforge). The row goes out in one
+    `O_APPEND` write and the offset is read from the same descriptor with
+    `lseek`, so a reader can start exactly at this row and never see a row
+    another writer appended after it.
+
+    `regular_only`: open non-blocking and never following a symlink, then
+    `fstat` the open handle and write only to a regular file, so a FIFO at
+    the path neither blocks nor receives the row (the prompt marker,
+    harmonic-forge#1770)."""
+    line = (json.dumps(data, sort_keys=True) + "\n").encode("utf-8")
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+    if regular_only:
+        flags |= os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(data, sort_keys=True) + "\n")
+        fd = os.open(path, flags, 0o666)
+        try:
+            if regular_only and not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            if os.write(fd, line) != len(line):
+                return None
+            return os.lseek(fd, 0, os.SEEK_CUR)
+        finally:
+            os.close(fd)
+    return None
 
 
 #: Call files older than this are pruned by the recorder.
@@ -71,7 +115,11 @@ def read_call(path: Path) -> dict | None:
     """A call file's row, or None for a file that is absent, oversized, not a
     regular file, or unreadable for any reason (a 10,000-deep nest raises
     RecursionError). Used by the recorder only, never by the gate: the gate path
-    does no reads (sticky-wicket F1448 epoch 2). The size is checked with lstat
+    does no reads of call files (sticky-wicket F1448 epoch 2). Its one read
+    is `budget.shadow_check`'s bounded backward read of `decisions.jsonl`
+    from its own refusal row's end offset, on a refusal only
+    (harmonic-forge#1770): F1448's hazard was an unbounded scan on every
+    Bash call, and that read is capped in bytes and time. The size is checked with lstat
     before any open; the read is a single bounded `os.read`, non-blocking and
     never following a symlink, so a planted FIFO or huge file never blocks."""
     try:
@@ -123,10 +171,12 @@ def write_call(store: Path, data: dict) -> None:
                 os.unlink(tmp)
 
 
-def record_gate(store: Path, data: dict) -> None:
-    """A gate decision: one log row plus its per-call file. Never raises OSError."""
-    append(store / "decisions.jsonl", data)
+def record_gate(store: Path, data: dict) -> int | None:
+    """A gate decision: one log row plus its per-call file. Never raises
+    OSError. Returns `append`'s end offset for the row."""
+    end = append(store / "decisions.jsonl", data)
     write_call(store, data)
+    return end
 
 
 def prune_calls(store: Path, now: float | None = None) -> None:
