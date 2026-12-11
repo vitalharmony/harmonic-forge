@@ -1444,6 +1444,20 @@ class RecordedOnlyCandidateCarryForwardTests(unittest.TestCase):
         self.assertFalse([l for l in lines if "left-queue" in l],
                          f"a checked-but-unread issue must not retract: {lines!r}")
 
+    def test_fetch_failed_drops_checked_closed_marked_issue(self):
+        """harmonic-forge#1834 preclose pass 1: a checked issue whose read came
+        back closed lands in neither `read` nor `retired`; when another
+        issue's read fails, the closed-mark exit still drops it and emits the
+        retraction line, as the success branch does."""
+        last = {("vitalharmony/hrse", 1600): "ready-for-l3"}
+        queue, lines, ok = self._fetch_failed_cycle(
+            last, {("vitalharmony/hrse", 1600), ("vitalharmony/hrse", 1601)},
+            recorded_only=False, closed=True)
+        self.assertEqual(ok, set())
+        self.assertNotIn(("vitalharmony/hrse", 1600), queue,
+                         "a checked closed-marked issue must not ride a failed read forward")
+        self.assertIn("vitalharmony/hrse#1600 left-queue-for-l3", lines)
+
 
 class CommentWatchCycleTests(unittest.TestCase):
     """harmonic-forge#599 preclose finding: every behavior AC1/AC3/AC4/AC6 name
@@ -4350,9 +4364,10 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         archived.assert_not_called()
 
     def test_a_closed_issue_carried_forward_by_a_failed_cycle_leaves_a_mixed_source_queue(self):
-        # Post-verdict: a failed cycle marks the closed issue and carries the
-        # repo's prior queue forward. The next successful cycle no longer has
-        # the pair as a candidate; it must still drop it, not carry it again.
+        # Post-verdict: a failed cycle marks the closed issue. harmonic-forge#1834
+        # preclose pass 1: the closed mark drops it on that same failed cycle,
+        # checked or not, with its retraction line -- it is not carried forward
+        # to wait for the next successful cycle.
         self._write(23)
         self._write(24)
         prior = {(self.REPO, 23): "handoff owes=implement"}
@@ -4362,19 +4377,20 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         when = dt.datetime(2026, 10, 2, tzinfo=dt.timezone.utc)
         with patch("watch_lane_posts._issue_meta", side_effect=meta), \
              patch("watch_lane_posts._fetch_all_comments", return_value=None):
-            queue, _lines, ok = watch_lane_posts.queue_cycle([self.REPO], "l2", prior, "t",
+            queue, lines, ok = watch_lane_posts.queue_cycle([self.REPO], "l2", prior, "t",
                                             candidate_pairs={(self.REPO, 23), (self.REPO, 24)},
                                             store_read_at=when)
         self.assertEqual(ok, set())
-        self.assertIn((self.REPO, 23), queue)  # carried forward on the failed cycle
+        self.assertNotIn((self.REPO, 23), queue)  # dropped on the failed cycle
+        self.assertIn(f"{self.REPO}#23 left-queue-for-l2", lines)
         with patch("watch_lane_posts._issue_meta", side_effect=meta), \
              patch("watch_lane_posts._fetch_all_comments", return_value=[]):
-            queue2, lines, ok2 = watch_lane_posts.queue_cycle([self.REPO], "l2", queue, "t",
+            queue2, lines2, ok2 = watch_lane_posts.queue_cycle([self.REPO], "l2", queue, "t",
                                              candidate_pairs={(self.REPO, 24)},
                                              recorded_only=False, store_read_at=when)
         self.assertEqual(ok2, {self.REPO})
         self.assertNotIn((self.REPO, 23), queue2)
-        self.assertIn(f"{self.REPO}#23 left-queue-for-l2", lines)
+        self.assertFalse([l for l in lines2 if "#23 " in l])  # retracted once, not again
 
     def test_a_failed_mark_is_logged(self):
         path = self._write(21)

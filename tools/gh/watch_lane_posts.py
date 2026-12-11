@@ -3063,11 +3063,13 @@ def queue_cycle(
             for issue, marker in unread.items():
                 if issue in retired:
                     continue
-                if issue not in checked and (  # `checked` is always a set here (:3041)
-                        recorded_only or belt_candidates.closed_marked(repo, issue)):
+                if ((issue not in checked and recorded_only)  # `checked` is a set here (:3041)
+                        or belt_candidates.closed_marked(repo, issue)):
                     # harmonic-forge#1834: the success branch's two exits (:3111-3117) apply
                     # to a carried-forward issue too; retired_pairs makes the retraction
-                    # pass emit its line, since this repo is not in ok_repos.
+                    # pass emit its line, since this repo is not in ok_repos. The
+                    # closed-mark exit applies checked or not: a checked issue read as
+                    # closed lands in neither `read` nor `retired` (preclose pass 1).
                     retired_pairs.add((repo, issue))
                     continue
                 queue[(repo, issue)] = marker
