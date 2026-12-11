@@ -420,6 +420,13 @@ _TICK_THREADS: dict[tuple[str, int], list[dict]] = {}
 #: each reach the same short thread in one tick; the read is still retried by
 #: each, but the stderr note is printed once.
 _TICK_SHORT_NOTED: set[tuple[str, int]] = set()
+#: harmonic-forge#1831: consecutive ticks each issue's thread read was held short,
+#: and the issues whose current hold episode already printed its stdout line. A
+#: complete read of the issue's thread ends the episode (pops both). Deliberately
+#: NOT cleared by `_reset_tick_reads`/`_end_tick_reads`: they count across ticks.
+_SHORT_STREAK: dict[tuple[str, int], int] = {}
+_SHORT_ANNOUNCED: set[tuple[str, int]] = set()
+_SHORT_STREAK_N = 3
 #: Off until the tick loop starts a tick: a caller outside the loop (a test,
 #: another module) never gets a cached read.
 _TICK_READS_ON = False
@@ -1684,6 +1691,20 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
                     print(f"[watch_lane_posts] {repo}#{issue}: thread read short after retry "
                           f"({len(comments)} of {count}); holding this tick", file=sys.stderr)
                 if _TICK_READS_ON:
+                    if (repo, issue) not in _TICK_SHORT_NOTED:
+                        # harmonic-forge#1831: the first held read of this issue this
+                        # tick advances its streak; at N, one stdout line per episode.
+                        streak = _SHORT_STREAK.get((repo, issue), 0) + 1
+                        _SHORT_STREAK[(repo, issue)] = streak
+                        if streak >= _SHORT_STREAK_N and (repo, issue) not in _SHORT_ANNOUNCED:
+                            _SHORT_ANNOUNCED.add((repo, issue))
+                            try:
+                                print(f"operator-owed: belt-thread-held {repo}#{issue} thread read "
+                                      f"short on {streak} consecutive ticks ({len(comments)} of "
+                                      f"{count}); its posts are not emitted until a complete read "
+                                      "(harmonic-forge#1831)", flush=True)
+                            except (OSError, ValueError):
+                                pass
                     _TICK_SHORT_NOTED.add((repo, issue))
                 return None
     if comments is not None and not _same_thread_again(repo, issue, comments):
@@ -1693,6 +1714,10 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
         print(f"[watch_lane_posts] {repo}#{issue}: thread moved during its read "
               f"({len(comments)} comments, second pass differs); holding this tick", file=sys.stderr)
         return None
+    if comments is not None:
+        # harmonic-forge#1831: a complete read ends any hold episode.
+        _SHORT_STREAK.pop((repo, issue), None)
+        _SHORT_ANNOUNCED.discard((repo, issue))
     if comments is not None and _TICK_READS_ON:
         _TICK_THREADS[(repo, issue)] = comments
     return comments
