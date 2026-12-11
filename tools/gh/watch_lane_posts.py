@@ -1571,12 +1571,16 @@ def _read_issue_meta(repo: str, issue: int) -> tuple[str | None, set[str] | None
 def _fail_may_reach(repo: str, issue: int, lane: str) -> bool:
     """Whether a FAIL on `issue` may wake `lane`: never for a missing issue
     (harmonic-forge#866, nothing to fix), nor for an epic or a Lane-1-owned
-    Tooling Exception issue (`queue_qualifiers`); an unreadable label set fails
-    open, as `discover_queue` does."""
+    Tooling Exception issue (`queue_qualifiers`). An unreadable label set fails
+    open for l1, as `discover_queue` does, and closed for l2/l3
+    (harmonic-forge#1828 AC2): it cannot rule out a Lane-1-owned Tooling
+    Exception issue."""
     # The milestone is ignored here on purpose (harmonic-forge#952): a FAIL on
     # an in-flight branch must reach its lane whatever the release.
     state, labels, *_ = _issue_meta(repo, issue)
     if state == "missing":
+        return False
+    if labels is None and lane in ("l2", "l3"):
         return False
     return not (labels is not None and labels & set(queue_qualifiers(repo, lane)))
 
@@ -1854,6 +1858,21 @@ def discover_queue(repo: str, lane: str,
         milestone = rest[0] if rest else None
         if state in _TERMINAL_STATES:
             retire(issue, state)
+            continue
+        if labels is None and lane in ("l2", "l3"):
+            # harmonic-forge#1828 AC1/AC4: an unreadable label set cannot show
+            # the `tooling-exception` exclusion below, and a Lane 1 Tooling
+            # Exception issue must never be handed to Lane 2 or 3, so the
+            # candidate is held this cycle and retried on the next. Copies the
+            # comment-fetch-failure branch, never a plain `continue`: an issue
+            # absent from `failed_issues` would land in `read_out` with no
+            # marker and be retracted with a stdout `left-queue-for-<lane>`.
+            # Lane 1's own queue keeps failing open, so a read outage never
+            # hides Lane 1's work.
+            print(f"[watch_lane_posts] {repo}#{issue}: labels unreadable; "
+                  f"not queued to {lane} this cycle", file=sys.stderr)
+            fetch_failed = True
+            failed_issues.add(issue)
             continue
         if labels is not None and labels & excluded:
             # `queue_qualifiers`' filter, restored per-issue (harmonic-forge#686

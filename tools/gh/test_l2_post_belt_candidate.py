@@ -5,6 +5,8 @@ function exists somewhere in the module."
 
 Run: python3 tools/gh/test_l2_post_belt_candidate.py
 """
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -85,6 +87,62 @@ class L2PostFindingDoesNotRecordTests(unittest.TestCase):
             self.assertIn(("vitalharmony/hrse", 1921), candidates,
                            "a finding posted on top of a ready-for-l3 must not "
                            "evict it from the candidate store")
+
+
+class L2PostBlockedTaskListMarkerTests(unittest.TestCase):
+    """harmonic-forge#1828 AC5: an `L2B` on a Lane-1-owned Tooling Exception issue
+    records no task-list marker (R-0413 would hold it until the issue closes).
+    Every other kind, every other issue, and a failed label read record as before."""
+
+    def _run(self, kind: str, gh_result=None, gh_error=None):
+        argv = [
+            "l2_post.py", "post", "--repo", "vitalharmony/harmonic-forge", "--issue", "1690",
+            "--kind", kind, "--status", "s", "--change", "c", "--next", "n",
+            "--receipts", "[]", "--narrative-file", "/dev/null",
+        ]
+        gh = unittest.mock.Mock(return_value=gh_result, side_effect=gh_error)
+        with unittest.mock.patch.object(sys, "argv", argv), \
+             unittest.mock.patch.object(lp, "apply_project_identity"), \
+             unittest.mock.patch.object(lp, "lock_blocks", return_value=False), \
+             unittest.mock.patch.object(lp, "load_receipts", return_value=[]), \
+             unittest.mock.patch.object(lp, "post", return_value={"comment_id": 1, "url": "u"}), \
+             unittest.mock.patch.object(lp, "_record_attrib"), \
+             unittest.mock.patch.object(lp.afk_toggle, "record_lane_action"), \
+             unittest.mock.patch.object(lp.belt_candidates, "record_candidate"), \
+             unittest.mock.patch.object(lp, "_gh_api", gh), \
+             unittest.mock.patch.object(lp.tasklist_owed, "record_post") as record:
+            lp.main()
+        return record, gh
+
+    @staticmethod
+    def _issue(*labels: str, returncode: int = 0):
+        body = json.dumps({"labels": [{"name": name} for name in labels]})
+        return subprocess.CompletedProcess(["gh"], returncode, stdout=body, stderr="")
+
+    def test_a_blocked_post_on_a_tooling_exception_issue_records_no_marker(self):
+        record, gh = self._run("blocked", self._issue("tooling-exception", "tooling"))
+        record.assert_not_called()
+        gh.assert_called_once_with("repos/vitalharmony/harmonic-forge/issues/1690")
+
+    def test_a_blocked_post_on_an_unlabeled_issue_records_the_marker(self):
+        record, _ = self._run("blocked", self._issue("tooling"))
+        record.assert_called_once_with("vitalharmony/harmonic-forge", 1690, "blocked")
+
+    def test_a_failed_label_read_records_the_marker(self):
+        for name, kwargs in (
+                ("nonzero exit", {"gh_result": self._issue("tooling-exception", returncode=1)}),
+                ("unparseable", {"gh_result": subprocess.CompletedProcess(["gh"], 0, stdout="{", stderr="")}),
+                ("raises", {"gh_error": OSError("gh missing")})):
+            with self.subTest(name):
+                record, _ = self._run("blocked", **kwargs)
+                record.assert_called_once_with("vitalharmony/harmonic-forge", 1690, "blocked")
+
+    def test_other_kinds_record_and_read_no_labels(self):
+        for kind in ("plan", "finding"):
+            with self.subTest(kind=kind):
+                record, gh = self._run(kind, self._issue("tooling-exception"))
+                record.assert_called_once_with("vitalharmony/harmonic-forge", 1690, kind)
+                gh.assert_not_called()
 
 
 if __name__ == "__main__":
