@@ -345,9 +345,13 @@ class ReforgeToolSideBackstop(GateCase):
     refuse their own real run without a receipt, however the command was spelled;
     the gate's spelling recognition is not load-bearing."""
 
-    def test_no_mode_can_declare_no_backstop(self) -> None:
+    def test_every_precheck_mode_names_its_backstop(self) -> None:
+        # harmonic-forge#1291 sticky-wicket: a mode never declares it has no
+        # backstop. harmonic-forge#1771: now each must name it.
         import effects  # noqa: PLC0415
-        self.assertFalse([m for _, m in effects.precheck_modes(R.registry()) if "backstop" in m])
+        modes = [m for _, m in effects.precheck_modes(R.registry())]
+        self.assertTrue(modes)
+        self.assertFalse([m["name"] for m in modes if "backstop" not in m])
 
     def test_a_blank_session_is_the_no_session_bucket_tool_side(self) -> None:
         """Survivors 2/X2: blanking CLAUDE_CODE_SESSION_ID never skips consume()."""

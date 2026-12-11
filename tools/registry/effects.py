@@ -63,8 +63,8 @@ TOOL_KEYS = {"path", "replay_tool", "wrapper", "alias_of", "mode", "note", "mise
 MODE_KEYS = {"name", "match", "exact", "class", "cite", "note", "precheck", "guard_kind", "guard",
              "gap", "binds", "binds_cite", "duration_s", "guard_note", "validates",
              # harmonic-forge#1291: what the gate needs to tell a precheck from its real run.
-             # Every precheck mode has a tool-side consume(); there is no backstop field.
-             "precheck_form", "bind_args", "prefix", "receipt_writer",
+             # harmonic-forge#1771: every precheck mode cites its tool-side require()/consume() call (backstop).
+             "precheck_form", "bind_args", "prefix", "receipt_writer", "backstop",
              # harmonic-forge#1293 DJC 5: where the provenance check reads the body.
              "provenance"}
 PRECHECK_FORM_KEYS = {"strip", "add", "add_at"}
@@ -86,6 +86,16 @@ PROVENANCE_WORDS = ("minted", "no-body", "operator-chat")
 PROVENANCE_KEYS = {"body"}
 PUBLISH = "external-publish"
 CITE = re.compile(r"^[A-Za-z0-9_./-]+:(\d+)(?:-(\d+))?$")
+#: harmonic-forge#1771: the call forms a precheck mode's backstop line must hold.
+BACKSTOP_CALLS = ("_preflight.require(", 'gate_receipt.py" consume', "gate_receipt.consume(")
+#: harmonic-forge#1771 decision 31: a module-level `TOOL_PATH = "<path>"` binds a TOOL_PATH backstop.
+TOOL_PATH_DEF = re.compile(r'TOOL_PATH\s*=\s*"([^"]*)"')
+#: harmonic-forge#1771 decision 31: the call's first argument, which must be the
+#: tool's exact path (or TOOL_PATH): the runtime resolves it by exact string.
+BACKSTOP_ARG = re.compile(
+    r"""(?:_preflight\.require|gate_receipt\.consume)\(\s*"""
+    r"""(?:(?P<q>["'])(?P<path>[^"']+)(?P=q)|(?P<const>TOOL_PATH))\s*[,)]"""
+    r"""|gate_receipt\.py["']?\s+consume\s+--tool\s+(?P<bash>\S+)\s""")
 MAIN_BLOCK = re.compile(r"^if __name__ == ['\"]__main__['\"]", re.MULTILINE)
 
 
@@ -132,6 +142,54 @@ def _cite(value, where: str, roots: list[Path]) -> str:
     raise RegistryError(f"{where}: citation {value} names no file")
 
 
+def _backstop(mode: dict, where: str, tool_path: str) -> None:
+    """harmonic-forge#1771: a precheck mode cites the line of its tool-side
+    _preflight.require or gate_receipt consume call, in its own tool file.
+    load() runs this, so it reads no file: every runtime reader shares load().
+    The cited line's content is backstop_problems()'s, on the validate path."""
+    if "backstop" not in mode:
+        raise RegistryError(f"{where}: a precheck mode needs backstop, the line of its tool-side "
+                            "_preflight.require or gate_receipt consume call (harmonic-forge#1771)")
+    value = mode["backstop"]
+    if not isinstance(value, str):
+        raise RegistryError(f"{where}: backstop must be a path:line string, not {value!r}")
+    match = CITE.match(value)
+    if not match:
+        raise RegistryError(f"{where} backstop: citation {value!r} is not path:line or path:line-line")
+    if match.group(2) is not None:
+        raise RegistryError(f"{where}: backstop is one path:line")
+    path = value.split(":", 1)[0]
+    if path != tool_path:
+        raise RegistryError(f"{where}: backstop {value} is not in this mode's own tool file {tool_path}")
+
+
+def backstop_problems(registry: dict) -> None:
+    """harmonic-forge#1771: each precheck mode's backstop line exists and holds
+    a BACKSTOP_CALLS call naming this tool: its path, or `TOOL_PATH` where the
+    same file defines `TOOL_PATH = "<path>"`, as the call's first argument
+    exactly. Range and content come from one read of the cited file.
+    Called by `effects.py validate` only (so `mise run precheck` and CI); a
+    runtime reader never reads tool source for a backstop. Raises RegistryError."""
+    for tool, mode in precheck_modes(registry):
+        where = f"tool {tool['path']} ({mode['name']})"
+        value = mode["backstop"]
+        path, number = value.split(":", 1)[0], int(CITE.match(value).group(1))
+        try:
+            lines = (Path(tool["root"]) / path).read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise RegistryError(f"{where}: backstop {value} names no file") from exc
+        if not 1 <= number <= len(lines):
+            raise RegistryError(f"{where}: backstop {value} is past the end of {path}")
+        line = lines[number - 1]
+        if not any(call in line for call in BACKSTOP_CALLS):
+            raise RegistryError(f"{where}: backstop {value} holds no _preflight.require or gate_receipt consume call")
+        defined = any(m and m.group(1) == tool["path"] for m in map(TOOL_PATH_DEF.match, lines))
+        if not any(m.group("path") == tool["path"] or m.group("bash") == tool["path"]
+                   or (m.group("const") and defined) for m in BACKSTOP_ARG.finditer(line)):
+            raise RegistryError(f"{where}: backstop {value} does not name {tool['path']} "
+                                "(its path, or TOOL_PATH defined to it in the same file)")
+
+
 @functools.lru_cache(maxsize=None)
 def _line_count(path: Path) -> int:
     return len(path.read_text(encoding="utf-8").splitlines())
@@ -175,7 +233,7 @@ def _guard_fields(entry: dict, where: str) -> None:
         _text(entry["guard"], where, "guard")
 
 
-def _mode(raw, where: str, classes: set[str], roots: list[Path]) -> dict:
+def _mode(raw, where: str, classes: set[str], roots: list[Path], tool_path: str) -> dict:
     mode = dict(_keys(raw, MODE_KEYS, where))
     _text(mode.get("name"), where, "name")
     where = f"{where} ({mode['name']})"
@@ -214,10 +272,11 @@ def _mode(raw, where: str, classes: set[str], roots: list[Path]) -> dict:
         if "binds_cite" in mode:
             _cite(mode["binds_cite"], where, roots)
         _precheck_gate_fields(mode, where)
+        _backstop(mode, where, tool_path)
     elif "binds" in mode or "binds_cite" in mode:
         raise RegistryError(f"{where}: binds belongs to a precheck mode")
-    elif any(k in mode for k in ("precheck_form", "bind_args", "prefix", "receipt_writer")):
-        raise RegistryError(f"{where}: precheck_form, bind_args, prefix and receipt_writer "
+    elif any(k in mode for k in ("precheck_form", "bind_args", "prefix", "receipt_writer", "backstop")):
+        raise RegistryError(f"{where}: precheck_form, bind_args, prefix, receipt_writer and backstop "
                             "belong to a precheck mode")
     if "duration_s" in mode and (not isinstance(mode["duration_s"], int) or mode["duration_s"] <= 0):
         raise RegistryError(f"{where}: duration_s must be a positive integer")
@@ -328,7 +387,7 @@ def _tool(raw, where: str, classes: set[str], interim: set[str], roots: list[Pat
     raw_modes = tool.pop("mode", None)
     if not isinstance(raw_modes, list) or not raw_modes:
         raise RegistryError(f"{where}: needs at least one mode")
-    tool["modes"] = [_mode(m, where, classes, roots) for m in raw_modes]
+    tool["modes"] = [_mode(m, where, classes, roots, path) for m in raw_modes]
     names = [m["name"] for m in tool["modes"]]
     if len(set(names)) != len(names):
         raise RegistryError(f"{where}: a mode name appears twice")
@@ -878,6 +937,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "validate":
             registry = load(args.repo_root)
+            backstop_problems(registry)
             problems = declaration_problems(registry)
             if args.repo_root is None or Path(args.repo_root).resolve() == FORGE_ROOT:
                 problems += mise_problems(registry) + options_problems(registry)

@@ -1991,6 +1991,12 @@ count = 5
 [[finding]]
 rule = "project-name"
 path = "tools/rules/registry.toml"
+text = "{ script = \"precheck_gate.py\", events = [\"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/rules/registry.toml"
 text = "{ script = \"remind_gate_readiness_sweep.py\", events = [\"PostToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
 count = 1
 

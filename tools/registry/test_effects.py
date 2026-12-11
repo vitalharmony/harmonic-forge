@@ -47,6 +47,8 @@ class Fixture:
 
 
 SCRIPT = "#!/usr/bin/env python3\nprint('x')\nif __name__ == \"__main__\":\n    pass\n"
+#: harmonic-forge#1771: line 2 holds a backstop call, line 1 holds none.
+BACKSTOP_SCRIPT = "#!/usr/bin/env python3\n_preflight.require('tools/gh/t.py', [])\nif __name__ == \"__main__\":\n    pass\n"
 
 
 def fixture(registry: str, files: dict[str, str] | None = None) -> Fixture:
@@ -302,7 +304,7 @@ class TestSchema(unittest.TestCase):
     """Decision 6 and receipt binding: the loader refuses, never defaults."""
 
     def refuses(self, modes: str, pattern: str):
-        fx = fixture(tool(modes))
+        fx = fixture(tool(modes), {"tools/gh/t.py": BACKSTOP_SCRIPT})
         self.addCleanup(fx.close)
         with self.assertRaisesRegex(effects.RegistryError, pattern):
             fx.load()
@@ -344,10 +346,10 @@ class TestSchema(unittest.TestCase):
 
     #: harmonic-forge#1291: every precheck mode carries the gate's fields.
     GATE = ('precheck_form = {add = ["--check"]}\nbind_args = {}\nprefix = true\n'
-            'receipt_writer = true\n')
+            'receipt_writer = true\nbackstop = "tools/gh/t.py:2"\n')
 
     def test_empty_binds_is_the_ceiling(self):
-        fx = fixture(tool(self.PRECHECK + "binds = []\n" + self.GATE))
+        fx = fixture(tool(self.PRECHECK + "binds = []\n" + self.GATE), {"tools/gh/t.py": BACKSTOP_SCRIPT})
         self.addCleanup(fx.close)
         self.assertEqual(fx.load()["tools"][0]["modes"][1]["binds"], [])
 
@@ -378,10 +380,172 @@ class TestSchema(unittest.TestCase):
     def test_gate_fields_belong_to_a_precheck_mode(self):
         self.refuses(self.BASE_MODE + 'class = "read"\nreceipt_writer = true\n', "belong to a precheck mode")
 
-    def test_backstop_is_not_a_registry_key(self):
-        # harmonic-forge#1291 sticky-wicket PATCH: every precheck mode's tool runs
-        # consume() itself, so a mode can never again declare it has no backstop.
-        self.refuses(self.BASE_MODE + 'class = "read"\nbackstop = false\n', "unknown key")
+    def test_backstop_belongs_to_a_precheck_mode(self):
+        # harmonic-forge#1291 sticky-wicket PATCH: a mode never declares it has no
+        # backstop. harmonic-forge#1771: a precheck mode names it; no other mode carries one.
+        self.refuses(self.BASE_MODE + 'class = "read"\nbackstop = "tools/gh/t.py:2"\n',
+                     "belong to a precheck mode")
+
+    def test_precheck_mode_without_backstop_refuses(self):
+        # harmonic-forge#1771 AC2: the live registry, less one mode's backstop line.
+        mode = next(m for t, m in effects.precheck_modes(REGISTRY) if t["path"] == "tools/gh/kill_check.py")
+        line = f'  backstop = "{mode["backstop"]}"'
+        lines = effects.BASE.read_text(encoding="utf-8").split("\n")
+        kept = [x for x in lines if x != line]
+        self.assertEqual(len(lines) - len(kept), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "effects.toml"
+            copy.write_text("\n".join(kept), encoding="utf-8")
+            with self.assertRaisesRegex(effects.RegistryError, r"tools/gh/kill_check.py \(run\).*needs backstop"):
+                effects.load(base=copy, forge_root=effects.FORGE_ROOT)
+
+    def validate(self, gate: str, files: dict[str, str] | None = None, remove: str = "") -> tuple[int, str]:
+        """harmonic-forge#1771: `effects.py validate` over a fixture registry,
+        load() included: (exit status, stderr). `remove` is a file deleted
+        after load(), before the validate-path checks."""
+        import contextlib
+        import io
+        from unittest import mock
+        fx = fixture(tool(self.PRECHECK + "binds = []\n" + gate),
+                     files if files is not None else {"tools/gh/t.py": BACKSTOP_SCRIPT})
+        self.addCleanup(fx.close)
+        real_load = effects.load
+
+        def load(repo_root=None):
+            registry = real_load(repo_root, base=fx.base, forge_root=fx.root)
+            if remove:
+                (fx.root / remove).unlink()
+            return registry
+
+        err = io.StringIO()
+        with mock.patch.object(effects, "load", load), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            return effects.main(["validate"]), err.getvalue()
+
+    def test_backstop_on_a_line_with_no_call_refuses(self):
+        # harmonic-forge#1771 AC3 (reworded): `effects.py validate` refuses a
+        # cited line that exists but holds no call.
+        status, err = self.validate(self.GATE.replace("t.py:2", "t.py:1"))
+        self.assertEqual(status, 2)
+        self.assertIn("backstop tools/gh/t.py:1 holds no", err)
+        self.refuses(self.PRECHECK + "binds = []\n" + self.GATE.replace("t.py:2", "t.py:1-2"), "one path:line")
+
+    def test_stale_backstop_loads_but_validate_refuses(self):
+        # harmonic-forge#1771 sticky-wicket PATCH: load(), which every runtime
+        # reader shares, never reads tool source for a backstop.
+        gate = self.GATE.replace("t.py:2", "t.py:1")
+        fx = fixture(tool(self.PRECHECK + "binds = []\n" + gate), {"tools/gh/t.py": BACKSTOP_SCRIPT})
+        self.addCleanup(fx.close)
+        registry = fx.load()
+        self.assertEqual(registry["tools"][0]["modes"][1]["backstop"], "tools/gh/t.py:1")
+        with self.assertRaisesRegex(effects.RegistryError, "holds no"):
+            effects.backstop_problems(registry)
+        self.assertEqual(self.validate(gate)[0], 2)
+
+    def test_load_reads_no_backstop_source(self):
+        # harmonic-forge#1771 pass 2: load() never reads the backstop's file, and
+        # a past-end backstop loads but validate refuses it. The cite entries point
+        # at c.py so the only possible read of t.py would be the backstop's.
+        from unittest import mock
+        modes = (self.PRECHECK + "binds = []\n" + self.GATE.replace("t.py:2", "t.py:99")).replace(
+            'cite = ["tools/gh/t.py:1"]', 'cite = ["tools/gh/c.py:1"]').replace(
+            'binds_cite = "tools/gh/t.py:1"', 'binds_cite = "tools/gh/c.py:1"')
+        fx = fixture(tool(modes), {"tools/gh/t.py": BACKSTOP_SCRIPT, "tools/gh/c.py": BACKSTOP_SCRIPT})
+        self.addCleanup(fx.close)
+        effects._line_count.cache_clear()
+        opened: list[str] = []
+        real = Path.open
+
+        def open_(path, *args, **kwargs):
+            opened.append(str(path))
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", open_):
+            registry = fx.load()
+        self.assertFalse([p for p in opened if p.endswith("tools/gh/t.py")], opened)
+        with self.assertRaisesRegex(effects.RegistryError, "past the end"):
+            effects.backstop_problems(registry)
+
+    def test_live_backstops_all_hold_their_tool_call(self):
+        # harmonic-forge#1771: the content check over the live registry's 7 modes.
+        self.assertEqual(len(list(effects.precheck_modes(REGISTRY))), 7)
+        effects.backstop_problems(REGISTRY)
+
+    def test_backstop_problems_reads_each_cited_file_once(self):
+        # harmonic-forge#1771 #5: range and content are checked against one read.
+        # The cache is cleared (load() primed it) and Path.open is counted, which
+        # read_text and any separate length read both go through.
+        from unittest import mock
+        reads: list[str] = []
+        real = Path.open
+
+        def open_(path, *args, **kwargs):
+            reads.append(str(path))
+            return real(path, *args, **kwargs)
+
+        effects._line_count.cache_clear()
+        with mock.patch.object(Path, "open", open_):
+            effects.backstop_problems(REGISTRY)
+        cited = sorted(str(Path(t["root"]) / m["backstop"].split(":", 1)[0])
+                       for t, m in effects.precheck_modes(REGISTRY))
+        self.assertEqual(sorted(reads), cited)
+
+    def test_backstop_call_naming_another_tool_refuses(self):
+        # harmonic-forge#1771 decision 31: the call must name this mode's tool.
+        other = BACKSTOP_SCRIPT.replace("'tools/gh/t.py'", "'tools/gh/u.py'")
+        status, err = self.validate(self.GATE, {"tools/gh/t.py": other})
+        self.assertEqual(status, 2)
+        self.assertIn("does not name tools/gh/t.py", err)
+
+    def test_backstop_argument_must_be_the_exact_tool_path(self):
+        # harmonic-forge#1771 pass 2: the runtime matches the argument exactly, so
+        # a computed, prefixed or commented spelling does not name the tool.
+        for call in ("_preflight.require(str(FORGE / 'tools/gh/t.py'), [])",
+                     "_preflight.require('./tools/gh/t.py', [])",
+                     "_preflight.require('tools/gh/t.pyx', [])",
+                     "_preflight.require('tools/gh/u.py', [])  # tools/gh/t.py",
+                     "_preflight.require(str(ROOT / TOOL_PATH), [])"):
+            with self.subTest(call):
+                script = BACKSTOP_SCRIPT.replace("_preflight.require('tools/gh/t.py', [])", call)
+                status, err = self.validate(self.GATE, {"tools/gh/t.py": script + 'TOOL_PATH = "tools/gh/t.py"\n'})
+                self.assertEqual(status, 2, err)
+                self.assertIn("does not name tools/gh/t.py", err)
+
+    def test_backstop_tool_path_constant_binds_the_call(self):
+        # harmonic-forge#1771 decision 31: TOOL_PATH binds only where the same
+        # file defines it to this tool's path.
+        call = "#!/usr/bin/env python3\n_preflight.require(TOOL_PATH, [])\n"
+        fx = fixture(tool(self.PRECHECK + "binds = []\n" + self.GATE),
+                     {"tools/gh/t.py": call + 'TOOL_PATH = "tools/gh/t.py"\n'})
+        self.addCleanup(fx.close)
+        effects.backstop_problems(fx.load())  # the known positive
+        for define in ('TOOL_PATH = "tools/gh/u.py"\n', ""):
+            status, err = self.validate(self.GATE, {"tools/gh/t.py": call + define})
+            self.assertEqual(status, 2, define)
+            self.assertIn("does not name tools/gh/t.py", err)
+
+    def test_bad_backstops_refuse_with_exit_2(self):
+        # harmonic-forge#1771 #4: each is a refusal (exit 2), never a traceback.
+        cases = {"past end": ('backstop = "tools/gh/t.py:2"', 'backstop = "tools/gh/t.py:99"', "past the end"),
+                 "bare path": ('backstop = "tools/gh/t.py:2"', 'backstop = "tools/gh/t.py"', "not path:line"),
+                 "non-string": ('backstop = "tools/gh/t.py:2"', "backstop = false", "must be a path:line string"),
+                 "missing file": ('backstop = "tools/gh/t.py:2"', 'backstop = "tools/gh/t.py:2"', "names no file")}
+        for name, (old, new, pattern) in cases.items():
+            with self.subTest(name):
+                remove = "tools/gh/t.py" if name == "missing file" else ""
+                status, err = self.validate(self.GATE.replace(old, new), remove=remove)
+                self.assertEqual(status, 2, err)
+                self.assertIn(pattern, err)
+
+    def test_backstop_in_another_tool_file_refuses(self):
+        # harmonic-forge#1771 amendment: both files hold the call, so only the
+        # same-file check can refuse a mode on t.py citing u.py.
+        fx = fixture(tool(self.PRECHECK + "binds = []\n" + self.GATE.replace("t.py:2", "u.py:2")),
+                     {"tools/gh/t.py": BACKSTOP_SCRIPT, "tools/gh/u.py": BACKSTOP_SCRIPT})
+        self.addCleanup(fx.close)
+        with self.assertRaisesRegex(effects.RegistryError,
+                                    r"backstop tools/gh/u\.py:2 is not in this mode's own tool file tools/gh/t\.py"):
+            fx.load()
 
     def test_gaps_lists_exactly_the_gap_entries(self):
         rows = effects.gaps(REGISTRY).splitlines()[2:]
@@ -661,6 +825,7 @@ class TestGateInputs(unittest.TestCase):
         self.assertEqual(len(modes), 7)
         for tool, mode in modes:
             self.assertIn("precheck_form", mode, tool["path"])
+            self.assertIn("backstop", mode, tool["path"])
         # Operator ruling 2026-11-19: preclose's FORCE modes are grant-guarded only.
         self.assertFalse([m for t, m in modes if t["path"] == "tools/gh/preclose_check.py"])
 
