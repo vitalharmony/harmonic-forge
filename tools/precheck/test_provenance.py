@@ -82,11 +82,15 @@ class Transcript:
         self._append(record, path)
 
     def bash(self, command: str, output: str, error: bool = False, msg: str | None = None,
-             background: bool = False, path: Path | None = None) -> str:
+             background: bool = False, path: Path | None = None, keep_output: bool = False) -> str:
+        """`keep_output`: a backgrounded call whose result still carries
+        `output`, so a test of the backgrounded rule keeps the signal it
+        tests (pass-2 survivor 13)."""
         data = {"command": command, "description": "synthetic"}
         if background:
             data["run_in_background"] = True
-            output = "Command running in background with ID: synthetic"
+            if not keep_output:
+                output = "Command running in background with ID: synthetic"
         tuid = self.use("Bash", data, msg, path)
         self.result(tuid, ("Exit code 1\n" + output) if error else output, error, path=path)
         return tuid
@@ -251,13 +255,23 @@ class ValueCheck(Case):
         self.assertEqual(self.check(POST)[0], "allowed-provenance")
 
     def test_a_write_path_is_never_a_resource(self) -> None:
-        self.t.bash(f"gh api -X PATCH repos/o/r/issues/comments/{COMMENT} -f body=x", "{}\n")
-        self.body(f"See issuecomment-{COMMENT}.\n")
-        self.assertEqual(self.check(POST)[1], "unmatched")
+        # Pass-2 survivor 11: `-X DELETE` with no `-f` is a write by its
+        # method alone, so the method check is the only guard that holds it.
+        for command in (f"gh api -X PATCH repos/o/r/issues/comments/{COMMENT} -f body=x",
+                        f"gh api -X DELETE repos/o/r/issues/comments/{COMMENT}"):
+            with self.subTest(command=command):
+                self.setUp()
+                self.t.bash(command, "{}\n")
+                self.body(f"See issuecomment-{COMMENT}.\n")
+                self.assertEqual(self.check(POST)[1], "unmatched")
 
     def test_a_failed_or_backgrounded_call_is_not_evidence(self) -> None:
         self.t.bash("git rev-parse HEAD", SHA + "\n", error=True)
-        self.t.bash("git rev-parse HEAD", SHA + "\n", background=True)
+        self.body(f"Merged at {SHA}.\n")
+        self.assertEqual(self.check(POST)[1], "unmatched")
+        # Pass-2 survivor 13: the backgrounded result keeps the SHA in its output.
+        self.setUp()
+        self.t.bash("git rev-parse HEAD", SHA + "\n", background=True, keep_output=True)
         self.body(f"Merged at {SHA}.\n")
         self.assertEqual(self.check(POST)[1], "unmatched")
 
@@ -269,6 +283,21 @@ class ValueCheck(Case):
         self.assertTrue(refusal.same_message)
         self.post(POST, msg="msg_same")
         self.assertTrue(P.read_shadow(SESSION)[-1]["same_message"])
+
+    def test_p2_a_read_in_the_publishing_message_never_counts(self) -> None:
+        """Pass-2 survivor 12 (a), (b): P2 holds on the Read channel too, for
+        a value read from a file and for a path range."""
+        tuid = self.t.use("Read", {"file_path": str(self.root / "repo" / "notes.md")}, msg="msg_same")
+        self.t.result(tuid, f"1\tmerged at {SHA}", extra={"toolUseResult": {"type": "text", "file": {
+            "filePath": "x", "content": "", "startLine": 1, "numLines": 1, "totalLines": 1}}})
+        self.body(f"Merged at {SHA}.\n")
+        self.assertEqual(self.check(POST, msg="msg_same")[:2], (WOULD, "unmatched"))
+        self.setUp()
+        tuid = self.t.use("Read", {"file_path": str(self.cwd / "tools" / "x.py")}, msg="msg_same")
+        self.t.result(tuid, "1\tx", extra={"toolUseResult": {"type": "text", "file": {
+            "filePath": "x", "content": "", "startLine": 300, "numLines": 40, "totalLines": 999}}})
+        self.body("Cites tools/x.py:310.\n")
+        self.assertEqual(self.check(POST, msg="msg_same")[:2], (WOULD, "unmatched"))
 
     def test_p2_the_same_evidence_one_message_earlier_counts(self) -> None:
         self.t.bash("git rev-parse HEAD", SHA + "\n", msg="msg_before")
@@ -353,7 +382,9 @@ class AmendedEvidence(Case):
 
     def test_3b_excluded_calls_never_count_a_file(self) -> None:
         for command in ("git log --format=tools/z.py -1", "git grep -l needle", "gh search code needle",
-                        "git -c core.x=y diff --stat", "gh api search/code -f q=x"):
+                        "git -c core.x=y diff --stat", "gh api search/code -f q=x",
+                        # Pass-2 survivor 10: no `-f`, so only the search exclusion holds it.
+                        "gh api search/code?q=needle"):
             with self.subTest(command=command):
                 self.setUp()
                 self.t.bash(command, "tools/z.py\n")
@@ -559,6 +590,29 @@ class GateStep(Case):
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
         self.assertEqual(P.read_shadow(SESSION)[-1]["values"], [f"sha {SHA}"])
 
+    def test_evidence_after_the_publish_call_never_counts_on_read_or_ran(self) -> None:
+        """Pass-2 survivor 12 (c): the before-the-publish rule on the Read
+        channel and on a `Ran:` claim, each evidence in a later message."""
+        self.body(f"Merged at {SHA}.\n")
+        tuid = self.t.pending(POST)
+        later = self.t.use("Read", {"file_path": str(self.root / "repo" / "notes.md")}, msg="msg_later")
+        self.t.result(later, f"1\tmerged at {SHA}", extra={"toolUseResult": {"type": "text", "file": {
+            "filePath": "x", "content": "", "startLine": 1, "numLines": 1, "totalLines": 1}}})
+        rp.record({"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": POST},
+                   "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
+                   "tool_use_id": tuid})
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
+        self.setUp()
+        l2d = "mise run l2-post -- --kind completion --issue 1293 --narrative-file body.md"
+        self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
+        tuid = self.t.pending(l2d)
+        self.t.bash("mise run check", "ok\n", msg="msg_later")
+        rp.record({"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": l2d},
+                   "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
+                   "tool_use_id": tuid})
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
+        self.assertEqual(P.read_shadow(SESSION)[-1]["claims"], ["**Result:** line"])
+
     def test_the_handler_script_records_never_blocks_and_prints_nothing(self) -> None:
         """Pitch change 3: the handler as the hook runs it, with a deadline
         under its 10-second timeout."""
@@ -617,8 +671,12 @@ class GateStep(Case):
         self.body(f"at {SHA}\n")
         with mock.patch.object(P, "record_shadow", side_effect=OSError("disk")):
             self.post(POST)
+        # Pass-2 survivor 14: the row still names the finding's own cause,
+        # never `fault`; the outer suppress alone cannot make this hold.
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
         with mock.patch.object(decision_row, "append", side_effect=OSError("disk")):
             self.post(POST)
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
     def test_r1_every_finding_is_recorded_and_never_denied(self) -> None:
         """The R1 reforge: a body-unreadable, not-alone or unmatched finding
@@ -1081,6 +1139,18 @@ class LayerSet(unittest.TestCase):
         self.assertNotIn("preclose_check|provenance", layer["claims"])
         self.assertEqual(len(layer["bar"]["replay"]["tools"]), 10)
 
+    def test_the_replay_harness_loads_every_registry_v1_layer_module(self) -> None:
+        """Pass-2 survivor 15: `score()` loads each layer through
+        `load_module`; this module's dataclasses under future annotations
+        need it registered in `sys.modules` before exec."""
+        import replay_harness  # noqa: PLC0415
+        parsed = replay_harness.load_layer_set(HERE / "layersets" / "registry-v1.json")
+        modules = [layer["module"] for layer in parsed["layers"] if layer["module"] is not None]
+        self.assertIn("provenance.py", [Path(m).name for m in modules])
+        for path in modules:
+            with self.subTest(module=Path(path).name):
+                self.assertTrue(callable(replay_harness.load_module(path).refuses))
+
     def test_the_handler_is_wired_alike_in_settings_and_the_lane_hookset(self) -> None:
         """Pitch change 2: one PostToolUse and one PostToolUseFailure Bash
         entry for the handler in each file, the same entry but for the forge
@@ -1151,6 +1221,19 @@ class Epoch3Survivors(Case):
         self.t.bash(command, "\n")
         self.body(f"## L2D\n**Result:** all green.\nRan: `{command}`\n")
         self.assertEqual(self.check(self.L2D)[:2], ("allowed-provenance", None))
+
+    def test_s1_s2_each_guard_holds_on_an_input_no_sibling_guard_catches(self) -> None:
+        """Pass-2 survivors 8, 9: `! mise run check` reaches only the reserved
+        word rule (no builtin, no operator), and `bash -c '... || ...'` only
+        the recursive check of `-c` text. A `Ran:` naming the check stays
+        unbacked for each."""
+        for command in ("! mise run check", "bash -c 'mise run lint || mise run check'"):
+            with self.subTest(command=command):
+                self.setUp()
+                self.assertFalse(P.creditable(command))
+                self.t.bash(command, "\n")
+                self.body("## L2D\n**Result:** all green.\nRan: `mise run check`\n")
+                self.assertEqual(self.check(self.L2D)[2].claims, ["**Result:** line"])
 
     def test_s3_a_publisher_never_reads_an_abbreviated_kind(self) -> None:
         """Row 3: `--ki sweep` and `--kin=sweep` never parse as `--kind`, so
@@ -1265,6 +1348,58 @@ class Epoch3Survivors(Case):
         self.t.result(tuid, f"posted: Merged at {SHA}.\n")
         rp.record(self.payload(POST, None))
         self.assertEqual(self.outcomes(), [(WOULD, "fault")])
+
+
+class Epoch3Pass2Survivors(Case):
+    """The sticky-wicket PATCH rows 1, 4, 5 and 6 of epoch 3 pass 2."""
+
+    SWEEP = "python3 tools/gh/l1_post.py --issue 1293 --kind sweep --sha HEAD --file body.md"
+
+    def test_p2s1_every_case_line_l1_post_accepts_is_a_claim(self) -> None:
+        """Row 1: the claim recognizer is l1_post's own case-line grammar."""
+        import l1_post  # noqa: PLC0415
+        for entry, label in (("1. TC1 — ready", "TC1"), ("- TC1 — ready", "TC1"), ("* TC1: ready", "TC1"),
+                             ("1. **TC1** — ready", "TC1"), ("1. TC7b — ready", "TC7b"), ("TC1 — ready", "TC1")):
+            with self.subTest(entry=entry):
+                self.setUp()
+                text = f"## Gate-readiness sweep\n\n{entry}\n   evidence: tests green\n"
+                self.assertTrue(l1_post.SWEEP_TC_ENTRY_SUFFIXED.search(text))
+                self.body(text)
+                outcome, reason, refusal = self.check(self.SWEEP)
+                self.assertEqual((outcome, reason, refusal.claims), (WOULD, "unmatched", [label]))
+
+    def test_p2s4_l2_post_lead_flags_are_body(self) -> None:
+        """Row 4: `--status`, `--change` and `--next` are published, so their
+        values are checked."""
+        self.body("Implemented the change.\n")
+        command = ("python3 tools/gh/l2_post.py post --kind completion --repo o/r --issue 1293 "
+                   f"--narrative-file body.md --status 'done at {SHA}' --change x --next 'see issuecomment-{COMMENT}'")
+        outcome, reason, refusal = self.check(command)
+        self.assertEqual((outcome, reason), (WOULD, "unmatched"))
+        self.assertEqual({v.kind for v in refusal.values}, {"sha", "comment"})
+
+    def test_p2s5_short_body_file_flag_outside_gh_api_reads_the_file(self) -> None:
+        """Row 5: `-F body.md` on `gh pr create` is `--body-file`; on `gh api`
+        a no-`=` `-F` stays a field and names no file."""
+        self.body(f"Merged at {SHA}.\n")
+        for command in ("gh pr create --title T -F body.md", "gh issue comment 5 -F body.md",
+                        "gh pr create --title T --body-file body.md"):
+            with self.subTest(command=command):
+                self.assertEqual(self.check(command)[:2], (WOULD, "unmatched"))
+        self.assertEqual(self.check("gh api repos/o/r/issues/5/comments -F body.md")[:2],
+                         ("allowed-provenance", None))
+
+    def test_p2s6_a_repeated_delivery_appends_no_second_shadow_record(self) -> None:
+        """Row 6: the shadow record runs only when ordinal 0's row was new."""
+        self.body(f"Merged at {SHA}.\n")
+        tuid = self.t.pending(POST)
+        payload = {"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_input": {"command": POST},
+                   "session_id": SESSION, "cwd": str(self.cwd), "transcript_path": str(self.t.path),
+                   "tool_use_id": tuid}
+        rp.record(payload)
+        rp.record(payload)
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
+        self.assertEqual(len(P.read_shadow(SESSION)), 1)
 
 
 if __name__ == "__main__":

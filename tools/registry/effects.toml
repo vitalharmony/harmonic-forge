@@ -382,7 +382,7 @@ mise_tasks = [{task = "l2-post", prefix = ["post"]}]
   class = "external-publish"
   gap = "no dry run"
   cite = ["tools/gh/l2_post.py:554"]
-  provenance = {body = ["--narrative-file", "--real-run"]}
+  provenance = {body = ["--narrative-file", "--real-run", "--status", "--change", "--next"]}
 
 [[tool]]
 path = "tools/gh/lane_transition_report.py"

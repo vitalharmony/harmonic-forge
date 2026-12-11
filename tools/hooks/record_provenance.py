@@ -84,14 +84,19 @@ def _first(store: Path, sid: str, tuid: str | None, ordinal: int) -> bool:
     return True
 
 
-def _write(sid: str, tuid: str | None, rows: list[dict]) -> None:
-    """Append each row whose (session, tool_use_id, ordinal) marker is new."""
+def _write(sid: str, tuid: str | None, rows: list[dict]) -> bool:
+    """Append each row whose (session, tool_use_id, ordinal) marker is new.
+    Returns whether ordinal 0's marker was new: a repeated delivery appends
+    no shadow record either (pass-2 survivor 6)."""
     import decision_row  # noqa: PLC0415
     import gate_receipt  # noqa: PLC0415
     store = gate_receipt.store_dir()
+    new = False
     for ordinal, data in enumerate(rows):
         if _first(store, sid, tuid, ordinal):
             decision_row.append(store / "decisions.jsonl", data)
+            new = new or ordinal == 0
+    return new
 
 
 def _deadline_row(payload: object, state: dict) -> None:
@@ -130,6 +135,7 @@ def record(payload: dict, watchdog=None, state: dict | None = None) -> None:  # 
                         "exit": exit_code(payload) if failed else 0}
         calls: list = []
         first = None
+        shadow = None
         try:
             import provenance  # noqa: PLC0415
             if provenance.names_publisher(command):
@@ -148,17 +154,21 @@ def record(payload: dict, watchdog=None, state: dict | None = None) -> None:  # 
                 except Exception:  # noqa: BLE001 - recorded, never raised
                     outcome, why, found = provenance.WOULD_REFUSE, "fault", None
             if outcome == provenance.WOULD_REFUSE and found is not None:
-                with contextlib.suppress(Exception):
-                    provenance.record_shadow(sid, found, tuid)
+                shadow = found
         except Exception:  # noqa: BLE001 - recorded, never raised
             outcome, why = "would-refuse", "fault"
         rows = [decision_row.row(outcome, reason=why, tool=c.name, mode=c.mode, **fields) for c in calls] \
             or [decision_row.row(outcome, reason=why, tool=getattr(first, "name", None),
                                  mode=getattr(first, "mode", None), **fields)]
+        # Pass-2 survivor 6: the shadow record follows the rows, in the same
+        # emit, and only when ordinal 0's row was new, so it can never turn a
+        # row into `fault`; a failure after the rows is swallowed above.
+        write = lambda: (_write(sid, tuid, rows) and shadow is not None  # noqa: E731
+                         and provenance.record_shadow(sid, shadow, tuid))
         if watchdog is None:
-            _write(sid, tuid, rows)
+            write()
         else:
-            watchdog.emit(lambda: _write(sid, tuid, rows))
+            watchdog.emit(write)
 
 
 def main() -> None:
