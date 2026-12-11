@@ -218,6 +218,16 @@ class ValueCheck(Case):
         self.assertIsNone(self.gate(POST))
         self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
 
+    def test_kc3_a_non_human_record_whose_line_names_human_never_counts(self) -> None:
+        """The line filter admits any line naming "human"; only the origin
+        filter keeps a non-human user record's string content out."""
+        self.t._append({"type": "user", "timestamp": self.t._ts(), "origin": {"kind": "task-notification"},
+                        "relayedFor": "human", "message": {"content": f"the agent saw {SHA}"}})
+        self.assertIn('"human"', self.t.path.read_text(encoding="utf-8"))
+        self.body(f"Merged at {SHA}.\n")
+        self.assertIsNone(self.gate(POST))
+        self.assertEqual(self.outcomes(), [(WOULD, "unmatched")])
+
     def test_kc12_a_value_only_in_its_own_argv_never_counts(self) -> None:
         self.t.bash(f"gh api repos/o/r/commits/main --jq '\"{SHA}\"'", SHA + "\n")
         self.body(f"Merged at {SHA}.\n")
@@ -616,6 +626,18 @@ class GateStep(Case):
         with enforcing(), mock.patch.object(P, "build_index", side_effect=P.Deadline("slow")):
             self.assertIn("refused (deadline)", self.gate(POST))
 
+    def test_kc16_a_structural_refusal_denies_under_shadow(self) -> None:
+        """Shadow covers only the value and claim checks: a body-unreadable or
+        parse refusal denies at the gate with the default SHADOW on."""
+        self.assertIs(P.SHADOW, True)
+        for command, why in (("python3 tools/gh/post_comment.py --issue 1 --file missing.md", "body-unreadable"),
+                             ("gh pr create --body 'unterminated", "parse")):
+            with self.subTest(command=command):
+                reason = self.gate(command)
+                self.assertIsNotNone(reason)
+                self.assertIn(f"refused ({why})", reason)
+                self.assertEqual(self.outcomes()[-1], ("refused-provenance", why))
+
     def test_kc11_a_fault_is_a_deny(self) -> None:
         self.body(f"at {SHA}\n")
         with mock.patch.object(P, "decide", side_effect=RuntimeError("boom")):
@@ -659,6 +681,15 @@ class BodyLocation(Case):
             with self.subTest(command=command):
                 outcome, reason, _r = self.check(command)
                 self.assertEqual((outcome, reason), ("refused-provenance", "body-unreadable"))
+
+    def test_kc16_a_body_piped_in_from_a_companion_refuses(self) -> None:
+        """grep is an admitted companion, so the structural rule passes and the
+        stdin read itself must refuse the pipe."""
+        command = "grep x f | mise run gh-new-issue -- --title T --body-file -"
+        self.assertIsNone(P.structural(command))
+        outcome, reason, refusal = self.check(command)
+        self.assertEqual((outcome, reason), ("refused-provenance", "body-unreadable"))
+        self.assertIn("piped into stdin", refusal.detail)
 
     def test_kc16_an_oversized_body_refuses(self) -> None:
         self.body("x" * (P.BODY_MAX + 1))
