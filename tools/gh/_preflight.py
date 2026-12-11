@@ -17,7 +17,10 @@ state-bound receipt (tool, precheck mode, canonical argv and the registry's
 `binds`, resolved; 1800 s ceiling), the same one the PreToolUse precheck gate
 reads. `record` and `require` delegate to it; `require` stays in each tool as
 the backstop the operator kept on 2026-11-18, since only the tool sees
-argparse's real parse.
+argparse's real parse. harmonic-forge#1771 makes this backstop permanent and
+required per mode: each precheck mode's `backstop` in
+`tools/registry/effects.toml` cites its `require()` call, and `effects.py`
+refuses a mode without one.
 
 The inventory below is generated from tools/registry/effects.toml by
 `python3 tools/registry/effects.py inventory` (harmonic-forge#1290): every

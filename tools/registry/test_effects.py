@@ -47,6 +47,8 @@ class Fixture:
 
 
 SCRIPT = "#!/usr/bin/env python3\nprint('x')\nif __name__ == \"__main__\":\n    pass\n"
+#: harmonic-forge#1771: line 2 holds a backstop call, line 1 holds none.
+BACKSTOP_SCRIPT = "#!/usr/bin/env python3\n_preflight.require('tools/gh/t.py', [])\nif __name__ == \"__main__\":\n    pass\n"
 
 
 def fixture(registry: str, files: dict[str, str] | None = None) -> Fixture:
@@ -302,7 +304,7 @@ class TestSchema(unittest.TestCase):
     """Decision 6 and receipt binding: the loader refuses, never defaults."""
 
     def refuses(self, modes: str, pattern: str):
-        fx = fixture(tool(modes))
+        fx = fixture(tool(modes), {"tools/gh/t.py": BACKSTOP_SCRIPT})
         self.addCleanup(fx.close)
         with self.assertRaisesRegex(effects.RegistryError, pattern):
             fx.load()
@@ -344,10 +346,10 @@ class TestSchema(unittest.TestCase):
 
     #: harmonic-forge#1291: every precheck mode carries the gate's fields.
     GATE = ('precheck_form = {add = ["--check"]}\nbind_args = {}\nprefix = true\n'
-            'receipt_writer = true\n')
+            'receipt_writer = true\nbackstop = "tools/gh/t.py:2"\n')
 
     def test_empty_binds_is_the_ceiling(self):
-        fx = fixture(tool(self.PRECHECK + "binds = []\n" + self.GATE))
+        fx = fixture(tool(self.PRECHECK + "binds = []\n" + self.GATE), {"tools/gh/t.py": BACKSTOP_SCRIPT})
         self.addCleanup(fx.close)
         self.assertEqual(fx.load()["tools"][0]["modes"][1]["binds"], [])
 
@@ -378,10 +380,39 @@ class TestSchema(unittest.TestCase):
     def test_gate_fields_belong_to_a_precheck_mode(self):
         self.refuses(self.BASE_MODE + 'class = "read"\nreceipt_writer = true\n', "belong to a precheck mode")
 
-    def test_backstop_is_not_a_registry_key(self):
-        # harmonic-forge#1291 sticky-wicket PATCH: every precheck mode's tool runs
-        # consume() itself, so a mode can never again declare it has no backstop.
-        self.refuses(self.BASE_MODE + 'class = "read"\nbackstop = false\n', "unknown key")
+    def test_backstop_belongs_to_a_precheck_mode(self):
+        # harmonic-forge#1291 sticky-wicket PATCH: a mode never declares it has no
+        # backstop. harmonic-forge#1771: a precheck mode names it; no other mode carries one.
+        self.refuses(self.BASE_MODE + 'class = "read"\nbackstop = "tools/gh/t.py:2"\n',
+                     "belong to a precheck mode")
+
+    def test_precheck_mode_without_backstop_refuses(self):
+        # harmonic-forge#1771 AC2: the live registry, less one mode's backstop line.
+        mode = next(m for t, m in effects.precheck_modes(REGISTRY) if t["path"] == "tools/gh/kill_check.py")
+        line = f'  backstop = "{mode["backstop"]}"'
+        lines = effects.BASE.read_text(encoding="utf-8").split("\n")
+        kept = [x for x in lines if x != line]
+        self.assertEqual(len(lines) - len(kept), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "effects.toml"
+            copy.write_text("\n".join(kept), encoding="utf-8")
+            with self.assertRaisesRegex(effects.RegistryError, r"tools/gh/kill_check.py \(run\).*needs backstop"):
+                effects.load(base=copy, forge_root=effects.FORGE_ROOT)
+
+    def test_backstop_on_a_line_with_no_call_refuses(self):
+        # harmonic-forge#1771 AC3: the cited line exists but holds no call.
+        self.refuses(self.PRECHECK + "binds = []\n" + self.GATE.replace("t.py:2", "t.py:1"), "holds no")
+        self.refuses(self.PRECHECK + "binds = []\n" + self.GATE.replace("t.py:2", "t.py:1-2"), "one path:line")
+
+    def test_backstop_in_another_tool_file_refuses(self):
+        # harmonic-forge#1771 amendment: both files hold the call, so only the
+        # same-file check can refuse a mode on t.py citing u.py.
+        fx = fixture(tool(self.PRECHECK + "binds = []\n" + self.GATE.replace("t.py:2", "u.py:2")),
+                     {"tools/gh/t.py": BACKSTOP_SCRIPT, "tools/gh/u.py": BACKSTOP_SCRIPT})
+        self.addCleanup(fx.close)
+        with self.assertRaisesRegex(effects.RegistryError,
+                                    r"backstop tools/gh/u\.py:2 is not in this mode's own tool file tools/gh/t\.py"):
+            fx.load()
 
     def test_gaps_lists_exactly_the_gap_entries(self):
         rows = effects.gaps(REGISTRY).splitlines()[2:]
@@ -661,6 +692,7 @@ class TestGateInputs(unittest.TestCase):
         self.assertEqual(len(modes), 7)
         for tool, mode in modes:
             self.assertIn("precheck_form", mode, tool["path"])
+            self.assertIn("backstop", mode, tool["path"])
         # Operator ruling 2026-11-19: preclose's FORCE modes are grant-guarded only.
         self.assertFalse([m for t, m in modes if t["path"] == "tools/gh/preclose_check.py"])
 

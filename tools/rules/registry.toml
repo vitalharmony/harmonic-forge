@@ -2856,7 +2856,9 @@ file = "rules/universal-lane1.md"
 anchor = "verification-standard"
 statement = "Before a gated or irreversible step, Lane 1 confirms each of its requirements with a read-only probe; an unconfirmable requirement means the step does not run, and a refusal from an unprobed step is captured as a protocol failure, except a precheck gate refusal under R-0432's exception, which the gate's own log records."
 text_sha = "6ddbfc1d18db2a72"
-hooks = []
+hooks = [
+  { script = "precheck_gate.py", events = ["PreToolUse"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },
+]
 
 [[rule]]
 id = "R-0420"

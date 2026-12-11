@@ -111,6 +111,7 @@ mise_tasks = [{task = "lane3-begin", prefix = ["--mark-active"]}]
   precheck_form = {strip = ["--mark-active"], add = []}
   bind_args = {}
   receipt_writer = true
+  backstop = "tools/gh/check_lane3_ready.py:684"
   prefix = true
   cite = ["tools/gh/check_lane3_ready.py:499-500", "tools/gh/check_lane3_ready.py:537-538"]
   [[tool.mode]]
@@ -283,6 +284,7 @@ mise_tasks = [{task = "kill-check", prefix = []}]
   precheck_form = {strip = [], add = ["--validate"]}
   bind_args = {head_sha = "--head", checks_file = "--checks"}
   receipt_writer = true
+  backstop = "tools/gh/kill_check.py:335"
   prefix = true
   cite = ["tools/gh/kill_check.py:335", "tools/gh/kill_check.py:343"]
   validates = [
@@ -325,6 +327,7 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {head_sha = "--sha", body_content = ["--file", "--ae-file", "--sweep-file"]}
   receipt_writer = true
+  backstop = "tools/gh/l1_post.py:4307"
   prefix = true
   cite = ["tools/gh/l1_post.py:3496", "tools/gh/l1_post.py:3650-3655", "tools/gh/l1_post.py:3801"]
   validates = [
@@ -554,6 +557,7 @@ path = "tools/gh/repo_hygiene.py"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {}
   receipt_writer = true
+  backstop = "tools/gh/repo_hygiene.py:1406"
   prefix = true
   cite = ["tools/gh/repo_hygiene.py:1175", "tools/gh/repo_hygiene.py:1185"]
   [[tool.mode]]
@@ -603,6 +607,7 @@ path = "tools/gh/sticky_receipt.py"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {}
   receipt_writer = false
+  backstop = "tools/gh/sticky_receipt.py:915"
   prefix = false
   cite = ["tools/gh/sticky_receipt.py:837", "tools/gh/sticky_receipt.py:848"]
   [[tool.mode]]
@@ -849,6 +854,7 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   precheck_form = {strip = [], add = ["--check"], add_at = 0}
   bind_args = {origin_branch_sha = "#2", origin_main_sha = "main", git_dir = "#0"}
   receipt_writer = true
+  backstop = "tools/lane/lane1_rebase.py:1040"
   prefix = false
   note = "a lease-guarded push; the worktree it removes is its own"
   cite = ["tools/lane/lane1_rebase.py:890", "tools/lane/lane1_rebase.py:403", "tools/lane/lane1_rebase.py:387"]
@@ -989,6 +995,7 @@ path = "tools/lane/lanes-claude"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {}
   receipt_writer = true
+  backstop = "tools/lane/lanes-claude:532"
   prefix = false
   cite = ["tools/lane/lanes-claude:647"]
 

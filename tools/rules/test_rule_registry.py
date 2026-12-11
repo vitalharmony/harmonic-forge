@@ -269,6 +269,13 @@ class HookInventory(unittest.TestCase):
         self.assertEqual(query.enforcement_of({"hooks": [{"script": "x"}]}), "hook")
         self.assertEqual(query.enforcement_of({"hooks": []}), "prose")
 
+    def test_r0419_names_the_precheck_gate(self):
+        """harmonic-forge#1771 AC4: R-0419's hook is the PreToolUse precheck gate."""
+        rules = query.load_rules(Path(__file__).resolve().parent / "registry.toml")
+        rule = next(r for r in rules if r["id"] == "R-0419")
+        self.assertTrue([h for h in rule["hooks"]
+                         if h.get("script") == "precheck_gate.py" and "PreToolUse" in h.get("events", [])])
+
 
 class SymlinkedRuleFiles(unittest.TestCase):
     """A symlinked rule file belongs to the registry it points INTO.
