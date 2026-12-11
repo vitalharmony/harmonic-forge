@@ -17,6 +17,17 @@ inside a longer prompt, from a tool result or from a file changes nothing.
   (time, original cwd, JSON-escaped command), never as runnable shell. If the archive cannot be
   read it says afk is off and names the archive path. It says "STILL ON"
   if the unlink fails.
+- After afk is off and the queue is drained (harmonic-forge#1794), interactive
+  `off` also lists the open `operator` and `bg` task-list entries of every live
+  Claude Code session (`~/.claude/sessions/<pid>.json`, checked against
+  `/proc`) and of the typing session, one group per session labeled with lane
+  and cwd, then the `bg` entries in one closing `Background, check:` group,
+  read file by file (never through a symlink), inside one message budget that
+  never clips or cuts a queued command mid-line. Line 1 is the whole accounting
+  (owed, background, live sessions, `<u> not read`: every record, file or entry
+  not read or classified; only a provably stale record is skipped silently);
+  failure detail lines may be cut. Accepted losses: a session whose window was
+  closed and a session's pre-`/clear` store are not listed.
 - `on` and `status` also need an interactive entrypoint (`_interactive`, as
   `auto_ae_toggle.py`). `on` writes `{"on": true, "since": <iso>}` atomically
   under the lock, in any LANE or none. `status` writes nothing.
@@ -28,15 +39,18 @@ into a deny plus one queue line.
 """
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
+from collections import namedtuple
 from datetime import datetime
 from pathlib import Path
 
@@ -187,6 +201,259 @@ def _read_queue() -> list[str]:
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+#: harmonic-forge#1794: the whole `/afk off` message stays under the 10,000-character
+#: UserPromptSubmit cap; every display line is clipped to `LINE_LIMIT` (a queued
+#: command never is: it is shown whole or omitted with a pointer to the archive).
+MESSAGE_BUDGET = 9000
+LINE_LIMIT = 400
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_RECORD_NAME = re.compile(r"\d+\.json")
+Session = namedtuple("Session", "session_id lane cwd pid shared")
+Drained = namedtuple("Drained", "archive archive_error")
+#: One message line. `kind`: `display` (clipped, cut by the budget) or `queue` (a queued
+#: command: never clipped; cut whole, with a pointer, `ref` = (number, archive line)).
+Line = namedtuple("Line", "text kind ref", defaults=("display", None))
+
+
+def _proc_environ(proc_root: str, pid: int) -> dict[str, str] | None:
+    """`<proc_root>/<pid>/environ` as a dict, or None when it cannot be read."""
+    try:
+        with open(f"{proc_root}/{pid}/environ", "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    env = {}
+    for item in data.split(b"\0"):
+        key, sep, value = item.partition(b"=")
+        if sep:
+            env[key.decode(errors="replace")] = value.decode(errors="replace")
+    return env
+
+
+def _live_sessions(home: Path, proc_root: str) -> tuple[list[Session], list[str], int]:
+    """Every live Claude Code session in Claude Code's own registry,
+    `<home>/.claude/sessions/<pid>.json`, its failure lines and not-read count. A
+    record is skipped silently only as provably stale: a gone pid, a readable
+    non-`claude` pid, or a well-typed `pid`/`procStart` that differs. Any other failure on a record
+    counts (a missing registry is none; an unlistable one counts 1)."""
+    try:
+        import session_model  # noqa: PLC0415
+        from tasklist_owed import SHARED_LIST_ENV  # noqa: PLC0415
+    except Exception as exc:  # noqa: BLE001 - counted, the typing session still reads
+        return [], [f"live sessions not read ({type(exc).__name__})"], 1
+    registry = home / ".claude" / "sessions"
+    try:
+        names = sorted(p.name for p in registry.iterdir())
+    except FileNotFoundError:
+        return [], [], 0
+    except Exception as exc:  # noqa: BLE001 - counted
+        return [], [f"live sessions not read ({type(exc).__name__})"], 1
+    sessions, unreadable = [], 0
+    for name in names:
+        if not _RECORD_NAME.fullmatch(name):
+            continue
+        try:
+            pid = int(name[:-len(".json")])
+            start = session_model.process_start(pid, proc_root)
+            if start is None or session_model.claude_pid(proc_root, pid=pid) != pid:
+                # Both helpers read a failure as None: re-read so that only a gone pid
+                # (ENOENT/ESRCH) or a readable non-claude one is stale; any other failure raises.
+                try:
+                    open(f"{proc_root}/{pid}/stat", "rb").close()
+                    argv, _ = session_model._proc_argv_parent(proc_root, pid)
+                except (FileNotFoundError, ProcessLookupError):
+                    continue  # stale: the pid is gone
+                if start is None or (argv and os.path.basename(argv[0]) == "claude"):
+                    raise ValueError("live pid's /proc stat or argv unreadable")
+                continue  # stale: readable, and not a claude process
+            record = json.loads((registry / name).read_text(encoding="utf-8"))
+            field_pid, field_start = record["pid"], record["procStart"]
+            if type(field_pid) is not int or not isinstance(field_start, str):
+                raise TypeError("pid or procStart mistyped")
+            if field_pid != pid or field_start != start:
+                continue  # stale: a well-typed field differs
+            sid = record["sessionId"]
+            if not isinstance(sid, str) or not _SESSION_ID.fullmatch(sid):
+                raise ValueError("sessionId")
+            env = _proc_environ(proc_root, pid)
+            lane = "?" if env is None else (_lane_digit(env.get("LANE")) or "none")
+            # None: the environ is unreadable, so whether the list is shared is unknown.
+            shared = None if env is None else bool(env.get(SHARED_LIST_ENV, "").strip())
+            cwd = record.get("cwd")
+            if not isinstance(cwd, str):
+                try:
+                    cwd = os.readlink(f"{proc_root}/{pid}/cwd")
+                except OSError:
+                    cwd = None
+        except Exception:  # noqa: BLE001 - any failure on a live record is counted
+            unreadable += 1
+            continue
+        sessions.append(Session(sid, lane, cwd, pid, shared))
+    failures = [f"{unreadable} live-session records unreadable"] if unreadable else []
+    return sessions, failures, unreadable
+
+
+_SYMLINK = "symlink not followed"
+
+
+def _read_store(store: Path) -> tuple[list[dict], int, str | None]:
+    """A task store read file by file: (entries, unreadable-file count, first
+    exception type). One bad file never hides the others; each entry carries
+    `_mtime` and `_name`. A symlinked store or task file is never followed out
+    of the tasks dir: it counts as unreadable (`symlink not followed`)."""
+    try:
+        if stat.S_ISLNK(os.lstat(store).st_mode):
+            return [], 1, _SYMLINK
+    except FileNotFoundError:
+        return [], 0, None
+    except Exception as exc:  # noqa: BLE001 - counted
+        return [], 1, type(exc).__name__
+    try:
+        paths = sorted(p for p in store.iterdir() if p.suffix == ".json")
+    except Exception as exc:  # noqa: BLE001 - counted
+        return [], 1, type(exc).__name__
+    entries, unreadable, first = [], 0, None
+    for path in paths:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as fh:
+                info = os.fstat(fh.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    raise OSError(errno.EINVAL, "not a regular file")
+                data = json.loads(fh.read().decode("utf-8"))
+            mtime = info.st_mtime
+        except Exception as exc:  # noqa: BLE001 - one bad file never hides the others
+            unreadable += 1
+            loop = isinstance(exc, OSError) and exc.errno == errno.ELOOP
+            first = first or (_SYMLINK if loop else type(exc).__name__)
+            continue
+        if not isinstance(data, dict):
+            unreadable += 1
+            first = first or "TypeError"
+            continue
+        data["_mtime"], data["_name"] = mtime, path.name
+        entries.append(data)
+    return entries, unreadable, first
+
+
+def _owed_listing(home: Path, session_id: object, cwd: object,
+                  proc_root: str) -> tuple[str | None, list[Line]]:
+    """The counts sentence (None when no line was written) and the lines: one
+    group per session (the typing session first) with its open `operator`
+    entries, then one `Background, check:` group with every open `bg` entry.
+    `<u> not read` counts every record, file, entry or session list not read; an
+    entry with a non-str `status`, or an open one with a non-str owner or
+    non-dict `metadata`, is malformed. The only dedupe is the typing session's
+    own id among the live records; entries are never deduped by issue key."""
+    from tasklist_owed import OPEN_STATUSES, SHARED_LIST_ENV  # noqa: PLC0415
+    live, failures, not_read = _live_sessions(home, proc_root)
+    lines = [Line(f) for f in failures]
+    sessions = []
+    if isinstance(session_id, str) and _SESSION_ID.fullmatch(session_id):
+        sessions.append((Session(session_id, _lane_digit(os.environ.get("LANE")) or "none",
+                                 cwd if isinstance(cwd, str) else None, None,
+                                 bool(os.environ.get(SHARED_LIST_ENV, "").strip())), True))
+        live = [s for s in live if s.session_id != session_id]
+    sessions += [(s, False) for s in sorted(live, key=lambda s: (s.lane, s.cwd or "", s.session_id))]
+    tasks_dir = home / ".claude" / "tasks"
+    operator = background = 0
+    background_lines = []
+    for session, this in sessions:
+        body = []
+        if session.shared is None:
+            not_read += 1
+            body.append("  environment unreadable, so the task list mode is unknown; not read")
+        elif session.shared:
+            not_read += 1
+            body.append(f"  shared task list ({SHARED_LIST_ENV}) not read")
+        else:
+            entries, unreadable, first = _read_store(tasks_dir / session.session_id)
+            owed = []
+            for entry in entries:
+                try:
+                    status, metadata = entry.get("status"), entry.get("metadata", {})
+                    owner = metadata.get("owner", "") if isinstance(metadata, dict) else None
+                    if not isinstance(status, str) or (
+                            status in OPEN_STATUSES and not isinstance(owner, str)):
+                        raise TypeError("malformed entry")
+                    if status in OPEN_STATUSES and owner in ("operator", "bg"):
+                        owed.append((owner, entry["_mtime"], entry["_name"],
+                                     json.dumps(entry.get("subject")),
+                                     json.dumps(metadata.get("bg_ref"))))
+                except Exception:  # noqa: BLE001 - a malformed entry is counted
+                    unreadable += 1
+                    first = first or "malformed entry"
+            owed.sort(key=lambda item: (-item[1], item[2]))
+            for owner, _mtime, _name, subject, bg_ref in owed:
+                if owner == "operator":
+                    operator += 1
+                    body.append(f"  waiting on you: {subject}")
+                else:
+                    background += 1
+                    background_lines.append(Line(
+                        f"  Session {session.session_id[:8]}, lane {session.lane}: "
+                        f"{subject}; bg_ref: {bg_ref}"))
+            if unreadable:
+                not_read += unreadable
+                body.append(f"  {unreadable} task file(s) unreadable ({first})")
+        if body:
+            lines.append(Line(f"Session {session.session_id[:8]}, lane {session.lane}, "
+                              f"cwd {json.dumps(session.cwd)}{' (this session)' if this else ''}:"))
+            lines += [Line(text) for text in body]
+    if background_lines:
+        lines += [Line("Background, check:"), *background_lines]
+    if not lines and not not_read:
+        return None, []
+    return (f"{operator} task-list entries wait on you, {background} background "
+            f"({len(sessions)} live sessions; {not_read} not read)"), lines
+
+
+def _queue_pointer(count: int, ref: tuple[int, int], archive: Path | None) -> str:
+    return (f"+{count} queued command(s) not shown (message budget), from number {ref[0]} "
+            f"at line {ref[1]} of {json.dumps(str(archive))}; read them there.")
+
+
+def _clamp(lines: list[Line], archive: Path | None = None) -> str:
+    """The one budget over the whole message. Line 1 (the whole accounting, counts
+    before any path) is always kept, clipped to `LINE_LIMIT` as every `display`
+    line is; a `queue` line is never clipped. Then the other lines in order
+    while the total fits; from the first that does not, every later queue line
+    is replaced by one pointer to the archive line of the first one cut, and
+    every later display line (failure detail included) by one count."""
+    def clip(line: str) -> str:
+        return line if len(line) <= LINE_LIMIT else line[:LINE_LIMIT - 1] + "…"
+    head = clip(lines[0].text)
+    rest = [line if line.kind == "queue" else line._replace(text=clip(line.text))
+            for line in lines[1:]]
+    if len(head) + sum(1 + len(line.text) for line in rest) <= MESSAGE_BUDGET - 80:
+        return "\n".join([head] + [line.text for line in rest])
+    queued = [line for line in rest if line.kind == "queue"]
+    reserve = 0 if not queued else 1 + len(_queue_pointer(
+        len(queued), (len(queued), max(line.ref[1] for line in queued)), archive))
+    room = MESSAGE_BUDGET - 80 - len(head) - reserve
+    kept: list[str | None] = [head]
+    cut, queue_cut, queue_at, more, more_at = False, 0, None, 0, None
+    for line in rest:
+        if not cut and 1 + len(line.text) <= room:
+            kept.append(line.text)
+            room -= 1 + len(line.text)
+        elif line.kind == "queue":
+            cut, queue_cut = True, queue_cut + 1
+            if queue_at is None:
+                queue_at, first_ref = len(kept), line.ref
+                kept.append(None)
+        else:
+            cut, more = True, more + 1
+            if more_at is None:
+                more_at = len(kept)
+                kept.append(None)
+    if queue_at is not None:
+        kept[queue_at] = _queue_pointer(queue_cut, first_ref, archive)
+    if more_at is not None:
+        kept[more_at] = f"+{more} more lines not shown (message budget)"
+    return "\n".join(kept)
+
+
 def parse(prompt: object) -> str | None:
     """`on`/`off`/`status` when the whole prompt is the command, else None."""
     if not isinstance(prompt, str):
@@ -203,10 +470,11 @@ def _interactive(entrypoint: str | None) -> bool:
     return entrypoint in _INTERACTIVE_ENTRYPOINTS
 
 
-def _off(payload: dict) -> str:
+def _drain_state() -> Drained | str:
     """One critical section: remove the state, then rename the whole queue
     (every workspace) to `drained-<UTC ts>.jsonl`. The rename is atomic, so
-    each line is drained exactly once and nothing is truncated in place."""
+    each line is drained exactly once and nothing is truncated in place.
+    Returns the STILL ON message, or what was drained."""
     archive: Path | None = None
     try:
         with Locked():
@@ -224,17 +492,21 @@ def _off(payload: dict) -> str:
             return (f"afk is STILL ON: the state file could not be removed ({type(exc).__name__}). "
                     "Remove ~/.claude/state/afk/state.json by hand.")
         if archive is None or not archive.exists():
-            return (f"afk is OFF; the queue could not be archived ({type(exc).__name__}). "
-                    f"It is still at {queue_path()}.")
+            return Drained(None, type(exc).__name__)
     # No post-lock is_on() re-check: the unlink above succeeded (or raised),
     # and a concurrent `/afk on` after the lock must not suppress the listing
     # of the queue this call already archived.
-    head = "afk is OFF."
+    return Drained(archive, None)
+
+
+def _read_archive(archive: Path | None) -> tuple[list[Line], str | None]:
+    """The archived queue's lines as numbered `queue` lines (each with its number
+    and archive line), or the read-error text."""
+    entries: list[Line] = []
     if archive is None:
-        return head + " Nothing was queued."
+        return entries, None
     try:
-        entries = []
-        for line in archive.read_text(encoding="utf-8").splitlines():
+        for lineno, line in enumerate(archive.read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip():
                 continue
             try:
@@ -243,19 +515,65 @@ def _off(payload: dict) -> str:
                 entry = None
             n = len(entries) + 1
             if isinstance(entry, dict):
-                entries.append(f"{n}. time: {entry.get('ts') or 'unknown'}; "
-                               f"cwd: {json.dumps(entry.get('cwd'))}; "
-                               f"command: {json.dumps(entry.get('command'))}")
+                text = (f"{n}. time: {entry.get('ts') or 'unknown'}; "
+                        f"cwd: {json.dumps(entry.get('cwd'))}; "
+                        f"command: {json.dumps(entry.get('command'))}")
             else:
-                entries.append(f"{n}. unparseable queue line: {json.dumps(line)}")
+                text = f"{n}. unparseable queue line: {json.dumps(line)}"
+            entries.append(Line(text, "queue", (n, lineno)))
     except Exception as exc:  # noqa: BLE001
-        return (f"afk is OFF; queue archived to {archive}, could not be read "
-                f"({type(exc).__name__}: {exc}).")
+        return [], f"{type(exc).__name__}: {exc}"
+    return entries, None
+
+
+def _heads(drained: Drained, entries: list[Line], read_error: str | None,
+           owed: str | None) -> list[Line]:
+    """The head line (with the owed sentence written in before any path or
+    exception text, so a long one never clips the counts), then the queue
+    listing and the rerun sentence. Pure; with `owed` None every head is the
+    pre-harmonic-forge#1794 text."""
+    archive = drained.archive
+    tail = f"; {owed}" if owed else ""
+    if drained.archive_error is not None:
+        if owed is None:
+            return [Line(f"afk is OFF; the queue could not be archived ({drained.archive_error}). "
+                         f"It is still at {queue_path()}.")]
+        return [Line(f"afk is OFF; {owed}; the queue could not be archived "
+                     f"({drained.archive_error}). It is still at {queue_path()}.")]
+    if archive is None:
+        return [Line(f"afk is OFF. Nothing was queued{tail}.")]
+    if read_error is not None:
+        if owed is None:
+            return [Line(f"afk is OFF; queue archived to {archive}, could not be read ({read_error}).")]
+        return [Line(f"afk is OFF; {owed}; queue archived to {archive}, "
+                     f"could not be read ({read_error}).")]
     if not entries:
-        return f"{head} Nothing was queued (empty archive {archive})."
-    listing = "\n".join(entries)
-    return (f"{head} {len(entries)} queued command(s), every workspace "
-            f"(archived to {archive}):\n{listing}\n{RERUN_SENTENCE}")
+        return [Line(f"afk is OFF. Nothing was queued{tail} (empty archive {archive}).")]
+    # The rerun sentence leads the listing, so the budget never cuts it.
+    return [Line(f"afk is OFF. {len(entries)} queued command(s), every workspace{tail} "
+                 f"(archived to {archive}):"), Line(RERUN_SENTENCE), *entries]
+
+
+def _off(payload: dict, proc_root: str = "/proc") -> str:
+    """Turn afk off and drain the queue first, then list what is owed. Never
+    raises once the state is removed: a hook killed during the listing still
+    leaves afk off."""
+    drained = _drain_state()
+    if isinstance(drained, str):
+        return drained
+    try:
+        owed, groups = _owed_listing(Path.home(), payload.get("session_id"),
+                                     payload.get("cwd"), proc_root)
+    except Exception as exc:  # noqa: BLE001 - the listing is best effort
+        owed, groups = f"task lists not read ({type(exc).__name__})", []
+    try:
+        entries, read_error = _read_archive(drained.archive)
+        return _clamp(_heads(drained, entries, read_error, owed) + groups, drained.archive)
+    except Exception as exc:  # noqa: BLE001 - afk is already off (#12)
+        message = f"afk is OFF. The message could not be built ({type(exc).__name__})."
+        if drained.archive is not None:
+            message += f" Queue archived to {json.dumps(str(drained.archive))}."
+        return message
 
 
 def _off_headless() -> str:
@@ -275,7 +593,8 @@ def _off_headless() -> str:
             "(this entrypoint is not one an operator types into).")
 
 
-def toggle(payload: dict, entrypoint: str | None, now: float | None = None) -> str | None:
+def toggle(payload: dict, entrypoint: str | None, now: float | None = None,
+           proc_root: str = "/proc") -> str | None:
     """The message to show, or None when the prompt is not an `/afk` line."""
     prompt = payload.get("prompt")
     action = parse(prompt)
@@ -287,7 +606,7 @@ def toggle(payload: dict, entrypoint: str | None, now: float | None = None) -> s
     if action == "off":
         if not _interactive(entrypoint):
             return _off_headless()
-        return _off(payload)
+        return _off(payload, proc_root)
     if not _interactive(entrypoint):
         return (f"afk: nothing changed. The session's entrypoint ({entrypoint or 'unset'}) "
                 "is not one an operator types into.")
