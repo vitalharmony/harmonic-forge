@@ -235,9 +235,9 @@ _FOLLOWUP_SUFFIX = re.compile(
 #: Shared title keywords (suffix stripped from both) that make an open
 #: cross-referencing issue a duplicate candidate rather than a sibling.
 _FOLLOWUP_MIN_SHARED = 3
-_TIMELINE_JQ = ('.[] | select(.event=="cross-referenced") | [.source.issue.number, '
-                '.source.issue.state, (.source.issue.pull_request != null), '
-                '.source.issue.repository.full_name, .source.issue.title] | @tsv')
+#: The body filed when none is given; post_lane1_issue.py's stub check reads
+#: a body starting with it as a stub (harmonic-forge#1825 finding 3).
+_PLACEHOLDER_BODY = "*Created via mise gh-new-issue*"
 
 
 def _followup_refusal(repo: str, why: str) -> SystemExit:
@@ -263,6 +263,13 @@ def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
     repo: `[]` and no call. Never None; a read that fails or does not parse
     raises (fail closed), never reads as "no follow-ups". GH_SHIM_CALLER is
     deliberately unset, so the shim's scan check sees this read.
+
+    The timeline is decoded as JSON, never projected to delimited text: a
+    title is an opaque string, so no character in it can change the row set
+    (pass-1 sticky-wicket PATCH). `--paginate` may emit several arrays back
+    to back; zero pages, invalid JSON, a page that is not a list, an event
+    that is not an object, or a cross-referenced event whose fields break
+    GitHub's schema all refuse.
     """
     match = _FOLLOWUP_SUFFIX.search(title)
     if match is None:
@@ -272,26 +279,56 @@ def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
         return []
     parent = int(match["number"])
     result = _run(
-        ["gh", "api", "--paginate", f"repos/{repo}/issues/{parent}/timeline?per_page=100",
-         "--jq", _TIMELINE_JQ],
+        ["gh", "api", "--paginate", f"repos/{repo}/issues/{parent}/timeline?per_page=100"],
         check=False,
     )
     if result.returncode != 0:
         raise _followup_refusal(repo, (result.stderr or "").strip() or f"exit {result.returncode}")
+    text = result.stdout or ""
+    decoder = json.JSONDecoder()
+    pages: list[Any] = []
+    pos = 0
+    try:
+        while True:
+            while pos < len(text) and text[pos].isspace():
+                pos += 1
+            if pos >= len(text):
+                break
+            page, pos = decoder.raw_decode(text, pos)
+            pages.append(page)
+    except ValueError as exc:
+        raise _followup_refusal(repo, f"timeline is not JSON: {exc}") from None
+    if not pages:
+        raise _followup_refusal(repo, "empty timeline output")
     mine = set(title_keywords(_strip_followup(title), None))
     found: list[tuple[int, str]] = []
-    for line in result.stdout.splitlines():
-        parts = line.split("\t")
-        if (len(parts) != 5 or not parts[0].isdigit() or not parts[3]
-                or parts[1] not in ("open", "closed") or parts[2] not in ("true", "false")):
-            raise _followup_refusal(repo, f"unparseable timeline row: {line!r}")
-        number, state, is_pr, full_name, row_title = parts
-        if (state != "open" or is_pr == "true" or full_name.lower() != repo.lower()
-                or int(number) == parent):
-            continue
-        shared = mine & set(title_keywords(_strip_followup(row_title), None))
-        if len(shared) >= _FOLLOWUP_MIN_SHARED:
-            found.append((int(number), row_title))
+    for page in pages:
+        if not isinstance(page, list):
+            raise _followup_refusal(repo, f"timeline page is not a list: {type(page).__name__}")
+        for event in page:
+            if not isinstance(event, dict):
+                raise _followup_refusal(repo, f"timeline event is not an object: {event!r}")
+            if event.get("event") != "cross-referenced":
+                continue
+            source = event.get("source")
+            issue = source.get("issue") if isinstance(source, dict) else None
+            if not isinstance(issue, dict):
+                issue = {}
+            repository = issue.get("repository")
+            full_name = repository.get("full_name") if isinstance(repository, dict) else None
+            number, state, row_title = issue.get("number"), issue.get("state"), issue.get("title")
+            if (not isinstance(number, int) or isinstance(number, bool)
+                    or state not in ("open", "closed")
+                    or not isinstance(full_name, str) or not full_name
+                    or not isinstance(row_title, str)):
+                raise _followup_refusal(
+                    repo, f"unexpected timeline event shape: {json.dumps(source)[:300]}")
+            if (state != "open" or issue.get("pull_request") is not None
+                    or full_name.lower() != repo.lower() or number == parent):
+                continue
+            shared = mine & set(title_keywords(_strip_followup(row_title), None))
+            if len(shared) >= _FOLLOWUP_MIN_SHARED:
+                found.append((number, row_title))
     return found
 
 
@@ -743,7 +780,7 @@ def create_issue(repo: str, title: str, body: str, labels: list[str],
     create_cmd = [
         "gh", "api", f"repos/{repo}/issues", "-X", "POST",
         "-f", f"title={title}",
-        "-f", f"body={body or '*Created via mise gh-new-issue*'}",
+        "-f", f"body={body or _PLACEHOLDER_BODY}",
     ]
     for label in labels:
         create_cmd += ["-f", f"labels[]={label}"]
@@ -1415,7 +1452,7 @@ def main() -> int:
     check_body = body
     if args.no_prior_owner is not None:
         reason = " ".join(args.no_prior_owner.replace("`", "'").split())
-        body = f"{body or ''}\n\nPrior-owner override (R-0397): {reason}\n"
+        body = f"{body or _PLACEHOLDER_BODY}\n\nPrior-owner override (R-0397): {reason}\n"
     if args.escape_of is not None:
         body = f"{body or ''}\n\nEscape-of: {args.escape_of}\n"
         check_body = f"{check_body or ''}\n\nEscape-of: {args.escape_of}\n"
