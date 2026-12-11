@@ -3498,13 +3498,13 @@ def _nearest_session_pid(start_pid: int | None = None) -> int | None:
         seen.add(pid)
         try:
             comm = Path(f"/proc/{pid}/comm").read_text().strip()
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a comm that is not UTF-8
             return None
         if comm in ("claude", "codex"):
             return pid
         try:
             status = Path(f"/proc/{pid}/status").read_text()
-        except OSError:
+        except (OSError, ValueError):
             return None
         ppid = None
         for line in status.splitlines():

@@ -379,15 +379,18 @@ def reap_stale_watchers(command, *, proc_root="/proc",
         pid = int(name)
         if pid == os.getpid():
             continue
+        # The start time first: every later read is bound to it by the
+        # pre-signal re-check, so a pid reused between reads never pairs an
+        # earlier process's session with the current one's start time.
+        started = start_time(pid)
+        if started is None:  # gone already, or its identity cannot be pinned
+            continue
         if _proc_cmdline(proc_root, pid) != want:
             continue
         if session_pid(pid) != my_claude:
             continue
         other = _proc_session_id(proc_root, pid)
         if other is None or other == my_session:
-            continue
-        started = start_time(pid)
-        if started is None:  # gone already, or its identity cannot be pinned
             continue
         candidates.append((pid, started))
     reaped: list[tuple[int, int]] = []
@@ -464,8 +467,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     # harmonic-forge#1844: stop this claude process's earlier-conversation watcher
     # of the same scope, which would hold the flock the new Monitor needs. A
-    # plugin-served plan makes no Monitor call, so it reaps nothing.
-    if "plugin_monitor" in calls or not REAP_ENABLED:
+    # plugin-served plan reaps too: the plugin watcher takes that same lock, and
+    # its argv (an absolute interpreter path) never equals the harness command.
+    if not REAP_ENABLED:
         calls["reaped"] = []
     else:
         result = reap_stale_watchers(calls["monitor"]["command"])

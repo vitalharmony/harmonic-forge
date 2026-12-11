@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -679,8 +680,10 @@ class _Proc:
     def reap(self, command, **kw):
         kw.setdefault("kill", self.kill)
         kw.setdefault("start_time", self.start_time)
-        return _REAL_REAP(command, proc_root=self.root, my_session=_NOW, my_claude=_CLAUDE,
-                          session_pid=self.session_pid, **kw)
+        kw.setdefault("session_pid", self.session_pid)
+        kw.setdefault("my_session", _NOW)
+        kw.setdefault("my_claude", _CLAUDE)
+        return _REAL_REAP(command, proc_root=self.root, **kw)
 
 
 _REAL_REAP = belt_plan.reap_stale_watchers
@@ -723,20 +726,23 @@ class ReapsStaleWatchers(unittest.TestCase):
                     proc.add(9_000_000 + n, command)
                 read = []
 
-                def start_time(pid):
+                def session_pid(pid):
                     read.append(pid)
-                    return proc.start_time(pid)
-                self.assertEqual(proc.reap(plan, start_time=start_time)["reaped"], [target])
+                    return proc.session_pid(pid)
+                self.assertEqual(proc.reap(plan, session_pid=session_pid)["reaped"], [target])
                 self.assertEqual([pid for pid, _ in proc.killed], [target])
                 # Never even selected: the pre-signal re-check repeats the argv
-                # test, so only this read shows the selection itself is exact.
+                # test, so only this read (which follows the argv test) shows the
+                # selection itself is exact.
                 self.assertEqual(set(read), {target})
 
-    def _main(self, proc, calls, *, served=False, **reap_kw):
+    def _main(self, proc, calls, *, served=False, lane="1", args=("--repo", "o/alpha"),
+              **reap_kw):
         """`main()` with the reap on, served by the fixture, and the plan stubbed
         to `calls`. Returns the printed JSON."""
-        entry = {"workspace": "vh", "repo": "o/alpha", "argv": []}
-        env = {"LANE": "1", "LANE_ROUTE_MOD": "1"} if served else {"LANE": "1"}
+        entry = {"workspace": "vh", "repo": "o/alpha" if "--repo" in args else None,
+                 "argv": []}
+        env = {"LANE": lane, "LANE_ROUTE_MOD": "1"} if served else {"LANE": lane}
         with unittest.mock.patch.dict(os.environ, env), \
                 unittest.mock.patch.object(belt_plan, "REAP_ENABLED", True), \
                 unittest.mock.patch.object(belt_plan, "reap_stale_watchers",
@@ -750,17 +756,22 @@ class ReapsStaleWatchers(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as out:
             if not served:
                 os.environ.pop("LANE_ROUTE_MOD", None)
-            self.assertEqual(belt_plan.main(["--repo", "o/alpha"]), 0)
+            self.assertEqual(belt_plan.main(list(args)), 0)
         return json.loads(out.getvalue())
 
-    def test_iv_the_plugin_served_plan_reaps_nothing(self):
+    def test_iv_the_plugin_served_plan_reaps_the_stale_harness_watcher_only(self):
+        # Pass-1 survivor 2: the plugin watcher takes the same lock, so a served
+        # plan reaps too. The plugin watcher itself (`exec_plugin_monitor`'s
+        # absolute interpreter path) never equals the harness argv.
         proc = _Proc(self)
-        proc.add(9_000_001, _SCOPED)
+        stale = proc.add(9_000_001, _SCOPED)
+        plugin = proc.add(9_000_002, _SCOPED.replace("python3 ", "/usr/bin/python3 ", 1))
         plan = self._main(proc, {"monitor": {"command": _SCOPED}, "loop": {}, "report": ""},
                           served=True)
         self.assertIn("plugin_monitor", plan)
-        self.assertEqual(plan["reaped"], [])
-        self.assertEqual(proc.killed, [])
+        self.assertEqual(plan["reaped"], [stale])
+        self.assertEqual(proc.killed, [(stale, belt_plan.signal.SIGTERM)])
+        self.assertNotIn(plugin, [pid for pid, _ in proc.killed])
 
     def test_v_nothing_to_reap_leaves_every_other_key_unchanged(self):
         proc = _Proc(self)
@@ -801,6 +812,105 @@ class ReapsStaleWatchers(unittest.TestCase):
         self.assertEqual(plan["reaped"], [pid])
         self.assertEqual(plan["reap_survivors"], [pid])
         self.assertEqual(sent, [pid, pid])
+
+
+    def test_ix_an_undecodable_ancestor_comm_is_skipped_and_the_plan_prints(self):
+        # Pass-1 survivor 1: the real `_nearest_session_pid` walks a fixture /proc
+        # whose candidate's parent has a comm that is not UTF-8.
+        proc = _Proc(self)
+        pid = proc.add(9_000_001, _SCOPED)
+        parent = 9_000_002
+        (proc.root / str(pid) / "comm").write_bytes(b"python3\n")
+        (proc.root / str(pid) / "status").write_bytes(
+            f"Name:\tpython3\nPPid:\t{parent}\n".encode())
+        (proc.root / str(parent)).mkdir()
+        (proc.root / str(parent) / "comm").write_bytes(b"\xff\xfebad\n")
+        (proc.root / str(parent) / "status").write_bytes(b"Name:\t\xff\xfebad\nPPid:\t1\n")
+        root = str(proc.root)
+
+        def fixture_path(path):
+            return Path(str(path).replace("/proc", root, 1))
+        with unittest.mock.patch.object(watch_lane_posts, "Path", fixture_path):
+            plan = self._main(proc, {"monitor": {"command": _SCOPED}, "loop": {}, "report": ""},
+                              session_pid=belt_plan._nearest_session_pid)
+        self.assertEqual(plan["monitor"], {"command": _SCOPED})
+        self.assertEqual(plan["reaped"], [])
+        self.assertNotIn("reap_survivors", plan)
+        self.assertEqual(proc.killed, [])
+
+    def test_x_a_pid_reused_between_the_reads_never_pairs_old_session_and_new_start(self):
+        # Pass-1 survivor 3: the earlier conversation's watcher exits and the
+        # current conversation's watcher takes its pid right after the session
+        # id is read. The start time was read first, so the re-check sees the
+        # reuse and nothing is signalled.
+        proc = _Proc(self)
+        pid = proc.add(9_000_001, _UNSCOPED, session=_EARLIER, start=100)
+        real_session_id = belt_plan._proc_session_id
+
+        def session_id_then_reuse(root, p):
+            seen = real_session_id(root, p)
+            if p == pid:
+                (proc.root / str(p) / "environ").write_bytes(
+                    f"HOME={_HOME}\0CLAUDE_CODE_SESSION_ID={_NOW}\0".encode())
+                (proc.root / str(p) / "start").write_text("200")
+            return seen
+        with unittest.mock.patch.object(belt_plan, "_proc_session_id", session_id_then_reuse):
+            result = proc.reap(_UNSCOPED)
+        self.assertEqual(result, {"reaped": [], "survivors": []})
+        self.assertEqual(proc.killed, [])
+
+    def test_xi_main_reaps_under_fallback_and_unscoped(self):
+        # Pass-1 survivor 4: `main()` reaps on every argument shape, not only --repo.
+        for name, kw, command in (
+                ("fallback", {"served": True, "args": ("--fallback", "--repo", "o/alpha")},
+                 _SCOPED),
+                ("unscoped", {"lane": "2", "args": ()},
+                 _UNSCOPED.replace("--queue-for l1", "--queue-for l2"))):
+            with self.subTest(name):
+                proc = _Proc(self)
+                pid = proc.add(9_000_001, command)
+                plan = self._main(proc, {"monitor": {"command": command}, "loop": {},
+                                         "report": ""}, **kw)
+                self.assertNotIn("plugin_monitor", plan)
+                self.assertEqual(plan["reaped"], [pid])
+                self.assertEqual(proc.killed, [(pid, belt_plan.signal.SIGTERM)])
+
+    def test_xii_the_wait_sees_a_watcher_that_exits_after_the_signal(self):
+        # Pass-1 survivor 5: SIGTERM is asynchronous; the pid dies a little later,
+        # well inside `wait_s`, and is reaped, not a survivor.
+        proc = _Proc(self)
+        pid = proc.add(9_000_001, _SCOPED)
+        timers = []
+
+        def kill_later(p, sig):
+            proc.killed.append((p, sig))
+            timer = threading.Timer(
+                0.5, lambda: (proc.root / str(p) / "start").unlink(missing_ok=True))
+            timers.append(timer)
+            timer.start()
+        self.addCleanup(lambda: [t.join() for t in timers])
+        result = proc.reap(_SCOPED, kill=kill_later, wait_s=5.0)
+        self.assertEqual(result, {"reaped": [pid], "survivors": []})
+        self.assertEqual(proc.killed, [(pid, belt_plan.signal.SIGTERM)])
+
+    def test_xiii_an_unknown_caller_session_or_claude_signals_nothing(self):
+        # Pass-1 survivor 6: both caller-identity guards fail closed.
+        with self.subTest("no caller session id"):
+            proc = _Proc(self)
+            proc.add(9_000_001, _UNSCOPED)
+            for missing in (None, ""):
+                self.assertEqual(proc.reap(_UNSCOPED, my_session=missing),
+                                 {"reaped": [], "survivors": []})
+            self.assertEqual(proc.killed, [])
+        with self.subTest("caller claude ancestor unresolvable"):
+            proc = _Proc(self)
+            pid = proc.add(9_000_001, _UNSCOPED)
+            # Neither the caller nor the candidate resolves a claude ancestor, so
+            # without the guard None would equal None.
+            (proc.root / str(pid) / "claude").unlink()
+            self.assertEqual(proc.reap(_UNSCOPED, my_claude=None),
+                             {"reaped": [], "survivors": []})
+            self.assertEqual(proc.killed, [])
 
 
 if __name__ == "__main__":
