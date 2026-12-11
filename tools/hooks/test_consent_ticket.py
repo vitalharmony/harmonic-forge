@@ -573,6 +573,33 @@ class PlainWordsMintAndSpend(unittest.TestCase):
                 self.assertEqual(self.run_gate("ask", command=command), "deny")
                 self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_pass1_s1_a_nested_shell_decoy_the_hook_unwraps_mints_nothing(self):
+        # Preclose pass 1, survivor 1: the shlex reading unwraps the nested shell
+        # and binds its merge of 6 once; plain_words keeps it as one word and
+        # binds the hidden `--admin --merge` of 6 once. Equal counts, so only the
+        # unwrap disagreement can refuse it.
+        import batch_gate
+        os.environ["LANE"] = "1"
+        for command in ("PATH=/x /usr/bin/bash -c 'gh pr merge 6 -R o/rr --squash'#; "
+                        "gh pr merge 6 -R o/rr --admin --merge",
+                        "true || bash -c 'gh pr merge 6 -R o/r --squash --subject=s'x#y; "
+                        "gh pr merge 6 -R o/r --admin --merge"):
+            with self.subTest(command=command):
+                self.assertEqual(ct.targets(command), [])
+                self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+                self.assertEqual(self.run_gate("ask", command=command), "deny")
+                self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_pass1_s3_a_zero_padded_number_mints_as_gh_reads_it(self):
+        # Preclose pass 1, survivor 3: classify binds '007', gh reads #7; the
+        # bound count is keyed by the normalized number, so it mints as on main.
+        command = "gh issue close 007 -R o/rr"
+        argv = ("issue", "close", "007", "-R", "o/rr")
+        self.assertEqual(ct.targets(command), [("o/rr", 7, "issue", argv)])
+        os.environ["LANE"] = "1"
+        self.assertEqual(self.run_gate("ask", command=command), "ask")
+        self.assertEqual([p.name.rsplit("_", 1)[0] for p in self.root.iterdir()], ["o__rr_7_issue"])
+
 
 class MergeRetypeReadsGhArgv(unittest.TestCase):
     """TC3 (AC3): the merge retype keeps the method a short-flag cluster sets."""

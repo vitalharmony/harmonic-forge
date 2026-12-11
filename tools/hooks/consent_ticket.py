@@ -345,10 +345,12 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     is not unwrapped, because its inner text would be a second re-parse. The
     key-agreement guard: a target mints only when the hook's shlex reading
     (`command_segments`, the one `batch_auth.decide` and `closes_and_merges` use)
-    binds the same `(repo, number, kind)`, compared by count, so a key may mint
-    no more times than the shlex reading binds it. When any target fails that,
-    the command mints nothing at all, so `_unmintable` denies it in a lane and
-    no ticket is minted for a close or merge the ask never described."""
+    binds the same `(repo, number, kind)` (the number normalized, so `007` is
+    `7`), compared by count, so a key may mint no more times than the shlex
+    reading binds it. When any target fails that, or the shlex reading unwraps a
+    nested shell that `plain_words` keeps as one word, the command mints nothing
+    at all, so `_unmintable` denies it in a lane and no ticket is minted for a
+    close or merge the ask never described."""
     import batch_auth  # noqa: PLC0415
     import gh_argv_adapters  # noqa: PLC0415
     segments = plain_words(command)
@@ -360,9 +362,20 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
         return []
     bound: collections.Counter[tuple[str, str, str]] = collections.Counter()
     for raw in shlex_segments:
-        result = gh_argv_adapters.classify(list(batch_auth.strip_invocation_prefix(raw)))
+        unwrapped = batch_auth.strip_invocation_prefix(raw)
+        if unwrapped != batch_auth.strip_invocation_prefix(raw, unwrap_shells=False):
+            # harmonic-forge#1814 pass 1, survivor 1: the hook's reading opened a
+            # nested shell (`bash -c '...'`) that `plain_words` reads as one word,
+            # so the two readings bind different segments; the whole command
+            # mints nothing and a lane denies it.
+            return []
+        result = gh_argv_adapters.classify(list(unwrapped))
         if result.outcome == gh_argv_adapters.BOUND and result.kind in ("issue", "pr"):
-            bound[((result.repo or "").lower(), str(result.number or ""), result.kind)] += 1
+            # Survivor 3: keyed by the normalized number, as the minted targets
+            # are, so `007` and `7` agree (gh reads both as #7).
+            raw_number = str(result.number or "")
+            number = str(int(raw_number)) if raw_number.isdigit() else raw_number
+            bound[((result.repo or "").lower(), number, result.kind)] += 1
     found: list[tuple[str, int, str, tuple[str, ...]]] = []
     for raw in segments:
         tokens = batch_auth.strip_invocation_prefix(raw, unwrap_shells=False)
@@ -375,7 +388,7 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
         repo = result.repo
         if not named_repo(tokens[1:], repo):
             continue
-        if (repo.lower(), number, result.kind) not in bound:
+        if (repo.lower(), str(int(number)), result.kind) not in bound:
             # harmonic-forge#1814: the hook's two readings disagree, so the whole
             # command mints nothing and a lane denies it (a per-target skip would
             # leave the count equal when shlex hides a segment, as in TC11).
