@@ -558,6 +558,21 @@ class PlainWordsMintAndSpend(unittest.TestCase):
                                   root=self.root))
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_tc11b_a_hidden_tail_repeating_a_bound_key_mints_nothing(self):
+        # Q12 amendment: keys are compared by count. shlex sees one merge of 6
+        # (the tail is in the subject); plain_words sees two, so the second
+        # merge's argv, which the ask never describes, must not mint.
+        import batch_gate
+        os.environ["LANE"] = "1"
+        for command in ("gh pr merge 6 -R o/rr --subject a#b; gh pr merge 6 -R o/rr --admin --merge",
+                        "gh issue close 1 -R o/rr --comment a#b; gh issue close 1 -R o/rr --reason not_planned"):
+            with self.subTest(command=command):
+                self.assertEqual(ct.closes_and_merges(command), 1)
+                self.assertEqual(ct.targets(command), [])
+                self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+                self.assertEqual(self.run_gate("ask", command=command), "deny")
+                self.assertEqual(list(self.root.iterdir()), [])
+
 
 class MergeRetypeReadsGhArgv(unittest.TestCase):
     """TC3 (AC3): the merge retype keeps the method a short-flag cluster sets."""

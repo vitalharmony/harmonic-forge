@@ -69,6 +69,7 @@ harmonic-forge#1824).
 """
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import os
@@ -344,9 +345,10 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     is not unwrapped, because its inner text would be a second re-parse. The
     key-agreement guard: a target mints only when the hook's shlex reading
     (`command_segments`, the one `batch_auth.decide` and `closes_and_merges` use)
-    binds the same `(repo, number, kind)`. When any target fails that, the
-    command mints nothing at all, so `_unmintable` denies it in a lane and no
-    ticket is minted for a close or merge the ask never described."""
+    binds the same `(repo, number, kind)`, compared by count, so a key may mint
+    no more times than the shlex reading binds it. When any target fails that,
+    the command mints nothing at all, so `_unmintable` denies it in a lane and
+    no ticket is minted for a close or merge the ask never described."""
     import batch_auth  # noqa: PLC0415
     import gh_argv_adapters  # noqa: PLC0415
     segments = plain_words(command)
@@ -356,11 +358,11 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
         shlex_segments = batch_auth.command_segments(command)
     except ValueError:
         return []
-    bound: set[tuple[str, str, str]] = set()
+    bound: collections.Counter[tuple[str, str, str]] = collections.Counter()
     for raw in shlex_segments:
         result = gh_argv_adapters.classify(list(batch_auth.strip_invocation_prefix(raw)))
         if result.outcome == gh_argv_adapters.BOUND and result.kind in ("issue", "pr"):
-            bound.add(((result.repo or "").lower(), str(result.number or ""), result.kind))
+            bound[((result.repo or "").lower(), str(result.number or ""), result.kind)] += 1
     found: list[tuple[str, int, str, tuple[str, ...]]] = []
     for raw in segments:
         tokens = batch_auth.strip_invocation_prefix(raw, unwrap_shells=False)
@@ -382,4 +384,9 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
         # (K/Y/D/P) is closed and merged under the same consent as a home one
         # (harmonic-forge#1577 reforge pass 1, survivor 4, operator ruling).
         found.append((repo, int(number), result.kind, tuple(tokens[1:])))
+    # Keys are compared by count: a hidden tail that repeats a bound key (two
+    # merges of 6 where the shlex reading sees one) mints nothing at all.
+    counts = collections.Counter((repo.lower(), str(number), kind) for repo, number, kind, _ in found)
+    if any(n > bound[key] for key, n in counts.items()):
+        return []
     return found
