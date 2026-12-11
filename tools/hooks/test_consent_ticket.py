@@ -235,11 +235,14 @@ class GateMints(unittest.TestCase):
         self.addCleanup(self.env.stop)
         _hermetic(self)
 
-    def run_gate(self, decision, command="gh issue close 12 -R vitalharmony/hrse", session=SESSION):
+    def run_gate(self, decision, command="gh issue close 12 -R vitalharmony/hrse", session=SESSION,
+                 agent_id=None):
         import batch_auth
         import batch_gate
         payload = {"tool_name": "Bash", "session_id": session, "cwd": "/x",
                    "tool_input": {"command": command}}
+        if agent_id is not None:
+            payload["agent_id"] = agent_id
         out = io.StringIO()
         with mock.patch.object(batch_auth, "decide", return_value=None if decision is None else (decision, "r")), \
              mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
@@ -268,6 +271,99 @@ class GateMints(unittest.TestCase):
         self.assertEqual(self.run_gate("ask"), "ask")
         self.assertIsNone(self.run_gate(None, command="true", session="other"))
         self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
+
+    # harmonic-forge#1824: a ticket records its minting thread.
+    def test_a_subagent_call_does_not_void_a_main_thread_ticket(self):
+        # AC1: the live F1770 failure. The main thread's approved merge is minted,
+        # a background subagent of the same session runs a Bash call, and the
+        # shim still finds the ticket.
+        self.assertEqual(self.run_gate("ask"), "ask")
+        self.assertIsNone(self.run_gate(None, command="echo x", agent_id="a1"))
+        self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
+
+    def test_the_main_threads_next_call_voids_its_ticket(self):
+        # AC2: a ticket still lives for one Bash call of the thread that minted it.
+        self.assertEqual(self.run_gate("ask"), "ask")
+        self.assertIsNone(self.run_gate(None, command="echo x"))
+        self.assertFalse(ct.spend(REPO, 12, "issue", ARGV))
+
+    def test_a_subagent_unhookable_call_leaves_the_main_ticket(self):
+        # Residual (e), pinned: a subagent's `$G` spelling does not void the
+        # main thread's ticket.
+        self.assertEqual(self.run_gate("ask"), "ask")
+        self.assertIsNone(self.run_gate(None, command="G=gh; $G issue close 12 -R vitalharmony/hrse",
+                                        agent_id="a1"))
+        self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
+
+    def test_a_subagents_lane_close_or_merge_is_denied_and_mints_nothing(self):
+        # Sticky-wicket PATCH (operator decision 24): a subagent never closes or
+        # merges, in a lane or not, so no subagent ticket ever exists.
+        os.environ["LANE"] = "1"
+        merge = "gh pr merge 42 -R vitalharmony/harmonic-forge"
+        merge_argv = ("pr", "merge", "42", "-R", "vitalharmony/harmonic-forge")
+        for decision in ("allow", "ask"):
+            for command, repo, number, kind, argv in (
+                    ("gh issue close 12 -R vitalharmony/hrse", REPO, 12, "issue", ARGV),
+                    (merge, "vitalharmony/harmonic-forge", 42, "pr", merge_argv)):
+                with self.subTest(decision=decision, command=command):
+                    self.assertEqual(self.run_gate(decision, command=command, agent_id="a1"), "deny")
+                    self.assertEqual(list(Path(self._tmp.name).iterdir()), [])
+                    self.assertFalse(ct.spend(repo, number, kind, argv))
+
+    def test_a_subagent_call_voids_only_subagent_tickets(self):
+        # Sticky-wicket PATCH item 2 (issuecomment-7610392145): defense in depth.
+        # A subagent call voids the session's subagent-minted tickets, never a
+        # main-thread one (AC1), and never another session's.
+        close13 = ("issue", "close", "13", "-R", REPO)
+        close14 = ("issue", "close", "14", "-R", REPO)
+        ct.mint(REPO, 12, "issue", ARGV, session=SESSION)
+        ct.mint(REPO, 13, "issue", close13, session=SESSION, agent="a1")
+        ct.mint(REPO, 14, "issue", close14, session="other", agent="a1")
+        self.assertEqual(ct.void_session(SESSION, "a2"), 1)
+        self.assertEqual(ct.void_session(SESSION, "a1"), 0)
+        self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
+        self.assertFalse(ct.spend(REPO, 13, "issue", close13))
+        self.assertTrue(ct.spend(REPO, 14, "issue", close14))
+
+    def test_a_subagent_gate_call_voids_a_subagent_ticket_not_the_main_one(self):
+        # Item 2 through the hook: a stray subagent ticket is gone at the
+        # subagent's next call; the main thread's ticket survives it.
+        close13 = ("issue", "close", "13", "-R", REPO)
+        self.assertEqual(self.run_gate("ask"), "ask")
+        ct.mint(REPO, 13, "issue", close13, session=SESSION, agent="a1")
+        self.assertIsNone(self.run_gate(None, command="echo x", agent_id="a1"))
+        self.assertTrue(ct.spend(REPO, 12, "issue", ARGV))
+        self.assertFalse(ct.spend(REPO, 13, "issue", close13))
+
+    def test_a_subagents_lane_prefixed_merge_outside_a_lane_is_denied_and_mints_nothing(self):
+        # Sticky-wicket PATCH item 3 (pass 2 survivor, issuecomment-7610390007): the
+        # hook's own environment has no LANE, but the command names a lane slot, so
+        # the shim would require (and spend) a ticket. The deny is unconditional.
+        os.environ.pop("LANE", None)
+        os.environ.pop("GH_CONFIG_DIR", None)
+        command = ("GH_CONFIG_DIR=/home/x/.config/gh-vitalharmony-lane1 "
+                   "gh pr merge 42 -R vitalharmony/harmonic-forge --squash")
+        argv = ("pr", "merge", "42", "-R", "vitalharmony/harmonic-forge", "--squash")
+        for decision in ("allow", "ask"):
+            with self.subTest(decision=decision):
+                self.assertEqual(self.run_gate(decision, command=command, agent_id="a1"), "deny")
+                self.assertEqual(list(Path(self._tmp.name).iterdir()), [])
+                self.assertFalse(ct.spend("vitalharmony/harmonic-forge", 42, "pr", argv))
+
+    def test_a_subagents_close_outside_a_lane_is_denied(self):
+        os.environ.pop("LANE", None)
+        os.environ.pop("GH_CONFIG_DIR", None)
+        for decision in ("allow", "ask"):
+            with self.subTest(decision=decision):
+                self.assertEqual(self.run_gate(decision, agent_id="a1"), "deny")
+                self.assertEqual(list(Path(self._tmp.name).iterdir()), [])
+
+    def test_an_empty_or_non_string_agent_id_is_the_main_thread(self):
+        for agent_id in ("", 7, ["a1"]):
+            with self.subTest(agent_id=agent_id):
+                self.assertEqual(self.run_gate("ask"), "ask")
+                self.assertIsNone(self.run_gate(None, command="echo x", agent_id=agent_id))
+                self.assertFalse(ct.spend(REPO, 12, "issue", ARGV))
 
 
 class ShimSpends(unittest.TestCase):
