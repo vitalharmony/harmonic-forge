@@ -442,6 +442,30 @@ class TestSchema(unittest.TestCase):
             effects.backstop_problems(registry)
         self.assertEqual(self.validate(gate)[0], 2)
 
+    def test_load_reads_no_backstop_source(self):
+        # harmonic-forge#1771 pass 2: load() never reads the backstop's file, and
+        # a past-end backstop loads but validate refuses it. The cite entries point
+        # at c.py so the only possible read of t.py would be the backstop's.
+        from unittest import mock
+        modes = (self.PRECHECK + "binds = []\n" + self.GATE.replace("t.py:2", "t.py:99")).replace(
+            'cite = ["tools/gh/t.py:1"]', 'cite = ["tools/gh/c.py:1"]').replace(
+            'binds_cite = "tools/gh/t.py:1"', 'binds_cite = "tools/gh/c.py:1"')
+        fx = fixture(tool(modes), {"tools/gh/t.py": BACKSTOP_SCRIPT, "tools/gh/c.py": BACKSTOP_SCRIPT})
+        self.addCleanup(fx.close)
+        effects._line_count.cache_clear()
+        opened: list[str] = []
+        real = Path.open
+
+        def open_(path, *args, **kwargs):
+            opened.append(str(path))
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", open_):
+            registry = fx.load()
+        self.assertFalse([p for p in opened if p.endswith("tools/gh/t.py")], opened)
+        with self.assertRaisesRegex(effects.RegistryError, "past the end"):
+            effects.backstop_problems(registry)
+
     def test_live_backstops_all_hold_their_tool_call(self):
         # harmonic-forge#1771: the content check over the live registry's 7 modes.
         self.assertEqual(len(list(effects.precheck_modes(REGISTRY))), 7)
@@ -449,15 +473,18 @@ class TestSchema(unittest.TestCase):
 
     def test_backstop_problems_reads_each_cited_file_once(self):
         # harmonic-forge#1771 #5: range and content are checked against one read.
+        # The cache is cleared (load() primed it) and Path.open is counted, which
+        # read_text and any separate length read both go through.
         from unittest import mock
         reads: list[str] = []
-        real = Path.read_text
+        real = Path.open
 
-        def read_text(path, *args, **kwargs):
+        def open_(path, *args, **kwargs):
             reads.append(str(path))
             return real(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "read_text", read_text):
+        effects._line_count.cache_clear()
+        with mock.patch.object(Path, "open", open_):
             effects.backstop_problems(REGISTRY)
         cited = sorted(str(Path(t["root"]) / m["backstop"].split(":", 1)[0])
                        for t, m in effects.precheck_modes(REGISTRY))
@@ -469,6 +496,20 @@ class TestSchema(unittest.TestCase):
         status, err = self.validate(self.GATE, {"tools/gh/t.py": other})
         self.assertEqual(status, 2)
         self.assertIn("does not name tools/gh/t.py", err)
+
+    def test_backstop_argument_must_be_the_exact_tool_path(self):
+        # harmonic-forge#1771 pass 2: the runtime matches the argument exactly, so
+        # a computed, prefixed or commented spelling does not name the tool.
+        for call in ("_preflight.require(str(FORGE / 'tools/gh/t.py'), [])",
+                     "_preflight.require('./tools/gh/t.py', [])",
+                     "_preflight.require('tools/gh/t.pyx', [])",
+                     "_preflight.require('tools/gh/u.py', [])  # tools/gh/t.py",
+                     "_preflight.require(str(ROOT / TOOL_PATH), [])"):
+            with self.subTest(call):
+                script = BACKSTOP_SCRIPT.replace("_preflight.require('tools/gh/t.py', [])", call)
+                status, err = self.validate(self.GATE, {"tools/gh/t.py": script + 'TOOL_PATH = "tools/gh/t.py"\n'})
+                self.assertEqual(status, 2, err)
+                self.assertIn("does not name tools/gh/t.py", err)
 
     def test_backstop_tool_path_constant_binds_the_call(self):
         # harmonic-forge#1771 decision 31: TOOL_PATH binds only where the same
