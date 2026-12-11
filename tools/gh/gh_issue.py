@@ -1643,8 +1643,9 @@ def main() -> int:
         if args.no_prior_owner is not None:
             reason = " ".join(args.no_prior_owner.replace("`", "'").split())
             override = f"Prior-owner override (R-0397): {reason}"
-            # In plain words, never a command: P2's closed set of repairs stays four.
-            by_hand = f"post a comment on {issue_url} carrying the line {override}"
+            # Amended AC2: the literal by-hand POST, a fifth member of P2's closed set.
+            by_hand = (f"gh api repos/{args.repo}/issues/{issue_number}/comments -X POST "
+                       f"-f body={shlex.quote(override)}")
             posted = _contained(unfinished, "R-0397 override comment", by_hand,
                                 _post_comment, args.repo, issue_number, override)
             # None: `_contained` already recorded the raise. Anything with no

@@ -7,6 +7,7 @@ import inspect
 import io
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -788,6 +789,20 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
         self.assertIn("**Trigger:** 0.4 planning", comment)
         self.assertIn("**Owner:** operator", comment)
 
+    def test_later_with_override_posts_both_comments(self):
+        """Preclose pass 1 survivor 3: a parking filing with --no-prior-owner
+        posts the override comment and the deferral comment."""
+        code, created, _record, discharge, posts, err = self._main(
+            ["--repo", FORGE, "--milestone", "Later", "--no-prior-owner", "r"] + DEFER,
+            FORGE_MILESTONES)
+        self.assertEqual(code, 0, err)
+        created.assert_called_once()
+        discharge.assert_called_once_with(FORGE, 42)
+        bodies = [c[-1] for c in self._comments(posts)]
+        self.assertEqual(len(bodies), 2, bodies)
+        self.assertIn("body=Prior-owner override (R-0397): r", bodies)
+        self.assertEqual(sum("R-0352 deferral" in b for b in bodies), 1, bodies)
+
     def test_later_without_deferral_is_refused_naming_the_flag(self):
         code, created, *_rest, err = self._main(
             ["--repo", FORGE, "--milestone", "Later"], FORGE_MILESTONES)
@@ -890,8 +905,8 @@ class TestPostCreateFailureTable(unittest.TestCase):
         "exception": ("_discharge_exception", EXCEPTION, "post", "Re-run the comment", True),
         # harmonic-forge#1825 (operator decision 38): the R-0397 override comment.
         "override": ("_post_comment", OVERRIDE, "post",
-                     "post a comment on https://github.com/o/r/issues/42 carrying the line "
-                     "Prior-owner override (R-0397): r",
+                     f"gh api repos/{FORGE}/issues/42/comments -X POST "
+                     "-f body='Prior-owner override (R-0397): r'",
                      True),
         "board": ("add_to_board", PARKING, "board", "board add or field write", True),
     }
@@ -2088,6 +2103,10 @@ class TestFollowupDuplicate(unittest.TestCase):
                 return _completed("incomplete\tfalse\n" + search)
             if cmd[:3] == ["gh", "api", "--paginate"] and "/timeline" in cmd[-1]:
                 self.timeline_calls.append((cmd, env))
+                if isinstance(timeline, tuple):  # (exit code, stdout)
+                    failed = _completed(timeline[1], returncode=timeline[0])
+                    failed.stderr = "HTTP 502: Bad Gateway"
+                    return failed
                 if isinstance(timeline, int):
                     failed = _completed("", returncode=timeline)
                     failed.stderr = "HTTP 502: Bad Gateway"
@@ -2247,9 +2266,14 @@ class TestFollowupDuplicate(unittest.TestCase):
         created.assert_called_once()
         posted.assert_called_once()
         added.assert_called_once()
-        self.assertIn("- R-0397 override comment: not posted; post a comment on "
-                      f"https://github.com/{self.REPO}/issues/77 carrying the line "
-                      "Prior-owner override (R-0397): r", err)
+        # Amended AC2 (issuecomment-7610094491): the repair is the literal POST.
+        command = (f"gh api repos/{self.REPO}/issues/77/comments -X POST "
+                   "-f body='Prior-owner override (R-0397): r'")
+        entry = next(line for line in err.splitlines() if "- R-0397 override comment:" in line)
+        self.assertTrue(entry.endswith(f"- R-0397 override comment: not posted; {command}"), entry)
+        self.assertEqual(shlex.split(command),
+                         ["gh", "api", f"repos/{self.REPO}/issues/77/comments", "-X", "POST",
+                          "-f", f"body={self.LINE}"])
 
     def test_raising_comment_is_contained(self):
         code, _, _, added, err = self._file(
@@ -2366,6 +2390,11 @@ class TestFollowupDuplicate(unittest.TestCase):
     # AC5
     def test_failed_read_fails_closed(self):
         self.assert_refuses_read(1)
+
+    def test_failed_read_with_valid_json_still_fails_closed(self):
+        """Preclose pass 1 survivor 2: a non-zero exit refuses on its own, even
+        when stdout holds a valid empty slurp that would otherwise file."""
+        self.assert_refuses_read((1, "[[]]"))
 
     # T4: a null or missing title refuses, never drops the twin
     def test_null_or_missing_title_refuses(self):

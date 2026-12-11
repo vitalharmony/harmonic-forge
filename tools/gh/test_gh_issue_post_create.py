@@ -330,13 +330,15 @@ ENTRY = re.compile(r"^(?P<step>[^:;]+): (?P<what>[^;]+); (?P<repair>.+)$")
 _WORD = r"(?:[\w@%+=:,./-]+|'(?:[^']|'\"'\"')*')"
 _REPO = r"[\w.-]+/[\w.-]+"
 #: The closed set, each matched whole: the discharge and route `python3 -c`
-#: programs (checked by `_program_ok`), the `--defer-existing` retry, and the
-#: deferral watch record (a command when the login was read, else in words).
+#: programs (checked by `_program_ok`), the `--defer-existing` retry, the
+#: deferral watch record (a command when the login was read, else in words), and
+#: the R-0397 override comment's literal POST (harmonic-forge#1825 amended AC2).
 CLOSED = re.compile(
     rf"python3 -c (?P<prog>{_WORD})"
     rf"|python3 \"\$\{{HARMONIC_FORGE_ROOT:-\$HOME/harmonic-forge\}}/tools/gh/gh_issue\.py\" "
     rf"--repo {_REPO} --defer-existing \d+ --deferral-trigger {_WORD} --deferral-owner {_WORD}"
-    rf"|(?:python3 tools/gh/|run )record_deferral\.py --repo {_REPO} --issue \d+ --operator-login(?: {_WORD})?")
+    rf"|(?:python3 tools/gh/|run )record_deferral\.py --repo {_REPO} --issue \d+ --operator-login(?: {_WORD})?"
+    rf"|gh api repos/{_REPO}/issues/\d+/comments -X POST -f body={_WORD}")
 #: The only calls a closed-set program makes, and the one it exists to make.
 _CALLS = {"sys.path.insert", "sys.exit", "gates.Route"}
 _TARGETS = {"handoff_owed.discharge", "route_store.record_if_not_looser"}
@@ -369,7 +371,7 @@ def _entries(err: str) -> list[str]:
 
 class P2RepairsAreAClosedSet(unittest.TestCase):
     """Sticky verdict P2: every ROWS failure and every board early return ends in
-    an entry whose repair is one of four commands or words, never a placeholder."""
+    an entry whose repair is one of five commands or words, never a placeholder."""
 
     def assert_closed(self, entry: str) -> None:
         match = ENTRY.match(entry)
@@ -387,7 +389,7 @@ class P2RepairsAreAClosedSet(unittest.TestCase):
         rest = " ".join(rest + [repair[at:]])
         # The review finding: a shell command outside the four passed, since only a
         # `python3` was checked. Anything not cut above must be plain words.
-        self.assertNotRegex(rest, NOT_WORDS, f"not one of the four commands or plain words: {repair}")
+        self.assertNotRegex(rest, NOT_WORDS, f"not one of the five commands or plain words: {repair}")
 
     def _board(self, **edges):
         defaults = {"_run_board": {"return_value": base._completed('{"id": "IT_1"}')},
