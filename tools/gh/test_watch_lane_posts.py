@@ -1397,6 +1397,78 @@ class RecordedOnlyCandidateCarryForwardTests(unittest.TestCase):
                        "an uninspected worktree-sourced candidate forward")
         self.assertFalse([l for l in lines if "left-queue" in l])
 
+    def _fetch_failed_cycle(self, last, candidate_pairs, recorded_only, closed):
+        """harmonic-forge#1834: drive the fetch-failed branch -- the repo's
+        read fails with nothing read -- with `closed_marked` pinned, so no
+        test reads the machine's real candidates directory."""
+        with patch("watch_lane_posts.discover_queue", return_value=({}, False)), \
+             patch("watch_lane_posts.belt_candidates.closed_marked",
+                   return_value=closed):
+            return watch_lane_posts.queue_cycle(
+                ["vitalharmony/hrse"], "l3", last, "2026-09-10T00:00:00Z",
+                candidate_pairs=candidate_pairs, recorded_only=recorded_only)
+
+    def test_fetch_failed_drops_closed_marked_unchecked_issue(self):
+        """AC1/AC3 first bullet: a failed read does not carry forward an
+        unchecked issue whose candidate carries a live closed mark."""
+        last = {("vitalharmony/hrse", 1600): "ready-for-l3"}
+        queue, lines, ok = self._fetch_failed_cycle(
+            last, set(), recorded_only=False, closed=True)
+        self.assertEqual(ok, set())
+        self.assertNotIn(("vitalharmony/hrse", 1600), queue,
+                         "a closed-marked issue must not ride a failed read forward")
+        self.assertIn("vitalharmony/hrse#1600 left-queue-for-l3", lines)
+
+    def test_fetch_failed_drops_recorded_only_absent_issue(self):
+        """AC1/AC3 second bullet: on a recorded-only belt a failed read does
+        not carry forward an issue absent from the candidate set."""
+        last = {("vitalharmony/hrse", 1600): "ready-for-l3"}
+        queue, lines, ok = self._fetch_failed_cycle(
+            last, set(), recorded_only=True, closed=False)
+        self.assertEqual(ok, set())
+        self.assertNotIn(("vitalharmony/hrse", 1600), queue,
+                         "a recorded-only belt must not carry an absent "
+                         "candidate forward on a failed read")
+        self.assertIn("vitalharmony/hrse#1600 left-queue-for-l3", lines)
+
+    def test_fetch_failed_keeps_checked_unread_open_issue(self):
+        """AC2/AC3 third bullet: an issue the cycle meant to check but could
+        not read, still open, carries forward with no retraction
+        (harmonic-forge#1564's per-item rule)."""
+        last = {("vitalharmony/hrse", 1530): "ready-for-l3"}
+        queue, lines, ok = self._fetch_failed_cycle(
+            last, {("vitalharmony/hrse", 1530)}, recorded_only=True, closed=False)
+        self.assertEqual(ok, set())
+        self.assertIn(("vitalharmony/hrse", 1530), queue,
+                      "a checked-but-unread open issue must carry forward")
+        self.assertFalse([l for l in lines if "left-queue" in l],
+                         f"a checked-but-unread issue must not retract: {lines!r}")
+
+    def test_fetch_failed_drops_checked_closed_marked_issue(self):
+        """harmonic-forge#1834 preclose pass 1: a checked issue whose read came
+        back closed lands in neither `read` nor `retired`; when another
+        issue's read fails, this cycle's closed read still drops it and emits
+        the retraction line, as the success branch does. The read is real
+        (`discover_queue` runs, `_issue_meta` answers closed), so the test
+        pins the behavior, not the closed mark standing in for it."""
+        last = {("vitalharmony/hrse", 1600): "ready-for-l3"}
+
+        def meta(repo, issue):
+            return ("closed", set()) if issue == 1600 else ("open", set())
+        with patch("watch_lane_posts._issue_meta", side_effect=meta), \
+             patch("watch_lane_posts._fetch_all_comments", return_value=None), \
+             patch("watch_lane_posts.belt_candidates.retire_candidate"), \
+             patch("watch_lane_posts._retire_imc"), \
+             patch("watch_lane_posts.belt_candidates.closed_marked", return_value=True):
+            queue, lines, ok = watch_lane_posts.queue_cycle(
+                ["vitalharmony/hrse"], "l3", last, "2026-09-10T00:00:00Z",
+                candidate_pairs={("vitalharmony/hrse", 1600), ("vitalharmony/hrse", 1601)},
+                recorded_only=False)
+        self.assertEqual(ok, set())
+        self.assertNotIn(("vitalharmony/hrse", 1600), queue,
+                         "a checked closed-marked issue must not ride a failed read forward")
+        self.assertIn("vitalharmony/hrse#1600 left-queue-for-l3", lines)
+
 
 class CommentWatchCycleTests(unittest.TestCase):
     """harmonic-forge#599 preclose finding: every behavior AC1/AC3/AC4/AC6 name
@@ -4303,9 +4375,11 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         archived.assert_not_called()
 
     def test_a_closed_issue_carried_forward_by_a_failed_cycle_leaves_a_mixed_source_queue(self):
-        # Post-verdict: a failed cycle marks the closed issue and carries the
-        # repo's prior queue forward. The next successful cycle no longer has
-        # the pair as a candidate; it must still drop it, not carry it again.
+        # Post-verdict: a failed cycle marks the closed issue. harmonic-forge#1834:
+        # that cycle's own closed read drops it there, with its retraction line.
+        # The second cycle is F854's exit itself: a successful cycle whose prior
+        # queue still holds #23, no longer a candidate, with the mark on disk,
+        # must drop it through the closed-mark exit, not carry it again.
         self._write(23)
         self._write(24)
         prior = {(self.REPO, 23): "handoff owes=implement"}
@@ -4315,19 +4389,59 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         when = dt.datetime(2026, 10, 2, tzinfo=dt.timezone.utc)
         with patch("watch_lane_posts._issue_meta", side_effect=meta), \
              patch("watch_lane_posts._fetch_all_comments", return_value=None):
-            queue, _lines, ok = watch_lane_posts.queue_cycle([self.REPO], "l2", prior, "t",
+            queue, lines, ok = watch_lane_posts.queue_cycle([self.REPO], "l2", prior, "t",
                                             candidate_pairs={(self.REPO, 23), (self.REPO, 24)},
                                             store_read_at=when)
         self.assertEqual(ok, set())
-        self.assertIn((self.REPO, 23), queue)  # carried forward on the failed cycle
+        self.assertNotIn((self.REPO, 23), queue)  # dropped on the failed cycle
+        self.assertIn(f"{self.REPO}#23 left-queue-for-l2", lines)
+        self.assertTrue(belt_candidates.closed_marked(self.REPO, 23))
         with patch("watch_lane_posts._issue_meta", side_effect=meta), \
              patch("watch_lane_posts._fetch_all_comments", return_value=[]):
-            queue2, lines, ok2 = watch_lane_posts.queue_cycle([self.REPO], "l2", queue, "t",
+            queue2, lines2, ok2 = watch_lane_posts.queue_cycle([self.REPO], "l2", prior, "t",
                                              candidate_pairs={(self.REPO, 24)},
                                              recorded_only=False, store_read_at=when)
         self.assertEqual(ok2, {self.REPO})
         self.assertNotIn((self.REPO, 23), queue2)
-        self.assertIn(f"{self.REPO}#23 left-queue-for-l2", lines)
+        self.assertIn(f"{self.REPO}#23 left-queue-for-l2", lines2)
+
+    def test_a_reopened_checked_issue_with_a_live_mark_rides_a_failed_read_forward(self):
+        # harmonic-forge#1834 pass 2 finding 1: #23 was closed (mark still live)
+        # and reopened. This cycle reads it open, then its thread read fails.
+        # A checked issue is decided by this cycle's read, never by the mark:
+        # it carries forward with no retraction (harmonic-forge#1564 per-item).
+        prior = {(self.REPO, 23): "handoff owes=implement"}
+        when = dt.datetime(2026, 10, 2, tzinfo=dt.timezone.utc)
+        with patch("watch_lane_posts._issue_meta", return_value=("open", set())), \
+             patch("watch_lane_posts._fetch_all_comments", return_value=None), \
+             patch("watch_lane_posts.belt_candidates.closed_marked", return_value=True):
+            queue, lines, ok = watch_lane_posts.queue_cycle([self.REPO], "l2", prior, "t",
+                                            candidate_pairs={(self.REPO, 23)},
+                                            recorded_only=False, store_read_at=when)
+        self.assertEqual(ok, set())
+        self.assertEqual(queue.get((self.REPO, 23)), "handoff owes=implement")
+        self.assertFalse([l for l in lines if "left-queue" in l], lines)
+
+    def test_a_checked_issue_read_closed_with_no_mark_leaves_on_a_failed_cycle(self):
+        # harmonic-forge#1834 pass 2 finding 2: #24 reads closed but no mark is
+        # written (no store entry, or the write fails); #23's thread read fails.
+        # The closed read itself drops #24, with its retraction line.
+        prior = {(self.REPO, 24): "handoff owes=implement"}
+        when = dt.datetime(2026, 10, 2, tzinfo=dt.timezone.utc)
+
+        def meta(repo, issue):
+            return ("closed", set()) if issue == 24 else ("open", set())
+        with patch("watch_lane_posts._issue_meta", side_effect=meta), \
+             patch("watch_lane_posts._fetch_all_comments", return_value=None), \
+             patch("watch_lane_posts.belt_candidates.retire_candidate"), \
+             patch("watch_lane_posts._retire_imc"), \
+             patch("watch_lane_posts.belt_candidates.closed_marked", return_value=False):
+            queue, lines, ok = watch_lane_posts.queue_cycle([self.REPO], "l2", prior, "t",
+                                            candidate_pairs={(self.REPO, 23), (self.REPO, 24)},
+                                            recorded_only=False, store_read_at=when)
+        self.assertEqual(ok, set())
+        self.assertNotIn((self.REPO, 24), queue)
+        self.assertIn(f"{self.REPO}#24 left-queue-for-l2", lines)
 
     def test_a_failed_mark_is_logged(self):
         path = self._write(21)
