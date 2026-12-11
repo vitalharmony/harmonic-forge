@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import belt_candidates
 import deferral_store  # harmonic-forge#1564
@@ -3270,17 +3270,176 @@ class DiscoverQueueLabelFilterTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(queue, {1: "plan owes=plan-review"})
 
-    def test_a_label_fetch_failure_does_not_drop_the_repo(self):
-        """Fail open on the filter itself (distinct from a comment-fetch
-        failure, which still fails the repo per `DiscoverQueueFailsClosed
-        PerIssueTests`): an unfetchable label set must not make real,
-        classifiable work disappear."""
+    def test_a_label_fetch_failure_does_not_drop_the_repo_for_l1(self):
+        """Fail open on the filter itself for Lane 1 (distinct from a
+        comment-fetch failure, which still fails the repo per
+        `DiscoverQueueFailsClosedPerIssueTests`): an unfetchable label set
+        must not make Lane 1's real, classifiable work disappear. For l2/l3
+        the issue is held instead (harmonic-forge#1828,
+        `UnreadableLabelsHoldL2L3Tests`)."""
         with patch("watch_lane_posts._issue_meta", return_value=(None, None)), \
              patch("watch_lane_posts._fetch_all_comments",
-                   return_value=[{"body": self.HANDOFF}]):
-            queue, ok = discover_queue("vitalharmony/hrse", "l2", {1})
+                   return_value=[{"body":
+                       "## Plan\n\n<!-- l1-post v1; kind=plan; posted-by=LANE2 -->"}]):
+            queue, ok = discover_queue("vitalharmony/hrse", "l1", {1})
         self.assertTrue(ok)
-        self.assertEqual(queue, {1: "handoff owes=plan"})
+        self.assertEqual(queue, {1: "plan owes=plan-review"})
+
+
+class UnreadableLabelsHoldL2L3Tests(unittest.TestCase):
+    """harmonic-forge#1828. On 2026-12-10 the belt queued three Lane 1 Tooling
+    Exception handoffs to Lane 2: the label read failed, `_issue_meta` returned
+    `(None, None, None)`, and the `tooling-exception` exclusion was skipped.
+    For l2/l3 an unreadable label set now holds the candidate for the cycle
+    (AC1), reported once on stderr (AC4); `_fail_may_reach` agrees (AC2); and
+    Lane 1's queue keeps failing open."""
+
+    REPO = "vitalharmony/hrse"
+    UNREADABLE = (None, None, None)
+    HANDOFF = "## Handoff\n\n<!-- l1-post v1; kind=handoff; posted-by=LANE1 -->"
+    READY = "body\n<!-- l1-post v1; kind=ready-for-l3; posted-by=LANE1 -->"
+    PLAN = "## Plan\n\n<!-- l1-post v1; kind=plan; posted-by=LANE2 -->"
+
+    def _cycle(self, lane, body, meta, last=None, issue=1690):
+        out, err = io.StringIO(), io.StringIO()
+        with patch("watch_lane_posts._issue_meta", return_value=meta), \
+             patch("watch_lane_posts._fetch_all_comments", return_value=[{"body": body}]), \
+             patch("watch_lane_posts._sticky_wicket_owed", return_value=False), \
+             patch("sys.stdout", out), patch("sys.stderr", err):
+            queue, lines, ok = watch_lane_posts.queue_cycle(
+                [self.REPO], lane, dict(last or {}), "2026-12-10T12:00:00Z",
+                candidate_pairs={(self.REPO, issue)})
+        return queue, lines, ok, out.getvalue(), err.getvalue()
+
+    def test_no_queued_line_for_l2_or_l3_and_one_stderr_note(self):
+        for lane, body in (("l2", self.HANDOFF), ("l3", self.READY)):
+            with self.subTest(lane=lane):
+                queue, lines, ok, out, err = self._cycle(lane, body, self.UNREADABLE)
+                self.assertFalse([l for l in lines if "queued-for-" in l],
+                                 f"an unreadable label set must not queue to {lane}: {lines!r}")
+                self.assertNotIn((self.REPO, 1690), queue)
+                note = (f"[watch_lane_posts] {self.REPO}#1690: labels unreadable; "
+                        f"not queued to {lane} this cycle")
+                self.assertEqual(err.count(note), 1, err)
+
+    def test_the_skip_note_is_never_on_stdout(self):
+        for lane, body in (("l2", self.HANDOFF), ("l3", self.READY)):
+            with self.subTest(lane=lane):
+                queue, lines, ok, out, err = self._cycle(lane, body, self.UNREADABLE)
+                self.assertNotIn("labels unreadable", out)
+                self.assertFalse([l for l in lines if "labels unreadable" in l])
+                self.assertIn("labels unreadable", err)
+
+    def test_l1_still_queues_on_an_unreadable_label_set(self):
+        queue, lines, ok, out, err = self._cycle("l1", self.PLAN, self.UNREADABLE)
+        self.assertIn(f"{self.REPO}#1690 queued-for-l1 kind=plan owes=plan-review", lines)
+        self.assertNotIn("labels unreadable", err)
+
+    def test_a_previously_queued_l2_issue_is_carried_forward_not_retracted(self):
+        """Tick 1 reads the labels (a non-TE issue) and queues it to l2. Tick 2's
+        label read fails: the issue is held like a failed comment fetch, so the
+        prior queue carries forward and no `left-queue-for-l2` is emitted."""
+        queue1, lines1, ok1, *_ = self._cycle("l2", self.HANDOFF, ("open", set(), None))
+        self.assertTrue([l for l in lines1 if l.startswith(f"{self.REPO}#1690 queued-for-l2 kind=handoff")],
+                        lines1)
+        queue2, lines2, ok2, *_ = self._cycle("l2", self.HANDOFF, self.UNREADABLE, last=queue1)
+        self.assertFalse([l for l in lines2 if "left-queue-for-l2" in l],
+                         f"a failed label read must not retract: {lines2!r}")
+        self.assertIn((self.REPO, 1690), queue2)
+        self.assertNotIn(self.REPO, ok2)
+
+    def test_fail_may_reach_holds_l2_l3_and_delivers_l1(self):
+        with patch("watch_lane_posts._issue_meta", return_value=self.UNREADABLE):
+            self.assertFalse(watch_lane_posts._fail_may_reach(self.REPO, 1690, "l2"))
+            self.assertFalse(watch_lane_posts._fail_may_reach(self.REPO, 1690, "l3"))
+            self.assertTrue(watch_lane_posts._fail_may_reach(self.REPO, 1690, "l1"))
+
+
+class CommentWatchToolingExceptionHoldTests(unittest.TestCase):
+    """harmonic-forge#1828 AC7 (operator decision 39, preclose pass-1 finding 1):
+    Lane 2's belt printed a Lane 1 handoff on a Tooling Exception issue through
+    the comment watch, whatever the labels. For `self_lane` l2/l3 the comment
+    watch now emits no line for any post on a `tooling-exception` issue; an
+    unreadable label set defers the issue through the fetch-failure path; Lane
+    1's comment watch is unchanged."""
+
+    NOW = "2026-12-10T12:00:00Z"
+    LATER = "2026-12-10T12:05:00Z"
+    REPO = "vitalharmony/harmonic-forge"
+    ISSUE = 1828
+    TE = ("open", {"tooling-exception", "tooling", "infrastructure"}, None)
+    PLAIN = ("open", {"tooling", "infrastructure"}, None)
+    UNREADABLE = (None, None, None)
+    BODIES = (_marker("handoff", extra=" plan-first=false;"),
+              _marker("ready-for-l3"),
+              _marker("discussion"),
+              # Markerless: classifies by heading alone, as an l2 status post.
+              "## L2D — F1828\n\nImplementation posted.")
+    WATCH = {"l1": {"l2", "l3"}, "l2": {"l1"}, "l3": {"l1", "l2"}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.account = watch_lane_posts._account_of(self.REPO)
+        self.key = watch_lane_posts._wm_key(self.REPO, self.ISSUE)
+
+    def _state(self, name):
+        return Watermarks(self.root / name / "wm"), SeenSet(self.root / name / "seen.tsv")
+
+    def _cycle(self, lane, meta, bodies, state, now=None, rec=None):
+        wm, seen = state
+        comments = [{"id": str(i), "body": b, "created_at": self.NOW,
+                     "updated_at": self.NOW} for i, b in enumerate(bodies, 1)]
+        with patch("watch_lane_posts._fetch_comments", return_value=comments), \
+             patch("watch_lane_posts._issue_meta", return_value=meta), \
+             patch.object(watch_lane_posts._tasklist_owed, "record_if_stale",
+                          rec or MagicMock()), \
+             patch("sys.stderr", io.StringIO()):
+            lines, fetch_failed = watch_lane_posts.comment_watch_cycle(
+                [(self.REPO, self.ISSUE)], self.WATCH[lane], now or self.NOW, wm, seen,
+                # An already-armed target (harmonic-forge#1469).
+                {f"{self.REPO}#{self.ISSUE}"}, allow_priming=False,
+                deferred_advances=[], self_lane=lane)
+        return lines, fetch_failed
+
+    def test_a_te_issue_gives_l2_and_l3_no_line_and_still_reaches_l1(self):
+        for lane in ("l2", "l3"):
+            with self.subTest(lane=lane):
+                control, _ = self._cycle(lane, self.PLAIN, self.BODIES, self._state(f"{lane}-plain"))
+                self.assertTrue(control, f"the same posts must reach {lane} off a TE issue")
+                state = self._state(f"{lane}-te")
+                rec = MagicMock()
+                lines, fetch_failed = self._cycle(lane, self.TE, self.BODIES, state, rec=rec)
+                self.assertEqual(lines, [], f"a TE issue must give {lane} no line: {lines!r}")
+                self.assertFalse(fetch_failed)
+                # Skip sits after the task-list refresh, and is not a deferral.
+                self.assertTrue(rec.called, "the task-list refresh must still run on a TE issue")
+                self.assertIsNotNone(state[0].get(self.account, self.key),
+                                     "a TE issue's watermark advances: its posts are not owed")
+        lines, _ = self._cycle("l1", self.TE, self.BODIES, self._state("l1-te"))
+        self.assertIn(f"{self.REPO}#{self.ISSUE} l2 — ## L2D — F1828", lines)
+
+    def test_unreadable_labels_defer_the_issue_and_emit_once_readable(self):
+        state = self._state("l2-unreadable")
+        lines, fetch_failed = self._cycle("l2", self.UNREADABLE, self.BODIES[:1], state)
+        self.assertEqual(lines, [])
+        self.assertTrue(fetch_failed)
+        self.assertIsNone(state[0].get(self.account, self.key),
+                          "an unreadable label set must hold the watermark")
+        lines, fetch_failed = self._cycle("l2", self.PLAIN, self.BODIES[:1], state, now=self.LATER)
+        self.assertFalse(fetch_failed)
+        self.assertEqual([l.rsplit(" — ", 1)[1] for l in lines], ["handoff"])
+        # Lane 1 reads no labels here: unchanged on the same stub.
+        lines, fetch_failed = self._cycle("l1", self.UNREADABLE, self.BODIES[3:], self._state("l1-u"))
+        self.assertFalse(fetch_failed)
+        self.assertTrue(lines)
+
+    def test_a_non_te_issues_plan_first_discussion_still_reaches_l2(self):
+        lines, fetch_failed = self._cycle("l2", self.PLAIN, (_marker("discussion"),),
+                                          self._state("l2-discussion"))
+        self.assertFalse(fetch_failed)
+        self.assertEqual([l.rsplit(" — ", 1)[1] for l in lines], ["discussion"])
 
 
 class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
@@ -3772,13 +3931,15 @@ class FailChannelAgreementTests(unittest.TestCase):
 
     def _queued(self, body, labels, lane):
         # harmonic-forge#854: discover_queue reads labels from _issue_meta's
-        # one issue read; an unreadable read is (None, None), failing open.
+        # one issue read; an unreadable read is (None, None), failing open for
+        # l1 and holding the issue for l2/l3 (harmonic-forge#1828 AC1).
         meta = ("open", labels) if labels is not None else (None, None)
         with patch("watch_lane_posts._fetch_all_comments", return_value=[{"body": body}]), \
              patch("watch_lane_posts._issue_meta", return_value=meta), \
-             patch("watch_lane_posts._sticky_wicket_owed", return_value=False):
+             patch("watch_lane_posts._sticky_wicket_owed", return_value=False), \
+             patch("sys.stderr", io.StringIO()):
             queue, ok = discover_queue(self.REPO, lane, {851})
-        self.assertTrue(ok)
+        self.assertEqual(ok, not (labels is None and lane in ("l2", "l3")))
         return 851 in queue
 
     def test_fail_reaches_lane1_on_both_channels_and_lane2_on_neither(self):
@@ -4183,12 +4344,16 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
 
     def test_a_failed_issue_read_keeps_the_issue_open_and_unmarked(self):
+        # harmonic-forge#1828 AC1: for l2 an unreadable label set now holds the
+        # issue this cycle (the repo reports unreliable, so nothing retracts);
+        # it is still never retired.
         path = self._write(6)
         with patch("watch_lane_posts._issue_meta", return_value=(None, None)), \
-             patch("watch_lane_posts._fetch_all_comments", return_value=[{"body": self.HANDOFF}]):
+             patch("watch_lane_posts._fetch_all_comments", return_value=[{"body": self.HANDOFF}]), \
+             patch("sys.stderr", io.StringIO()):
             queue, ok = self._discover({6})
-        self.assertTrue(ok)
-        self.assertEqual(queue, {6: "handoff owes=implement"})
+        self.assertFalse(ok)
+        self.assertEqual(queue, {})
         self.assertNotIn("closed_at", self._entry(path))
 
     def test_a_failed_comment_fetch_does_not_stop_another_issues_closed_mark(self):
@@ -4355,9 +4520,11 @@ class MissingIssueRetiresTests(unittest.TestCase):
             self.assertFalse(watch_lane_posts._fail_may_reach(self.REPO, 2095, "l2"))
 
     def test_the_fail_path_guard_still_delivers_on_an_unreadable_issue(self):
+        # harmonic-forge#1828 AC2: Lane 1 still fails open; l2 now holds.
         with patch("watch_lane_posts.gh_as", self.fake_gh(502, 200)), \
              patch("sys.stderr", io.StringIO()):
-            self.assertTrue(watch_lane_posts._fail_may_reach(self.REPO, 7, "l2"))
+            self.assertTrue(watch_lane_posts._fail_may_reach(self.REPO, 7, "l1"))
+            self.assertFalse(watch_lane_posts._fail_may_reach(self.REPO, 7, "l2"))
 
     # harmonic-forge#866 preclose pass 1: a worktree whose issue is missing is
     # dropped by `drop_closed_targets` too, so it never reaches the comment

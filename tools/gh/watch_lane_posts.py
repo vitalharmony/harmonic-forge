@@ -1578,12 +1578,16 @@ def _read_issue_meta(repo: str, issue: int) -> tuple[str | None, set[str] | None
 def _fail_may_reach(repo: str, issue: int, lane: str) -> bool:
     """Whether a FAIL on `issue` may wake `lane`: never for a missing issue
     (harmonic-forge#866, nothing to fix), nor for an epic or a Lane-1-owned
-    Tooling Exception issue (`queue_qualifiers`); an unreadable label set fails
-    open, as `discover_queue` does."""
+    Tooling Exception issue (`queue_qualifiers`). An unreadable label set fails
+    open for l1, as `discover_queue` does, and closed for l2/l3
+    (harmonic-forge#1828 AC2): it cannot rule out a Lane-1-owned Tooling
+    Exception issue."""
     # The milestone is ignored here on purpose (harmonic-forge#952): a FAIL on
     # an in-flight branch must reach its lane whatever the release.
     state, labels, *_ = _issue_meta(repo, issue)
     if state == "missing":
+        return False
+    if labels is None and lane in ("l2", "l3"):
         return False
     return not (labels is not None and labels & set(queue_qualifiers(repo, lane)))
 
@@ -1876,6 +1880,21 @@ def discover_queue(repo: str, lane: str,
         milestone = rest[0] if rest else None
         if state in _TERMINAL_STATES:
             retire(issue, state)
+            continue
+        if labels is None and lane in ("l2", "l3"):
+            # harmonic-forge#1828 AC1/AC4: an unreadable label set cannot show
+            # the `tooling-exception` exclusion below, and a Lane 1 Tooling
+            # Exception issue must never be handed to Lane 2 or 3, so the
+            # candidate is held this cycle and retried on the next. Copies the
+            # comment-fetch-failure branch, never a plain `continue`: an issue
+            # absent from `failed_issues` would land in `read_out` with no
+            # marker and be retracted with a stdout `left-queue-for-<lane>`.
+            # Lane 1's own queue keeps failing open, so a read outage never
+            # hides Lane 1's work.
+            print(f"[watch_lane_posts] {repo}#{issue}: labels unreadable; "
+                  f"not queued to {lane} this cycle", file=sys.stderr)
+            fetch_failed = True
+            failed_issues.add(issue)
             continue
         if labels is not None and labels & excluded:
             # `queue_qualifiers`' filter, restored per-issue (harmonic-forge#686
@@ -2640,6 +2659,20 @@ def comment_watch_cycle(
                   "watermark held, window will be re-read", file=sys.stderr)
             fetch_failed = True
             continue
+        # harmonic-forge#1828 AC7 (operator decision 39): a Tooling Exception
+        # issue is Lane 1's, so Lane 2 and 3 get no line for any post on it.
+        # A successful fetch already filled the tick's meta cache, so this read
+        # costs no REST call. Unreadable labels cannot rule a Tooling Exception
+        # out, so the target defers like a failed fetch: watermark held.
+        te_hold = False
+        if self_lane in ("l2", "l3"):
+            _state, labels, *_ = _issue_meta(repo, issue)
+            if labels is None:
+                print(f"[watch_lane_posts] {target}: labels unreadable -- "
+                      "watermark held, window will be re-read", file=sys.stderr)
+                fetch_failed = True
+                continue
+            te_hold = "tooling-exception" in labels
         priming = first_sight or (unreadable and allow_priming
                                   and target not in primed_targets)
         emitted_here = False
@@ -2658,6 +2691,11 @@ def comment_watch_cycle(
                 except Exception as exc:
                     print(f"[watch_lane_posts] {target}: task-list marker failed: {exc}",
                           file=sys.stderr)
+            # harmonic-forge#1828 AC7: after the task-list refresh above, so only
+            # the emitted line changes. Not owed and not deferred: the watermark
+            # advances as for any read target.
+            if te_hold:
+                continue
             # harmonic-forge#1099 (preclose survivor 2): a gate report is never
             # Lane 2's news, whatever its footer's kind or posted-by says.
             if self_lane == "l2" and _is_gate_report(detail, comment.get("body", "")):

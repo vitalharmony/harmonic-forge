@@ -83,6 +83,19 @@ def _gh_api(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["gh", "api", *args], text=True, capture_output=True)
 
 
+def _labeled_tooling_exception(repo: str, issue: int) -> bool:
+    """harmonic-forge#1828 AC5: whether the issue carries `tooling-exception`. Never raises:
+    any failed read answers False, so the caller records its task-list marker."""
+    try:
+        result = _gh_api(f"repos/{repo}/issues/{issue}")
+        if result.returncode != 0:
+            return False
+        labels = json.loads(result.stdout or "{}").get("labels") or []
+        return any(str(label.get("name")) == "tooling-exception" for label in labels)
+    except Exception:  # noqa: BLE001 — fail toward the hold
+        return False
+
+
 def load_receipts(paths: list[str]) -> list[dict]:
     return [json.loads(Path(raw).read_text()) for raw in paths]
 
@@ -620,7 +633,14 @@ def main() -> int:
     #: issue is still queued for.
     if args.kind != "finding":
         belt_candidates.record_candidate(args.repo, args.issue, args.kind, "l2")
-    tasklist_owed.record_post(args.repo, args.issue, args.kind)
+    # harmonic-forge#1828 AC5: an L2B on a Lane-1-owned Tooling Exception issue says the work
+    # is not Lane 2's, so it records no task-list marker (R-0413 would hold it until the issue
+    # closes). Only a blocked post reads the labels; a failed read records, toward the hold.
+    record = True
+    if args.kind == "blocked":
+        record = not _labeled_tooling_exception(args.repo, args.issue)
+    if record:
+        tasklist_owed.record_post(args.repo, args.issue, args.kind)
     print(json.dumps(result))
     return 0
 
