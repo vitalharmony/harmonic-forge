@@ -21,11 +21,12 @@ where it looked, and the caller can tell the two apart.
 
 WHERE THE SIBLINGS COME FROM
 -------------------------------
-`registry_sources.sibling_registries()` (harmonic-forge#1572): one
-`.claude/rules/registry.toml` per onboarded project in `projects.toml`, and
-every one is compared. An explicit `--sibling` never reads the manifest, so a
-caller that names its sibling (hrse's CI does) cannot fail on a fault in
-forge's manifest. With no `--sibling`, an unreadable manifest exits 2.
+`registry_sources.sibling_registries()` (harmonic-forge#1572): the
+`.claude/rules/registry.toml` of the one onboarded project in `projects.toml`
+that holds one. More than one is refused (exit 2, every path named): name one
+with `--sibling`. An explicit `--sibling` never reads the
+manifest, so a caller that names its sibling (hrse's CI does) cannot fail on a
+fault in forge's manifest. With no `--sibling`, an unreadable manifest exits 2.
 
 THE ACCEPTED OUT-OF-BAND RANGE
 ---------------------------------
@@ -35,7 +36,8 @@ whole product of harmonic-forge#447. The exception is declared in the owning
 registry's own `accepted_out_of_band` key, not hardcoded here, so it is visible
 to anyone reading that file and a second exception needs no code change.
 
-Exit 0 clean or skipped, 1 on a real finding, 2 on an unreadable manifest.
+Exit 0 clean or skipped, 1 on a real finding, 2 on an unreadable manifest or
+more than one derived sibling.
 """
 
 from __future__ import annotations
@@ -86,40 +88,29 @@ def accepted(data: dict) -> set[int]:
     return allowed
 
 
-def check(own_path: Path, *sibling_paths: Path) -> list[str]:
-    """Every finding for `own_path` against all of `sibling_paths`, in one
-    pass: the own registry's band is checked once, not once per sibling, and
-    with more than one sibling each sibling finding names its sibling
-    (harmonic-forge#1572 pass 1)."""
-    own = load(own_path)
-    own_ids = ids_of(own)
+def check(own_path: Path, sibling_path: Path) -> list[str]:
+    own, sibling = load(own_path), load(sibling_path)
+    own_ids, sibling_ids = ids_of(own), ids_of(sibling)
     failures: list[str] = []
-    banded = [("own registry", own, own_ids)]
 
-    for sibling_path in sibling_paths:
-        sibling = load(sibling_path)
-        sibling_ids = ids_of(sibling)
-        tag = f" (sibling: {sibling_path})" if len(sibling_paths) > 1 else ""
-        shared = sorted(set(own_ids) & set(sibling_ids))
-        if shared:
-            failures.append(
-                f"{len(shared)} id(s) present in BOTH registries{tag}: "
-                f"{', '.join(own_ids[i] for i in shared[:10])}"
-                f"{' …' if len(shared) > 10 else ''}. One of them must be reallocated."
-            )
-        banded.append((f"sibling registry{tag and ' ' + str(sibling_path)}", sibling,
-                       sibling_ids))
+    shared = sorted(set(own_ids) & set(sibling_ids))
+    if shared:
+        failures.append(
+            f"{len(shared)} id(s) present in BOTH registries: "
+            f"{', '.join(own_ids[i] for i in shared[:10])}"
+            f"{' …' if len(shared) > 10 else ''}. One of them must be reallocated."
+        )
 
-    for label, data, ids in banded:
+    for label, data, ids in (("own", own, own_ids), ("sibling", sibling, sibling_ids)):
         low, high = data.get("band_min"), data.get("band_max")
         if low is None or high is None:
-            failures.append(f"{label} declares no band (band_min/band_max)")
+            failures.append(f"{label} registry declares no band (band_min/band_max)")
             continue
         allowed = accepted(data)
         stray = sorted(i for i in ids if not (low <= i <= high) and i not in allowed)
         if stray:
             failures.append(
-                f"{label} has {len(stray)} id(s) outside its band "
+                f"{label} registry has {len(stray)} id(s) outside its band "
                 f"{low}..{high} and not in accepted_out_of_band: "
                 f"{', '.join(ids[i] for i in stray[:10])}"
                 f"{' …' if len(stray) > 10 else ''}"
@@ -129,12 +120,18 @@ def check(own_path: Path, *sibling_paths: Path) -> list[str]:
 
 def find_siblings(explicit: Path | None, own: Path | None = None) -> list[Path]:
     """`[explicit]` when given (and existing, else `[]`), never reading the
-    manifest; otherwise every project's sibling registry, minus `own`.
-    Raises `ManifestError` only on the derived path."""
+    manifest; otherwise the one project's sibling registry, minus `own`.
+    Raises `ManifestError` only on the derived path, including when more than
+    one sibling remains (harmonic-forge#1572 sticky-wicket cut A)."""
     if explicit is not None:
         return [explicit] if explicit.exists() else []
     mine = own.resolve() if own is not None else None
-    return [s for s in registry_sources.sibling_registries() if s.resolve() != mine]
+    found = [s for s in registry_sources.sibling_registries() if s.resolve() != mine]
+    if len(found) > 1:
+        raise registry_sources.ManifestError(
+            f"{len(found)} onboarded projects hold a sibling registry "
+            f"({', '.join(sorted(map(str, found)))}); name one with `--sibling`")
+    return found
 
 
 def main() -> int:
@@ -155,17 +152,17 @@ def main() -> int:
         print("  (single-repo checkout; this is not a pass, nothing was compared)")
         return 0
 
-    failures = check(args.registry, *siblings)
+    sibling = siblings[0]
+    failures = check(args.registry, sibling)
     if failures:
         print(f"cross-registry: {len(failures)} finding(s)", file=sys.stderr)
         for failure in failures:
             print(f"  - {failure}", file=sys.stderr)
         return 1
     own_n = len(ids_of(load(args.registry)))
-    for sibling in siblings:
-        sib_n = len(ids_of(load(sibling)))
-        print(f"cross-registry: clean. {own_n} + {sib_n} ids, no overlap, none stray "
-              f"(sibling: {sibling})")
+    sib_n = len(ids_of(load(sibling)))
+    print(f"cross-registry: clean. {own_n} + {sib_n} ids, no overlap, none stray "
+          f"(sibling: {sibling})")
     return 0
 
 

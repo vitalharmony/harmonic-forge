@@ -94,24 +94,21 @@ class SiblingSelection(Fixture):
         self.write(entry("a", "A", a))
         self.assertEqual(cross.find_siblings(None, self.sib(a)), [])
 
-    def test_tc2_every_sibling_is_compared(self) -> None:
-        clean, bad1, bad2 = self.tmp / "clean", self.tmp / "bad1", self.tmp / "bad2"
-        self.write(entry("clean", "A", clean), entry("bad1", "B", bad1), entry("bad2", "C", bad2))
-        p0 = self.sib(clean)
-        p1, p2 = self.sib(bad1, [1, 5000]), self.sib(bad2, [1, 5001])
+    def test_tc2_the_derived_sibling_is_compared(self) -> None:
+        none, bad = self.tmp / "none", self.tmp / "bad"
+        self.write(entry("none", "A", none), entry("bad", "B", bad))
+        self.sib(bad, [1, 5000])
         proc = self.run_cli("check_cross_registry.py")
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertIn(str(p1), proc.stderr)
-        self.assertIn(str(p2), proc.stderr)
-        self.assertNotIn(str(p0), proc.stderr)
-        self.write(entry("clean", "A", clean), entry("bad1", "B", bad1))
+        self.assertIn("present in BOTH registries: R-0001", proc.stderr)
+        self.write(entry("none", "A", none))
         proc = self.run_cli("check_cross_registry.py")
-        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("SKIPPED", proc.stdout)
 
-    def test_tc2_absolutes_reads_every_sibling_against_its_own_root(self) -> None:
+    def test_tc2_absolutes_reads_the_sibling_against_its_own_root(self) -> None:
         a, b = self.tmp / "a", self.tmp / "b"
         self.write(entry("a", "A", a), entry("b", "B", b))
-        self.sib(a)
         self.sib(b)
         (b / "rules").mkdir()
         (b / "rules" / "x.md").write_text(

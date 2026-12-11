@@ -3,10 +3,11 @@
 (harmonic-forge#1572).
 
 `check_cross_registry.py` and `check_absolutes.py` compare forge's registry
-with every sibling registry, and `query_rules.py --hooks-report` reads every
-federation checkout's hook wiring. All three used to name the operator's own
-checkout paths. This module derives both lists from `manifest.load()`, so an
-adopter's registry is found wherever their `projects.toml` puts it.
+with the one sibling registry (more than one is refused), and
+`query_rules.py --hooks-report` reads every federation checkout's hook
+wiring. All three used to name the operator's own checkout paths. This module
+derives both lists from `manifest.load()`, so an adopter's registry is found
+wherever their `projects.toml` puts it.
 
 **The rule.** A project is in the federation when it is onboarded and any of
 its checkouts (`[checkout, *worktrees]`) holds a registry:
@@ -27,7 +28,8 @@ or `worktree_dir`, so it could never carry a registry location.
 No account, org, project name or projects root is written here; every path
 comes from the manifest. A malformed manifest raises `ManifestError`, and each
 caller decides how loudly to fail: that includes a manifest that is not UTF-8,
-a value of the wrong type, and an onboarded project whose `path` is blank.
+a `~user` path that cannot be expanded, and an onboarded project whose `path`
+or `worktree_dir` is blank or not a string.
 """
 from __future__ import annotations
 
@@ -50,18 +52,22 @@ def _roots(project: Project) -> list[Path]:
 
 def _onboarded(manifest_file: Path | None) -> list[Project]:
     """Onboarded projects with a checkout. Every manifest fault is a
-    `ManifestError`, never a traceback: invalid UTF-8 and a wrong-typed value
-    (a numeric `path` or `worktree_dir`) are wrapped, and a `path` that is
-    blank or not a string is refused rather than read as "no checkout"."""
+    `ManifestError`, never a traceback: invalid UTF-8, a `~user` path whose
+    home cannot be found and an unresolvable path are wrapped, and a `path` or
+    `worktree_dir` that is blank or not a string is refused rather than read
+    as "no checkout" or "beside the checkout"."""
     try:
         projects = [p for p in manifest.load(manifest_file) if p.onboarded]
         for project in projects:
-            if project.path is not None and not (isinstance(project.path, str)
-                                                 and project.path.strip()):
-                raise ManifestError(f"{project.name} is onboarded with a blank or "
-                                    f"non-string `path` ({project.path!r})")
+            for field in ("path", "worktree_dir"):
+                value = getattr(project, field)
+                if value is not None and not (isinstance(value, str) and value.strip()):
+                    raise ManifestError(f"{project.name} is onboarded with a blank or "
+                                        f"non-string `{field}` ({value!r})")
             _roots(project)
-    except (TypeError, ValueError) as exc:  # UnicodeDecodeError is a ValueError
+    # UnicodeDecodeError is a ValueError; expanduser() raises RuntimeError for
+    # an unknown `~user`, and resolve() can raise OSError.
+    except (TypeError, ValueError, RuntimeError, OSError) as exc:
         raise ManifestError(f"cannot read the manifest: {exc}") from exc
     return [p for p in projects if p.checkout]
 

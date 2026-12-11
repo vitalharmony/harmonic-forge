@@ -546,13 +546,13 @@ text_sha = "{self.shas['R-0003']}"
         import check_absolutes  # noqa: PLC0415
         reg = self._reg('["R-0002", "R-0003"]')
         self.assertEqual(drift.check(self.root, reg, ("rules/*.md",)), [])
-        self.assertEqual(check_absolutes.check(reg, self.root, (reg, self.root)), [])
+        self.assertEqual(check_absolutes.check(reg, self.root, reg, self.root), [])
 
     def test_a_list_entry_not_named_back_fails_both_checkers(self):
         import check_absolutes  # noqa: PLC0415
         reg = self._reg('["R-0002", "R-0003"]', third_back=False)
         self.assertTrue(any("R-0003" in f for f in drift.check(self.root, reg, ("rules/*.md",))))
-        self.assertTrue(any("R-0003" in f for f in check_absolutes.check(reg, self.root, (reg, self.root))))
+        self.assertTrue(any("R-0003" in f for f in check_absolutes.check(reg, self.root, reg, self.root)))
 
     def test_a_scalar_still_works(self):
         reg = self._reg('"R-0002"', third_back=False)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""harmonic-forge#1572 preclose pass 1: one test class per surviving finding.
+"""harmonic-forge#1572 preclose passes 1 and 2: one test class per surviving
+finding, plus T1-T4 from the pass-2 sticky-wicket PATCH.
 
 Split from `test_registry_sources.py` for the 300-line cap; it reuses that
 file's scratch-manifest `Fixture`, so no operator path is ever read. The
@@ -86,79 +87,6 @@ class Membership(Report):
             self.assertIn(str(self.tmp / name), wired)
 
 
-class OwnFindingsOnce(Fixture):
-    """Finding 2 and the sticky-wicket's extra instance: an own-registry
-    finding is reported once, not once per sibling, and names no sibling."""
-
-    def test_f2_absolutes_reports_an_own_finding_once(self) -> None:
-        (self.own.parent / "rules").mkdir()
-        (self.own.parent / "rules" / "x.md").write_text(
-            f"<!-- R-0001 -->\n{ABSOLUTE}<!-- /R-0001 -->\n", encoding="utf-8")
-        self.write(entry("a", "A", self.tmp / "a"), entry("b", "B", self.tmp / "b"))
-        self.sib(self.tmp / "a")
-        self.sib(self.tmp / "b", [5001])
-        proc = self.run_cli("check_absolutes.py", "--root", str(self.own.parent))
-        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertEqual(len(findings(proc.stderr)), 1, proc.stderr)
-        self.assertNotIn("(sibling:", proc.stderr)
-
-    def test_extra_cross_registry_reports_own_band_once(self) -> None:
-        registry(self.own, 1, 4999, [1, 7000])
-        self.write(entry("a", "A", self.tmp / "a"), entry("b", "B", self.tmp / "b"))
-        self.sib(self.tmp / "a")
-        self.sib(self.tmp / "b", [5001])
-        proc = self.run_cli("check_cross_registry.py")
-        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertEqual(findings(proc.stderr),
-                         ["  - own registry has 1 id(s) outside its band 1..4999 and "
-                          "not in accepted_out_of_band: R-7000"], proc.stderr)
-
-
-class OrderIndependence(Fixture):
-    """Findings 4 and 5: the exit code and the full finding set do not depend
-    on where a failing sibling sits in the manifest."""
-
-    ORDERS = (("bad1", "clean"), ("clean", "bad1"), ("bad1", "bad2"))
-
-    def layout(self, script: str) -> None:
-        for name, ids in (("clean", [5000]), ("bad1", [1, 5001]), ("bad2", [2, 5002])):
-            root = self.tmp / name
-            self.sib(root, ids)
-            if script == "check_absolutes.py" and name != "clean":
-                (root / "rules").mkdir()
-                (root / "rules" / "x.md").write_text(
-                    f"<!-- R-{ids[1]:04d} -->\n{ABSOLUTE}<!-- /R-{ids[1]:04d} -->\n", encoding="utf-8")
-        if script == "check_cross_registry.py":
-            registry(self.own, 1, 4999, [1, 2])
-
-    def run_orders(self, script: str) -> dict[tuple[str, ...], tuple[int, set[str]]]:
-        self.layout(script)
-        out = {}
-        for order in self.ORDERS:
-            self.write(*(entry(n, chr(65 + i), self.tmp / n) for i, n in enumerate(order)))
-            proc = self.run_cli(script, "--root", str(self.own.parent)) \
-                if script == "check_absolutes.py" else self.run_cli(script)
-            out[order] = (proc.returncode, set(findings(proc.stderr)))
-        return out
-
-    def assert_independent(self, script: str) -> None:
-        got = self.run_orders(script)
-        for order, (status, found) in got.items():
-            with self.subTest(script=script, order=order):
-                self.assertEqual(status, 1, found)
-                for name in order:
-                    named = any(f"/{name}/" in line for line in found)
-                    self.assertEqual(named, name != "clean", (name, found))
-        self.assertEqual(got[self.ORDERS[0]][1], got[self.ORDERS[1]][1])
-        self.assertLess(got[self.ORDERS[0]][1], got[self.ORDERS[2]][1])
-
-    def test_f4_cross_registry_is_order_independent(self) -> None:
-        self.assert_independent("check_cross_registry.py")
-
-    def test_f5_absolutes_is_order_independent(self) -> None:
-        self.assert_independent("check_absolutes.py")
-
-
 class ManifestExitIsolated(Report):
     """Finding 3: on an otherwise clean fixture an unreadable manifest is the
     only reason `--hooks-report` exits 1."""
@@ -243,6 +171,76 @@ class ManifestValidation(Report):
     def test_f9_blank_path(self) -> None:
         self.write(entry("a", "A", self.tmp / "a").replace(f'path = "{self.tmp / "a"}"', 'path = ""'))
         self.assert_refused()
+
+    def test_t3_worktree_dir_that_is_not_a_string(self) -> None:
+        path = f'path = "{self.tmp / "a"}"'
+        for value in ("5", "false"):
+            with self.subTest(worktree_dir=value):
+                self.write(entry("a", "A", self.tmp / "a").replace(
+                    path, f"{path}\nworktree_dir = {value}"))
+                self.assert_refused()
+
+    def test_t3_unknown_home_in_path(self) -> None:
+        self.write(entry("a", "A", self.tmp / "a").replace(
+            f'path = "{self.tmp / "a"}"', 'path = "~forge-1572-nosuchuser/x"'))
+        self.assert_refused()
+
+
+class SiblingExceptedByOwn(Fixture):
+    """T1, pass-2 finding 4: a sibling rule whose `excepted_by` names an own
+    rule, the live HRSE2 R-0300/R-0317 to forge R-0351/R-0415 shape, is clean."""
+
+    def test_t1_sibling_rule_excepted_by_an_own_rule(self) -> None:
+        self.own.write_text('band_min = 1\nband_max = 4999\n\n[[rule]]\nid = "R-0001"\n'
+                            'file = "rules/x.md"\nstatement = "s"\nexception_to = ["R-5000"]\n',
+                            encoding="utf-8")
+        b = self.tmp / "b"
+        self.write(entry("b", "B", b))
+        self.sib(b).write_text('band_min = 5000\nband_max = 9999\n\n[[rule]]\nid = "R-5000"\n'
+                               'file = "rules/x.md"\nstatement = "s"\nexcepted_by = "R-0001"\n',
+                               encoding="utf-8")
+        (b / "rules").mkdir()
+        (b / "rules" / "x.md").write_text(f"<!-- R-5000 -->\n{ABSOLUTE}<!-- /R-5000 -->\n",
+                                          encoding="utf-8")
+        proc = self.run_cli("check_absolutes.py", "--root", str(self.own.parent))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("check_absolutes: clean.", proc.stdout)
+
+
+class RelativeOwnRegistry(Fixture):
+    """T2, pass-2 finding 5: a relative `--registry` that the manifest also
+    lists is still excluded, so it is never compared with itself."""
+
+    def test_t2_relative_own_registry_is_skipped_not_self_compared(self) -> None:
+        a = self.tmp / "a"
+        self.write(entry("a", "A", a))
+        self.sib(a)
+        relative = ("--registry", str(rs.REGISTRY_RELPATH))
+        for script, extra in (("check_cross_registry.py", ()),
+                              ("check_absolutes.py", ("--root", "."))):
+            proc = self.run_cli(script, *relative, *extra, cwd=a)
+            self.assertEqual(proc.returncode, 0, script + proc.stdout + proc.stderr)
+            self.assertIn("SKIPPED", proc.stdout, script)
+
+
+class OneSiblingOnly(Fixture):
+    """T4, sticky-wicket cut A: two consuming projects are refused by both
+    CLIs, naming both paths, with the same output in either manifest order."""
+
+    def test_t4_two_consuming_projects_exit_2_in_either_order(self) -> None:
+        a, b = self.tmp / "a", self.tmp / "b"
+        paths = (str(self.sib(a)), str(self.sib(b, [5001])))
+        outputs = []
+        for order in ((("a", "A", a), ("b", "B", b)), (("b", "A", b), ("a", "B", a))):
+            self.write(*(entry(*e) for e in order))
+            for script in ("check_cross_registry.py", "check_absolutes.py"):
+                proc = self.run_cli(script)
+                self.assertEqual(proc.returncode, 2, script + proc.stdout + proc.stderr)
+                for path in paths:
+                    self.assertIn(path, proc.stderr, script)
+                self.assertIn("--sibling", proc.stderr, script)
+                outputs.append(proc.stdout + proc.stderr)
+        self.assertEqual(outputs[:2], outputs[2:])
 
 
 if __name__ == "__main__":
