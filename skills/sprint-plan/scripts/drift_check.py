@@ -97,7 +97,12 @@ _BRANCH_ISSUE_RE = re.compile(r"^[a-z][a-z0-9]*/(\d+)-")
 # only two list conventions (NOW/NEXT numbered items, LATER "- " bullets).
 _BLOCK_START = re.compile(r"^(?:\d+[a-z]?\.\s|-\s)", re.MULTILINE)
 _ISSUE_REF = re.compile(r"#(\d+)(?:[-–](\d+))?")
-_CLOSED_WORD = re.compile(r"\bclosed\b|\bmerged\b", re.IGNORECASE)
+# harmonic-forge#1883: a hyphen-adjacent word is a compound, not closure evidence
+# ("squash-merged", "un-merged", "not-yet-merged"), and `\b` treats a hyphen as a
+# boundary. IDENTICAL to phase1_candidates._CLOSED_WORD, kept as two definitions on
+# purpose: a top-level import of a phase1 module here would let a broken phase1 module
+# crash drift_check and defeat the fallback in stale_closed_mentions. A test pins them equal.
+_CLOSED_WORD = re.compile(r"(?<![\w-])(?:closed|merged)(?![\w-])", re.IGNORECASE)
 
 # This doc's own convention (verified against every entry): a harmonic-forge
 # issue is always written with an explicit "harmonic-forge#NN" or "forge#NN"
