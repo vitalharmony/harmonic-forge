@@ -301,6 +301,39 @@ class SessionlessBackstop(Store):
             self.assertIn(link["sid"], (True, False, None))
 
 
+class UnregisteredTool(Store):
+    """harmonic-forge#1827 AC1: a tool path the registry does not hold refuses
+    at runtime; a registered tool with no precheck mode stays an allow."""
+
+    def rows(self) -> list[dict]:
+        import json  # noqa: PLC0415
+        log = self.root / "store" / "decisions.jsonl"
+        return [json.loads(r) for r in log.read_text().splitlines()] if log.exists() else []
+
+    def test_an_unregistered_path_refuses_in_one_line(self) -> None:
+        with mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
+            text = R.consume("tools/gh/no_such_tool.py", ["run"], cwd=self.repo)
+        self.assertIsNotNone(text)
+        self.assertIn("tools/gh/no_such_tool.py", text)
+        self.assertNotIn("\n", text)
+        rows = self.rows()
+        self.assertEqual([(r["outcome"], r["reason"]) for r in rows], [("refused-backstop", "unregistered")])
+        self.assertEqual(rows[0]["tool"], "tools/gh/no_such_tool.py")
+
+    def test_a_newline_in_an_unregistered_path_stays_one_line(self) -> None:
+        # harmonic-forge#1827 pass 1: the path is interpolated with repr.
+        with mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
+            text = R.consume("tools/gh/no\nsuch.py", ["run"], cwd=self.repo)
+        self.assertIsNotNone(text)
+        self.assertEqual(len(text.splitlines()), 1)
+        self.assertIn("'tools/gh/no\\nsuch.py'", text)
+
+    def test_a_registered_tool_without_a_precheck_mode_is_allowed(self) -> None:
+        with mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
+            self.assertIsNone(R.consume("tools/gh/preclose_check.py", ["--complete"], cwd=self.repo))
+        self.assertEqual(self.rows(), [])
+
+
 class CallerWalk(unittest.TestCase):
     """harmonic-forge#1738 AC2 on a fake /proc: depth, unreadable entries,
     orphaned, and never a value (operator D152)."""

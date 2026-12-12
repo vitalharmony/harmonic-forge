@@ -11,7 +11,9 @@ may hold `[[tool]]` and `[[library]]` entries only (decision 7).
 Nothing here allows or denies a call: harmonic-forge#1291's gate
 (tools/precheck/gate.py) is the runtime reader. This module reads local files
 only and makes no external call; `options` runs each gated tool's local
-`--help`.
+`--help`. `load()` reads only the registry TOML and failure_classes.json:
+citation contents (each cited file and its length, and each backstop line) are
+checked by `validate` (harmonic-forge#1771, harmonic-forge#1827).
 
     effects.py validate [--repo-root DIR]   schema, citations and declarations
     effects.py inventory                    tools/gh/_preflight.py's table
@@ -131,26 +133,20 @@ def _keys(table, allowed: set[str], where: str) -> dict:
     return table
 
 
-def _cite(value, where: str, roots: list[Path]) -> str:
-    match = CITE.match(value) if isinstance(value, str) else None
-    if not match:
+def _cite(value, where: str) -> str:
+    """The `path:line` form only. load() runs this, so it reads no file
+    (harmonic-forge#1827): the cited file's existence and length are
+    cite_problems()'s, on the validate path."""
+    if not (CITE.match(value) if isinstance(value, str) else None):
         raise RegistryError(f"{where}: citation {value!r} is not path:line or path:line-line")
-    path = value.split(":", 1)[0]
-    last = int(match.group(2) or match.group(1))
-    for root in roots:
-        target = root / path
-        if target.is_file():
-            if int(match.group(1)) < 1 or last > _line_count(target):
-                raise RegistryError(f"{where}: citation {value} is past the end of {path}")
-            return value
-    raise RegistryError(f"{where}: citation {value} names no file")
+    return value
 
 
 def _backstop(mode: dict, where: str, tool_path: str) -> None:
     """harmonic-forge#1771: a precheck mode cites the line of its tool-side
     _preflight.require or gate_receipt consume call, in its own tool file.
-    load() runs this, so it reads no file: every runtime reader shares load().
-    The cited line's content is backstop_problems()'s, on the validate path."""
+    It reads no file: every runtime reader shares load(). The cited line's
+    content is backstop_problems()'s, on the validate path."""
     if "backstop" not in mode:
         raise RegistryError(f"{where}: a precheck mode needs backstop, the line of its tool-side "
                             "_preflight.require or gate_receipt consume call (harmonic-forge#1771)")
@@ -194,6 +190,52 @@ def backstop_problems(registry: dict) -> None:
                                 "(its path, or TOOL_PATH defined to it in the same file)")
 
 
+def cite_problems(registry: dict) -> None:
+    """harmonic-forge#1827: each `cite`, `binds_cite`, `validates` cite and
+    library `sourced_by` names a file, and its lines lie inside that file. A
+    tool or library's cite resolves under its own root, then the forge root
+    (an extension entry may cite forge files); an outside entry's under the
+    forge root. Called by `effects.py validate` only (so `mise run precheck`
+    and CI); a runtime reader never reads a cited file. Raises RegistryError."""
+    forge = Path(registry["forge_root"])
+
+    def roots(entry: dict) -> list[Path]:
+        own = Path(entry["root"])
+        return [own] if own == forge else [own, forge]
+
+    def check(value: str, where: str, under: list[Path]) -> None:
+        match = CITE.match(value)
+        path = value.split(":", 1)[0]
+        last = int(match.group(2) or match.group(1))
+        for root in under:
+            target = root / path
+            if target.is_file():
+                if int(match.group(1)) < 1 or last > _line_count(target):
+                    raise RegistryError(f"{where}: citation {value} is past the end of {path}")
+                return
+        raise RegistryError(f"{where}: citation {value} names no file")
+
+    tools = registry["tools"]
+    for tool in tools:
+        for mode in tool["modes"]:
+            for value in mode["cite"]:
+                check(value, f"tool {tool['path']} ({mode['name']})", roots(tool))
+    for tool in tools:
+        for mode in tool["modes"]:
+            if "binds_cite" in mode:
+                check(mode["binds_cite"], f"tool {tool['path']} ({mode['name']})", roots(tool))
+    for tool in tools:
+        for mode in tool["modes"]:
+            for item in mode["validates"]:
+                check(item["cite"], f"tool {tool['path']} ({mode['name']}) validates", roots(tool))
+    for library in registry["libraries"]:
+        if "sourced_by" in library:
+            check(library["sourced_by"], f"library {library['path']}", roots(library))
+    for entry in registry["outside"]:
+        for item in entry["validates"]:
+            check(item["cite"], f"outside {entry['family']} validates", [forge])
+
+
 @functools.lru_cache(maxsize=None)
 def _line_count(path: Path) -> int:
     return len(path.read_text(encoding="utf-8").splitlines())
@@ -212,7 +254,7 @@ def _replay_tools(entry: dict, where: str, interim: set[str]) -> list[str]:
     return names
 
 
-def _validates(entry: dict, where: str, classes: set[str], roots: list[Path]) -> list[dict]:
+def _validates(entry: dict, where: str, classes: set[str]) -> list[dict]:
     value = entry.get("validates", [])
     if not isinstance(value, list):
         raise RegistryError(f"{where}: validates must be a list")
@@ -224,7 +266,7 @@ def _validates(entry: dict, where: str, classes: set[str], roots: list[Path]) ->
             raise RegistryError(f"{where}: validates class {klass!r} is unknown or never claimed here")
         if "cite" not in item:
             raise RegistryError(f"{where}: validates {klass} has no citation")
-        out.append({"class": klass, "cite": _cite(item["cite"], f"{where} validates", roots)})
+        out.append({"class": klass, "cite": _cite(item["cite"], f"{where} validates")})
     return out
 
 
@@ -237,7 +279,7 @@ def _guard_fields(entry: dict, where: str) -> None:
         _text(entry["guard"], where, "guard")
 
 
-def _mode(raw, where: str, classes: set[str], roots: list[Path], tool_path: str) -> dict:
+def _mode(raw, where: str, classes: set[str], tool_path: str) -> dict:
     mode = dict(_keys(raw, MODE_KEYS, where))
     _text(mode.get("name"), where, "name")
     where = f"{where} ({mode['name']})"
@@ -252,7 +294,7 @@ def _mode(raw, where: str, classes: set[str], roots: list[Path], tool_path: str)
     if not isinstance(cites, list) or not cites:
         raise RegistryError(f"{where}: needs at least one citation")
     for cite in cites:
-        _cite(cite, where, roots)
+        _cite(cite, where)
     for field in ("note", "gap", "guard_note", "precheck"):
         if field in mode:
             _text(mode[field], where, field)
@@ -274,7 +316,7 @@ def _mode(raw, where: str, classes: set[str], roots: list[Path], tool_path: str)
         if binds and "binds_cite" not in mode:
             raise RegistryError(f"{where}: a non-empty binds needs binds_cite")
         if "binds_cite" in mode:
-            _cite(mode["binds_cite"], where, roots)
+            _cite(mode["binds_cite"], where)
         _precheck_gate_fields(mode, where)
         _backstop(mode, where, tool_path)
     elif "binds" in mode or "binds_cite" in mode:
@@ -284,7 +326,7 @@ def _mode(raw, where: str, classes: set[str], roots: list[Path], tool_path: str)
                             "belong to a precheck mode")
     if "duration_s" in mode and (not isinstance(mode["duration_s"], int) or mode["duration_s"] <= 0):
         raise RegistryError(f"{where}: duration_s must be a positive integer")
-    mode["validates"] = _validates(mode, where, classes, roots)
+    mode["validates"] = _validates(mode, where, classes)
     if mode["validates"] and has_gap:
         raise RegistryError(f"{where}: a gap validates nothing")
     _provenance(mode, where)
@@ -389,7 +431,7 @@ def _mise_tasks(tool: dict, where: str) -> list[dict]:
     return out
 
 
-def _tool(raw, where: str, classes: set[str], interim: set[str], roots: list[Path]) -> dict:
+def _tool(raw, where: str, classes: set[str], interim: set[str]) -> dict:
     tool = dict(_keys(raw, TOOL_KEYS, where))
     path = tool.get("path")
     if not isinstance(path, str) or not path:
@@ -407,7 +449,7 @@ def _tool(raw, where: str, classes: set[str], interim: set[str], roots: list[Pat
     raw_modes = tool.pop("mode", None)
     if not isinstance(raw_modes, list) or not raw_modes:
         raise RegistryError(f"{where}: needs at least one mode")
-    tool["modes"] = [_mode(m, where, classes, roots, path) for m in raw_modes]
+    tool["modes"] = [_mode(m, where, classes, path) for m in raw_modes]
     names = [m["name"] for m in tool["modes"]]
     if len(set(names)) != len(names):
         raise RegistryError(f"{where}: a mode name appears twice")
@@ -419,7 +461,7 @@ def _tool(raw, where: str, classes: set[str], interim: set[str], roots: list[Pat
     return tool
 
 
-def _library(raw, where: str, roots: list[Path]) -> dict:
+def _library(raw, where: str) -> dict:
     library = dict(_keys(raw, LIBRARY_KEYS, where))
     path = library.get("path")
     if not isinstance(path, str) or not path:
@@ -427,13 +469,13 @@ def _library(raw, where: str, roots: list[Path]) -> dict:
     if path.endswith(".sh"):
         if "sourced_by" not in library:
             raise RegistryError(f"library {path}: a .sh library names one source site (sourced_by)")
-        _cite(library["sourced_by"], f"library {path}", roots)
+        _cite(library["sourced_by"], f"library {path}")
     elif "sourced_by" in library:
         raise RegistryError(f"library {path}: sourced_by is for .sh libraries")
     return library
 
 
-def _outside(raw, where: str, classes: set[str], interim: set[str], roots: list[Path]) -> dict:
+def _outside(raw, where: str, classes: set[str], interim: set[str]) -> dict:
     entry = dict(_keys(raw, OUTSIDE_KEYS, where))
     _text(entry.get("family"), where, "family")
     where = f"outside {entry['family']}"
@@ -477,7 +519,7 @@ def _outside(raw, where: str, classes: set[str], interim: set[str], roots: list[
     if ("gap" in entry) == ("guard" in entry):
         raise RegistryError(f"{where}: needs exactly one of guard or gap")
     entry["replay_tools"] = _replay_tools(entry, where, interim)
-    entry["validates"] = _validates(entry, where, classes, roots)
+    entry["validates"] = _validates(entry, where, classes)
     if entry["validates"] and "gap" in entry:
         raise RegistryError(f"{where}: a gap validates nothing")
     _provenance(entry, where)
@@ -506,15 +548,14 @@ def load(repo_root: Path | str | None = None, *, base: Path = BASE, forge_root: 
     unknown = set(data) - TOP_KEYS
     if unknown:
         raise RegistryError(f"{base}: unknown table(s) {sorted(unknown)}")
-    roots = [Path(forge_root)]
     registry = {
         "forge_root": str(forge_root),
         "data": list(data.get("data", [])),
-        "tools": [dict(_tool(t, "tool", classes, interim, roots), root=str(forge_root))
+        "tools": [dict(_tool(t, "tool", classes, interim), root=str(forge_root))
                   for t in data.get("tool", [])],
-        "libraries": [dict(_library(lib, "library", roots), root=str(forge_root))
+        "libraries": [dict(_library(lib, "library"), root=str(forge_root))
                       for lib in data.get("library", [])],
-        "outside": [_outside(o, "outside", classes, interim, roots) for o in data.get("outside", [])],
+        "outside": [_outside(o, "outside", classes, interim) for o in data.get("outside", [])],
     }
     if not all(isinstance(p, str) and p for p in registry["data"]):
         raise RegistryError(f"{base}: data is a list of paths")
@@ -526,10 +567,9 @@ def load(repo_root: Path | str | None = None, *, base: Path = BASE, forge_root: 
             if extra:
                 raise RegistryError(f"{ext_path}: an extension holds [[tool]] and [[library]] only, "
                                     f"not {sorted(extra)}")
-            ext_roots = [Path(repo_root), Path(forge_root)]
-            registry["tools"] += [dict(_tool(t, "tool", classes, interim, ext_roots), root=str(repo_root))
+            registry["tools"] += [dict(_tool(t, "tool", classes, interim), root=str(repo_root))
                                   for t in ext.get("tool", [])]
-            registry["libraries"] += [dict(_library(lib, "library", ext_roots), root=str(repo_root))
+            registry["libraries"] += [dict(_library(lib, "library"), root=str(repo_root))
                                       for lib in ext.get("library", [])]
     _check_unique(registry)
     if check_examples:
@@ -650,8 +690,13 @@ def _scripts(root: Path, dirs=SCANNED_DIRS) -> list[str]:
 
 
 def declaration_problems(registry: dict, root: Path = FORGE_ROOT, dirs=SCANNED_DIRS) -> list[str]:
-    """Each undeclared script, each declared path that is missing, and each
-    library that is really a tool (a `__main__` block, or extensionless)."""
+    """Each undeclared script, each declared path that is missing, each
+    library that is really a tool (a `__main__` block, or extensionless), and
+    cite_problems()'s first stale cite anywhere in the registry: a consuming
+    repo's CI that reads the registry only through load() and this call
+    (HRSE2 scripts/test_effects_extension.py) keeps its cite check
+    (harmonic-forge#1827). `effects.py validate` runs cite_problems() first
+    and exits 2 on a stale cite, so it never reaches this second report."""
     root = Path(root)
     data = set(registry["data"]) if str(root) == registry["forge_root"] else set()
     declared = ({t["path"] for t in registry["tools"] if t["root"] == str(root)}
@@ -672,6 +717,10 @@ def declaration_problems(registry: dict, root: Path = FORGE_ROOT, dirs=SCANNED_D
             problems.append(f"library {library['path']} is extensionless, so it is run as a command: a tool")
         elif path.suffix == ".py" and path.is_file() and MAIN_BLOCK.search(path.read_text(encoding="utf-8")):
             problems.append(f"library {library['path']} has a __main__ block: a tool")
+    try:
+        cite_problems(registry)
+    except RegistryError as exc:
+        problems.append(str(exc))
     return problems
 
 
@@ -1046,6 +1095,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "validate":
             registry = load(args.repo_root)
             backstop_problems(registry)
+            cite_problems(registry)
             problems = declaration_problems(registry)
             if args.repo_root is None or Path(args.repo_root).resolve() == FORGE_ROOT:
                 problems += mise_problems(registry) + options_problems(registry) + examples_missing(registry)
