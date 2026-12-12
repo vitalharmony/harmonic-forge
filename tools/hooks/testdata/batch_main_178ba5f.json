@@ -863,6 +863,14 @@
    "1202"
   ]
  },
+ "gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit 'ffffffffffffffffffffffffffffffffffffffff#x' --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   null,
+   "1202"
+  ]
+ },
  "gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
   "decide": "ask",
   "issue": null,

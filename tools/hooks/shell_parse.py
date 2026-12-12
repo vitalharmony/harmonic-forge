@@ -14,8 +14,12 @@ decision()/denial() logic. This module only parses; it never denies.
 
 import re
 import shlex
+import string
 from pathlib import Path
 from typing import NamedTuple
+
+#: The one closed plain-word character set; `plain_words` and `batch_auth` share it (harmonic-forge#1840).
+PLAIN = frozenset(string.ascii_letters + string.digits + "_./:=@%+,-")
 
 HEREDOC_START = re.compile(
     r"<<(?P<strip_tabs>-?)\s*(?P<quote>['\"]?)(?P<delimiter>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)"
@@ -56,19 +60,88 @@ def mask_heredoc_bodies(command: str) -> str:
     return "".join(masked)
 
 
+_MASKED = ";&|()\n"
+_COMMENT_BOUNDARY = frozenset(" \t\n;&|()<>")
+
+
+def _mask_quoted_punctuation(text: str) -> tuple[str, list[str]]:
+    """`text` with every quoted or escaped character from `;&|()\\n` replaced by
+    `\\x00`, and the replaced characters in order (harmonic-forge#1840).
+
+    `shlex` returns a quoted all-punctuation word (`";"`) as a bare operator
+    token, so the lexer reads the masked text and each word's `\\x00`s are put
+    back from the list. A `\\x00` already in the text goes on the list as
+    itself. The scan mirrors `shlex` posix quoting (single quotes literal; in
+    double quotes `\\` escapes only `"` and `\\`; unquoted `\\` escapes the
+    next character) and does two things bash does that `shlex` cannot: an
+    unquoted word-initial `#` drops the text up to the next newline (bash
+    manual §3.1.3), and outside single quotes a backslash-newline is deleted.
+    An unbalanced quote ends the scan in its quote; the lexer then raises."""
+    out: list[str] = []
+    saved: list[str] = []
+    state = "out"
+    boundary = True  # the last character kept ends a word unquoted
+    index = 0
+    while index < len(text):
+        char = text[index]
+        nxt = text[index + 1] if index + 1 < len(text) else ""
+        quoted = state != "out"
+        if state == "out":
+            if char == "\\" and nxt == "\n":
+                index += 2
+                continue
+            if char == "#" and boundary:
+                newline = text.find("\n", index)
+                index = len(text) if newline == -1 else newline
+                continue
+            if char in "'\"":
+                state = "single" if char == "'" else "double"
+            elif char == "\\" and nxt:
+                out.append(char)
+                char, quoted = nxt, True
+                index += 1
+            boundary = not quoted and char in _COMMENT_BOUNDARY
+        elif state == "single":
+            if char == "'":
+                state = "out"
+        else:
+            if char == "\\" and nxt == "\n":
+                index += 2
+                continue
+            if char == "\\" and nxt in ('"', "\\"):
+                out.append(char)
+                char = nxt
+                index += 1
+            elif char == '"':
+                state = "out"
+        index += 1
+        if char == "\x00" or (quoted and char in _MASKED):
+            saved.append(char)
+            out.append("\x00")
+        else:
+            out.append(char)
+    return "".join(out), saved
+
+
 def command_segments(command: str) -> list[list[str]]:
-    """Split shell control operators and bare newlines while retaining quoted text."""
+    """Split shell control operators and bare newlines while retaining quoted text.
+
+    harmonic-forge#1840: the words are bash's for a mid-word `#` and a quoted or
+    escaped separator, which never splits a segment."""
     punctuation = ";&|()\n"
-    lexer = shlex.shlex(mask_heredoc_bodies(command), posix=True, punctuation_chars=punctuation)
+    lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command))
+    restore = iter(saved)
+    lexer = shlex.shlex(lexed, posix=True, punctuation_chars=punctuation)
     lexer.whitespace_split = True
     lexer.whitespace = lexer.whitespace.replace("\n", "")
+    lexer.commenters = ""
     segments: list[list[str]] = [[]]
     for token in lexer:
         if token and all(char in punctuation for char in token):
             if segments[-1]:
                 segments.append([])
         else:
-            segments[-1].append(token)
+            segments[-1].append("".join(next(restore) if c == "\x00" else c for c in token))
     return [segment for segment in segments if segment]
 
 
@@ -316,14 +389,18 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
     Raises `ValueError` when the text does not parse (an unbalanced quote, an
     unknown operator, a redirect with no target) and `NotOrdinary` on an
     output process substitution `>(`."""
-    lexed = mask_heredoc_bodies(command)
+    # harmonic-forge#1840: the lexer reads the masked text, so a quoted or
+    # escaped `;&|()\n` is a word character and the operator test below sees
+    # only unquoted punctuation; `_proven_descriptor` reads the same text.
+    lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command))
+    restore = iter(saved)
     lexer = shlex.shlex(lexed, posix=True, punctuation_chars=_SIMPLE_PUNCTUATION)
     lexer.whitespace_split = True
     lexer.whitespace = lexer.whitespace.replace("\n", "")
     # shlex starts a comment at `#` even mid-word and swallows the newline
     # after it, joining the next line's command to this one; bash does
-    # neither. `#` stays an ordinary character, so a comment reads as words
-    # (harmonic-forge#1289 pass 1).
+    # neither. `#` stays an ordinary character here (harmonic-forge#1289 pass 1);
+    # the pre-pass drops a word-initial `#` comment as bash does (harmonic-forge#1840).
     lexer.commenters = ""
     items: list[tuple[str, str]] = []
     #: harmonic-forge#1461 (sticky-wicket PATCH, epoch 3): indices into `items`
@@ -339,7 +416,7 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
         else:
             if _proven_descriptor(token, lexer, lexed):
                 attached.add(len(items))
-            items.append(("word", token))
+            items.append(("word", "".join(next(restore) if c == "\x00" else c for c in token)))
 
     out: list[SimpleCommand | GroupMarker] = []
     argv: list[str] = []

@@ -74,16 +74,14 @@ import hashlib
 import json
 import os
 import re
-import string
 import time
 import uuid
 from pathlib import Path
 
+from shell_parse import PLAIN  # the one plain-word set (harmonic-forge#1840)
+
 TTL_S = 60 * 60
 KINDS = ("issue", "pr")
-
-#: The characters `plain_words` admits unquoted (harmonic-forge#1814).
-PLAIN = frozenset(string.ascii_letters + string.digits + "_./:=@%+,-")
 
 
 def state_dir() -> Path:
@@ -350,8 +348,8 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     binds the same `(repo, number, kind)` (the number normalized, so `007` is
     `7`), compared by count, so a key may mint no more times than the shlex
     reading binds it, and each target's words equal one unused shlex segment's
-    words of that key, except that the final word may carry a `#…` tail the shlex
-    reading dropped. When any target fails that, or the shlex reading unwraps a
+    words of that key (harmonic-forge#1840: the two readings agree on a `#`, so
+    the words must be equal). When any target fails that, or the shlex reading unwraps a
     nested shell that `plain_words` keeps as one word, the command mints nothing
     at all, so `_unmintable` denies it in a lane and no ticket is minted for a
     close or merge the ask never described."""
@@ -403,15 +401,12 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
             # leave the count equal when shlex hides a segment, as in TC11).
             return []
         # Survivor 2 (operator ruling Q21): the minted words must be the words
-        # the ask was built from, except that `plain_words` may extend the
-        # final shlex word with a `#…` tail. A word after that tail (`-d` after
-        # `fix-issue#12`) is one the ask never saw, so the command mints nothing.
+        # the ask was built from. harmonic-forge#1840: both readings keep a
+        # mid-word `#`, so the words must be equal; a word the ask never saw
+        # means the command mints nothing.
         mine = tuple(tokens)
         candidates = shlex_words.get(key, [])
-        match = next((i for i, words in enumerate(candidates)
-                      if words == mine
-                      or (len(words) == len(mine) and words[:-1] == mine[:-1]
-                          and mine[-1].startswith(words[-1] + "#"))), None)
+        match = next((i for i, words in enumerate(candidates) if words == mine), None)
         if match is None:
             return []
         candidates.pop(match)

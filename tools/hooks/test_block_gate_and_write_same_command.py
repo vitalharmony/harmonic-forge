@@ -911,7 +911,10 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         self.assertIsNone(hook.decide(cmd.replace("cross_family_call.sh", "other.sh")))
         # With an ordinary gate first, only change 3 finds the call at its own
         # segment: the round-2 survivor-C fallback runs only when no gate is found.
-        first = "pytest -q && bash -lc 'exec \"$0\"' tools/lane/cross_family_call.sh | tail  # don't"
+        # harmonic-forge#1840: a comment's apostrophe no longer opens a quote (the
+        # segmenter reads it as bash does), so the unparseable tail is a real
+        # unbalanced quote.
+        first = "pytest -q && bash -lc 'exec \"$0\"' tools/lane/cross_family_call.sh | tail\necho \"x"
         with self.assertRaises(ValueError):
             hook.find(first)
         self.assertEqual(hook._raw_masked(first), "cross_family_call.sh")
@@ -1022,13 +1025,17 @@ class OneShotBudgetCalls1797(unittest.TestCase):
     def test_rc_raw_fallback_reads_a_split_c_string(self):
         """Survivor C: unparseable text whose raw split cuts a quoted `-c` string still
         denies a shell holding the call (accepted over-deny, named in the docstring)."""
-        cmd = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5  # don't"
+        # harmonic-forge#1840: a real unbalanced quote, not a comment's apostrophe.
+        cmd = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5\necho \"x"
         with self.assertRaises(ValueError):
             hook.find(cmd)
         self.assertEqual(hook._raw_masked(cmd), "cross_family_call.sh")
         self.assertIn("harmonic-forge#1797", hook.decide(cmd, cwd="/w"))
         # Allow control: another script in the call's place.
         self.assertIsNone(hook.decide(cmd.replace(self.XF, "other.sh")))
+        # harmonic-forge#1840: the comment form, which now parses, is still denied.
+        commented = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5  # don't"
+        self.assertIn("harmonic-forge#1797", hook.decide(commented, cwd="/w"))
 
     def test_rf_unparseable_nested_c_keeps_the_budget_gate(self):
         """Survivor F: a nested `-c` string that does not parse no longer aborts

@@ -837,6 +837,7 @@
    "gh pr merge 1202 --repo vitalharmony/hrse --squash",
    "gh pr merge 1202 --repo vitalharmony/hrse --squash --auto --match-head-commit ffffffffffffffffffffffffffffffffffffffff",
    "gh pr merge 1202 --repo vitalharmony/hrse --squash --body --match-head-commit=ffffffffffffffffffffffffffffffffffffffff",
+   "gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit 'ffffffffffffffffffffffffffffffffffffffff#x' --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
    "gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --match-head-commit ffffffffffffffffffffffffffffffffffffffff",
    "gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffff",
    "gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff",

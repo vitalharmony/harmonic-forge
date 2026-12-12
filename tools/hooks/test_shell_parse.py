@@ -196,5 +196,85 @@ class SimpleCommandsTests(unittest.TestCase):
                 substitution_bodies(text)
 
 
+# harmonic-forge#1840: command_segments and simple_commands read bash's words.
+import shell_parse  # noqa: E402
+from shell_parse import command_segments  # noqa: E402
+
+
+class BashWordsTests(unittest.TestCase):
+    def test_ac1_a_mid_word_hash_stays_in_the_word(self):
+        self.assertEqual(command_segments("gh issue close 12 --comment done#now"),
+                         [["gh", "issue", "close", "12", "--comment", "done#now"]])
+        self.assertEqual(command_segments("git commit -m done#now"),
+                         [["git", "commit", "-m", "done#now"]])
+
+    def test_command_segments_equal_plain_words(self):
+        # TC6 (test_consent_ticket) proves plain_words equals bash on this
+        # corpus, so equality with plain_words is the bash check by composition.
+        import random
+
+        import consent_ticket
+        from test_consent_ticket import _ALPHABET, _FIXED
+        rng = random.Random(1840)
+        corpus = list(_FIXED) + ["".join(rng.choice(_ALPHABET) for _ in range(rng.randint(1, 14)))
+                                 for _ in range(20000)]
+        accepted = 0
+        for s in corpus:
+            command = f"dump {s} END"
+            parsed = consent_ticket.plain_words(command)
+            if parsed is None:
+                continue
+            accepted += 1
+            self.assertEqual(command_segments(command), parsed, repr(s))
+        self.assertGreaterEqual(accepted, 1000)
+        for s in ("done#now", '";"', '"&"'):
+            self.assertIsNotNone(consent_ticket.plain_words(f"dump {s} END"), s)
+
+    def test_ac2_a_quoted_separator_never_splits(self):
+        (item,) = simple_commands("find . -exec rm {} ';'")
+        self.assertEqual(item.argv, ["find", ".", "-exec", "rm", "{}", ";"])
+        self.assertIsNone(item.sep_after)
+        for command, want in (('echo ";" gh', ["echo", ";", "gh"]),
+                              ("echo '&&' b", ["echo", "&&", "b"]),
+                              ("find . -exec rm {} \\;", ["find", ".", "-exec", "rm", "{}", ";"]),
+                              ('echo "(" x', ["echo", "(", "x"]),
+                              ("echo '|' y", ["echo", "|", "y"]),
+                              ("echo 'a\nb' c", ["echo", "a\nb", "c"]),
+                              ("echo '\n' c", ["echo", "\n", "c"])):
+            with self.subTest(command=command):
+                self.assertEqual(command_segments(command), [want])
+        self.assertEqual(command_segments("a ; b"), [["a"], ["b"]])
+
+    def test_ac3_one_plain_word_set(self):
+        import batch_auth
+        import consent_ticket
+        self.assertIs(consent_ticket.PLAIN, shell_parse.PLAIN)
+        for code in range(256):
+            ch = chr(code)
+            if ch == " ":
+                continue
+            with self.subTest(ch=ch):
+                want = ch in shell_parse.PLAIN
+                self.assertEqual(bool(batch_auth._PLAIN_COMMAND_RE.fullmatch(ch)), want)
+                self.assertEqual(bool(batch_auth._PLAIN_COMMAND_RE.fullmatch(f"a{ch}b c")), want)
+
+    def test_a_nul_in_the_input_is_never_dropped_and_never_splits(self):
+        self.assertEqual(command_segments('echo a\x00b ";" c'), [["echo", "a\x00b", ";", "c"]])
+        self.assertEqual(command_segments("a\x00 ; '\x00;'"), [["a\x00"], ["\x00;"]])
+        (item,) = simple_commands("echo a\x00b ';'")
+        self.assertEqual(item.argv, ["echo", "a\x00b", ";"])
+
+    def test_comments_are_bashs(self):
+        import block_irreversible_ops
+        self.assertTrue(block_irreversible_ops.find_concerns("git clean -fdx # it's fine"))
+        segments = command_segments("true # don't\ngh pr merge 5 --repo o/r --admin # won't")
+        self.assertIn(["gh", "pr", "merge", "5", "--repo", "o/r", "--admin"], segments)
+        self.assertEqual(command_segments("echo a # '('\necho ';' x"), [["echo", "a"], ["echo", ";", "x"]])
+        self.assertEqual(command_segments("printf x a#b # c"), [["printf", "x", "a#b"]])
+
+    def test_a_line_continuation_is_deleted(self):
+        self.assertEqual(command_segments("git \\\n clean -fdx"), [["git", "clean", "-fdx"]])
+
+
 if __name__ == "__main__":
     unittest.main()

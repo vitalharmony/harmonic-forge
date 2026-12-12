@@ -60,28 +60,6 @@
     ]
    ]
   ],
-  "gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff '\n--match-head-commit' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": [
-   "intended",
-   "verdict unchanged (ask) against main; gh_argv's grammar binds no number here, where main's private reader picked a digit word",
-   [
-    "ask",
-    "ask",
-    [
-     [
-      "pr",
-      null,
-      "1202"
-     ]
-    ],
-    [
-     [
-      "pr",
-      null,
-      null
-     ]
-    ]
-   ]
-  ],
   "gh api repos/vitalharmony/hrse/issues/5 -X PATCH --raw-field=state=closed": [
    "intended",
    "tightening against main: a close or merge main's reader missed, or a literal gh call that cannot be proved not to be one, now asks",

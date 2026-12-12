@@ -40,8 +40,8 @@ import migration_main_table  # noqa: E402
 MAIN = "178ba5f76eca2c3f900617af15f503873ef257c0"
 #: The regeneration compares only the table's own keys, so the key set itself is
 #: pinned. Adding a key updates both on purpose.
-KEY_COUNT = 179
-KEYS_SHA256 = "3e257f13fd88ccfc8c6da228320ffc5ca4985d5c0e5996912c7c4407de8fe010"
+KEY_COUNT = 180
+KEYS_SHA256 = "761fbb9b2e9007e8a8e61da3cd5b0500e3a22bbe704ecb50a36bbc3e791a40a8"
 #: No grant, so `decide()` never reads CI (the table's own evaluator does the same).
 NO_STATE = HERE / "testdata" / "no-such-batch-state.json"
 

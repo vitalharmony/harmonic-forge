@@ -147,7 +147,7 @@ from pathlib import Path
 from hook_identity import slot_env as _slot_env  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import PLAIN, command_segments, strip_invocation_prefix  # noqa: E402
 import gh_argv_adapters as A  # noqa: E402
 
 STATE_PATH = Path.home() / ".claude" / "state" / "batch-authorized.json"
@@ -1268,7 +1268,9 @@ def merge_ci_state(repo: str, number: int, run=None) -> tuple[str, str, str | No
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 _MERGE_METHODS = frozenset({"--squash", "--merge", "--rebase"})
-_PLAIN_COMMAND_RE = re.compile(r"[A-Za-z0-9_./=-]+(?: [A-Za-z0-9_./=-]+)*")
+#: harmonic-forge#1840: built from `shell_parse.PLAIN`, the one plain-word set.
+_PLAIN_CLASS = "[" + re.escape("".join(sorted(PLAIN))) + "]"
+_PLAIN_COMMAND_RE = re.compile(_PLAIN_CLASS + "+(?: " + _PLAIN_CLASS + "+)*")
 #: The one bound merge form (harmonic-forge#1178, operator ruling 2026-10-26,
 #: option a). Anything else asks.
 CANONICAL_MERGE = ("gh pr merge <N> --repo <owner/repo> [--squash|--merge|--rebase] "
