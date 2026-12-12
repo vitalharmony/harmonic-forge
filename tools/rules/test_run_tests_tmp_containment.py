@@ -452,6 +452,38 @@ class SignalHandlerRestoreTests(unittest.TestCase):
         for signum in run_signals.SIGNALS:
             self.assertIs(signal.getsignal(signum), signal.SIG_DFL, signum)
 
+    def test_raising_cleanup_step_still_restores_handlers(self) -> None:
+        """Sticky-wicket pass 2 (F2): a step in the exit that raises (the lease
+        close, here) must not leave `_stop` behind for a later run to take for
+        an outer owner; the next contained run installs its own."""
+        real_close = os.close
+
+        def close_then_fail(fd: int) -> None:
+            real_close(fd)
+            raise OSError(9, "Bad file descriptor")
+
+        with mock.patch.object(run_tests.os, "close", close_then_fail):
+            with self.assertRaises(OSError):
+                with run_tests.contained_tempdir():
+                    pass
+        for signum in run_signals.SIGNALS:
+            self.assertIs(signal.getsignal(signum), signal.SIG_DFL, signum)
+        with run_tests.contained_tempdir():
+            for signum in run_signals.SIGNALS:
+                self.assertTrue(_ours(signal.getsignal(signum)), signum)
+
+    def test_handler_exits_even_when_removal_raises(self) -> None:
+        """Sticky-wicket pass 2 (XF3): an error escaping the removal must not
+        return from the handler with both signals left ignored."""
+        exits: list = []
+        with run_tests.contained_tempdir():
+            handler = signal.getsignal(signal.SIGTERM)
+            with mock.patch.object(run_signals.shutil, "rmtree", side_effect=RuntimeError("denied")), \
+                    mock.patch.object(run_signals.os, "_exit", exits.append):
+                with self.assertRaises(RuntimeError):
+                    handler(signal.SIGTERM, None)
+        self.assertEqual(exits, [128 + signal.SIGTERM])
+
     def test_nested_run_leaves_outer_handler(self) -> None:
         """Reforge (d): a nested contained run neither replaces nor restores the outer handler."""
         work = Path(tempfile.mkdtemp(prefix="hf-1654-nested-"))

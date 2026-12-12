@@ -164,15 +164,17 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
         run_signals.install(root, saved)  # filled as it goes: a partial install is undone
         yield Path(root)
     finally:
-        shutil.rmtree(root, ignore_errors=True)  # first: a signal from here on finds nothing left
-        for name, value in old_env.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-        tempfile.tempdir = old_cache
-        os.close(lease)
-        run_signals.restore(saved)  # only what this frame installed
+        try:
+            shutil.rmtree(root, ignore_errors=True)  # first: a signal from here on finds nothing left
+            for name, value in old_env.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+            tempfile.tempdir = old_cache
+            os.close(lease)
+        finally:
+            run_signals.restore(saved)  # only what this frame installed, even if a step above raised
 
 
 @contextlib.contextmanager

@@ -20,6 +20,11 @@ this reason). Rules, from the sticky-wicket reforge:
 A root kept by a test's own permissions or by a still-running process is
 left for #1653's reaper or tmpfiles aging (sticky-wicket PATCH).
 
+Stated residual (sticky-wicket, pass 2): CPython runs a Python-level handler
+only once the current C call returns, so a run whose main thread is stuck in a
+C call that never checks signals is not stopped by SIGTERM or SIGHUP until that
+call returns; SIGKILL then ends it and leaves its root for #1653's reaper.
+
 Kept out of `run_tests.py`, which is already over R-0006's 300-line cap.
 """
 
@@ -59,8 +64,10 @@ def install(root: str, saved: dict) -> None:
         # or tmpfiles aging. No I/O here, so a full stdout pipe cannot block the
         # exit; a second signal re-entering before SIG_IGN still removes the
         # root, and only the exit status then names that second signal.
-        shutil.rmtree(root, ignore_errors=True)
-        os._exit(128 + signum)
+        try:
+            shutil.rmtree(root, ignore_errors=True)
+        finally:
+            os._exit(128 + signum)  # even if the removal raised: never return with both signals ignored
 
     setattr(_stop, _OURS, True)
     for signum in SIGNALS:
