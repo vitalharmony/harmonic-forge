@@ -164,7 +164,8 @@ def backstop_problems(registry: dict) -> None:
     same file defines `TOOL_PATH = "<path>"`, as the call's first argument
     exactly. harmonic-forge#1847: any non-comment line of the file may hold it,
     so an edit that only moves the call does not refuse; a line whose stripped
-    text starts with `#` never counts. One read of the file.
+    text starts with `#` never counts, nor does any text after a line's first
+    `#`. One read of the file.
     Called by `effects.py validate` only (so `mise run precheck` and CI); a
     runtime reader never reads tool source for a backstop. Raises RegistryError."""
     for tool, mode in precheck_modes(registry):
@@ -175,7 +176,9 @@ def backstop_problems(registry: dict) -> None:
         except OSError as exc:
             raise RegistryError(f"{where}: backstop {path} names no file") from exc
         defined = any(m and m.group(1) == tool["path"] for m in map(TOOL_PATH_DEF.match, lines))
-        code = [line for line in lines if not line.strip().startswith("#")]
+        # Preclose pass-1 survivor: a trailing `# …` copy of a removed call is
+        # not code either, so each line is cut at its first `#` before matching.
+        code = [line.split("#", 1)[0] for line in lines if not line.strip().startswith("#")]
         if not any(any(call in line for call in BACKSTOP_CALLS)
                    and any(m.group("path") == tool["path"] or m.group("bash") == tool["path"]
                            or (m.group("const") and defined) for m in BACKSTOP_ARG.finditer(line))

@@ -492,6 +492,14 @@ class TestSchema(unittest.TestCase):
         self.assertEqual(status, 2, err)
         self.assertIn("holds no", err)
 
+    def test_backstop_call_left_only_in_a_trailing_comment_refuses(self):
+        # harmonic-forge#1847 preclose pass-1 survivor: a trailing `# …` copy of
+        # a removed call does not satisfy validate either.
+        trailing = self.NO_CALL + "refusal = None  # was _preflight.require('tools/gh/t.py', [])\n"
+        status, err = self.validate(self.GATE, {"tools/gh/t.py": trailing})
+        self.assertEqual(status, 2, err)
+        self.assertIn("holds no", err)
+
     def test_old_path_line_backstop_refuses_with_the_new_form(self):
         # harmonic-forge#1847 test (iv): `path:line` is the old form; the message names the new one.
         for old in ("tools/gh/t.py:2", "tools/gh/t.py:1-2"):
