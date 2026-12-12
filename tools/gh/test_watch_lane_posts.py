@@ -6329,6 +6329,19 @@ class SleepOrNudgeTests(unittest.TestCase):
         self.assertFalse(self.run_sleep(baseline=baseline))
         self.assertEqual(sum(self.slept), 300)
 
+    def test_a_fifo_holding_a_json_object_never_wakes(self):
+        """Only a regular file is a post: a pipe whose writer has sent a
+        valid body is still no action."""
+        baseline = self.baseline()
+        path = self.path_of("1")
+        os.mkfifo(path)
+        keep = os.open(path, os.O_RDONLY | os.O_NONBLOCK)  # lets the writer open
+        self.addCleanup(os.close, keep)
+        writer = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, writer)
+        os.write(writer, b'{"lane": "1", "at": 1}')
+        self.assertFalse(self.run_sleep(baseline=baseline))
+
     @unittest.skipUnless(os.path.exists("/dev/zero"), "needs /dev/zero")
     def test_a_symlink_to_an_endless_device_never_wakes(self):
         baseline = self.baseline()
