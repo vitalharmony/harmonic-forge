@@ -147,6 +147,17 @@ class BatchGateEndToEndTests(unittest.TestCase):
         self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
         self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
 
+    def test_a_subagent_wrapped_close_beside_a_redirected_read_keeps_the_subagent_text(self):
+        """Pass-1 survivors 1, 3, 4 (sticky-wicket PATCH): a wrapped or `gh/`
+        close chained with a redirected read keeps DENY_SUBAGENT."""
+        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md"
+        for command in (f"{read} && sudo gh pr merge 5 -R o/r",
+                        f"gh/ issue close 5 -R o/r && git diff > /tmp/a.patch && {read}"):
+            with self.subTest(command=command):
+                hook = self._subagent_hook(command)
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+
     def test_an_uncovered_command_is_silent(self):
         _rc, out = self._run(GATE, "git clean -fd")
         self.assertEqual(out.strip(), "")

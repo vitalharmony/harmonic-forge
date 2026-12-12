@@ -1181,6 +1181,21 @@ class RedirectDenyText(unittest.TestCase):
         self.assertTrue(self._denied(payload))
         self.assertNotIn("shell redirect", self._reason(payload))
 
+    def test_ac1_an_unreadable_gh_segment_keeps_mains_text(self) -> None:
+        """Pass-1 survivors 1-5 (sticky-wicket PATCH): a segment holding `gh`
+        anywhere (a wrapper, `gh/`, `gha`) that `_gh_reading` cannot read keeps
+        main's text, with or without its own `>`; a `gha` read is not counted twice."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"{read} && sudo gh pr merge 5 -R o/r",
+                        f"{read} && xargs gh pr merge 5 -R o/r",
+                        f"{read}; find . -exec gh issue close 5 -R o/r ';'",
+                        f"sudo gh issue close 5 -R o/r && git diff > /tmp/a.patch && {read}",
+                        f"gh/ issue close 5 -R o/r && git diff > /tmp/a.patch && {read}",
+                        f"{read} && xargs gha vh issue close 5 -R o/r > /tmp/c"):
+            with self.subTest(command=command):
+                self.assertFalse(hook._redirect_only_unprovable(command))
+        self.assertTrue(hook._redirect_only_unprovable("gha vh api repos/o/r/issues/5 --jq .body > /tmp/b.md"))
+
     # Condition 5: the stripped segment reads decided and not gated.
 
     def test_condition5_a_close_or_still_undecided_read_keeps_mains_text(self) -> None:

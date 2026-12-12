@@ -436,8 +436,9 @@ def _redirect_only_unprovable(command: str) -> bool:
        only plain redirects (`_redirect_tail`); a gated segment is held to the
        same test, so a decided close or merge beside the read keeps main's text;
     4. every raw `>` sits in those tails or in a segment that is not a `gh`
-       call (no raw token has basename `gh`, whether or not `_gh_reading`
-       reads it), and the whole raw command passes `_raw_redirects_plain`
+       call (no raw token contains `gh`; a segment that does, which
+       `_gh_reading` cannot read, is False), and the whole raw command
+       passes `_raw_redirects_plain`
        (harmonic-forge#1846 AC1: a `>` in a non-`gh` segment no longer keeps
        main's text; this supersedes D79's condition 4 for those segments only);
     5. with its tail removed, each such segment reads decided and not gated.
@@ -457,10 +458,17 @@ def _redirect_only_unprovable(command: str) -> bool:
             if (_shell_payload(raw_tokens) is not None
                     or strip_invocation_prefix(raw_tokens) != strip_invocation_prefix(raw_tokens, unwrap_shells=False)):
                 return False
-            if not any(os.path.basename(token) == "gh" for token in raw_tokens):
+            # harmonic-forge#1846 (sticky-wicket PATCH): a segment is non-`gh`
+            # only when no raw token contains `gh` at all (`gh/`, `gha`, a path);
+            # when in doubt it is a `gh` segment, and one `_gh_reading` cannot
+            # read keeps main's text rather than being skipped.
+            gh_segment = any("gh" in token for token in raw_tokens)
+            if not gh_segment:
                 non_gh_redirects += sum(token.count(">") for token in raw_tokens)
             reading = _gh_reading(raw_tokens, strict=True)
             if reading is None:
+                if gh_segment:
+                    return False
                 continue
             tokens, result = reading
             if result.outcome not in (A.UNPARSEABLE, A.UNPROVABLE) and not result.gated:
