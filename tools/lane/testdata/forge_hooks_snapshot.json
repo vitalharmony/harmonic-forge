@@ -2,9 +2,8 @@
   "schema": 1,
   "source": {
     "repo": "vitalharmony/harmonic-forge",
-    "commit": "907bc77fee9a3f1fbf8b2a1cddd69e1e45c98e8a",
     "path": ".claude/settings.json",
-    "blob": "17ba0b4efdfc9b1b7b44bf7c51dee78ab6d48961"
+    "blob": "fc484877447ffbfbf54eb81f43766ce9bec2615a"
   },
   "entries": [
     {
@@ -328,6 +327,12 @@
     {
       "event": "PostToolUse",
       "matcher": "CronCreate|CronDelete",
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
+    },
+    {
+      "event": "PostToolUse",
+      "matcher": "CronList",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 10
     },

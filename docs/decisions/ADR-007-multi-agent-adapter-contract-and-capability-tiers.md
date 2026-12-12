@@ -177,7 +177,7 @@ enforcement is an admin-tier policy passed at launch.
 | `block_stale_script_execution.py` | running a script from a checkout missing its fix | all | **gap** | not yet designed |
 | `block_inline_prose.py` | multi-line prose through a bash string literal | all | **gap** | not yet designed |
 | `mypy_cwd_trap.py` | wrong-cwd `mypy` invocation | all | **gap** | not yet designed |
-| `remind_gate_readiness_sweep.py` (PostToolUse) | gate-readiness sweep reminder | 1 | **gap** | not yet designed |
+| `remind_gate_readiness_sweep.py` (PostToolUse) | nothing: the gate-readiness sweep reminder was retired, and the script is an exit-0 no-op (harmonic-forge#1777) | — | n/a | n/a |
 
 **`batch_auth.py`'s gap is the sharpest and deserves naming.** Its design
 deliberately removed the static `permissions.ask` rule for those two command

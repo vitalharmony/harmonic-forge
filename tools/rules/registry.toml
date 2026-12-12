@@ -1080,9 +1080,7 @@ file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "Immediately after HITL approval and before Lane 3's first execution, Lane 1 sweeps every test case in the approved spec for environment and fixture blockers."
 text_sha = "64b1332853334fff"
-hooks = [
-  { script = "remind_gate_readiness_sweep.py", events = ["PostToolUse"], wired_in = ["HRSE2", "HRSE2-lane2", "HRSE2-lane3"] },
-]
+hooks = []
 
 [[rule]]
 id = "R-0126"

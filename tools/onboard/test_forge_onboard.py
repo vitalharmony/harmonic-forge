@@ -939,10 +939,15 @@ class SnapshotFloorTests(unittest.TestCase):
     def test_the_forge_snapshot_names_its_source(self) -> None:
         snapshot = fo.frozen_hook_snapshot(self.FORGE)
         self.assertEqual(snapshot["source"]["path"], ".claude/settings.json")
-        # harmonic-forge#1777: re-frozen from the commit that unwired the
+        # harmonic-forge#1777: re-frozen from the branch head that unwired the
         # transaction-log and downshift hooks; the two transaction-log
-        # project_specific items went with them.
-        self.assertEqual(len(snapshot["entries"]), 62)
+        # project_specific items went with them. Preclose pass 1 S3: a squash
+        # merge keeps no branch commit, so the source names the settings.json
+        # blob (content-addressed, the same blob the squash commit carries)
+        # and claims no commit.
+        self.assertNotIn("commit", snapshot["source"])
+        self.assertEqual(snapshot["source"]["blob"], "fc484877447ffbfbf54eb81f43766ce9bec2615a")
+        self.assertEqual(len(snapshot["entries"]), 63)
         self.assertEqual(len(snapshot["project_specific"]), 5)
 
 

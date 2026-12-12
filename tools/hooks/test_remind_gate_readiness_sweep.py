@@ -48,5 +48,42 @@ class AC3NoOp(unittest.TestCase):
         self.assertEqual(proc.stdout, "")
 
 
+class NoRuleClaimsTheNoOp(unittest.TestCase):
+    """harmonic-forge#1777 preclose pass 1, S1: a no-op enforces nothing, so no
+    registry rule may claim it as its hook. R-0125 reads as prose-enforced."""
+
+    def test_no_registry_rule_binds_the_no_op(self):
+        import tomllib
+        registry = HOOK.parent.parent / "rules" / "registry.toml"
+        with registry.open("rb") as handle:
+            rules = tomllib.load(handle)["rule"]
+        binders = [rule["id"] for rule in rules
+                   for hook in rule.get("hooks") or []
+                   if Path(hook["script"] if isinstance(hook, dict) else hook).name == HOOK.name]
+        self.assertEqual(binders, [])
+        r0125 = next(rule for rule in rules if rule["id"] == "R-0125")
+        self.assertEqual(r0125.get("hooks"), [])
+
+
+class NoDocCallsTheSweepReminderLive(unittest.TestCase):
+    """harmonic-forge#1777 preclose pass 1, S2: no doc line still describes
+    the retired sweep reminder as acting."""
+
+    def test_the_ae_guard_docstring_names_it_retired(self):
+        import ast
+        source = (HOOK.parent / "deny_lane3_ae_self_post.py").read_text(encoding="utf-8")
+        doc = " ".join(ast.get_docstring(ast.parse(source)).split())
+        self.assertNotIn("itself instructs", doc)
+        self.assertNotIn("remind_gate_readiness_sweep.py`'s", doc)
+
+    def test_the_adr_capability_row_names_it_retired(self):
+        adr = (HOOK.parent.parent.parent / "docs" / "decisions"
+               / "ADR-007-multi-agent-adapter-contract-and-capability-tiers.md").read_text(encoding="utf-8")
+        row = next(line for line in adr.splitlines()
+                   if line.startswith(f"| `{HOOK.name}`"))
+        self.assertIn("no-op", row)
+        self.assertNotIn("not yet designed", row)
+
+
 if __name__ == "__main__":
     unittest.main()

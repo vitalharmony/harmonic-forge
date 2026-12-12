@@ -24,13 +24,13 @@ own `LANE` env var (set once, at session launch, by
 `tools/lane/lane3` — see `block_lane1_status_claims.py`'s own docstring
 for why that makes it trustworthy) and the text of the comment body about
 to be posted, both already locally available. That is what makes
-PreToolUse enforcement feasible here where it wasn't for
-`remind_gate_readiness_sweep.py`'s purpose (that hook's own docstring:
-"the hook can't know a spec was approved without reading posted-comment
-history").
+PreToolUse enforcement feasible here where it wasn't for the gate-readiness
+sweep reminder, which could not know a spec was approved without reading
+posted-comment history (retired; `remind_gate_readiness_sweep.py` is an
+exit-0 no-op since harmonic-forge#1777).
 
-Transport surface intercepted — deliberately broader than
-`remind_gate_readiness_sweep.py`'s single `--file` check.
+Transport surface intercepted — deliberately broader than the retired
+sweep reminder's single `--file` check.
 `block_lane1_status_claims.py`'s `is_direct_transport()` already confirms
 raw `gh issue comment` remains legitimate for LANE=2/3 sessions
 (harmonic-forge#190) — a write-side check that only covered the wrapper
@@ -48,8 +48,7 @@ check, not less:
    harmonic-forge#407: verified live that this transport was previously
    uncovered, so an AE or sweep posted this way under LANE=3 passed
    through unexamined; it is the *canonical* posting path, not an exotic
-   one — `remind_gate_readiness_sweep.py` itself instructs Lane 1 to use
-   it, and it is the only path that produces a valid `kind=sweep` footer
+   one — it is the only path that produces a valid `kind=sweep` footer
    at all).
 4. `gh issue comment ... --body "<text>"` — inline text.
 5. `gh issue comment ... --body-file <path>`.
@@ -73,9 +72,8 @@ it by path).
 Fail-closed on structural payload malformation (non-string command,
 unparseable shell) — matching `block_lane1_status_claims.py`'s posting-
 control convention. Fail-open (no match, i.e. allow) on a `--file`/
-`--body-file` path that can't be read — matching both
-`remind_gate_readiness_sweep.py`'s and `pr_body_autoclose_text`'s existing
-behavior for that specific failure mode. No network call exists anywhere
+`--body-file` path that can't be read — matching `pr_body_autoclose_text`'s
+existing behavior for that specific failure mode. No network call exists anywhere
 in this file, so there is no live-unreachable case to design a policy
 around.
 """
