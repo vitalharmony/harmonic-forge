@@ -144,6 +144,19 @@ class HelperRestoreTests(unittest.TestCase):
             self.assertEqual(tempfile.tempdir, saved)
             self.assertFalse(root.exists())
 
+    def test_contained_tempdir_removes_root_when_body_raises(self) -> None:
+        """AC2: a raising run removes its root like a passing one (harmonic-forge#1654)."""
+        with mock.patch.dict(os.environ, {}, clear=False):
+            saved = tempfile.tempdir
+            seen = []
+            with self.assertRaises(RuntimeError):
+                with run_tests.contained_tempdir() as root:
+                    seen.append(root)
+                    (root / "f").write_text("x")
+                    raise RuntimeError("body fails")
+            self.assertEqual(tempfile.tempdir, saved)
+            self.assertFalse(seen[0].exists())
+
 
 # harmonic-forge#1654: a fixture suite whose first test blocks until signalled.
 BLOCKER = '''

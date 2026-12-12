@@ -4,17 +4,21 @@ A `finally` does not run when a Python process dies of an unhandled SIGTERM or
 SIGHUP, so a run ended by a Bash-tool timeout, `timeout`, or a closed terminal
 left its `hf-test-run-*` root behind. `tools/run_tests.py`'s
 `contained_tempdir()` installs `_stop` for its body: the handler removes the
-root itself and ends the process with `os._exit(128 + signum)`. Nothing is
+root itself, best effort, and ends the process with `os._exit(128 + signum)`. Nothing is
 raised, so no `except` in a test, in unittest or in a nested runner can
 swallow the signal, and cleanup does not depend on reaching any `finally`
 (the CPython signal docs advise against raising from handlers for exactly
 this reason). Rules, from the sticky-wicket reforge:
-- the handler ignores both signals first, so a repeat cannot interrupt it;
+- the handler ignores both signals first; a repeat landing before that still
+  removes the root, and only the exit status then names the second signal;
 - a forked child that inherited it dies of the signal as before, never
   touching the parent's live root;
 - a signal inherited as ignored (`nohup`) stays ignored;
 - a nested `contained_tempdir()` finds `_stop` installed and leaves it alone;
   its root sits inside the outer one, so the outer cleanup removes both.
+
+A root kept by a test's own permissions or by a still-running process is
+left for #1653's reaper or tmpfiles aging (sticky-wicket PATCH).
 
 Kept out of `run_tests.py`, which is already over R-0006's 300-line cap.
 """
@@ -24,7 +28,6 @@ from __future__ import annotations
 import os
 import shutil
 import signal
-import sys
 import threading
 
 SIGNALS = (signal.SIGTERM, signal.SIGHUP)
@@ -51,12 +54,12 @@ def install(root: str, saved: dict) -> None:
             signal.signal(signum, signal.SIG_DFL)
             os.kill(os.getpid(), signum)
             return
+        # Best effort, and it claims nothing: a root still held by a test's
+        # permissions or written by a live process is left for #1653's reaper
+        # or tmpfiles aging. No I/O here, so a full stdout pipe cannot block the
+        # exit; a second signal re-entering before SIG_IGN still removes the
+        # root, and only the exit status then names that second signal.
         shutil.rmtree(root, ignore_errors=True)
-        try:  # the handler never raises: a closed stream must not skip the exit
-            sys.stdout.flush()
-            print(f"[test] stopped by signal {signum}; per-run root removed", file=sys.stderr, flush=True)
-        except Exception:  # noqa: BLE001
-            pass
         os._exit(128 + signum)
 
     setattr(_stop, _OURS, True)
