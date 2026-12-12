@@ -1153,8 +1153,33 @@ class RedirectDenyText(unittest.TestCase):
             f"{read} $'\\x3e' /tmp/x > /tmp/y",             # ANSI-C quoted `>`
             "gh api repos/o/r/issues/5 '>' out > out",
             f"{read} '>' literal >/dev/null",               # pass-2 survivor 4
-            f"{read} > /tmp/x; echo a > b",                 # a `>` outside the read's tail
         )
+
+    # harmonic-forge#1846 AC1: a `>` in a non-`gh` segment no longer keeps
+    # main's text; every `gh` segment is still held to conditions 3-5.
+
+    CHAINED = ("git diff origin/main...HEAD > /tmp/x/a.patch && wc -l /tmp/x/a.patch && "
+               "gh api repos/vitalharmony/harmonic-forge/issues/1834 --jq .body > /tmp/x/b.md "
+               "&& wc -c /tmp/x/b.md")
+
+    def test_ac1_a_read_chained_with_a_non_gh_redirect_names_the_redirect(self) -> None:
+        """Test (i): the live #1834 shape, and the case moved from condition 4's
+        main-text list, which AC1 requires to name the redirect."""
+        for command in (self.CHAINED, f"{self.READ} > /tmp/x; echo a > b"):
+            with self.subTest(command=command):
+                self._assert_redirect_text(command)
+
+    def test_ac1_a_chained_real_close_keeps_mains_text(self) -> None:
+        """Test (ii): a decided close beside the chained read is not a redirect-only deny."""
+        self._assert_mains_text(f"{self.CHAINED} && gh issue close 5 -R o/r")
+
+    def test_ac1_a_gh_segment_is_any_token_with_basename_gh(self) -> None:
+        """Test (ii-b): `xargs gh …` is a `gh` segment though `_gh_reading`
+        reads None for it, so its `>` still keeps main's text."""
+        payload = run_hook(bash("gh api repos/o/r/issues/5 --jq .body > /tmp/b.md && "
+                                "xargs gh issue close 5 -R o/r > /tmp/c"))
+        self.assertTrue(self._denied(payload))
+        self.assertNotIn("shell redirect", self._reason(payload))
 
     # Condition 5: the stripped segment reads decided and not gated.
 

@@ -435,7 +435,11 @@ def _redirect_only_unprovable(command: str) -> bool:
     3. every segment the gate leaves undecided is a `gh api` call whose tail is
        only plain redirects (`_redirect_tail`); a gated segment is held to the
        same test, so a decided close or merge beside the read keeps main's text;
-    4. every raw `>` sits in those tails, and passes `_raw_redirects_plain`;
+    4. every raw `>` sits in those tails or in a segment that is not a `gh`
+       call (no raw token has basename `gh`, whether or not `_gh_reading`
+       reads it), and the whole raw command passes `_raw_redirects_plain`
+       (harmonic-forge#1846 AC1: a `>` in a non-`gh` segment no longer keeps
+       main's text; this supersedes D79's condition 4 for those segments only);
     5. with its tail removed, each such segment reads decided and not gated.
 
     Each segment is read as `_gh_reading` reads it, minus its `try`: any fault,
@@ -448,10 +452,13 @@ def _redirect_only_unprovable(command: str) -> bool:
             return False
         undecided = 0
         tail_redirects = 0
+        non_gh_redirects = 0
         for raw_tokens in segments:
             if (_shell_payload(raw_tokens) is not None
                     or strip_invocation_prefix(raw_tokens) != strip_invocation_prefix(raw_tokens, unwrap_shells=False)):
                 return False
+            if not any(os.path.basename(token) == "gh" for token in raw_tokens):
+                non_gh_redirects += sum(token.count(">") for token in raw_tokens)
             reading = _gh_reading(raw_tokens, strict=True)
             if reading is None:
                 continue
@@ -471,7 +478,7 @@ def _redirect_only_unprovable(command: str) -> bool:
                 return False
             undecided += 1
             tail_redirects += sum(token.count(">") for token in raw_tokens[start:])
-        return (undecided > 0 and command.count(">") == tail_redirects
+        return (undecided > 0 and command.count(">") == tail_redirects + non_gh_redirects
                 and _raw_redirects_plain(command))
     except Exception:  # noqa: BLE001 - a fault keeps the existing deny text
         return False

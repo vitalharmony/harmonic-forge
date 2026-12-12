@@ -58,7 +58,8 @@ class BatchGateEndToEndTests(unittest.TestCase):
     def tearDown(self):
         self.tmpdir.cleanup()
 
-    def _run(self, hook: Path, command: str, lane: str | None = None) -> tuple[int, str]:
+    def _run(self, hook: Path, command: str, lane: str | None = None,
+             agent_id: str | None = None) -> tuple[int, str]:
         bootstrap = (
             f"import sys; sys.path.insert(0, {str(HOOK_DIR)!r})\n"
             f"from pathlib import Path\n"
@@ -68,6 +69,8 @@ class BatchGateEndToEndTests(unittest.TestCase):
             f"import runpy; runpy.run_path({str(hook)!r}, run_name='__main__')\n"
         )
         payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+        if agent_id is not None:
+            payload["agent_id"] = agent_id
         proc = subprocess.run(
             [sys.executable, "-c", bootstrap],
             input=json.dumps(payload),
@@ -121,6 +124,28 @@ class BatchGateEndToEndTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
         _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse")
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def _subagent_hook(self, command: str) -> dict:
+        _rc, out = self._run(GATE, command, agent_id="sub1")
+        return json.loads(out)["hookSpecificOutput"]
+
+    def test_a_subagent_redirected_read_names_the_redirect(self):
+        """harmonic-forge#1846 test (iii): scenario 3, a subagent's redirected
+        `gh api` reads, gets the #1712 text; the decision stays deny."""
+        command = ("gh api repos/vitalharmony/harmonic-forge/issues/comments/7635699439 "
+                   "--jq .body > /tmp/x/h.md; "
+                   "gh api repos/vitalharmony/harmonic-forge/issues/1843 --jq .body > /tmp/x/i.md")
+        hook = self._subagent_hook(command)
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("| tee <path>", hook["permissionDecisionReason"])
+        self.assertNotIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_close_keeps_the_subagent_text(self):
+        """harmonic-forge#1846 test (iv): a real close from a subagent keeps DENY_SUBAGENT."""
+        hook = self._subagent_hook("gh issue close 5 -R o/r")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+        self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
 
     def test_an_uncovered_command_is_silent(self):
         _rc, out = self._run(GATE, "git clean -fd")
