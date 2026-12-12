@@ -6310,7 +6310,8 @@ class SleepOrNudgeTests(unittest.TestCase):
         path = self.path_of("1")
         path.mkdir()
         os.utime(path, (self.T0 + 50, self.T0 + 50))
-        self.assertFalse(self.run_sleep())
+        self.now = self.T0 + 60
+        self.assertFalse(self.run_sleep(since=self.T0))
 
     def test_an_unreadable_path_never_wakes(self):
         def no_home(digit):
@@ -6336,13 +6337,15 @@ class SleepOrNudgeTests(unittest.TestCase):
         path = self.path_of("1")
         path.chmod(0)
         self.addCleanup(path.chmod, 0o600)
-        self.assertFalse(self.run_sleep())
+        # Written after `since`, before the sleep starts: not future-dated.
+        self.now = self.T0 + 60
+        self.assertFalse(self.run_sleep(since=self.T0))
         self.assertEqual(sum(self.slept), 300)
 
     def test_a_file_that_is_not_a_json_object_never_wakes(self):
         for body in ("not json", "[1]", ""):
             with self.subTest(body=body):
-                self.now = self.T0
+                self.now = self.T0 + 60
                 path = self.path_of("1")
                 path.write_text(body)
                 os.utime(path, (self.T0 + 50, self.T0 + 50))
