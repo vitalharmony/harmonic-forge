@@ -75,7 +75,8 @@ def find_retired_citations(body: str) -> list[tuple[str, str]]:
     word. That scope is deliberate, not an afterthought: the
     backlog-premise audit this check is drawn from found bare-word matching
     responsible for its worst false positives (flagging "Estimate" in every
-    issue that correctly states one per `.claude/rules/planning.md`,
+    issue that correctly states one per HRSE2's planning rules (R-0268–R-0274,
+    `.claude/skills/lane1-gate/SKILL.md` § Estimation and decomposition),
     flagging "Devin" in the issue whose whole point was scrubbing Devin
     references). A normal issue's free-text "Estimate: N points" line is
     never backtick-quoted, so it is excluded by construction.

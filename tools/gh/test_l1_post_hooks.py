@@ -578,6 +578,15 @@ class EstimateGateTests(unittest.TestCase):
             self._gate({"Tier": None, "Theme": "Ops", "Venture": "CymaGraph"}, issue=671)
         self.assertIn("--tier <Tier>", str(raised.exception))
 
+    def test_the_tier_unset_refusal_names_the_moved_planning_rules(self) -> None:
+        """harmonic-forge#1842 AC2: hrse#2775 deleted HRSE2's planning rules file,
+        so the refusal names the planning rules by ID, never the deleted file."""
+        with self.assertRaises(SystemExit) as raised:
+            self._gate({"Tier": None, "Theme": "Ops", "Venture": "CymaGraph"}, issue=671)
+        message = str(raised.exception)
+        self.assertIn("R-0268", message)
+        self.assertNotIn("planning" + ".md", message)
+
     def test_a_missing_theme_alone_refuses(self) -> None:
         """AC1, and the AC5 kill check's target: drop Theme from the gate's
         field tuple and this case posts."""
