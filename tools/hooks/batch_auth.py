@@ -1271,6 +1271,10 @@ _MERGE_METHODS = frozenset({"--squash", "--merge", "--rebase"})
 #: harmonic-forge#1840: built from `shell_parse.PLAIN`, the one plain-word set.
 _PLAIN_CLASS = "[" + re.escape("".join(sorted(PLAIN))) + "]"
 _PLAIN_COMMAND_RE = re.compile(_PLAIN_CLASS + "+(?: " + _PLAIN_CLASS + "+)*")
+#: harmonic-forge#1840: characters a bound merge never carries: `=` and what the
+#: shared plain set adds to main's `[A-Za-z0-9_./=-]`, so a bound merge is never
+#: allowed where main asked.
+_NOT_IN_A_BOUND_MERGE = frozenset("=%+,:@")
 #: The one bound merge form (harmonic-forge#1178, operator ruling 2026-10-26,
 #: option a). Anything else asks.
 CANONICAL_MERGE = ("gh pr merge <N> --repo <owner/repo> [--squash|--merge|--rebase] "
@@ -1508,11 +1512,13 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
             # so no prefix (`X=v`, `env -i`, `command`, `nohup`) that can change
             # the merge's environment reaches a bound merge. The two
             # house-mandated account wrappers keep their fixed shapes:
-            # `gha <acct> pr …` and `gh-as <acct> gh pr …`. Post-verdict P2: no
-            # `=` anywhere either, as before, so `gha vh=+ pr …` (an account the
-            # wrapper rejects) asks as it did on main.
+            # `gha <acct> pr …` and `gh-as <acct> gh pr …`. Post-verdict P2 and
+            # the re-scope's post-verdict check: none of `=` or the characters
+            # the shared plain set adds to main's (`%+,:@`), so a bound merge
+            # allows only what main's `[A-Za-z0-9_./=-]` allowed, and
+            # `gha vh+ pr …` asks as it did on main.
             plain = (_PLAIN_COMMAND_RE.fullmatch(command) and command.split() == tokens
-                     and "=" not in command
+                     and not _NOT_IN_A_BOUND_MERGE & set(command)
                      and (tokens[:1] == ["gh"]
                           or (tokens[:1] == ["gha"] and tokens[2:3] == ["pr"])
                           or (tokens[:1] == ["gh-as"] and tokens[2:4] == ["gh", "pr"])))

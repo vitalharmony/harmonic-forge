@@ -808,6 +808,21 @@ class DecideCiGuardTests(StateFixture):
         command = f"gha vh=+ pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit {JUDGED}"
         self.assertEqual(ba.decide(command, state_path=self.state_path)[0], "ask")
 
+    def test_a_character_main_did_not_allow_asks_as_on_main(self):
+        """harmonic-forge#1840 re-scope post-verdict check: the shared plain set
+        adds `%+,:@` to main's class; a bound merge carrying one asks."""
+        self._grant()
+        for account in ("vh+", "vh@x", "vh:x", "vh,x", "vh%x"):
+            with self.subTest(account=account):
+                command = (f"gha {account} pr merge 1202 --repo vitalharmony/hrse --squash "
+                           f"--match-head-commit {JUDGED}")
+                self.assertEqual(ba.decide(command, state_path=self.state_path)[0], "ask")
+        # Every character the shared set adds to main's class is refused.
+        import re
+        import shell_parse
+        mains = {c for c in map(chr, range(256)) if re.fullmatch(r"[A-Za-z0-9_./=-]", c)}
+        self.assertLessEqual(set(shell_parse.PLAIN) - mains, ba._NOT_IN_A_BOUND_MERGE)
+
     def test_a_hidden_tail_after_a_mid_word_hash_asks(self):
         """harmonic-forge#1814 TC12 (guard): the BATCH allow path is not exposed to
         the shlex/bash `#` divergence; a separator or `#` asks, never allows."""

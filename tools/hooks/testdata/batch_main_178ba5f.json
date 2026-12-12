@@ -1321,7 +1321,47 @@
    "1202"
   ]
  },
+ "gha vh%x pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
+ },
+ "gha vh+ pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
+ },
+ "gha vh,x pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
+ },
+ "gha vh:x pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
+ },
  "gha vh=+ pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
+ },
+ "gha vh@x pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
   "decide": "ask",
   "issue": null,
   "pr": [
