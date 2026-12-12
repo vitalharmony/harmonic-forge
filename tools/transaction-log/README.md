@@ -22,8 +22,9 @@ to skip. The view hands it that summary at session start without a query.
   file (for example, a scratch file for release-notes synthesis).
 
 A repo adds the task to its own `mise.toml`, with its own boundary. The hook
-is optional: harmonic-forge does not register it (harmonic-forge#1777);
-HRSE2 does, in its own `.claude/settings.json`.
+is optional: harmonic-forge does not register it (harmonic-forge#1777), and a
+consuming repo registers it in its own `.claude/settings.json` only if it wants
+the log injected at SessionStart.
 
 ## The renderer
 

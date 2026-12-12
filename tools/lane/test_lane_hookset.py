@@ -523,11 +523,17 @@ class Snapshot(unittest.TestCase):
     def test_the_snapshot_names_its_source(self):
         self.assertEqual(self.snapshot["source"], {
             "repo": "vitalharmony/hrse",
-            "commit": "0bc68f66abf94a00092414fc0717ded135cffc25",
+            "commit": "82f28bf949c21de5bd4633c4c1d05a9c9387a95c",
             "path": ".claude/settings.json",
-            "blob": "9c0ca08067ed7ea21d374ade42f830b4ca3efa1f"})
-        self.assertEqual(len(self.snapshot["entries"]), 51)
-        self.assertEqual(len(self.snapshot["project_specific"]), 11)
+            "blob": "aaad559c5bc55725c3dc25a86f6bda683c00a321"})
+        # harmonic-forge#1777 (sticky-wicket PATCH after pass 2): a historical
+        # parity floor, hand-edited from origin/main's freeze, not re-frozen from
+        # live HRSE2 (#1307 AC4; precedent f61ac37). Removed: the downshift Stop
+        # entry and both transaction_log_context entries with their two
+        # project_specific items; added: the unguarded sweep entry as
+        # project_specific. Every other entry, lane-only guards included, stays.
+        self.assertEqual(len(self.snapshot["entries"]), 58)
+        self.assertEqual(len(self.snapshot["project_specific"]), 9)
 
     def test_every_snapshot_entry_is_in_the_set_or_named_project_specific(self):
         self.assertEqual(hs.snapshot_gaps(_effective(), self.snapshot), [])

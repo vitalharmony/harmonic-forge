@@ -2,9 +2,9 @@
   "schema": 1,
   "source": {
     "repo": "vitalharmony/hrse",
-    "commit": "0bc68f66abf94a00092414fc0717ded135cffc25",
+    "commit": "82f28bf949c21de5bd4633c4c1d05a9c9387a95c",
     "path": ".claude/settings.json",
-    "blob": "9c0ca08067ed7ea21d374ade42f830b4ca3efa1f"
+    "blob": "aaad559c5bc55725c3dc25a86f6bda683c00a321"
   },
   "entries": [
     {
@@ -176,6 +176,12 @@
       "timeout": 10
     },
     {
+      "event": "PreToolUse",
+      "matcher": "TaskUpdate",
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
+    },
+    {
       "event": "PostToolUse",
       "matcher": "CronCreate|CronDelete",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
@@ -190,8 +196,20 @@
     {
       "event": "PostToolUse",
       "matcher": "Bash",
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_tasklist_post.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 90
+    },
+    {
+      "event": "PostToolUse",
+      "matcher": "Bash",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/report_open_dependents_on_close.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 60
+    },
+    {
+      "event": "PostToolUse",
+      "matcher": "TaskCreate|TaskUpdate",
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
     },
     {
       "event": "UserPromptSubmit",
@@ -226,8 +244,20 @@
     {
       "event": "UserPromptSubmit",
       "matcher": null,
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tier_model_trigger_check.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 30
+    },
+    {
+      "event": "UserPromptSubmit",
+      "matcher": null,
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/memory_fold_notice.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 15
+    },
+    {
+      "event": "UserPromptSubmit",
+      "matcher": null,
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/grant_ci_plan_override.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
     },
     {
       "event": "Stop",
@@ -254,6 +284,12 @@
       "timeout": 10
     },
     {
+      "event": "Stop",
+      "matcher": null,
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
+    },
+    {
       "event": "SessionStart",
       "matcher": null,
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_session_model.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
@@ -269,12 +305,6 @@
       "event": "SessionStart",
       "matcher": "compact",
       "command": "python3 \"${CLAUDE_PROJECT_DIR}/scripts/directive_provenance.py\"",
-      "timeout": 10
-    },
-    {
-      "event": "SessionStart",
-      "matcher": "compact",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary version-minor:frontend/package.json || true",
       "timeout": 10
     },
     {
@@ -298,7 +328,7 @@
     {
       "event": "SessionStart",
       "matcher": "startup|resume|clear|fork",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary version-minor:frontend/package.json || true",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/lane_launch_notice.py\"",
       "timeout": 10
     },
     {
@@ -310,8 +340,20 @@
     {
       "event": "PostToolUseFailure",
       "matcher": "Bash",
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_tasklist_post.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 90
+    },
+    {
+      "event": "PostToolUseFailure",
+      "matcher": "Bash",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_failed_command.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 5
+    },
+    {
+      "event": "PostToolUseFailure",
+      "matcher": "TaskUpdate",
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
     }
   ],
   "project_specific": [
@@ -341,21 +383,9 @@
     },
     {
       "event": "SessionStart",
-      "matcher": "compact",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary version-minor:frontend/package.json || true",
-      "reason": "Forge script with a per-project argument (HRSE2 passes --boundary version-minor:frontend/package.json, harmonic-forge passes recent:30); the script's docstring makes it opt-in per repo"
-    },
-    {
-      "event": "SessionStart",
       "matcher": "startup|resume|clear|fork",
       "command": "python3 \"${CLAUDE_PROJECT_DIR}/scripts/directive_provenance.py\"",
       "reason": "HRSE2's own script under scripts/, not a Forge hook"
-    },
-    {
-      "event": "SessionStart",
-      "matcher": "startup|resume|clear|fork",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary version-minor:frontend/package.json || true",
-      "reason": "Forge script with a per-project argument (HRSE2 passes --boundary version-minor:frontend/package.json, harmonic-forge passes recent:30); the script's docstring makes it opt-in per repo"
     },
     {
       "event": "PreToolUse",
