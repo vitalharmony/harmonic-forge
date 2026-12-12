@@ -748,14 +748,8 @@ class PlainWordsMatchBash(unittest.TestCase):
         self.assertEqual(by_string['"&"'][-1], "&")
         for s in ("done#now", "'it''s'", "a''b"):
             self.assertTrue(ct.targets(f"gh issue close 12 -R {REPO} --comment {s}"), s)
-        for s in ("x=~/y", "{a,b}", "a*", '"a\\b"', '"a$b"', "#a", "done\\\nnow"):
+        for s in ("x=~/y", "{a,b}", "a*", '"a\\b"', '"a$b"', "#a", "done\\\nnow", '";"', '"&"'):
             self.assertEqual(ct.targets(f"gh issue close 12 -R {REPO} --comment {s}"), [], repr(s))
-        # harmonic-forge#1840 AC2: a quoted separator no longer splits the shlex
-        # reading, so both readings agree and the ticket carries bash's word.
-        for s, word in (('";"', ";"), ('"&"', "&")):
-            found = ct.targets(f"gh issue close 12 -R {REPO} --comment {s}")
-            self.assertEqual([list(found[0][3])], [by_string[s]], repr(s))
-            self.assertEqual(found[0][3][-1], word)
 
 
 if __name__ == "__main__":

@@ -60,106 +60,19 @@ def mask_heredoc_bodies(command: str) -> str:
     return "".join(masked)
 
 
-_MASKED = ";&|()\n"
-
-
-def _mask_quoted_punctuation(text: str, *, comments: bool) -> tuple[str, list[str]]:
-    """`text` with every quoted or escaped character from `;&|()\\n` replaced by
-    `\\x00`, and the replaced characters in order (harmonic-forge#1840).
-
-    `shlex` returns a quoted all-punctuation word (`";"`) as a bare operator
-    token, so the lexer reads the masked text and each word's `\\x00`s are put
-    back from the list. A `\\x00` already in the text goes on the list as
-    itself. The scan mirrors `shlex` posix quoting (single quotes literal; in
-    double quotes `\\` escapes only `"` and `\\`; unquoted `\\` escapes the
-    next character) and deletes nothing, so the lexer reads the same quotes,
-    escapes and line continuations main's did.
-
-    `comments=True` mirrors the caller's own `shlex` commenter, not bash: an
-    unquoted, unescaped `#` anywhere copies the text up to the next newline
-    through unmasked, exactly as main's lexer then drops it. The
-    re-scope after two preclose passes (operator, 2026-12-12) left bash's
-    reading of a mid-word `#` (AC1) to a follow-up."""
-    out: list[str] = []
-    saved: list[str] = []
-    state = "out"
-    index = 0
-    while index < len(text):
-        char = text[index]
-        nxt = text[index + 1] if index + 1 < len(text) else ""
-        quoted = state != "out"
-        if state == "out":
-            if comments and char == "#":
-                newline = text.find("\n", index)
-                stop = len(text) if newline == -1 else newline
-                out.append(text[index:stop])
-                index = stop
-                continue
-            if char == "\\" and nxt == "\n":
-                # An unquoted line continuation passes through unmasked, so
-                # the lexer reads it exactly as main's did.
-                out.append(char + nxt)
-                index += 2
-                continue
-            if char in "'\"":
-                state = "single" if char == "'" else "double"
-            elif char == "\\" and nxt:
-                out.append(char)
-                char, quoted = nxt, True
-                index += 1
-        elif state == "single":
-            if char == "'":
-                state = "out"
-        else:
-            if char == "\\" and nxt in ('"', "\\"):
-                out.append(char)
-                char = nxt
-                index += 1
-            elif char == '"':
-                state = "out"
-        index += 1
-        if char == "\x00" or (quoted and char in _MASKED):
-            saved.append(char)
-            out.append("\x00")
-        else:
-            out.append(char)
-    return "".join(out), saved
-
-
 def command_segments(command: str) -> list[list[str]]:
-    """Split shell control operators and bare newlines while retaining quoted text.
-
-    harmonic-forge#1840: a quoted or escaped separator never splits a segment.
-    `#` keeps shlex's commenter, as on main (AC1 deferred by the re-scope).
-
-    Two-pass sticky-wicket PATCH (Q3): where the masked reading raises, the
-    result is main's reading, so this never raises on text main parsed; seven
-    callers allow on `ValueError`."""
+    """Split shell control operators and bare newlines while retaining quoted text."""
     punctuation = ";&|()\n"
-    try:
-        lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command), comments=True)
-        restore = iter(saved)
-        lexer = shlex.shlex(lexed, posix=True, punctuation_chars=punctuation)
-        lexer.whitespace_split = True
-        lexer.whitespace = lexer.whitespace.replace("\n", "")
-        segments: list[list[str]] = [[]]
-        for token in lexer:
-            if token and all(char in punctuation for char in token):
-                if segments[-1]:
-                    segments.append([])
-            else:
-                segments[-1].append("".join(next(restore) if c == "\x00" else c for c in token))
-    except ValueError:
-        lexer = shlex.shlex(mask_heredoc_bodies(command), posix=True, punctuation_chars=punctuation)
-        lexer.whitespace_split = True
-        lexer.whitespace = lexer.whitespace.replace("\n", "")
-        segments = [[]]
-        for token in lexer:
-            if token and all(char in punctuation for char in token):
-                if segments[-1]:
-                    segments.append([])
-            else:
-                segments[-1].append(token)
+    lexer = shlex.shlex(mask_heredoc_bodies(command), posix=True, punctuation_chars=punctuation)
+    lexer.whitespace_split = True
+    lexer.whitespace = lexer.whitespace.replace("\n", "")
+    segments: list[list[str]] = [[]]
+    for token in lexer:
+        if token and all(char in punctuation for char in token):
+            if segments[-1]:
+                segments.append([])
+        else:
+            segments[-1].append(token)
     return [segment for segment in segments if segment]
 
 
@@ -407,19 +320,14 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
     Raises `ValueError` when the text does not parse (an unbalanced quote, an
     unknown operator, a redirect with no target) and `NotOrdinary` on an
     output process substitution `>(`."""
-    # harmonic-forge#1840: the lexer reads the masked text, so a quoted or
-    # escaped `;&|()\n` is a word character and the operator test below sees
-    # only unquoted punctuation; `_proven_descriptor` reads the same text.
-    # `#` is an ordinary character here, as on main, so the pre-pass does not
-    # mirror a commenter.
-    lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command), comments=False)
-    restore = iter(saved)
+    lexed = mask_heredoc_bodies(command)
     lexer = shlex.shlex(lexed, posix=True, punctuation_chars=_SIMPLE_PUNCTUATION)
     lexer.whitespace_split = True
     lexer.whitespace = lexer.whitespace.replace("\n", "")
     # shlex starts a comment at `#` even mid-word and swallows the newline
     # after it, joining the next line's command to this one; bash does
-    # neither. `#` stays an ordinary character here (harmonic-forge#1289 pass 1).
+    # neither. `#` stays an ordinary character, so a comment reads as words
+    # (harmonic-forge#1289 pass 1).
     lexer.commenters = ""
     items: list[tuple[str, str]] = []
     #: harmonic-forge#1461 (sticky-wicket PATCH, epoch 3): indices into `items`
@@ -435,7 +343,7 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
         else:
             if _proven_descriptor(token, lexer, lexed):
                 attached.add(len(items))
-            items.append(("word", "".join(next(restore) if c == "\x00" else c for c in token)))
+            items.append(("word", token))
 
     out: list[SimpleCommand | GroupMarker] = []
     argv: list[str] = []

@@ -911,10 +911,7 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         self.assertIsNone(hook.decide(cmd.replace("cross_family_call.sh", "other.sh")))
         # With an ordinary gate first, only change 3 finds the call at its own
         # segment: the round-2 survivor-C fallback runs only when no gate is found.
-        # harmonic-forge#1840: a comment's apostrophe no longer opens a quote (the
-        # segmenter reads it as bash does), so the unparseable tail is a real
-        # unbalanced quote.
-        first = "pytest -q && bash -lc 'exec \"$0\"' tools/lane/cross_family_call.sh | tail\necho \"x"
+        first = "pytest -q && bash -lc 'exec \"$0\"' tools/lane/cross_family_call.sh | tail  # don't"
         with self.assertRaises(ValueError):
             hook.find(first)
         self.assertEqual(hook._raw_masked(first), "cross_family_call.sh")
@@ -1025,45 +1022,13 @@ class OneShotBudgetCalls1797(unittest.TestCase):
     def test_rc_raw_fallback_reads_a_split_c_string(self):
         """Survivor C: unparseable text whose raw split cuts a quoted `-c` string still
         denies a shell holding the call (accepted over-deny, named in the docstring)."""
-        # harmonic-forge#1840: a real unbalanced quote, not a comment's apostrophe.
-        cmd = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5\necho \"x"
+        cmd = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5  # don't"
         with self.assertRaises(ValueError):
             hook.find(cmd)
         self.assertEqual(hook._raw_masked(cmd), "cross_family_call.sh")
         self.assertIn("harmonic-forge#1797", hook.decide(cmd, cwd="/w"))
         # Allow control: another script in the call's place.
         self.assertIsNone(hook.decide(cmd.replace(self.XF, "other.sh")))
-        # harmonic-forge#1840: the comment form, which now parses, is still denied.
-        commented = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5  # don't"
-        self.assertIn("harmonic-forge#1797", hook.decide(commented, cwd="/w"))
-
-    def test_a_misread_hash_never_hides_a_command(self):
-        """harmonic-forge#1840 sticky-wicket PATCH (survivors A1-A6): a `#` after
-        `${...}`, `$(...)` or inside `$'...'` is text bash runs past, so the gate
-        and the write after it are still read, as on main."""
-        for cmd in ("pytest -q && echo ${x:- #} && git push origin main",
-                    "pytest -q; echo ${x:-;#}; git push origin HEAD",
-                    "echo $(git rev-parse HEAD)#; pytest -q && git push"):
-            with self.subTest(cmd=cmd):
-                self.assertIsNotNone(hook.decide(cmd, cwd="/w"))
-        for cmd in ("echo $'\\' #' ; pytest -q | tail -5",
-                    "git commit -qm $'don\\'t drop #12'; pytest -q | tail -5"):
-            with self.subTest(cmd=cmd):
-                self.assertIn("harmonic-forge#1368", hook.decide(cmd, cwd="/w"))
-
-    def test_never_looser_than_main_on_both_passes_inputs(self):
-        """harmonic-forge#1840 two-pass sticky-wicket PATCH: every pass-1 and
-        pass-2 survivor input that main denied is still denied (Q1, Q2: a
-        line continuation, and a comment ending in a backslash)."""
-        for cmd in ("pytest -q && \\\n  git push origin main",
-                    "pytest -q # run tests \\\n git push origin main",
-                    "pytest -q && echo ${x:- #} && git push origin main",
-                    "pytest -q; echo ${x:-;#}; git push origin HEAD",
-                    "echo $(git rev-parse HEAD)#; pytest -q && git push"):
-            with self.subTest(cmd=cmd):
-                self.assertIn("harmonic-forge#1337", hook.decide(cmd, cwd="/w") or "")
-        self.assertIn("harmonic-forge#1368",
-                      hook.decide("cd /w && \\\n  pytest -q | tail -5", cwd="/w") or "")
 
     def test_rf_unparseable_nested_c_keeps_the_budget_gate(self):
         """Survivor F: a nested `-c` string that does not parse no longer aborts

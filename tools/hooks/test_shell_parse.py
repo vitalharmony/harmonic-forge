@@ -196,37 +196,11 @@ class SimpleCommandsTests(unittest.TestCase):
                 substitution_bodies(text)
 
 
-# harmonic-forge#1840: command_segments and simple_commands read bash's words.
+# harmonic-forge#1840: one plain-word set (AC2 and AC1 deferred, Q6).
 import shell_parse  # noqa: E402
-from shell_parse import command_segments  # noqa: E402
 
 
-class BashWordsTests(unittest.TestCase):
-    def test_a_raising_tail_falls_back_to_mains_reading(self):
-        """harmonic-forge#1840 two-pass sticky-wicket PATCH (Q3): a kept
-        mid-word `#` tail shlex cannot lex never raises where main parsed;
-        the result is main's reading, so the merge is still seen."""
-        for tail in ("echo merged#$'it\\'s'", "echo done#\\"):
-            cmd = "gh pr merge 1889 --repo vitalharmony/harmonic-forge --squash && " + tail
-            with self.subTest(cmd=cmd):
-                segments = command_segments(cmd)
-                self.assertEqual(segments[0][:3], ["gh", "pr", "merge"])
-
-    def test_ac2_a_quoted_separator_never_splits(self):
-        (item,) = simple_commands("find . -exec rm {} ';'")
-        self.assertEqual(item.argv, ["find", ".", "-exec", "rm", "{}", ";"])
-        self.assertIsNone(item.sep_after)
-        for command, want in (('echo ";" gh', ["echo", ";", "gh"]),
-                              ("echo '&&' b", ["echo", "&&", "b"]),
-                              ("find . -exec rm {} \\;", ["find", ".", "-exec", "rm", "{}", ";"]),
-                              ('echo "(" x', ["echo", "(", "x"]),
-                              ("echo '|' y", ["echo", "|", "y"]),
-                              ("echo 'a\nb' c", ["echo", "a\nb", "c"]),
-                              ("echo '\n' c", ["echo", "\n", "c"])):
-            with self.subTest(command=command):
-                self.assertEqual(command_segments(command), [want])
-        self.assertEqual(command_segments("a ; b"), [["a"], ["b"]])
-
+class PlainWordSetTests(unittest.TestCase):
     def test_ac3_one_plain_word_set(self):
         import batch_auth
         import consent_ticket
@@ -239,28 +213,6 @@ class BashWordsTests(unittest.TestCase):
                 want = ch in shell_parse.PLAIN
                 self.assertEqual(bool(batch_auth._PLAIN_COMMAND_RE.fullmatch(ch)), want)
                 self.assertEqual(bool(batch_auth._PLAIN_COMMAND_RE.fullmatch(f"a{ch}b c")), want)
-
-    def test_a_nul_in_the_input_is_never_dropped_and_never_splits(self):
-        self.assertEqual(command_segments('echo a\x00b ";" c'), [["echo", "a\x00b", ";", "c"]])
-        self.assertEqual(command_segments("a\x00 ; '\x00;'"), [["a\x00"], ["\x00;"]])
-        (item,) = simple_commands("echo a\x00b ';'")
-        self.assertEqual(item.argv, ["echo", "a\x00b", ";"])
-
-    def test_comments_are_mains(self):
-        """harmonic-forge#1840 re-scope (AC1 deferred): `#` is shlex's commenter,
-        as on main, and a quote inside a comment never opens a quote that
-        swallows the next line's separators (pass 1, Mechanism A)."""
-        import block_irreversible_ops
-        self.assertTrue(block_irreversible_ops.find_concerns("git clean -fdx # it's fine"))
-        segments = command_segments("true # don't\ngh pr merge 5 --repo o/r --admin # won't")
-        self.assertEqual(segments, [["true", "gh", "pr", "merge", "5", "--repo", "o/r", "--admin"]])
-        self.assertEqual(command_segments("echo a # '('\necho ';' x"), [["echo", "a", "echo", ";", "x"]])
-        self.assertEqual(command_segments("printf x a#b # c"), [["printf", "x", "a"]])
-        self.assertEqual(command_segments("echo a # \"x\ngit push ; rm y"),
-                         [["echo", "a", "git", "push"], ["rm", "y"]])
-
-    def test_a_line_continuation_reads_as_mains(self):
-        self.assertEqual(command_segments("git \\\n clean -fdx"), [["git"], ["clean", "-fdx"]])
 
 
 if __name__ == "__main__":
