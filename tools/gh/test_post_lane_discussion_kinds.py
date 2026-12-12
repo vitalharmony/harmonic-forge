@@ -522,6 +522,7 @@ class RoundApprovalTests(unittest.TestCase):
     def _c(cid, kind, sha="21e587db", tier="W"):
         prefix = f"Write tier {tier} throughout.\n\n" if kind == "sweep" else ""
         return {"id": cid, "html_url": f"https://x/issues/1#issuecomment-{cid}",
+                "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z",
                 "body": f"{prefix}b\n\n<!-- l1-post v1; kind={kind}; sha={sha} -->"}
 
     def _check(self, comments, body=None):
@@ -731,6 +732,7 @@ class PostMergeReadonlyClaimTests(unittest.TestCase):
         sha = sha or PostMergeReadonlyClaimTests.FULL
         prefix = f"Write tier {tier} throughout.\n\n" if kind == "sweep" else ""
         return {"id": cid, "html_url": f"https://x/issues/1#issuecomment-{cid}",
+                "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z",
                 "body": f"{prefix}{kind} text\n{extra}\n<!-- l1-post v1; kind={kind}; sha={sha} -->"}
 
     def _drive(self, comments, *, issue=2101, ack=None, first=REFUSAL, body=None):

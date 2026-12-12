@@ -192,7 +192,9 @@ class GrantRefusalTests(unittest.TestCase):
 
 class CarryForwardTests(unittest.TestCase):
     def ready(self, comment_id: int, sha: str) -> dict:
-        return {"id": comment_id, "body": _footered("## Ready for Lane 3", "ready-for-l3", f" sha={sha};")}
+        # harmonic-forge#1728: a carry candidate must `grants` (unedited).
+        return {"id": comment_id, "body": _footered("## Ready for Lane 3", "ready-for-l3", f" sha={sha};"),
+                "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z"}
 
     def test_a_grant_ae_never_carries_forward(self):
         """harmonic-forge#1694 mechanism F: a qualifying Lane 3 FAIL on the AE's

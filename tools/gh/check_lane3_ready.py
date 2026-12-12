@@ -126,11 +126,14 @@ def fetch_comments(repo: str, issue: int) -> list[dict]:
 
 
 def latest_by_kind(comments: list[dict], kind: str) -> dict | None:
-    matches = []
-    for comment in comments:
-        match = FOOTER_KIND.search(comment.get("body", ""))
-        if match and match.group(1).lower() == kind:
-            matches.append(comment)
+    """The newest comment that MAY BE a `kind` post (`watch_lane_posts.may_be`:
+    any visible marker naming it, verified or not, edited or not).
+
+    harmonic-forge#1728: permissive on purpose (THE RULE in
+    `watch_lane_posts.grants`): selection can block, so it reads `may_be`. A
+    caller that admits the selected comment must check `grants` itself, as
+    `resolve_gate_authority` does."""
+    matches = [comment for comment in comments if _watch().may_be(comment, kind)]
     if not matches:
         return None
     # `id`, not `created_at` -- GitHub's REST created_at has one-second
@@ -225,16 +228,14 @@ def same_sha(a: str | None, b: str | None) -> bool:
 
 
 def _is_round_artifact(comment: dict) -> bool:
-    body = comment.get("body", "")
-    kind_match = FOOTER_KIND.search(body)
-    kind = kind_match.group(1).lower() if kind_match else None
-    if kind in ROUND_KINDS:
+    body = comment.get("body", "") or ""
+    # harmonic-forge#1728: a round boundary is a block decision, so every kind
+    # reads `may_be` (THE RULE), never the first raw match. This covers a
+    # possible retest too (harmonic-forge#1694 reforge, D146): a retest is a
+    # round boundary whatever its footer's verification state.
+    if any(_watch().may_be(comment, kind) for kind in ROUND_KINDS):
         return True
-    # harmonic-forge#1694 reforge (D146): a possible retest is a round
-    # boundary whatever footer the first-match reader above saw.
-    if _watch().may_be(comment, "retest"):
-        return True
-    if kind == "rework":
+    if _watch().may_be(comment, "rework"):
         return not TC_UNCHANGED.search(body)
     return bool(ROUND_HEADING.search(body))
 
@@ -265,8 +266,9 @@ def _rework_message(authority: dict, rework: dict) -> str:
 
 
 def _watch():
-    """The belt's classifier module, imported lazily: it is the network reader,
-    and only the carry path below needs it."""
+    """The belt's classifier module, imported lazily: it is the network reader.
+    Every lane-comment reader in this file classifies through it
+    (harmonic-forge#1728)."""
     import watch_lane_posts  # noqa: PLC0415 -- a sibling (sys.path set above)
     return watch_lane_posts
 
@@ -281,6 +283,20 @@ def _own_kind(comment: dict) -> tuple[str, str] | None:
     guard (`_retest_after`) sees, and a decoy footer quoted, fenced or indented
     after the real one is never read as the comment's kind."""
     return _watch()._classify(comment.get("body", "") or "")
+
+
+def _own_sha(comment: dict) -> str | None:
+    """harmonic-forge#1728: the `sha=` of the comment's OWN marker
+    (`watch_lane_posts._own_marker`), the same marker `grants` admits by, so
+    an admitted comment never supplies a sha from a decoy footer placed before
+    its real one. Modeled on `_carry_forward.footer_fields`. `footer_sha`
+    stays first-match for its outside readers."""
+    import _carry_forward  # noqa: PLC0415 -- imports this module
+    marker = _watch()._own_marker(comment.get("body", "") or "")
+    if not marker:
+        return None
+    match = _carry_forward._FOOTER_FIELD["sha"].search(marker)
+    return match.group(1) if match else None
 
 
 def _is_lane3_gate_report(comment: dict) -> bool:
@@ -316,7 +332,7 @@ def _gate_ran_under(comments: list[dict], authority: dict, candidate: dict) -> b
     AE(X), ready(Y) refused, FAIL at Y, ready(Y) re-posted no longer carries.
     No other comment's SHA (a rework's, a sweep's) is ever a gated-under SHA."""
     import gate_ci  # noqa: PLC0415 -- lazy; a sibling (sys.path set above)
-    authority_sha = footer_sha(authority)
+    authority_sha = _own_sha(authority)
     for report in comments:
         if not authority["id"] < report["id"] < candidate["id"]:
             continue
@@ -380,9 +396,8 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
     candidates = [
         comment for comment in comments
         if comment["id"] > authority["id"]
-        and (match := FOOTER_KIND.search(comment.get("body", "")))
-        and match.group(1).lower() == "ready-for-l3"
-        and same_sha(footer_sha(comment), head_sha)
+        and _watch().grants(comment, "l1", "ready-for-l3")
+        and same_sha(_own_sha(comment), head_sha)
         and _round_artifact_between(comments, authority["id"], comment["id"]) is None
         and _gate_ran_under(comments, authority, comment)
     ]
@@ -401,7 +416,7 @@ def _no_carry_message(comments: list[dict], authority: dict, name: str, authorit
     if retest is not None:
         return _rework_message(authority, retest)
     at_head = [c for c in comments if c["id"] > authority["id"]
-               and _own_kind(c) == ("l1", "ready-for-l3") and same_sha(footer_sha(c), head_sha)]
+               and _own_kind(c) == ("l1", "ready-for-l3") and same_sha(_own_sha(c), head_sha)]
     if at_head and not any(_gate_ran_under(comments, authority, c) for c in at_head):
         return (f"{name} ({authority['html_url']}) authorizes sha={authority_sha}, but no gate "
                 f"has run under {authority['html_url']}; a ready-for-l3 does not carry it "
@@ -443,12 +458,26 @@ def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | 
             "may have been edited since posting; a gate cannot start on an "
             "unverifiable sweep"
         )
+    # harmonic-forge#1728: `latest_by_kind` selects permissively; admitting
+    # the selected sweep reads `grants` (THE RULE).
+    if not _watch().grants(sweep, "l1", "sweep"):
+        return None, (
+            f"the newest sweep candidate ({sweep['html_url']}) is not a verified Lane 1 sweep "
+            "(its own footer is missing, does not verify, names another kind, or GitHub "
+            "shows it edited) -- post a fresh sweep"
+        )
 
     ae = latest_by_kind(comments, "ae")
+    if ae is not None and not _watch().grants(ae, "l1", "ae"):
+        return None, (
+            f"the newest AE candidate ({ae['html_url']}) is not a verified Lane 1 AE (its own "
+            "footer is missing, does not verify, names another kind, or GitHub shows it "
+            f"edited) -- post a fresh AE at {head_sha}"
+        )
     if ae is not None:
         if sweep["id"] <= ae["id"]:
             return None, f"no gate-readiness sweep posted after the most recent AE ({ae['html_url']})"
-        ae_sha = footer_sha(ae)
+        ae_sha = _own_sha(ae)
         if ae_sha is None:
             return None, f"AE comment ({ae['html_url']}) has no parseable sha= marker"
         if same_sha(ae_sha, head_sha):
@@ -463,7 +492,7 @@ def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | 
     if tier != "R":
         return None, f"no AE comment and its sweep declares tier {tier} -- an AE is required above tier R"
 
-    sweep_sha = footer_sha(sweep)
+    sweep_sha = _own_sha(sweep)
     if sweep_sha is None:
         return None, f"sweep ({sweep['html_url']}) has no parseable sha= marker"
     if same_sha(sweep_sha, head_sha):
@@ -492,9 +521,11 @@ def prod_run_refusal(comments: list[dict], authority: dict, issue: int,
         --prod-run` writes that declaration (`_prod_run`), so prose, a fenced
         quote, or another comment's footer never satisfies it."""
     ae = latest_by_kind(comments, "ae")
-    kind_match = FOOTER_KIND.search(authority.get("body", ""))
-    kind = kind_match.group(1).lower() if kind_match else None
-    if ae is None or kind != "ae" or authority.get("id") != ae.get("id"):
+    # harmonic-forge#1728: the authority's OWN footer, never the first match.
+    own = _own_kind(authority)
+    kind = own[1] if own else None
+    if (ae is None or kind != "ae" or authority.get("id") != ae.get("id")
+            or not _watch().grants(ae, "l1", "ae")):
         return (f"the authority ({authority.get('html_url')}) is a {kind or 'non-l1-post'} comment, "
                 "not the newest AE -- a production run is never carried forward or "
                 f"sweep-authorized; post an AE with --prod-run at {head_sha}")
@@ -705,6 +736,7 @@ def main(argv: list[str] | None = None) -> None:
     if authority is None:
         fail(f"{repo}#{issue}: {message} -- before starting a Lane 3 gate")
 
+    # resolve_gate_authority admitted above, so this sweep already grants.
     sweep = latest_by_kind(comments, "sweep")
     tier = parse_write_tier(sweep.get("body", "")) if sweep else None
     if args.require_tier is not None and tier != args.require_tier:

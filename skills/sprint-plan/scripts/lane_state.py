@@ -94,7 +94,11 @@ _GATE_HEADING = GATE_HEADING
 #: for character, rather than re-invented here. One protocol concept with two
 #: implementations is the defect hrse#1589 exists to fix; writing a second
 #: footer dialect in the same session would re-open it.
-_FOOTER_KIND = re.compile(r"<!--\s*l1-post\s+v1;\s*kind=(?P<kind>\w[\w-]*)", re.I)
+#:
+#: Out of scope for harmonic-forge#1728 (its AC3): this is a display mirror
+#: that grants and blocks nothing, and no `tools/gh` or `tools/lane` decision
+#: imports it, so it keeps the first-match read the gate readers dropped.
+_FOOTER_KIND =re.compile(r"<!--\s*l1-post\s+v1;\s*kind=(?P<kind>\w[\w-]*)", re.I)
 #: harmonic-forge#1401: the digest must sit INSIDE one footer comment. The
 #: earlier `.*?` under re.S ran past the footer's closing `-->`, so a legacy
 #: footer with no digest read as validated whenever a digest appeared later in

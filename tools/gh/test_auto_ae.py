@@ -29,7 +29,10 @@ def _footered(prefix: str, kind: str, extra: str = "") -> str:
 
 
 def ready(comment_id: int = READY_ID, sha: str = SHA) -> dict:
-    return {"id": comment_id, "body": _footered("## ready-for-l3 — H42", "ready-for-l3", f" sha={sha};")}
+    # harmonic-forge#1728: a carry candidate must `grants`, which reads GitHub's
+    # created_at/updated_at (unedited).
+    return {"id": comment_id, "body": _footered("## ready-for-l3 — H42", "ready-for-l3", f" sha={sha};"),
+            "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z"}
 
 
 def spec(comment_id: int = SPEC_ID, tier: str | None = "W", edited: bool = False,

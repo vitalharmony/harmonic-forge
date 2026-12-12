@@ -52,6 +52,7 @@ def _comment(
     sha: str = DEFAULT_SHA,
     tier: str | None = "W",
     body_sha256: str | None = None,
+    updated_at: str | None = None,
 ) -> dict:
     """`tier` only matters for `kind="sweep"` -- defaults to "W"
     (any non-R tier) so every pre-existing call site keeps requiring an AE
@@ -64,6 +65,7 @@ def _comment(
     if not kind:
         return {
             "id": comment_id, "body": "plain discussion", "created_at": created_at,
+            "updated_at": updated_at or created_at,
             "html_url": f"https://github.com/vitalharmony/hrse/issues/1#issuecomment-{comment_id}",
         }
     prefix = f"Write tier {tier} throughout.\n\n" if kind == "sweep" and tier else ""
@@ -73,12 +75,13 @@ def _comment(
         "id": comment_id,
         "body": body,
         "created_at": created_at,
+        "updated_at": updated_at or created_at,
         "html_url": f"https://github.com/vitalharmony/hrse/issues/1#issuecomment-{comment_id}",
     }
 
 
 def _gate(comment_id: int, verdict: str, sha: str | None, *, poster: str = "LANE3",
-          digest: bool = True, edited: bool = False) -> dict:
+          digest: bool = True, edited: bool = False, updated_at: str | None = None) -> dict:
     """harmonic-forge#1694: a Lane 3 gate report as `post_lane_discussion.py`
     posts it -- footer `kind=gate-result; posted-by=<poster>; body-sha256=` over
     the text above. `sha=None` names no gated SHA; `edited` changes the body
@@ -92,6 +95,7 @@ def _gate(comment_id: int, verdict: str, sha: str | None, *, poster: str = "LANE
     if edited:
         body = body.replace("TCs ran.", "TCs ran twice.")
     return {"id": comment_id, "body": body, "created_at": "2026-08-15T10:30:00Z",
+            "updated_at": updated_at or "2026-08-15T10:30:00Z",
             "html_url": f"https://github.com/vitalharmony/hrse/issues/1#issuecomment-{comment_id}"}
 
 
@@ -565,7 +569,7 @@ class ShaCarryForwardTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self._run_main([
                 {"id": 1, "body": "## AE\nApproved.\n\n<!-- l1-post v1; kind=ae; body-sha256=x -->",
-                 "created_at": "2026-08-15T09:00:00Z",
+                 "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z",
                  "html_url": "https://github.com/vitalharmony/hrse/issues/1#issuecomment-1"},
                 _comment(2, "sweep", "2026-08-15T10:00:00Z", sha=DEFAULT_SHA),
             ])
@@ -818,7 +822,7 @@ class RequireTierAndJsonTests(unittest.TestCase):
 
 
 def _prod_ae(comment_id: int, action: str | None, sha: str = DEFAULT_SHA, issue: int = 1867,
-             footer_sha: str | None = None) -> dict:
+             footer_sha: str | None = None, updated_at: str | None = None) -> dict:
     """An AE as `l1_post.py --prod-run` posts it: the declaration is a field of
     the reserved footer, never of the body."""
     import hashlib
@@ -834,6 +838,7 @@ def _prod_ae(comment_id: int, action: str | None, sha: str = DEFAULT_SHA, issue:
     body = (f"{text}\n\n<!-- l1-post v1; kind=ae; "
             f"sha={footer_sha or sha};{field} body-sha256={digest}; checks=body-validation -->")
     return {"id": comment_id, "body": body, "created_at": "2026-08-15T09:00:00Z",
+            "updated_at": updated_at or "2026-08-15T09:00:00Z",
             "html_url": f"https://github.com/vitalharmony/hrse/issues/1#issuecomment-{comment_id}"}
 
 
@@ -875,7 +880,9 @@ class RequireProdRunTests(unittest.TestCase):
                                         "script:scripts/1-1892-nuke.py,apply:true")
         self.assertIn("1-1892-nuke.py", ae["body"])
         err = self._refused(thread, "script=scripts/1-1892-nuke.py,apply")
-        self.assertIn("does not match", err)
+        # harmonic-forge#1728: the edited AE has no own marker, so `grants`
+        # refuses it in resolve_gate_authority before prod_run_refusal runs.
+        self.assertIn("not a verified Lane 1 AE", err)
 
     def test_a_token_relocated_from_the_body_into_the_footer_is_refused(self):
         """Item 5, the reproduced case: an AE posted WITHOUT --prod-run whose
@@ -889,9 +896,11 @@ class RequireProdRunTests(unittest.TestCase):
         moved = (f"## AE — H1867\n\nApproved, execute.\n\n<!-- l1-post v1; kind=ae; "
                  f"sha={DEFAULT_SHA}; {token}; body-sha256={digest}; checks=body-validation -->")
         thread = [{"id": 1, "body": moved, "created_at": "2026-08-15T09:00:00Z",
+                   "updated_at": "2026-08-15T09:00:00Z",
                    "html_url": "https://github.com/vitalharmony/hrse/issues/1#issuecomment-1"},
                   _comment(2, "sweep", "2026-08-15T10:00:00Z", tier="P")]
-        self.assertIn("does not match", self._refused(thread, "script=scripts/1-1867-nuke.py,apply"))
+        # harmonic-forge#1728: refused by `grants` before prod_run_refusal.
+        self.assertIn("not a verified Lane 1 AE", self._refused(thread, "script=scripts/1-1867-nuke.py,apply"))
 
     def test_an_ae_without_a_digest_is_refused(self):
         thread = self._thread("count-label=Task")
@@ -1551,6 +1560,151 @@ class RetestRoundTests(unittest.TestCase):
         self.assertEqual(authority["id"], 15, message)
 
 
+def _digest(text: str) -> str:
+    """The `body-sha256` `l1_post` writes for `text` (no prod-run token)."""
+    import hashlib  # noqa: PLC0415
+    import _prod_run  # noqa: PLC0415
+    return hashlib.sha256(_prod_run.covered_text(text, None).encode()).hexdigest()
+
+
+def decoy_first(real_kind: str, real_sha: str, decoy_kind: str, decoy_sha: str,
+                prose: str = "Approved.") -> str:
+    """harmonic-forge#1728: a body that opens with a 4-space-indented,
+    digest-valid footer marker of `decoy_kind`/`decoy_sha`, then prose, then the
+    comment's real footer of `real_kind`/`real_sha` with the digest of
+    everything above it. A first-match reader sees the decoy; the belt's
+    classifier sees the real footer. Modeled on `decoy_retest`."""
+    lead = "    "
+    decoy = f"<!-- l1-post v1; kind={decoy_kind}; sha={decoy_sha}; body-sha256={_digest(lead)} -->"
+    head = f"{lead}{decoy}\n\n{prose}"
+    return f"{head}\n\n<!-- l1-post v1; kind={real_kind}; sha={real_sha}; body-sha256={_digest(head)} -->"
+
+
+def _raw(comment_id: int, body: str, created_at: str = "2026-12-01T00:00:00Z",
+         updated_at: str | None = None) -> dict:
+    return {"id": comment_id, "body": body, "created_at": created_at,
+            "updated_at": updated_at or created_at,
+            "html_url": f"https://github.com/vitalharmony/hrse/issues/1#issuecomment-{comment_id}"}
+
+
+def _signed(comment_id: int, kind: str, sha: str, prose: str = "Approved.",
+            updated_at: str | None = None) -> dict:
+    """A comment as `l1_post` posts it: one footer with a valid digest.
+    `updated_at` later than `created_at` is GitHub's record of an edit (the
+    digest was recomputed, so it still verifies)."""
+    body = f"{prose}\n\n<!-- l1-post v1; kind={kind}; sha={sha}; body-sha256={_digest(prose)} -->"
+    return _raw(comment_id, body, updated_at=updated_at)
+
+
+class VerifiedFooterReaderTests(unittest.TestCase):
+    """harmonic-forge#1728: every lane-comment reader in check_lane3_ready
+    classifies by the belt's own marker (`may_be` to select or block, `grants`
+    to admit), and every sha an admitted comment supplies comes from that same
+    own marker, never the first raw `l1-post` match."""
+
+    X, Z, OLD = "1" * 40, "3" * 40, "4" * 40
+    HEAD = "2" * 40
+    LATER = "2026-12-01T00:05:00Z"
+    SWEEP_W = "Write tier W throughout."
+
+    def _ae_sweep_fail(self) -> list[dict]:
+        """AE at X, a sweep, and a Lane 3 FAIL at X: the R-0209 carry shape."""
+        return [_signed(11, "ae", self.X), _signed(12, "sweep", self.X, self.SWEEP_W),
+                _gate(13, "FAIL", self.X)]
+
+    def test_latest_by_kind_ignores_an_indented_decoy_ae(self):
+        discussion = _raw(5, decoy_first("discussion", self.X, "ae", self.X))
+        self.assertIsNone(c.latest_by_kind([discussion], "ae"))
+
+    def test_latest_by_kind_finds_an_ae_behind_a_decoy(self):
+        ae = _raw(5, decoy_first("ae", self.X, "discussion", self.X))
+        self.assertEqual(c.latest_by_kind([ae], "ae"), ae)
+
+    def test_an_ae_behind_a_decoy_with_another_sha_does_not_authorize_head(self):
+        comments = [_raw(11, decoy_first("ae", self.OLD, "discussion", self.HEAD)),
+                    _signed(12, "sweep", self.OLD, self.SWEEP_W)]
+        authority, message = c.resolve_gate_authority(comments, self.HEAD)
+        self.assertIsNone(authority, message)
+        self.assertIn(f"sha={self.OLD}", message)
+
+    def test_a_ready_for_l3_behind_a_decoy_with_another_sha_does_not_carry(self):
+        comments = self._ae_sweep_fail() + [
+            _raw(14, decoy_first("ready-for-l3", self.Z, "discussion", self.HEAD))]
+        self.assertIsNone(c.carry_forward(comments, comments[0], self.HEAD))
+        authority, message = c.resolve_gate_authority(comments, self.HEAD)
+        self.assertIsNone(authority, message)
+
+    def test_gate_refuses_a_newest_ae_with_a_stale_digest(self):
+        stale = _comment(11, "ae", "2026-12-01T00:00:00Z", sha=self.HEAD, body_sha256="0" * 64)
+        comments = [stale, _signed(12, "sweep", self.HEAD, self.SWEEP_W)]
+        authority, message = c.resolve_gate_authority(comments, self.HEAD)
+        self.assertIsNone(authority, message)
+        self.assertIn("not a verified Lane 1 AE", message)
+
+    def test_gate_refuses_an_edited_ae_with_a_recomputed_digest(self):
+        edited = _signed(11, "ae", self.HEAD, "Approved, edited.", updated_at=self.LATER)
+        comments = [edited, _signed(12, "sweep", self.HEAD, self.SWEEP_W)]
+        authority, message = c.resolve_gate_authority(comments, self.HEAD)
+        self.assertIsNone(authority, message)
+        self.assertIn("not a verified Lane 1 AE", message)
+
+    def test_an_edited_ready_for_l3_does_not_carry(self):
+        unedited = self._ae_sweep_fail() + [_signed(14, "ready-for-l3", self.HEAD)]
+        carried = c.carry_forward(unedited, unedited[0], self.HEAD)
+        self.assertIsNotNone(carried)
+        self.assertEqual(carried["id"], 14)
+        edited = self._ae_sweep_fail() + [_signed(14, "ready-for-l3", self.HEAD, updated_at=self.LATER)]
+        self.assertIsNone(c.carry_forward(edited, edited[0], self.HEAD))
+
+    def test_gate_refuses_an_edited_sweep_with_a_recomputed_digest(self):
+        comments = [_signed(11, "ae", self.HEAD),
+                    _signed(12, "sweep", self.HEAD, self.SWEEP_W + " Edited.", updated_at=self.LATER)]
+        authority, message = c.resolve_gate_authority(comments, self.HEAD)
+        self.assertIsNone(authority, message)
+        self.assertIn("not a verified Lane 1 sweep", message)
+
+    def test_a_tier_r_sweep_behind_a_decoy_with_another_sha_does_not_authorize_head(self):
+        sweep = _raw(12, decoy_first("sweep", self.OLD, "discussion", self.HEAD,
+                                     prose="Write tier R throughout."))
+        authority, message = c.resolve_gate_authority([sweep], self.HEAD)
+        self.assertIsNone(authority, message)
+        self.assertIn(f"sha={self.OLD}", message)
+
+    def test_a_gate_at_a_decoy_sha_does_not_consume_the_ae(self):
+        ae = _raw(11, decoy_first("ae", self.X, "discussion", self.Z))
+        comments = [ae, _signed(12, "sweep", self.X, self.SWEEP_W), _gate(13, "FAIL", self.Z),
+                    _signed(14, "ready-for-l3", self.HEAD)]
+        self.assertIsNone(c.carry_forward(comments, ae, self.HEAD))
+
+    def test_round_artifact_sees_a_spec_behind_a_decoy(self):
+        spec = _raw(14, decoy_first("spec", self.X, "discussion", self.X, prose="Cases."))
+        self.assertTrue(c._is_round_artifact(spec))
+        comments = self._ae_sweep_fail() + [spec, _signed(15, "ready-for-l3", self.HEAD)]
+        self.assertIsNone(c.carry_forward(comments, comments[0], self.HEAD))
+
+    def test_carry_candidate_ignores_a_decoy_ready_for_l3(self):
+        comments = self._ae_sweep_fail() + [
+            _raw(14, decoy_first("discussion", self.HEAD, "ready-for-l3", self.HEAD))]
+        self.assertIsNone(c.carry_forward(comments, comments[0], self.HEAD))
+
+    def test_prod_run_reads_the_own_footer(self):
+        authority = _raw(11, decoy_first("discussion", self.HEAD, "ae", self.HEAD))
+        reason = c.prod_run_refusal([authority], authority, 1867, self.HEAD,
+                                    {"script": "scripts/1-1867-x.py", "apply": True})
+        self.assertIsNotNone(reason)
+        # The refusal names the OWN kind; a first-match read would call it an AE.
+        self.assertIn("is a discussion comment", reason)
+
+    def test_no_first_match_reader_remains(self):
+        """Source guard: no reader in check_lane3_ready classifies by the first
+        raw match. `footer_sha` stays defined (first-match) for its readers
+        outside this file (`_auto_ae`, `l1_post`, `post_lane_discussion`), the
+        follow-up's scope; its `def` line is the one allowed occurrence."""
+        source = (Path(__file__).parent / "check_lane3_ready.py").read_text(encoding="utf-8")
+        self.assertNotIn("FOOTER_KIND.search(", source)
+        self.assertEqual(re.findall(r"footer_sha\(", source), ["footer_sha("])
+        self.assertIn("def footer_sha(", source)
+
+
 if __name__ == "__main__":
     unittest.main()
-
