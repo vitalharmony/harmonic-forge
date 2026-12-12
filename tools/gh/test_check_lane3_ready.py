@@ -1695,6 +1695,44 @@ class VerifiedFooterReaderTests(unittest.TestCase):
         # The refusal names the OWN kind; a first-match read would call it an AE.
         self.assertIn("is a discussion comment", reason)
 
+    # Preclose pass 1 sticky-wicket PATCH (issuecomment-7659598369): the rework
+    # exemption clears a boundary, so it reads `grants`; every other possible
+    # rework stays a round boundary.
+    TC_LINE = "**Test cases:** unchanged"
+
+    def _own_discussion(self, comment_id: int, prose: str) -> dict:
+        """`prose`, then the comment's own digest-valid kind=discussion footer."""
+        return _raw(comment_id, f"{prose}\n\n<!-- l1-post v1; kind=discussion; posted-by=LANE1; "
+                                f"body-sha256={_digest(prose)} -->")
+
+    def test_round_artifact_sees_a_rework_behind_a_decoy(self):
+        rework = _raw(14, decoy_first("rework", self.X, "discussion", self.X, prose="Rework: fix TC3."))
+        self.assertTrue(c._is_round_artifact(rework))
+
+    def test_a_visible_unverified_rework_marker_does_not_clear_a_new_scope_round(self):
+        prose = (f"New scope.\n\n{self.TC_LINE}\n\n<!-- l1-post v1; kind=rework; -->\n\n"
+                 "More scope.")
+        comments = self._ae_sweep_fail() + [self._own_discussion(14, prose),
+                                            _signed(15, "ready-for-l3", self.HEAD)]
+        self.assertTrue(c._is_round_artifact(comments[3]))
+        authority, message = c.resolve_gate_authority(comments, self.HEAD)
+        self.assertIsNone(authority, message)
+
+    def test_a_handoff_mentioning_a_rework_marker_stays_a_round_boundary(self):
+        prose = (f"## Handoff\n\nMentions `<!-- l1-post v1; kind=rework -->` inline.\n\n"
+                 f"{self.TC_LINE}")
+        self.assertTrue(c._is_round_artifact(self._own_discussion(14, prose)))
+
+    def test_an_edited_test_cases_unchanged_rework_breaks_the_carry(self):
+        def thread(updated_at):
+            return self._ae_sweep_fail() + [
+                _signed(14, "rework", self.X, f"Rework.\n\n{self.TC_LINE}", updated_at=updated_at),
+                _signed(15, "ready-for-l3", self.HEAD)]
+        unedited = thread(None)
+        self.assertIsNotNone(c.carry_forward(unedited, unedited[0], self.HEAD))
+        edited = thread(self.LATER)
+        self.assertIsNone(c.carry_forward(edited, edited[0], self.HEAD))
+
     def test_no_first_match_reader_remains(self):
         """Source guard: no reader in check_lane3_ready classifies by the first
         raw match. `footer_sha` stays defined (first-match) for its readers

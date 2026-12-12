@@ -236,7 +236,10 @@ def _is_round_artifact(comment: dict) -> bool:
     if any(_watch().may_be(comment, kind) for kind in ROUND_KINDS):
         return True
     if _watch().may_be(comment, "rework"):
-        return not TC_UNCHANGED.search(body)
+        # Preclose pass 1 sticky-wicket PATCH (issuecomment-7659598369): the
+        # `**Test cases:** unchanged` exemption CLEARS a boundary, so it reads
+        # `grants`; any other possible rework stays a boundary (fail-closed).
+        return not (_watch().grants(comment, "l1", "rework") and TC_UNCHANGED.search(body))
     return bool(ROUND_HEADING.search(body))
 
 
