@@ -74,6 +74,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `ui_grant.py` | sweep | external-publish | guard (operator grant): UI line: sweep posts only a hook-written pending plan entry whose stored target equals its key's (tools/gh/ui_grant.py:762) |
 | `watch_lane_posts.py` | belt run | shared-state | gap: writes the belt's seen, offer and tick state under ~/.claude/state/belt |
 | `baseline_capture.py` | --out | shared-state | gap: writes the committed comparison fixture |
+| `belt_plan.py` | --repo | shared-state | gap: signals a process with no dry run; /proc identity is re-checked, not pinned, before the signal (harmonic-forge#1844 Q2) |
 | `ci_plan.py` | plan | shared-state | gap: writes the receipt require_ci_plan.py acts on |
 | `cli_update.py` | run | shared-state | gap: no dry run; runs each CLI's update command and appends the shared log; forge-cli-update.timer runs it |
 | `heavy_slot.py` | status | shared-state | gap: removes holder, lock and ticket files under the machine-wide lock |
