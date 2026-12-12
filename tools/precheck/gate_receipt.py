@@ -123,7 +123,9 @@ def _session_dir(sid: str) -> Path:
 @functools.lru_cache(maxsize=1)
 def registry() -> dict:
     import effects  # noqa: PLC0415
-    return effects.load()
+    # harmonic-forge#1772 pass 1 S2: no example check at runtime (it reads
+    # tool_options.json; a corrupt one failed the hook open). validate runs it.
+    return effects.load(check_examples=False)
 
 
 @functools.lru_cache(maxsize=1)

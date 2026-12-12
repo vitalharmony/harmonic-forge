@@ -66,7 +66,11 @@ MODE_KEYS = {"name", "match", "exact", "class", "cite", "note", "precheck", "gua
              # harmonic-forge#1771: every precheck mode cites its tool-side require()/consume() call (backstop).
              "precheck_form", "bind_args", "prefix", "receipt_writer", "backstop",
              # harmonic-forge#1293 DJC 5: where the provenance check reads the body.
-             "provenance"}
+             "provenance",
+             # harmonic-forge#1772: example argvs load() runs through resolve_mode/classify.
+             "examples"}
+#: harmonic-forge#1772: each a list of argv lists; `precheck` on a precheck mode only.
+EXAMPLE_KEYS = {"match", "not_match", "precheck"}
 PRECHECK_FORM_KEYS = {"strip", "add", "add_at"}
 #: bind_args keys beyond BINDS: the directory git runs in for the origin binds.
 BIND_ARG_EXTRA = ("git_dir",)
@@ -284,7 +288,23 @@ def _mode(raw, where: str, classes: set[str], roots: list[Path], tool_path: str)
     if mode["validates"] and has_gap:
         raise RegistryError(f"{where}: a gap validates nothing")
     _provenance(mode, where)
+    # `examples` is shape-checked by _check_examples, never here: a malformed
+    # example must not break the runtime registry (sticky-wicket PATCH, pass 2).
     return mode
+
+
+def _examples_shape(mode: dict, where: str) -> dict:
+    """harmonic-forge#1772: shape only. Each present key is a non-empty list
+    of argv lists (an argv is a list of non-empty strings; `[]` is allowed).
+    Resolution is _check_examples', after the whole registry has loaded."""
+    examples = _keys(mode["examples"], EXAMPLE_KEYS, f"{where} examples")
+    for key, argvs in examples.items():
+        if (not isinstance(argvs, list) or not argvs
+                or not all(isinstance(a, list) and all(isinstance(t, str) and t for t in a) for a in argvs)):
+            raise RegistryError(f"{where}: examples.{key} must be a non-empty list of argv lists")
+    if "precheck" in examples and "precheck" not in mode:
+        raise RegistryError(f"{where}: examples.precheck belongs to a precheck mode")
+    return {key: [list(a) for a in argvs] for key, argvs in examples.items()}
 
 
 def _provenance(entry: dict, where: str) -> None:
@@ -471,10 +491,16 @@ def _parse(path: Path) -> dict:
         raise RegistryError(f"{path} is unreadable: {exc}") from exc
 
 
-def load(repo_root: Path | str | None = None, *, base: Path = BASE, forge_root: Path = FORGE_ROOT) -> dict:
+def load(repo_root: Path | str | None = None, *, base: Path = BASE, forge_root: Path = FORGE_ROOT,
+         check_examples: bool = True) -> dict:
     """The forge base, plus `<repo_root>/.claude/effects.toml` when present.
     An extension adds `[[tool]]` and `[[library]]` entries; redefining a forge
-    path, or any other table, refuses."""
+    path, or any other table, refuses. With `check_examples` (the default),
+    every mode's `examples` is run through resolve_mode/classify
+    (harmonic-forge#1772). tool_options() loads without it, because classify
+    reads the tool_options.json it rebuilds; so does the runtime
+    gate_receipt.registry() the hook and every backstop share (preclose
+    pass 1, S2). `validate` and the tests keep the default."""
     classes, interim = failure_classes()
     data = _parse(Path(base))
     unknown = set(data) - TOP_KEYS
@@ -506,7 +532,88 @@ def load(repo_root: Path | str | None = None, *, base: Path = BASE, forge_root: 
             registry["libraries"] += [dict(_library(lib, "library", ext_roots), root=str(repo_root))
                                       for lib in ext.get("library", [])]
     _check_unique(registry)
+    if check_examples:
+        _check_examples(registry)
     return registry
+
+
+def _check_examples(registry: dict) -> None:
+    """harmonic-forge#1772: run every mode's examples through the two
+    resolvers the gate uses. A plain or exact mode is tested by resolve_mode
+    identity. A precheck mode is tested by gate_receipt.classify, plus a
+    resolve_mode landing on a mode of the same class (lanes-claude `launch`
+    has `match = []` and is last, so resolve_mode never returns it by name).
+    Neither resolver changes. Raises RegistryError naming tool, mode and argv."""
+    pending = [(t, m) for t in registry["tools"] if "alias_of" not in t
+               for m in t["modes"] if "examples" in m]
+    if not pending:
+        return
+    for tool, mode in pending:
+        mode["examples"] = _examples_shape(mode, f"tool {tool['path']} ({mode['name']})")
+    if str(FORGE_ROOT / "tools" / "precheck") not in sys.path:
+        sys.path.insert(0, str(FORGE_ROOT / "tools" / "precheck"))
+    import gate_receipt  # noqa: PLC0415 - lazy: gate_receipt imports effects inside functions
+    try:
+        gate_receipt.tool_options()
+    except (OSError, ValueError) as exc:
+        raise RegistryError(f"{TOOL_OPTIONS_FILE} is unreadable: {exc} "
+                            "(run `python3 tools/registry/effects.py options`)") from exc
+    for tool, mode in pending:
+        precheck = "precheck" in mode
+        for key, argvs in mode["examples"].items():
+            for argv in argvs:
+                problem = _example_problem(registry, gate_receipt, tool, mode, precheck, key, argv)
+                if problem:
+                    raise RegistryError(f"tool {tool['path']} ({mode['name']}): {key} example {argv!r} "
+                                        f"{problem}")
+
+
+def _example_problem(registry: dict, gate_receipt, tool: dict, mode: dict, precheck: bool,
+                     key: str, argv: list[str]) -> str | None:
+    def named(found):
+        return None if found is None else (found[0]["name"], found[1])
+
+    if not precheck:
+        resolved = resolve_mode(registry, tool["path"], argv)
+        if key == "match" and resolved["name"] != mode["name"]:
+            return f"resolves to {resolved['name']!r}, not this mode"
+        if key == "not_match" and resolved["name"] == mode["name"]:
+            return "resolves to this mode"
+        return None
+    found = named(gate_receipt.classify(tool, argv))
+    if key == "match":
+        if found != (mode["name"], True):
+            return f"classifies as {found!r}, not this mode's real run"
+        resolved = resolve_mode(registry, tool["path"], argv)
+        if resolved["class"] != mode["class"]:
+            return f"resolves to {resolved['name']!r} ({resolved['class']}), not this mode's class {mode['class']}"
+    elif key == "precheck":
+        if found != (mode["name"], False):
+            return f"classifies as {found!r}, not this mode's precheck form"
+    elif found == (mode["name"], True):
+        return "classifies as this mode's real run"
+    return None
+
+
+def examples_missing(registry: dict) -> list[str]:
+    """harmonic-forge#1772: each forge precheck or exact mode without its
+    examples (`match` and `not_match`, and `precheck` on a precheck mode).
+    Forge base only: fixtures and consuming-repo extensions are exempt.
+    Called by `effects.py validate` with the forge root."""
+    problems = []
+    for tool in registry["tools"]:
+        if tool["root"] != str(FORGE_ROOT):
+            continue
+        for mode in tool["modes"]:
+            precheck = "precheck" in mode
+            if not precheck and not mode.get("exact"):
+                continue
+            needed = ("match", "not_match", "precheck") if precheck else ("match", "not_match")
+            missing = [k for k in needed if k not in mode.get("examples", {})]
+            if missing:
+                problems.append(f"tool {tool['path']} ({mode['name']}): a {'precheck' if precheck else 'exact'} "
+                                f"mode needs examples {missing} (harmonic-forge#1772)")
+    return problems
 
 
 def _check_unique(registry: dict) -> None:
@@ -895,8 +1002,9 @@ def _help_options(argv: list[str]) -> list[str]:
 def tool_options(registry: dict | None = None) -> dict:
     """Each prefix-resolving precheck tool's real option list, from its own
     `--help` (and each subcommand's, keyed `<path> <sub>`). Runs local
-    `--help` only."""
-    registry = registry if registry is not None else load()
+    `--help` only. Its own load checks no examples (harmonic-forge#1772,
+    operator Q14): classify reads the file this rebuilds."""
+    registry = registry if registry is not None else load(check_examples=False)
     out: dict[str, list[str]] = {}
     for tool, mode in precheck_modes(registry):
         if not mode["prefix"] or not tool["path"].endswith(".py"):
@@ -940,7 +1048,7 @@ def main(argv: list[str] | None = None) -> int:
             backstop_problems(registry)
             problems = declaration_problems(registry)
             if args.repo_root is None or Path(args.repo_root).resolve() == FORGE_ROOT:
-                problems += mise_problems(registry) + options_problems(registry)
+                problems += mise_problems(registry) + options_problems(registry) + examples_missing(registry)
             if args.repo_root is not None and Path(args.repo_root).resolve() != FORGE_ROOT:
                 problems += declaration_problems(registry, args.repo_root, dirs=())
             for problem in problems:

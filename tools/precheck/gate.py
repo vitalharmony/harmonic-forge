@@ -34,6 +34,18 @@ what the grant releases.
 `refuses(command, cwd, env_names)` is the replay harness's layer function: the
 store guard first, then the same classification with no session and no
 store, so any real run of a precheck mode refuses.
+
+The check form (harmonic-forge#1772) shows the hook's decision without being
+the hook:
+
+    gate.py check [--cwd DIR] -- '<bash command>'
+
+prints one JSON object per gated simple command: tool, mode, class, run
+(`real` or `precheck`), fingerprint, session (`CLAUDE_CODE_SESSION_ID` or
+`no-session`), receipt (whether that session holds a live one), decision
+(`ungated`, `precheck`, `allowed-receipt`, `allowed-override`, `refused`, or
+`error`) and the precheck command it would print. Exit 0, or 2 on an error
+object. It writes nothing: no decisions.jsonl row, no refusal record, no receipt.
 """
 from __future__ import annotations
 
@@ -374,3 +386,87 @@ def refuses(command: str, cwd: str | None, env_names) -> str | None:
     if reason:
         return reason
     return decide_command(command, "", cwd or str(FORGE_ROOT), store=False)
+
+
+# --------------------------------------------------------------------------
+# The check form (harmonic-forge#1772): read-only.
+
+def check_command(command: str, sid: str, cwd: str) -> list[dict]:
+    """What `decide_command` would decide for each gated call, with none of
+    its writes: no `log`, no `write_refusal`, no budget, no spend. The cwd
+    rule is decide_command's, so the fingerprints agree."""
+    deadline = time.monotonic() + receipts.DEADLINE_S
+    out: list[dict] = []
+    calls, _others, parsed = _calls_in(command)
+    if not parsed:
+        out.append({"decision": "error", "reason": "parse"})
+        if not calls:
+            return out
+    current = cwd
+    try:
+        items = shell_parse.simple_commands(command)
+    except (ValueError, shell_parse.NotOrdinary):
+        # decide_command's cd scan raises here too: the hook records a fault and
+        # fails open, so this reports that fault (sticky-wicket PATCH, pass 2).
+        out.append({"decision": "error", "reason": "fault"})
+        return out
+    for item in items:
+        if isinstance(item, shell_parse.SimpleCommand):
+            target = _cd_target(list(item.argv), current)
+            if target:
+                current = target
+    where = current if len(calls) == 1 else cwd
+    for call in calls:
+        found = receipts.classify(call.tool, call.argv)
+        if found is None:
+            out.append({"tool": call.tool["path"], "mode": None, "decision": "ungated"})
+            continue
+        mode, real = found
+        entry = {"tool": call.tool["path"], "mode": mode["name"], "class": mode["class"],
+                 "run": "real" if real else "precheck", "fingerprint": None, "session": sid,
+                 "receipt": False, "decision": "precheck", "precheck_command": precheck_command(call, mode)}
+        if real:
+            try:
+                fp = receipts.fingerprint(call.tool, mode, call.argv, where, deadline)
+            except receipts.Deadline:
+                out.append({"decision": "error", "reason": "deadline"})
+                continue
+            entry["fingerprint"] = fp
+            entry["receipt"] = receipts.live_receipt(sid, fp) is not None
+            if entry["receipt"]:
+                entry["decision"] = "allowed-receipt"
+            elif receipts.gate_grant_usable(call.tool, mode, call.argv, fp):
+                entry["decision"] = "allowed-override"
+            else:
+                entry["decision"] = "refused"
+        out.append(entry)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse  # noqa: PLC0415
+    parser = argparse.ArgumentParser(description="The precheck gate's read-only check form (harmonic-forge#1772).")
+    sub = parser.add_subparsers(dest="command", required=True)
+    check = sub.add_parser("check", help="print the hook's decision for a Bash command as JSON; writes nothing")
+    check.add_argument("--cwd", default=None, help="the directory the command would run in (default: here)")
+    check.add_argument("bash", nargs=argparse.REMAINDER, help="-- '<bash command>'")
+    args = parser.parse_args(argv)
+    words = args.bash[1:] if args.bash[:1] == ["--"] else args.bash
+    if not words:
+        parser.error("check needs the command after --")
+    # Exactly one word: the quoted command string. Rebuilding a command from
+    # several argv words cannot recover the shell's quoting, so that form is
+    # refused rather than guessed (sticky-wicket PATCH after pass 2, R-0381).
+    if len(words) != 1:
+        parser.error("check takes the command as one quoted word after --")
+    try:
+        objects = check_command(words[0], receipts.session(), args.cwd or os.getcwd())
+    except Exception:  # noqa: BLE001 - mirrors decide_command's catch-all, which records a fault
+        objects = [{"decision": "error", "reason": "fault"}]
+    for obj in objects:
+        print(json.dumps(obj, sort_keys=True))
+    return 2 if any(obj.get("decision") == "error" for obj in objects) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
