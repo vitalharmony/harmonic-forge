@@ -4,8 +4,8 @@ Each candidate answers one question per mention: does a "closed"/"merged"
 token count as evidence that THIS mention is stale-safe? They differ only in
 how far they let evidence travel to reach a mention — from "anywhere in the
 document" (C3, the negative control) down to "grammatically attached to this
-exact reference" (C5/C6). None of this touches `stale_closed_mentions()` —
-production behaviour is unchanged; these run only under `--phase1-report`.
+exact reference" (C5/C6). C6 (`c6_role_aware`) also runs in production, called per
+mention from `stale_closed_mentions()`; the others run only under `--phase1-report`.
 """
 
 from __future__ import annotations
@@ -24,7 +24,12 @@ from phase1_mentions import (
     unit_span,
 )
 
-_CLOSED_WORD = re.compile(r"\bclosed\b|\bmerged\b", re.IGNORECASE)
+# harmonic-forge#1883: a hyphen-adjacent word is a compound, not closure evidence
+# ("squash-merged", "un-merged", "not-yet-merged"), and `\b` treats a hyphen as a
+# boundary. IDENTICAL to drift_check._CLOSED_WORD, kept as two definitions on
+# purpose: an import of drift_check from here would couple the two modules, and drift_check
+# must not import this one at top level (its fallback depends on that). A test pins them equal.
+_CLOSED_WORD = re.compile(r"(?<![\w-])(?:closed|merged)(?![\w-])", re.IGNORECASE)
 # How close a status token must sit to a mention, same sentence, to count as
 # grammatically attached rather than merely co-located (C5/C6). Tuned against
 # the live doc's two shapes: "#NNN — closed …" (~3 chars) and the #860

@@ -26,12 +26,19 @@ number. That is deliberate (hrse#917): an issue can be honestly discussed
 in one place and stale in another, so the actionable unit is the sentence,
 not the issue.
 
+**Exit 2 = the check could not give an honest answer, and the doc is not
+what is wrong.** The baseline is stale (an entry matches no flagged mention
+any more, or its issue is open), the baseline file is malformed, or
+the sprint-plan config or its repo list is missing or empty. Fix the baseline
+or the config, then rerun; do not edit the doc to make it go away
+(harmonic-forge#1883).
+
 The old text here promised `Exit 1 = one or more open issues aren't
 referenced anywhere in the doc`. **That check was deleted in hrse#789** —
 it was the dual-source-of-truth requirement itself, satisfiable only by
 regrowing the doc into an index of GitHub.
 
-Two known limits, so silence is not mistaken for health:
+Four known limits, so silence is not mistaken for health:
 
 - The **inverse** direction — an open issue described in past tense — is
   still not checked. Cross-reference the doc's blocked-on notes by hand for
@@ -41,6 +48,15 @@ Two known limits, so silence is not mistaken for health:
   history. That is a role-classification gap in
   `phase1_mentions.classify_role`, recorded rather than papered over —
   it must not be "fixed" by loosening what counts as closure evidence.
+- **`drift_baseline.toml` deliberately silences rows.** It lives in the
+  configured sprint-plan data dir (hrse: `.claude/sprint-plan/drift_baseline.toml`)
+  and suppresses reviewed mentions, each entry carrying a recorded reason. A
+  suppressed mention is not reported, so a clean run can still contain one.
+- **The `(N mention(s) suppressed by drift_baseline.toml …)` line is how that
+  shows.** A run that suppressed anything prints it after the findings (or after
+  "No stale-closed mentions found."). N is the count of reviewed mentions held
+  back, not a count of problems; a stale baseline fails the run with exit 2
+  rather than letting a dead suppression hide drift.
 
 ## Step 2 — classify each drift item: mechanical append, or escalate?
 

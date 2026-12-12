@@ -348,6 +348,66 @@ class AdjudicatedFixtures(unittest.TestCase):
         self.assertIn("#849", rows[0].context)
 
 
+class HyphenCompoundClosureTests(unittest.TestCase):
+    """harmonic-forge#1883 -- `\\b` reads a hyphen as a boundary, so "squash-merged"
+    matched as the closure word "merged" and cleared a mention that the text does
+    not say is closed. A hyphen-adjacent closure word is a compound, not evidence."""
+
+    COMPOUNDS = ("squash-merged", "auto-merged", "un-merged", "re-closed", "not-yet-merged")
+
+    def _flag(self, name, body, closed_hrse):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / name
+            p.write_text(body, encoding="utf-8")
+            rows = drift_check.stale_closed_mentions(
+                p, {"vitalharmony/hrse": set(closed_hrse)})
+            return {r.issue for r in rows}
+
+    def _title(self, word):
+        """PRIORITIES-cuts.md bold-title shape: the title-span rule."""
+        return ("## Cuts\n\n- **hrse#803 \u2014 cost-aware Projects v2 enforcement, "
+                f"{word} 2026-08-13.** Parked earlier.\n")
+
+    def _adjacent(self, word):
+        """PRIORITIES.md sentence shape: the adjacency rule."""
+        return f"## NOW\n\n1. Ship the thing. hrse#803 {word}, so the rollout proceeds next.\n"
+
+    def test_a_compound_in_a_title_does_not_clear(self):
+        for word in self.COMPOUNDS:
+            with self.subTest(word=word):
+                self.assertEqual(
+                    self._flag("PRIORITIES-cuts.md", self._title(word), {803}), {803})
+
+    def test_a_compound_beside_the_mention_does_not_clear(self):
+        for word in self.COMPOUNDS:
+            with self.subTest(word=word):
+                self.assertEqual(
+                    self._flag("PRIORITIES.md", self._adjacent(word), {803}), {803})
+
+    def test_plain_closure_words_still_clear_in_both_shapes(self):
+        for word in ("closed", "merged"):
+            with self.subTest(word=word):
+                self.assertEqual(
+                    self._flag("PRIORITIES-cuts.md", self._title(word), {803}), set())
+                self.assertEqual(
+                    self._flag("PRIORITIES.md", self._adjacent(word), {803}), set())
+
+    def test_a_compound_does_not_clear_a_conjoined_subject(self):
+        doc = "## NOW\n\n- hrse#792 and hrse#803 both squash-merged 2026-08-13.\n"
+        self.assertEqual(self._flag("PRIORITIES.md", doc, {792, 803}), {792, 803})
+
+    def test_plain_merged_still_clears_a_conjoined_subject(self):
+        doc = "## NOW\n\n- hrse#792 and hrse#803 both merged 2026-08-13.\n"
+        self.assertEqual(self._flag("PRIORITIES.md", doc, {792, 803}), set())
+
+    def test_the_two_closure_patterns_are_identical(self):
+        """drift_check and phase1_candidates each hold the pattern on purpose (no import
+        between them), so only this test keeps them from drifting apart."""
+        phase1 = load("phase1_candidates")
+        self.assertEqual(drift_check._CLOSED_WORD.pattern, phase1._CLOSED_WORD.pattern)
+        self.assertEqual(drift_check._CLOSED_WORD.flags, phase1._CLOSED_WORD.flags)
+
+
 class CutsDocScanningTests(unittest.TestCase):
     """hrse#974 — PRIORITIES-cuts.md is checked; PRIORITIES-archive.md is not."""
 
