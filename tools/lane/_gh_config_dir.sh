@@ -21,7 +21,12 @@
 #            as the account (strict, harmonic-forge#1528);
 #   ambient  an account only <target>'s main-checkout .claude/forge.toml declares
 #            (harmonic-forge#1527): GH_CONFIG_DIR and tokens are left untouched, and
-#            one line says the ambient login is not verified.
+#            one line says the ambient login is not verified. A gh that skips the
+#            shim authenticates with the ambient login, so the close and merge
+#            consent gate holds only through the shim in this mode: an accepted
+#            residual of ambient mode, recorded on harmonic-forge#1528, with no open
+#            owner (harmonic-forge#1814 survivor 2, operator ruling
+#            https://github.com/vitalharmony/harmonic-forge/issues/1814#issuecomment-7625879434).
 # An origin that is missing, unparseable or unregistered, or any lookup failure,
 # REFUSES the launch rather than falling through to the global gh login
 # (harmonic-forge#1507). Account names and the slot root come from Python only.

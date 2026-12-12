@@ -785,6 +785,14 @@ class DecideCiGuardTests(StateFixture):
                 self.assertEqual(result[0], "ask")
                 self.assertIn("one bound form", result[1])
 
+    def test_a_hidden_tail_after_a_mid_word_hash_asks(self):
+        """harmonic-forge#1814 TC12 (guard): the BATCH allow path is not exposed to
+        the shlex/bash `#` divergence; a separator or `#` asks, never allows."""
+        self._grant()
+        command = (f"gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit {JUDGED}"
+                   "; echo x#y; gh pr merge 6 --repo vitalharmony/hrse --squash")
+        self.assertEqual(ba.decide(command, state_path=self.state_path)[0], "ask")
+
     def test_the_rest_merge_form_is_never_bound_so_it_asks(self):
         self._grant()
         result = ba.decide(f"gh api repos/vitalharmony/hrse/pulls/1202/merge -X PUT -f sha={JUDGED}",

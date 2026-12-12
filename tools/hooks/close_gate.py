@@ -131,19 +131,24 @@ def shim_verdict(argv: list[str], *, cwd: str, real_gh: str) -> str | None:
 def _merge_flags(target, argv: list[str]) -> str:
     """The retype form keeps a merge's method flag and `--match-head-commit` from
     the bound argv, so the printed line is one gh accepts non-interactively
-    (harmonic-forge#1577 reforge pass 2, survivor 2)."""
+    (harmonic-forge#1577 reforge pass 2, survivor 2). The flags are read by the
+    contract owner `gh_argv.parse`, so a short-flag cluster (`-sd`) keeps its
+    method; each method is emitted in its canonical long form when its effective
+    (last) value is true, in order of first appearance (harmonic-forge#1814). An
+    `ArgvError` propagates: `decide` already parsed this argv, and the shim
+    refuses on any exception."""
+    import gh_argv  # noqa: PLC0415
     if target.kind != "pr":
         return ""
+    parsed = gh_argv.parse(list(argv))
     kept: list[str] = []
-    words = list(argv)
-    for i, word in enumerate(words):
-        if word in ("--squash", "--merge", "--rebase", "-s", "-m", "-r") or word.startswith(
-                ("--squash=", "--merge=", "--rebase=")):
-            kept.append(word)
-        elif word == "--match-head-commit" and i + 1 < len(words):
-            kept += [word, words[i + 1]]
-        elif word.startswith("--match-head-commit="):
-            kept.append(word)
+    for flag, _ in parsed.flags:
+        if flag in ("--merge", "--rebase", "--squash") and flag not in kept \
+                and parsed.last(flag) == "true":
+            kept.append(flag)
+    head = parsed.last("--match-head-commit")
+    if head is not None:
+        kept += ["--match-head-commit", head]
     return "".join(f" {word}" for word in kept)
 
 
