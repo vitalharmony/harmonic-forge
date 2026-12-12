@@ -163,7 +163,24 @@ behind the current task, mention it once, then:
    the full report) and consolidate the DUP and FOLD rows.
 2. File one promotion issue for rule text (as harmonic-forge#979 did), and one
    for any FOLD+HOOK rule that recurred, under R-0039.
-3. Record the fold so the triggers measure from here:
+3. Run `python3 ~/harmonic-forge/tools/memory/memory_lint.py` and write its
+   gating count per check into the body of step 2's promotion issue, or, when
+   the fold files none, into the fold's own write-up
+   (`HRSE2/research/<date>-memory-fold-*.md`, which the fold writes when none
+   exists) (harmonic-forge#1421). Checks other than Check 8 end at 0. Check 8
+   is age-based and regrows daily, so its count is recorded rather than forced
+   to 0: each remaining row is named as folded into a promotion issue, or
+   allow-listed in `tools/memory/allow_unpromoted.toml` with a row-specific
+   reason. Before counting, read `memory_triage.py --json`'s `instances` on
+   each LOCAL row whose evidence is `exempt (allow_unpromoted.toml)`: a row at
+   2 or more has recurred, so re-judge it and delete its allowlist row or keep
+   it with a reason that names the recurrence. The fold is not complete, so
+   skip step 4 and report it blocked, when the lint exits nonzero (1: the lint
+   itself failed; 2: no store directory at all; findings alone exit 0), or
+   when its printed `store:` line is not the operator-memory store or its
+   `memories:` count is 0: with `autoMemoryDirectory` absent or unreadable the
+   lint falls back to another directory, which may exist and be empty.
+4. Record the fold so the triggers measure from here:
    `python3 ~/harmonic-forge/tools/memory/fold_due.py --record`.
 
 ## What this skill does not do
