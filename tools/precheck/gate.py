@@ -452,7 +452,11 @@ def main(argv: list[str] | None = None) -> int:
     words = args.bash[1:] if args.bash[:1] == ["--"] else args.bash
     if not words:
         parser.error("check needs the command after --")
-    objects = check_command(" ".join(words), receipts.session(), args.cwd or os.getcwd())
+    # One word is the documented quoted command string. Several words are the
+    # argv of one unquoted command: shlex.join keeps a word holding a space or
+    # `;` one word, as the shell passed it (preclose pass 1, S1).
+    command = words[0] if len(words) == 1 else shlex.join(words)
+    objects = check_command(command, receipts.session(), args.cwd or os.getcwd())
     for obj in objects:
         print(json.dumps(obj, sort_keys=True))
     return 2 if any(obj.get("decision") == "error" for obj in objects) else 0

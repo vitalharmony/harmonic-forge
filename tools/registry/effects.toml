@@ -38,7 +38,8 @@
 # run and resolve to a mode of its class, its `precheck` must classify as its
 # precheck form, and a `not_match` as anything but its real run.
 # `effects.py validate` requires them on every forge precheck mode and every
-# `exact = true` mode.
+# `exact = true` mode. The runtime load the hook and the backstops share
+# (gate_receipt.registry) skips them, so `validate` is where they are checked.
 
 data = [
   "tools/gh/fixtures/spec_structure/hrse_spec_6807320243.md",

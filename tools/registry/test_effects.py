@@ -912,6 +912,38 @@ class TestExamples(unittest.TestCase):
                                     r"tools/gh/l1_post\.py \(post \(every --kind\)\): precheck example"):
             live_copy(line, line.replace(', "--dry-run"]]', "]]"))
 
+    def test_a_precheck_form_match_example_refuses(self):
+        # Preclose pass 1, S3 (AC4): a `match` example on l1_post that is the
+        # precheck form (carries --dry-run) is not this mode's real run.
+        old = '{match = [["--kind", "handoff", "--repo", "o/r", "--issue", "1", "--file", "f.md"]]'
+        with self.assertRaisesRegex(effects.RegistryError,
+                                    r"tools/gh/l1_post\.py \(post \(every --kind\)\): match example .*"
+                                    r"'--dry-run'\] classifies as \('post \(every --kind\)', False\), "
+                                    r"not this mode's real run"):
+            live_copy(old, old.replace('"f.md"]]', '"f.md", "--dry-run"]]'))
+
+    def test_a_precheck_match_resolving_to_another_class_refuses(self):
+        # Preclose pass 1, S3 (AC2): kill_check `waive` raised above `run`'s
+        # class makes resolve_mode send `run`'s real-run example to `waive`.
+        old = 'class = "shared-state"\n  gap = "writes a waived kill-check receipt"'
+        with self.assertRaisesRegex(effects.RegistryError,
+                                    r"tools/gh/kill_check\.py \(run\): match example \['run', '--issue', '1'\] "
+                                    r"resolves to 'waive' \(irreversible\)"):
+            live_copy(old, old.replace("shared-state", "irreversible"))
+
+    def test_validate_refuses_a_missing_example(self):
+        # Preclose pass 1, S3: `effects.py validate` reports examples_missing.
+        import contextlib
+        import io
+        from unittest import mock
+
+        registry = live_copy(KILL_EXAMPLES, "")
+        err = io.StringIO()
+        with mock.patch.object(effects, "load", lambda *a, **k: registry), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(effects.main(["validate"]), 1)
+        self.assertIn("tools/gh/kill_check.py (run): a precheck mode needs examples", err.getvalue())
+
     def test_precheck_examples_belong_to_a_precheck_mode(self):
         fx = self.exact_fixture('{match = [["low"]], not_match = [["x"]], precheck = [["low"]]}')
         with self.assertRaisesRegex(effects.RegistryError, r"\(low\): examples.precheck belongs to a precheck mode"):

@@ -481,6 +481,73 @@ class CheckForm(GateCase):
             with self.subTest(command=command):
                 self.assert_agrees(command, receipted=True)
 
+    def test_check_writes_nothing_on_the_allowed_and_ungated_branches(self) -> None:
+        # Preclose pass 1, S4: AC6 on the branches a receipt or a help run reaches.
+        self.record(KILL, shlex.split(PRECHECK)[2:])
+        before, rows = self.snapshot(), self.rows()
+        code, objects = self.check(f"{FORCE_CMD} && python3 tools/gh/kill_check.py --help")
+        self.assertEqual(code, 0)
+        self.assertEqual([o["decision"] for o in objects], ["allowed-receipt", "ungated"])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.rows(), rows)
+
+    def test_check_agrees_with_the_hook_after_a_cd(self) -> None:
+        # Preclose pass 1, S4: one call after `cd` is fingerprinted where it runs
+        # (decide_command's `where`), at another commit and another checks file.
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        for args in (("init", "-q", "-b", "main"), ("config", "user.name", "t"),
+                     ("config", "user.email", "t@example.test"), ("commit", "-q", "--allow-empty", "-m", "b")):
+            subprocess.run(["git", *args], cwd=elsewhere, check=True, capture_output=True)
+        (elsewhere / "checks.json").write_text('[{"patch": "elsewhere"}]\n')
+        command = f"cd {elsewhere} && {FORCE_CMD}"
+        self.assert_agrees(command, receipted=False)
+        self.assertNotEqual(self.check(command)[1][0]["fingerprint"], self.check(FORCE_CMD)[1][0]["fingerprint"])
+
+    def test_check_agrees_with_the_hook_under_a_gate_grant(self) -> None:
+        # Preclose pass 1, S4: a FORCE gate grant is `allowed-override` in both.
+        rid = self.decide(FORCE_CMD).split("Refusal id: ")[1][:12]
+        Decision5Override._grant(self, rid)
+        _code, (obj,) = self.check(FORCE_CMD)
+        self.assertEqual(obj["decision"], "allowed-override")
+        self.assertIsNone(self.decide(FORCE_CMD))
+        self.assertEqual(self.rows()[-1]["outcome"], "allowed-override")
+
+    def test_multi_word_form_agrees_with_the_hook(self) -> None:
+        # Preclose pass 1, S1: the unquoted form keeps each word one word, so a
+        # word holding a space or `;` reaches check as the shell passed it.
+        (self.repo / "a b.json").write_text("[]\n")
+        spaced = shlex.split(FORCE_CMD.replace("checks.json", "'a b.json'"))
+        semi = ["python3", KILL, "--help", "x; python3 tools/gh/kill_check.py run --issue 2"]
+        for words in (spaced, semi):
+            with self.subTest(words=words):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(gate.main(["check", "--cwd", str(self.repo), "--", *words]), 0)
+                objects = [json.loads(line) for line in out.getvalue().splitlines()]
+                reason = self.decide(shlex.join(words))
+                refused = [o for o in objects if o["decision"] == "refused"]
+                if reason is None:
+                    self.assertEqual(([o["decision"] for o in objects], refused), (["ungated"], []))
+                    continue
+                self.assertEqual(len(objects), 1, objects)
+                rid = reason.split("Refusal id: ")[1][:12]
+                self.assertEqual(refused[0]["fingerprint"], gate.read_refusal(rid)["fp"])
+                self.assertIn(f"  {refused[0]['precheck_command']}\n", reason)
+
+    def test_a_corrupt_option_catalog_leaves_the_launch_refused(self) -> None:
+        # Preclose pass 1, S2: the runtime registry checks no examples, so a
+        # corrupt tool_options.json refuses an unreceipted lanes-claude launch
+        # as main 4de1d12e did, and the tool-side backstop refuses, not raises.
+        R.registry.cache_clear()
+        self.addCleanup(R.registry.cache_clear)
+        corrupt = json.JSONDecodeError("Expecting property name", "{", 1)
+        with mock.patch.object(R, "tool_options", side_effect=corrupt):
+            self.assertIsNotNone(self.decide("tools/lane/lanes-claude --session s"))
+            self.assertEqual(self.rows()[-1]["outcome"], "refused")
+            self.assertIn("no live precheck receipt",
+                          R.consume("tools/lane/lanes-claude", ["--session", "s"], cwd=self.repo))
+
 
 class HarnessLayer(unittest.TestCase):
     def test_refuses_a_real_run_and_never_an_ordinary_command(self) -> None:

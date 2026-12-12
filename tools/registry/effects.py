@@ -497,8 +497,10 @@ def load(repo_root: Path | str | None = None, *, base: Path = BASE, forge_root: 
     An extension adds `[[tool]]` and `[[library]]` entries; redefining a forge
     path, or any other table, refuses. With `check_examples` (the default),
     every mode's `examples` is run through resolve_mode/classify
-    (harmonic-forge#1772); tool_options() alone loads without it, because
-    classify reads the tool_options.json it rebuilds."""
+    (harmonic-forge#1772). tool_options() loads without it, because classify
+    reads the tool_options.json it rebuilds; so does the runtime
+    gate_receipt.registry() the hook and every backstop share (preclose
+    pass 1, S2). `validate` and the tests keep the default."""
     classes, interim = failure_classes()
     data = _parse(Path(base))
     unknown = set(data) - TOP_KEYS
