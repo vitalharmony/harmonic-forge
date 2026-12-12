@@ -230,6 +230,7 @@ import json
 import os
 import re
 import signal
+import stat as _stat
 import subprocess
 import sys
 import time
@@ -3007,6 +3008,58 @@ def sleep_before_next_poll(
     return int(min(interval, remaining - _FINAL_POLL_RESERVE_S))
 
 
+#: harmonic-forge#1890: how often the inter-poll sleep looks for a same-machine
+#: post, and the least time between a poll's start and an early poll.
+_NUDGE_CHECK_S = 5
+_NUDGE_FLOOR_S = 30
+
+
+def _sleep_or_nudge(
+    seconds: int,
+    digits: list[str],
+    since: float,
+    floor_until: float,
+    *,
+    clock=None,
+    sleeper=None,
+    path_of=None,
+    check_s: int = _NUDGE_CHECK_S,
+) -> bool:
+    """Sleep up to `seconds`; `True` means a watched lane posted on this machine,
+    so poll early (harmonic-forge#1890).
+
+    The signal is `afk_toggle.last_action_path(<digit>)`, which each lane posting
+    tool writes right after a confirmed post. An accelerator only: a missing,
+    unreadable or future-dated file is no action, and with no action the sleep is
+    exactly `seconds`, so `sleep_before_next_poll` still decides the schedule.
+    `remaining` counts the steps slept, never a clock difference, so a clock jump
+    cannot stretch a clamped sleep. No check before `floor_until`, which bounds a
+    burst of posts (or a write without a post) to one early poll per floor."""
+    # Resolved per call, so a test patching `time.sleep` patches this sleep too.
+    clock = clock or time.time
+    sleeper = sleeper or time.sleep
+    if _afk_toggle is None and path_of is None:
+        sleeper(seconds)
+        return False
+    path_of = path_of or _afk_toggle.last_action_path
+    remaining = seconds
+    while remaining > 0:
+        step = min(check_s, remaining)
+        sleeper(step)
+        remaining -= step
+        now = clock()
+        if now < floor_until:
+            continue
+        for digit in digits:
+            try:
+                info = path_of(digit).stat()
+            except Exception:  # noqa: BLE001 -- no file, unreadable, no HOME
+                continue
+            if _stat.S_ISREG(info.st_mode) and since < info.st_mtime <= now:
+                return True
+    return False
+
+
 def cycle_is_quiet(
     printed_anything: bool,
     queue: dict,
@@ -4519,7 +4572,11 @@ def _main() -> int:
     # backstop you run and read. "A monitor that never printed a status line is
     # not proof it is watching anything" is this protocol's own rule; making the
     # operator wait an interval to find out is the same failure, deferred.
+    #: harmonic-forge#1890: the watched lanes' digits, whose same-machine posts
+    #: wake the inter-poll sleep early.
+    nudge_digits = sorted(lane[1:] for lane in watch)
     while True:
+        poll_started = time.time()  # wall clock: compared with file mtimes
         now = _now()
         #: harmonic-forge#685. One record per tick, written unconditionally
         #: near the bottom of this loop body (there is no `finally` -- an
@@ -4768,7 +4825,11 @@ def _main() -> int:
                   f"(base {args.interval}s, quiet_streak={quiet_streak})",
                   file=sys.stderr)
             last_reported_interval = sleep_for
-        time.sleep(sleep_for)
+        if _sleep_or_nudge(sleep_for, nudge_digits, since=poll_started,
+                           floor_until=poll_started + _NUDGE_FLOOR_S):
+            print("[watch_lane_posts] early poll: lane action seen at "
+                  f"{dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+                  file=sys.stderr)
 
 
 if __name__ == "__main__":

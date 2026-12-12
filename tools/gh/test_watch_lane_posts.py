@@ -6204,5 +6204,124 @@ class PluginFastForwardExits75(unittest.TestCase):
     def test_the_periodic_site_exits_75(self):
         self.assertEqual(self._at("periodic"), 75)
 
+
+class SleepOrNudgeTests(unittest.TestCase):
+    """harmonic-forge#1890: a same-machine post wakes the inter-poll sleep early.
+    A fake clock and sleeper (no real sleeping); `path_of` points into a temp
+    directory, so no test reads the live afk state."""
+
+    T0 = 1_000_000.0
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.now = self.T0
+        self.slept: list[int] = []
+        self.writes: list[tuple[float, str]] = []  # (clock time, digit) written then
+
+    def clock(self):
+        return self.now
+
+    def sleeper(self, seconds):
+        self.slept.append(seconds)
+        start = self.now
+        self.now += seconds
+        for at, digit in sorted(self.writes):
+            if start < at <= self.now:
+                self._write(digit, at)
+
+    def path_of(self, digit):
+        return self.tmp / f"last_action-{digit}.json"
+
+    def _write(self, digit, mtime):
+        path = self.path_of(digit)
+        path.write_text("{}")
+        os.utime(path, (mtime, mtime))
+
+    def run_sleep(self, seconds=300, digits=("1",), since=None, floor=30, path_of=None):
+        since = self.now if since is None else since
+        return watch_lane_posts._sleep_or_nudge(
+            seconds, list(digits), since, since + floor,
+            clock=self.clock, sleeper=self.sleeper, path_of=path_of or self.path_of)
+
+    def test_an_action_after_the_floor_wakes_within_one_check(self):
+        self.writes.append((self.T0 + 61, "1"))
+        self.assertTrue(self.run_sleep())
+        self.assertEqual(sum(self.slept), 65)
+
+    def test_an_mtime_at_or_before_since_never_wakes(self):
+        self._write("1", self.T0)
+        self._write("2", self.T0 - 100)
+        self.assertFalse(self.run_sleep(digits=("1", "2")))
+        self.assertEqual(sum(self.slept), 300)
+
+    def test_no_afk_toggle_sleeps_once_for_the_full_time(self):
+        with patch.object(watch_lane_posts, "_afk_toggle", None):
+            got = watch_lane_posts._sleep_or_nudge(
+                300, ["1"], self.T0, self.T0 + 30, clock=self.clock, sleeper=self.sleeper)
+        self.assertFalse(got)
+        self.assertEqual(self.slept, [300])
+
+    def test_no_file_sleeps_the_full_time(self):
+        self.assertFalse(self.run_sleep())
+        self.assertEqual(sum(self.slept), 300)
+
+    def test_a_burst_gives_one_early_poll_and_the_next_waits_for_the_floor(self):
+        for k in range(10):
+            self.writes.append((self.T0 + 36 + k * 0.1, "1"))
+        self.assertTrue(self.run_sleep())
+        self.assertEqual(sum(self.slept), 40)
+        # The loop polls, then sleeps again from a new `since`: the burst is
+        # behind it, so only a new action after the next floor wakes it.
+        poll2 = self.now
+        self.slept.clear()
+        self.assertFalse(self.run_sleep(since=poll2))
+        self.slept.clear()
+        poll3 = self.now
+        self.writes.append((poll3 + 2, "1"))
+        self.assertTrue(self.run_sleep(since=poll3))
+        self.assertEqual(sum(self.slept), 30)
+
+    def test_an_action_before_the_floor_waits_until_the_floor(self):
+        self.writes.append((self.T0 + 3, "1"))
+        self.assertTrue(self.run_sleep())
+        self.assertEqual(sum(self.slept), 30)
+
+    def test_a_future_mtime_never_wakes(self):
+        self._write("1", self.T0 + 10_000)
+        self.assertFalse(self.run_sleep())
+        self.assertEqual(sum(self.slept), 300)
+
+    def test_a_directory_in_place_of_the_file_never_wakes(self):
+        path = self.path_of("1")
+        path.mkdir()
+        os.utime(path, (self.T0 + 50, self.T0 + 50))
+        self.assertFalse(self.run_sleep())
+
+    def test_an_unreadable_path_never_wakes(self):
+        def no_home(digit):
+            raise RuntimeError("Could not determine home directory.")
+
+        def denied(digit):
+            path = self.path_of(digit)
+            mock = MagicMock()
+            mock.stat.side_effect = PermissionError(13, "Permission denied", str(path))
+            return mock
+
+        self._write("1", self.T0 + 50)
+        for path_of in (no_home, denied):
+            with self.subTest(path_of=path_of.__name__):
+                self.now = self.T0
+                self.assertFalse(self.run_sleep(since=self.T0, path_of=path_of))
+
+    def test_the_total_slept_never_exceeds_seconds(self):
+        for seconds in (1, 4, 5, 7, 29, 31, 299, 300):
+            with self.subTest(seconds=seconds):
+                self.slept.clear()
+                self.assertFalse(self.run_sleep(seconds=seconds))
+                self.assertEqual(sum(self.slept), seconds)
+                self.assertTrue(all(0 < s <= 5 for s in self.slept))
+
+
 if __name__ == "__main__":
     unittest.main()
