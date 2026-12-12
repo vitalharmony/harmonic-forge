@@ -1064,10 +1064,6 @@ class PassTwoSurvivors(unittest.TestCase):
         self.assertEqual(calls, [(FORGE, 999)])
         self.assertIsNotNone(out)
         self.assertIn(f"Posted on {FORGE}#999 (Tier deep) from {self.LOW};", out["systemMessage"])
-        import tier_downshift_reminder as reminder  # noqa: PLC0415
-        path = self.root / "t.jsonl"
-        _kept, _truncated, receipts = reminder._turn(str(path))
-        self.assertEqual(receipts, [(FORGE, 999, self.LOW)])
 
     def test_tc9_receipt_urls_does_not_raise_on_huge_numbers(self):
         for command in (f"gh issue comment {self.HUGE} --body x",

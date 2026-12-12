@@ -25,8 +25,8 @@ for `deep`, compares the model that made the call (that assistant entry's
 Residual, recorded by the operator's ruling: a post whose output never lands in
 this turn's `tool_result` (a backgrounded call) yields no receipt.
 
-`posted_targets` (command text) survives only as the downshift reminder's
-suppression hint, where a wrong guess costs silence.
+`posted_targets` (command text) was the downshift reminder's suppression hint;
+that reminder was retired in harmonic-forge#1777, and no hook reads it now.
 
 The transcript read is bounded (`_SCAN_MAX_BYTES`). When the bound is hit
 before the start of the turn, the report says so ("backstop scan truncated"),
@@ -167,8 +167,8 @@ def _is_prompt_block(block) -> bool:
     `tool_result`, where a `text` block carries a string `text` and an
     `image` block a dict `source`. An unknown but well-formed type counts, so
     a new prompt block type ends the turn: reading past a real prompt would
-    let scan_turn's other readers (require_probed_operator_commands,
-    tier_downshift_reminder) fail toward silence."""
+    let scan_turn's other reader (require_probed_operator_commands) fail
+    toward silence."""
     if not isinstance(block, dict):
         return False
     kind = block.get("type")

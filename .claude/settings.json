@@ -327,11 +327,6 @@
           },
           {
             "type": "command",
-            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary recent:30 || true",
-            "timeout": 10
-          },
-          {
-            "type": "command",
             "command": "f=\"${HOME}/harmonic-forge/tools/hooks/memory_fold_notice.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 15
           }
@@ -358,11 +353,6 @@
           {
             "type": "command",
             "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/role_digest.py\"",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary recent:30 || true",
             "timeout": 10
           },
           {
@@ -394,11 +384,6 @@
           {
             "type": "command",
             "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tier_model_stop_backstop.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-            "timeout": 25
-          },
-          {
-            "type": "command",
-            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tier_downshift_reminder.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 25
           }
         ]

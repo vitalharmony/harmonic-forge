@@ -57,7 +57,7 @@ def _union(set_ask: list[str], policy_perms: dict) -> dict:
 CLASS_A = {
     "block_lane2_status_claims.py", "deny_lane3_ae_self_post.py", "require_ci_plan.py",
     "grant_ci_plan_override.py", "grant_loop_override.py", "tasklist_hold.py",
-    "record_tasklist_post.py", "tier_model_trigger_check.py", "tier_downshift_reminder.py",
+    "record_tasklist_post.py", "tier_model_trigger_check.py",
     "memory_fold_notice.py", "lane_launch_notice.py",
 }
 
@@ -287,7 +287,7 @@ class Build(_Tmp):
                 self.assertNotIn("HOME", handler["command"])
                 self.assertIn("@FORGE_ROOT@/tools/hooks/", handler["command"])
 
-    def test_the_core_set_holds_53_entries(self):
+    def test_the_core_set_holds_51_entries(self):
         # +1: TaskCreate tasklist_hold (harmonic-forge#1477); +1: UserPromptSubmit
         # surface_dry_run_failures (harmonic-forge#1544); -9: the operator
         # overlay (harmonic-forge#1525); +1: PreToolUse worktree_busy_guard
@@ -295,12 +295,14 @@ class Build(_Tmp):
         # (harmonic-forge#1656); +1: UserPromptSubmit grant_reference
         # (harmonic-forge#1775); +1: UserPromptSubmit prompt_marker (harmonic-forge#1770);
         # +2: SessionStart role_digest on compact and on startup|resume|clear|fork
-        # (harmonic-forge#1776)
-        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 53)
+        # (harmonic-forge#1776); -2: the Stop downshift reminder and the PostToolUse
+        # gate-readiness sweep reminder (harmonic-forge#1777)
+        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 51)
 
-    def test_the_effective_operator_set_holds_63_entries(self):
-        # +1: PostToolUse CronList enforce_belt_arming (harmonic-forge#1843)
-        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 63)
+    def test_the_effective_operator_set_holds_61_entries(self):
+        # +1: PostToolUse CronList enforce_belt_arming (harmonic-forge#1843); -2: the
+        # downshift and gate-readiness sweep reminders (harmonic-forge#1777)
+        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 61)
 
 
 PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 30, SET_FILE: 29, OVERLAY_FILE: 3}
@@ -524,8 +526,14 @@ class Snapshot(unittest.TestCase):
             "commit": "82f28bf949c21de5bd4633c4c1d05a9c9387a95c",
             "path": ".claude/settings.json",
             "blob": "aaad559c5bc55725c3dc25a86f6bda683c00a321"})
-        self.assertEqual(len(self.snapshot["entries"]), 61)
-        self.assertEqual(len(self.snapshot["project_specific"]), 10)
+        # harmonic-forge#1777 (sticky-wicket PATCH after pass 2): a historical
+        # parity floor, hand-edited from origin/main's freeze, not re-frozen from
+        # live HRSE2 (#1307 AC4; precedent f61ac37). Removed: the downshift Stop
+        # entry and both transaction_log_context entries with their two
+        # project_specific items; added: the unguarded sweep entry as
+        # project_specific. Every other entry, lane-only guards included, stays.
+        self.assertEqual(len(self.snapshot["entries"]), 58)
+        self.assertEqual(len(self.snapshot["project_specific"]), 9)
 
     def test_every_snapshot_entry_is_in_the_set_or_named_project_specific(self):
         self.assertEqual(hs.snapshot_gaps(_effective(), self.snapshot), [])
@@ -884,7 +892,10 @@ class Overlay(_Tmp):
         # harmonic-forge#1770 one UserPromptSubmit row, prompt_marker, and
         # harmonic-forge#1776 two SessionStart rows, role_digest, and
         # harmonic-forge#1843 one PostToolUse row, enforce_belt_arming on CronList, after f61ac37;
-        # every other handler is f61ac37's.
+        # every other handler is f61ac37's. The fixture was edited by hand for
+        # harmonic-forge#1777: its gate-readiness sweep and downshift reminder
+        # rows and lane_only name were dropped with the hooks, so no frozen copy
+        # keeps a retired name.
         added = [t for t in _tuples(data) if "worktree_busy_guard.py" in t[2]
                  or "tmp_pressure_notice.py" in t[2] or "grant_reference.py" in t[2]
                  or "prompt_marker.py" in t[2] or "role_digest.py" in t[2]
@@ -1046,7 +1057,7 @@ class Overlay(_Tmp):
         proc = self.cli("build", "--set", str(SET_FILE))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(_named(json.loads(proc.stdout)) & SIX, SIX)
-        self.assertIn("53 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843
+        self.assertIn("51 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843; -2 core, harmonic-forge#1777
         self.assertIn(str(config), proc.stderr)
 
 
@@ -1084,6 +1095,32 @@ class Running(_Tmp):
         self.proc(20, ["claude"], {"LANE": "1"}, a)
         self.proc(21, ["claude"], {"LANE": "1"}, b)
         self.assertEqual([line.split()[0] for line in hs.running(self.tmp / "proc", a)], ["20"])
+
+
+# Spelled in two parts so AC2's `grep -rn` over tools/lane finds no retired name.
+_TXLOG = "transaction_log" + "_context"
+_DOWNSHIFT = "tier_downshift" + "_reminder"
+_SWEEP = "remind_gate_readiness" + "_sweep"
+
+
+class RetiredInjectors(unittest.TestCase):
+    """harmonic-forge#1777 AC1/AC2: the retired injectors are wired nowhere in forge."""
+
+    def _commands(self, data: dict) -> list[str]:
+        return [h.get("command") or "" for _e, _m, h in hs.handlers(data.get("hooks") or {})]
+
+    def test_forge_settings_wire_no_retired_injector(self):
+        settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        for script in (_TXLOG, _DOWNSHIFT):
+            with self.subTest(script=script):
+                self.assertEqual([c for c in self._commands(settings) if script in c], [])
+
+    def test_the_lane_set_wires_no_retired_injector(self):
+        for name, data in (("core", _set()), ("overlay", json.loads(OVERLAY_FILE.read_text(encoding="utf-8")))):
+            for script in (_DOWNSHIFT, _SWEEP):
+                with self.subTest(set=name, script=script):
+                    self.assertEqual([c for c in self._commands(data) if script in c], [])
+                    self.assertNotIn(f"{script}.py", data.get("lane_only") or [])
 
 
 if __name__ == "__main__":

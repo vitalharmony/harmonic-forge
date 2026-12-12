@@ -2,9 +2,8 @@
   "schema": 1,
   "source": {
     "repo": "vitalharmony/harmonic-forge",
-    "commit": "6b057f6b9f034523a732f42ef4ea3893185e228d",
     "path": ".claude/settings.json",
-    "blob": "e16f917fb11c97adcfa05518bda9e87b86ee8f64"
+    "blob": "fc484877447ffbfbf54eb81f43766ce9bec2615a"
   },
   "entries": [
     {
@@ -196,7 +195,19 @@
     {
       "event": "UserPromptSubmit",
       "matcher": null,
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/grant_reference.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
+    },
+    {
+      "event": "UserPromptSubmit",
+      "matcher": null,
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/surface_dry_run_failures.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
+    },
+    {
+      "event": "UserPromptSubmit",
+      "matcher": null,
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/prompt_marker.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 10
     },
     {
@@ -250,7 +261,7 @@
     {
       "event": "SessionStart",
       "matcher": "compact",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary recent:30 || true",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/role_digest.py\"",
       "timeout": 10
     },
     {
@@ -274,7 +285,13 @@
     {
       "event": "SessionStart",
       "matcher": "startup|resume|clear|fork",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary recent:30 || true",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/tmp_pressure_notice.py\"",
+      "timeout": 10
+    },
+    {
+      "event": "SessionStart",
+      "matcher": "startup|resume|clear|fork",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/role_digest.py\"",
       "timeout": 10
     },
     {
@@ -308,14 +325,14 @@
       "timeout": 25
     },
     {
-      "event": "Stop",
-      "matcher": null,
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tier_downshift_reminder.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "timeout": 25
+      "event": "PostToolUse",
+      "matcher": "CronCreate|CronDelete",
+      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "timeout": 10
     },
     {
       "event": "PostToolUse",
-      "matcher": "CronCreate|CronDelete",
+      "matcher": "CronList",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 10
     },
@@ -389,20 +406,8 @@
     },
     {
       "event": "SessionStart",
-      "matcher": "compact",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary recent:30 || true",
-      "reason": "harmonic-forge only: not in the Forge lane hook set, so it stays in forge's settings"
-    },
-    {
-      "event": "SessionStart",
       "matcher": "startup|resume|clear|fork",
       "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/report_red_main.py\"",
-      "reason": "harmonic-forge only: not in the Forge lane hook set, so it stays in forge's settings"
-    },
-    {
-      "event": "SessionStart",
-      "matcher": "startup|resume|clear|fork",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/transaction_log_context.py\"; [ -f \"$f\" ] && python3 \"$f\" --boundary recent:30 || true",
       "reason": "harmonic-forge only: not in the Forge lane hook set, so it stays in forge's settings"
     },
     {

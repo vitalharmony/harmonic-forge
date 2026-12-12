@@ -326,8 +326,16 @@ class LaunchNotice(unittest.TestCase):
         env = {"LANE": "1", "LANE_REFRESH_STATUS": "current", "LANE_REFRESH_TO": "a" * 40}
         with patch.object(notice, "_has_restart_task", return_value=False):
             text = notice.build_notice(env)
-        self.assertNotIn("mise run restart", text)
-        self.assertIn("checkout is current", text)
+        # harmonic-forge#1777 AC5: `current` adds no line, so the notice is empty.
+        self.assertIsNone(text)
+
+    def test_lane3_current_still_states_the_gate_line(self):
+        """harmonic-forge#1777 AC5: Lane 3 keeps its gate-report line for `current`."""
+        from unittest.mock import patch
+        env = {"LANE": "3", "LANE_REFRESH_STATUS": "current", "LANE_REFRESH_TO": "a" * 40}
+        with patch.object(notice, "_has_restart_task", return_value=False):
+            text = notice.build_notice(env)
+        self.assertEqual(text, "Gate report must state: worktree was current at launch.")
 
     def test_restart_probe_failure_drops_the_line(self):
         """F1483 TC3: a missing mise binary or a timeout never raises."""
@@ -338,7 +346,8 @@ class LaunchNotice(unittest.TestCase):
                  patch.object(notice.subprocess, "run", side_effect=error):
                 self.assertFalse(notice._has_restart_task())
                 text = notice.build_notice({"LANE": "1", "LANE_REFRESH_STATUS": "current"})
-                self.assertNotIn("mise run restart", text)
+                # harmonic-forge#1777: with no restart line, `current` leaves nothing.
+                self.assertIsNone(text)
 
     def test_restart_probe_asks_mise_for_the_task_with_a_short_timeout(self):
         """F1483: the probe's own exit decides, inside the hook's 10 s budget."""
@@ -391,7 +400,8 @@ class LaunchNotice(unittest.TestCase):
                         "PATH": f"{bindir}{os.pathsep}{env['PATH']}"})
             out = subprocess.run([sys.executable, str(HOOK)], env=env,
                                  capture_output=True, text=True, check=True).stdout
-        self.assertIn("Lane launcher: checkout is current", out)
+        # harmonic-forge#1777 AC5: `current` adds no launcher line.
+        self.assertNotIn("checkout is current", out)
         self.assertNotIn("mise run restart", out)
 
     def _repo_with_change(self, path: str) -> tuple[str, str, str]:
@@ -436,14 +446,16 @@ class LaunchNotice(unittest.TestCase):
         import json
         import os
         env = {k: v for k, v in os.environ.items() if not k.startswith("LANE")}
-        env.update({"LANE": "1", "LANE_REFRESH_STATUS": "current"})
+        env.update({"LANE": "1", "LANE_REFRESH_STATUS": "updated",
+                    "LANE_REFRESH_FROM": "a" * 40, "LANE_REFRESH_TO": "b" * 40})
         out = subprocess.run([sys.executable, str(HOOK)], env=env,
                              capture_output=True, text=True, check=True).stdout
         payload = json.loads(out)
         self.assertEqual(payload["hookSpecificOutput"]["hookEventName"], "SessionStart")
         # harmonic-forge#1483: the restart line depends on the cwd's tasks, so
-        # the JSON contract is checked on the line every Lane 1 notice carries.
-        self.assertIn("Lane launcher: checkout is current",
+        # the JSON contract is checked on the `updated` line, which carries no
+        # such dependency (harmonic-forge#1777: `current` has no line now).
+        self.assertIn("Lane launcher: checkout was behind and was updated",
                       payload["hookSpecificOutput"]["additionalContext"])
 
     def test_hook_is_silent_outside_a_lane(self):

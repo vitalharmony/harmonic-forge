@@ -1,7 +1,7 @@
 """harmonic-forge#1566: the four forge-root fallbacks read the launcher's
 resolution, never `~/harmonic-forge`.
 
-TC1: compaction_marker and tier_downshift_reminder name the configured root.
+TC1: compaction_marker names the configured root.
 check_receipt keeps its literal here; it moves to harmonic-forge#1630 (operator
 D29-D31, sticky-wicket REFORGE after preclose pass 2).
 TC3 (generated lane tasks) and TC5 (wrapper parity) are in
@@ -65,22 +65,12 @@ class TC1AdvisoryHooks(Fixture):
             paths = compaction_marker.corpus_for("1")
         self.assertTrue(paths and all(p.startswith(f"{self.forge}/") for p in paths), paths)
 
-    def test_tier_downshift_reads_worktrees_of_the_configured_root(self) -> None:
-        import tier_downshift_reminder as t  # noqa: PLC0415
-        self.declare(str(self.forge))
-        seen: list[str] = []
-        fake = mock.Mock(git_lines=lambda base, *a: seen.append(base) or [],
-                         is_impl_worktree=lambda p: False)
-        with mock.patch.dict(sys.modules, {"worktree_issue": fake}):
-            t._worktree_candidates(str(self.tmp), self.env)
-        self.assertIn(str(self.forge), seen)
-
     def test_an_unresolvable_root_falls_back_to_the_hook_checkout(self) -> None:
         env = {**self.env, "HARMONIC_FORGE_ROOT": "relative/not/absolute"}
         self.assertEqual(hook_forge_root.resolve(str(HERE / "x.py"), env), HERE.parents[1])
 
     def test_no_home_literal_remains(self) -> None:
-        for name in ("compaction_marker.py", "tier_downshift_reminder.py"):
+        for name in ("compaction_marker.py",):
             self.assertNotIn(LITERAL, (HERE / name).read_text(encoding="utf-8"), name)
 
 

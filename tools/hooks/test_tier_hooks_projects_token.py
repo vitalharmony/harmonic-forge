@@ -110,13 +110,6 @@ class TierHooksReadWithProjectsToken(Harness):
                         "vitalharmony/hrse", 2819, "1", run=model_tier_gate.timed_run, ttl=0, owner="vitalharmony")
                 self.assertEqual((tier, error), ("standard", None))
 
-    def test_downshift_reminder_reads_through_lookup_tier(self):
-        import tier_downshift_reminder  # noqa: PLC0415
-        self.assertIs(tier_downshift_reminder.tier_model_trigger_check.lookup_tier,
-                      tier_model_trigger_check.lookup_tier)
-        self.patch_env(self.lane_env("2"))
-        self.assertEqual(self._lookup()[0], "standard")
-
     def test_kenekted_read_never_carries_the_projects_token(self):
         env = self.lane_env("1", slot="harmonicarchitect")
         self.patch_env(env)

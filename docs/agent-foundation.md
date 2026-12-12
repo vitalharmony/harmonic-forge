@@ -37,7 +37,8 @@ that session had no directive entrypoint at all.
 | `rules/lane-tooling-reference.md` | Reference for `lane_state.py`'s derived states, moved out of `lane-shorthand.md` (harmonic-forge#909). Linked into no session. |
 
 The transaction-log view — recent commits on HEAD, rendered from git — is
-injected at session start; `mise run transaction-log` prints it on demand.
+read with `mise run transaction-log`; forge does not inject it at session
+start (harmonic-forge#1777).
 Read it for what other sessions have done that is not yet reflected
 elsewhere. There is no `transaction-log.md` (harmonic-forge#883).
 

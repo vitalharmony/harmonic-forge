@@ -8,9 +8,8 @@ full reasoning). Two-tier hierarchy instead of three: explicit override,
 else a default message.
 
 It no longer writes a transaction log (harmonic-forge#883): the view is
-rendered from git when it is read (`mise run transaction-log`, and the
-SessionStart hook `tools/hooks/transaction_log_context.py`), so a commit has
-nothing to append and a push has nothing to clear.
+rendered from git when it is read (`mise run transaction-log`), so a commit
+has nothing to append and a push has nothing to clear.
 """
 
 import argparse
