@@ -6314,6 +6314,39 @@ class SleepOrNudgeTests(unittest.TestCase):
                 self.now = self.T0
                 self.assertFalse(self.run_sleep(since=self.T0, path_of=path_of))
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode-000 file")
+    def test_a_real_mode_000_file_never_wakes(self):
+        """Preclose pass 1, S1: `stat` succeeds on a mode-000 file, so the
+        file must be read before its mtime counts."""
+        self._write("1", self.T0 + 50)
+        path = self.path_of("1")
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o600)
+        self.assertFalse(self.run_sleep())
+        self.assertEqual(sum(self.slept), 300)
+
+    def test_a_file_that_is_not_a_json_object_never_wakes(self):
+        for body in ("not json", "[1]", ""):
+            with self.subTest(body=body):
+                self.now = self.T0
+                path = self.path_of("1")
+                path.write_text(body)
+                os.utime(path, (self.T0 + 50, self.T0 + 50))
+                self.assertFalse(self.run_sleep(since=self.T0))
+
+    def test_a_file_future_dated_at_sleep_start_never_wakes_until_rewritten(self):
+        """Preclose pass 1, S2: wall time catching up with a pre-existing
+        future mtime is not a new action; a later write still is."""
+        self._write("1", self.T0 + 40)
+        self.assertFalse(self.run_sleep())
+        self.assertEqual(sum(self.slept), 300)
+        self.slept.clear()
+        self._write("1", self.T0 + 2000)
+        poll = self.now
+        self.writes.append((poll + 50, "1"))
+        self.assertTrue(self.run_sleep(since=poll))
+        self.assertEqual(sum(self.slept), 50)
+
     def test_the_total_slept_never_exceeds_seconds(self):
         for seconds in (1, 4, 5, 7, 29, 31, 299, 300):
             with self.subTest(seconds=seconds):

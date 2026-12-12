@@ -3042,6 +3042,27 @@ def _sleep_or_nudge(
         sleeper(seconds)
         return False
     path_of = path_of or _afk_toggle.last_action_path
+
+    def action_mtime(digit: str) -> float | None:
+        """The file's mtime when it is a regular file holding a JSON object the
+        posting tool wrote, else `None` (no action). Preclose pass 1, S1: `stat`
+        alone succeeds on a mode-000 or garbage file, so the file is read."""
+        try:
+            path = path_of(digit)
+            info = path.stat()
+            if not _stat.S_ISREG(info.st_mode):
+                return None
+            if not isinstance(json.loads(path.read_text(encoding="utf-8")), dict):
+                return None
+            return info.st_mtime
+        except Exception:  # noqa: BLE001 -- no file, unreadable, not JSON, no HOME
+            return None
+
+    # Preclose pass 1, S2: a file already dated past this sleep's start is
+    # future-dated, and stays no action until it is written again.
+    started = clock()
+    future = {d: m for d in digits
+              if (m := action_mtime(d)) is not None and m > started}
     remaining = seconds
     while remaining > 0:
         step = min(check_s, remaining)
@@ -3051,11 +3072,10 @@ def _sleep_or_nudge(
         if now < floor_until:
             continue
         for digit in digits:
-            try:
-                info = path_of(digit).stat()
-            except Exception:  # noqa: BLE001 -- no file, unreadable, no HOME
+            mtime = action_mtime(digit)
+            if mtime is None or future.get(digit) == mtime:
                 continue
-            if _stat.S_ISREG(info.st_mode) and since < info.st_mtime <= now:
+            if since < mtime <= now:
                 return True
     return False
 
