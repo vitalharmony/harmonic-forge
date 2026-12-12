@@ -347,7 +347,7 @@ def closed_marked(repo: str, issue: int, *, base_dir: Path | None = None,
     path = _candidate_path(base_dir or DEFAULT_CANDIDATES_DIR, repo, issue)
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return False
     return isinstance(entry, dict) and _recently_closed(entry, now or datetime.now(UTC))
 
