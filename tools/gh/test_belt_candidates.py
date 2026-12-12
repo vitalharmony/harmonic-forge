@@ -212,6 +212,14 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
             )
             self.assertEqual(result, {("vitalharmony/hrse", 2)})
 
+    def test_closed_marked_is_false_for_a_file_with_invalid_utf8(self):
+        """harmonic-forge#1845: invalid UTF-8 reads as not closed-marked
+        (carry forward), the same as an unreadable file or invalid JSON."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bc._candidate_path(base, "vitalharmony/hrse", 1600).write_bytes(b"\xff")
+            self.assertIs(bc.closed_marked("vitalharmony/hrse", 1600, base_dir=base), False)
+
     def test_an_empty_or_missing_directory_returns_empty_set(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "does-not-exist-yet"
