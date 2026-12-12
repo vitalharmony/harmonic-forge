@@ -13,6 +13,7 @@ import sys
 import subprocess
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -6326,7 +6327,15 @@ class SleepOrNudgeTests(unittest.TestCase):
         """Preclose pass 2, P1: a named pipe with no writer must not block."""
         baseline = self.baseline()
         os.mkfifo(self.path_of("1"))
-        self.assertFalse(self.run_sleep(baseline=baseline))
+        got = []
+        # A blocking open would hang here, so the case runs in a thread and a
+        # hang fails the test instead of the suite (pitch change 2).
+        worker = threading.Thread(target=lambda: got.append(self.run_sleep(baseline=baseline)),
+                                  daemon=True)
+        worker.start()
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive(), "the FIFO read blocked")
+        self.assertEqual(got, [False])
         self.assertEqual(sum(self.slept), 300)
 
     def test_a_fifo_holding_a_json_object_never_wakes(self):
@@ -6372,6 +6381,74 @@ class SleepOrNudgeTests(unittest.TestCase):
                 self.assertFalse(self.run_sleep(seconds=seconds))
                 self.assertEqual(sum(self.slept), seconds)
                 self.assertTrue(all(0 < s <= 5 for s in self.slept))
+
+
+class NudgeMainLoopTests(unittest.TestCase):
+    """harmonic-forge#1890 pitch change 1: `main()` records the baseline at the
+    poll's start and sleeps through `_sleep_or_nudge`, so a post that lands
+    during the poll wakes the sleep at the floor. Reuses the line-filter
+    suite's `main()` harness; the sleep runs the real `_sleep_or_nudge` with
+    a fake clock and sleeper, then stops the loop."""
+
+    def setUp(self):
+        import test_watch_lane_posts_line_filter as lf
+        if watch_lane_posts._afk_toggle is None:
+            self.skipTest("afk_toggle did not import")
+        self.lf = lf
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.files = tmp
+        self.woke = []
+
+    def path_of(self, digit):
+        return self.files / f"last_action-{digit}.json"
+
+    def _spy(self, seconds, digits, baseline, floor_until, **kw):
+        now = [watch_lane_posts._monotonic()]
+
+        def sleeper(s):
+            now[0] += s
+
+        self.woke.append(watch_lane_posts._real_sleep_or_nudge(
+            seconds, digits, baseline, floor_until,
+            clock=lambda: now[0], sleeper=sleeper))
+        raise self.lf.MainLoopWiring._Slept()
+
+    def _plain_sleep(self, seconds):
+        if seconds == 300:
+            raise self.lf.MainLoopWiring._Slept()
+
+    def _run(self, write_during_poll):
+        def queue_effect(kw):
+            if write_during_poll:
+                for digit in "123":
+                    self.path_of(digit).write_text('{"lane": "%s", "at": 1}' % digit)
+            return {}, [], {self.lf.REPO}
+
+        harness = self.lf.MainLoopWiring("run")
+        harness.setUp()
+        self.addCleanup(harness.doCleanups)
+        extra = (
+            patch.object(watch_lane_posts._afk_toggle, "last_action_path", side_effect=self.path_of),
+            patch.object(watch_lane_posts, "_real_sleep_or_nudge",
+                         watch_lane_posts._sleep_or_nudge, create=True),
+            patch.object(watch_lane_posts, "_sleep_or_nudge", side_effect=self._spy),
+            # After the harness's own patch, so this one wins: one 300s sleep.
+            patch.object(watch_lane_posts, "sleep_before_next_poll", return_value=300),
+            # A plain 300s sleep in place of the nudge ends the loop too, so the
+            # test fails on `woke` instead of looping (kill check R12).
+            patch.object(watch_lane_posts.time, "sleep", side_effect=self._plain_sleep),
+        )
+        outcome, _out, err = harness._run(queue_effect=queue_effect, extra=extra)
+        self.assertEqual(outcome, "kept-polling", err)
+
+    def test_a_post_during_the_poll_wakes_the_sleep(self):
+        self._run(write_during_poll=True)
+        self.assertEqual(self.woke, [True])
+
+    def test_no_post_sleeps_the_full_interval(self):
+        self._run(write_during_poll=False)
+        self.assertEqual(self.woke, [False])
 
 
 if __name__ == "__main__":
