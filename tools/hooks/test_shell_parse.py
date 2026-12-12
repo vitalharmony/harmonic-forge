@@ -202,12 +202,6 @@ from shell_parse import command_segments  # noqa: E402
 
 
 class BashWordsTests(unittest.TestCase):
-    def test_ac1_a_mid_word_hash_stays_in_the_word(self):
-        self.assertEqual(command_segments("gh issue close 12 --comment done#now"),
-                         [["gh", "issue", "close", "12", "--comment", "done#now"]])
-        self.assertEqual(command_segments("git commit -m done#now"),
-                         [["git", "commit", "-m", "done#now"]])
-
     def test_a_raising_tail_falls_back_to_mains_reading(self):
         """harmonic-forge#1840 two-pass sticky-wicket PATCH (Q3): a kept
         mid-word `#` tail shlex cannot lex never raises where main parsed;
@@ -217,28 +211,6 @@ class BashWordsTests(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 segments = command_segments(cmd)
                 self.assertEqual(segments[0][:3], ["gh", "pr", "merge"])
-
-    def test_command_segments_equal_plain_words(self):
-        # TC6 (test_consent_ticket) proves plain_words equals bash on this
-        # corpus, so equality with plain_words is the bash check by composition.
-        import random
-
-        import consent_ticket
-        from test_consent_ticket import _ALPHABET, _FIXED
-        rng = random.Random(1840)
-        corpus = list(_FIXED) + ["".join(rng.choice(_ALPHABET) for _ in range(rng.randint(1, 14)))
-                                 for _ in range(20000)]
-        accepted = 0
-        for s in corpus:
-            command = f"dump {s} END"
-            parsed = consent_ticket.plain_words(command)
-            if parsed is None:
-                continue
-            accepted += 1
-            self.assertEqual(command_segments(command), parsed, repr(s))
-        self.assertGreaterEqual(accepted, 1000)
-        for s in ("done#now", '";"', '"&"'):
-            self.assertIsNotNone(consent_ticket.plain_words(f"dump {s} END"), s)
 
     def test_ac2_a_quoted_separator_never_splits(self):
         (item,) = simple_commands("find . -exec rm {} ';'")
@@ -274,16 +246,21 @@ class BashWordsTests(unittest.TestCase):
         (item,) = simple_commands("echo a\x00b ';'")
         self.assertEqual(item.argv, ["echo", "a\x00b", ";"])
 
-    def test_comments_are_bashs(self):
+    def test_comments_are_mains(self):
+        """harmonic-forge#1840 re-scope (AC1 deferred): `#` is shlex's commenter,
+        as on main, and a quote inside a comment never opens a quote that
+        swallows the next line's separators (pass 1, Mechanism A)."""
         import block_irreversible_ops
         self.assertTrue(block_irreversible_ops.find_concerns("git clean -fdx # it's fine"))
         segments = command_segments("true # don't\ngh pr merge 5 --repo o/r --admin # won't")
-        self.assertIn(["gh", "pr", "merge", "5", "--repo", "o/r", "--admin"], segments)
-        self.assertEqual(command_segments("echo a # '('\necho ';' x"), [["echo", "a"], ["echo", ";", "x"]])
-        self.assertEqual(command_segments("printf x a#b # c"), [["printf", "x", "a#b"]])
+        self.assertEqual(segments, [["true", "gh", "pr", "merge", "5", "--repo", "o/r", "--admin"]])
+        self.assertEqual(command_segments("echo a # '('\necho ';' x"), [["echo", "a", "echo", ";", "x"]])
+        self.assertEqual(command_segments("printf x a#b # c"), [["printf", "x", "a"]])
+        self.assertEqual(command_segments("echo a # \"x\ngit push ; rm y"),
+                         [["echo", "a", "git", "push"], ["rm", "y"]])
 
-    def test_a_line_continuation_is_deleted(self):
-        self.assertEqual(command_segments("git \\\n clean -fdx"), [["git", "clean", "-fdx"]])
+    def test_a_line_continuation_reads_as_mains(self):
+        self.assertEqual(command_segments("git \\\n clean -fdx"), [["git"], ["clean", "-fdx"]])
 
 
 if __name__ == "__main__":

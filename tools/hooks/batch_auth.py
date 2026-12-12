@@ -1508,8 +1508,11 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
             # so no prefix (`X=v`, `env -i`, `command`, `nohup`) that can change
             # the merge's environment reaches a bound merge. The two
             # house-mandated account wrappers keep their fixed shapes:
-            # `gha <acct> pr …` and `gh-as <acct> gh pr …`.
+            # `gha <acct> pr …` and `gh-as <acct> gh pr …`. Post-verdict P2: no
+            # `=` anywhere either, as before, so `gha vh=+ pr …` (an account the
+            # wrapper rejects) asks as it did on main.
             plain = (_PLAIN_COMMAND_RE.fullmatch(command) and command.split() == tokens
+                     and "=" not in command
                      and (tokens[:1] == ["gh"]
                           or (tokens[:1] == ["gha"] and tokens[2:3] == ["pr"])
                           or (tokens[:1] == ["gh-as"] and tokens[2:4] == ["gh", "pr"])))

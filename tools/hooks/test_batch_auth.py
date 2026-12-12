@@ -800,6 +800,14 @@ class DecideCiGuardTests(StateFixture):
         # Control: the bare bound form still allows.
         self.assertEqual(ba.decide(tail, state_path=self.state_path)[0], "allow")
 
+    def test_an_equals_sign_anywhere_asks_as_on_main(self):
+        """harmonic-forge#1840 post-verdict P2: the shared plain-word set admits
+        `=`, so the plain test refuses it by name; `gha vh=+ pr …` (an account
+        the wrapper rejects) asks, as it did on main."""
+        self._grant()
+        command = f"gha vh=+ pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit {JUDGED}"
+        self.assertEqual(ba.decide(command, state_path=self.state_path)[0], "ask")
+
     def test_a_hidden_tail_after_a_mid_word_hash_asks(self):
         """harmonic-forge#1814 TC12 (guard): the BATCH allow path is not exposed to
         the shlex/bash `#` divergence; a separator or `#` asks, never allows."""

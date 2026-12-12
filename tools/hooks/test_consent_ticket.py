@@ -516,51 +516,14 @@ class PlainWordsMintAndSpend(unittest.TestCase):
         self.assertEqual(self.run_gate("ask", command=command), "ask")
         self.assertIsNone(self.shim({"LANE": "1"}, argv=argv))
 
-    def test_tc2_a_repo_after_a_mid_word_hash_mints_bashs_argv(self):
-        # harmonic-forge#1840: both readings keep `done#now` and bind `-R`, so the
-        # keys agree and the minted argv is bash's
-        # (`[issue][close][12][--comment][done#now][-R][vitalharmony/hrse]`).
+    def test_tc2_a_repo_the_shlex_reading_hides_mints_nothing(self):
+        # Key-agreement guard: shlex reads `-R` as part of the comment (repo None),
+        # plain_words binds vitalharmony/hrse, so the keys disagree.
         import batch_gate
         command = "gh issue close 12 --comment done#now -R vitalharmony/hrse"
-        argv = ("issue", "close", "12", "--comment", "done#now", "-R", REPO)
-        self.assertEqual(ct.targets(command), [(REPO, 12, "issue", argv)])
+        self.assertEqual(ct.targets(command), [])
         os.environ["LANE"] = "1"
-        self.assertIsNone(batch_gate._unmintable(command))
-
-    def test_tc2_the_guard_refuses_an_injected_divergence(self):
-        # Step 7b (ii): no natural divergence survives inside plain_words' grammar,
-        # so the guard is checked against the pre-#1840 reader (default
-        # `commenters`, no pre-pass), which cuts `done#now` at the `#`.
-        import shlex
-
-        import batch_auth
-        import batch_gate
-        import shell_parse
-
-        def pre_1840(command):
-            lexer = shlex.shlex(shell_parse.mask_heredoc_bodies(command), posix=True,
-                                punctuation_chars=";&|()\n")
-            lexer.whitespace_split = True
-            lexer.whitespace = lexer.whitespace.replace("\n", "")
-            segments = [[]]
-            for token in lexer:
-                if token and all(char in ";&|()\n" for char in token):
-                    if segments[-1]:
-                        segments.append([])
-                else:
-                    segments[-1].append(token)
-            return [segment for segment in segments if segment]
-
-        os.environ["LANE"] = "1"
-        with mock.patch.object(batch_auth, "command_segments", pre_1840):
-            # The key check refuses the first (the old reading binds no repo); the
-            # per-target word check refuses the second (the keys agree, the words
-            # `done` and `done#now` do not).
-            for command in ("gh issue close 12 --comment done#now -R vitalharmony/hrse",
-                            "gh issue close 12 -R vitalharmony/hrse --comment done#now"):
-                with self.subTest(command=command):
-                    self.assertEqual(ct.targets(command), [])
-                    self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+        self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
 
     def test_tc4_an_unparseable_cluster_is_refused_with_no_retype(self):
         out = self.shim({"LANE": "1"}, argv=("pr", "merge", "7", "-R", REPO, "-sdq"))
@@ -582,52 +545,47 @@ class PlainWordsMintAndSpend(unittest.TestCase):
         os.environ["LANE"] = "1"
         self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
 
-    def test_tc11_a_merge_after_a_hash_word_is_read_and_mints(self):
-        # harmonic-forge#1840: both readings see bash's two commands
-        # (`[issue][close][1][-R][o/rr][--comment][a#b]`, `[pr][merge][6][-R][o/rr][--squash]`),
-        # so the ask describes both and each mints its own ticket.
+    def test_tc11_a_tail_the_shlex_reading_swallows_mints_nothing(self):
+        # shlex swallows the merge into the close's comment, so the ask describes
+        # one close; no ticket may be minted for merge 6.
         import batch_gate
         command = "gh issue close 1 -R o/rr --comment a#b; gh pr merge 6 -R o/rr --squash"
-        close = ("issue", "close", "1", "-R", "o/rr", "--comment", "a#b")
-        merge = ("pr", "merge", "6", "-R", "o/rr", "--squash")
-        self.assertEqual(ct.closes_and_merges(command), 2)
-        self.assertEqual(ct.targets(command), [("o/rr", 1, "issue", close), ("o/rr", 6, "pr", merge)])
+        self.assertEqual(ct.targets(command), [])
         os.environ["LANE"] = "1"
-        self.assertIsNone(batch_gate._unmintable(command))
-        self.assertEqual(self.run_gate("ask", command=command), "ask")
-        self.assertTrue(ct.spend("o/rr", 6, "pr", merge, root=self.root))
+        self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+        self.assertEqual(self.run_gate("ask", command=command), "deny")
+        self.assertFalse(ct.spend("o/rr", 6, "pr", ("pr", "merge", "6", "-R", "o/rr", "--squash"),
+                                  root=self.root))
+        self.assertEqual(list(self.root.iterdir()), [])
 
-    def test_tc11b_a_repeated_key_after_a_hash_word_mints_once_per_command(self):
-        # harmonic-forge#1840: both readings see bash's two commands of one key
-        # (bash: `...[--subject][a#b]` then `...[--admin][--merge]`; `...[--comment][a#b]`
-        # then `...[--reason][not_planned]`), so the count agrees and each mints.
+    def test_tc11b_a_hidden_tail_repeating_a_bound_key_mints_nothing(self):
+        # Q12 amendment: keys are compared by count. shlex sees one merge of 6
+        # (the tail is in the subject); plain_words sees two, so the second
+        # merge's argv, which the ask never describes, must not mint.
         import batch_gate
         os.environ["LANE"] = "1"
-        for command, kind, number, words in (
-                ("gh pr merge 6 -R o/rr --subject a#b; gh pr merge 6 -R o/rr --admin --merge", "pr", 6,
-                 (("pr", "merge", "6", "-R", "o/rr", "--subject", "a#b"),
-                  ("pr", "merge", "6", "-R", "o/rr", "--admin", "--merge"))),
-                ("gh issue close 1 -R o/rr --comment a#b; gh issue close 1 -R o/rr --reason not_planned",
-                 "issue", 1,
-                 (("issue", "close", "1", "-R", "o/rr", "--comment", "a#b"),
-                  ("issue", "close", "1", "-R", "o/rr", "--reason", "not_planned")))):
+        for command in ("gh pr merge 6 -R o/rr --subject a#b; gh pr merge 6 -R o/rr --admin --merge",
+                        "gh issue close 1 -R o/rr --comment a#b; gh issue close 1 -R o/rr --reason not_planned"):
             with self.subTest(command=command):
-                self.assertEqual(ct.closes_and_merges(command), 2)
-                self.assertEqual(ct.targets(command), [("o/rr", number, kind, w) for w in words])
-                self.assertIsNone(batch_gate._unmintable(command))
+                self.assertEqual(ct.closes_and_merges(command), 1)
+                self.assertEqual(ct.targets(command), [])
+                self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+                self.assertEqual(self.run_gate("ask", command=command), "deny")
+                self.assertEqual(list(self.root.iterdir()), [])
 
-    def test_pass1_k10_two_same_key_merges_each_match_their_own_segment(self):
-        # harmonic-forge#1840: bash reads two merges of 6 (`--subject a#b`, then
-        # `--subject a`); both readings agree, each target's words equal exactly
-        # one shlex segment's, and each segment is matched once.
+    def test_pass1_k10_a_hidden_same_word_duplicate_mints_nothing(self):
+        # Kill check k10: shlex sees one merge of 6 (`--subject a`, the tail is
+        # a comment); plain_words sees two whose words both match that one shlex
+        # segment (`a#b` by its allowed `#` tail, `a` exactly). Each shlex
+        # segment may be matched once and the key counted, so it mints nothing.
         import batch_gate
         command = "gh pr merge 6 -R o/rr --subject a#b; gh pr merge 6 -R o/rr --subject a"
-        self.assertEqual(ct.closes_and_merges(command), 2)
-        self.assertEqual(ct.targets(command), [
-            ("o/rr", 6, "pr", ("pr", "merge", "6", "-R", "o/rr", "--subject", "a#b")),
-            ("o/rr", 6, "pr", ("pr", "merge", "6", "-R", "o/rr", "--subject", "a"))])
+        self.assertEqual(ct.closes_and_merges(command), 1)
+        self.assertEqual(ct.targets(command), [])
         os.environ["LANE"] = "1"
-        self.assertIsNone(batch_gate._unmintable(command))
+        self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+        self.assertEqual(self.run_gate("ask", command=command), "deny")
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_pass1_s1_a_nested_shell_decoy_the_hook_unwraps_mints_nothing(self):
         # Preclose pass 1, survivor 1: the shlex reading unwraps the nested shell
@@ -675,22 +633,20 @@ class PlainWordsMintAndSpend(unittest.TestCase):
         self.assertEqual(self.run_gate("ask", command=command), "ask")
         self.assertEqual([p.name.rsplit("_", 1)[0] for p in self.root.iterdir()], ["o__rr_7_issue"])
 
-    def test_pass1_s2_a_word_after_a_mid_word_hash_mints_bashs_argv(self):
-        # harmonic-forge#1840: the shlex reading now keeps `fix-issue#12` and
-        # `-d`, as bash does (`...[-t][fix-issue#12][-d]`), so the ask sees `-d`
-        # and the words agree exactly.
+    def test_pass1_s2_a_word_after_a_mid_word_hash_mints_nothing(self):
+        # Preclose pass 1, survivor 2 (operator ruling Q21): the shlex reading
+        # ends at `-t fix-issue`, so the ask never sees `-d`; plain_words mints
+        # it. The keys agree, so only the per-target word comparison refuses.
         import batch_gate
         command = "gh pr merge 6 -R o/rr --squash -t fix-issue#12 -d"
-        argv = ("pr", "merge", "6", "-R", "o/rr", "--squash", "-t", "fix-issue#12", "-d")
-        self.assertEqual(ct.targets(command), [("o/rr", 6, "pr", argv)])
+        self.assertEqual(ct.targets(command), [])
         os.environ["LANE"] = "1"
-        self.assertIsNone(batch_gate._unmintable(command))
-        self.assertEqual(self.run_gate("ask", command=command), "ask")
-        self.assertEqual([p.name.rsplit("_", 1)[0] for p in self.root.iterdir()], ["o__rr_6_pr"])
+        self.assertEqual(batch_gate._unmintable(command), batch_gate.DENY_UNMINTABLE)
+        self.assertEqual(self.run_gate("ask", command=command), "deny")
+        self.assertEqual(list(self.root.iterdir()), [])
 
-    def test_pass1_s2_a_hash_in_the_final_word_mints_bashs_argv(self):
-        # harmonic-forge#1840: both readings keep `done#now` (bash:
-        # `...[--comment][done#now]`), so the words are equal, with no tail allowance.
+    def test_pass1_s2_a_hash_tail_on_the_final_word_still_mints(self):
+        # Q21: the one difference allowed is a `#…` tail on the final word.
         command = "gh issue close 7 -R o/rr --comment done#now"
         argv = ("issue", "close", "7", "-R", "o/rr", "--comment", "done#now")
         self.assertEqual(ct.targets(command), [("o/rr", 7, "issue", argv)])
@@ -790,10 +746,16 @@ class PlainWordsMatchBash(unittest.TestCase):
         self.assertGreaterEqual(minted, 1000)
         self.assertEqual(by_string['";"'][-1], ";")
         self.assertEqual(by_string['"&"'][-1], "&")
-        for s in ("done#now", "'it''s'", "a''b", '";"', '"&"'):
+        for s in ("done#now", "'it''s'", "a''b"):
             self.assertTrue(ct.targets(f"gh issue close 12 -R {REPO} --comment {s}"), s)
         for s in ("x=~/y", "{a,b}", "a*", '"a\\b"', '"a$b"', "#a", "done\\\nnow"):
             self.assertEqual(ct.targets(f"gh issue close 12 -R {REPO} --comment {s}"), [], repr(s))
+        # harmonic-forge#1840 AC2: a quoted separator no longer splits the shlex
+        # reading, so both readings agree and the ticket carries bash's word.
+        for s, word in (('";"', ";"), ('"&"', "&")):
+            found = ct.targets(f"gh issue close 12 -R {REPO} --comment {s}")
+            self.assertEqual([list(found[0][3])], [by_string[s]], repr(s))
+            self.assertEqual(found[0][3][-1], word)
 
 
 if __name__ == "__main__":

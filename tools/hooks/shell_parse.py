@@ -61,10 +61,9 @@ def mask_heredoc_bodies(command: str) -> str:
 
 
 _MASKED = ";&|()\n"
-_COMMENT_BOUNDARY = frozenset(" \t\n;&|()<>")
 
 
-def _mask_quoted_punctuation(text: str, *, delete: bool = True) -> tuple[str, list[str]]:
+def _mask_quoted_punctuation(text: str, *, comments: bool) -> tuple[str, list[str]]:
     """`text` with every quoted or escaped character from `;&|()\\n` replaced by
     `\\x00`, and the replaced characters in order (harmonic-forge#1840).
 
@@ -73,41 +72,34 @@ def _mask_quoted_punctuation(text: str, *, delete: bool = True) -> tuple[str, li
     back from the list. A `\\x00` already in the text goes on the list as
     itself. The scan mirrors `shlex` posix quoting (single quotes literal; in
     double quotes `\\` escapes only `"` and `\\`; unquoted `\\` escapes the
-    next character) and does two things bash does that `shlex` cannot: an
-    unquoted word-initial `#` drops the text up to the next newline (bash
-    manual §3.1.3), and outside single quotes a backslash-newline is deleted.
-    An unbalanced quote ends the scan in its quote; the lexer then raises.
+    next character) and deletes nothing, so the lexer reads the same quotes,
+    escapes and line continuations main's did.
 
-    `delete=False` turns both deletions off and keeps every character
-    (harmonic-forge#1840 sticky-wicket PATCH): the scan has no `${...}`,
-    `$(...)`, backtick or `$'...'` state, so a `#` it reads as a comment
-    start may be text bash runs. `simple_commands` over-reads instead, which
-    fails closed."""
+    `comments=True` mirrors the caller's own `shlex` commenter, not bash: an
+    unquoted, unescaped `#` anywhere copies the text up to the next newline
+    through unmasked, exactly as main's lexer then drops it. The
+    re-scope after two preclose passes (operator, 2026-12-12) left bash's
+    reading of a mid-word `#` (AC1) to a follow-up."""
     out: list[str] = []
     saved: list[str] = []
     state = "out"
-    boundary = True  # the last character kept ends a word unquoted
     index = 0
     while index < len(text):
         char = text[index]
         nxt = text[index + 1] if index + 1 < len(text) else ""
         quoted = state != "out"
         if state == "out":
-            if delete and char == "\\" and nxt == "\n":
-                index += 2
-                continue
-            if delete and char == "#" and boundary:
+            if comments and char == "#":
                 newline = text.find("\n", index)
-                index = len(text) if newline == -1 else newline
+                stop = len(text) if newline == -1 else newline
+                out.append(text[index:stop])
+                index = stop
                 continue
-            if not delete and char == "\\" and nxt == "\n":
-                # Two-pass sticky-wicket PATCH (Q1, Q2): with no deletion an
-                # unquoted backslash-newline passes through unmasked, so the
-                # lexer reads it exactly as main's did.
-                out.append(char)
-                out.append(nxt)
+            if char == "\\" and nxt == "\n":
+                # An unquoted line continuation passes through unmasked, so
+                # the lexer reads it exactly as main's did.
+                out.append(char + nxt)
                 index += 2
-                boundary = True
                 continue
             if char in "'\"":
                 state = "single" if char == "'" else "double"
@@ -115,14 +107,10 @@ def _mask_quoted_punctuation(text: str, *, delete: bool = True) -> tuple[str, li
                 out.append(char)
                 char, quoted = nxt, True
                 index += 1
-            boundary = not quoted and char in _COMMENT_BOUNDARY
         elif state == "single":
             if char == "'":
                 state = "out"
         else:
-            if delete and char == "\\" and nxt == "\n":
-                index += 2
-                continue
             if char == "\\" and nxt in ('"', "\\"):
                 out.append(char)
                 char = nxt
@@ -141,21 +129,19 @@ def _mask_quoted_punctuation(text: str, *, delete: bool = True) -> tuple[str, li
 def command_segments(command: str) -> list[list[str]]:
     """Split shell control operators and bare newlines while retaining quoted text.
 
-    harmonic-forge#1840: the words are bash's for a mid-word `#` and a quoted or
-    escaped separator, which never splits a segment.
+    harmonic-forge#1840: a quoted or escaped separator never splits a segment.
+    `#` keeps shlex's commenter, as on main (AC1 deferred by the re-scope).
 
-    Two-pass sticky-wicket PATCH (Q3): where that reading raises, the result
-    is main's reading (shlex's own `#` commenter, no pre-pass), so this never
-    raises on text main parsed; seven callers allow on `ValueError`. Residual:
-    for such input AC1 holds only as far as main's reading does."""
+    Two-pass sticky-wicket PATCH (Q3): where the masked reading raises, the
+    result is main's reading, so this never raises on text main parsed; seven
+    callers allow on `ValueError`."""
     punctuation = ";&|()\n"
     try:
-        lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command))
+        lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command), comments=True)
         restore = iter(saved)
         lexer = shlex.shlex(lexed, posix=True, punctuation_chars=punctuation)
         lexer.whitespace_split = True
         lexer.whitespace = lexer.whitespace.replace("\n", "")
-        lexer.commenters = ""
         segments: list[list[str]] = [[]]
         for token in lexer:
             if token and all(char in punctuation for char in token):
@@ -424,17 +410,16 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
     # harmonic-forge#1840: the lexer reads the masked text, so a quoted or
     # escaped `;&|()\n` is a word character and the operator test below sees
     # only unquoted punctuation; `_proven_descriptor` reads the same text.
-    # No deletion here (sticky-wicket PATCH): a misread `#` must over-read,
-    # never drop a command bash runs.
-    lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command), delete=False)
+    # `#` is an ordinary character here, as on main, so the pre-pass does not
+    # mirror a commenter.
+    lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command), comments=False)
     restore = iter(saved)
     lexer = shlex.shlex(lexed, posix=True, punctuation_chars=_SIMPLE_PUNCTUATION)
     lexer.whitespace_split = True
     lexer.whitespace = lexer.whitespace.replace("\n", "")
     # shlex starts a comment at `#` even mid-word and swallows the newline
     # after it, joining the next line's command to this one; bash does
-    # neither. `#` stays an ordinary character here (harmonic-forge#1289 pass 1),
-    # and the pre-pass is told not to drop comments (harmonic-forge#1840).
+    # neither. `#` stays an ordinary character here (harmonic-forge#1289 pass 1).
     lexer.commenters = ""
     items: list[tuple[str, str]] = []
     #: harmonic-forge#1461 (sticky-wicket PATCH, epoch 3): indices into `items`
