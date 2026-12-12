@@ -1081,11 +1081,14 @@ class TestExamples(unittest.TestCase):
     def test_a_precheck_match_resolving_to_another_class_refuses(self):
         # Preclose pass 1, S3 (AC2): kill_check `waive` raised above `run`'s
         # class makes resolve_mode send `run`'s real-run example to `waive`.
+        # The raised mode declares provenance, which an irreversible mode
+        # needs (harmonic-forge#1293), so the example check is what refuses.
         old = 'class = "shared-state"\n  gap = "writes a waived kill-check receipt"'
+        new = 'class = "irreversible"\n  provenance = "no-body"\n  gap = "writes a waived kill-check receipt"'
         with self.assertRaisesRegex(effects.RegistryError,
                                     r"tools/gh/kill_check\.py \(run\): match example \['run', '--issue', '1'\] "
                                     r"resolves to 'waive' \(irreversible\)"):
-            live_copy(old, old.replace("shared-state", "irreversible"))
+            live_copy(old, new)
 
     def test_validate_refuses_a_missing_example(self):
         # Preclose pass 1, S3: `effects.py validate` reports examples_missing.
