@@ -32,6 +32,16 @@ class ThreadShapeTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(watch_lane_posts._end_tick_reads)
         self.addCleanup(watch_lane_posts._ISSUE_COMMENTS.clear)
+        # harmonic-forge#1831: the hold streak survives ticks, so no test inherits one
+        watch_lane_posts._SHORT_STREAK.clear()
+        watch_lane_posts._SHORT_ANNOUNCED.clear()
+        self.addCleanup(watch_lane_posts._SHORT_STREAK.clear)
+        self.addCleanup(watch_lane_posts._SHORT_ANNOUNCED.clear)
+        # harmonic-forge#1831 reforge: no store unless a test loads one (a belt's `_main`
+        # sets it), and none leaks out of a test that does.
+        held_path = mock.patch.object(watch_lane_posts, "_SHORT_ANNOUNCED_PATH", None)
+        held_path.start()
+        self.addCleanup(held_path.stop)
         self.paths = []
 
     def thread(self, count, pages, *, issue_status=200):
@@ -150,12 +160,13 @@ class ThreadShapeTests(unittest.TestCase):
             return Response(200, json.dumps({"state": "open", "labels": [], "milestone": None,
                                              "comments": 5}), False)
         watch_lane_posts._reset_tick_reads()
-        err = io.StringIO()
+        err, out = io.StringIO(), io.StringIO()
         with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond), \
-                contextlib.redirect_stderr(err):
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             got = watch_lane_posts._fetch_all_comments(REPO, 1)
         self.assertIsNone(got)
         self.assertNotIn((REPO, 1), watch_lane_posts._TICK_THREADS)
+        self.assertEqual(out.getvalue(), "", "one held tick prints no stdout line (harmonic-forge#1831)")
         notes = [ln for ln in err.getvalue().splitlines() if "thread read short after retry" in ln]
         self.assertEqual(len(notes), 1, err.getvalue())
         self.assertIn(f"{REPO}#1", notes[0])
@@ -174,9 +185,9 @@ class ThreadShapeTests(unittest.TestCase):
                 return Response(200, json.dumps([comment(1)]), False)
             return Response(200, json.dumps({"state": "open", "labels": [], "milestone": None,
                                              "comments": 5}), False)
-        err = io.StringIO()
+        err, out = io.StringIO(), io.StringIO()
         with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond), \
-                contextlib.redirect_stderr(err):
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             watch_lane_posts._reset_tick_reads()
             first = watch_lane_posts._fetch_all_comments(REPO, 1)
             second = watch_lane_posts._fetch_all_comments(REPO, 1)
@@ -191,6 +202,7 @@ class ThreadShapeTests(unittest.TestCase):
         self.assertEqual(reads_one_tick, 4, "each reader still reads and retries")
         notes = [ln for ln in err.getvalue().splitlines() if "thread read short after retry" in ln]
         self.assertEqual(len(notes), 2, err.getvalue())
+        self.assertEqual(out.getvalue(), "", "two held ticks print no stdout line (harmonic-forge#1831)")
 
     def test_a_mismatch_the_retry_resolves_is_returned_whole(self):
         # harmonic-forge#1830 AC5: a complete read after the refreshed re-read is
@@ -293,6 +305,176 @@ class ThreadShapeTests(unittest.TestCase):
         got, _err = self._read(cond)
         self.assertIsNone(got)
         self.assertNotIn((REPO, 1), watch_lane_posts._TICK_THREADS)
+
+    # harmonic-forge#1831: a thread held short on N=3 consecutive ticks prints one
+    # stdout line per hold episode.
+    HELD = "operator-owed: belt-thread-held"
+
+    def held_tick(self, mode, out, err, readers=2):
+        """One belt tick of `readers` thread reads of REPO#1. `mode` is "short" (1 of 5),
+        "complete" (1 of 1) or "http500" (the issue read fails). Returns each read's result."""
+        Response = _etag_cache.Response
+
+        def cond(account, path, counter=None):
+            if mode == "http500":
+                return Response(500, None, False)
+            if "/comments" in path:
+                return Response(200, json.dumps([comment(1)]), False)
+            count = 5 if mode == "short" else 1
+            return Response(200, json.dumps({"state": "open", "labels": [], "milestone": None,
+                                             "comments": count}), False)
+        with mock.patch.object(_etag_cache, "conditional_get", side_effect=cond), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            watch_lane_posts._reset_tick_reads()
+            got = [watch_lane_posts._fetch_all_comments(REPO, 1) for _ in range(readers)]
+            in_threads = (REPO, 1) in watch_lane_posts._TICK_THREADS
+            watch_lane_posts._end_tick_reads()
+        if mode == "short":
+            # AC3: the 1830 hold is unchanged -- a failed read, never memoized
+            self.assertEqual(got, [None] * readers)
+            self.assertFalse(in_threads)
+        return got
+
+    def held_lines(self, out):
+        return [ln for ln in out.getvalue().splitlines() if ln.startswith(self.HELD)]
+
+    def test_three_held_ticks_print_one_stdout_line_and_a_fourth_prints_nothing_more(self):
+        out, err = io.StringIO(), io.StringIO()
+        for _ in range(2):
+            self.held_tick("short", out, err)
+        self.assertEqual(self.held_lines(out), [], "two held ticks are under N (kill C: per call)")
+        self.held_tick("short", out, err)
+        lines = self.held_lines(out)
+        self.assertEqual(len(lines), 1, out.getvalue())
+        self.assertIn(f"{REPO}#1", lines[0])
+        self.assertIn("(1 of 5)", lines[0])
+        self.assertIn("3 consecutive ticks", lines[0])
+        self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, "once per episode, not per tick")
+        # AC3: the stderr note is still printed once per held tick
+        notes = [ln for ln in err.getvalue().splitlines() if "thread read short after retry" in ln]
+        self.assertEqual(len(notes), 4, err.getvalue())
+
+    def test_a_complete_read_ends_the_episode_so_the_next_one_prints_again(self):
+        out, err = io.StringIO(), io.StringIO()
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1)
+        got = self.held_tick("complete", out, err)
+        self.assertEqual([c["id"] for c in got[0]], [1])
+        for _ in range(2):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, "the new episode is under N after two ticks")
+        self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 2, out.getvalue())
+
+    def test_fewer_than_n_held_ticks_print_nothing(self):
+        out, err = io.StringIO(), io.StringIO()
+        for _ in range(2):
+            self.held_tick("short", out, err)
+        self.assertEqual(self.held_lines(out), [])
+        self.assertEqual(out.getvalue(), "")
+
+    def test_a_failed_read_neither_resets_nor_advances_the_streak(self):
+        out, err = io.StringIO(), io.StringIO()
+        self.held_tick("short", out, err)
+        self.assertEqual(self.held_tick("http500", out, err), [None, None])
+        self.held_tick("short", out, err)
+        self.assertEqual(self.held_lines(out), [], "the 500 tick did not advance the streak")
+        self.held_tick("short", out, err)
+        lines = self.held_lines(out)
+        self.assertEqual(len(lines), 1, out.getvalue())
+        self.assertIn("3 consecutive ticks", lines[0])
+
+    # harmonic-forge#1831 reforge: the announced set persists per belt in
+    # held-<belt_id>.json, so a belt restart neither repeats nor loses the line.
+
+    def held_store(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name) / "held-l2.json"
+
+    def restart(self, path, err=None):
+        """A new belt process: the in-memory streak and set are gone; `_main` loads the store."""
+        watch_lane_posts._SHORT_STREAK.clear()
+        watch_lane_posts._SHORT_ANNOUNCED.clear()
+        with contextlib.redirect_stderr(err if err is not None else io.StringIO()):
+            watch_lane_posts._load_held_announced(path)
+
+    def test_a_restarted_belt_does_not_announce_an_announced_episode_again(self):
+        path = self.held_store()
+        out, err = io.StringIO(), io.StringIO()
+        self.restart(path)
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, out.getvalue())
+        self.assertEqual(json.loads(path.read_text()), [f"{REPO}#1"])
+        self.restart(path)
+        for _ in range(4):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, "the restarted belt repeated the line")
+
+    def test_a_complete_read_clears_the_persisted_key_so_a_later_episode_announces(self):
+        path = self.held_store()
+        out, err = io.StringIO(), io.StringIO()
+        self.restart(path)
+        self.held_tick("complete", out, err)
+        self.assertFalse(path.exists(), "a complete read with nothing announced writes nothing")
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1)
+        self.held_tick("complete", out, err)
+        self.assertEqual(json.loads(path.read_text()), [])
+        self.restart(path)
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 2, out.getvalue())
+
+    def test_a_corrupt_store_loads_empty_so_the_line_prints(self):
+        path = self.held_store()
+        path.write_text('["vitalharmony/harmonic-forge#1"', encoding="utf-8")
+        out, err, load_err = io.StringIO(), io.StringIO(), io.StringIO()
+        self.restart(path, load_err)
+        self.assertIn("unreadable", load_err.getvalue())
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, out.getvalue())
+        self.assertEqual(json.loads(path.read_text()), [f"{REPO}#1"])
+
+    def test_a_store_write_that_raises_still_printed_the_line_first(self):
+        path = self.held_store()
+        out, err = io.StringIO(), io.StringIO()
+        self.restart(path)
+        printed_before_write = []
+
+        def failing_replace(src, dst):
+            printed_before_write.append(bool(self.held_lines(out)))
+            raise OSError("disk full")
+        with mock.patch.object(watch_lane_posts.os, "replace", side_effect=failing_replace):
+            for _ in range(3):
+                self.held_tick("short", out, err)
+        self.assertEqual(printed_before_write, [True], "the store was written before the line")
+        self.assertEqual(len(self.held_lines(out)), 1, out.getvalue())
+        self.assertIn("held-thread store", err.getvalue())
+        self.assertFalse(path.exists())
+
+    def test_a_print_that_raises_is_not_announced_so_a_restarted_belt_prints_it(self):
+        # #1831 pass 1 survivor: the stdout reader is gone, so the line is not delivered.
+        class GoneStdout(io.StringIO):
+            def write(self, s):
+                raise BrokenPipeError("reader gone")
+        path = self.held_store()
+        err = io.StringIO()
+        self.restart(path)
+        for _ in range(3):
+            self.held_tick("short", GoneStdout(), err)
+        self.assertNotIn((REPO, 1), watch_lane_posts._SHORT_ANNOUNCED)
+        self.assertFalse(path.exists(), "an undelivered line was persisted as announced")
+        out = io.StringIO()
+        self.restart(path)
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, out.getvalue())
 
     def test_a_failed_page_fails_the_whole_read_never_a_short_thread(self):
         Response = _etag_cache.Response

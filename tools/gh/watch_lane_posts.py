@@ -420,6 +420,19 @@ _TICK_THREADS: dict[tuple[str, int], list[dict]] = {}
 #: each reach the same short thread in one tick; the read is still retried by
 #: each, but the stderr note is printed once.
 _TICK_SHORT_NOTED: set[tuple[str, int]] = set()
+#: harmonic-forge#1831: consecutive ticks each issue's thread read was held short,
+#: and the issues whose current hold episode already printed its stdout line. A
+#: complete read of the issue's thread ends the episode (pops both). Deliberately
+#: NOT cleared by `_reset_tick_reads`/`_end_tick_reads`: they count across ticks.
+_SHORT_STREAK: dict[tuple[str, int], int] = {}
+_SHORT_ANNOUNCED: set[tuple[str, int]] = set()
+_SHORT_STREAK_N = 3
+#: harmonic-forge#1831 reforge: where this belt persists `_SHORT_ANNOUNCED`, so a belt
+#: restart (a deploy's exit 75, the fallback Monitor's 1800 s re-arm) neither repeats
+#: nor loses an episode's line. `_main` sets it to `_BELT_STATE/held-<belt_id>.json`;
+#: None (a test, a caller outside a belt) keeps the set in memory only, as before.
+#: The streak is never persisted.
+_SHORT_ANNOUNCED_PATH: Path | None = None
 #: Off until the tick loop starts a tick: a caller outside the loop (a test,
 #: another module) never gets a cached read.
 _TICK_READS_ON = False
@@ -441,6 +454,53 @@ def _end_tick_reads() -> None:
     _TICK_THREADS.clear()
     _TICK_RELEASE.clear()
     _TICK_SHORT_NOTED.clear()
+
+
+def _load_held_announced(path: Path) -> None:
+    """harmonic-forge#1831 reforge: make `path` this belt's announced-hold store and load
+    it into `_SHORT_ANNOUNCED`. A missing file loads empty; an unreadable or corrupt one
+    loads empty with one stderr note. Empty fails toward announcing: at most one repeated
+    line, never a lost one. Never raises."""
+    global _SHORT_ANNOUNCED_PATH
+    _SHORT_ANNOUNCED_PATH = path
+    _SHORT_ANNOUNCED.clear()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except Exception as exc:  # noqa: BLE001 - a bad store must not stop the belt
+        print(f"[watch_lane_posts] held-thread store {path} unreadable ({exc}); loading it "
+              "empty, so a held thread may be announced again", file=sys.stderr)
+        return
+    if not isinstance(data, list):
+        print(f"[watch_lane_posts] held-thread store {path} is not a list; loading it "
+              "empty, so a held thread may be announced again", file=sys.stderr)
+        return
+    for key in data:
+        repo, sep, issue = str(key).rpartition("#")
+        if sep and repo and issue.isdigit():
+            _SHORT_ANNOUNCED.add((repo, int(issue)))
+
+
+def _save_held_announced() -> bool:
+    """Write `_SHORT_ANNOUNCED` to this belt's store atomically (temp file plus
+    `os.replace`, as `_save_notices` does). True when written or when there is no store
+    (in memory only). Never raises: the caller prints its line before this runs."""
+    path = _SHORT_ANNOUNCED_PATH
+    if path is None:
+        return True
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(sorted(f"{r}#{n}" for r, n in _SHORT_ANNOUNCED)),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except Exception as exc:  # noqa: BLE001 - the belt must outlive a bad state dir
+        print(f"[watch_lane_posts] held-thread store {path} not written ({exc}); a restarted "
+              "belt may announce this hold again", file=sys.stderr)
+        return False
+
 
 #: The full marker text, not just its `kind=` field (harmonic-forge#583) --
 #: `posted-by` has to be extracted from the SAME matched span, the same way
@@ -1684,6 +1744,27 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
                     print(f"[watch_lane_posts] {repo}#{issue}: thread read short after retry "
                           f"({len(comments)} of {count}); holding this tick", file=sys.stderr)
                 if _TICK_READS_ON:
+                    if (repo, issue) not in _TICK_SHORT_NOTED:
+                        # harmonic-forge#1831: the first held read of this issue this
+                        # tick advances its streak; at N, one stdout line per episode.
+                        streak = _SHORT_STREAK.get((repo, issue), 0) + 1
+                        _SHORT_STREAK[(repo, issue)] = streak
+                        if streak >= _SHORT_STREAK_N and (repo, issue) not in _SHORT_ANNOUNCED:
+                            try:
+                                print(f"operator-owed: belt-thread-held {repo}#{issue} thread read "
+                                      f"short on {streak} consecutive ticks ({len(comments)} of "
+                                      f"{count}); its posts are not emitted until a complete read "
+                                      "(harmonic-forge#1831)", flush=True)
+                            except (OSError, ValueError):
+                                # Not delivered, so not announced: the next held tick (this
+                                # process or a restarted belt) prints it again (#1831 pass 1).
+                                pass
+                            else:
+                                # Recorded only once delivered, as deliver_comment_lines does
+                                # (#697); line first, then the store, so a crash between them
+                                # can only repeat the line from the next process.
+                                _SHORT_ANNOUNCED.add((repo, issue))
+                                _save_held_announced()
                     _TICK_SHORT_NOTED.add((repo, issue))
                 return None
     if comments is not None and not _same_thread_again(repo, issue, comments):
@@ -1693,6 +1774,12 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
         print(f"[watch_lane_posts] {repo}#{issue}: thread moved during its read "
               f"({len(comments)} comments, second pass differs); holding this tick", file=sys.stderr)
         return None
+    if comments is not None:
+        # harmonic-forge#1831: a complete read ends any hold episode.
+        _SHORT_STREAK.pop((repo, issue), None)
+        if (repo, issue) in _SHORT_ANNOUNCED:
+            _SHORT_ANNOUNCED.discard((repo, issue))
+            _save_held_announced()
     if comments is not None and _TICK_READS_ON:
         _TICK_THREADS[(repo, issue)] = comments
     return comments
@@ -4359,6 +4446,8 @@ def _main() -> int:
         belt_id += f"~{owner}__{name}"
     watermarks = Watermarks(_BELT_STATE / "watermarks" / belt_id)
     seen = SeenSet(_BELT_STATE / f"seen-{belt_id}.tsv")
+    #: harmonic-forge#1831 reforge: the hold episodes this belt already announced.
+    _load_held_announced(_BELT_STATE / f"held-{belt_id}.json")
     #: harmonic-forge#1007: which queued markers this belt offered, to which
     #: lane session -- so a re-arm does not re-offer an unchanged item.
     offers = OfferState(_BELT_STATE / f"offered-{belt_id}.json",
