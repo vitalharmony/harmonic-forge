@@ -171,9 +171,15 @@ behind the current task, mention it once, then:
    is age-based and regrows daily, so its count is recorded rather than forced
    to 0: each remaining row is named as folded into a promotion issue, or
    allow-listed in `tools/memory/allow_unpromoted.toml` with a row-specific
-   reason. A nonzero lint exit (2: the store is missing; 1: the lint itself
-   failed; findings alone exit 0) means the fold is not complete: skip step 4
-   and report the fold blocked with that exit code.
+   reason. Before counting, read `memory_triage.py --json`'s `instances` on
+   each LOCAL row whose evidence is `exempt (allow_unpromoted.toml)`: a row at
+   2 or more has recurred, so re-judge it and delete its allowlist row or keep
+   it with a reason that names the recurrence. The fold is not complete, so
+   skip step 4 and report it blocked, when the lint exits nonzero (1: the lint
+   itself failed; 2: no store directory at all; findings alone exit 0), or
+   when its printed `store:` line is not the operator-memory store or its
+   `memories:` count is 0: with `autoMemoryDirectory` absent or unreadable the
+   lint falls back to another directory, which may exist and be empty.
 4. Record the fold so the triggers measure from here:
    `python3 ~/harmonic-forge/tools/memory/fold_due.py --record`.
 

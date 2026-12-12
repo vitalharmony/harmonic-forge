@@ -177,5 +177,3 @@
 "feedback_pass_cross_family_on.md" = "operator's extra cross-family triggers (authorization, live-data mutation, product-strategy) beyond pitch-inspection's auto-trigger; a judgment no predicate expresses (operator ruling Q3)"
 "feedback_stage2_from_lane3_recreates_hrse_graph.md" = "HRSE2 environment detail (containers-up from a lane worktree pins it); HRSE2's to promote, not forge's (operator ruling Q3)"
 "feedback_kill_belt_after_one_hour_idle.md" = "operator's own belt-stop instruction, broader than the afk skill's idle cutoff (2026-11-17 'no matter what'); operator configuration (operator ruling Q3)"
-# Remove this entry when harmonic-forge#1835 closes (its rule lands then).
-"feedback_stated_start_time_is_a_start_gate.md" = "promotion filed and in flight: harmonic-forge#1835 (R-0446 reserved); the toml line carries a comment to remove this entry when #1835 closes"
