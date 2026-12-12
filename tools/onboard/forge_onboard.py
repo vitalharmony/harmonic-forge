@@ -1355,9 +1355,13 @@ def _emit(text: str, stream) -> None:
     other or unknown codec gets the text reduced to ASCII with backslash
     escapes, so that codec only ever sees ASCII: this covers `utf-7`, which
     would otherwise encode a lone surrogate instead of escaping it
-    (harmonic-forge#1798 finding 3). Off UTF-8 every backslash is doubled
-    first, because `raw_unicode_escape` reads a literal `\\u` in the text as an
-    escape and its own decoder rejects the bytes (finding 2).
+    (harmonic-forge#1798 finding 3). When that ASCII text does not survive a
+    round trip through the stream's codec, every backslash in it is then
+    doubled, the escapes the reduction added included: `raw_unicode_escape`
+    reads a literal `\\u` as an escape, so it would reject the bytes (finding
+    2) or decode an escaped lone surrogate back into the surrogate (#1798
+    preclose pass 1). A codec that round-trips (ascii, latin-1, utf-7) keeps
+    single backslashes.
 
     A stream without a `buffer` gets that text directly, never bytes decoded
     back through its own codec (finding 1). A stream with a `buffer` gets the
@@ -1380,7 +1384,18 @@ def _emit(text: str, stream) -> None:
     if utf8:
         text = text.encode("utf-8", "backslashreplace").decode("utf-8")
     else:
-        text = text.replace("\\", "\\\\").encode("ascii", "backslashreplace").decode("ascii")
+        text = text.encode("ascii", "backslashreplace").decode("ascii")
+        try:
+            data = text.encode(enc)
+        except (LookupError, UnicodeError):
+            round_trips = True  # unknown or rejecting codec: the buffered write falls back to ASCII
+        else:
+            try:
+                round_trips = data.decode(enc) == text
+            except UnicodeError:
+                round_trips = False
+        if not round_trips:
+            text = text.replace("\\", "\\\\")
     buf = getattr(stream, "buffer", None)
     if buf is None:
         stream.write(text + "\n")

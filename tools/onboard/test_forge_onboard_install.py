@@ -1168,11 +1168,31 @@ class MainPrintsSafeEncoding(InstallBase):
         s = RawUnicodeEscapeText()
         self.assertIsNone(getattr(s, "buffer", None))
         foi.fo._emit("x sub\udcff", s)
-        self.assertEqual(s.getvalue(), "x sub\\udcff\n")
+        # Doubled: raw_unicode_escape would read a single-backslash escape back as the surrogate.
+        self.assertEqual(s.getvalue(), "x sub\\\\udcff\n")
         s.getvalue().encode("utf-8")  # no lone surrogate reached the text sink
 
+    def test_raw_unicode_escape_buffered_surrogate_decodes_to_a_literal_escape(self):
+        # harmonic-forge#1798 preclose pass 1: the escape backslashreplace adds is protected too.
+        raw = io.BytesIO()
+        wrapped = io.TextIOWrapper(raw, encoding="raw_unicode_escape", errors="strict")
+        foi.fo._emit("x sub\udcff", wrapped)
+        wrapped.flush()
+        decoded = raw.getvalue().decode("raw_unicode_escape")
+        self.assertNotIn("\udcff", decoded)
+        self.assertIn("sub\\\\udcff", decoded)
+        decoded.encode("utf-8")
+
+    def test_round_tripping_codec_keeps_single_backslashes(self):
+        # ascii round-trips its own ASCII text, so nothing is doubled.
+        raw = io.BytesIO()
+        wrapped = io.TextIOWrapper(raw, encoding="ascii", errors="strict")
+        foi.fo._emit("C:\\demo \u00e9 \udcff", wrapped)
+        wrapped.flush()
+        self.assertEqual(raw.getvalue(), b"C:\\demo \\xe9 \\udcff\n")
+
     def test_utf8_aliases_take_the_utf8_branch(self):
-        for enc in ("utf-8", "utf8", "UTF-8"):
+        for enc in ("utf-8", "utf8", "UTF-8", "UTF_8"):
             with self.subTest(enc=enc):
                 raw = io.BytesIO()
                 wrapped = io.TextIOWrapper(raw, encoding=enc, errors="strict")
