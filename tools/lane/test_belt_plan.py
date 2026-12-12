@@ -761,11 +761,13 @@ class ReapsStaleWatchers(unittest.TestCase):
 
     def test_iv_the_plugin_served_plan_reaps_the_stale_harness_watcher_only(self):
         # Pass-1 survivor 2: the plugin watcher takes the same lock, so a served
-        # plan reaps too. The plugin watcher itself (`exec_plugin_monitor`'s
-        # absolute interpreter path) never equals the harness argv.
+        # plan reaps too. The plugin watcher itself has the real plugin shape
+        # (`_build_plugin_belts`: an absolute interpreter path and no
+        # `--deadline-seconds` pair), so its argv[1:] never equals the harness's.
         proc = _Proc(self)
         stale = proc.add(9_000_001, _SCOPED)
-        plugin = proc.add(9_000_002, _SCOPED.replace("python3 ", "/usr/bin/python3 ", 1))
+        plugin = proc.add(9_000_002, _SCOPED.replace("python3 ", "/usr/bin/python3 ", 1)
+                          .replace(" --deadline-seconds 1800", ""))
         plan = self._main(proc, {"monitor": {"command": _SCOPED}, "loop": {}, "report": ""},
                           served=True)
         self.assertIn("plugin_monitor", plan)
@@ -911,6 +913,18 @@ class ReapsStaleWatchers(unittest.TestCase):
             self.assertEqual(proc.reap(_UNSCOPED, my_claude=None),
                              {"reaped": [], "survivors": []})
             self.assertEqual(proc.killed, [])
+
+    def test_xiv_a_fast_forward_reexecd_watcher_is_reaped(self):
+        # Pass-2 survivor 1: `staleness_ff._reexec` re-execs a harness watcher as
+        # [sys.executable, *sys.argv], so argv[0] is an absolute interpreter
+        # path. The same tail under a python argv[0] is reaped; under a
+        # non-python argv[0] it is not.
+        proc = _Proc(self)
+        reexecd = proc.add(9_000_001, _SCOPED.replace("python3 ", "/opt/py/bin/python3.13 ", 1))
+        bash = proc.add(9_000_002, _SCOPED.replace("python3 ", "/bin/bash ", 1))
+        self.assertEqual(proc.reap(_SCOPED), {"reaped": [reexecd], "survivors": []})
+        self.assertEqual(proc.killed, [(reexecd, belt_plan.signal.SIGTERM)])
+        self.assertNotIn(bash, [pid for pid, _ in proc.killed])
 
 
 if __name__ == "__main__":

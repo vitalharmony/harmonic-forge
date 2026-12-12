@@ -352,8 +352,12 @@ def reap_stale_watchers(command, *, proc_root="/proc",
     """SIGTERM every watcher an earlier conversation of this `claude` process
     armed for the same lane, workspace and scope (harmonic-forge#1844).
 
-    A target's argv equals `command` (each `~` token expanded), its nearest
-    `claude` ancestor is the caller's, and its `CLAUDE_CODE_SESSION_ID` is
+    A target's identity is its argv[1:], which equals `command`'s (each `~`
+    token expanded), with a python interpreter as argv[0]: argv[0] itself
+    identifies nothing, since `staleness_ff._reexec` rewrites it to
+    `sys.executable`. The plugin watcher is never a target because its argv
+    lacks the `--deadline-seconds` pair. Its nearest `claude` ancestor is the
+    caller's, and its `CLAUDE_CODE_SESSION_ID` is
     present and differs from the caller's, so the current conversation's own
     live belt is never one. Its cmdline and start time are re-read just before
     the signal; the window after that re-check is the accepted residual
@@ -372,7 +376,7 @@ def reap_stale_watchers(command, *, proc_root="/proc",
         entries = os.listdir(proc_root)
     except OSError:
         return empty
-    candidates: list[tuple[int, int]] = []
+    candidates: list[tuple[int, int, list[str]]] = []
     for name in entries:
         if not name.isdigit():
             continue
@@ -385,19 +389,23 @@ def reap_stale_watchers(command, *, proc_root="/proc",
         started = start_time(pid)
         if started is None:  # gone already, or its identity cannot be pinned
             continue
-        if _proc_cmdline(proc_root, pid) != want:
+        argv = _proc_cmdline(proc_root, pid)
+        # staleness_ff._reexec re-execs as [sys.executable, *sys.argv], so argv[0]
+        # may be an absolute interpreter path; scope lives in argv[1:].
+        if not (argv and argv[1:] == want[1:]
+                and os.path.basename(argv[0]).startswith("python")):
             continue
         if session_pid(pid) != my_claude:
             continue
         other = _proc_session_id(proc_root, pid)
         if other is None or other == my_session:
             continue
-        candidates.append((pid, started))
+        candidates.append((pid, started, argv))
     reaped: list[tuple[int, int]] = []
-    for pid, started in sorted(candidates):
+    for pid, started, argv in sorted(candidates):
         # Re-check immediately before the signal: a pid reused since selection
-        # changes its start time or its argv.
-        if _proc_cmdline(proc_root, pid) != want or start_time(pid) != started:
+        # changes its start time or the argv it was selected with.
+        if _proc_cmdline(proc_root, pid) != argv or start_time(pid) != started:
             continue
         try:
             kill(pid, signal.SIGTERM)
@@ -467,8 +475,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     # harmonic-forge#1844: stop this claude process's earlier-conversation watcher
     # of the same scope, which would hold the flock the new Monitor needs. A
-    # plugin-served plan reaps too: the plugin watcher takes that same lock, and
-    # its argv (an absolute interpreter path) never equals the harness command.
+    # plugin-served plan reaps too: the plugin watcher takes that same lock, but
+    # it is never selected, because the identity is argv[1:] plus a python
+    # argv[0] and the plugin watcher's argv lacks the `--deadline-seconds` pair.
     if not REAP_ENABLED:
         calls["reaped"] = []
     else:
