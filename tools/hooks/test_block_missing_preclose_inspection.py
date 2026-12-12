@@ -1181,20 +1181,56 @@ class RedirectDenyText(unittest.TestCase):
         self.assertTrue(self._denied(payload))
         self.assertNotIn("shell redirect", self._reason(payload))
 
-    def test_ac1_an_unreadable_gh_segment_keeps_mains_text(self) -> None:
-        """Pass-1 survivors 1-5 (sticky-wicket PATCH): a segment holding `gh`
-        anywhere (a wrapper, `gh/`, `gha`) that `_gh_reading` cannot read keeps
-        main's text, with or without its own `>`; a `gha` read is not counted twice."""
+    def test_ac1_a_foreign_segment_with_a_redirect_keeps_mains_text(self) -> None:
+        """Re-scope (Q12 b): a segment `_gh_reading` cannot read and that is not
+        literally allowlisted is read as main reads it, so its own `>` keeps
+        main's text (pass-1 survivors 1-5 carrying a `>`); a `gha` read is not
+        counted twice."""
         read = f"{self.READ} > /tmp/b.md"
-        for command in (f"{read} && sudo gh pr merge 5 -R o/r",
-                        f"{read} && xargs gh pr merge 5 -R o/r",
-                        f"{read}; find . -exec gh issue close 5 -R o/r ';'",
-                        f"sudo gh issue close 5 -R o/r && git diff > /tmp/a.patch && {read}",
+        for command in (f"sudo gh issue close 5 -R o/r && git diff > /tmp/a.patch && {read}",
                         f"gh/ issue close 5 -R o/r && git diff > /tmp/a.patch && {read}",
                         f"{read} && xargs gha vh issue close 5 -R o/r > /tmp/c"):
             with self.subTest(command=command):
                 self.assertFalse(hook._redirect_only_unprovable(command))
         self.assertTrue(hook._redirect_only_unprovable("gha vh api repos/o/r/issues/5 --jq .body > /tmp/b.md"))
+
+    def test_ac1_allowlisted_segments_name_the_redirect(self) -> None:
+        """Re-scope AC1: pass-2 survivors 1, 3 and 6, a `>` in a literal
+        `echo`/`cat`/`wc` segment or a `git diff|log|show|status` segment."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"echo night > /tmp/a.txt; {read}",
+                        f"git log --right-only > /tmp/l.txt && {read}",
+                        f"git diff > /tmp/highlight.patch && {read}",
+                        f"git diff > /tmp/x/through.patch && {read}",
+                        f"git diff > /tmp/gh.patch && {read}",
+                        f"{self.READ} > /tmp/gh-cache/b.md && wc -c /tmp/gh-cache/b.md",
+                        f"git show HEAD > /tmp/s.txt && cat /tmp/s.txt > /tmp/t.txt && {read}"):
+            with self.subTest(command=command):
+                self._assert_redirect_text(command)
+
+    def test_ac1_the_allowlist_is_literal(self) -> None:
+        """Re-scope AC1: no path, no env prefix, no other first word, and
+        `git` only before a literal read-only subcommand."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"/usr/bin/git diff > /tmp/a.patch && {read}",
+                        f"env git diff > /tmp/a.patch && {read}",
+                        f"grep x /tmp/f > /tmp/o && {read}",
+                        f"git -C /tmp diff > /tmp/a.patch && {read}",
+                        f"git rebase --exec 'gh pr merge 5 -R o/r' main > /tmp/c && {read}",
+                        f"git -c alias.x='!gh issue close 5 -R o/r' x > /tmp/c && {read}"):
+            with self.subTest(command=command):
+                self.assertFalse(hook._redirect_only_unprovable(command))
+
+    def test_ac1_a_foreign_segment_without_a_redirect_reads_as_main(self) -> None:
+        """Pitch change 1 (main parity): a non-allowlisted segment holding no `>`
+        is skipped as on main, so the read still names the redirect (pass-2
+        survivor 2's class); the strict `reads_only` form refuses it."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"mkdir -p /tmp/x && {read}", f"cd /tmp && {read}",
+                        f"{read} && jq . /tmp/b.md"):
+            with self.subTest(command=command):
+                self._assert_redirect_text(command)
+                self.assertFalse(hook._redirect_only_unprovable(command, reads_only=True))
 
     # Condition 5: the stripped segment reads decided and not gated.
 

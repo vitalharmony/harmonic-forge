@@ -158,6 +158,45 @@ class BatchGateEndToEndTests(unittest.TestCase):
                 self.assertEqual(hook["permissionDecision"], "deny")
                 self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
 
+    def test_a_subagent_read_beside_any_other_gh_call_keeps_the_subagent_text(self):
+        """Re-scope AC2 (Q12 b): the redirect text only when batch_auth's segment
+        readers can deny nothing but the reads. A decided `gh` segment (pass-2
+        survivors 4 and 5's graphql mutation, a plain `gh issue view`), a
+        no-`>` wrapped close, and a `git` form that runs a program all keep
+        DENY_SUBAGENT."""
+        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md"
+        for command in (f"{read}; gh api graphql -f query='mutation{{updateIssue(input:{{}}){{issue{{id}}}}}}'",
+                        f"{read}; gh issue view 5 -R o/r",
+                        f"{read} && xargs gh pr merge 5 -R o/r",
+                        f"{read}; find . -exec gh issue close 5 -R o/r ';'",
+                        f"git rebase --exec 'gh pr merge 5 -R o/r' main && {read}",
+                        f"git -c alias.x='!gh issue close 5 -R o/r' x && {read}",
+                        f"mkdir -p /tmp/x && {read}"):
+            with self.subTest(command=command):
+                hook = self._subagent_hook(command)
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_graphql_get_read_keeps_the_subagent_text(self):
+        """Re-scope AC2, pitch change 3: a single redirected `gh api graphql`
+        GET passes condition 5, but batch_auth denies it as a GraphQL
+        mutation, so the strict form refuses a read holding `graphql`."""
+        hook = self._subagent_hook(
+            "gh api graphql -X GET -f query='mutation{closeIssue(input:{issueId:\"x\"}){issue{id}}}' > /tmp/f")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_read_beside_allowlisted_redirects_names_the_redirect(self):
+        """Re-scope AC2: allowlisted segments (literal echo/cat/wc, git diff|log|
+        show|status) with their own `>` keep the redirect text in a subagent."""
+        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md"
+        for command in (f"echo night > /tmp/a.txt; {read}",
+                        f"git diff > /tmp/gh.patch && {read} && wc -c /tmp/b.md"):
+            with self.subTest(command=command):
+                hook = self._subagent_hook(command)
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("| tee <path>", hook["permissionDecisionReason"])
+
     def test_an_uncovered_command_is_silent(self):
         _rc, out = self._run(GATE, "git clean -fd")
         self.assertEqual(out.strip(), "")
