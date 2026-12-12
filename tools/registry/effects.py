@@ -65,7 +65,8 @@ TOOL_KEYS = {"path", "replay_tool", "wrapper", "alias_of", "mode", "note", "mise
 MODE_KEYS = {"name", "match", "exact", "class", "cite", "note", "precheck", "guard_kind", "guard",
              "gap", "binds", "binds_cite", "duration_s", "guard_note", "validates",
              # harmonic-forge#1291: what the gate needs to tell a precheck from its real run.
-             # harmonic-forge#1771: every precheck mode cites its tool-side require()/consume() call (backstop).
+             # harmonic-forge#1771: every precheck mode names the tool file holding its tool-side
+             # require()/consume() call (backstop; a path since harmonic-forge#1847).
              "precheck_form", "bind_args", "prefix", "receipt_writer", "backstop",
              # harmonic-forge#1293 DJC 5: where the provenance check reads the body.
              "provenance",
@@ -92,7 +93,7 @@ PROVENANCE_WORDS = ("minted", "no-body", "operator-chat")
 PROVENANCE_KEYS = {"body"}
 PUBLISH = "external-publish"
 CITE = re.compile(r"^[A-Za-z0-9_./-]+:(\d+)(?:-(\d+))?$")
-#: harmonic-forge#1771: the call forms a precheck mode's backstop line must hold.
+#: harmonic-forge#1771: the call forms a precheck mode's backstop file must hold (harmonic-forge#1847).
 BACKSTOP_CALLS = ("_preflight.require(", 'gate_receipt.py" consume', "gate_receipt.consume(")
 #: harmonic-forge#1771 decision 31: a module-level `TOOL_PATH = "<path>"` binds a TOOL_PATH backstop.
 TOOL_PATH_DEF = re.compile(r'TOOL_PATH\s*=\s*"([^"]*)"')
@@ -143,50 +144,47 @@ def _cite(value, where: str) -> str:
 
 
 def _backstop(mode: dict, where: str, tool_path: str) -> None:
-    """harmonic-forge#1771: a precheck mode cites the line of its tool-side
-    _preflight.require or gate_receipt consume call, in its own tool file.
-    It reads no file: every runtime reader shares load(). The cited line's
-    content is backstop_problems()'s, on the validate path."""
+    """harmonic-forge#1771: a precheck mode names its own tool file, which holds
+    its tool-side _preflight.require or gate_receipt consume call. A path, not
+    path:line (harmonic-forge#1847): a fixed line broke on any edit above the call.
+    It reads no file: every runtime reader shares load(). The file's content
+    is backstop_problems()'s, on the validate path."""
     if "backstop" not in mode:
-        raise RegistryError(f"{where}: a precheck mode needs backstop, the line of its tool-side "
-                            "_preflight.require or gate_receipt consume call (harmonic-forge#1771)")
+        raise RegistryError(f"{where}: a precheck mode needs backstop, its own tool file, which holds "
+                            "its tool-side _preflight.require or gate_receipt consume call (harmonic-forge#1771)")
     value = mode["backstop"]
-    if not isinstance(value, str):
-        raise RegistryError(f"{where}: backstop must be a path:line string, not {value!r}")
-    match = CITE.match(value)
-    if not match:
-        raise RegistryError(f"{where} backstop: citation {value!r} is not path:line or path:line-line")
-    if match.group(2) is not None:
-        raise RegistryError(f"{where}: backstop is one path:line")
-    path = value.split(":", 1)[0]
-    if path != tool_path:
-        raise RegistryError(f"{where}: backstop {value} is not in this mode's own tool file {tool_path}")
+    if value != tool_path:
+        raise RegistryError(f"{where}: backstop {value!r} is not this mode's own tool file; write "
+                            f'backstop = "{tool_path}", a path, not path:line (harmonic-forge#1847)')
 
 
 def backstop_problems(registry: dict) -> None:
-    """harmonic-forge#1771: each precheck mode's backstop line exists and holds
-    a BACKSTOP_CALLS call naming this tool: its path, or `TOOL_PATH` where the
+    """harmonic-forge#1771: each precheck mode's backstop file holds a
+    BACKSTOP_CALLS call naming this tool: its path, or `TOOL_PATH` where the
     same file defines `TOOL_PATH = "<path>"`, as the call's first argument
-    exactly. Range and content come from one read of the cited file.
+    exactly. harmonic-forge#1847: any non-comment line of the file may hold it,
+    so an edit that only moves the call does not refuse; a line whose stripped
+    text starts with `#` never counts, nor does any text after a line's first
+    `#`. One read of the file.
     Called by `effects.py validate` only (so `mise run precheck` and CI); a
     runtime reader never reads tool source for a backstop. Raises RegistryError."""
     for tool, mode in precheck_modes(registry):
         where = f"tool {tool['path']} ({mode['name']})"
-        value = mode["backstop"]
-        path, number = value.split(":", 1)[0], int(CITE.match(value).group(1))
+        path = mode["backstop"]
         try:
             lines = (Path(tool["root"]) / path).read_text(encoding="utf-8").splitlines()
         except OSError as exc:
-            raise RegistryError(f"{where}: backstop {value} names no file") from exc
-        if not 1 <= number <= len(lines):
-            raise RegistryError(f"{where}: backstop {value} is past the end of {path}")
-        line = lines[number - 1]
-        if not any(call in line for call in BACKSTOP_CALLS):
-            raise RegistryError(f"{where}: backstop {value} holds no _preflight.require or gate_receipt consume call")
+            raise RegistryError(f"{where}: backstop {path} names no file") from exc
         defined = any(m and m.group(1) == tool["path"] for m in map(TOOL_PATH_DEF.match, lines))
-        if not any(m.group("path") == tool["path"] or m.group("bash") == tool["path"]
-                   or (m.group("const") and defined) for m in BACKSTOP_ARG.finditer(line)):
-            raise RegistryError(f"{where}: backstop {value} does not name {tool['path']} "
+        # Preclose pass-1 survivor: a trailing `# …` copy of a removed call is
+        # not code either, so each line is cut at its first `#` before matching.
+        code = [line.split("#", 1)[0] for line in lines if not line.strip().startswith("#")]
+        if not any(any(call in line for call in BACKSTOP_CALLS)
+                   and any(m.group("path") == tool["path"] or m.group("bash") == tool["path"]
+                           or (m.group("const") and defined) for m in BACKSTOP_ARG.finditer(line))
+                   for line in code):
+            raise RegistryError(f"{where}: backstop {path} holds no _preflight.require or gate_receipt "
+                                f"consume call naming {tool['path']} "
                                 "(its path, or TOOL_PATH defined to it in the same file)")
 
 
