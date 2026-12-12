@@ -298,8 +298,9 @@ class Build(_Tmp):
         # (harmonic-forge#1776)
         self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 53)
 
-    def test_the_effective_operator_set_holds_62_entries(self):
-        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 62)
+    def test_the_effective_operator_set_holds_63_entries(self):
+        # +1: PostToolUse CronList enforce_belt_arming (harmonic-forge#1843)
+        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 63)
 
 
 PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 30, SET_FILE: 29, OVERLAY_FILE: 3}
@@ -881,14 +882,16 @@ class Overlay(_Tmp):
         # harmonic-forge#1656 one SessionStart row, tmp_pressure_notice, and
         # harmonic-forge#1775 one UserPromptSubmit row, grant_reference, and
         # harmonic-forge#1770 one UserPromptSubmit row, prompt_marker, and
-        # harmonic-forge#1776 two SessionStart rows, role_digest, after f61ac37;
+        # harmonic-forge#1776 two SessionStart rows, role_digest, and
+        # harmonic-forge#1843 one PostToolUse row, enforce_belt_arming on CronList, after f61ac37;
         # every other handler is f61ac37's.
         added = [t for t in _tuples(data) if "worktree_busy_guard.py" in t[2]
                  or "tmp_pressure_notice.py" in t[2] or "grant_reference.py" in t[2]
-                 or "prompt_marker.py" in t[2] or "role_digest.py" in t[2]]
+                 or "prompt_marker.py" in t[2] or "role_digest.py" in t[2]
+                 or (t[0], t[1]) == ("PostToolUse", "CronList")]
         self.assertEqual(sorted(t[0] for t in added),
-                         ["PreToolUse", "SessionStart", "SessionStart", "SessionStart",
-                          "UserPromptSubmit", "UserPromptSubmit"])
+                         ["PostToolUse", "PreToolUse", "SessionStart", "SessionStart",
+                          "SessionStart", "UserPromptSubmit", "UserPromptSubmit"])
         self.assertEqual([t for t in _tuples(data) if t not in added],
                          sorted(want["handlers"], key=_tuple_key))
         self.assertEqual(sorted(data["lane_only"]), want["lane_only"])
@@ -953,6 +956,10 @@ class Overlay(_Tmp):
         seen = 0
         for event, blocks in overlay["hooks"].items():
             for bi, block in enumerate(blocks):
+                if (event, block.get("matcher")) == ("PostToolUse", "CronList"):
+                    # harmonic-forge#1843 added this row after f61ac37, so the frozen required
+                    # set does not hold it; test_enforce_belt_arming's Registration pins it.
+                    continue
                 for hi, handler in enumerate(block["hooks"]):
                     script = hs.SCRIPT_RE.findall(handler["command"])[0]
                     for how in ("dropped", "timeout changed", "command changed"):
@@ -1039,7 +1046,7 @@ class Overlay(_Tmp):
         proc = self.cli("build", "--set", str(SET_FILE))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(_named(json.loads(proc.stdout)) & SIX, SIX)
-        self.assertIn("53 core + 9 operator", proc.stderr)
+        self.assertIn("53 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843
         self.assertIn(str(config), proc.stderr)
 
 

@@ -702,7 +702,8 @@ class Registration(unittest.TestCase):
         whose instance declares the operator overlay (harmonic-forge#1525)."""
         hooks = _effective_operator_set()["hooks"]
         for event, matcher in (("PreToolUse", "Monitor|CronCreate|Skill|Bash|Write|Edit|MultiEdit|NotebookEdit"),
-                               ("PostToolUse", "CronCreate|CronDelete")):
+                               ("PostToolUse", "CronCreate|CronDelete"),
+                               ("PostToolUse", "CronList")):  # harmonic-forge#1843
             commands = [h["command"] for e in hooks[event] if e.get("matcher") == matcher
                         for h in e["hooks"]]
             self.assertIn('f="${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py"; '
@@ -714,6 +715,17 @@ class Registration(unittest.TestCase):
                               .read_text(encoding="utf-8"))
         entries = [e for e in settings["hooks"]["PostToolUse"]
                    if e.get("matcher") == "CronCreate|CronDelete"]
+        self.assertEqual(len(entries), 1)
+        commands = [h["command"] for h in entries[0]["hooks"]]
+        self.assertIn('f="${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py"; '
+                      '[ -f "$f" ] && python3 "$f" || true', commands)
+
+    def test_forge_settings_register_the_hook_on_posttooluse_cronlist(self):
+        """harmonic-forge#1843: a separate PostToolUse CronList block prunes records of jobs the
+        process no longer holds; the CronCreate|CronDelete block above stays as it was."""
+        settings = json.loads((HERE.parent.parent / ".claude" / "settings.json")
+                              .read_text(encoding="utf-8"))
+        entries = [e for e in settings["hooks"]["PostToolUse"] if e.get("matcher") == "CronList"]
         self.assertEqual(len(entries), 1)
         commands = [h["command"] for h in entries[0]["hooks"]]
         self.assertIn('f="${HOME}/harmonic-forge/tools/hooks/enforce_belt_arming.py"; '
@@ -997,6 +1009,164 @@ class PluginOnlyCommandsAreDenied(unittest.TestCase):
         result = _run("Bash", {"command": "python3 ~/harmonic-forge/tools/lane/belt_plan.py --fallback"},
                       lane="1")
         self.assertIsNone(_decision(result), result.stdout)
+
+
+class OneLoopPerClaudeProcess(unittest.TestCase):
+    """harmonic-forge#1843: `/clear` mints a new session id in the same claude process, whose
+    session-only suspenders cron survives. Driven against an injected /proc and arming dir."""
+
+    OWNER = 4242
+    BTIME = 999_000
+    START = BTIME + 100.0  # the owner's start: 100 s after boot
+    NOW = 1_000_000.0
+
+    def setUp(self):
+        self.arming = tempfile.TemporaryDirectory()
+        self.proc = tempfile.TemporaryDirectory()
+        self.addCleanup(self.arming.cleanup)
+        self.addCleanup(self.proc.cleanup)
+        patcher = mock.patch.dict(os.environ, {guard.ARMING_DIR_ENV: self.arming.name,
+                                               "CLAUDE_PID": str(self.OWNER)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        (Path(self.proc.name) / "stat").write_text(f"cpu  1 2 3\nbtime {self.BTIME}\n")
+        self._fake_process(self.OWNER, after_boot=100)
+
+    def _fake_process(self, pid, after_boot, comm="claude"):
+        entry = Path(self.proc.name) / str(pid)
+        entry.mkdir()
+        (entry / "comm").write_text(comm + "\n")
+        (entry / "status").write_text("PPid:\t1\n")
+        ticks = int(after_boot * os.sysconf("SC_CLK_TCK"))
+        # A comm with a space and a `)` must not shift field 22.
+        rest = ["S", "1"] + ["0"] * 17 + [str(ticks)] + ["0"] * 10
+        (entry / "stat").write_text(f"{pid} (cl aude) x) " + " ".join(rest) + "\n")
+
+    def _record(self, session_id, **fields):
+        path = Path(self.arming.name) / session_id
+        fields.setdefault("owner_pid", self.OWNER)
+        fields.setdefault("created", self.NOW - 50)
+        path.write_text(json.dumps(dict(guard.LOOP_CRON, **fields)), encoding="utf-8")
+        return path
+
+    def _decide(self, session_id="sess-new"):
+        return guard.decide({"tool_name": "CronCreate", "tool_input": CANONICAL_CRON,
+                             "session_id": session_id}, "3", now=self.NOW,
+                            proc_root=self.proc.name)
+
+    def _post(self, tool, tool_input, response, session_id="sess-new"):
+        guard.record_post_tool_use({"tool_name": tool, "tool_input": tool_input,
+                                    "tool_response": response, "session_id": session_id,
+                                    "hook_event_name": "PostToolUse"}, "3",
+                                   proc_root=self.proc.name)
+
+    def test_the_owner_start_time_is_read_from_proc(self):
+        self.assertAlmostEqual(guard._process_start(self.proc.name, self.OWNER), self.START, places=1)
+        self.assertIsNone(guard._process_start(self.proc.name, 9999))
+
+    def test_i_an_earlier_sessions_job_refuses_a_canonical_create(self):
+        old = self._record("sess-old", id="cron-old")
+        reason = self._decide() or ""
+        self.assertIn("cron-old", reason)
+        self.assertIn(str(old), reason)
+        self.assertIn('CronDelete {"id": "cron-old"}', reason)
+        self.assertIn("earlier session of this claude process", reason)
+        self.assertLess(reason.index("Run CronList"), reason.index("then CronDelete"))
+        self.assertFalse((Path(self.arming.name) / "sess-new").exists())
+
+    def test_i_every_blocking_id_is_named(self):
+        self._record("sess-old", id="cron-old")
+        self._record("sess-older", id="cron-older", created=self.NOW - 90)
+        reason = self._decide() or ""
+        self.assertIn("cron-old`", reason)
+        self.assertIn("cron-older", reason)
+
+    def test_ii_crondelete_from_the_new_session_lets_the_create_through(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronDelete", {"id": "cron-old"}, {"id": "cron-old"})
+        self.assertFalse(old.exists())
+        self.assertIsNone(self._decide())
+
+    def test_ii_deleting_another_cron_leaves_the_earlier_record(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronDelete", {"id": "other-y"}, {"id": "other-y"})
+        self.assertTrue(old.exists())
+        self.assertIsNotNone(self._decide())
+
+    def test_iii_a_cronlist_without_the_id_prunes_and_the_create_is_allowed(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronList", {}, {"jobs": [{"id": "unrelated", "prompt": "x"}]})
+        self.assertFalse(old.exists())
+        self.assertIsNone(self._decide())
+
+    def test_iii_b_a_cronlist_listing_the_id_keeps_the_record(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronList", {}, {"jobs": [{"id": "cron-old"}, {"id": "unrelated"}]})
+        self.assertTrue(old.exists())
+        self.assertIn("cron-old", self._decide() or "")
+
+    def test_iii_c_hard_cronlist_results(self):
+        cases = [({"jobs": []}, False), ('{"jobs": []}', False),
+                 (json.dumps({"jobs": [{"id": "cron-old"}]}), True),
+                 ("not json", True), ({"no_jobs": 1}, True), ({"jobs": "cron-old"}, True),
+                 ([{"id": "x"}], True), (None, True)]
+        for response, kept in cases:
+            with self.subTest(response=response):
+                old = self._record("sess-old", id="cron-old")
+                self._post("CronList", {}, response)
+                self.assertEqual(old.exists(), kept)
+
+    def test_iii_d_a_listing_whose_entries_carry_no_string_id_keeps_the_record(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronList", {}, {"jobs": [{"jobId": "cron-old"}]})
+        self.assertTrue(old.exists())
+        self.assertIn("cron-old", self._decide() or "")
+
+    def test_iii_e_one_bad_entry_among_good_ones_keeps_the_record(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronList", {}, {"jobs": [{"id": "cron-old"}, {"id": 7}]})
+        self.assertTrue(old.exists())
+
+    def test_iii_f_an_empty_listing_is_authoritative_and_prunes(self):
+        old = self._record("sess-old", id="cron-old")
+        self._post("CronList", {}, {"jobs": []})
+        self.assertFalse(old.exists())
+
+    def test_iv_another_live_owner_never_refuses_and_is_never_pruned(self):
+        self._fake_process(5555, after_boot=10)
+        other = self._record("sess-other", id="cron-other", owner_pid=5555)
+        self.assertIsNone(self._decide())
+        self._post("CronList", {}, {"jobs": []})
+        self._post("CronDelete", {"id": "cron-other"}, {"id": "cron-other"})
+        self.assertTrue(other.exists())
+
+    def test_iv_a_dead_owner_never_refuses_and_is_never_pruned(self):
+        dead = self._record("sess-dead", id="cron-dead", owner_pid=7777)
+        self.assertIsNone(self._decide())
+        self._post("CronList", {}, {"jobs": []})
+        self.assertTrue(dead.exists())
+
+    def test_v_the_current_session_behavior_is_unchanged(self):
+        self._record("sess-new", id="cron-mine")
+        reason = self._decide() or ""
+        self.assertIn("already armed in this session as cron `cron-mine`", reason)
+        self._record("sess-new", created=self.NOW - 5)
+        self.assertIn("job id unknown", self._decide() or "")
+        self._record("sess-new", created=self.NOW - guard.ID_LESS_STALE_SECONDS - 1)
+        self.assertIsNone(self._decide())
+
+    def test_vi_a_record_older_than_the_live_process_is_a_reused_pid(self):
+        reused = self._record("sess-reused", id="cron-gone", created=self.START - 50)
+        self.assertIsNone(self._decide())
+        self._post("CronList", {}, {"jobs": []})
+        self.assertTrue(reused.exists())
+
+    def test_an_unreadable_start_time_never_blocks_and_never_prunes(self):
+        (Path(self.proc.name) / str(self.OWNER) / "stat").unlink()
+        old = self._record("sess-old", id="cron-old")
+        self.assertIsNone(self._decide())
+        self._post("CronList", {}, {"jobs": []})
+        self.assertTrue(old.exists())
 
 
 if __name__ == "__main__":

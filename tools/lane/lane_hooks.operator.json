@@ -44,6 +44,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "CronList",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/enforce_belt_arming.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

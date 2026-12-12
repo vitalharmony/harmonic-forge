@@ -3,8 +3,9 @@
 `tools/lane/belt_plan.py` prints, or not at all (harmonic-forge#659).
 
 Matcher: `Monitor|CronCreate|Skill|Bash|Write|Edit|MultiEdit|NotebookEdit`.
-Also registered on `PostToolUse` with matcher `CronCreate|CronDelete`, where it
-only maintains the arming record and never decides (harmonic-forge#675).
+Also registered on `PostToolUse` with matcher `CronCreate|CronDelete`, and in a
+separate block with matcher `CronList` (harmonic-forge#1843), where it only
+maintains the arming record and never decides (harmonic-forge#675).
 The arming checks are active only when `LANE` is 1, 2 or 3; the grant-directory
 write guard (below) is active in every session.
 
@@ -28,6 +29,11 @@ WHAT IS DENIED (in a LANE=1/2/3 session)
 - A second canonical `CronCreate` in the same session ("already armed"): the
   first allowed one is recorded under `~/.cache/harmonic-forge/belt_arming/
   <session_id>`, so a re-arm cannot stack a duplicate job (#659 preclose C).
+- A canonical `CronCreate` while an earlier session of the same `claude` process
+  holds a suspenders job (harmonic-forge#1843): `/clear` mints a new session id in
+  the same process and its session-only crons survive, so every record with this
+  process's `owner_pid`, created no earlier than the process started, and carrying
+  a job `id` blocks too. The refusal names each id, its `CronDelete` and its marker.
 
 THE ARMING RECORD (harmonic-forge#675)
 --------------------------------------
@@ -35,8 +41,16 @@ PreToolUse writes the record with `created` and `owner_pid` (the session's
 `claude` process: `CLAUDE_PID` when its `/proc/<pid>/comm` is `claude`, else the
 nearest ancestor whose `comm` is -- the kernel's process name, so a checkout path
 or a wrapper shell that merely mentions "claude" is never mistaken for it). PostToolUse `CronCreate` adds the job `id`, and
-PostToolUse `CronDelete` of that same id removes the record, so a deleted
-suspenders job can be re-armed. Deleting any other cron leaves it. A record that
+PostToolUse `CronDelete` of that same id removes the record -- this session's, or
+any record of the same process (harmonic-forge#1843) -- so a deleted suspenders job
+can be re-armed. Deleting any other cron leaves it. PostToolUse `CronList` (its own
+matcher, harmonic-forge#1843) removes every record of the same process whose `id`
+the listed jobs do not include; a result it cannot read (not `{"jobs": [...]}`, or a
+JSON string of it) changes nothing. "Same process" means `owner_pid` is this
+session's live `claude` pid AND the record's `created` is no earlier than that
+process's start (`/proc/<pid>/stat` field 22 plus `btime`): a record older than the
+process belongs to a dead one whose pid was reused, and is never pruned and never
+blocks. Records of another process are never touched. A record that
 cannot correspond to a live job is stale and does not block a re-arm: one with no
 `id` older than `ID_LESS_STALE_SECONDS` (the create was denied or failed after
 PreToolUse wrote it), or one whose `owner_pid` is gone or whose `comm` is no longer
@@ -532,23 +546,124 @@ def _record_is_stale(marker: Path, record: dict[str, Any], now: float, proc_root
     return False
 
 
+def _process_start(proc_root: str, pid: int) -> float | None:
+    """When process `pid` started, in epoch seconds, or None on any read or parse error.
+
+    Field 22 of `/proc/<pid>/stat` (clock ticks since boot, counted after the last `)`
+    so a `comm` holding spaces or parentheses cannot shift it) over `SC_CLK_TCK`, plus
+    `btime` from `<proc_root>/stat` (harmonic-forge#1843)."""
+    try:
+        with open(f"{proc_root}/{pid}/stat") as fh:
+            fields = fh.read().rsplit(")", 1)[1].split()
+        ticks = int(fields[19])  # fields[0] is field 3 (state), so field 22 is index 19
+        with open(f"{proc_root}/stat") as fh:
+            btime = next(int(line.split()[1]) for line in fh if line.startswith("btime "))
+        return btime + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def _process_records(proc_root: str, owner: int | None) -> list[tuple[Path, dict[str, Any]]]:
+    """Every arming record of the live `claude` process `owner`, whichever session wrote it.
+
+    harmonic-forge#1843: `/clear` mints a new session id in the same process, and that
+    process's session-only crons survive it. A record belongs to the process when its
+    `owner_pid` is `owner` AND it was created no earlier than the process started: a pid
+    can be reused, and a record older than the process is a dead process's. With no owner
+    or no readable start time this returns nothing, so it never blocks and never prunes.
+    Only record files directly in the arming directory count, never a `.loop_grant`."""
+    if owner is None:
+        return []
+    started = _process_start(proc_root, owner)
+    if started is None:
+        return []
+    try:
+        candidates = sorted(arming_dir().iterdir())
+    except OSError:
+        return []
+    found = []
+    for path in candidates:
+        if not _SESSION_ID_RE.match(path.name) or not path.is_file():
+            continue  # a grant's `.` fails the id pattern; subdirectories are skipped
+        record = _read_record(path)
+        if record.get("owner_pid") != owner:
+            continue
+        try:
+            if _record_created(path, record) < started:
+                continue
+        except OSError:
+            continue
+        found.append((path, record))
+    return found
+
+
 def _write_record(marker: Path, now: float, proc_root: str) -> None:
     marker.parent.mkdir(parents=True, exist_ok=True)
     record = dict(LOOP_CRON, created=now, owner_pid=owner_claude_pid(proc_root))
     marker.write_text(json.dumps(record) + "\n", encoding="utf-8")
 
 
-def record_post_tool_use(payload: dict[str, Any], lane: str | None) -> None:
+def _retire(path: Path, reason: str) -> None:
+    _archive_state_file(path, reason)
+    path.unlink(missing_ok=True)
+
+
+def _listed_job_ids(response: object) -> set[str] | None:
+    """The job ids in a CronList result (`{"jobs": [{"id": ...}, ...]}`, or that object as
+    a JSON string), or None when the result cannot be read: an unreadable result must
+    change nothing (harmonic-forge#1843, R-0383). A listing with any entry lacking a
+    non-empty string id is unreadable as a whole; an empty `jobs` list is a valid
+    empty listing."""
+    if isinstance(response, str):
+        try:
+            response = json.loads(response)
+        except ValueError:
+            return None
+    if not isinstance(response, dict) or not isinstance(response.get("jobs"), list):
+        return None
+    jobs = response["jobs"]
+    if not all(isinstance(job, dict) and isinstance(job.get("id"), str) and job["id"]
+               for job in jobs):
+        return None
+    return {job["id"] for job in jobs}
+
+
+def record_post_tool_use(payload: dict[str, Any], lane: str | None,
+                         proc_root: str = "/proc") -> None:
     """PostToolUse only maintains the arming record; it never decides (AC7).
     A successful canonical CronCreate adds its job id to the PreToolUse record;
-    a successful CronDelete of that id removes the record."""
+    a successful CronDelete of that id removes the record, whichever session of
+    this `claude` process wrote it; a CronList result removes every record of
+    this process whose id it does not list (harmonic-forge#1843)."""
     if lane not in LANES:
         return
     marker = _session_marker(payload.get("session_id"))
     tool_input = payload.get("tool_input") or {}
-    if marker is None or not isinstance(tool_input, dict) or not marker.exists():
+    if not isinstance(tool_input, dict):
         return
     tool = payload.get("tool_name") or ""
+    if tool == "CronList":
+        listed = _listed_job_ids(payload.get("tool_response"))
+        if listed is None:
+            return
+        for path, record in _process_records(proc_root, owner_claude_pid(proc_root)):
+            if record.get("id") and record["id"] not in listed:
+                _retire(path, "cron-not-listed")
+        return
+    if tool == "CronDelete":
+        job_id = tool_input.get("id")
+        if not job_id:
+            return
+        targets = []
+        if marker is not None and marker.exists() and _read_record(marker).get("id") == job_id:
+            targets.append(marker)
+        targets += [path for path, record in _process_records(proc_root, owner_claude_pid(proc_root))
+                    if record.get("id") == job_id and path != marker]
+        for path in targets:
+            _retire(path, "cron-deleted")
+        return
+    if marker is None or not marker.exists():
+        return
     record = _read_record(marker)
     if tool == "CronCreate" and _is_canonical_cron(tool_input) and not record.get("id"):
         response = payload.get("tool_response")
@@ -561,9 +676,6 @@ def record_post_tool_use(payload: dict[str, Any], lane: str | None) -> None:
         if isinstance(job_id, str) and job_id:
             record["id"] = job_id
             marker.write_text(json.dumps(record) + "\n", encoding="utf-8")
-    elif tool == "CronDelete" and record.get("id") and tool_input.get("id") == record["id"]:
-        _archive_state_file(marker, "cron-deleted")
-        marker.unlink(missing_ok=True)
 
 
 #: harmonic-forge#1746 (S3, N6): text only the lane plugin's supervisor loop
@@ -718,8 +830,25 @@ def decide(payload: dict[str, Any], lane: str | None,
                            "the canonical suspenders job the loop skill creates.",
                            override_hint=True)
         marker = _session_marker(session_id)
+        now = time.time() if now is None else now
+        # harmonic-forge#1843: a job armed by an earlier session of this same claude process
+        # (before a /clear) is still running, so it blocks a re-arm like this session's own.
+        earlier = [(path, record) for path, record
+                   in _process_records(proc_root, owner_claude_pid(proc_root))
+                   if path != marker and record.get("id")
+                   and not _record_is_stale(path, record, now, proc_root)]
+        if earlier:
+            held = "; ".join(f"cron `{record['id']}` (retire it with CronDelete "
+                             f"{json.dumps({'id': record['id']})}; marker `{path}`)"
+                             for path, record in earlier)
+            return _reason(lane, calls,
+                           f"Denied: the suspenders are already armed: {held}. These "
+                           "suspenders jobs belong to an earlier session of this claude "
+                           "process (likely before /clear). Run CronList, then CronDelete "
+                           "each listed id and re-arm. A CronList that does not show an id "
+                           "prunes its record. If one still blocks, the operator removes "
+                           "the marker named here.")
         if marker is not None:
-            now = time.time() if now is None else now
             if marker.exists():
                 record = _read_record(marker)
                 if not _record_is_stale(marker, record, now, proc_root):
