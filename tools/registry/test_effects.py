@@ -758,6 +758,26 @@ class TestExtension(unittest.TestCase):
         self.assertEqual(effects.resolve_mode(registry, "scripts/gate.py", [])["class"], "read")
         self.assertEqual(effects.declaration_problems(registry, root, dirs=()), [])
 
+    def test_extension_stale_cite_is_a_declaration_problem(self):
+        # harmonic-forge#1827 pass 1: HRSE2's CI reads its extension only
+        # through load() and declaration_problems(..., dirs=()).
+        root = self.repo(tool(self.MODE.replace("scripts/gate.py:1", "scripts/gate.py:900-950"),
+                              path="scripts/gate.py"))
+        problems = effects.declaration_problems(effects.load(root), root, dirs=())
+        self.assertEqual(problems, ["tool scripts/gate.py (m): citation scripts/gate.py:900-950 "
+                                    "is past the end of scripts/gate.py"])
+
+    def test_validate_reports_an_extension_stale_cite_once_and_exits_2(self):
+        import contextlib
+        import io
+        root = self.repo(tool(self.MODE.replace("scripts/gate.py:1", "scripts/gate.py:900-950"),
+                              path="scripts/gate.py"))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            status = effects.main(["validate", "--repo-root", str(root)])
+        self.assertEqual(status, 2)
+        self.assertEqual(err.getvalue().count("citation scripts/gate.py:900-950"), 1)
+
     def test_redefining_a_forge_tool_refuses(self):
         root = self.repo(tool(self.MODE.replace("scripts/gate.py:1", "tools/gh/l1_post.py:1"),
                               path="tools/gh/l1_post.py"))

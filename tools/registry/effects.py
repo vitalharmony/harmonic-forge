@@ -583,8 +583,13 @@ def _scripts(root: Path, dirs=SCANNED_DIRS) -> list[str]:
 
 
 def declaration_problems(registry: dict, root: Path = FORGE_ROOT, dirs=SCANNED_DIRS) -> list[str]:
-    """Each undeclared script, each declared path that is missing, and each
-    library that is really a tool (a `__main__` block, or extensionless)."""
+    """Each undeclared script, each declared path that is missing, each
+    library that is really a tool (a `__main__` block, or extensionless), and
+    cite_problems()'s first stale cite anywhere in the registry: a consuming
+    repo's CI that reads the registry only through load() and this call
+    (HRSE2 scripts/test_effects_extension.py) keeps its cite check
+    (harmonic-forge#1827). `effects.py validate` runs cite_problems() first
+    and exits 2 on a stale cite, so it never reaches this second report."""
     root = Path(root)
     data = set(registry["data"]) if str(root) == registry["forge_root"] else set()
     declared = ({t["path"] for t in registry["tools"] if t["root"] == str(root)}
@@ -605,6 +610,10 @@ def declaration_problems(registry: dict, root: Path = FORGE_ROOT, dirs=SCANNED_D
             problems.append(f"library {library['path']} is extensionless, so it is run as a command: a tool")
         elif path.suffix == ".py" and path.is_file() and MAIN_BLOCK.search(path.read_text(encoding="utf-8")):
             problems.append(f"library {library['path']} has a __main__ block: a tool")
+    try:
+        cite_problems(registry)
+    except RegistryError as exc:
+        problems.append(str(exc))
     return problems
 
 

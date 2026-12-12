@@ -320,6 +320,14 @@ class UnregisteredTool(Store):
         self.assertEqual([(r["outcome"], r["reason"]) for r in rows], [("refused-backstop", "unregistered")])
         self.assertEqual(rows[0]["tool"], "tools/gh/no_such_tool.py")
 
+    def test_a_newline_in_an_unregistered_path_stays_one_line(self) -> None:
+        # harmonic-forge#1827 pass 1: the path is interpolated with repr.
+        with mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
+            text = R.consume("tools/gh/no\nsuch.py", ["run"], cwd=self.repo)
+        self.assertIsNotNone(text)
+        self.assertEqual(len(text.splitlines()), 1)
+        self.assertIn("'tools/gh/no\\nsuch.py'", text)
+
     def test_a_registered_tool_without_a_precheck_mode_is_allowed(self) -> None:
         with mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
             self.assertIsNone(R.consume("tools/gh/preclose_check.py", ["--complete"], cwd=self.repo))

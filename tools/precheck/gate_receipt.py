@@ -636,7 +636,7 @@ def consume(tool_path: str, argv: list[str], preflight_cmd: str | None = None,
         effects.find_tool(registry(), tool_path)
     except KeyError:
         _log_backstop({"path": tool_path}, None, None, sid, "unregistered")
-        return (f"{tool_path} is not a registered tool in tools/registry/effects.toml, so this "
+        return (f"{tool_path!r} is not a registered tool in tools/registry/effects.toml, so this "
                 "run's precheck receipt cannot be checked (harmonic-forge#1827)")
     tool = precheck_tool(tool_path)
     if tool is None:
