@@ -165,6 +165,12 @@ behind the current task, mention it once, then:
    for any FOLD+HOOK rule that recurred, under R-0039.
 3. Record the fold so the triggers measure from here:
    `python3 ~/harmonic-forge/tools/memory/fold_due.py --record`.
+4. Run `python3 ~/harmonic-forge/tools/memory/memory_lint.py` and record its
+   gating count per check in the fold's record (harmonic-forge#1421). Checks
+   other than Check 8 end at 0. Check 8 is age-based and regrows daily, so its
+   count is recorded rather than forced to 0: each remaining row is named as
+   folded into a promotion issue, or allow-listed in
+   `tools/memory/allow_unpromoted.toml` with a row-specific reason.
 
 ## What this skill does not do
 
