@@ -37,6 +37,11 @@ class ThreadShapeTests(unittest.TestCase):
         watch_lane_posts._SHORT_ANNOUNCED.clear()
         self.addCleanup(watch_lane_posts._SHORT_STREAK.clear)
         self.addCleanup(watch_lane_posts._SHORT_ANNOUNCED.clear)
+        # harmonic-forge#1831 reforge: no store unless a test loads one (a belt's `_main`
+        # sets it), and none leaks out of a test that does.
+        held_path = mock.patch.object(watch_lane_posts, "_SHORT_ANNOUNCED_PATH", None)
+        held_path.start()
+        self.addCleanup(held_path.stop)
         self.paths = []
 
     def thread(self, count, pages, *, issue_status=200):
@@ -380,6 +385,78 @@ class ThreadShapeTests(unittest.TestCase):
         lines = self.held_lines(out)
         self.assertEqual(len(lines), 1, out.getvalue())
         self.assertIn("3 consecutive ticks", lines[0])
+
+    # harmonic-forge#1831 reforge: the announced set persists per belt in
+    # held-<belt_id>.json, so a belt restart neither repeats nor loses the line.
+
+    def held_store(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name) / "held-l2.json"
+
+    def restart(self, path, err=None):
+        """A new belt process: the in-memory streak and set are gone; `_main` loads the store."""
+        watch_lane_posts._SHORT_STREAK.clear()
+        watch_lane_posts._SHORT_ANNOUNCED.clear()
+        with contextlib.redirect_stderr(err if err is not None else io.StringIO()):
+            watch_lane_posts._load_held_announced(path)
+
+    def test_a_restarted_belt_does_not_announce_an_announced_episode_again(self):
+        path = self.held_store()
+        out, err = io.StringIO(), io.StringIO()
+        self.restart(path)
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, out.getvalue())
+        self.assertEqual(json.loads(path.read_text()), [f"{REPO}#1"])
+        self.restart(path)
+        for _ in range(4):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, "the restarted belt repeated the line")
+
+    def test_a_complete_read_clears_the_persisted_key_so_a_later_episode_announces(self):
+        path = self.held_store()
+        out, err = io.StringIO(), io.StringIO()
+        self.restart(path)
+        self.held_tick("complete", out, err)
+        self.assertFalse(path.exists(), "a complete read with nothing announced writes nothing")
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1)
+        self.held_tick("complete", out, err)
+        self.assertEqual(json.loads(path.read_text()), [])
+        self.restart(path)
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 2, out.getvalue())
+
+    def test_a_corrupt_store_loads_empty_so_the_line_prints(self):
+        path = self.held_store()
+        path.write_text('["vitalharmony/harmonic-forge#1"', encoding="utf-8")
+        out, err, load_err = io.StringIO(), io.StringIO(), io.StringIO()
+        self.restart(path, load_err)
+        self.assertIn("unreadable", load_err.getvalue())
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, out.getvalue())
+        self.assertEqual(json.loads(path.read_text()), [f"{REPO}#1"])
+
+    def test_a_store_write_that_raises_still_printed_the_line_first(self):
+        path = self.held_store()
+        out, err = io.StringIO(), io.StringIO()
+        self.restart(path)
+        printed_before_write = []
+
+        def failing_replace(src, dst):
+            printed_before_write.append(bool(self.held_lines(out)))
+            raise OSError("disk full")
+        with mock.patch.object(watch_lane_posts.os, "replace", side_effect=failing_replace):
+            for _ in range(3):
+                self.held_tick("short", out, err)
+        self.assertEqual(printed_before_write, [True], "the store was written before the line")
+        self.assertEqual(len(self.held_lines(out)), 1, out.getvalue())
+        self.assertIn("held-thread store", err.getvalue())
+        self.assertFalse(path.exists())
 
     def test_a_failed_page_fails_the_whole_read_never_a_short_thread(self):
         Response = _etag_cache.Response
