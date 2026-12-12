@@ -1125,11 +1125,16 @@ class MainPrintsSafeEncoding(InstallBase):
             def flush(self) -> None:
                 pass
 
-        repo = self.nogit()
+        # A fixed dot-free segment over 63 characters, so the label holding it
+        # is too long whatever the host TMPDIR looks like.
+        repo = self.tmp / ("nogit-" + "n" * 64)
+        repo.mkdir()
         fake = IdnaWriter()
         with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(sys, "stderr", fake), \
                 self.assertRaises(UnicodeError):
             foi.fo.main(["--install", "--dry-run", "--repo", str(repo)])
+        with self.assertRaises(UnicodeError):
+            foi.fo._emit("a" * 64, IdnaWriter())
         short = IdnaWriter()
         foi.fo._emit("short", short)
         self.assertEqual(short.written, ["short\n"])
@@ -1172,14 +1177,23 @@ class MainPrintsSafeEncoding(InstallBase):
         self.assertEqual(s.getvalue(), "x sub\\\\udcff\n")
         s.getvalue().encode("utf-8")  # no lone surrogate reached the text sink
 
-        # The text reaches the sink directly: an encode in the declared codec
-        # (idna rejects the backslashreplace handler) never runs.
+        # The text reaches the sink directly: no re-encode in the declared codec
+        # runs, whether with a handler (idna rejects backslashreplace) or strict
+        # (an unknown codec raises LookupError).
         class IdnaText(io.StringIO):
             encoding = "idna"
 
         t = IdnaText()
         foi.fo._emit("x", t)
         self.assertEqual(t.getvalue(), "x\n")
+
+        class BogusCodecText(io.StringIO):
+            encoding = "bogus-codec"
+
+        b = BogusCodecText()
+        self.assertIsNone(getattr(b, "buffer", None))
+        foi.fo._emit("x", b)
+        self.assertEqual(b.getvalue(), "x\n")
 
     def test_raw_unicode_escape_buffered_surrogate_decodes_to_a_literal_escape(self):
         # harmonic-forge#1798 preclose pass 1: the escape backslashreplace adds is protected too.
