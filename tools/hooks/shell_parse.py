@@ -64,7 +64,7 @@ _MASKED = ";&|()\n"
 _COMMENT_BOUNDARY = frozenset(" \t\n;&|()<>")
 
 
-def _mask_quoted_punctuation(text: str) -> tuple[str, list[str]]:
+def _mask_quoted_punctuation(text: str, *, delete: bool = True) -> tuple[str, list[str]]:
     """`text` with every quoted or escaped character from `;&|()\\n` replaced by
     `\\x00`, and the replaced characters in order (harmonic-forge#1840).
 
@@ -76,7 +76,13 @@ def _mask_quoted_punctuation(text: str) -> tuple[str, list[str]]:
     next character) and does two things bash does that `shlex` cannot: an
     unquoted word-initial `#` drops the text up to the next newline (bash
     manual §3.1.3), and outside single quotes a backslash-newline is deleted.
-    An unbalanced quote ends the scan in its quote; the lexer then raises."""
+    An unbalanced quote ends the scan in its quote; the lexer then raises.
+
+    `delete=False` turns both deletions off and keeps every character
+    (harmonic-forge#1840 sticky-wicket PATCH): the scan has no `${...}`,
+    `$(...)`, backtick or `$'...'` state, so a `#` it reads as a comment
+    start may be text bash runs. `simple_commands` over-reads instead, which
+    fails closed."""
     out: list[str] = []
     saved: list[str] = []
     state = "out"
@@ -87,10 +93,10 @@ def _mask_quoted_punctuation(text: str) -> tuple[str, list[str]]:
         nxt = text[index + 1] if index + 1 < len(text) else ""
         quoted = state != "out"
         if state == "out":
-            if char == "\\" and nxt == "\n":
+            if delete and char == "\\" and nxt == "\n":
                 index += 2
                 continue
-            if char == "#" and boundary:
+            if delete and char == "#" and boundary:
                 newline = text.find("\n", index)
                 index = len(text) if newline == -1 else newline
                 continue
@@ -105,7 +111,7 @@ def _mask_quoted_punctuation(text: str) -> tuple[str, list[str]]:
             if char == "'":
                 state = "out"
         else:
-            if char == "\\" and nxt == "\n":
+            if delete and char == "\\" and nxt == "\n":
                 index += 2
                 continue
             if char == "\\" and nxt in ('"', "\\"):
@@ -392,15 +398,17 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
     # harmonic-forge#1840: the lexer reads the masked text, so a quoted or
     # escaped `;&|()\n` is a word character and the operator test below sees
     # only unquoted punctuation; `_proven_descriptor` reads the same text.
-    lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command))
+    # No deletion here (sticky-wicket PATCH): a misread `#` must over-read,
+    # never drop a command bash runs.
+    lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command), delete=False)
     restore = iter(saved)
     lexer = shlex.shlex(lexed, posix=True, punctuation_chars=_SIMPLE_PUNCTUATION)
     lexer.whitespace_split = True
     lexer.whitespace = lexer.whitespace.replace("\n", "")
     # shlex starts a comment at `#` even mid-word and swallows the newline
     # after it, joining the next line's command to this one; bash does
-    # neither. `#` stays an ordinary character here (harmonic-forge#1289 pass 1);
-    # the pre-pass drops a word-initial `#` comment as bash does (harmonic-forge#1840).
+    # neither. `#` stays an ordinary character here (harmonic-forge#1289 pass 1),
+    # and the pre-pass is told not to drop comments (harmonic-forge#1840).
     lexer.commenters = ""
     items: list[tuple[str, str]] = []
     #: harmonic-forge#1461 (sticky-wicket PATCH, epoch 3): indices into `items`

@@ -1037,6 +1037,20 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         commented = f"bash -c 'cd /w; exec \"$0\"' {self.XF} | tee e.json | tail -5  # don't"
         self.assertIn("harmonic-forge#1797", hook.decide(commented, cwd="/w"))
 
+    def test_a_misread_hash_never_hides_a_command(self):
+        """harmonic-forge#1840 sticky-wicket PATCH (survivors A1-A6): a `#` after
+        `${...}`, `$(...)` or inside `$'...'` is text bash runs past, so the gate
+        and the write after it are still read, as on main."""
+        for cmd in ("pytest -q && echo ${x:- #} && git push origin main",
+                    "pytest -q; echo ${x:-;#}; git push origin HEAD",
+                    "echo $(git rev-parse HEAD)#; pytest -q && git push"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(hook.decide(cmd, cwd="/w"))
+        for cmd in ("echo $'\\' #' ; pytest -q | tail -5",
+                    "git commit -qm $'don\\'t drop #12'; pytest -q | tail -5"):
+            with self.subTest(cmd=cmd):
+                self.assertIn("harmonic-forge#1368", hook.decide(cmd, cwd="/w"))
+
     def test_rf_unparseable_nested_c_keeps_the_budget_gate(self):
         """Survivor F: a nested `-c` string that does not parse no longer aborts
         `find()`, so the shell's raw-scan budget gate counts against the write."""

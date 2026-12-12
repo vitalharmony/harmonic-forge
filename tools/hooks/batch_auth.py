@@ -1503,7 +1503,10 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
             # bound while gh enforced another. Only a string bash cannot read
             # two ways binds: plain characters, and its whitespace split is the
             # hook's own token list.
-            plain = _PLAIN_COMMAND_RE.fullmatch(command) and command.split() == tokens
+            # harmonic-forge#1840 sticky-wicket PATCH: no `=` anywhere, so a
+            # leading `GH_HOST=…` (or `env X=v`) never reaches a bound merge.
+            plain = (_PLAIN_COMMAND_RE.fullmatch(command) and command.split() == tokens
+                     and "=" not in command)
             pinned = _pinned_head(tokens) if plain else None
             if not judged or pinned != judged:
                 return "ask", reason + (
