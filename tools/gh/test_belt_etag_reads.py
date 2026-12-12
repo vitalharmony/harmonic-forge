@@ -458,6 +458,24 @@ class ThreadShapeTests(unittest.TestCase):
         self.assertIn("held-thread store", err.getvalue())
         self.assertFalse(path.exists())
 
+    def test_a_print_that_raises_is_not_announced_so_a_restarted_belt_prints_it(self):
+        # #1831 pass 1 survivor: the stdout reader is gone, so the line is not delivered.
+        class GoneStdout(io.StringIO):
+            def write(self, s):
+                raise BrokenPipeError("reader gone")
+        path = self.held_store()
+        err = io.StringIO()
+        self.restart(path)
+        for _ in range(3):
+            self.held_tick("short", GoneStdout(), err)
+        self.assertNotIn((REPO, 1), watch_lane_posts._SHORT_ANNOUNCED)
+        self.assertFalse(path.exists(), "an undelivered line was persisted as announced")
+        out = io.StringIO()
+        self.restart(path)
+        for _ in range(3):
+            self.held_tick("short", out, err)
+        self.assertEqual(len(self.held_lines(out)), 1, out.getvalue())
+
     def test_a_failed_page_fails_the_whole_read_never_a_short_thread(self):
         Response = _etag_cache.Response
 

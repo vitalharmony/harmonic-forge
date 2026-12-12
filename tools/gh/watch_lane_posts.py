@@ -1750,17 +1750,21 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
                         streak = _SHORT_STREAK.get((repo, issue), 0) + 1
                         _SHORT_STREAK[(repo, issue)] = streak
                         if streak >= _SHORT_STREAK_N and (repo, issue) not in _SHORT_ANNOUNCED:
-                            _SHORT_ANNOUNCED.add((repo, issue))
                             try:
                                 print(f"operator-owed: belt-thread-held {repo}#{issue} thread read "
                                       f"short on {streak} consecutive ticks ({len(comments)} of "
                                       f"{count}); its posts are not emitted until a complete read "
                                       "(harmonic-forge#1831)", flush=True)
                             except (OSError, ValueError):
+                                # Not delivered, so not announced: the next held tick (this
+                                # process or a restarted belt) prints it again (#1831 pass 1).
                                 pass
-                            # Line first, then the store: a crash between them can only
-                            # repeat the line from the next process, never lose it.
-                            _save_held_announced()
+                            else:
+                                # Recorded only once delivered, as deliver_comment_lines does
+                                # (#697); line first, then the store, so a crash between them
+                                # can only repeat the line from the next process.
+                                _SHORT_ANNOUNCED.add((repo, issue))
+                                _save_held_announced()
                     _TICK_SHORT_NOTED.add((repo, issue))
                 return None
     if comments is not None and not _same_thread_again(repo, issue, comments):
