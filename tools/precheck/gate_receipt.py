@@ -16,8 +16,9 @@ Two readers decide on the same receipt, so they can never disagree:
 - the tool itself through `_preflight.require` -> `consume()` (the backstop the
   operator kept on 2026-11-18), which sees argparse's real parse.
   harmonic-forge#1771 makes this backstop permanent and required per mode:
-  each precheck mode's `backstop` in `tools/registry/effects.toml` cites the
-  `require()` or consume call, and `effects.py` refuses a mode without one.
+  each precheck mode's `backstop` in `tools/registry/effects.toml` names the
+  file holding the `require()` or consume call (harmonic-forge#1847), and
+  `effects.py` refuses a mode without one.
   A tool path the registry does not hold refuses (harmonic-forge#1827).
 
 `consume()` does not spend a precheck receipt: the gate and the tool both read
