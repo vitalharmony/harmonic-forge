@@ -756,7 +756,9 @@ def require_amendment_pitch(repo: str, issue: int, kind: str, declared: str | No
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Post an attested lane comment, tagging the posting session's LANE")
+    # harmonic-forge#1293 survivor 3: no abbreviations (`--ki` is never `--kind`).
+    parser = argparse.ArgumentParser(description="Post an attested lane comment, tagging the posting session's LANE",
+                                     allow_abbrev=False)
     parser.add_argument("--repo")
     parser.add_argument("--issue", type=int, required=True)
     parser.add_argument("--file", type=Path, required=True)

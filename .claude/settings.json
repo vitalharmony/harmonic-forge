@@ -298,6 +298,11 @@
             "type": "command",
             "command": "f=\"${HOME}/harmonic-forge/tools/hooks/memory_fold_notice.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/provenance_prompt.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
           }
         ]
       }
@@ -427,6 +432,11 @@
             "type": "command",
             "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_precheck_outcome.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_provenance.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
           }
         ]
       },
@@ -459,6 +469,11 @@
             "type": "command",
             "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_precheck_outcome.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/record_provenance.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
           }
         ]
       },

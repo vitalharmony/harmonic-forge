@@ -503,10 +503,11 @@ def resolve_lock(repo: str, issue: int, resolution_comment: int) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    # harmonic-forge#1293 survivor 3: no abbreviations (`--ki` is never `--kind`).
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     sub = parser.add_subparsers(dest="action", required=True)
 
-    post_p = sub.add_parser("post", help="compose and post a receipt-backed status")
+    post_p = sub.add_parser("post", help="compose and post a receipt-backed status", allow_abbrev=False)
     post_p.add_argument("--kind", choices=("plan", "completion", "blocked", "finding"),
                         required=True,
                         help="'finding' (harmonic-forge#571) posts a durable, attributed "

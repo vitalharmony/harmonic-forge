@@ -927,6 +927,7 @@ class PostsSample(Harness):
         self.assertNotIn("posts:", out)
 
     def test_existing_layer_sets_do_not_change(self):
+        # harmonic-forge#1293's posts bar moved to its follow-up (handoff amendment item 6).
         for path in sorted((HERE / "layersets").glob("*.json")):
             with self.subTest(layer_set=path.name):
                 parsed = rh.load_layer_set(path)

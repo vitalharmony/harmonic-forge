@@ -271,7 +271,9 @@ class LaneWiring(unittest.TestCase):
 
 
 class ThroughL1PostMain(Base):
-    """The real entry point, as a subprocess: no --repo, an abbreviated --dry."""
+    """The real entry point, as a subprocess: no --repo, and --dry-run spelled out
+    (harmonic-forge#1293 epoch-3 survivor 3: l1_post parses with allow_abbrev=False,
+    so an abbreviated --dry is now a usage error, exit 2)."""
 
     def l1_post(self, *argv: str) -> subprocess.CompletedProcess:
         env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
@@ -283,7 +285,7 @@ class ThroughL1PostMain(Base):
 
     def test_a_refusal_before_resolution_records_under_the_resolved_repo(self) -> None:
         result = self.l1_post("--issue", "7", "--kind", "rework", "--sha", "HEAD",
-                              "--branch", "x", "--dry")
+                              "--branch", "x", "--dry-run")
         self.assertEqual(result.returncode, 1, result.stderr)
         (_, data), = drf.pending(SID)
         self.assertEqual((data["repo"], data["issue"], data["kind"]), (REPO, "7", "rework"))
