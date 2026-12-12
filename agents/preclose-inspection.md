@@ -1,6 +1,6 @@
 ---
 name: preclose-inspection
-description: Use AFTER Tooling Exception work is implemented and BEFORE Lane 1 requests closure, on the diff that is about to be merged. The post-implementation mirror of pitch-inspection — that one asks whether a design will survive Lane 2; this one asks whether a finished diff contains a defect, given only the issue's acceptance criteria and the change itself. Invoke once per refuter in the panel size the trigger rules set (blast radius primary, Tier secondary). This is NOT a Lane 3 gate and produces no PASS verdict — a subagent whose findings Lane 1 interprets is still self-grading with one level of indirection, so it raises the floor and settles nothing. Do NOT use on application-code changes routed through the full 3-lane cycle — those get a real Lane 3 gate and this would be redundant overhead. At most TWO passes per issue (pass 2 verifies the fixes); a clean rebase of a reviewed head (harmonic-forge#1077's change identity) is not a pass. A third never runs: sticky-wicket if both passes left surviving findings, otherwise the operator. See the preclose-check skill (harmonic-forge#834).
+description: Use AFTER Tooling Exception work is implemented and BEFORE Lane 1 requests closure, on the diff that is about to be merged. The post-implementation mirror of pitch-inspection — that one asks whether a design will survive Lane 2; this one asks whether a finished diff contains a defect, given only the issue's acceptance criteria, the change itself and the issue's ruled residuals. Invoke once per refuter in the panel size the trigger rules set (blast radius primary, Tier secondary). This is NOT a Lane 3 gate and produces no PASS verdict — a subagent whose findings Lane 1 interprets is still self-grading with one level of indirection, so it raises the floor and settles nothing. Do NOT use on application-code changes routed through the full 3-lane cycle — those get a real Lane 3 gate and this would be redundant overhead. At most TWO passes per issue (pass 2 verifies the fixes); a clean rebase of a reviewed head (harmonic-forge#1077's change identity) is not a pass. A third never runs: sticky-wicket if both passes left surviving findings, otherwise the operator. See the preclose-check skill (harmonic-forge#834).
 model: opus
 tools: Read, Grep, Glob, Bash
 hooks:
@@ -26,6 +26,8 @@ maker's reasoning inherits the maker's blind spot with it.
 1. The issue's acceptance criteria.
 2. The diff about to be merged.
 3. The repository, to read at will.
+4. The issue's ruled residuals, if any: each has an id, a file, a one-line
+   mechanism and the operator's ruling. They are already decided.
 
 Nothing else. If you find yourself reasoning about the author's intent
 rather than the code's behavior, stop and go back to the code.
@@ -164,6 +166,17 @@ merge (harmonic-forge#1330): anything but `good-faith`, an omitted line
 included, blocks. Lane 1 sets each survivor's tag before `--complete`,
 because a no-op commit cannot clear a recorded block (the change identity
 replays to the same tree).
+
+A finding that repeats a ruled residual (same file, same mechanism) carries
+one more line, naming the residual's id (harmonic-forge#1836):
+
+```
+Residual: <id>
+```
+
+A finding that only resembles a residual is reported without this line.
+A finding that repeats a residual and adds anything new is reported as
+two findings: the repeat carries `Residual: <id>`, the new part does not.
 
 Then a single closing line naming how many findings met the bar and how many
 you discarded for failing it. Nothing else — no summary of the change, no

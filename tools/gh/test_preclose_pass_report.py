@@ -67,6 +67,15 @@ class PassReportTests(unittest.TestCase):
         self.assertIn("1 archive file(s) or line(s) could not be read", text)
         self.assertNotIn("no receipt archive", text)
 
+    def test_dismissal_rate_excludes_residual_dismissals(self) -> None:
+        # harmonic-forge#1836: 4 raised, 3 dismissed of which 2 were ruled
+        # residuals -> 1 of the 2 new findings dismissed, 50%, not 75%.
+        table = [{"issue": "o/r#9", "entries": [
+            {"sha": "a", "raised": 4, "dismissed": 3, "residual_dismissed": 2, "surviving": 1}]}]
+        text = report.render_by_arm(table)
+        self.assertIn("| 50% |", text)
+        self.assertNotIn("75%", text)
+
 
 if __name__ == "__main__":
     unittest.main()

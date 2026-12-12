@@ -157,7 +157,7 @@ class ScratchRepo(unittest.TestCase):
     def complete(self, findings: list | None = None, envelope_label: str | None = CROSS,
                  not_triggered: bool = False, cross_family: bool = False,
                  force: bool = False, threat_model: str = "good-faith",
-                 findings_path: str | None = None) -> str:
+                 findings_path: str | None = None, residuals_url: str | None = None) -> str:
         """harmonic-forge#701: a completion carries the panel's findings and an
         envelope (or --not-triggered); the label is computed from it. Default:
         a silent panel, cross-family taken. harmonic-forge#1711: findings_path
@@ -187,7 +187,8 @@ class ScratchRepo(unittest.TestCase):
                                     findings=findings_path or self.findings_file(findings),
                                     envelope=envelope,
                                     not_triggered=not_triggered, cross_family=cross_family,
-                                    force=force, threat_model=threat_model))
+                                    force=force, threat_model=threat_model,
+                                    residuals_url=residuals_url))
         return buffer.getvalue()
 
     def plan(self, **overrides) -> str:
@@ -2423,6 +2424,199 @@ class OwnModelTests(unittest.TestCase):
             preclose.main()
         self.assertEqual(done.exception.code, 2)
         self.assertIn("--own-model", err.getvalue())
+
+
+RULING = "https://github.com/vitalharmony/hrse/issues/1208#issuecomment-1"
+RESIDUALS_URL = "https://github.com/vitalharmony/hrse/issues/1208#issuecomment-2"
+
+
+def residuals_body(entries: list) -> str:
+    return ("## Ruled residuals \u2014 H1208\n\nRuled by the operator.\n\n```json\n"
+            + json.dumps(entries) + "\n```\n")
+
+
+RECORD = [{"id": "RR1", "path": "scripts/x.py", "mechanism": "re-parsing shell text",
+           "ruling": RULING}]
+
+
+class RuledResidualTests(ScratchRepo):
+    """harmonic-forge#1836: a finding that cites a ruled residual by id, in that
+    residual's file, is dismissed with the ruling's link; anything else stays
+    a survivor."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        fetch = patch.object(preclose, "fetch_issue_comment",
+                             return_value={"body": residuals_body(RECORD)})
+        self.fetch = fetch.start()
+        self.addCleanup(fetch.stop)
+
+    def _stored(self) -> dict:
+        return json.loads(next(preclose.receipt_dir().glob("*.json")).read_text())
+
+    def _gate(self, findings: list) -> str:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            preclose.gate(_Args(repo="vitalharmony/hrse", issue=1208,
+                                findings=self.findings_file(findings), cross_family=False,
+                                base="base", head="HEAD", residuals_url=RESIDUALS_URL))
+        return buffer.getvalue()
+
+    def test_residual_match_is_dismissed_with_its_ruling(self) -> None:
+        findings = [dict(ANCHORED, residual="RR1")]
+        matched, unmatched = preclose.apply_residuals(findings, preclose.parse_residuals(
+            residuals_body(RECORD)))
+        self.assertEqual(unmatched, [])
+        self.assertEqual(len(matched), 1)
+        self.assertIn(RULING, findings[0]["dismissed"])
+        self.assertEqual(preclose.surviving_findings(findings), [])
+        # And end to end: the pass records no survivor.
+        self.commit("scripts/tool.py")
+        self.plan()
+        self.complete([dict(ANCHORED, residual="RR1")], residuals_url=RESIDUALS_URL)
+        self.assertEqual(self._stored()["pass_history"][-1]["surviving"], 0)
+        self.assertEqual(self._stored()["pass_history"][-1]["residual_dismissed"], 1)
+
+    def test_cross_family_residual_match_is_dismissed(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        finding = dict(ANCHORED, source="cross-family", threat="hostile-author", residual="RR1")
+        out = self.complete([finding], threat_model="hostile-author", residuals_url=RESIDUALS_URL)
+        entry = self._stored()["pass_history"][-1]
+        self.assertEqual(entry["surviving"], 0)
+        self.assertEqual(entry["hostile_blocking"], [])
+        self.assertNotIn("hostile-author block", out)
+
+    def test_residual_other_file_stays_a_survivor(self) -> None:
+        findings = [dict(ANCHORED, anchor="scripts/y.py:3", residual="RR1")]
+        matched, unmatched = preclose.apply_residuals(findings, RECORD)
+        self.assertEqual(matched, [])
+        self.assertEqual([why for _, why in unmatched], ["other file"])
+        self.assertEqual(len(preclose.surviving_findings(findings)), 1)
+
+    def test_residual_unknown_id_stays_a_survivor(self) -> None:
+        findings = [dict(ANCHORED, residual="RR9")]
+        matched, unmatched = preclose.apply_residuals(findings, RECORD)
+        self.assertEqual(matched, [])
+        self.assertEqual([why for _, why in unmatched], ["unknown id"])
+        self.assertEqual(len(preclose.surviving_findings(findings)), 1)
+
+    def test_uncited_lookalike_stays_a_survivor(self) -> None:
+        # Same file, same mechanism text, no `residual`: it only resembles RR1.
+        findings = [dict(ANCHORED, mechanism=RECORD[0]["mechanism"])]
+        matched, unmatched = preclose.apply_residuals(findings, RECORD)
+        self.assertEqual((matched, unmatched), ([], []))
+        self.assertEqual(len(preclose.surviving_findings(findings)), 1)
+
+    def test_malformed_anchor_citing_a_residual_is_not_dismissed(self) -> None:
+        findings = [dict(ANCHORED, anchor="scripts/x.py:12, scripts/z.py:4", residual="RR1")]
+        matched, _ = preclose.apply_residuals(findings, RECORD)
+        self.assertEqual(matched, [])
+        self.assertNotIn("dismissed", findings[0])
+
+    def test_residual_match_never_blocks_hostile_author(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        finding = dict(ANCHORED, threat="hostile-author", residual="RR1")
+        out = self.complete([finding], threat_model="hostile-author", residuals_url=RESIDUALS_URL)
+        self.assertEqual(self._stored()["pass_history"][-1]["hostile_blocking"], [])
+        self.assertNotIn("hostile-author block", out)
+
+    def test_complete_prints_residual_dismissed_lines(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        out = self.complete([dict(ANCHORED, residual="RR1")], residuals_url=RESIDUALS_URL)
+        self.assertIn("residual-dismissed: 1", out)
+        self.assertIn(f"scripts/x.py:12 \u2014 RR1 \u2014 {RULING}", out)
+
+    def test_complete_prints_unmatched_residual_citations(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        out = self.complete([dict(ANCHORED, residual="RR9"),
+                             dict(ANCHORED, anchor="scripts/y.py:3", residual="RR1")],
+                            residuals_url=RESIDUALS_URL)
+        self.assertIn("residual-dismissed: 0", out)
+        self.assertIn("scripts/x.py:12 cites RR9: unknown id \u2014 counted as survivor", out)
+        self.assertIn("scripts/y.py:3 cites RR1: other file \u2014 counted as survivor", out)
+        self.assertEqual(self._stored()["pass_history"][-1]["surviving"], 2)
+
+    def test_residual_cited_without_a_url_is_counted_and_warned(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        out = self.complete([dict(ANCHORED, residual="RR1")])
+        self.assertIn("residual cited with no --residuals-url: scripts/x.py:12", out)
+        self.assertEqual(self._stored()["pass_history"][-1]["surviving"], 1)
+        self.fetch.assert_not_called()
+
+    def test_parse_residuals_refuses_malformed_records(self) -> None:
+        good = dict(RECORD[0])
+        bodies = {
+            "no heading": "```json\n" + json.dumps(RECORD) + "\n```\n",
+            "wrong heading": "## Ruled verdicts\n```json\n" + json.dumps(RECORD) + "\n```\n",
+            "no block": "## Ruled residuals \u2014 H1\n\nnone\n",
+            "two blocks": residuals_body(RECORD) + "```json\n[]\n```\n",
+            "bad json": "## Ruled residuals \u2014 H1\n```json\n[{\n```\n",
+            "not a list": "## Ruled residuals \u2014 H1\n```json\n{}\n```\n",
+            "entry not an object": residuals_body(["RR1"]),
+            "missing field": residuals_body([{k: v for k, v in good.items() if k != "mechanism"}]),
+            "empty field": residuals_body([dict(good, id="  ")]),
+            "non-string field": residuals_body([dict(good, path=3)]),
+            "ruling not github": residuals_body([dict(good, ruling="https://example.com/x")]),
+            "duplicate id": residuals_body([good, dict(good, path="scripts/y.py")]),
+        }
+        for name, body in bodies.items():
+            with self.subTest(name), self.assertRaises(SystemExit) as refused:
+                preclose.parse_residuals(body)
+            self.assertIn("--residuals-url", str(refused.exception))
+        self.assertEqual(preclose.parse_residuals(residuals_body(RECORD)), RECORD)
+
+    def test_parse_residuals_refuses_anchor_shaped_paths(self) -> None:
+        for path in ("x.py:870", "./x.py", "/x.py"):
+            with self.subTest(path), self.assertRaises(SystemExit) as refused:
+                preclose.parse_residuals(residuals_body([dict(RECORD[0], path=path)]))
+            self.assertIn("not a bare repo path", str(refused.exception))
+
+    def test_gate_and_complete_agree_on_residual_only_panel(self) -> None:
+        self.commit("scripts/tool.py")
+        self.plan()
+        findings = [dict(ANCHORED, residual="RR1")]
+        out = self._gate(findings)
+        self.assertIn("gate: REQUIRED", out)
+        self.assertIn("surviving panel findings: 0", out)
+        self.assertIn("residual-dismissed: 1", out)
+        before = preclose.find_receipt("vitalharmony/hrse", 1208)
+        with self.assertRaises(SystemExit):
+            self.complete(findings, not_triggered=True, residuals_url=RESIDUALS_URL)
+        self.assertEqual(preclose.find_receipt("vitalharmony/hrse", 1208), before)
+
+
+class FetchIssueCommentTests(unittest.TestCase):
+    """harmonic-forge#1836: the comment read factored out of --cluster-verdict
+    keeps its refusals; the flag named in them is the caller's."""
+
+    def _fetch(self, returncode: int = 0, stdout: str = "", url: str = RESIDUALS_URL,
+               flag: str = "--residuals-url"):
+        done = subprocess.CompletedProcess(("gh",), returncode, stdout, "")
+        with patch.object(preclose, "run", return_value=done):
+            return preclose.fetch_issue_comment("vitalharmony/hrse", 1208, url, flag)
+
+    def test_refusals_name_the_flag(self) -> None:
+        cases = (({"url": "https://example.com/nope"}, "--residuals-url must identify"),
+                 ({"returncode": 1}, "cannot verify --residuals-url"),
+                 ({"stdout": "not json"}, "invalid GitHub comment response"),
+                 ({"stdout": "[]"}, "invalid GitHub comment response"),
+                 ({"stdout": json.dumps({"issue_url": "https://api.github.com/repos/vitalharmony/hrse/issues/9"})},
+                  "--residuals-url resolves to a different issue"))
+        for kwargs, needle in cases:
+            with self.subTest(needle), self.assertRaises(SystemExit) as refused:
+                self._fetch(**kwargs)
+            self.assertIn(needle, str(refused.exception))
+
+    def test_returns_the_comment_of_this_issue(self) -> None:
+        comment = {"issue_url": "https://api.github.com/repos/vitalharmony/hrse/issues/1208",
+                   "body": "b"}
+        self.assertEqual(self._fetch(stdout=json.dumps(comment)), comment)
+
 
 if __name__ == "__main__":
     unittest.main()

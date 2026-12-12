@@ -289,8 +289,12 @@ def render_by_arm(table: list[dict]) -> str:
         raised = sum(int(e.get("raised") or 0) for e in counted)
         dismissed = sum(int(e.get("dismissed") or 0) for e in counted)
         surviving = sum(int(e.get("surviving") or 0) for e in counted)
+        # harmonic-forge#1836: a ruled-residual dismissal is an earlier ruling,
+        # not panel noise, so the rate measures dismissals of new findings only.
+        residual = sum(int(e.get("residual_dismissed") or 0) for e in counted)
+        new_raised = raised - residual
         n, per = len(issues), (lambda count: f"{count / len(issues):.2f}" if issues else "n/a")
-        rate = f"{dismissed / raised:.0%}" if raised else "n/a"
+        rate = f"{(dismissed - residual) / new_raised:.0%}" if new_raised else "n/a"
         codex = (f"{len(triggered)}/{len(known)}"
                  + (f", {fallbacks} fell back" if fallbacks else ""))
         post = [r["post_verdict_surviving"] for r in issues if r.get("post_verdict_surviving") is not None]

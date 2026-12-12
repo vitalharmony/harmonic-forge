@@ -99,7 +99,16 @@ not proof against a session that can write files.
    on the same assumptions. Give each agent only:
    - the issue's acceptance criteria,
    - the diff,
-   - the repo.
+   - the repo,
+   - the issue's newest `## Ruled residuals — <KEY>` comment, verbatim, if
+     one exists (harmonic-forge#1836).
+
+   That comment is the issue's one record of residuals the operator has
+   already ruled on. Lane 1 writes it with `mise run post-comment` after each
+   operator ruling: first line `## Ruled residuals — <KEY>`, then one fenced
+   `json` block holding a list of `{"id": "RR<n>", "path": "<repo path>",
+   "mechanism": "<one line>", "ruling": "<URL of the operator's ruling>"}`.
+   A newer residuals comment replaces the older one whole.
 
    Tell them nothing about why you made the choices you made. Run them
    concurrently; they are independent by design.
@@ -130,11 +139,24 @@ not proof against a session that can write files.
    `--threat-model good-faith|hostile-author` (the declared model) and
    `--reverify <json>`.
 
+   **Ruled residuals (harmonic-forge#1836).** Copy a panel finding's
+   `Residual: <id>` line, or a cross-family claim's `Residual: <id>` tag, into
+   the finding's `"residual"` field (as `threat` is set on cross-family
+   survivors), and pass `--residuals-url <comment URL>` naming the record.
+   A finding is set aside only when it cites an id in the record AND its
+   anchor's file is exactly that residual's `path`; it is then dismissed with
+   the ruling's link as its reason, and never counts as a survivor or a
+   hostile-author block. Anything else (an unknown id, another file, no
+   citation) stays a survivor: the match fails toward survivor.
+
    `--reverify` holds one entry per anchor the epoch still owes: every
    anchor an earlier pass, or a carried post-verdict check, classed blocking
    or unknown. Each is `{anchor, command, exit_status, head}`, its command the
    regression test written for that finding and run at this head, or
    `{anchor, unavailable: "<why>", head}` when no test can reproduce it.
+   A residual the operator ruled unfixable after an earlier pass blocked its
+   anchor still owes an entry; record it as `{anchor, unavailable: "ruled
+   residual <id>: <ruling URL>", head}`.
    `--complete` refuses when an owed anchor has no entry at this head; a
    reforge epoch's first pass owes none. The shadow never changes an exit
    code or a printed verdict.
@@ -169,8 +191,12 @@ not proof against a session that can write files.
 
    ```
    python3 "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/preclose_check.py" \
-       --repo <owner/repo> --issue <N> --gate --findings <file>
+       --repo <owner/repo> --issue <N> --gate --findings <file> [--residuals-url <comment URL>]
    ```
+
+   Pass `--residuals-url` whenever a residuals comment exists. Pass the same
+   `--residuals-url` to `--gate` and `--complete`, so both count the same
+   panel survivors.
 
    The script applies the step-4 filter itself and decides. **Silence triggers
    the branch; findings do not.** That is not a bug to correct: a unanimous
@@ -184,7 +210,13 @@ not proof against a session that can write files.
    `~/harmonic-forge/rules/cross-family-review.md` states. Its `--caller` is
    the family of the session that **implemented the diff**, so the review
    comes from the other family (R-0358, harmonic-forge#848). That file is the
-   whole mechanism, and this skill deliberately does not restate it. The
+   whole mechanism, and this skill deliberately does not restate it.
+   When a residuals comment exists, build the brief with `--evidence-run "gh
+   api repos/<owner>/<repo>/issues/comments/<id> --jq .body"`, and append to
+   `--question`: "The evidence includes the issue's ruled residuals. End any
+   claim that repeats one (same file, same mechanism) with `Residual: <id>`. A
+   claim that repeats a residual and adds anything new is two claims: only the
+   pure repeat carries the tag."  The
    branch is part of this **one** pass, not a second round. Record the pass
    with `--envelope <envelope path>` when the branch ran, or `--not-triggered`
    (`--own-model <your session's model>` is required on every `--complete`)
@@ -241,6 +273,10 @@ not proof against a session that can write files.
    your repo's own Lane-1-posting rule for why. Include:
    - every surviving finding, in the refuter's own words,
    - **every dismissed finding, with your reason for dismissing it.**
+   - after the dismissed findings, a separate `Ruled residuals set aside`
+     table, `| Anchor | Residual | Ruling |`, from `--complete`'s
+     `residual-dismissed` lines (harmonic-forge#1836), so the operator sees
+     what was set aside under an earlier ruling.
    - the kill-check results table (AC, mechanism, verdict) from the receipt.
 
    Define the survivor table as `| # | Anchor | Scenario | Mechanism |`, and

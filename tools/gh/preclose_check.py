@@ -690,6 +690,122 @@ def load_findings(path: str) -> list:
     return data
 
 
+def fetch_issue_comment(repo: str, issue: int, url: str, flag: str = "--comment-url") -> dict:
+    """One issue comment, read by URL and checked to belong to `repo#issue`
+    (factored from `--cluster-verdict`; harmonic-forge#1836 reads the ruled
+    residuals the same way). Refuses rather than returning a partial object."""
+    match = re.search(r"(?:issuecomment-|/issues/comments/)(\d+)", url)
+    if not match:
+        raise SystemExit(f"preclose-check: {flag} must identify a GitHub issue comment")
+    result = run("gh", "api", f"repos/{repo}/issues/comments/{match.group(1)}")
+    if result.returncode:
+        raise SystemExit(f"preclose-check: cannot verify {flag} through the GitHub API")
+    try:
+        comment = json.loads(result.stdout)
+    except ValueError as exc:
+        raise SystemExit(f"preclose-check: invalid GitHub comment response: {exc}") from exc
+    if not isinstance(comment, dict):
+        raise SystemExit("preclose-check: invalid GitHub comment response: not an object")
+    expected = f"https://api.github.com/repos/{repo}/issues/{issue}"
+    if comment.get("issue_url") != expected:
+        raise SystemExit(f"preclose-check: {flag} resolves to a different issue")
+    return comment
+
+
+RESIDUALS_HEADING = "## Ruled residuals"
+_RESIDUAL_FIELDS = ("id", "path", "mechanism", "ruling")
+
+
+def parse_residuals(body: str) -> list[dict]:
+    """harmonic-forge#1836 AC1: the `## Ruled residuals — <KEY>` comment's one
+    fenced `json` block, a list of {id, path, mechanism, ruling}. Anything
+    else refuses: a record that half-parses would set aside the wrong findings."""
+    def refuse(what: str) -> SystemExit:
+        return SystemExit(f"preclose-check: --residuals-url: {what}. Nothing recorded.")
+    text = body if isinstance(body, str) else ""
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines or not lines[0].strip().startswith(RESIDUALS_HEADING):
+        raise refuse(f"the comment's first line is not `{RESIDUALS_HEADING} — <KEY>`")
+    blocks = re.findall(r"^```json[ \t]*\r?\n(.*?)^```[ \t]*\r?$", text, re.M | re.S)
+    if len(blocks) != 1:
+        raise refuse(f"the comment needs exactly one fenced json block, found {len(blocks)}")
+    try:
+        record = json.loads(blocks[0])
+    except ValueError as exc:
+        raise refuse(f"the json block does not parse ({exc})") from None
+    if not isinstance(record, list):
+        raise refuse("the json block is not a list")
+    seen: set[str] = set()
+    for number, entry in enumerate(record, start=1):
+        if not isinstance(entry, dict):
+            raise refuse(f"entry {number} is not an object")
+        for field in _RESIDUAL_FIELDS:
+            value = entry.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise refuse(f"entry {number} has no non-empty string {field!r}")
+        if not entry["ruling"].startswith("https://github.com/"):
+            raise refuse(f"entry {number}'s ruling is not an https://github.com/ URL")
+        path = entry["path"]
+        if ":" in path or path.startswith("./") or path.startswith("/"):
+            raise refuse(f"entry {number}'s path {path!r} is not a bare repo path "
+                         "(no `:`, no leading `./` or `/`)")
+        if entry["id"] in seen:
+            raise refuse(f"id {entry['id']!r} appears twice")
+        seen.add(entry["id"])
+    return record
+
+
+def apply_residuals(findings: list, record: list[dict]) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """harmonic-forge#1836 AC3: dismiss a finding that cites a ruled residual by
+    id AND sits in that residual's file, whatever its source. Anything short of
+    both leaves the finding a survivor (failure direction: toward survivor).
+    Returns (matched, unmatched citations)."""
+    by_id = {entry["id"]: entry for entry in record}
+    matched: list[dict] = []
+    unmatched: list[tuple[dict, str]] = []
+    for finding in findings:
+        if not isinstance(finding, dict) or str(finding.get("dismissed") or "").strip():
+            continue
+        cited = str(finding.get("residual") or "").strip()
+        if not cited:
+            continue
+        entry = by_id.get(cited)
+        if entry is None:
+            unmatched.append((finding, "unknown id"))
+            continue
+        anchor = str(finding.get("anchor") or "").strip()
+        if not _ANCHOR.fullmatch(anchor):
+            # Not one `file:line` token: left for require_wellformed_anchors
+            # to refuse, never dismissed on the first path it happens to name.
+            continue
+        if anchor.split(":", 1)[0] != entry["path"]:
+            unmatched.append((finding, "other file"))
+            continue
+        finding["dismissed"] = f"ruled residual {cited}: {entry['ruling']}"
+        finding["residual_match"] = cited
+        matched.append(finding)
+    return matched, unmatched
+
+
+def load_pass_findings(args: argparse.Namespace) -> tuple[list, list[dict], list[tuple[dict, str]]]:
+    """The findings a pass counts: `--findings`, with ruled residuals applied
+    when `--residuals-url` names the record (harmonic-forge#1836). The one
+    place residuals are applied, so `--gate` and `--complete` count the same
+    panel survivors."""
+    findings = load_findings(args.findings)
+    url = getattr(args, "residuals_url", None)
+    if not url:
+        cited = [str(finding.get("anchor") or "<missing anchor>") for finding in findings
+                 if isinstance(finding, dict) and str(finding.get("residual") or "").strip()]
+        if cited:
+            print(f"residual cited with no --residuals-url: {', '.join(cited)} "
+                  "(counted as survivors)")
+        return findings, [], []
+    comment = fetch_issue_comment(registered_repo(args.repo), args.issue, url, "--residuals-url")
+    matched, unmatched = apply_residuals(findings, parse_residuals(comment.get("body")))
+    return findings, matched, unmatched
+
+
 def require_mechanisms(findings: list) -> None:
     """At completion only, every survivor names the approach that failed."""
     missing = [str(finding.get("anchor") or "<missing anchor>")
@@ -799,9 +915,12 @@ def require_sources(findings: list, post_verdict: bool = False) -> None:
 def gate_decision(args: argparse.Namespace,
                   findings: list | None = None) -> tuple[bool, str, int, list[str]]:
     # harmonic-forge#1419 sticky-wicket PATCH: --complete passes its one validated
-    # load; only the standalone --gate reads the file here.
+    # load; only the standalone --gate reads the file here. harmonic-forge#1836:
+    # through load_pass_findings, so ruled residuals leave the panel count here
+    # exactly as they do at --complete.
     if findings is None:
-        findings = load_findings(args.findings)
+        findings, matched, _ = load_pass_findings(args)
+        args.residual_dismissed = len(matched)  # gate() prints it
     require_sources(findings)
     # harmonic-forge#1419: silence of the PANEL is the trigger; a cross-family
     # survivor recorded in the same file must not flip it after the branch ran.
@@ -827,6 +946,7 @@ def gate(args: argparse.Namespace) -> int:
     required, why, surviving, _ = gate_decision(args)
     print(f"preclose-check cross-family gate: {'REQUIRED' if required else 'not triggered'}")
     print(f"  surviving panel findings: {surviving}")
+    print(f"  residual-dismissed: {getattr(args, 'residual_dismissed', 0)}")
     print(f"  reason: {why}")
     print()
     if required:
@@ -1208,7 +1328,8 @@ def plan(args: argparse.Namespace) -> int:
     print()
     print("Spawn one FRESH-CONTEXT preclose-inspection agent per lens. Never a fork:")
     print("a fork inherits the reasoning that produced the defect. Give each only the")
-    print("issue's acceptance criteria, the diff, and the repo.")
+    print("issue's acceptance criteria, the diff, the repo, and the issue's newest")
+    print("`## Ruled residuals` comment verbatim (if any).")
     print()
     print("Discard any finding without a file:line-anchored concrete failure scenario.")
     print("Post ALL surviving findings verbatim to the issue, plus every dismissed")
@@ -1414,7 +1535,9 @@ def complete(args: argparse.Namespace) -> int:
     check_pass_cap(repo, args.issue, head_sha, args.base, args.force, reforge)
     # harmonic-forge#1419 pass 1: validate the findings before a FORCE grant is
     # reserved, so malformed input never spends the operator's single-use grant.
-    findings = load_findings(args.findings)
+    # harmonic-forge#1836: ruled residuals are applied in this one load, before
+    # gate_decision counts panel survivors (never after it: Design Alternative 9).
+    findings, residual_matched, residual_unmatched = load_pass_findings(args)
     require_wellformed_anchors(findings)
     require_sources(findings)
     require_mechanisms(findings)
@@ -1489,6 +1612,7 @@ def complete(args: argparse.Namespace) -> int:
     # call that timed out still spent its wall-clock (#889 preclose pass 1).
     ran = bool(args.envelope)
     cost.update({"raised": len(findings), "dismissed": len(findings) - surviving,
+                 "residual_dismissed": len(residual_matched),
                  "cross_family_ran": ran,
                  "completed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
     if ran:
@@ -1571,6 +1695,15 @@ def complete(args: argparse.Namespace) -> int:
     print(f"  cross-family: {gate_text} — {why}")
     print(f"  {provenance}")
     print(f"  mechanisms: {', '.join(sorted(set(mechanisms))) or '(none)'}")
+    # harmonic-forge#1836 AC4: what was set aside under an earlier ruling, and
+    # every citation that did not match, listed apart from the survivors.
+    print(f"  residual-dismissed: {len(residual_matched)}")
+    for finding in residual_matched:
+        cited = finding["residual_match"]
+        print(f"    {finding.get('anchor')} — {cited} — {finding['dismissed'][len(f'ruled residual {cited}: '):]}")
+    for finding, why_unmatched in residual_unmatched:
+        print(f"    {finding.get('anchor')} cites {str(finding.get('residual')).strip()}: "
+              f"{why_unmatched} — counted as survivor")
     print(f"  cost: {cost_line(cost)}")
     if blocking:
         print(f"  hostile-author block: {', '.join(blocking)} -- the merge gate refuses this head "
@@ -1849,6 +1982,11 @@ def main() -> None:
     parser.add_argument("--findings",
                         help="JSON list of findings {anchor, scenario, mechanism}; mechanism is required "
                              "on survivors at --complete only.")
+    parser.add_argument("--residuals-url",
+                        help="With --gate/--complete: the issue's `## Ruled residuals` comment URL. "
+                             "A finding citing a residual id there, anchored in that residual's "
+                             "file, is dismissed with the ruling as its reason (harmonic-forge#1836). "
+                             "Pass the same URL to --gate and --complete.")
     parser.add_argument("--envelope",
                         help="With --complete: the cross-family call's envelope; its label is computed.")
     parser.add_argument("--not-triggered", action="store_true",
@@ -2025,19 +2163,7 @@ def cluster_verdict(args: argparse.Namespace) -> int:
     if cluster.get("verdict") and not args.force:
         raise SystemExit("preclose-check: the mechanism cluster already has a verdict; "
                          "the operator may correct it with --force")
-    match = re.search(r"(?:issuecomment-|/issues/comments/)(\d+)", args.comment_url)
-    if not match:
-        raise SystemExit("preclose-check: --comment-url must identify a GitHub issue comment")
-    result = run("gh", "api", f"repos/{repo}/issues/comments/{match.group(1)}")
-    if result.returncode:
-        raise SystemExit("preclose-check: cannot verify --comment-url through the GitHub API")
-    try:
-        comment = json.loads(result.stdout)
-    except ValueError as exc:
-        raise SystemExit(f"preclose-check: invalid GitHub comment response: {exc}") from exc
-    expected = f"https://api.github.com/repos/{repo}/issues/{args.issue}"
-    if comment.get("issue_url") != expected:
-        raise SystemExit("preclose-check: --comment-url resolves to a different issue")
+    comment = fetch_issue_comment(repo, args.issue, args.comment_url)
     canonical = comment.get("html_url")
     if not isinstance(canonical, str) or not canonical:
         raise SystemExit("preclose-check: verified comment has no html_url")
