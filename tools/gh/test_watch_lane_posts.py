@@ -6207,17 +6207,18 @@ class PluginFastForwardExits75(unittest.TestCase):
 
 class SleepOrNudgeTests(unittest.TestCase):
     """harmonic-forge#1890: a same-machine post wakes the inter-poll sleep early.
-    A fake clock and sleeper (no real sleeping); `path_of` points into a temp
-    directory, so no test reads the live afk state."""
-
-    T0 = 1_000_000.0
+    A post is a valid last_action file whose signature differs from the
+    baseline the poll recorded at its start (sticky-wicket REFORGE,
+    issuecomment-7656843613). A fake monotonic clock and sleeper (no real
+    sleeping); `path_of` points into a temp directory, so no test reads the
+    live afk state."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.now = self.T0
+        self.now = 0.0
         self.slept: list[int] = []
-        self.writes: list[tuple[float, str]] = []  # (clock time, digit) written then
+        self.writes: list[tuple[float, str, str]] = []  # (clock time, digit, body)
 
     def clock(self):
         return self.now
@@ -6226,39 +6227,53 @@ class SleepOrNudgeTests(unittest.TestCase):
         self.slept.append(seconds)
         start = self.now
         self.now += seconds
-        for at, digit in sorted(self.writes):
+        for at, digit, body in sorted(self.writes):
             if start < at <= self.now:
-                self._write(digit, at)
+                self._write(digit, body)
 
     def path_of(self, digit):
         return self.tmp / f"last_action-{digit}.json"
 
-    def _write(self, digit, mtime):
+    def _write(self, digit, body='{"lane": "1", "at": 1}'):
+        # Replace, so each write is a new inode as a fresh post would be.
         path = self.path_of(digit)
-        path.write_text("{}")
-        os.utime(path, (mtime, mtime))
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(body)
+        os.replace(tmp, path)
 
-    def run_sleep(self, seconds=300, digits=("1",), since=None, floor=30, path_of=None):
-        since = self.now if since is None else since
+    def baseline(self, digits=("1",)):
+        return watch_lane_posts._nudge_signatures(list(digits), path_of=self.path_of)
+
+    def run_sleep(self, seconds=300, digits=("1",), baseline=None, floor=30):
+        baseline = self.baseline(digits) if baseline is None else baseline
         return watch_lane_posts._sleep_or_nudge(
-            seconds, list(digits), since, since + floor,
-            clock=self.clock, sleeper=self.sleeper, path_of=path_of or self.path_of)
+            seconds, list(digits), baseline, self.now + floor,
+            clock=self.clock, sleeper=self.sleeper, path_of=self.path_of)
 
     def test_an_action_after_the_floor_wakes_within_one_check(self):
-        self.writes.append((self.T0 + 61, "1"))
+        self.writes.append((61, "1", '{"at": 2}'))
         self.assertTrue(self.run_sleep())
         self.assertEqual(sum(self.slept), 65)
 
-    def test_an_mtime_at_or_before_since_never_wakes(self):
-        self._write("1", self.T0)
-        self._write("2", self.T0 - 100)
+    def test_an_unchanged_file_never_wakes(self):
+        self._write("1")
+        self._write("2")
         self.assertFalse(self.run_sleep(digits=("1", "2")))
         self.assertEqual(sum(self.slept), 300)
 
+    def test_a_post_during_the_poll_body_wakes_at_the_floor(self):
+        """The baseline is taken at the poll's start, so a post that lands
+        while the poll runs is a change the sleep sees."""
+        baseline = self.baseline()
+        self._write("1")
+        self.assertTrue(self.run_sleep(baseline=baseline))
+        self.assertEqual(sum(self.slept), 30)
+
     def test_no_afk_toggle_sleeps_once_for_the_full_time(self):
         with patch.object(watch_lane_posts, "_afk_toggle", None):
+            self.assertEqual(watch_lane_posts._nudge_signatures(["1"]), {})
             got = watch_lane_posts._sleep_or_nudge(
-                300, ["1"], self.T0, self.T0 + 30, clock=self.clock, sleeper=self.sleeper)
+                300, ["1"], {}, 30, clock=self.clock, sleeper=self.sleeper)
         self.assertFalse(got)
         self.assertEqual(self.slept, [300])
 
@@ -6268,101 +6283,74 @@ class SleepOrNudgeTests(unittest.TestCase):
 
     def test_a_burst_gives_one_early_poll_and_the_next_waits_for_the_floor(self):
         for k in range(10):
-            self.writes.append((self.T0 + 36 + k * 0.1, "1"))
+            self.writes.append((36 + k * 0.1, "1", '{"at": %d}' % k))
         self.assertTrue(self.run_sleep())
         self.assertEqual(sum(self.slept), 40)
-        # The loop polls, then sleeps again from a new `since`: the burst is
-        # behind it, so only a new action after the next floor wakes it.
-        poll2 = self.now
+        # The loop polls and records a new baseline: the burst is behind it.
         self.slept.clear()
-        self.assertFalse(self.run_sleep(since=poll2))
+        self.assertFalse(self.run_sleep())
         self.slept.clear()
-        poll3 = self.now
-        self.writes.append((poll3 + 2, "1"))
-        self.assertTrue(self.run_sleep(since=poll3))
+        self.writes.append((self.now + 2, "1", '{"at": 99}'))
+        self.assertTrue(self.run_sleep())
         self.assertEqual(sum(self.slept), 30)
 
     def test_an_action_before_the_floor_waits_until_the_floor(self):
-        self.writes.append((self.T0 + 3, "1"))
+        self.writes.append((3, "1", '{"at": 2}'))
         self.assertTrue(self.run_sleep())
         self.assertEqual(sum(self.slept), 30)
 
-    def test_a_future_mtime_never_wakes(self):
-        self._write("1", self.T0 + 10_000)
-        self.assertFalse(self.run_sleep())
+    def test_a_directory_in_place_of_the_file_never_wakes(self):
+        baseline = self.baseline()
+        self.path_of("1").mkdir()
+        self.assertFalse(self.run_sleep(baseline=baseline))
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode-000 file")
+    def test_a_real_mode_000_file_never_wakes(self):
+        baseline = self.baseline()
+        self._write("1")
+        path = self.path_of("1")
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o600)
+        self.assertFalse(self.run_sleep(baseline=baseline))
         self.assertEqual(sum(self.slept), 300)
 
-    def test_a_future_mtime_written_mid_sleep_never_wakes(self):
-        """A write during the sleep that dates the file ahead of the clock is
-        no action until the clock passes it (the `<= now` guard)."""
-        real = self.sleeper
+    def test_a_file_that_is_not_a_small_json_object_never_wakes(self):
+        for body in ("not json", "[1]", "", "{}" + " " * 5000):
+            with self.subTest(body=body[:12]):
+                self.now = 0.0
+                baseline = self.baseline()
+                self._write("1", body)
+                self.assertFalse(self.run_sleep(baseline=baseline))
 
-        def sleeper(seconds):
-            real(seconds)
-            if self.now == self.T0 + 35:
-                self._write("1", self.T0 + 10_000)
-        got = watch_lane_posts._sleep_or_nudge(
-            300, ["1"], self.T0, self.T0 + 30,
-            clock=self.clock, sleeper=sleeper, path_of=self.path_of)
-        self.assertFalse(got)
+    def test_a_fifo_never_blocks_and_never_wakes(self):
+        """Preclose pass 2, P1: a named pipe with no writer must not block."""
+        baseline = self.baseline()
+        os.mkfifo(self.path_of("1"))
+        self.assertFalse(self.run_sleep(baseline=baseline))
+        self.assertEqual(sum(self.slept), 300)
 
-    def test_a_directory_in_place_of_the_file_never_wakes(self):
-        path = self.path_of("1")
-        path.mkdir()
-        os.utime(path, (self.T0 + 50, self.T0 + 50))
-        self.now = self.T0 + 60
-        self.assertFalse(self.run_sleep(since=self.T0))
+    @unittest.skipUnless(os.path.exists("/dev/zero"), "needs /dev/zero")
+    def test_a_symlink_to_an_endless_device_never_wakes(self):
+        baseline = self.baseline()
+        os.symlink("/dev/zero", self.path_of("1"))
+        self.assertFalse(self.run_sleep(baseline=baseline))
+
+    def test_a_file_dated_in_the_future_is_still_one_unchanged_file(self):
+        """No file time is compared with the clock: a future mtime on an
+        unchanged file is no action."""
+        self._write("1")
+        future = time.time() + 10_000
+        os.utime(self.path_of("1"), (future, future))
+        self.assertFalse(self.run_sleep())
 
     def test_an_unreadable_path_never_wakes(self):
         def no_home(digit):
             raise RuntimeError("Could not determine home directory.")
 
-        def denied(digit):
-            path = self.path_of(digit)
-            mock = MagicMock()
-            mock.stat.side_effect = PermissionError(13, "Permission denied", str(path))
-            return mock
-
-        self._write("1", self.T0 + 50)
-        for path_of in (no_home, denied):
-            with self.subTest(path_of=path_of.__name__):
-                self.now = self.T0
-                self.assertFalse(self.run_sleep(since=self.T0, path_of=path_of))
-
-    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode-000 file")
-    def test_a_real_mode_000_file_never_wakes(self):
-        """Preclose pass 1, S1: `stat` succeeds on a mode-000 file, so the
-        file must be read before its mtime counts."""
-        self._write("1", self.T0 + 50)
-        path = self.path_of("1")
-        path.chmod(0)
-        self.addCleanup(path.chmod, 0o600)
-        # Written after `since`, before the sleep starts: not future-dated.
-        self.now = self.T0 + 60
-        self.assertFalse(self.run_sleep(since=self.T0))
-        self.assertEqual(sum(self.slept), 300)
-
-    def test_a_file_that_is_not_a_json_object_never_wakes(self):
-        for body in ("not json", "[1]", ""):
-            with self.subTest(body=body):
-                self.now = self.T0 + 60
-                path = self.path_of("1")
-                path.write_text(body)
-                os.utime(path, (self.T0 + 50, self.T0 + 50))
-                self.assertFalse(self.run_sleep(since=self.T0))
-
-    def test_a_file_future_dated_at_sleep_start_never_wakes_until_rewritten(self):
-        """Preclose pass 1, S2: wall time catching up with a pre-existing
-        future mtime is not a new action; a later write still is."""
-        self._write("1", self.T0 + 40)
-        self.assertFalse(self.run_sleep())
-        self.assertEqual(sum(self.slept), 300)
-        self.slept.clear()
-        self._write("1", self.T0 + 2000)
-        poll = self.now
-        self.writes.append((poll + 50, "1"))
-        self.assertTrue(self.run_sleep(since=poll))
-        self.assertEqual(sum(self.slept), 50)
+        self.assertEqual(watch_lane_posts._nudge_signatures(["1"], path_of=no_home), {"1": None})
+        got = watch_lane_posts._sleep_or_nudge(
+            300, ["1"], {"1": None}, 30, clock=self.clock, sleeper=self.sleeper, path_of=no_home)
+        self.assertFalse(got)
 
     def test_the_total_slept_never_exceeds_seconds(self):
         for seconds in (1, 4, 5, 7, 29, 31, 299, 300):

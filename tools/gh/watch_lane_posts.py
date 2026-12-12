@@ -230,6 +230,7 @@ import json
 import os
 import re
 import signal
+import stat as _stat
 import subprocess
 import sys
 import time
@@ -3013,10 +3014,55 @@ _NUDGE_CHECK_S = 5
 _NUDGE_FLOOR_S = 30
 
 
+#: The most a valid last_action file holds (`{"lane", "at"}` is ~40 bytes).
+_NUDGE_MAX_BYTES = 4096
+
+
+def _action_signature(path: Path) -> tuple[int, int, int] | None:
+    """`(inode, mtime_ns, size)` of a lane's last_action file, or `None` (no
+    action) unless it is a regular file holding a JSON object
+    (harmonic-forge#1890).
+
+    One non-blocking open, then `fstat`, a bounded read and the JSON check all
+    on that one descriptor, so a FIFO or device never blocks or streams, and
+    the type, size and body describe the same file. Any failure is `None`."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    except Exception:  # noqa: BLE001 -- no file, unreadable, no HOME
+        return None
+    try:
+        info = os.fstat(fd)
+        if not _stat.S_ISREG(info.st_mode):
+            return None
+        body = os.read(fd, _NUDGE_MAX_BYTES + 1)
+        if len(body) > _NUDGE_MAX_BYTES or not isinstance(json.loads(body), dict):
+            return None
+        return (info.st_ino, info.st_mtime_ns, info.st_size)
+    except Exception:  # noqa: BLE001 -- unreadable, not JSON
+        return None
+    finally:
+        os.close(fd)
+
+
+def _nudge_signatures(digits: list[str], *, path_of=None) -> dict[str, tuple[int, int, int] | None]:
+    """Each watched lane's `_action_signature`: the baseline a poll records at
+    its start. Empty when afk_toggle did not import and no `path_of` is given."""
+    if _afk_toggle is None and path_of is None:
+        return {}
+    path_of = path_of or _afk_toggle.last_action_path
+    out: dict[str, tuple[int, int, int] | None] = {}
+    for digit in digits:
+        try:
+            out[digit] = _action_signature(path_of(digit))
+        except Exception:  # noqa: BLE001 -- Path.home() can raise
+            out[digit] = None
+    return out
+
+
 def _sleep_or_nudge(
     seconds: int,
     digits: list[str],
-    since: float,
+    baseline: dict[str, tuple[int, int, int] | None],
     floor_until: float,
     *,
     clock=None,
@@ -3028,52 +3074,32 @@ def _sleep_or_nudge(
     so poll early (harmonic-forge#1890).
 
     The signal is `afk_toggle.last_action_path(<digit>)`, which each lane posting
-    tool writes right after a confirmed post. An accelerator only: a missing,
-    unreadable or future-dated file is no action, and with no action the sleep is
-    exactly `seconds`, so `sleep_before_next_poll` still decides the schedule.
-    `remaining` counts the steps slept, never a clock difference, so a clock jump
-    cannot stretch a clamped sleep. No check before `floor_until`, which bounds a
-    burst of posts (or a write without a post) to one early poll per floor."""
+    tool writes right after a confirmed post. A post is a valid file whose
+    `_action_signature` differs from `baseline`, recorded when the poll started;
+    no file time is compared with the clock (sticky-wicket REFORGE,
+    issuecomment-7656843613). An accelerator only: a missing, unreadable,
+    non-regular, oversized or non-object file is no action, and with no action
+    the sleep is exactly `seconds`, so `sleep_before_next_poll` still decides
+    the schedule. `remaining` counts the steps slept. `clock` is monotonic, and
+    nothing is checked before `floor_until`, which bounds a burst of posts (or a
+    write without a post) to one early poll per floor."""
     # Resolved per call, so a test patching `time.sleep` patches this sleep too.
-    clock = clock or time.time
+    clock = clock or time.monotonic
     sleeper = sleeper or time.sleep
     if _afk_toggle is None and path_of is None:
         sleeper(seconds)
         return False
-    path_of = path_of or _afk_toggle.last_action_path
-
-    def action_mtime(digit: str) -> float | None:
-        """The file's mtime when it is a regular file holding a JSON object the
-        posting tool wrote, else `None` (no action). Preclose pass 1, S1: `stat`
-        alone succeeds on a mode-000 or garbage file, so the file is read."""
-        try:
-            path = path_of(digit)
-            info = path.stat()
-            # A directory or other non-file raises on read_text, so it is no action.
-            if not isinstance(json.loads(path.read_text(encoding="utf-8")), dict):
-                return None
-            return info.st_mtime
-        except Exception:  # noqa: BLE001 -- no file, unreadable, not JSON, no HOME
-            return None
-
-    # Preclose pass 1, S2: a file already dated past this sleep's start is
-    # future-dated, and stays no action until it is written again.
-    started = clock()
-    future = {d: m for d in digits
-              if (m := action_mtime(d)) is not None and m > started}
     remaining = seconds
     while remaining > 0:
         step = min(check_s, remaining)
         sleeper(step)
         remaining -= step
-        now = clock()
-        if now < floor_until:
+        if clock() < floor_until:
             continue
+        current = _nudge_signatures(digits, path_of=path_of)
         for digit in digits:
-            mtime = action_mtime(digit)
-            if mtime is None or future.get(digit) == mtime:
-                continue
-            if since < mtime <= now:
+            signature = current.get(digit)
+            if signature is not None and signature != baseline.get(digit):
                 return True
     return False
 
@@ -4594,7 +4620,10 @@ def _main() -> int:
     #: wake the inter-poll sleep early.
     nudge_digits = sorted(lane[1:] for lane in watch)
     while True:
-        poll_started = time.time()  # wall clock: compared with file mtimes
+        # harmonic-forge#1890: this poll's start and each watched lane's
+        # last_action signature then; a change after it wakes the sleep early.
+        poll_started = _monotonic()
+        nudge_baseline = _nudge_signatures(nudge_digits)
         now = _now()
         #: harmonic-forge#685. One record per tick, written unconditionally
         #: near the bottom of this loop body (there is no `finally` -- an
@@ -4843,8 +4872,8 @@ def _main() -> int:
                   f"(base {args.interval}s, quiet_streak={quiet_streak})",
                   file=sys.stderr)
             last_reported_interval = sleep_for
-        if _sleep_or_nudge(sleep_for, nudge_digits, since=poll_started,
-                           floor_until=poll_started + _NUDGE_FLOOR_S):
+        if _sleep_or_nudge(sleep_for, nudge_digits, nudge_baseline,
+                           floor_until=poll_started + _NUDGE_FLOOR_S, clock=_monotonic):
             print("[watch_lane_posts] early poll: lane action seen at "
                   f"{dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
                   file=sys.stderr)
