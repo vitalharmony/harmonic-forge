@@ -230,7 +230,6 @@ import json
 import os
 import re
 import signal
-import stat as _stat
 import subprocess
 import sys
 import time
@@ -3050,8 +3049,7 @@ def _sleep_or_nudge(
         try:
             path = path_of(digit)
             info = path.stat()
-            if not _stat.S_ISREG(info.st_mode):
-                return None
+            # A directory or other non-file raises on read_text, so it is no action.
             if not isinstance(json.loads(path.read_text(encoding="utf-8")), dict):
                 return None
             return info.st_mtime

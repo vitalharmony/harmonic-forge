@@ -6292,6 +6292,20 @@ class SleepOrNudgeTests(unittest.TestCase):
         self.assertFalse(self.run_sleep())
         self.assertEqual(sum(self.slept), 300)
 
+    def test_a_future_mtime_written_mid_sleep_never_wakes(self):
+        """A write during the sleep that dates the file ahead of the clock is
+        no action until the clock passes it (the `<= now` guard)."""
+        real = self.sleeper
+
+        def sleeper(seconds):
+            real(seconds)
+            if self.now == self.T0 + 35:
+                self._write("1", self.T0 + 10_000)
+        got = watch_lane_posts._sleep_or_nudge(
+            300, ["1"], self.T0, self.T0 + 30,
+            clock=self.clock, sleeper=sleeper, path_of=self.path_of)
+        self.assertFalse(got)
+
     def test_a_directory_in_place_of_the_file_never_wakes(self):
         path = self.path_of("1")
         path.mkdir()
