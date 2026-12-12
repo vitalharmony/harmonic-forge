@@ -163,14 +163,19 @@ behind the current task, mention it once, then:
    the full report) and consolidate the DUP and FOLD rows.
 2. File one promotion issue for rule text (as harmonic-forge#979 did), and one
    for any FOLD+HOOK rule that recurred, under R-0039.
-3. Record the fold so the triggers measure from here:
+3. Run `python3 ~/harmonic-forge/tools/memory/memory_lint.py` and write its
+   gating count per check into the body of step 2's promotion issue, or, when
+   the fold files none, into the fold's own write-up
+   (`HRSE2/research/<date>-memory-fold-*.md`, which the fold writes when none
+   exists) (harmonic-forge#1421). Checks other than Check 8 end at 0. Check 8
+   is age-based and regrows daily, so its count is recorded rather than forced
+   to 0: each remaining row is named as folded into a promotion issue, or
+   allow-listed in `tools/memory/allow_unpromoted.toml` with a row-specific
+   reason. A nonzero lint exit (2: the store is missing; 1: the lint itself
+   failed; findings alone exit 0) means the fold is not complete: skip step 4
+   and report the fold blocked with that exit code.
+4. Record the fold so the triggers measure from here:
    `python3 ~/harmonic-forge/tools/memory/fold_due.py --record`.
-4. Run `python3 ~/harmonic-forge/tools/memory/memory_lint.py` and record its
-   gating count per check in the fold's record (harmonic-forge#1421). Checks
-   other than Check 8 end at 0. Check 8 is age-based and regrows daily, so its
-   count is recorded rather than forced to 0: each remaining row is named as
-   folded into a promotion issue, or allow-listed in
-   `tools/memory/allow_unpromoted.toml` with a row-specific reason.
 
 ## What this skill does not do
 

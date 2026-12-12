@@ -159,7 +159,6 @@
 "feedback_leasepal_paths_mean_drive.md" = "operator path convention (LeasePAL paths mean Drive)"
 "feedback_marc_decks_open_with_joke.md" = "operator presentation preference"
 "feedback_no_customer_names_without_approval.md" = "confidentiality obligation (operator business context)"
-"feedback_no_hard_wrapped_email_lines.md" = "Gmail draft tooling fact (body_format html)"
 "feedback_no_side_asks_on_client_emails.md" = "client email etiquette (Radiance)"
 "feedback_one_draft_per_thread.md" = "Gmail draft hygiene; operator email workflow"
 "feedback_personal_items_never_ingested.md" = "HRSE2 product criterion (exclusions apply at intake), not protocol"
