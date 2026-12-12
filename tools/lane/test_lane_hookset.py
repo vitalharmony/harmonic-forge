@@ -287,7 +287,7 @@ class Build(_Tmp):
                 self.assertNotIn("HOME", handler["command"])
                 self.assertIn("@FORGE_ROOT@/tools/hooks/", handler["command"])
 
-    def test_the_core_set_holds_52_entries(self):
+    def test_the_core_set_holds_54_entries(self):
         # +1: TaskCreate tasklist_hold (harmonic-forge#1477); +1: UserPromptSubmit
         # surface_dry_run_failures (harmonic-forge#1544); -9: the operator
         # overlay (harmonic-forge#1525); +1: PreToolUse worktree_busy_guard

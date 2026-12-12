@@ -1379,6 +1379,34 @@ class Epoch3Pass2Survivors(Case):
         self.assertEqual(self.check("gh api repos/o/r/issues/5/comments -F body.md")[:2],
                          ("allowed-provenance", None))
 
+    def test_pv1_short_body_file_name_with_equals_reads_the_file(self) -> None:
+        """Post-verdict P1: outside `gh api`, `-F notes=draft.md` is a path,
+        not a `key=value` field, so the file is read and checked."""
+        self.body(f"Merged at {SHA}.\n", name="notes=draft.md")
+        self.assertEqual(self.check("gh issue comment 5 -F notes=draft.md")[:2], (WOULD, "unmatched"))
+
+    def test_pv2_sweep_claims_follow_the_publishers_case_reader(self) -> None:
+        """Post-verdict P2: a Tier P sweep's `P<n>` entries are claims, and a
+        TC-prefixed line outside the case section is not."""
+        tier_p = "## Gate-readiness sweep\n\nWrite tier: P\n\n### Test cases\n\n1. P1 — ready\n"
+        self.assertEqual([label for label, _ in P.claims(tier_p, "sweep", "l1_post.py")], ["TC1"])
+        prose = ("## Gate-readiness sweep\n\nTC99 is discussed here.\n\nWrite tier: R\n\n"
+                 "### Test cases\n\n- TC1 — ready: x\n")
+        self.assertEqual([label for label, _ in P.claims(prose, "sweep", "l1_post.py")], ["TC1"])
+
+    def test_pv3_the_prune_runs_after_the_watchdog_state_is_armed(self) -> None:
+        """Post-verdict P3: a watchdog firing during the index prune finds the
+        state armed, so its deadline row is written."""
+        seen: list = []
+        state: dict = {}
+        payload = {"tool_name": "Bash", "hook_event_name": "PostToolUse", "tool_use_id": "t1",
+                   "session_id": "s1", "tool_input": {"command": "gh issue comment 5 --body review"}}
+        with mock.patch.object(P, "prune_indexes", side_effect=lambda: seen.append(bool(state.get("armed")))), \
+                mock.patch.object(P, "decide", return_value=(None, None, None)), \
+                mock.patch.object(rp, "_write"):
+            rp.record(payload, state=state)
+        self.assertEqual(seen, [True])
+
     def test_p2s6_a_repeated_delivery_appends_no_second_shadow_record(self) -> None:
         """Row 6: the shadow record runs only when ordinal 0's row was new."""
         self.body(f"Merged at {SHA}.\n")

@@ -760,9 +760,10 @@ def body_of(call: Call, command: str, cwd: str | Path, heredocs: dict | None = N
     for flag, value in _flag_values(call.rest, flags):
         if flag in FIELD_FLAGS:
             key, eq, field = value.partition("=")
-            if flag == "-F" and not eq and call.rest[:1] != ["api"]:
+            if flag == "-F" and call.rest[:1] != ["api"]:
                 # Pass-2 survivor 5: outside `gh api`, `-F` is gh's short
-                # `--body-file` (pr/issue create and comment), so read its file.
+                # `--body-file` (pr/issue create and comment), so read its file,
+                # whatever its name: `notes=draft.md` is a path there, not a field.
                 pieces.append(_stdin(call, command, cwd, heredocs) if value == "-" else _read_file(value, cwd))
                 continue
             if not eq or key not in ("body", "title"):
@@ -1571,17 +1572,16 @@ def claims(body: str, kind: str | None, tool: str) -> list[tuple[str, str]]:
     name = Path(tool).name
     tc = (name == "l1_post.py" and kind in ("sweep", "ready-for-l3", "ae-and-sweep"))
     if tc:
-        # Pass-2 survivor 1: the publisher's own case-line grammar, imported
-        # and never restated, so every case line l1_post accepts is a claim.
-        from l1_post import SWEEP_TC_ENTRY_SUFFIXED as TC_ITEM  # noqa: PLC0415
-        starts = [i for i, line in enumerate(lines) if TC_ITEM.match(line)]
-        for n, start in enumerate(starts):
-            end = starts[n + 1] if n + 1 < len(starts) else len(lines)
-            for i in range(start + 1, end):
-                if re.match(r"^\s*(#|\d+\.\s)", lines[i]):
-                    end = i
-                    break
-            out.append((f"TC{TC_ITEM.match(lines[start]).group(1)}", "\n".join(lines[start:end])))
+        # Pass-2 survivor 1, post-verdict P2: the publisher's own case reader,
+        # imported and never restated: its case-section scoping and its Tier P
+        # canonicalization (`P<n>` read as `TC<n>`, keyed on the body's own
+        # write-tier ceiling), so every case l1_post accepts is a claim and
+        # TC-prefixed prose outside the case section is not.
+        from _sweep_tier import parse_write_tier  # noqa: PLC0415
+        from l1_post import sweep_case_blocks  # noqa: PLC0415
+        tier_p = parse_write_tier(text) == "P"
+        for case, block in sweep_case_blocks(text, tier_p).items():
+            out.append((f"TC{case}", block.rstrip("\n")))
     return out
 
 
