@@ -287,7 +287,7 @@ class Build(_Tmp):
                 self.assertNotIn("HOME", handler["command"])
                 self.assertIn("@FORGE_ROOT@/tools/hooks/", handler["command"])
 
-    def test_the_core_set_holds_54_entries(self):
+    def test_the_core_set_holds_56_entries(self):
         # +1: TaskCreate tasklist_hold (harmonic-forge#1477); +1: UserPromptSubmit
         # surface_dry_run_failures (harmonic-forge#1544); -9: the operator
         # overlay (harmonic-forge#1525); +1: PreToolUse worktree_busy_guard
@@ -298,14 +298,16 @@ class Build(_Tmp):
         # (harmonic-forge#1776); -2: the Stop downshift reminder and the PostToolUse
         # gate-readiness sweep reminder (harmonic-forge#1777); +1: UserPromptSubmit
         # provenance_prompt and +2: PostToolUse and PostToolUseFailure
-        # record_provenance (harmonic-forge#1293)
-        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 54)
+        # record_provenance (harmonic-forge#1293); +2: UserPromptSubmit and
+        # SessionStart start_gate (harmonic-forge#1835)
+        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 56)
 
-    def test_the_effective_operator_set_holds_64_entries(self):
+    def test_the_effective_operator_set_holds_66_entries(self):
         # +1: PostToolUse CronList enforce_belt_arming (harmonic-forge#1843); -2: the
         # downshift and gate-readiness sweep reminders (harmonic-forge#1777); +3:
-        # provenance_prompt and record_provenance (harmonic-forge#1293)
-        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 64)
+        # provenance_prompt and record_provenance (harmonic-forge#1293); +2: start_gate
+        # (harmonic-forge#1835)
+        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 66)
 
 
 PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 30, SET_FILE: 29, OVERLAY_FILE: 3}
@@ -896,7 +898,8 @@ class Overlay(_Tmp):
         # harmonic-forge#1776 two SessionStart rows, role_digest, and
         # harmonic-forge#1843 one PostToolUse row, enforce_belt_arming on CronList, and
         # harmonic-forge#1293 one UserPromptSubmit row, provenance_prompt, and
-        # one PostToolUse and one PostToolUseFailure row, record_provenance, after f61ac37;
+        # one PostToolUse and one PostToolUseFailure row, record_provenance, and
+        # harmonic-forge#1835 one UserPromptSubmit and one SessionStart row, start_gate, after f61ac37;
         # every other handler is f61ac37's. The fixture was edited by hand for
         # harmonic-forge#1777: its gate-readiness sweep and downshift reminder
         # rows and lane_only name were dropped with the hooks, so no frozen copy
@@ -905,11 +908,12 @@ class Overlay(_Tmp):
                  or "tmp_pressure_notice.py" in t[2] or "grant_reference.py" in t[2]
                  or "prompt_marker.py" in t[2] or "role_digest.py" in t[2]
                  or "provenance_prompt.py" in t[2] or "record_provenance.py" in t[2]
+                 or "start_gate.py" in t[2]
                  or (t[0], t[1]) == ("PostToolUse", "CronList")]
         self.assertEqual(sorted(t[0] for t in added),
                          ["PostToolUse", "PostToolUse", "PostToolUseFailure", "PreToolUse",
-                          "SessionStart", "SessionStart", "SessionStart", "UserPromptSubmit", "UserPromptSubmit",
-                          "UserPromptSubmit"])
+                          "SessionStart", "SessionStart", "SessionStart", "SessionStart", "UserPromptSubmit",
+                          "UserPromptSubmit", "UserPromptSubmit", "UserPromptSubmit"])
         self.assertEqual([t for t in _tuples(data) if t not in added],
                          sorted(want["handlers"], key=_tuple_key))
         self.assertEqual(sorted(data["lane_only"]), want["lane_only"])
@@ -1064,7 +1068,7 @@ class Overlay(_Tmp):
         proc = self.cli("build", "--set", str(SET_FILE))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(_named(json.loads(proc.stdout)) & SIX, SIX)
-        self.assertIn("54 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843; +3 provenance_prompt/record_provenance, harmonic-forge#1293; -2 core, harmonic-forge#1777
+        self.assertIn("56 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843; +3 provenance_prompt/record_provenance, harmonic-forge#1293; -2 core, harmonic-forge#1777; +2 start_gate, harmonic-forge#1835
         self.assertIn(str(config), proc.stderr)
 
 
