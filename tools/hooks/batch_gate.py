@@ -150,7 +150,7 @@ DENY_UNMINTABLE = (
     "mints one only for a `gh issue close N -R owner/repo` or `gh pr merge N -R owner/repo` "
     "written with literal values in the plain-words grammar, in its own Bash call (harmonic-forge#1577, "
     "harmonic-forge#1814): unquoted, only letters, digits and `_./:=@%+,-` (plus a "
-    "mid-word `#`), and quoted text with no `$`, backtick or `\\` inside double quotes. "
+    "mid-word `#`), and quoted text with no `$`, backtick, `\\` or `!` inside double quotes. "
     "Anything else refuses, such as `~`, unquoted `!`, a glob, a brace, a redirection or "
     "a nested `bash -c`; so does a target the hook's two readings of the command disagree "
     "on. The full grammar is the docstring of `plain_words` in "

@@ -250,9 +250,11 @@ def plain_words(command: str) -> list[list[str]] | None:
     - unquoted, only `PLAIN` (`[A-Za-z0-9_./:=@%+,-]`), plus `#` once a word is
       open (a word-initial `#` starts a comment, §3.1.3);
     - `'...'`: any character but a newline, taken literally (§3.1.2.2);
-    - `"..."`: any character but `$`, backtick, `\\` or a newline, the only ones
-      bash treats specially inside double quotes apart from `!` (§3.1.2.3;
-      history expansion is off in a non-interactive shell);
+    - `"..."`: any character but `$`, backtick, `\\`, `!` or a newline, the
+      ones bash treats specially inside double quotes (§3.1.2.3); `!` is
+      refused because a command can turn history expansion on itself
+      (`set -H`), and then `"!!"` is not the word bash passes (harmonic-forge#1814
+      pass 2, survivor 3);
     - a space or tab ends a word; `;`, `&`, `|` or a newline ends the word and
       the segment; any control character other than tab and newline, DEL, or
       any other unquoted character (including non-ASCII) refuses the command.
@@ -285,7 +287,7 @@ def plain_words(command: str) -> list[list[str]] | None:
         if state == "dq":
             if ch == '"':
                 state = "out"
-            elif ch in "$`\\\n":
+            elif ch in "$`\\\n!":
                 return None
             else:
                 word.append(ch)

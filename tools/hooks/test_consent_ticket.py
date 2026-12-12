@@ -604,6 +604,25 @@ class PlainWordsMintAndSpend(unittest.TestCase):
                 self.assertEqual(self.run_gate("ask", command=command), "deny")
                 self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_pass2_s2_the_unwrap_guard_alone_refuses_a_hidden_hash_tail(self):
+        # Preclose pass 2, survivor 2 (cross-family): the shlex reading unwraps
+        # the nested shell and binds `--comment done`; plain_words binds the
+        # hidden `--comment done#now`, which the Q21 final-word #-tail tolerance
+        # admits. Only the unwrap guard refuses it.
+        command = ("PATH=/x bash -c 'gh issue close 7 -R o/rr --comment done'#; "
+                   "gh issue close 7 -R o/rr --comment done#now")
+        self.assertEqual(ct.targets(command), [])
+
+    def test_pass2_s3_a_bang_inside_double_quotes_refuses(self):
+        # Preclose pass 2, survivor 3 (cross-family): with `set -H` in the same
+        # command bash expands `"!!"`, so `!` inside double quotes refuses.
+        for command in ('gh issue close 7 -R o/rr --comment "!!"',
+                        'gh issue close 7 -R o/rr --comment "x!y"',
+                        'set -o history; set -H; gh issue close 7 -R o/rr --comment "!!"'):
+            with self.subTest(command=command):
+                self.assertIsNone(ct.plain_words(command))
+                self.assertEqual(ct.targets(command), [])
+
     def test_pass1_s3_a_zero_padded_number_mints_as_gh_reads_it(self):
         # Preclose pass 1, survivor 3: classify binds '007', gh reads #7; the
         # bound count is keyed by the normalized number, so it mints as on main.
