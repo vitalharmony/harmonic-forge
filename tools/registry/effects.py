@@ -288,8 +288,8 @@ def _mode(raw, where: str, classes: set[str], roots: list[Path], tool_path: str)
     if mode["validates"] and has_gap:
         raise RegistryError(f"{where}: a gap validates nothing")
     _provenance(mode, where)
-    if "examples" in mode:
-        mode["examples"] = _examples_shape(mode, where)
+    # `examples` is shape-checked by _check_examples, never here: a malformed
+    # example must not break the runtime registry (sticky-wicket PATCH, pass 2).
     return mode
 
 
@@ -548,6 +548,8 @@ def _check_examples(registry: dict) -> None:
                for m in t["modes"] if "examples" in m]
     if not pending:
         return
+    for tool, mode in pending:
+        mode["examples"] = _examples_shape(mode, f"tool {tool['path']} ({mode['name']})")
     if str(FORGE_ROOT / "tools" / "precheck") not in sys.path:
         sys.path.insert(0, str(FORGE_ROOT / "tools" / "precheck"))
     import gate_receipt  # noqa: PLC0415 - lazy: gate_receipt imports effects inside functions

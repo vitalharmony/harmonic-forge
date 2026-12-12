@@ -406,7 +406,9 @@ def check_command(command: str, sid: str, cwd: str) -> list[dict]:
     try:
         items = shell_parse.simple_commands(command)
     except (ValueError, shell_parse.NotOrdinary):
-        # decide_command's cd scan raises here too, and the hook fails open.
+        # decide_command's cd scan raises here too: the hook records a fault and
+        # fails open, so this reports that fault (sticky-wicket PATCH, pass 2).
+        out.append({"decision": "error", "reason": "fault"})
         return out
     for item in items:
         if isinstance(item, shell_parse.SimpleCommand):
@@ -452,11 +454,15 @@ def main(argv: list[str] | None = None) -> int:
     words = args.bash[1:] if args.bash[:1] == ["--"] else args.bash
     if not words:
         parser.error("check needs the command after --")
-    # One word is the documented quoted command string. Several words are the
-    # argv of one unquoted command: shlex.join keeps a word holding a space or
-    # `;` one word, as the shell passed it (preclose pass 1, S1).
-    command = words[0] if len(words) == 1 else shlex.join(words)
-    objects = check_command(command, receipts.session(), args.cwd or os.getcwd())
+    # Exactly one word: the quoted command string. Rebuilding a command from
+    # several argv words cannot recover the shell's quoting, so that form is
+    # refused rather than guessed (sticky-wicket PATCH after pass 2, R-0381).
+    if len(words) != 1:
+        parser.error("check takes the command as one quoted word after --")
+    try:
+        objects = check_command(words[0], receipts.session(), args.cwd or os.getcwd())
+    except Exception:  # noqa: BLE001 - mirrors decide_command's catch-all, which records a fault
+        objects = [{"decision": "error", "reason": "fault"}]
     for obj in objects:
         print(json.dumps(obj, sort_keys=True))
     return 2 if any(obj.get("decision") == "error" for obj in objects) else 0

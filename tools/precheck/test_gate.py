@@ -508,24 +508,25 @@ class CheckForm(GateCase):
         # Preclose pass 1, S4: a FORCE gate grant is `allowed-override` in both.
         rid = self.decide(FORCE_CMD).split("Refusal id: ")[1][:12]
         Decision5Override._grant(self, rid)
+        rows, files = len(self.rows()), self.snapshot()
         _code, (obj,) = self.check(FORCE_CMD)
         self.assertEqual(obj["decision"], "allowed-override")
+        # Pass 2 survivor 3: check writes nothing on the override branch either.
+        self.assertEqual((len(self.rows()), self.snapshot()), (rows, files))
         self.assertIsNone(self.decide(FORCE_CMD))
         self.assertEqual(self.rows()[-1]["outcome"], "allowed-override")
 
-    def test_multi_word_form_agrees_with_the_hook(self) -> None:
-        # Preclose pass 1, S1: the unquoted form keeps each word one word, so a
-        # word holding a space or `;` reaches check as the shell passed it.
+    def test_quoted_words_agree_with_the_hook(self) -> None:
+        # Preclose pass 1, S1, on the one supported form: a quoted word holding
+        # a space or `;` stays one word, in check and in the hook alike.
         (self.repo / "a b.json").write_text("[]\n")
-        spaced = shlex.split(FORCE_CMD.replace("checks.json", "'a b.json'"))
-        semi = ["python3", KILL, "--help", "x; python3 tools/gh/kill_check.py run --issue 2"]
-        for words in (spaced, semi):
-            with self.subTest(words=words):
-                out = io.StringIO()
-                with contextlib.redirect_stdout(out):
-                    self.assertEqual(gate.main(["check", "--cwd", str(self.repo), "--", *words]), 0)
-                objects = [json.loads(line) for line in out.getvalue().splitlines()]
-                reason = self.decide(shlex.join(words))
+        spaced = FORCE_CMD.replace("checks.json", "'a b.json'")
+        semi = shlex.join(["python3", KILL, "--help", "x; python3 tools/gh/kill_check.py run --issue 2"])
+        for command in (spaced, semi):
+            with self.subTest(command=command):
+                code, objects = self.check(command)
+                self.assertEqual(code, 0)
+                reason = self.decide(command)
                 refused = [o for o in objects if o["decision"] == "refused"]
                 if reason is None:
                     self.assertEqual(([o["decision"] for o in objects], refused), (["ungated"], []))
@@ -534,6 +535,28 @@ class CheckForm(GateCase):
                 rid = reason.split("Refusal id: ")[1][:12]
                 self.assertEqual(refused[0]["fingerprint"], gate.read_refusal(rid)["fp"])
                 self.assertIn(f"  {refused[0]['precheck_command']}\n", reason)
+
+    def test_several_words_after_the_separator_exit_2(self) -> None:
+        # Sticky-wicket PATCH after pass 2: argv words cannot recover the shell's
+        # quoting, so the multi-word form is refused, never guessed.
+        for words in (["python3 tools/gh/kill_check.py run --issue 1", "--cwd", "/tmp"],
+                      ["python3", KILL, "run", "--issue", "1"]):
+            with self.subTest(words=words), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    gate.main(["check", "--cwd", str(self.repo), "--", *words])
+                self.assertEqual(raised.exception.code, 2)
+
+    def test_a_fault_is_an_error_object_not_a_traceback(self) -> None:
+        # Pass 2 survivor 1: anything check_command raises is the hook's fault
+        # path, so check prints the error object and exits 2.
+        for fault in (json.JSONDecodeError("Expecting value", "", 0), RuntimeError("no home")):
+            with self.subTest(fault=type(fault).__name__), \
+                    mock.patch.object(gate, "check_command", side_effect=fault):
+                code, objects = self.check(FORCE_CMD)
+                self.assertEqual((code, objects), (2, [{"decision": "error", "reason": "fault"}]))
+        code, objects = self.check("cd ~no-such-user-1772 && " + FORCE_CMD)
+        self.assertEqual(code, 2)
+        self.assertIn({"decision": "error", "reason": "fault"}, objects)
 
     def test_a_corrupt_option_catalog_leaves_the_launch_refused(self) -> None:
         # Preclose pass 1, S2: the runtime registry checks no examples, so a

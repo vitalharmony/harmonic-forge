@@ -886,6 +886,15 @@ class TestExamples(unittest.TestCase):
                                     r"tools/gh/kill_check\.py \(run\): match example \['waive'\]"):
             live_copy('{match = [["run", "--issue", "1"]]', '{match = [["waive"]]')
 
+    def test_a_malformed_example_leaves_the_runtime_registry_loading(self):
+        # Pass 2 survivor 4: the shape check runs only where examples are
+        # resolved, so the runtime load (check_examples=False) never raises on it.
+        fx = self.exact_fixture('{match = "low"}')
+        loaded = effects.load(None, base=fx.base, forge_root=fx.root, check_examples=False)
+        self.assertEqual(loaded["tools"][0]["path"], "tools/gh/t.py")
+        with self.assertRaisesRegex(effects.RegistryError, r"tools/gh/t\.py \(low\): examples\.match"):
+            fx.load()
+
     def test_not_match_resolving_here_refuses(self):
         # AC3.
         fx = self.exact_fixture('{match = [["low"]], not_match = [["low"]]}')
