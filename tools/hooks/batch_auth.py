@@ -1503,10 +1503,16 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
             # bound while gh enforced another. Only a string bash cannot read
             # two ways binds: plain characters, and its whitespace split is the
             # hook's own token list.
-            # harmonic-forge#1840 sticky-wicket PATCH: no `=` anywhere, so a
-            # leading `GH_HOST=…` (or `env X=v`) never reaches a bound merge.
+            # harmonic-forge#1840 two-pass sticky-wicket PATCH (Q4, B1): an
+            # allow-list, not a deny-list: the command starts with `gh` itself,
+            # so no prefix (`X=v`, `env -i`, `command`, `nohup`) that can change
+            # the merge's environment reaches a bound merge. The two
+            # house-mandated account wrappers keep their fixed shapes:
+            # `gha <acct> pr …` and `gh-as <acct> gh pr …`.
             plain = (_PLAIN_COMMAND_RE.fullmatch(command) and command.split() == tokens
-                     and "=" not in command)
+                     and (tokens[:1] == ["gh"]
+                          or (tokens[:1] == ["gha"] and tokens[2:3] == ["pr"])
+                          or (tokens[:1] == ["gh-as"] and tokens[2:4] == ["gh", "pr"])))
             pinned = _pinned_head(tokens) if plain else None
             if not judged or pinned != judged:
                 return "ask", reason + (

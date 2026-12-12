@@ -791,7 +791,10 @@ class DecideCiGuardTests(StateFixture):
         bound merge carrying one asks, never allows."""
         self._grant()
         tail = f"gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit {JUDGED}"
-        for prefix in ("GH_HOST=evil.example.com ", "DEMO=a:b ", "env GH_TOKEN=x "):
+        # Two-pass PATCH (Q4): an allow-list on `gh` itself, so env's options
+        # and every other wrapper ask too.
+        for prefix in ("GH_HOST=evil.example.com ", "DEMO=a:b ", "env GH_TOKEN=x ",
+                       "env -i ", "command ", "nohup "):
             with self.subTest(prefix=prefix):
                 self.assertEqual(ba.decide(prefix + tail, state_path=self.state_path)[0], "ask")
         # Control: the bare bound form still allows.
@@ -1112,18 +1115,21 @@ class InvocationPrefixTests(StateFixture):
         or not (see `AskDiagnosticTests`'s dedicated coverage) -- this
         prefix-stripping behavior is exercised through merge instead, the
         only command class it can still apply to."""
-        # harmonic-forge#1840 sticky-wicket PATCH: an `env X=v` prefix no
-        # longer binds (it sets the merge's environment), so it asks; see
+        # harmonic-forge#1840 two-pass sticky-wicket PATCH: a prefixed merge
+        # no longer binds (a wrapper can change the merge's environment), so
+        # it asks; the bare form still allows. See
         # test_a_leading_env_assignment_never_binds.
-        for cmd in (
-            "command gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse",
-            "nohup gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse",
+        for cmd, want in (
+            ("env GH_HOST=x gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse", "ask"),
+            ("command gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse", "ask"),
+            ("nohup gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse", "ask"),
+            ("gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse", "allow"),
         ):
             with self.subTest(cmd=cmd):
                 ba.authorize(["H700"], state_path=self.state_path)
                 ba.link_pr("H700", "vitalharmony/hrse", 700, state_path=self.state_path)
                 result = ba.decide(cmd, state_path=self.state_path)
-                self.assertEqual(result[0], "allow", cmd)
+                self.assertEqual(result[0], want, cmd)
 
 
 class LockingTests(StateFixture):

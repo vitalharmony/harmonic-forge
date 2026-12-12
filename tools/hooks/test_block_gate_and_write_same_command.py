@@ -1051,6 +1051,20 @@ class OneShotBudgetCalls1797(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertIn("harmonic-forge#1368", hook.decide(cmd, cwd="/w"))
 
+    def test_never_looser_than_main_on_both_passes_inputs(self):
+        """harmonic-forge#1840 two-pass sticky-wicket PATCH: every pass-1 and
+        pass-2 survivor input that main denied is still denied (Q1, Q2: a
+        line continuation, and a comment ending in a backslash)."""
+        for cmd in ("pytest -q && \\\n  git push origin main",
+                    "pytest -q # run tests \\\n git push origin main",
+                    "pytest -q && echo ${x:- #} && git push origin main",
+                    "pytest -q; echo ${x:-;#}; git push origin HEAD",
+                    "echo $(git rev-parse HEAD)#; pytest -q && git push"):
+            with self.subTest(cmd=cmd):
+                self.assertIn("harmonic-forge#1337", hook.decide(cmd, cwd="/w") or "")
+        self.assertIn("harmonic-forge#1368",
+                      hook.decide("cd /w && \\\n  pytest -q | tail -5", cwd="/w") or "")
+
     def test_rf_unparseable_nested_c_keeps_the_budget_gate(self):
         """Survivor F: a nested `-c` string that does not parse no longer aborts
         `find()`, so the shell's raw-scan budget gate counts against the write."""

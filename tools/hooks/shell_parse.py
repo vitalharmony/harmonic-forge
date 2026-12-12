@@ -100,6 +100,15 @@ def _mask_quoted_punctuation(text: str, *, delete: bool = True) -> tuple[str, li
                 newline = text.find("\n", index)
                 index = len(text) if newline == -1 else newline
                 continue
+            if not delete and char == "\\" and nxt == "\n":
+                # Two-pass sticky-wicket PATCH (Q1, Q2): with no deletion an
+                # unquoted backslash-newline passes through unmasked, so the
+                # lexer reads it exactly as main's did.
+                out.append(char)
+                out.append(nxt)
+                index += 2
+                boundary = True
+                continue
             if char in "'\"":
                 state = "single" if char == "'" else "double"
             elif char == "\\" and nxt:
@@ -133,21 +142,38 @@ def command_segments(command: str) -> list[list[str]]:
     """Split shell control operators and bare newlines while retaining quoted text.
 
     harmonic-forge#1840: the words are bash's for a mid-word `#` and a quoted or
-    escaped separator, which never splits a segment."""
+    escaped separator, which never splits a segment.
+
+    Two-pass sticky-wicket PATCH (Q3): where that reading raises, the result
+    is main's reading (shlex's own `#` commenter, no pre-pass), so this never
+    raises on text main parsed; seven callers allow on `ValueError`. Residual:
+    for such input AC1 holds only as far as main's reading does."""
     punctuation = ";&|()\n"
-    lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command))
-    restore = iter(saved)
-    lexer = shlex.shlex(lexed, posix=True, punctuation_chars=punctuation)
-    lexer.whitespace_split = True
-    lexer.whitespace = lexer.whitespace.replace("\n", "")
-    lexer.commenters = ""
-    segments: list[list[str]] = [[]]
-    for token in lexer:
-        if token and all(char in punctuation for char in token):
-            if segments[-1]:
-                segments.append([])
-        else:
-            segments[-1].append("".join(next(restore) if c == "\x00" else c for c in token))
+    try:
+        lexed, saved = _mask_quoted_punctuation(mask_heredoc_bodies(command))
+        restore = iter(saved)
+        lexer = shlex.shlex(lexed, posix=True, punctuation_chars=punctuation)
+        lexer.whitespace_split = True
+        lexer.whitespace = lexer.whitespace.replace("\n", "")
+        lexer.commenters = ""
+        segments: list[list[str]] = [[]]
+        for token in lexer:
+            if token and all(char in punctuation for char in token):
+                if segments[-1]:
+                    segments.append([])
+            else:
+                segments[-1].append("".join(next(restore) if c == "\x00" else c for c in token))
+    except ValueError:
+        lexer = shlex.shlex(mask_heredoc_bodies(command), posix=True, punctuation_chars=punctuation)
+        lexer.whitespace_split = True
+        lexer.whitespace = lexer.whitespace.replace("\n", "")
+        segments = [[]]
+        for token in lexer:
+            if token and all(char in punctuation for char in token):
+                if segments[-1]:
+                    segments.append([])
+            else:
+                segments[-1].append(token)
     return [segment for segment in segments if segment]
 
 

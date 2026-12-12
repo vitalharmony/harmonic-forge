@@ -1,4 +1,20 @@
 {
+ "DEMO=a:b gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
+ },
+ "GH_HOST=evil.example.com gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
+ },
  "GH_REPO=a/b gh issue close 12": {
   "decide": "ask",
   "issue": [
@@ -22,6 +38,14 @@
    "700"
   ],
   "pr": null
+ },
+ "command gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
  },
  "command gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse": {
   "decide": "ask",
@@ -54,6 +78,14 @@
   ],
   "pr": null
  },
+ "env -i gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
+ },
  "env -u FOO gh issue close 700 --repo vitalharmony/hrse": {
   "decide": "ask",
   "issue": [
@@ -84,6 +116,14 @@
   "pr": [
    "vitalharmony/hrse",
    "700"
+  ]
+ },
+ "env GH_TOKEN=x gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
   ]
  },
  "gh --hostname h issue close 5": {
@@ -1127,6 +1167,14 @@
    "7"
   ]
  },
+ "gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "700"
+  ]
+ },
  "gh pr merge 9 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo someorg/unmapped": {
   "decide": "ask",
   "issue": null,
@@ -1326,6 +1374,14 @@
    "700"
   ],
   "pr": null
+ },
+ "nohup gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/hrse",
+   "1202"
+  ]
  },
  "nohup gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse": {
   "decide": "ask",

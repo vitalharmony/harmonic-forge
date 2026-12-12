@@ -208,6 +208,16 @@ class BashWordsTests(unittest.TestCase):
         self.assertEqual(command_segments("git commit -m done#now"),
                          [["git", "commit", "-m", "done#now"]])
 
+    def test_a_raising_tail_falls_back_to_mains_reading(self):
+        """harmonic-forge#1840 two-pass sticky-wicket PATCH (Q3): a kept
+        mid-word `#` tail shlex cannot lex never raises where main parsed;
+        the result is main's reading, so the merge is still seen."""
+        for tail in ("echo merged#$'it\\'s'", "echo done#\\"):
+            cmd = "gh pr merge 1889 --repo vitalharmony/harmonic-forge --squash && " + tail
+            with self.subTest(cmd=cmd):
+                segments = command_segments(cmd)
+                self.assertEqual(segments[0][:3], ["gh", "pr", "merge"])
+
     def test_command_segments_equal_plain_words(self):
         # TC6 (test_consent_ticket) proves plain_words equals bash on this
         # corpus, so equality with plain_words is the bash check by composition.
