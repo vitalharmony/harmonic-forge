@@ -1172,6 +1172,15 @@ class MainPrintsSafeEncoding(InstallBase):
         self.assertEqual(s.getvalue(), "x sub\\\\udcff\n")
         s.getvalue().encode("utf-8")  # no lone surrogate reached the text sink
 
+        # The text reaches the sink directly: an encode in the declared codec
+        # (idna rejects the backslashreplace handler) never runs.
+        class IdnaText(io.StringIO):
+            encoding = "idna"
+
+        t = IdnaText()
+        foi.fo._emit("x", t)
+        self.assertEqual(t.getvalue(), "x\n")
+
     def test_raw_unicode_escape_buffered_surrogate_decodes_to_a_literal_escape(self):
         # harmonic-forge#1798 preclose pass 1: the escape backslashreplace adds is protected too.
         raw = io.BytesIO()
