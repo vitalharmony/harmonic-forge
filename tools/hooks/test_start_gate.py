@@ -461,6 +461,79 @@ class StartGateCase(unittest.TestCase):
         self.assertFalse(sg.claim(self.store, entry_id))
         self.assertFalse(sg.claim(self.store, "0badc0de"))
 
+    # -- survivor 11: a claim that never delivered is re-armed ------------
+    def run_main(self, prompt: str, *, print_side_effect=None) -> list[str]:
+        """Run main() as the hook does, against the test store; return what it printed."""
+        payload = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "cwd": self.cwd}
+        with mock.patch.object(sg, "STORE", self.store), \
+                mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
+                mock.patch.object(sg, "_zone", return_value=self.zone), \
+                mock.patch.object(sg, "current_owner", return_value=None), \
+                mock.patch.object(sys, "stdin") as stdin, \
+                mock.patch("builtins.print", side_effect=print_side_effect) as printed:
+            stdin.read.return_value = json.dumps(payload)
+            self.assertEqual(sg.main(), 0)
+        return [call.args[0] for call in printed.call_args_list]
+
+    def test_claimed_but_undelivered_entry_is_rearmed_and_delivered_once(self):
+        real_now = datetime.now(UTC)
+        entry_id = sg.store_entry(self.store, "at 9:01 pm, rebuild your queue",
+                                  real_now - timedelta(minutes=1), sg.project_root(self.cwd),
+                                  None, real_now - timedelta(minutes=2))
+        # The claim wins, then printing the delivery fails: claimed, not delivered.
+        self.run_main("hi", print_side_effect=OSError("stdout closed"))
+        self.assertEqual(self.pending_ids(), [])
+        self.assertTrue((self.store / "fired" / f"{entry_id}.json").exists())
+        self.assertFalse((self.store / "delivered" / entry_id).exists())
+        # The next prompt (past the reclaim margin) re-arms it and delivers it.
+        with mock.patch.object(sg, "RECLAIM_AFTER", timedelta(0)):
+            printed = self.run_main("hi")
+            self.assertEqual(len(printed), 1)
+            self.assertIn(f"Timed instruction {entry_id} is running", printed[0])
+            self.assertIn("rebuild your queue", printed[0])
+            self.assertTrue((self.store / "delivered" / entry_id).exists())
+            # Delivered once: later prompts never deliver it again.
+            for _ in range(2):
+                self.assertFalse(any("rebuild your queue" in line for line in self.run_main("hi")))
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_delivered_entry_is_never_redelivered(self):
+        delivered_id = self.store_timed("at 9:01 pm, delivered thing")
+        lost_id = self.store_timed("at 9:01 pm, lost thing")
+        self.assertTrue(sg.claim(self.store, lost_id, self.evening(21, 2)))  # claimer dies here
+        claimed: list[str] = []
+        ctx = self.context(sg.handle_prompt(
+            {"prompt": "hi", "cwd": self.cwd}, now=self.evening(21, 2), zone=self.zone,
+            store=self.store, owner=self.P, entrypoint=None, proc_root=str(self.proc),
+            claimed=claimed))
+        self.assertIn("delivered thing", ctx)
+        self.assertEqual(claimed, [delivered_id])
+        sg.mark_delivered(self.store, claimed)
+        later = self.evening(21, 2) + timedelta(days=1)
+        self.assertIsNone(self.session("startup", later, owner=self.P))
+        ctx = self.context(self.prompt("hi", later, owner=self.P))
+        self.assertNotIn("delivered thing", ctx)
+        self.assertIn("lost thing", ctx)
+        self.assertNotIn("delivered thing", self.context(self.prompt("hi", later, owner=self.P)))
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_racing_sessions_deliver_a_lost_claim_once(self):
+        entry_id = self.store_timed()
+        self.kill_proc(self.P)
+        a, b = self.make_proc(200, 900), self.make_proc(201, 950)
+        self.assertTrue(sg.claim(self.store, entry_id, self.evening(21, 5)))
+        # Within the margin the claim is in flight: another session leaves it.
+        in_flight = self.evening(21, 5) + timedelta(seconds=30)
+        self.assertNotIn("rebuild your queue", self.context(self.prompt("hi", in_flight, owner=b)))
+        self.assertIsNone(self.session("startup", in_flight, owner=b))
+        self.assertEqual(self.pending_ids(), [])
+        # Past it, both sessions race: the re-arm and the claim each have one winner.
+        later = self.evening(21, 10)
+        self.assertEqual(sg.rearm_undelivered(self.store, later), [entry_id])
+        self.assertEqual(sg.rearm_undelivered(self.store, later), [])
+        outs = [self.context(self.prompt("hi", later, owner=who)) for who in (a, b, a)]
+        self.assertEqual(sum("rebuild your queue" in ctx for ctx in outs), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

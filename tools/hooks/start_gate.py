@@ -25,7 +25,10 @@ Two entry modes, chosen by the payload's `hook_event_name`:
   store that cannot be written holds the prompt rather than running it. Every non-held prompt, a completion notification
   included, then runs the backstop: each eligible entry that is due is
   claimed by `os.replace` into `fired/` and its stored text delivered, so
-  exactly one delivery wins.
+  exactly one delivery wins. A `delivered/<id>` marker is written only after
+  the output is printed; a fired entry left unmarked past RECLAIM_AFTER (its
+  claimer failed before delivery) is moved back to `pending/` by the next
+  prompt or SessionStart, so it is delivered once rather than lost.
 - `session` (SessionStart `startup|resume|clear|fork`). On every source it
   asks the session to re-arm the waker for each eligible entry that is not
   yet due. On `clear` the pre-clear sleep usually survives too, but it is
@@ -239,14 +242,66 @@ def store_entry(store: Path, text: str, start: datetime, cwd: str,
     raise OSError("start-gate: no free entry id")
 
 
-def claim(store: Path, entry_id: str) -> bool:
-    """Move the entry into `fired/`; True only for the one caller that won."""
+def _delivered(store: Path) -> Path:
+    return store / "delivered"
+
+
+#: How long a claimed entry may wait for its delivered marker before it is
+#: taken as lost and returned to `pending/`. The claiming hook prints within
+#: milliseconds; the margin keeps a slow claimer from being re-armed under it.
+RECLAIM_AFTER = timedelta(seconds=120)
+
+
+def claim(store: Path, entry_id: str, now: datetime | None = None) -> bool:
+    """Move the entry into `fired/`; True only for the one caller that won.
+    The entry's mtime is set to the claim time first (rename keeps it), so
+    `rearm_undelivered` can tell an in-flight claim from a lost one."""
+    stamp = (now or datetime.now(timezone.utc)).timestamp()
+    source = _pending(store) / f"{entry_id}.json"
     try:
         _fired(store).mkdir(parents=True, exist_ok=True)
-        os.replace(_pending(store) / f"{entry_id}.json", _fired(store) / f"{entry_id}.json")
+        os.utime(source, (stamp, stamp))
+        os.replace(source, _fired(store) / f"{entry_id}.json")
     except OSError:
         return False
     return True
+
+
+def mark_delivered(store: Path, entry_ids: list[str]) -> None:
+    """Record that each claimed entry's delivery was printed (survivor 11).
+    Called only after the hook's output is written and flushed."""
+    if not entry_ids:
+        return
+    _delivered(store).mkdir(parents=True, exist_ok=True)
+    for entry_id in entry_ids:
+        (_delivered(store) / entry_id).touch()
+
+
+def rearm_undelivered(store: Path, now: datetime) -> list[str]:
+    """Return to `pending/` each fired entry with no delivered marker whose
+    claim is older than RECLAIM_AFTER: its claimer failed before printing, so
+    the instruction would otherwise be lost (survivor 11, AC1). `os.replace`
+    back is the single-winner move, so racing sessions re-arm it once, and the
+    normal claim then delivers it once."""
+    try:
+        names = sorted(p.name for p in _fired(store).iterdir())
+    except OSError:
+        return []
+    rearmed = []
+    for name in names:
+        if not _ENTRY_NAME.match(name) or (_delivered(store) / name[:-5]).exists():
+            continue
+        path = _fired(store) / name
+        try:
+            claimed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+            if now - claimed < RECLAIM_AFTER:
+                continue
+            _pending(store).mkdir(parents=True, exist_ok=True)
+            os.replace(path, _pending(store) / name)
+        except OSError:
+            continue
+        rearmed.append(name[:-5])
+    return rearmed
 
 
 # --------------------------------------------------------------------------
@@ -305,24 +360,31 @@ def delivery(entry: dict) -> str:
             "line, then run it as the operator's message:\n\n" + entry["text"])
 
 
-def _deliver_due(store: Path, now: datetime, owner, cwd: str, proc_root: str) -> list[str]:
+def _deliver_due(store: Path, now: datetime, owner, cwd: str, proc_root: str,
+                 claimed: list[str] | None) -> list[str]:
     out = []
     for entry in pending_entries(store):
-        if _due(entry, now) and eligible(entry, owner, cwd, proc_root) and claim(store, entry["id"]):
+        if (_due(entry, now) and eligible(entry, owner, cwd, proc_root)
+                and claim(store, entry["id"], now)):
             out.append(delivery(entry))
+            if claimed is not None:
+                claimed.append(entry["id"])
     return out
 
 
 def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                   owner: tuple[int, float] | None, entrypoint: str | None,
-                  proc_root: str = "/proc") -> dict | None:
+                  proc_root: str = "/proc", claimed: list[str] | None = None) -> dict | None:
     """The hook's JSON output for one UserPromptSubmit, or None for no output.
-    `zone` is None when the operator's zone could not be read."""
+    `zone` is None when the operator's zone could not be read. Each entry the
+    backstop claims is appended to `claimed`; the caller marks it delivered
+    only once the output is printed (`mark_delivered`)."""
     if entrypoint is not None:
         return None
     prompt = payload.get("prompt")
     if not isinstance(prompt, str):
         return None
+    rearm_undelivered(store, now)
     cwd = project_root(payload.get("cwd") or os.getcwd())
     contexts: list[str] = []
     system: str | None = None
@@ -372,7 +434,7 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                         + f" Then reply with exactly: `Timed — stored as {entry_id}.`")
 
     # e. The backstop, on every non-held prompt.
-    contexts.extend(_deliver_due(store, now, owner, cwd, proc_root))
+    contexts.extend(_deliver_due(store, now, owner, cwd, proc_root, claimed))
     if not contexts and system is None:
         return None
     out: dict = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
@@ -389,6 +451,7 @@ def handle_session(payload: dict, *, now: datetime, store: Path,
     `clear` included; never claims."""
     if entrypoint is not None:
         return None
+    rearm_undelivered(store, now)
     cwd = project_root(payload.get("cwd") or os.getcwd())
     directives = [waker(entry["id"], datetime.fromisoformat(entry["start"]))
                   for entry in pending_entries(store)
@@ -452,14 +515,19 @@ def main() -> int:
         entrypoint = batch_provenance.non_interactive_entrypoint()
         if entrypoint is not None:
             return 0
+        claimed: list[str] = []
         if mode == "prompt":
             out = handle_prompt(payload, now=now, zone=_zone(), store=store,
-                                owner=current_owner(), entrypoint=entrypoint)
+                                owner=current_owner(), entrypoint=entrypoint, claimed=claimed)
         else:
             out = handle_session(payload, now=now, store=store,
                                  owner=current_owner(), entrypoint=entrypoint)
         if out:
             print(json.dumps(out))
+            sys.stdout.flush()
+        # Only after the delivery is written: a failure before this point
+        # leaves the claim unmarked, and rearm_undelivered returns it.
+        mark_delivered(store, claimed)
     except Exception:  # noqa: BLE001 - print nothing, exit 0
         return 0
     return 0
