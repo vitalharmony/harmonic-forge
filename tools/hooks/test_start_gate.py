@@ -103,6 +103,14 @@ class StartGateCase(unittest.TestCase):
     def context(out) -> str:
         return (out or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
 
+    def assert_only_notes(self, out, msg=None) -> None:
+        """Nothing but AC8 pending notes: not held, stored or delivered."""
+        if out is None:
+            return
+        self.assertEqual(set(out), {"hookSpecificOutput"}, msg)
+        for part in self.context(out).split("\n\n"):
+            self.assertTrue(part.startswith("Pending timed instruction "), (msg, part))
+
     # -- AC tests ---------------------------------------------------------
     def test_timed_message_survives_clear_and_runs_at_its_time(self):
         text = "AT 9:01pm: rebuild your queue\nand run belt-and-suspenders"
@@ -196,7 +204,7 @@ class StartGateCase(unittest.TestCase):
     def test_untimed_stop_lands_at_once(self):
         entry_id = self.store_timed()
         for text in ("stop", "0.5 milestone: move F1869", "2.1.248 is out"):
-            self.assertIsNone(self.prompt(text, self.evening(20, 10), owner=self.P), text)
+            self.assert_only_notes(self.prompt(text, self.evening(20, 10), owner=self.P), text)
         self.assertEqual(self.pending_ids(), [entry_id])
 
     def test_time_first_line_is_timed_whatever_else_it_says(self):
@@ -295,7 +303,7 @@ class StartGateCase(unittest.TestCase):
         self.assertIsNone(sg._read_entry(bad))
         out = self.prompt("AT 9:01pm: merge F1835 and deploy", self.evening(20, 0), owner=self.P)
         self.assertIn("Do not act on any of it now", self.context(out))
-        self.assertIsNone(self.prompt("hi", self.evening(20, 5), owner=self.P))
+        self.assert_only_notes(self.prompt("hi", self.evening(20, 5), owner=self.P))
         self.assertIsNone(self.session("startup", self.evening(21, 30), owner=self.P))
         self.assertTrue(bad.exists())
 
@@ -530,7 +538,7 @@ class StartGateCase(unittest.TestCase):
         self.assertIsNone(sg._read_entry(deep))
         out = self.prompt("AT 9:01pm: rebuild your queue", self.evening(20, 0), owner=self.P)
         self.assertIn("Do not act on any of it now", self.context(out))
-        self.assertIsNone(self.prompt("hi", self.evening(20, 5), owner=self.P))
+        self.assert_only_notes(self.prompt("hi", self.evening(20, 5), owner=self.P))
 
     def test_resend_of_a_stored_prompt_stores_nothing_new(self):
         # Pass-2 survivor 2: same text, start and project returns the pending id.
@@ -671,6 +679,164 @@ class StartGateCase(unittest.TestCase):
                                 self.P, self.evening(21, 30), str(self.proc))
         self.assertNotEqual(first, second)
         self.assertEqual(self.pending_ids(), sorted([first, second]))
+
+    # -- `AT cancel` (design amendment, operator decision 1 "a") --------------
+    CLOCK = (r"\d{1,2}:\d{2}", r"\b[ap]\.?m\b")
+
+    def cancel_reason(self, entry_id: str, now=None, owner="P", text=None) -> str:
+        out = self.prompt(text or f"AT cancel {entry_id}", now or self.evening(20, 10),
+                          owner=self.P if owner == "P" else owner)
+        self.assertEqual((out or {}).get("decision"), "block", out)
+        return out["reason"]
+
+    def cancelled_ids(self) -> list[str]:
+        d = self.store / "cancelled"
+        return sorted(p.stem for p in d.glob("*.json")) if d.exists() else []
+
+    def test_cancel_withdraws_pending_entry(self) -> None:
+        entry_id = self.store_timed()
+        self.assertIn(f"cancelled {entry_id}; it will not run", self.cancel_reason(entry_id))
+        self.assertTrue((self.store / "cancelled" / f"{entry_id}.json").exists())
+        self.assertFalse((self.store / "pending" / f"{entry_id}.json").exists())
+        ctx = self.context(self.prompt("hi", self.evening(21, 5), owner=self.P))
+        self.assertNotIn("rebuild your queue", ctx)
+        self.assertNotIn(entry_id, ctx)
+
+    def test_cancel_after_clear_same_owner(self) -> None:
+        entry_id = self.store_timed()
+        self.assertIn(f"start-gate fire {entry_id}",
+                      self.context(self.session("clear", self.evening(20, 30), owner=self.P)))
+        self.assertIn(f"cancelled {entry_id}; it will not run",
+                      self.cancel_reason(entry_id, self.evening(20, 31)))
+        self.assertEqual(self.cancelled_ids(), [entry_id])
+        for source in ("clear", "startup", "resume"):
+            self.assertNotIn(entry_id, self.context(
+                self.session(source, self.evening(20, 40), owner=self.P)), source)
+
+    def test_cancel_reports_each_state(self) -> None:
+        ran = self.store_timed("AT 9:01pm: one")
+        self.assertTrue(sg.claim(self.store, ran))
+        self.assertIn(f"no pending entry {ran} for this session: already ran",
+                      self.cancel_reason(ran))
+        twice = self.store_timed("AT 9:01pm: two")
+        self.cancel_reason(twice)
+        self.assertIn(f"no pending entry {twice} for this session: already cancelled",
+                      self.cancel_reason(twice))
+        self.assertIn("no pending entry 0badc0de for this session: not found",
+                      self.cancel_reason("0badc0de"))
+        q = self.make_proc(300, 700)
+        live = self.store_timed("AT 9:01pm: three", owner=q)
+        self.assertIn(f"no pending entry {live} for this session: owned by another live session",
+                      self.cancel_reason(live))
+        r = self.make_proc(400, 800)
+        out = self.prompt("AT 9:01pm: four", self.evening(20, 0), owner=r, cwd=self.other_cwd)
+        elsewhere = re.search(r"stored as ([0-9a-f]{8})", out["systemMessage"]).group(1)
+        self.kill_proc(r)
+        self.assertIn(f"no pending entry {elsewhere} for this session: stored for another project",
+                      self.cancel_reason(elsewhere))
+        self.assertEqual(self.pending_ids(), sorted([live, elsewhere]))
+        self.assertEqual(self.cancelled_ids(), [twice])
+
+    def test_cancel_loses_race_to_delivery(self) -> None:
+        entry_id = self.store_timed()
+        real = sg.eligible
+
+        def racing(entry, *args):
+            # A delivery claims the entry between the cancel's read and its move.
+            self.assertTrue(sg.claim(self.store, entry["id"]))
+            return real(entry, *args)
+
+        with mock.patch.object(sg, "eligible", racing):
+            reason = self.cancel_reason(entry_id)
+        self.assertIn(f"no pending entry {entry_id} for this session: already ran", reason)
+        self.assertTrue((self.store / "fired" / f"{entry_id}.json").exists())
+        self.assertFalse((self.store / "cancelled" / f"{entry_id}.json").exists())
+
+    def test_cancel_near_miss_is_held_with_cancel_text(self) -> None:
+        entry_id = self.store_timed()
+        for text in (f"at cancel {entry_id}", f" AT cancel {entry_id}",
+                     f"​AT cancel {entry_id}", f"ATcancel {entry_id}", "AT cancel",
+                     "AT cancel xyz"):
+            out = self.prompt(text, self.evening(20, 10), owner=self.P)
+            self.assertEqual((out or {}).get("decision"), "block", repr(text))
+            self.assertIn("AT cancel <8-hex id>", out["reason"], repr(text))
+            self.assertEqual(sg.classify(text)[0], "cancel-held", repr(text))
+        self.assertEqual(self.pending_ids(), [entry_id])
+        self.assertEqual(self.cancelled_ids(), [])
+
+    def test_cancel_uppercase_hex_id(self) -> None:
+        with mock.patch.object(sg.secrets, "token_hex",
+                               side_effect=lambda n: "1a2b3c4d" if n == 4 else os.urandom(n).hex()):
+            self.assertEqual(self.store_timed(), "1a2b3c4d")
+        self.assertIn("cancelled 1a2b3c4d; it will not run",
+                      self.cancel_reason("1a2b3c4d", text="AT cancel 1A2B3C4D"))
+        self.assertEqual(self.cancelled_ids(), ["1a2b3c4d"])
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_cancel_with_trailing_text_says_rest_did_not_run(self) -> None:
+        first = self.store_timed("AT 9:01pm: one")
+        reason = self.cancel_reason(first, text=f"AT cancel {first}\n\nand then deploy F1835")
+        self.assertIn(f"cancelled {first}; it will not run", reason)
+        self.assertIn("the rest of this message did not run; resend it", reason.lower())
+        second = self.store_timed("AT 9:01pm: two")
+        self.assertNotIn("did not run", self.cancel_reason(second, text=f"AT cancel {second}\n  \n"))
+        self.assertEqual(self.cancelled_ids(), sorted([first, second]))
+
+    def test_pending_note_on_untimed_prompt(self) -> None:
+        entry_id = self.store_timed()
+        note = self.context(self.prompt("hi", self.evening(20, 10), owner=self.P))
+        self.assertEqual(note, sg.pending_note({"id": entry_id,
+                                                "text": "AT 9:01pm: rebuild your queue"}))
+        self.assertIn(f"Pending timed instruction {entry_id}", note)
+        self.assertIn('"rebuild your queue"', note)
+        self.assertIn(f"AT cancel {entry_id}", note)
+        for clock in self.CLOCK:
+            self.assertIsNone(re.search(clock, note, re.I), note)
+
+    def test_pending_note_omits_at_line(self) -> None:
+        self.store_timed("AT 9:01pm: rebuild your queue")
+        self.store_timed("AT 9:01pm:\n\n  run the belt\nand the queue")
+        note = self.context(self.prompt("hi", self.evening(20, 10), owner=self.P))
+        self.assertIn('"rebuild your queue"', note)
+        self.assertIn('"run the belt and the queue"', note)
+        self.assertNotIn("AT 9", note)
+        self.assertNotIn("9:01", note)
+        long = sg.instruction("AT 9pm: " + "x" * 100)
+        self.assertEqual(len(long), 60)
+
+    def test_no_note_on_injected_envelope(self) -> None:
+        entry_id = self.store_timed()
+        other = notification("0badc0de").replace("start-gate fire 0badc0de", "sleep 5")
+        for text in (notification(entry_id), other):
+            self.assertNotIn("Pending timed instruction", self.context(
+                self.prompt(text, self.evening(20, 30), owner=self.P)), text)
+        self.assertEqual(self.pending_ids(), [entry_id])
+
+    def test_no_note_for_another_live_owners_entry(self) -> None:
+        q = self.make_proc(300, 700)
+        self.store_timed(owner=q)
+        self.assertNotIn("Pending timed instruction",
+                         self.context(self.prompt("hi", self.evening(20, 10), owner=self.P)))
+
+    def test_waker_for_cancelled_id_says_cancelled(self) -> None:
+        entry_id = self.store_timed()
+        self.cancel_reason(entry_id)
+        ctx = self.context(self.prompt(notification(entry_id), self.evening(21, 2), owner=self.P))
+        self.assertIn(f"start-gate: {entry_id} was cancelled; reply with nothing.", ctx)
+        self.assertNotIn("already delivered", ctx)
+
+    def test_id_draw_skips_cancelled_ids(self) -> None:
+        cancelled = self.store / "cancelled"
+        cancelled.mkdir(parents=True)
+        (cancelled / "aaaaaaaa.json").write_text("{}\n", encoding="utf-8")
+        ids = iter(["aaaaaaaa", "bbbbbbbb"])
+        with mock.patch.object(sg.secrets, "token_hex",
+                               side_effect=lambda n: next(ids) if n == 4 else os.urandom(n).hex()):
+            entry_id = sg.store_entry(self.store, "x", self.evening(21, 1), self.cwd, None,
+                                      self.evening(20, 0))
+        self.assertEqual(entry_id, "bbbbbbbb")
+        self.assertEqual(self.pending_ids(), ["bbbbbbbb"])
+
 
 if __name__ == "__main__":
     unittest.main()

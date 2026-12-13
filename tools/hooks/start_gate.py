@@ -31,6 +31,15 @@ Two entry modes, chosen by the payload's `hook_event_name`:
   exactly one delivery wins. Delivery is at most once: an entry claimed by a
   hook that then fails, or for a prompt a sibling hook blocks, is not
   redelivered (ruled residuals RR1, RR2).
+  A first line `AT cancel <id>` (read before the timed form) is answered by
+  the hook and blocked, never run: an eligible pending entry moves into
+  `cancelled/` by the same single-winner `os.replace` that `fired/` uses, so
+  nothing reading `pending/` (delivery, re-arm, dedupe) ever sees it again;
+  otherwise the reply names the state that kept it from moving. Any other
+  line opening with `at cancel` is held with the cancel resend text. An
+  untimed operator prompt (not an injected envelope) carries, after the
+  backstop, one note per eligible pending entry naming its id, its
+  instruction without the `AT` line, and the `AT cancel <id>` line (AC8).
 - `session` (SessionStart `startup|resume|clear|fork`). On every source it
   asks the session to re-arm the waker for each eligible entry that is not
   yet due. On `clear` the pre-clear sleep usually survives too, but it is
@@ -99,6 +108,14 @@ _ZERO_WIDTH = "\u200b\u200c\u200d\u2060\ufeff"
 #: A misplaced keyword is refused out loud (as `_FORCE_ANY_RE`), Q15: any
 #: case or indentation, with or without a space before the digit (S3).
 NEAR_MISS = re.compile(rf"^[\s{_ZERO_WIDTH}]*at\s*\d", re.I)
+#: The cancel keyword (design amendment, operator decision 1 "a"): checked
+#: before the timed form, on the same first line. `AT` is case-sensitive and
+#: unindented; the id is read in any case and lowercased.
+CANCEL = re.compile(r"^AT cancel (?P<id>[0-9a-fA-F]{8})\s*$")
+#: Any other line opening with `at cancel` is held with the cancel resend
+#: text, as Q15 holds a time near-miss.
+CANCEL_NEAR_MISS = re.compile(rf"^[\s{_ZERO_WIDTH}]*at\s*cancel\b", re.I)
+_CANCEL_RESEND = 'resend as "AT cancel <8-hex id>"'
 _ENTRY_NAME = re.compile(r"^[0-9a-f]{8}\.json$")
 _FIRE = re.compile(r'<summary>Background command "start-gate fire (?P<id>[0-9a-f]{8})"')
 _NOTIFICATION = batch_provenance.INJECTED_ENVELOPES[0][1]
@@ -140,10 +157,16 @@ def first_nonblank_line(prompt: str) -> str:
 
 def classify(prompt: str) -> tuple[str, tuple[int, int] | None, str]:
     """("timed", (hour, minute), line) | ("held", reading or None, line) |
+    ("cancel", None, line) | ("cancel-held", None, line) |
     ("untimed", None, ""). Only the first non-blank line is read, unstripped.
     Its instruction may follow on a later line; an `AT <time>:` with no
-    instruction anywhere is held with its reading."""
+    instruction anywhere is held with its reading. A cancel line is read
+    first: `AT cancel <id>`, or a near-miss of it, held."""
     line = first_nonblank_line(prompt)
+    if CANCEL.match(line):
+        return "cancel", None, line
+    if CANCEL_NEAR_MISS.match(line):
+        return "cancel-held", None, line
     if line.startswith("AT "):
         match = TIMED.match(line)
         if match is None:
@@ -196,6 +219,10 @@ def _fired(store: Path) -> Path:
     return store / "fired"
 
 
+def _cancelled(store: Path) -> Path:
+    return store / "cancelled"
+
+
 def _read_entry(path: Path) -> dict | None:
     """The entry at `path`, or None when it is unreadable. A start with no
     UTC offset is unreadable: `_due` could not compare it with an aware now."""
@@ -246,7 +273,8 @@ def store_entry(store: Path, text: str, start: datetime, cwd: str,
     fired.mkdir(parents=True, exist_ok=True)
     for _attempt in range(16):
         entry_id = secrets.token_hex(4)
-        if (fired / f"{entry_id}.json").exists():
+        if ((fired / f"{entry_id}.json").exists()
+                or (_cancelled(store) / f"{entry_id}.json").exists()):
             continue
         entry = {"id": entry_id, "text": text, "start": start.isoformat(), "cwd": cwd,
                  "owner_pid": owner[0] if owner else None,
@@ -280,6 +308,38 @@ def claim(store: Path, entry_id: str) -> bool:
     except OSError:
         return False
     return True
+
+
+def _settled_state(store: Path, entry_id: str) -> str:
+    """Where an entry no longer pending went, for a cancel that moved nothing."""
+    if (_fired(store) / f"{entry_id}.json").exists():
+        return "already ran"
+    if (_cancelled(store) / f"{entry_id}.json").exists():
+        return "already cancelled"
+    return "not found"
+
+
+def cancel(store: Path, entry_id: str, owner, cwd: str, proc_root: str) -> str | None:
+    """Withdraw a pending entry this owner is eligible for: None when it moved
+    into `cancelled/`, else the state that kept it from moving. The move is
+    `os.replace` on the same source `claim` renames, so a cancel racing a
+    delivery has one winner; the loser's `FileNotFoundError` reports the
+    winner's state."""
+    path = _pending(store) / f"{entry_id}.json"
+    entry = _read_entry(path) if path.exists() else None
+    if entry is None or entry.get("id") != entry_id:
+        return _settled_state(store, entry_id)
+    if not eligible(entry, owner, cwd, proc_root):
+        if (entry.get("owner_pid") is not None
+                and _owner_alive(entry.get("owner_pid"), entry.get("owner_start"), proc_root)):
+            return "owned by another live session"
+        return "stored for another project"
+    try:
+        _cancelled(store).mkdir(parents=True, exist_ok=True)
+        os.replace(path, _cancelled(store) / f"{entry_id}.json")
+    except FileNotFoundError:
+        return _settled_state(store, entry_id)
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -338,6 +398,30 @@ def delivery(entry: dict) -> str:
             "line, then run it as the operator's message:\n\n" + entry["text"])
 
 
+def instruction(text: str) -> str:
+    """The stored text without its `AT <time>:` line, on one line, cut to 60
+    characters, so the pending note names no clock reading (AC5)."""
+    line = first_nonblank_line(text)
+    match = TIMED.match(line)
+    rest = match["rest"] if match is not None and match["sep"] is not None else ""
+    body = " ".join((rest + "\n" + text.partition(line)[2]).split())
+    return body if len(body) <= 60 else body[:57] + "..."
+
+
+def pending_note(entry: dict) -> str:
+    return (f"Pending timed instruction {entry['id']}: \"{instruction(entry['text'])}\". If the "
+            "operator's message withdraws it, give them the line: "
+            f"AT cancel {entry['id']}")
+
+
+def cancel_reply(prompt: str, line: str, entry_id: str, state: str | None) -> str:
+    reason = (f"start-gate: cancelled {entry_id}; it will not run." if state is None else
+              f"start-gate: no pending entry {entry_id} for this session: {state}.")
+    if first_nonblank_line(prompt.partition(line)[2]):
+        reason += " The rest of this message did not run; resend it."
+    return reason
+
+
 def _deliver_due(store: Path, now: datetime, owner, cwd: str, proc_root: str) -> list[str]:
     out = []
     for entry in pending_entries(store):
@@ -361,17 +445,33 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
     system: str | None = None
 
     # a. A waker's completion notification.
-    if batch_provenance.injected_envelope(prompt) == _NOTIFICATION:
+    envelope = batch_provenance.injected_envelope(prompt)
+    if envelope == _NOTIFICATION:
         for entry_id in dict.fromkeys(m["id"] for m in _FIRE.finditer(prompt)):
             path = _pending(store) / f"{entry_id}.json"
             entry = _read_entry(path) if path.exists() else None
-            if entry is None:
+            if entry is None and (_cancelled(store) / f"{entry_id}.json").exists():
+                contexts.append(f"start-gate: {entry_id} was cancelled; reply with nothing.")
+            elif entry is None:
                 contexts.append(f"start-gate: {entry_id} already delivered; reply with nothing.")
             elif eligible(entry, owner, cwd, proc_root) and not _due(entry, now):
                 contexts.append(waker(entry_id, datetime.fromisoformat(entry["start"]))
                                 + " Then reply with nothing.")
 
     kind, hm, line = classify(prompt)
+    # b. A cancel line is answered by the hook, never run as a message (AC7).
+    if kind == "cancel":
+        entry_id = CANCEL.match(line)["id"].lower()
+        state = cancel(store, entry_id, owner, cwd, proc_root)
+        return {"decision": "block", "reason": cancel_reply(prompt, line, entry_id, state)}
+    if kind == "cancel-held":
+        quoted = line.strip() if len(line.strip()) <= 120 else line.strip()[:117] + "..."
+        return {"decision": "block",
+                "reason": ("start-gate: held, not run. The first line opens like a cancel but "
+                           f"is not the cancel form: '{quoted}'; nothing was cancelled and "
+                           f"none of it ran: {_CANCEL_RESEND} (uppercase `AT` at the start of "
+                           "the first line, then `cancel` and the entry's 8-hex id, nothing "
+                           "else on the line).")}
     reading = None
     if kind == "timed":
         if zone is None:
@@ -408,6 +508,11 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
 
     # e. The backstop, on every non-held prompt.
     contexts.extend(_deliver_due(store, now, owner, cwd, proc_root))
+    # f. The pending note (AC8): after the backstop, so an entry delivered on
+    # this prompt is not also listed; never on an injected envelope.
+    if kind == "untimed" and envelope is None:
+        contexts.extend(pending_note(entry) for entry in pending_entries(store)
+                        if eligible(entry, owner, cwd, proc_root))
     if not contexts and system is None:
         return None
     out: dict = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
@@ -502,7 +607,14 @@ def main() -> int:
         # An error on a prompt whose first line is timed or held in shape
         # holds it: printing nothing would run it now (pass-1 survivors S5, S6).
         prompt = payload.get("prompt") if mode == "prompt" else None
-        if isinstance(prompt, str) and classify(prompt)[0] != "untimed":
+        kind = classify(prompt)[0] if isinstance(prompt, str) else "untimed"
+        if kind in ("cancel", "cancel-held"):
+            match = CANCEL.match(first_nonblank_line(prompt))
+            entry_id = match["id"].lower() if match else "<8-hex id>"
+            print(json.dumps({"decision": "block",
+                              "reason": ("start-gate: cancel not applied; resend "
+                                         f"\"AT cancel {entry_id}\".")}))
+        elif kind != "untimed":
             print(json.dumps({"decision": "block",
                               "reason": ("start-gate: held, not run now. The hook could not "
                                          "process this message, so none of it runs now; "
