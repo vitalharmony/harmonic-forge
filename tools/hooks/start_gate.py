@@ -46,15 +46,16 @@ Two entry modes, chosen by the payload's `hook_event_name`:
   never started when the storing turn ended first; a duplicate waker is
   harmless, because delivery is a single-winner claim. It never claims a due
   entry: the next prompt's backstop does, because a SessionStart injection
-  does not start a turn (residual R1).
+  does not start a turn, so an entry already due runs at the session's first
+  turn after the start time (AC2; ruled residual RR11, handoff R1).
 
 The waker is the repo's existing timed-work path (R-0376, R-0086): a
 `run_in_background` Bash sleep until the entry's absolute start (the command
 computes its own wait when it runs), whose description `start-gate fire <id>`
 is the only place the completion notification carries the id.
 
-Eligibility: non-interactive entrypoints (`claude -p`, SDK) are skipped
-entirely. An entry belongs to the session whose `claude` process (pid and
+Eligibility: non-interactive entrypoints (`claude -p`, SDK) never store,
+deliver, cancel or re-arm; an AT-shaped first line there is held. An entry belongs to the session whose `claude` process (pid and
 start time) stored it. Once that process is gone (a reused pid counts as
 gone), or when the owner was unresolvable at store time, any interactive
 session in the same project may deliver it (residual R3). The project is the
@@ -95,10 +96,12 @@ STORE = Path.home() / STORE_RELDIR
 #: `:(?!\d)` separator cannot be read as the `h:mm` colon, so "AT 9:01pm x"
 #: never backtracks into a bare hour. The instruction (`rest`) may be empty
 #: when it follows on a later line. A readable time with no separator matches
-#: with `sep` None, so its hold can name the reading; a time followed by a
-#: digit, `.` or `:` does not match at all (no reading).
-_TIMED_SOURCE = (r"^AT (?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>(?i:[ap]m))?"
-                 r"(?:\s*(?P<sep>:)(?!\d)\s*(?P<rest>.*)|(?![\d.:]).*)$")
+#: with `sep` None, so its hold can name the reading; a time with no am/pm
+#: followed by a digit, `.` or `:` does not match at all (no reading). A
+#: written am/pm is possessive and ends the time, whatever follows it, so the
+#: hold never drops it and reads "9:01pm:5" as am (pass-2 survivor S1).
+_TIMED_SOURCE = (r"^AT (?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>(?i:[ap]m))?+"
+                 r"(?:\s*(?P<sep>:)(?!\d)\s*(?P<rest>.*)|(?(ap)|(?![\d.:])).*)$")
 TIMED = re.compile(_TIMED_SOURCE)
 #: The same form read case-insensitively, only to name a near-miss's reading.
 _TIMED_ANY_CASE = re.compile(_TIMED_SOURCE, re.I)
@@ -191,9 +194,10 @@ def resolve(hm: tuple[int, int], now: datetime, zone) -> datetime | None:
     DST-correct: the wall-clock date moves before localizing. The current
     minute counts as now, not as past, so its start may be up to 59 seconds
     before `now` (due at once). None when that wall time does not exist on the
-    chosen date (a spring-forward gap). Every comparison is in UTC, so `fold`
-    counts: an ambiguous fall-back time takes fold=0, then fold=1 on the same
-    date when fold=0 is already past, before the next day."""
+    chosen date (a spring-forward gap), or occurs twice there with both still
+    ahead (a fall-back overlap, ambiguous: AC3, pass-2 survivor S4). Every
+    comparison is in UTC, so `fold` counts: a fall-back time whose fold=0 is
+    already past takes fold=1 on the same date, before the next day."""
     local_now = now.astimezone(zone)
     local_today = local_now.date()
     this_minute = now.astimezone(timezone.utc).replace(second=0, microsecond=0)
@@ -204,6 +208,9 @@ def resolve(hm: tuple[int, int], now: datetime, zone) -> datetime | None:
         start = datetime.combine(local_today + timedelta(days=1), time(*hm), tzinfo=zone)
     round_trip = start.astimezone(timezone.utc).astimezone(zone)
     if round_trip.replace(tzinfo=None) != start.replace(tzinfo=None):
+        return None
+    if start.fold == 0 and start.utcoffset() != start.replace(fold=1).utcoffset():
+        # fold=0 is at or after this minute, so the later fold=1 is too.
         return None
     return start
 
@@ -400,11 +407,15 @@ def delivery(entry: dict) -> str:
 
 def instruction(text: str) -> str:
     """The stored text without its `AT <time>:` line, on one line, cut to 60
-    characters, so the pending note names no clock reading (AC5)."""
+    characters, so the pending note names no clock reading (AC5). A clock
+    token in the instruction itself is redacted before the cut (AC8, operator
+    Q3, pass-2 survivor S9); a miss here is cosmetic, never a run-early."""
     line = first_nonblank_line(text)
     match = TIMED.match(line)
     rest = match["rest"] if match is not None and match["sep"] is not None else ""
     body = " ".join((rest + "\n" + text.partition(line)[2]).split())
+    body = re.sub(r"\d{1,2}(?::\d{2})+(?:\s*[ap]\.?m\b\.?)?|\d{1,2}\s*[ap]\.?m\b\.?",
+                  "<time>", body, flags=re.I)
     return body if len(body) <= 60 else body[:57] + "..."
 
 
@@ -434,18 +445,28 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                   owner: tuple[int, float] | None, entrypoint: str | None,
                   proc_root: str = "/proc") -> dict | None:
     """The hook's JSON output for one UserPromptSubmit, or None for no output.
-    `zone` is None when the operator's zone could not be read."""
-    if entrypoint is not None:
-        return None
+    `zone` is None when the operator's zone could not be read. Under a
+    non-interactive entrypoint nothing is stored, delivered or cancelled, and
+    an AT-shaped first line is held rather than run now (pass-2 survivor S3)."""
     prompt = payload.get("prompt")
     if not isinstance(prompt, str):
         return None
+    if entrypoint is not None:
+        if classify(prompt)[0] == "untimed":
+            return None
+        return {"decision": "block",
+                "reason": ("start-gate: held, not run. Timed messages are not accepted in a "
+                           "non-interactive session; nothing was stored or cancelled. Resend "
+                           "it without a leading `AT`/`at <digit>` to run it now.")}
     cwd = project_root(payload.get("cwd") or os.getcwd())
     contexts: list[str] = []
     system: str | None = None
 
     # a. A waker's completion notification.
     envelope = batch_provenance.injected_envelope(prompt)
+    # Fired ids whose entry is due: the backstop below delivers them, or, when
+    # a cancel or another session moves them first, reports where they went.
+    fired_due: list[str] = []
     if envelope == _NOTIFICATION:
         for entry_id in dict.fromkeys(m["id"] for m in _FIRE.finditer(prompt)):
             path = _pending(store) / f"{entry_id}.json"
@@ -457,6 +478,8 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
             elif eligible(entry, owner, cwd, proc_root) and not _due(entry, now):
                 contexts.append(waker(entry_id, datetime.fromisoformat(entry["start"]))
                                 + " Then reply with nothing.")
+            elif _due(entry, now):
+                fired_due.append(entry_id)
 
     kind, hm, line = classify(prompt)
     # b. A cancel line is answered by the hook, never run as a message (AC7).
@@ -486,6 +509,17 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                 contexts.append("This message names the current minute as its start, so it "
                                 "runs now. Say so in one line, then run it.")
     if kind == "timed":
+        # A resend of an entry that is already due stores nothing new: the
+        # backstop on this prompt delivers that entry (pass-2 survivor S5).
+        resent = next((entry["id"] for entry in pending_entries(store)
+                       if entry["text"] == prompt and entry.get("cwd") == cwd
+                       and _due(entry, now) and eligible(entry, owner, cwd, proc_root)), None)
+        if resent is not None:
+            kind = "resent"
+            contexts.append(f"This message repeats timed instruction {resent}, which is due, so "
+                            "nothing new is stored. It runs once, from the store, as delivered "
+                            "below; do not run this message on its own.")
+    if kind == "timed":
         try:
             entry_id = store_entry(store, prompt, start, cwd, owner, now, proc_root)
         except Exception:  # noqa: BLE001 - an unwritable store holds, never runs
@@ -507,7 +541,16 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                         + f" Then reply with exactly: `Timed — stored as {entry_id}.`")
 
     # e. The backstop, on every non-held prompt.
-    contexts.extend(_deliver_due(store, now, owner, cwd, proc_root))
+    delivered = _deliver_due(store, now, owner, cwd, proc_root)
+    contexts.extend(delivered)
+    # A fired id this backstop did not deliver and that is no longer pending
+    # lost to a cancel or another delivery: report the winner's state (AC7,
+    # pass-2 survivor S8).
+    for entry_id in fired_due:
+        if (not any(text.startswith(f"Timed instruction {entry_id} ") for text in delivered)
+                and not (_pending(store) / f"{entry_id}.json").exists()):
+            contexts.append(f"start-gate: {entry_id} {_settled_state(store, entry_id)}; "
+                            "reply with nothing.")
     # f. The pending note (AC8): after the backstop, so an entry delivered on
     # this prompt is not also listed; never on an injected envelope.
     if kind == "untimed" and envelope is None:
@@ -593,7 +636,9 @@ def main() -> int:
             return 0
         now = datetime.now(timezone.utc)
         entrypoint = batch_provenance.non_interactive_entrypoint()
-        if entrypoint is not None:
+        # A non-interactive prompt still reaches `handle_prompt`, which holds
+        # an AT-shaped line instead of letting it run now (pass-2 survivor S3).
+        if entrypoint is not None and mode == "session":
             return 0
         if mode == "prompt":
             out = handle_prompt(payload, now=now, zone=_zone(), store=store,

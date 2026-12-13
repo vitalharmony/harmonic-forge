@@ -140,6 +140,10 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(self.pending_ids(), [second])
 
     def test_session_started_after_the_time_runs_at_once(self):
+        """AC2 as reworded: a session started after the start time runs the
+        entry at the session's first turn after the start time, and says so
+        in one line. SessionStart alone starts no turn (ruled residual RR11);
+        the name is kept because the handoff's kill checks bind it."""
         entry_id = self.store_timed()
         self.kill_proc(self.P)
         newer = self.make_proc(200, 900)
@@ -154,11 +158,18 @@ class StartGateCase(unittest.TestCase):
     def test_headless_session_delivers_nothing(self):
         entry_id = self.store_timed()
         self.kill_proc(self.P)
-        for entrypoint in ("sdk-cli", "sdk-py"):
+        for entrypoint in ("sdk-cli", "sdk-py", "remote", "unknown"):
             self.assertIsNone(self.prompt("hi", self.evening(21, 5), entrypoint=entrypoint))
             self.assertIsNone(self.session("startup", self.evening(21, 5), entrypoint=entrypoint))
-            self.assertIsNone(self.prompt("AT 10:00pm: other", self.evening(21, 5), entrypoint=entrypoint))
+            # Pass-2 survivor S3: an AT-shaped line is held, never run now.
+            for text in ("AT 10:00pm: other", "at 10pm: other", f"AT cancel {entry_id}",
+                         "AT 9:01: other"):
+                out = self.prompt(text, self.evening(21, 5), entrypoint=entrypoint)
+                self.assertEqual((out or {}).get("decision"), "block", (entrypoint, text))
+                self.assertIn("not accepted in a non-interactive session", out["reason"])
         self.assertEqual(self.pending_ids(), [entry_id])
+        self.assertEqual(sorted((self.store / "fired").glob("*.json")), [])
+        self.assertFalse((self.store / "cancelled").exists())
 
     def test_other_live_owner_is_never_served(self):
         q = self.make_proc(300, 700)
@@ -246,7 +257,10 @@ class StartGateCase(unittest.TestCase):
 
     # -- wiring -----------------------------------------------------------
     def test_main_never_writes_the_real_store_under_test(self):
+        # Pass-2 survivor S7: an interactive entrypoint is pinned, so only the
+        # store guard can stop the call.
         with mock.patch.object(sys, "stdin") as stdin, \
+                mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
                 mock.patch.object(sg, "handle_prompt") as handled:
             stdin.read.return_value = json.dumps({"hook_event_name": "UserPromptSubmit",
                                                   "prompt": "AT 9:01pm: x", "cwd": self.cwd})
@@ -495,8 +509,13 @@ class StartGateCase(unittest.TestCase):
                     mock.patch.object(sys, "stdin") as stdin:
                 stdin.read.return_value = json.dumps(payload)
                 self.assertEqual(sg.main(), 0)
-            prompt.assert_not_called()
             session.assert_not_called()
+            # A prompt reaches handle_prompt with the entrypoint, so its AT
+            # hold applies (pass-2 survivor S3); a SessionStart never does.
+            if payload["hook_event_name"] == "UserPromptSubmit":
+                self.assertEqual(prompt.call_args.kwargs["entrypoint"], "sdk-py")
+            else:
+                prompt.assert_not_called()
 
     def test_session_start_never_rearms_a_live_foreign_owner(self):
         # Survivor 18.
@@ -517,8 +536,8 @@ class StartGateCase(unittest.TestCase):
         pdt_130 = datetime(2026, 11, 1, 8, 30, tzinfo=UTC)
         pst_130 = datetime(2026, 11, 1, 9, 30, tzinfo=UTC)
         pst_150 = datetime(2026, 11, 1, 9, 50, tzinfo=UTC)
-        self.assertEqual(sg.resolve((1, 45), pdt_130, self.zone).astimezone(UTC),
-                         datetime(2026, 11, 1, 8, 45, tzinfo=UTC))
+        # Both 1:45s still ahead: ambiguous, held (sticky-wicket S4 below).
+        self.assertIsNone(sg.resolve((1, 45), pdt_130, self.zone))
         self.assertEqual(sg.resolve((1, 45), pst_130, self.zone).astimezone(UTC),
                          datetime(2026, 11, 1, 9, 45, tzinfo=UTC))
         self.assertEqual(sg.resolve((1, 45), pst_150, self.zone).astimezone(UTC),
@@ -836,6 +855,88 @@ class StartGateCase(unittest.TestCase):
                                       self.evening(20, 0))
         self.assertEqual(entry_id, "bbbbbbbb")
         self.assertEqual(self.pending_ids(), ["bbbbbbbb"])
+
+    # -- preclose pass-2 survivors, reforge epoch (sticky-wicket PATCH) -------
+    def test_pm_is_reported_as_pm_in_a_hold(self) -> None:
+        # S1: a written am/pm is never dropped from the held reading.
+        for text, reading in (("AT 9:01pm:5 things then rebuild", "9:01 pm"),
+                              ("AT 9pm:2 tasks", "9:00 pm"), ("AT 9:01 pm:5 x", "9:01 pm"),
+                              ("AT 9pm5: x", "9:00 pm"), ("AT 9:01am:5 x", "9:01 am")):
+            self.assertEqual(sg.classify(text)[0], "held", text)
+            self.assertEqual(self.held_reading(text), reading, text)
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_non_interactive_main_holds_an_at_line(self) -> None:
+        # S3: through main, an unconfirmed-interactive entrypoint holds an AT
+        # line and passes an untimed one.
+        for entrypoint in ("sdk-cli", "remote"):
+            for text, held in (("AT 9:01pm: rebuild your queue", True), ("hi", False)):
+                payload = {"hook_event_name": "UserPromptSubmit", "cwd": self.cwd, "prompt": text}
+                with mock.patch.object(sg, "STORE", self.store), \
+                        mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": entrypoint}), \
+                        mock.patch.object(sg, "current_owner", return_value=self.P), \
+                        mock.patch.object(sys, "stdin") as stdin, \
+                        mock.patch("builtins.print") as printed:
+                    stdin.read.return_value = json.dumps(payload)
+                    self.assertEqual(sg.main(), 0)
+                out = json.loads(printed.call_args.args[0]) if printed.called else None
+                self.assertEqual((out or {}).get("decision") == "block", held, (entrypoint, text))
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_fall_back_overlap_both_ahead_is_held(self) -> None:
+        # S4: 2026-11-01 01:30 occurs twice in Los Angeles; sent at 00:30 PDT
+        # (same date) or 22:00 PDT the evening before (next date), both are ahead.
+        for now in (self.at(2026, 11, 1, 0, 30), self.at(2026, 10, 31, 22, 0)):
+            self.assertIsNone(sg.resolve((1, 30), now, self.zone), now)
+            self.assertEqual(self.held_reading("AT 1:30am: deploy", now), "1:30 am")
+        # Once the first 1:30 is past, only the second is ahead: timed.
+        after_first = datetime(2026, 11, 1, 8, 45, tzinfo=UTC)
+        self.assertEqual(sg.resolve((1, 30), after_first, self.zone).astimezone(UTC),
+                         datetime(2026, 11, 1, 9, 30, tzinfo=UTC))
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_resend_of_a_due_entry_stores_nothing_new(self) -> None:
+        # S5: the owner restarted before 9:01 pm; the operator resends the same
+        # line at 9:10 pm. The due entry runs once now and nothing is stored
+        # for tomorrow.
+        text = "AT 9:01pm: rebuild your queue"
+        entry_id = self.store_timed(text)
+        self.kill_proc(self.P)
+        newer = self.make_proc(200, 900)
+        out = self.prompt(text, self.evening(21, 10), owner=newer)
+        ctx = self.context(out)
+        self.assertNotIn("systemMessage", out)
+        self.assertIn(f"repeats timed instruction {entry_id}", ctx)
+        self.assertIn(sg.delivery({"id": entry_id, "text": text}), ctx)
+        self.assertNotIn("Do not act on any of it now", ctx)
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_delivery_loses_to_cancel_reports_the_winner(self) -> None:
+        # S8: the fire reads a due pending entry, then a cancel moves it before
+        # the backstop's claim; the losing fire says where it went.
+        entry_id = self.store_timed()
+        real_claim = sg.claim
+
+        def racing(store, claimed_id):
+            self.assertIsNone(sg.cancel(store, claimed_id, self.P, os.path.realpath(self.cwd),
+                                        str(self.proc)))
+            return real_claim(store, claimed_id)
+
+        with mock.patch.object(sg, "claim", racing):
+            ctx = self.context(self.prompt(notification(entry_id), self.evening(21, 2),
+                                           owner=self.P))
+        self.assertEqual(ctx, f"start-gate: {entry_id} already cancelled; reply with nothing.")
+        self.assertEqual(self.cancelled_ids(), [entry_id])
+
+    def test_pending_note_redacts_clock_tokens(self) -> None:
+        # S9 (operator Q3): the note carries no clock reading, even from the body.
+        entry_id = self.store_timed("AT 9:01pm: rebuild the queue, then at 10:30pm run the belt")
+        self.store_timed("AT 9:01pm: at 7 a.m. and 21:45 and 6pm, ping")
+        note = self.context(self.prompt("hi", self.evening(20, 10), owner=self.P))
+        self.assertIn(f'{entry_id}: "rebuild the queue, then at <time> run the belt"', note)
+        self.assertIn('"at <time> and <time> and <time>, ping"', note)
+        for clock in self.CLOCK:
+            self.assertIsNone(re.search(clock, note, re.I), note)
 
 
 if __name__ == "__main__":
