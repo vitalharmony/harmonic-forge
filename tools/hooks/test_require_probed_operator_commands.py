@@ -865,6 +865,51 @@ class BatchRepeatedKeys(Decide):
         self.assertEqual(verdict, "block")
         self.assertIn("could not load", reason)
 
+    def test_a_line_start_triple_backtick_span_is_no_fence(self):
+        """Pass-1 survivor 1: a backtick fence's info string cannot hold a
+        backtick (CommonMark), so a line opening with ```x``` is an inline
+        span and the spans after it are still scanned."""
+        self.refused("```BATCH F1840 IMC F1840```\n", "BATCH IMC F1840")
+        self.refused("```x```\nThe other option, `BATCH F1840 IMC F1840`, skips review.\n",
+                     "BATCH IMC F1840")
+
+    def test_a_textless_turn_does_not_rescan_an_earlier_turn(self):
+        """Pass-1 survivor 2: only this turn's main-thread final text is scanned."""
+        self.t.say("Refused as `BATCH F1840 IMC F1840`; rewritten.")
+        self.t.entries.append({"type": "user", "message": {"content": "tick"}})
+        self.t.bash("true")
+        self.assertEqual(self.decide(self.t.write()), ("allow", ""))
+        t = self.fresh()
+        t.say("ok")
+        t.entries.append({"type": "assistant", "isSidechain": True, "message": {
+            "content": [{"type": "text", "text": "BATCH F1840 IMC F1840"}]}})
+        self.assertEqual(self.decide(t.write()), ("allow", ""))
+
+    def test_a_repeated_key_is_named_with_a_commands_refusal(self):
+        """Pass-1 survivor 3: the shape and unprobed-command refusals keep the repeat."""
+        for text, other in ((block("gh pr merge 1") + "\nBATCH F1840 IMC F1840\n",
+                             "gh pr merge 1"),
+                            ("## YOUR NEXT ACTIONS\nBATCH F1840 IMC F1840\n",
+                             "exactly one `operator-commands` block")):
+            with self.subTest(other=other):
+                verdict, reason = self.decide(self.fresh().say(text))
+                self.assertEqual(verdict, "block")
+                self.assertIn(other, reason)
+                self.assertIn("hand over `BATCH IMC F1840`", reason)
+
+    def test_span_closing_run_must_match_the_opener_exactly(self):
+        """Pass-1 survivor 5: a closing run longer than the opener closes nothing."""
+        self.passes("see `BATCH F1 IMC F1`` here\n")
+
+    def test_keys_without_a_repo_prefix_are_not_counted(self):
+        """Pass-1 survivor 6: only `_valid_prefixes()` letters are keys."""
+        self.passes("BATCH F1840 then Q4, Q4\n")
+        self.refused("BATCH H767,H767\n", "BATCH H767")
+
+    def test_the_correction_lists_each_imc_key_once(self):
+        """Pass-1 survivor 7."""
+        self.refused("BATCH IMC F1845,F1845\n", "BATCH IMC F1845")
+
 
 class BatchRepeatedKeysInDirectives(DirectiveStores):
     """harmonic-forge#1904 (a): a directive body in any text record of the turn."""
@@ -876,6 +921,25 @@ class BatchRepeatedKeysInDirectives(DirectiveStores):
         verdict, reason = hook.decide({"transcript_path": path, "session_id": SESSION})
         self.assertEqual(verdict, "block")
         self.assertIn("hand over `BATCH IMC F1840`", reason)
+
+    def test_a_directive_repeat_is_named_when_the_final_text_is_empty(self):
+        """Pass-1 survivor 4: the `if not text:` return keeps the repeat."""
+        t = Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
+        t.say("Here.\n" + directive("BATCH F1840 IMC F1840"))
+        t.entries.append({"type": "assistant", "message": {"content": ""}})
+        verdict, reason = hook.decide({"transcript_path": t.write(), "session_id": SESSION})
+        self.assertEqual(verdict, "block")
+        self.assertIn("hand over `BATCH IMC F1840`", reason)
+
+    def test_a_repeated_key_is_named_with_a_directive_refusal(self):
+        """Pass-1 survivor 3: both directive branches keep the repeat."""
+        bad, repeat = directive("FORCE F9999: x"), "BATCH F1840 IMC F1840\n"
+        for text in (with_actions(bad) + repeat, "## YOUR NEXT ACTIONS\n" + bad + repeat):
+            with self.subTest(text=text):
+                verdict, reason = self.decide(text)
+                self.assertEqual(verdict, "block")
+                self.assertIn("FORCE F9999: x", reason)
+                self.assertIn("hand over `BATCH IMC F1840`", reason)
 
 
 class BangPrompters(Decide):

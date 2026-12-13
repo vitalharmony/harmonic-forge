@@ -387,14 +387,16 @@ def _code_spans(line: str) -> list[str]:
 def _batch_candidates(text: str, batch_re, fence_re) -> list[str]:
     """Every line of `text` that starts with `BATCH` (fenced or bare), then the
     content of every inline code span that starts with `BATCH` on a line
-    outside a fenced block (harmonic-forge#1904 amendment, operator Q6)."""
+    outside a fenced block (harmonic-forge#1904 amendment, operator Q6). A
+    backtick run whose info string holds a backtick is no fence (CommonMark),
+    as in `turn_question._prose_lines`."""
     found, opener = [], None
     for line in (text or "").splitlines():
         if batch_re.match(line):
             found.append(line.strip())
         fence = fence_re.match(line)
         if opener is None:
-            if fence:
+            if fence and not (fence.group(1)[0] == "`" and "`" in fence.group(2)):
                 opener = fence.group(1)
                 continue
         else:
@@ -584,7 +586,8 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
     directives = directive_problems(texts, payload.get("session_id"),
                                     os.environ.get("LANE"))
     # harmonic-forge#1904: before the early returns, so prose is checked too.
-    repeats = batch_repeat_problems(text or "")
+    # Only this turn's main-thread final text: a textless turn is not scanned.
+    repeats = batch_repeat_problems(texts[-1] if texts else "")
     for record in texts:
         for body in directive_blocks(record)[0]:
             repeats += batch_repeat_problems(body)
