@@ -11,37 +11,46 @@ stored, then run in a separate invocation, so it outlives the submitter.
 Two entry modes, chosen by the payload's `hook_event_name`:
 
 - `prompt` (UserPromptSubmit). The first line only, stripped and
-  case-insensitive, is read against a narrow grammar. A STRICT, in-range
-  time ("at 9:01 pm, ...", "21:01 ...", "9pm ...") is timed: the WHOLE
-  prompt is written verbatim to `pending/<id>.json` and the session is told
-  to hold it and arm the waker. A line that only looks like a time (LOOSE)
-  is held: the prompt is blocked with the reading this hook would use. A `.`
-  separator is never a time on its own, so "0.5 milestone: ..." and "2.1.248
-  is out" are untimed. Every non-held prompt, a completion notification
+  case-insensitive, is read against a narrow grammar, after any leading
+  markers (`EOQ`, `NOW`, `y,`, `n,`, an issue key such as `F1835`, `Lane 2:`)
+  are set aside, so a time after a marker is still timed (AC4). A STRICT,
+  in-range, unambiguous time ("at 9:01 pm, ...", "21:01 ...", "9pm ...") is
+  timed: the WHOLE prompt is written verbatim to `pending/<id>.json` and the
+  session is told to hold it and arm the waker. A line that only looks like a
+  time (LOOSE), a clock time with no am/pm and an hour from 1 to 12 ("at
+  9:01"), and a bare hour after `at` ("at 9") are held: the prompt is blocked
+  with the reading this hook would use. A `.` separator is never a time on
+  its own, so "0.5 milestone: ..." and "2.1.248 is out" are untimed. A time
+  in the current minute is due now: it is not stored and runs at once. A
+  store that cannot be written holds the prompt rather than running it. Every non-held prompt, a completion notification
   included, then runs the backstop: each eligible entry that is due is
   claimed by `os.replace` into `fired/` and its stored text delivered, so
   exactly one delivery wins.
-- `session` (SessionStart `startup|resume|clear|fork`). On `clear` it does
-  nothing: the pre-clear background sleep survives the clear in the same
-  `claude` process. On the other sources it asks the session to re-arm the
-  waker for each eligible entry that is not yet due. It never claims a due
+- `session` (SessionStart `startup|resume|clear|fork`). On every source it
+  asks the session to re-arm the waker for each eligible entry that is not
+  yet due. On `clear` the pre-clear sleep usually survives too, but it is
+  never started when the storing turn ended first; a duplicate waker is
+  harmless, because delivery is a single-winner claim. It never claims a due
   entry: the next prompt's backstop does, because a SessionStart injection
   does not start a turn (residual R1).
 
 The waker is the repo's existing timed-work path (R-0376, R-0086): a
-`run_in_background` Bash `sleep N`, whose description `start-gate fire <id>`
+`run_in_background` Bash sleep until the entry's absolute start (the command
+computes its own wait when it runs), whose description `start-gate fire <id>`
 is the only place the completion notification carries the id.
 
 Eligibility: non-interactive entrypoints (`claude -p`, SDK) are skipped
 entirely. An entry belongs to the session whose `claude` process (pid and
 start time) stored it. Once that process is gone (a reused pid counts as
 gone), or when the owner was unresolvable at store time, any interactive
-session in the same `cwd` may deliver it (residual R3). An entry with a
+session in the same project may deliver it (residual R3). The project is the
+git toplevel of the hook's `cwd` (the nearest ancestor holding `.git`), else
+that `cwd`, so a session that `cd`s into a subdirectory keeps its key. An entry with a
 live, different owner is never touched.
 
 The hook never states a clock reading in its own directives or messages
 (AC5); only a held line's block reason names the reading AC3 requires.
-Any internal error prints nothing, exits 0 and writes nothing partial.
+Any other internal error prints nothing, exits 0 and writes nothing partial.
 """
 from __future__ import annotations
 
@@ -72,12 +81,17 @@ STRICT = (
     re.compile(r"^(?:at\s+)?(?P<h>\d{1,2})\s*" + _AP + _END, re.I),
 )
 LOOSE = (
+    re.compile(r"^at\s+\d{1,2}" + _END, re.I),
     re.compile(r"^(?:at\s+)?\d{1,3}\s*:\s*\d+", re.I),
     re.compile(r"^at\s+\d{1,3}\s*\.\s*\d+", re.I),
     re.compile(r"^\d{1,3}\s*\.\s*\d+\s*[ap]\.?\s*m\b", re.I),
     re.compile(r"^(?:at\s+)?\d{1,2}\s*[ap]\.?\s*m\b", re.I),
 )
 _READING = re.compile(r"(?P<h>\d{1,3})(?:\s*[:.]\s*(?P<m>\d+))?\s*(?P<ap>[ap])?", re.I)
+#: A leading marker that is set aside before the time is read (AC4): an EOQ or
+#: NOW directive, a y/n answer, a repo-prefixed issue key, or a lane address.
+_MARKER = re.compile(r"^(?:(?:EOQ|NOW)\b[,:]?|(?:y|n|yes|no)\s*,|[HFIOKYDP]\d+\b[,:]?"
+                     r"|lane\s*\d\s*:)\s*", re.I)
 _ENTRY_NAME = re.compile(r"^[0-9a-f]{8}\.json$")
 _FIRE = re.compile(r'<summary>Background command "start-gate fire (?P<id>[0-9a-f]{8})"')
 _NOTIFICATION = batch_provenance.INJECTED_ENVELOPES[0][1]
@@ -98,12 +112,17 @@ def classify(first_line: str) -> tuple[str, tuple[int, int] | None, str]:
     """("timed", (hour, minute), token) | ("held", reading or None, token) |
     ("untimed", None, "")."""
     line = first_line.strip()
+    while (marker := _MARKER.match(line)) and marker.end():
+        line = line[marker.end():]
     for pattern in STRICT:
         match = pattern.match(line)
         if match:
             hour = _hour(int(match["h"]), match["ap"])
             minute = int(match.groupdict().get("m") or 0)
             if hour is not None and 0 <= minute <= 59:
+                if match["ap"] is None and 1 <= hour <= 12:
+                    # No am/pm and an hour that reads either way: held (AC3).
+                    return "held", (hour, minute), match.group(0)
                 return "timed", (hour, minute), match.group(0)
             return "held", None, match.group(0)
     for pattern in LOOSE:
@@ -132,22 +151,22 @@ def show(hm: tuple[int, int]) -> str:
 
 
 def resolve(hm: tuple[int, int], now: datetime, zone) -> datetime | None:
-    """The next start at wall time `hm` in `zone` after `now`, DST-correct:
-    the wall-clock date moves before localizing. None when that wall time
-    does not exist on the chosen date (a spring-forward gap). An ambiguous
-    fall-back time takes fold=0."""
-    local_today = now.astimezone(zone).date()
+    """The next start at wall time `hm` in `zone` from `now`'s minute on,
+    DST-correct: the wall-clock date moves before localizing. The current
+    minute counts as now, not as past, so its start may be up to 59 seconds
+    before `now` (due at once). None when that wall time does not exist on the
+    chosen date (a spring-forward gap). An ambiguous fall-back time takes
+    fold=0."""
+    local_now = now.astimezone(zone)
+    local_today = local_now.date()
+    this_minute = local_now.replace(second=0, microsecond=0)
     start = datetime.combine(local_today, time(*hm), tzinfo=zone)
-    if not start > now:
+    if start < this_minute:
         start = datetime.combine(local_today + timedelta(days=1), time(*hm), tzinfo=zone)
     round_trip = start.astimezone(timezone.utc).astimezone(zone)
     if round_trip.replace(tzinfo=None) != start.replace(tzinfo=None):
         return None
     return start
-
-
-def remaining(start: datetime, now: datetime) -> int:
-    return max(0, math.ceil((start - now).total_seconds()))
 
 
 # --------------------------------------------------------------------------
@@ -162,10 +181,14 @@ def _fired(store: Path) -> Path:
 
 
 def _read_entry(path: Path) -> dict | None:
+    """The entry at `path`, or None when it is unreadable. A start with no
+    UTC offset is unreadable: `_due` could not compare it with an aware now."""
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
-        datetime.fromisoformat(entry["start"])
+        start = datetime.fromisoformat(entry["start"])
     except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if start.tzinfo is None or start.utcoffset() is None:
         return None
     return entry if isinstance(entry, dict) and isinstance(entry.get("text"), str) else None
 
@@ -186,25 +209,34 @@ def pending_entries(store: Path) -> list[dict]:
 
 def store_entry(store: Path, text: str, start: datetime, cwd: str,
                 owner: tuple[int, float] | None, now: datetime) -> str:
+    """Write the entry and return its id. The body goes to a temp file created
+    O_EXCL under a name no other writer draws, then is published with
+    `os.link`, which never replaces an existing entry: a concurrent writer
+    that drew the same id loses the link and retries with a new id."""
     pending, fired = _pending(store), _fired(store)
     pending.mkdir(parents=True, exist_ok=True)
     fired.mkdir(parents=True, exist_ok=True)
-    while True:
+    for _attempt in range(16):
         entry_id = secrets.token_hex(4)
-        if not (pending / f"{entry_id}.json").exists() and not (fired / f"{entry_id}.json").exists():
-            break
-    entry = {"id": entry_id, "text": text, "start": start.isoformat(), "cwd": cwd,
-             "owner_pid": owner[0] if owner else None,
-             "owner_start": owner[1] if owner else None,
-             "created": now.astimezone(timezone.utc).isoformat()}
-    tmp = pending / f".tmp-{entry_id}"
-    try:
-        tmp.write_text(json.dumps(entry, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(tmp, pending / f"{entry_id}.json")
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    return entry_id
+        if (fired / f"{entry_id}.json").exists():
+            continue
+        entry = {"id": entry_id, "text": text, "start": start.isoformat(), "cwd": cwd,
+                 "owner_pid": owner[0] if owner else None,
+                 "owner_start": owner[1] if owner else None,
+                 "created": now.astimezone(timezone.utc).isoformat()}
+        tmp = pending / f".tmp-{entry_id}-{secrets.token_hex(8)}"
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry, sort_keys=True) + "\n")
+            try:
+                os.link(tmp, pending / f"{entry_id}.json")
+            except FileExistsError:
+                continue
+            return entry_id
+        finally:
+            tmp.unlink(missing_ok=True)
+    raise OSError("start-gate: no free entry id")
 
 
 def claim(store: Path, entry_id: str) -> bool:
@@ -237,6 +269,17 @@ def eligible(entry: dict, owner: tuple[int, float] | None, cwd: str, proc_root: 
     return False
 
 
+def project_root(cwd: str) -> str:
+    """The git toplevel of `cwd` (its nearest ancestor holding a `.git` entry,
+    a worktree's `.git` file included), else `cwd` itself. Entries are keyed
+    on it, so a session that has `cd`ed into a subdirectory keeps its key."""
+    real = Path(os.path.realpath(cwd))
+    for candidate in (real, *real.parents):
+        if (candidate / ".git").exists():
+            return str(candidate)
+    return str(real)
+
+
 def _due(entry: dict, now: datetime) -> bool:
     return datetime.fromisoformat(entry["start"]) <= now
 
@@ -244,11 +287,16 @@ def _due(entry: dict, now: datetime) -> bool:
 # --------------------------------------------------------------------------
 # The text the hook emits. None of it states a clock reading (AC5).
 
-def waker(entry_id: str, seconds: int) -> str:
+def waker(entry_id: str, start: datetime) -> str:
+    """The re-arm directive. The command derives its wait from the absolute
+    start when it runs, so a delay before the session launches it does not
+    delay delivery."""
+    epoch = math.ceil(start.timestamp())
     return ("Run Bash with run_in_background: true, description exactly "
             f"`start-gate fire {entry_id}` (the description is load-bearing: it is the only "
             "place the completion notification carries the id), command "
-            f"`sleep {seconds}; echo \"start-gate fire {entry_id}\"`. Do not wait on it or "
+            f"`n=$(( {epoch} - $(date +%s) )); [ \"$n\" -gt 0 ] && sleep \"$n\"; "
+            f"echo \"start-gate fire {entry_id}\"`. Do not wait on it or "
             "poll it. Never state the current time, the start time or the wait.")
 
 
@@ -275,7 +323,7 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
     prompt = payload.get("prompt")
     if not isinstance(prompt, str):
         return None
-    cwd = os.path.realpath(payload.get("cwd") or os.getcwd())
+    cwd = project_root(payload.get("cwd") or os.getcwd())
     contexts: list[str] = []
     system: str | None = None
 
@@ -287,7 +335,7 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
             if entry is None:
                 contexts.append(f"start-gate: {entry_id} already delivered; reply with nothing.")
             elif eligible(entry, owner, cwd, proc_root) and not _due(entry, now):
-                contexts.append(waker(entry_id, remaining(datetime.fromisoformat(entry["start"]), now))
+                contexts.append(waker(entry_id, datetime.fromisoformat(entry["start"]))
                                 + " Then reply with nothing.")
 
     first_line = prompt.split("\n", 1)[0]
@@ -300,6 +348,16 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
             start = resolve(hm, now, zone)
             if start is None:
                 kind = "held"
+            elif start <= now:
+                # The named minute is the current one: due now, nothing to store.
+                kind = "now"
+                contexts.append("This message names the current minute as its start, so it "
+                                "runs now. Say so in one line, then run it.")
+    if kind == "timed":
+        try:
+            entry_id = store_entry(store, prompt, start, cwd, owner, now)
+        except Exception:  # noqa: BLE001 - an unwritable store holds, never runs
+            kind, reading = "held", f"{show(hm)} (the store could not be written)"
     if kind == "held":
         if reading is None:
             reading = show(hm) if hm is not None else "none"
@@ -308,10 +366,9 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                            f"does not resolve: '{token.strip()}'. Reading I would use: {reading}. "
                            "Resend with a time like 9:01 pm, or without a leading time.")}
     if kind == "timed":
-        entry_id = store_entry(store, prompt, start, cwd, owner, now)
         system = f"start-gate: timed instruction stored as {entry_id}."
         contexts.append(f"This message is a timed instruction stored as {entry_id}. "
-                        "Do not act on any of it now. " + waker(entry_id, remaining(start, now))
+                        "Do not act on any of it now. " + waker(entry_id, start)
                         + f" Then reply with exactly: `Timed — stored as {entry_id}.`")
 
     # e. The backstop, on every non-held prompt.
@@ -328,11 +385,12 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
 def handle_session(payload: dict, *, now: datetime, store: Path,
                    owner: tuple[int, float] | None, entrypoint: str | None,
                    proc_root: str = "/proc") -> dict | None:
-    """Re-arm the waker for each eligible entry not yet due; never claims."""
-    if entrypoint is not None or payload.get("source") == "clear":
+    """Re-arm the waker for each eligible entry not yet due, on every source,
+    `clear` included; never claims."""
+    if entrypoint is not None:
         return None
-    cwd = os.path.realpath(payload.get("cwd") or os.getcwd())
-    directives = [waker(entry["id"], remaining(datetime.fromisoformat(entry["start"]), now))
+    cwd = project_root(payload.get("cwd") or os.getcwd())
+    directives = [waker(entry["id"], datetime.fromisoformat(entry["start"]))
                   for entry in pending_entries(store)
                   if not _due(entry, now) and eligible(entry, owner, cwd, proc_root)]
     if not directives:

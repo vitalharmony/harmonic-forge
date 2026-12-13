@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -43,8 +44,10 @@ class StartGateCase(unittest.TestCase):
         (self.proc / "stat").write_text("cpu 1 2 3\nbtime 1000\n", encoding="utf-8")
         self.cwd = str(self.tmp / "work")
         self.other_cwd = str(self.tmp / "elsewhere")
-        os.makedirs(self.cwd)
-        os.makedirs(self.other_cwd)
+        # Each is its own project root (start_gate.project_root), wherever the
+        # temp directory lives.
+        os.makedirs(os.path.join(self.cwd, ".git"))
+        os.makedirs(os.path.join(self.other_cwd, ".git"))
         config = self.tmp / "config"
         (config / "harmonic-forge").mkdir(parents=True)
         (config / "harmonic-forge" / "instance.toml").write_text(
@@ -109,16 +112,18 @@ class StartGateCase(unittest.TestCase):
         # The pre-clear waker fires after /clear: new session id, same owner process.
         out = self.prompt(notification(entry_id), self.evening(21, 2), owner=self.P, session="s-new")
         ctx = self.context(out)
-        self.assertIn(f"Timed instruction {entry_id} is running from the store now. Say so in one line", ctx)
-        self.assertTrue(ctx.endswith(text), ctx)
+        self.assertEqual(ctx, sg.delivery({"id": entry_id, "text": text}))
+        self.assertNotIn("reply with nothing", ctx)
         self.assertEqual(self.pending_ids(), [])
         # A second fire delivers nothing.
         again = self.context(self.prompt(notification(entry_id), self.evening(21, 3), owner=self.P))
         self.assertNotIn("rebuild your queue", again)
         self.assertIn("already delivered", again)
-        # SessionStart: `clear` emits nothing; `startup` with the owner gone re-arms only.
+        # SessionStart: `clear` and `startup` (owner gone) both re-arm only.
         second = self.store_timed("at 9:01 pm, second thing")
-        self.assertIsNone(self.session("clear", self.evening(20, 30), owner=self.P))
+        ctx = self.context(self.session("clear", self.evening(20, 30), owner=self.P))
+        self.assertIn(f"start-gate fire {second}", ctx)
+        self.assertNotIn("second thing", ctx)
         self.kill_proc(self.P)
         newer = self.make_proc(200, 900)
         ctx = self.context(self.session("startup", self.evening(20, 30), owner=newer))
@@ -172,7 +177,8 @@ class StartGateCase(unittest.TestCase):
         entry_id = self.store_timed()
         ctx = self.context(self.prompt(notification(entry_id), self.evening(20, 30), owner=self.P))
         self.assertIn(f"description exactly `start-gate fire {entry_id}`", ctx)
-        self.assertIn("sleep 1860;", ctx)
+        epoch = int(self.evening(21, 1).timestamp())
+        self.assertIn(f"`n=$(( {epoch} - $(date +%s) ));", ctx)
         self.assertIn("reply with nothing", ctx)
         self.assertNotIn("rebuild your queue", ctx)
         self.assertEqual(self.pending_ids(), [entry_id])
@@ -257,11 +263,203 @@ class StartGateCase(unittest.TestCase):
     def test_grammar_boundaries(self):
         cases = {"9pm rebuild": "timed", "at 12:00 am, x": "timed", "21:01": "timed",
                  "13:00 pm x": "held", "at 9 . 01 x": "held", "9 apples": "untimed",
-                 "10.5 pm x": "held", "F1835 at 9:01 pm": "untimed"}
+                 "10.5 pm x": "held", "F1835 at 9:01 pm": "timed"}
         for line, kind in cases.items():
             self.assertEqual(sg.classify(line)[0], kind, line)
         self.assertEqual(sg.classify("at 12:00 am, x")[1], (0, 0))
         self.assertEqual(sg.classify("12pm x")[1], (12, 0))
+
+    # -- preclose pass-1 survivors (harmonic-forge#1835) ------------------
+    def held_reading(self, text, now=None) -> str:
+        out = self.prompt(text, now or self.evening(20, 0), owner=self.P)
+        self.assertEqual((out or {}).get("decision"), "block", text)
+        return re.search(r"Reading I would use: (.*?)\. Resend", out["reason"]).group(1)
+
+    def test_store_write_failure_holds(self):
+        # Survivor 1: the store path is a file, so the write fails; main holds.
+        self.store.write_text("not a directory", encoding="utf-8")
+        out = self.prompt("at 9:01 pm, merge F1835 and deploy", self.evening(20, 0), owner=self.P)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("9:01 pm (the store could not be written)", out["reason"])
+        payload = {"hook_event_name": "UserPromptSubmit", "cwd": self.cwd,
+                   "prompt": "at 9:01 pm, merge F1835 and deploy"}
+        with mock.patch.object(sg, "STORE", self.store), \
+                mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
+                mock.patch.object(sg, "_zone", return_value=self.zone), \
+                mock.patch.object(sg, "current_owner", return_value=None), \
+                mock.patch.object(sys, "stdin") as stdin, \
+                mock.patch("builtins.print") as printed:
+            stdin.read.return_value = json.dumps(payload)
+            self.assertEqual(sg.main(), 0)
+        self.assertEqual(json.loads(printed.call_args.args[0])["decision"], "block")
+
+    def test_naive_start_entry_is_unreadable_and_breaks_nothing(self):
+        # Survivor 2: a start with no UTC offset is skipped, never compared.
+        pending = self.store / "pending"
+        pending.mkdir(parents=True)
+        bad = pending / "deadbeef.json"
+        bad.write_text(json.dumps({"id": "deadbeef", "text": "x", "start": "2026-01-01T00:00:00",
+                                   "cwd": self.cwd, "owner_pid": None, "owner_start": None}),
+                       encoding="utf-8")
+        self.assertIsNone(sg._read_entry(bad))
+        out = self.prompt("at 9:01 pm, merge F1835 and deploy", self.evening(20, 0), owner=self.P)
+        self.assertIn("Do not act on any of it now", self.context(out))
+        self.assertIsNone(self.prompt("hi", self.evening(20, 5), owner=self.P))
+        self.assertIsNone(self.session("startup", self.evening(21, 30), owner=self.P))
+        self.assertTrue(bad.exists())
+
+    def test_current_minute_is_due_now(self):
+        # Survivor 3: "at 9:01 pm" sent at 21:01:20 runs now, not tomorrow.
+        now = datetime(2026, 12, 12, 21, 1, 20, tzinfo=self.zone).astimezone(UTC)
+        self.assertEqual(sg.resolve((21, 1), now, self.zone), self.at(2026, 12, 12, 21, 1))
+        ctx = self.context(self.prompt("at 9:01 pm, rebuild your queue", now, owner=self.P))
+        self.assertIn("names the current minute as its start, so it runs now", ctx)
+        self.assertNotIn("Do not act", ctx)
+        self.assertEqual(self.pending_ids(), [])
+        # The minute before is past: tomorrow.
+        self.assertEqual(sg.resolve((21, 0), now, self.zone), self.at(2026, 12, 13, 21, 0))
+
+    def test_no_am_pm_with_hour_1_to_12_is_held(self):
+        # Survivor 4: "at 9:01" is ambiguous; 13-23 and 00 stay 24-hour.
+        self.assertEqual(self.held_reading("at 9:01, rebuild", self.evening(20, 30)), "9:01 am")
+        self.assertEqual(self.held_reading("12:30 rebuild"), "12:30 pm")
+        self.assertEqual(sg.classify("00:30 rebuild")[:2], ("timed", (0, 30)))
+        self.assertEqual(sg.classify("13:00 rebuild")[:2], ("timed", (13, 0)))
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_bare_hour_is_held(self):
+        # Survivor 5, and the `_END` terminator (survivor 15).
+        self.assertEqual(self.held_reading("at 9, rebuild your queue"), "9:00 am")
+        self.assertEqual(self.held_reading("at 9 tonight, rebuild"), "9:00 am")
+        for text in ("9 amps is the breaker rating", "9 apples"):
+            self.assertIsNone(self.prompt(text, self.evening(20, 0), owner=self.P), text)
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_time_after_a_leading_marker_is_timed(self):
+        # Survivor 6 (AC4): a marker before the time does not make it untimed.
+        for text in ("EOQ at 9:01 pm, rebuild", "NOW at 9:01 pm rebuild", "y, at 9:01 pm rebuild",
+                     "F1835 at 9:01 pm", "Lane 2: 9pm rebuild", "EOQ F1835 at 9pm, x"):
+            self.assertEqual(sg.classify(text)[0], "timed", text)
+        self.assertEqual(sg.classify("n, at 9 then")[0], "held")
+        for text in ("EOQ file the doc fix for #334", "NOW stop", "y, go ahead", "F1835 looks done"):
+            self.assertEqual(sg.classify(text)[0], "untimed", text)
+        entry_id = self.store_timed("EOQ at 9:01 pm, rebuild your queue")
+        stored = json.loads((self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored["text"], "EOQ at 9:01 pm, rebuild your queue")
+
+    def test_entries_are_keyed_on_the_project_root(self):
+        # Survivor 7: a prompt from a subdirectory stores the project root.
+        sub = os.path.join(self.cwd, "tools", "gh")
+        os.makedirs(sub)
+        self.assertEqual(sg.project_root(sub), os.path.realpath(self.cwd))
+        out = self.prompt("at 9:01 pm, rebuild your queue", self.evening(20, 0), owner=self.P, cwd=sub)
+        entry_id = re.search(r"stored as ([0-9a-f]{8})", out["systemMessage"]).group(1)
+        stored = json.loads((self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored["cwd"], os.path.realpath(self.cwd))
+        self.kill_proc(self.P)
+        newer = self.make_proc(200, 900)
+        self.assertIn(f"start-gate fire {entry_id}",
+                      self.context(self.session("startup", self.evening(20, 30), owner=newer)))
+        other_sub = os.path.join(self.other_cwd, "tools")
+        os.makedirs(other_sub)
+        self.assertIsNone(self.prompt("hi", self.evening(21, 5), owner=newer, cwd=other_sub))
+        self.assertIn(f"Timed instruction {entry_id}",
+                      self.context(self.prompt("hi", self.evening(21, 5), owner=newer, cwd=sub)))
+
+    def test_project_root_falls_back_to_cwd(self):
+        plain = Path(tempfile.mkdtemp(prefix="start-gate-nogit-"))
+        self.addCleanup(shutil.rmtree, plain, True)
+        if any((p / ".git").exists() for p in (plain, *plain.parents)):
+            self.skipTest("the temp directory sits inside a git checkout")
+        self.assertEqual(sg.project_root(str(plain)), os.path.realpath(plain))
+
+    def test_clear_rearms_a_waker_never_started(self):
+        # Survivor 8: the storing turn ended before the sleep began, then /clear.
+        entry_id = self.store_timed()
+        ctx = self.context(self.session("clear", self.evening(20, 30), owner=self.P))
+        self.assertIn(f"description exactly `start-gate fire {entry_id}`", ctx)
+        self.assertEqual(self.pending_ids(), [entry_id])
+
+    def test_waker_sleeps_to_the_absolute_start(self):
+        # Survivor 10: the re-arm command does not depend on when it was issued.
+        entry_id = self.store_timed()
+        self.kill_proc(self.P)
+        newer = self.make_proc(200, 900)
+        early = self.context(self.session("startup", self.evening(20, 10), owner=newer))
+        late = self.context(self.session("startup", self.evening(20, 50), owner=newer))
+        self.assertEqual(early, late)
+        command = re.search(r"command `([^`]+)`", early).group(1)
+        self.assertIn(str(int(self.evening(21, 1).timestamp())), command)
+        # Run with a start in the past: no sleep, and the fire line prints.
+        past = sg.waker(entry_id, datetime.now(UTC) - timedelta(seconds=30))
+        ran = subprocess.run(["bash", "-c", re.search(r"command `([^`]+)`", past).group(1)],
+                             capture_output=True, text=True, timeout=10, check=False)
+        self.assertEqual((ran.returncode, ran.stdout), (0, f"start-gate fire {entry_id}\n"), ran.stderr)
+
+    def test_same_id_never_shares_or_replaces_an_entry(self):
+        # Survivor 12: a concurrent writer that drew the same id published it
+        # after any existence check (simulated: every exists() says no), and
+        # another is mid-write under that id. Neither is replaced or consumed.
+        pending = self.store / "pending"
+        pending.mkdir(parents=True)
+        (pending / "aaaaaaaa.json").write_text("first writer\n", encoding="utf-8")
+        (pending / ".tmp-aaaaaaaa").write_text("writer in flight\n", encoding="utf-8")
+        ids = iter(["aaaaaaaa", "bbbbbbbb"])
+        with mock.patch.object(sg.secrets, "token_hex",
+                               side_effect=lambda n: next(ids) if n == 4 else os.urandom(n).hex()), \
+                mock.patch.object(sg.Path, "exists", return_value=False):
+            entry_id = sg.store_entry(self.store, "x", self.evening(21, 1), self.cwd, None,
+                                      self.evening(20, 0))
+        self.assertEqual(entry_id, "bbbbbbbb")
+        self.assertEqual((pending / "aaaaaaaa.json").read_text(encoding="utf-8"), "first writer\n")
+        self.assertEqual((pending / ".tmp-aaaaaaaa").read_text(encoding="utf-8"), "writer in flight\n")
+        self.assertEqual(sorted(p.name for p in pending.iterdir()),
+                         [".tmp-aaaaaaaa", "aaaaaaaa.json", "bbbbbbbb.json"])
+
+    def test_range_checks_hold(self):
+        # Survivor 13: every out-of-range clause holds.
+        for text in ("9:75 pm x", "24:00 x", "0:30 pm x", "13:00 pm x"):
+            self.assertEqual(sg.classify(text)[0], "held", text)
+        self.assertEqual(self.held_reading("at 9.75pm rebuild"), "none")
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_each_loose_pattern_holds(self):
+        # Survivor 14: one-digit minutes, and a time glued to a word.
+        self.assertEqual(self.held_reading("9:5 pm, rebuild"), "9:05 pm")
+        self.assertEqual(self.held_reading("9pm-rebuild"), "9:00 pm")
+
+    def test_headless_session_start_rearms_nothing(self):
+        # Survivor 17: a not-yet-due entry, so the entrypoint guard is the only stop.
+        self.store_timed()
+        self.kill_proc(self.P)
+        newer = self.make_proc(200, 900)
+        self.assertIsNone(self.session("startup", self.evening(20, 30), owner=newer,
+                                       entrypoint="sdk-cli"))
+        self.assertTrue(self.context(self.session("startup", self.evening(20, 30), owner=newer)))
+        for payload in ({"hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": self.cwd},
+                        {"hook_event_name": "SessionStart", "source": "startup", "cwd": self.cwd}):
+            with mock.patch.object(sg, "STORE", self.store), \
+                    mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-py"}), \
+                    mock.patch.object(sg, "handle_prompt") as prompt, \
+                    mock.patch.object(sg, "handle_session") as session, \
+                    mock.patch.object(sys, "stdin") as stdin:
+                stdin.read.return_value = json.dumps(payload)
+                self.assertEqual(sg.main(), 0)
+            prompt.assert_not_called()
+            session.assert_not_called()
+
+    def test_session_start_never_rearms_a_live_foreign_owner(self):
+        # Survivor 18.
+        q = self.make_proc(300, 700)
+        self.store_timed(owner=q)
+        self.assertIsNone(self.session("startup", self.evening(20, 30), owner=self.P))
+
+    def test_claim_is_single_delivery(self):
+        # Survivor 19.
+        entry_id = self.store_timed()
+        self.assertTrue(sg.claim(self.store, entry_id))
+        self.assertFalse(sg.claim(self.store, entry_id))
+        self.assertFalse(sg.claim(self.store, "0badc0de"))
 
 
 if __name__ == "__main__":
