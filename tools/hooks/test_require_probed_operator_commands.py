@@ -805,6 +805,193 @@ class CommandsRecordSelection(Decide):
                          self.decide(self.t.say(block("gh pr merge 1")))[1])
 
 
+class BatchRepeatedKeys(Decide):
+    """harmonic-forge#1904 (a): a BATCH line or span naming a key twice."""
+
+    def refused(self, text: str, corrected: str):
+        verdict, reason = self.decide(self.fresh().say(text))
+        self.assertEqual(verdict, "block")
+        self.assertIn(f"hand over `{corrected}`", reason)
+
+    def passes(self, text: str):
+        self.assertEqual(self.decide(self.fresh().say(text)), ("allow", ""))
+
+    def test_ac1_imc_repeat_in_prose_without_next_actions(self):
+        self.refused("Two options.\nBATCH F1840 IMC F1840\n", "BATCH IMC F1840")
+
+    def test_ac1_f1845_form_in_an_operator_commands_block(self):
+        line = "BATCH F1845,F1846,F1847 IMC F1845,F1846,F1847"
+        self.t.bash(line)
+        verdict, reason = self.decide(self.t.say(block(line)))
+        self.assertEqual(verdict, "block")
+        self.assertIn("hand over `BATCH IMC F1845,F1846,F1847`", reason)
+
+    def test_ac1_a_key_repeated_before_imc(self):
+        self.refused("BATCH F874,F874 IMC F892\n", "BATCH F874 IMC F892")
+
+    def test_ac2_lines_with_no_repeated_key_pass(self):
+        for line in ("BATCH IMC F1845,F1846", "BATCH F874 IMC F892,F893", "BATCH F874,F875"):
+            with self.subTest(line=line):
+                self.passes(f"Hand over:\n{line}\n")
+
+    def test_ac4_a_mid_sentence_batch_outside_a_span_is_not_scanned(self):
+        self.passes("We could hand over BATCH F1 IMC F1 here, but will not.\n")
+
+    def test_a_longer_word_starting_with_batch_is_not_a_batch_line(self):
+        """harmonic-forge#1904 sticky-wicket PATCH (pass-2 survivor 1): the
+        word boundary after `BATCH` is load-bearing; a span or line opening
+        with `BATCHED`/`BATCHES` is no BATCH line."""
+        for text in ("see `BATCHED F1840 F1840` here\n", "BATCHES F1 F1\n"):
+            with self.subTest(text=text):
+                self.passes(text)
+
+    def test_span_the_verbatim_0637_line_is_refused(self):
+        self.refused("rated Tier deep. The other option, `BATCH F1840 IMC F1840`, would "
+                     "skip that review.\n", "BATCH IMC F1840")
+
+    def test_span_double_backticks_are_refused(self):
+        self.refused("use ``BATCH F1840 IMC F1840`` now\n", "BATCH IMC F1840")
+
+    def test_span_keys_are_read_from_the_span_only(self):
+        self.passes("Hand over `BATCH F1840`, then F1840 closes after review.\n")
+
+    def test_span_nested_and_unclosed_are_not_scanned(self):
+        for text in ("`` `BATCH F1 IMC F1` ``\n", "``` `` `BATCH F1 IMC F1` `` ```\n",
+                     "see `BATCH F1 IMC F1 here\n"):
+            with self.subTest(text=text):
+                self.passes(text)
+
+    def test_span_with_no_repeated_key_passes(self):
+        self.passes("use `BATCH F874 IMC F892,F893` \n")
+
+    def test_a_span_inside_a_fenced_block_is_not_scanned(self):
+        self.passes("```\necho `BATCH F1 IMC F1`\n```\n")
+
+    def test_an_unloadable_parse_refuses_a_batch_line(self):
+        with mock.patch.dict(sys.modules, {"expand_lane_shorthand": None}):
+            verdict, reason = self.decide(self.t.say("BATCH F874 IMC F892\n"))
+        self.assertEqual(verdict, "block")
+        self.assertIn("could not load", reason)
+
+    def test_a_line_start_triple_backtick_span_is_no_fence(self):
+        """Pass-1 survivor 1: a backtick fence's info string cannot hold a
+        backtick (CommonMark), so a line opening with ```x``` is an inline
+        span and the spans after it are still scanned."""
+        self.refused("```BATCH F1840 IMC F1840```\n", "BATCH IMC F1840")
+        self.refused("```x```\nThe other option, `BATCH F1840 IMC F1840`, skips review.\n",
+                     "BATCH IMC F1840")
+
+    def test_a_textless_turn_does_not_rescan_an_earlier_turn(self):
+        """Pass-1 survivor 2: only this turn's main-thread final text is scanned."""
+        self.t.say("Refused as `BATCH F1840 IMC F1840`; rewritten.")
+        self.t.entries.append({"type": "user", "message": {"content": "tick"}})
+        self.t.bash("true")
+        self.assertEqual(self.decide(self.t.write()), ("allow", ""))
+        t = self.fresh()
+        t.say("ok")
+        t.entries.append({"type": "assistant", "isSidechain": True, "message": {
+            "content": [{"type": "text", "text": "BATCH F1840 IMC F1840"}]}})
+        self.assertEqual(self.decide(t.write()), ("allow", ""))
+
+    def test_a_repeated_key_is_named_with_a_commands_refusal(self):
+        """Pass-1 survivor 3: the shape and unprobed-command refusals keep the repeat."""
+        for text, other in ((block("gh pr merge 1") + "\nBATCH F1840 IMC F1840\n",
+                             "gh pr merge 1"),
+                            ("## YOUR NEXT ACTIONS\nBATCH F1840 IMC F1840\n",
+                             "exactly one `operator-commands` block")):
+            with self.subTest(other=other):
+                verdict, reason = self.decide(self.fresh().say(text))
+                self.assertEqual(verdict, "block")
+                self.assertIn(other, reason)
+                self.assertIn("hand over `BATCH IMC F1840`", reason)
+
+    def test_span_closing_run_must_match_the_opener_exactly(self):
+        """Pass-1 survivor 5: a closing run longer than the opener closes nothing."""
+        self.passes("see `BATCH F1 IMC F1`` here\n")
+
+    def test_keys_without_a_repo_prefix_are_not_counted(self):
+        """Pass-1 survivor 6: only `_valid_prefixes()` letters are keys."""
+        self.passes("BATCH F1840 then Q4, Q4\n")
+        self.refused("BATCH H767,H767\n", "BATCH H767")
+
+    def test_the_correction_lists_each_imc_key_once(self):
+        """Pass-1 survivor 7."""
+        self.refused("BATCH IMC F1845,F1845\n", "BATCH IMC F1845")
+
+
+class BatchRepeatedKeysInDirectives(DirectiveStores):
+    """harmonic-forge#1904 (a): a directive body in any text record of the turn."""
+
+    def test_ac1_a_directive_body_in_an_earlier_record(self):
+        t = Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
+        t.say("Here.\n" + directive("BATCH F1840 IMC F1840"))
+        path = t.bash("true").say("All done.")
+        verdict, reason = hook.decide({"transcript_path": path, "session_id": SESSION})
+        self.assertEqual(verdict, "block")
+        self.assertIn("hand over `BATCH IMC F1840`", reason)
+
+    def test_a_directive_repeat_is_named_when_the_final_text_is_empty(self):
+        """Pass-1 survivor 4: the `if not text:` return keeps the repeat."""
+        t = Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
+        t.say("Here.\n" + directive("BATCH F1840 IMC F1840"))
+        t.entries.append({"type": "assistant", "message": {"content": ""}})
+        verdict, reason = hook.decide({"transcript_path": t.write(), "session_id": SESSION})
+        self.assertEqual(verdict, "block")
+        self.assertIn("hand over `BATCH IMC F1840`", reason)
+
+    def test_a_repeated_key_is_named_with_a_directive_refusal(self):
+        """Pass-1 survivor 3: both directive branches keep the repeat."""
+        bad, repeat = directive("FORCE F9999: x"), "BATCH F1840 IMC F1840\n"
+        for text in (with_actions(bad) + repeat, "## YOUR NEXT ACTIONS\n" + bad + repeat):
+            with self.subTest(text=text):
+                verdict, reason = self.decide(text)
+                self.assertEqual(verdict, "block")
+                self.assertIn("FORCE F9999: x", reason)
+                self.assertIn("hand over `BATCH IMC F1840`", reason)
+
+
+class BangPrompters(Decide):
+    """harmonic-forge#1904 (b): a `!` line that prompts has no TTY."""
+
+    SUDO = "! sudo /usr/local/libexec/hrse-gate grant --issue 1"
+
+    def verdict(self, line: str, probe: bool = True, tail: str = ""):
+        t = self.fresh()
+        if probe:
+            t.bash(line)
+        return self.decide(t.say(block(line) + tail))
+
+    def test_ac3_bang_sudo_is_refused_even_when_probed(self):
+        verdict, reason = self.verdict(self.SUDO)
+        self.assertEqual(verdict, "block")
+        self.assertIn("no TTY, so `sudo` cannot prompt", reason)
+
+    def test_ac3_bang_sudo_by_path_is_refused(self):
+        verdict, reason = self.verdict("! /usr/bin/sudo zypper install x")
+        self.assertEqual(verdict, "block")
+        self.assertIn("no TTY", reason)
+
+    def test_ac3_bang_sudo_is_refused_on_a_question_turn(self):
+        verdict, reason = self.verdict(self.SUDO, probe=False,
+                                       tail="\n## DECISIONS NEEDED\n1. Should I merge it?\n")
+        self.assertEqual(verdict, "block")
+        self.assertIn("no TTY", reason)
+
+    def test_ac3_other_prompters_and_parts(self):
+        for line in ("! passwd", "! su -", "! read x", "! MODE=1 sudo ls",
+                     "! git status && sudo ls"):
+            with self.subTest(line=line):
+                self.assertIn("no TTY", self.verdict(line)[1])
+
+    def test_ac3_the_same_line_without_bang_is_not_refused_by_this_check(self):
+        line = self.SUDO[2:]
+        self.assertEqual(self.verdict(line), ("allow", ""))
+        self.assertNotIn("no TTY", self.verdict(line, probe=False)[1])
+
+    def test_ac3_bang_git_status_passes(self):
+        self.assertEqual(self.verdict("! git status"), ("allow", ""))
+
+
 class GrantWritesDryRun(unittest.TestCase):
     """The dry-run stop sits inside each write function, after its own checks
     and before any lock, mkdir or prune (pitch change 1)."""
