@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -2588,6 +2589,43 @@ class RuledResidualTests(ScratchRepo):
         with self.assertRaises(SystemExit):
             self.complete(findings, not_triggered=True, residuals_url=RESIDUALS_URL)
         self.assertEqual(preclose.find_receipt("vitalharmony/hrse", 1208), before)
+
+    def test_gate_prints_complete_with_the_residuals_url(self) -> None:
+        """Preclose pass 1 finding 3: the printed --complete counts what --gate
+        counted, so it carries the same --residuals-url."""
+        self.commit("scripts/tool.py")
+        self.plan()
+        out = self._gate([dict(ANCHORED, residual="RR1")])
+        complete_line = next(line for line in out.splitlines() if "--complete" in line)
+        self.assertIn(f"--residuals-url {shlex.quote(RESIDUALS_URL)}", complete_line)
+
+    def test_comma_joined_anchor_naming_another_file_stays_a_survivor(self) -> None:
+        """Preclose pass 1 finding 4: `_ANCHOR` takes the comma-joined anchor as
+        one token; its path is not RR1's, so it is not dismissed."""
+        findings = [dict(ANCHORED, anchor="scripts/x.py:12,scripts/y.py:4", residual="RR1")]
+        matched, unmatched = preclose.apply_residuals(findings, RECORD)
+        self.assertEqual(matched, [])
+        self.assertEqual([why for _, why in unmatched], ["other file"])
+        self.assertEqual(len(preclose.surviving_findings(findings)), 1)
+        ranged = [dict(ANCHORED, anchor="scripts/x.py:12-14", residual="RR1")]
+        self.assertEqual(len(preclose.apply_residuals(ranged, RECORD)[0]), 1)
+
+    def test_parse_residuals_refuses_lookalike_heading_tilde_block_and_spaced_ruling(self) -> None:
+        """Preclose pass 1 finding 5."""
+        good = dict(RECORD[0])
+        bodies = {
+            "heading suffix": residuals_body(RECORD).replace(
+                "## Ruled residuals \u2014 H1208", "## Ruled residualsXYZ"),
+            "second block in tildes": residuals_body(RECORD) + "~~~json\n[]\n~~~\n",
+            "ruling with spaces": residuals_body([dict(good, ruling=RULING + " and more")]),
+        }
+        for name, body in bodies.items():
+            with self.subTest(name):
+                with self.assertRaises(SystemExit) as refused:
+                    preclose.parse_residuals(body)
+                self.assertIn("--residuals-url", str(refused.exception))
+        tilde = residuals_body(RECORD).replace("```", "~~~")
+        self.assertEqual(preclose.parse_residuals(tilde), RECORD)
 
 
 class FetchIssueCommentTests(unittest.TestCase):

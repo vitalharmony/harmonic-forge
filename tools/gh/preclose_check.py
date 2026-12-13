@@ -724,9 +724,12 @@ def parse_residuals(body: str) -> list[dict]:
         return SystemExit(f"preclose-check: --residuals-url: {what}. Nothing recorded.")
     text = body if isinstance(body, str) else ""
     lines = [line for line in text.splitlines() if line.strip()]
-    if not lines or not lines[0].strip().startswith(RESIDUALS_HEADING):
+    # Preclose pass 1 finding 5: the whole first line, not a prefix, and a
+    # json block fenced with tildes counts toward exactly-one too.
+    if not lines or not re.fullmatch(rf"{RESIDUALS_HEADING} — \S+", lines[0].strip()):
         raise refuse(f"the comment's first line is not `{RESIDUALS_HEADING} — <KEY>`")
-    blocks = re.findall(r"^```json[ \t]*\r?\n(.*?)^```[ \t]*\r?$", text, re.M | re.S)
+    blocks = [body for _, body in re.findall(
+        r"^(```|~~~)json[ \t]*\r?\n(.*?)^\1[ \t]*\r?$", text, re.M | re.S)]
     if len(blocks) != 1:
         raise refuse(f"the comment needs exactly one fenced json block, found {len(blocks)}")
     try:
@@ -743,7 +746,7 @@ def parse_residuals(body: str) -> list[dict]:
             value = entry.get(field)
             if not isinstance(value, str) or not value.strip():
                 raise refuse(f"entry {number} has no non-empty string {field!r}")
-        if not entry["ruling"].startswith("https://github.com/"):
+        if not re.fullmatch(r"https://github\.com/\S+", entry["ruling"]):
             raise refuse(f"entry {number}'s ruling is not an https://github.com/ URL")
         path = entry["path"]
         if ":" in path or path.startswith("./") or path.startswith("/"):
@@ -778,7 +781,9 @@ def apply_residuals(findings: list, record: list[dict]) -> tuple[list[dict], lis
             # Not one `file:line` token: left for require_wellformed_anchors
             # to refuse, never dismissed on the first path it happens to name.
             continue
-        if anchor.split(":", 1)[0] != entry["path"]:
+        # Preclose pass 1 finding 4: the path is everything before the final
+        # `:line`, so a comma-joined anchor naming a second file never equals it.
+        if anchor.rsplit(":", 1)[0] != entry["path"]:
             unmatched.append((finding, "other file"))
             continue
         finding["dismissed"] = f"ruled residual {cited}: {entry['ruling']}"
@@ -967,7 +972,10 @@ def gate(args: argparse.Namespace) -> int:
     print(f'  python3 "${{HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}}/tools/gh/preclose_check.py" '
           f"--repo {repo} --issue {args.issue} --complete --findings {shlex.quote(args.findings)} "
           f"--threat-model <good-faith|hostile-author> {tail}"
-          + (" --cross-family" if args.cross_family else ""))
+          + (" --cross-family" if args.cross_family else "")
+          # Preclose pass 1 finding 3: --complete must count what --gate counted.
+          + (f" --residuals-url {shlex.quote(args.residuals_url)}"
+             if getattr(args, "residuals_url", None) else ""))
     if required:
         print("  (add --cross-family-ms <ms> only for a legacy envelope with no duration_ms;")
         print("   the measured duration is recorded otherwise, harmonic-forge#1422)")
