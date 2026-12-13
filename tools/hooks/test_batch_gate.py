@@ -223,18 +223,24 @@ class BatchGateEndToEndTests(unittest.TestCase):
         """Reforge pass-1 survivor 2 (issuecomment-7665597574): when the subagent
         branch's predicate raises, the `except BaseException` fallback is
         DENY_SUBAGENT, never REDIRECT_DENY; the decision stays deny."""
-        stub = ("import types\n"
-                "stub = types.ModuleType('block_missing_preclose_inspection')\n"
-                "stub.REDIRECT_DENY = 'STUB redirect text | tee <path>'\n"
-                "def _raise(command, reads_only=False): raise RuntimeError('predicate fault')\n"
-                "stub._redirect_only_unprovable = _raise\n"
-                "sys.modules['block_missing_preclose_inspection'] = stub\n")
-        _rc, out = self._run(GATE, "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md",
-                             agent_id="sub1", prelude=stub)
-        hook = json.loads(out)["hookSpecificOutput"]
-        self.assertEqual(hook["permissionDecision"], "deny")
-        self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
-        self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
+        # F1846 sticky-wicket PATCH (issuecomment-7665903762): a BaseException
+        # subclass too, the shape of a refused overlay read, so narrowing the
+        # clause to `except Exception` fails this test.
+        for raised in ("RuntimeError('predicate fault')",
+                       "type('OverlayReadRefused', (BaseException,), {})('refused')"):
+            with self.subTest(raised=raised):
+                stub = ("import types\n"
+                        "stub = types.ModuleType('block_missing_preclose_inspection')\n"
+                        "stub.REDIRECT_DENY = 'STUB redirect text | tee <path>'\n"
+                        f"def _raise(command, reads_only=False): raise {raised}\n"
+                        "stub._redirect_only_unprovable = _raise\n"
+                        "sys.modules['block_missing_preclose_inspection'] = stub\n")
+                _rc, out = self._run(GATE, "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md",
+                                     agent_id="sub1", prelude=stub)
+                hook = json.loads(out)["hookSpecificOutput"]
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+                self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
 
     def test_an_uncovered_command_is_silent(self):
         _rc, out = self._run(GATE, "git clean -fd")

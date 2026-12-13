@@ -432,8 +432,12 @@ def _raw_redirects_plain(command: str) -> bool:
 #: is not a subcommand, so it is refused already; after the subcommand, an
 #: option that runs a configured program (`--ext-diff`, `--textconv`) or
 #: writes a file (`--output`, `--output=…`, `-o…`) refuses the segment
-#: (reforge pass-1 survivor 3, issuecomment-7665597574). git rejects
-#: abbreviated long options, so the literal names suffice.
+#: (reforge pass-1 survivor 3, issuecomment-7665597574). This option list is
+#: best-effort narrowing of deny TEXT only: git accepts unambiguous
+#: abbreviations (`--ext-dif`), and a configured textconv or diff.external
+#: runs on a plain diff/log/show. Both are an accepted text-only residual:
+#: every path here is deny, and the suggested `| tee` retry is checked again
+#: from scratch (sticky-wicket PATCH, issuecomment-7665903762).
 _ALLOWLISTED_FIRST = ("wc", "cat", "echo")
 _ALLOWLISTED_GIT = ("diff", "log", "show", "status")
 _REFUSED_GIT_OPTIONS = ("--ext-diff", "--textconv", "--output")
