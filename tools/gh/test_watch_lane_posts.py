@@ -2168,6 +2168,48 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
                          [self.LINE])
         self.assertNotIn(self.RETRACTED, self.err.getvalue())
 
+    L2_DISCUSSION = "A note.\n\n" + _m1891("discussion", "LANE2")
+    L3_DISCUSSION = "A note.\n\n" + _m1891("discussion", "LANE3")
+    UNLANED_DISCUSSION = "A note.\n\n" + _m1891("discussion", "LANE-unset")
+    L2B_LINE = f"{REPO}#{N} queued-for-l1 kind=blocked owes=unblock"
+
+    def _assert_stays_queued(self, status_body, line, later_body):
+        """Preclose pass 1 survivor 1: a later non-queue post that is not Lane
+        1's keeps the status queued, on an existing offer and before the
+        first poll alike."""
+        self.assertEqual(self._queue([self.c(1, status_body)]), [line])
+        thread = [self.c(1, status_body), self.c(2, later_body)]
+        self.assertEqual(self._queue(thread, now_ts=self.T0 + 1800), [])
+        self.assertNotIn(self.RETRACTED, self.err.getvalue())
+        self.assertIsNotNone(watch_lane_posts.OfferState(
+            self.dir / "offered.json", now=self.T0 + 1800).get((self.REPO, self.N)))
+        (self.dir / "offered.json").unlink()
+        self.assertEqual(self._queue(thread, session=(9999, 1)), [line])
+
+    def test_completion_then_lane2_discussion_stays_queued(self):
+        self._assert_stays_queued(self.L2D_2, self.LINE, self.L2_DISCUSSION)
+
+    def test_completion_then_lane3_discussion_stays_queued(self):
+        self._assert_stays_queued(self.L2D_2, self.LINE, self.L3_DISCUSSION)
+
+    def test_completion_then_unlaned_discussion_stays_queued(self):
+        self._assert_stays_queued(self.L2D_2, self.LINE, self.UNLANED_DISCUSSION)
+
+    def test_blocked_then_lane2_or_lane3_discussion_stays_queued(self):
+        for body in (self.L2_DISCUSSION, self.L3_DISCUSSION):
+            with self.subTest(body=body):
+                (self.dir / "offered.json").unlink(missing_ok=True)
+                self._assert_stays_queued(self.L2B, self.L2B_LINE, body)
+
+    def test_lane1_post_after_a_discussion_still_retracts_blocked(self):
+        self.assertEqual(self._queue([self.c(1, self.L2B)]), [self.L2B_LINE])
+        thread = [self.c(1, self.L2B), self.c(2, self.L3_DISCUSSION), self.c(3, self.L1_DISCUSSION)]
+        self.assertEqual(self._queue(thread, now_ts=self.T0 + 1800), [])
+        self.assertIn(self.RETRACTED, self.err.getvalue())
+
+    def test_an_unlaned_ready_for_l3_retracts_it(self):
+        self._assert_retracted("## Ready for Lane 3\n\n" + _m1891("ready-for-l3", "LANE-unset"))
+
     def test_an_uncovered_sticky_wicket_wins_over_a_newest_completion(self):
         self.sticky = True
         for body, kind in ((self.L2D_2, "completion"), (self.L2B, "blocked")):

@@ -2488,8 +2488,8 @@ hooks = []
 id = "R-0375"
 file = "rules/lane-shorthand.md"
 anchor = "mid-turn-messages-queue-is-the-default-now-interrupts"
-statement = "A belt event on another issue arriving mid-task queues behind the current task in every lane, which runs to its status post; the chat carve-outs do not apply and NOW stays the operator's interrupt. A belt event on the issue in hand is read immediately (it amends the task, and the belt never re-offers it): for Lane 2 a rework, for Lane 1 a FAIL gate result, which never reaches Lane 2 (R-0207). A background wait is not an in-flight step: R-0376 has precedence during it. A deferred queued line is written as an open task entry and taken up at the finish line; the belt re-offers every queued item to a new lane session and an unchanged item within one session only every 4 hours, as a backstop, for Lane 2/3 inbound on another issue and for Lane 1 inbound (plan, spec, a non-PASS gate result, Lane 2's completion and blocked), never Lane 1's own waits; Lane 1 handles from comment-watch every owed kind its queue does not carry."
-text_sha = "81e137f28ca777a4"
+statement = "A belt event on another issue arriving mid-task queues behind the current task in every lane, which runs to its status post; the chat carve-outs do not apply and NOW stays the operator's interrupt. A belt event on the issue in hand is read immediately (it amends the task, and the belt never re-offers it): for Lane 2 a rework, for Lane 1 a FAIL gate result, which never reaches Lane 2 (R-0207). A background wait is not an in-flight step: R-0376 has precedence during it. A deferred queued line is written as an open task entry and taken up at the finish line; the belt re-offers every queued item to a new lane session and an unchanged item within one session only every 4 hours, as a backstop, for Lane 2/3 inbound on another issue and for Lane 1 inbound (plan, spec, a gate result neither PASS nor BLOCKED, a sticky-wicket trigger, Lane 2's completion and blocked, deferral-trigger), never Lane 1's own waits; Lane 1 handles from comment-watch every owed kind its queue does not carry."
+text_sha = "1d207cdf1a363e51"
 hooks = []
 
 [[rule]]

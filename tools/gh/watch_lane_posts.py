@@ -559,6 +559,25 @@ def _is_l2_finding(lane: str, detail: str) -> bool:
     return lane == "l2" and (detail == "finding" or _L2_FINDING_RE.match(detail) is not None)
 
 
+#: harmonic-forge#1891: the Lane 2 status kinds Lane 1's queue carries.
+_L2_STATUS_KINDS = ("completion", "blocked")
+
+
+def _ends_l2_status(poster: str, kind: str, body: str) -> bool:
+    """harmonic-forge#1891 preclose pass 1 survivor 1: does a comment after a
+    queued Lane 2 `completion` or `blocked` end it on Lane 1's queue? Yes for
+    a Lane 1 post (stamped `posted-by=LANE1`, or any non-`discussion` kind
+    `_classify` reads as `l1`, such as an unlaned `ready-for-l3`) and for a
+    newer Lane 1 queue item, which replaces it. No for a `discussion` from
+    Lane 2, Lane 3 or an unlaned session: the completion is still owed."""
+    if _stamped_lane1(body) or (poster == "l1" and kind != "discussion"):
+        return True
+    if _is_gate_report(kind, body):
+        return True
+    return kind in QUEUE_KINDS["l1"] and (
+        poster in QUEUE_POSTERS["l1"] or kind in QUEUE_ANY_POSTER_KINDS["l1"])
+
+
 def _is_l2_completion(lane: str, detail: str) -> bool:
     """The `completion`-kind analogue of `_is_l2_finding` above, for
     harmonic-forge#583 AC4's branch-ahead-without-completion check."""
@@ -2080,6 +2099,15 @@ def discover_queue(repo: str, lane: str,
             # "not a regression" -- true only while nothing diffed this
             # function's result against a previous cycle, which #596 changed.
             classified = _classify(comment.get("body", ""))
+            if (lane == "l1" and classified is not None and last_kind is not None
+                    and last_kind[0] == "l2" and last_kind[1] in _L2_STATUS_KINDS
+                    and not _ends_l2_status(*classified, comment.get("body", ""))):
+                # harmonic-forge#1891 preclose pass 1 survivor 1: a queued Lane 2
+                # completion or blocked is skipped past like a finding, so a later
+                # non-queue post from Lane 2, Lane 3 or an unlaned session (a
+                # `discussion`) never retracts or hides it. Only Lane 1's post,
+                # or a newer Lane 1 queue item, ends it.
+                continue
             # F1099 preclose pass 2 survivor 2: a gate report is never skipped
             # as a Lane 2 finding, whatever its footer kind says.
             if classified is not None and (not _is_l2_finding(*classified)
