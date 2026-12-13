@@ -2,10 +2,93 @@
 """Tests for the command lint, tools/precheck/lint.py (harmonic-forge#1292).
 
 One class per rule, the level and parse-failure decisions, the layer set, the
-hook wiring and the hook entry. Rule 1's parity tests carry every
-unresolved-cwd assertion that moved here from
-`tools/hooks/test_block_lane1_status_claims.py`, and Rule2 carries the cases
-of the retired `tools/hooks/test_block_unbounded_poll.py`.
+hook wiring and the hook entry. Rule 1's parity tests carry the unresolved-cwd
+assertions of `tools/hooks/test_block_lane1_status_claims.py`, and Rule2 the
+cases of `tools/hooks/test_block_unbounded_poll.py`; both hooks and their
+tests stay as they are until harmonic-forge#1922 (operator ruling Q1).
+
+Branch sweep (amendment item 9). The closed list: every branch of rules 1 to
+7, `git_subcommand` and `timeout_seconds`, and the one test that pins it.
+
+Rule 1 (`rule1`, `unresolved_name`, `live_names`):
+  1.1 unresolvable cd, then a relative write ... Rule1Branches.test_1_1_unresolved_cd_relative_write
+  1.2 cd target that cannot expand (~user) ..... Rule1Branches.test_1_2_unexpandable_cd_target
+  1.3 nested shell cd, then a relative write ... Rule1Branches.test_1_3_nested_shell_cd_relative_write
+  1.4 allowlisted variable cd .................. Rule1Parity.test_f1116_corpus_resolving_rows_are_not_unresolved
+  1.5 absolute write after an unresolved cd .... Rule1Branches.test_1_5_absolute_write_after_unresolved_cd
+  1.6 live unassigned variable target ......... Rule1Branches.test_1_6_live_variable_target_refuses
+  1.7 name assigned earlier in the string ..... Rule1.test_env_and_same_string_names_allow
+  1.8 name in env_names ....................... Rule1Branches.test_1_8_env_name_allows
+  1.9 `${NAME:-default}` ...................... Rule1Branches.test_1_9_defaulted_name_allows
+  1.10 single-quoted `$X` (Part.variables) .... Rule1Branches.test_1_10_single_quoted_variable_is_literal
+  1.11 escaped `\\$X` (Part.variables) ........Rule1Branches.test_1_11_escaped_variable_is_literal
+  1.12 no word holds the target (fallback) .... Rule1Branches.test_1_12_words_failure_keeps_the_variable_check
+  1.13 rm/mv operands ......................... Rule1Branches.test_1_13_rm_and_mv_operands
+  1.14 command_segments fails: 1, 2 skip ...... Rule1Branches.test_1_14_segment_failure_skips_rules_1_and_2
+Rule 2 (`unbounded_poll`, `_shell_payload_polls`):
+  2.1 loop with sleep in its body ............. Rule2Branches.test_2_1_loop_body_sleep
+  2.2 sleep as the loop condition ............. Rule2Branches.test_2_2_loop_condition_sleep
+  2.3 leader words stripped ................... Rule2Branches.test_2_3_leader_words
+  2.4 shell -c payload polls .................. Rule2Branches.test_2_4_shell_payload
+  2.5 shell with no -c ........................ Rule2Branches.test_2_5_shell_without_c
+  2.6 `--` and long flags before the payload .. Rule2Branches.test_2_6_shell_flags_before_payload
+  2.7 unparsable payload ...................... Rule2Branches.test_2_7_unparsable_payload
+  2.8 loop without sleep / sleep without loop . Rule2Branches.test_2_8_loop_or_sleep_alone
+  2.9 timeout-led segment ..................... Rule2Branches.test_2_9_timeout_bounded
+Rule 3 (`rule3`, `rule3_commands`):
+  3.1 commit with a live substitution ......... Rule3Branches.test_3_1_commit_form
+  3.2 publish with a live substitution ........ Rule3Branches.test_3_2_publish_form
+  3.3 read-level call ......................... Rule3.test_a_read_call_with_substitution_allows
+  3.4 no live substitution (quoted/escaped) ... Rule3Branches.test_3_4_no_live_substitution
+  3.5 arithmetic, and a `$(` inside it ........ Rule3Branches.test_3_5_arithmetic
+  3.6 redirect target dropped ................. Rule3Branches.test_3_6_redirect_target_dropped
+  3.7 separator splits commands ............... Rule3Branches.test_3_7_separator_splits
+  3.8 reserved words dropped .................. Rule3Branches.test_3_8_reserved_words
+  3.9 words raises: rule 3 skips, logged ...... Rule3Branches.test_3_9_out_of_domain_skips
+  3.10 ParseFailure in rule 3's classify ...... Rule3Branches.test_3_10_nested_parse_failure_skips
+  3.11 other fault in rule 3's classify ....... Parse.test_a_fault_in_rule3s_classify_keeps_rule_2_and_is_logged
+  3.12 own level when simple_commands fails ... Rule3Branches.test_3_12_publish_hit_refuses_on_its_own_level
+Comment strip (`strip_comments`):
+  C.1 an apostrophe in a trailing comment ..... CommentStrip.test_c_1_apostrophe_in_a_trailing_comment
+  C.2 words raises: text unstripped ........... CommentStrip.test_c_2_words_failure_keeps_rules_4_to_7
+Rule 4 (`commit_message`):
+  4.1 `-m V` .................................. Rule4Branches.test_4_1_separate_m
+  4.2 `--message V` / `--message=V` ........... Rule4Branches.test_4_2_long_message
+  4.3 a cluster ending in m (`-am V`) ......... Rule4Branches.test_4_3_cluster_m
+  4.4 a cluster with the value glued (`-mV`) .. Rule4Branches.test_4_4_glued_m
+  4.5 F/C/c/t before m in a cluster ........... Rule4Branches.test_4_5_value_flag_before_m
+  4.6 `-m` with no value ...................... Rule4Branches.test_4_6_m_without_value
+  4.7 not a commit ............................ Rule4.test_one_line_and_file_messages_allow
+Rule 5 (`rule5`):
+  5.1 registered shared-state call into tail .. Rule5.test_kill_check_run_piped_to_tail_refuses
+  5.2 unregistered program .................... Rule5Branches.test_5_2_unregistered_program
+  5.3 registered call below the floor ......... Rule5.test_read_piped_to_tail_allows
+  5.4 not piped ............................... Rule5Branches.test_5_4_not_piped
+  5.5 piped into a non-truncating reader ...... Rule5Branches.test_5_5_non_truncating_reader
+Rule 6 (`chained_state_changes`, `_writes_file`):
+  6.1 two state changes by && ; || & ......... Rule6Branches.test_6_1_separators
+  6.2 a pipeline is one step .................. Rule6.test_a_pipeline_is_one_step
+  6.3 a /dev/ or input redirect is not a write  Rule6Branches.test_6_3_non_writes
+  6.4 the string below the floor .............. Levels.test_rule6_on_two_local_writes_allows
+Rule 7 (`rule7`):
+  7.1 below the mode's duration ............... Rule7.test_kill_check_run_under_timeout_1700_refuses
+  7.2 no timeout .............................. Rule7Branches.test_7_2_no_timeout
+  7.3 `timeout 0` ............................. Rule7.test_long_enough_or_disabled_timeouts_allow
+  7.4 no precheck mode (found is None) ........ Rule7Branches.test_7_4_no_precheck_mode
+  7.5 the precheck form (real is False) ....... Rule7.test_precheck_form_under_short_timeout_allows
+  7.6 a mode with no duration_s ............... Rule7Branches.test_7_6_mode_without_duration
+  7.7 an unreadable duration: 7 skips ......... Rule7.test_an_unreadable_duration_is_a_parse_failure
+`git_subcommand`:
+  G.1 not git ................................. GitSubcommand.test_g_1_not_git
+  G.2 options with a value .................... GitSubcommand.test_g_2_options_with_a_value
+  G.3 other options ........................... GitSubcommand.test_g_3_other_options
+  G.4 options only ............................ GitSubcommand.test_g_4_options_only
+`timeout_seconds`:
+  T.1 not a timeout ........................... TimeoutSeconds.test_t_1_not_a_timeout
+  T.2 assignment prefix ....................... TimeoutSeconds.test_t_2_assignment_prefix
+  T.3 options with and without a value, `--` .. TimeoutSeconds.test_t_3_options
+  T.4 units ................................... TimeoutSeconds.test_t_4_units
+  T.5 a missing or unreadable duration ........ TimeoutSeconds.test_t_5_unreadable
 """
 from __future__ import annotations
 
@@ -103,9 +186,9 @@ class Rule1(Base):
 
 
 class Rule1Parity(Base):
-    """The retired unresolved-cwd guard of block_lane1_status_claims.py
-    (harmonic-forge#529, #1116, #1262), kept in meaning. Every assertion here
-    moved from tools/hooks/test_block_lane1_status_claims.py."""
+    """The unresolved-cwd guard of block_lane1_status_claims.py
+    (harmonic-forge#529, #1116, #1262), in meaning. Every assertion here is
+    one of tools/hooks/test_block_lane1_status_claims.py's, which stays."""
 
     def assertUnresolved(self, command: str, variable: str | None = None) -> str:
         reason = self.assertRule(1, fill(command))
@@ -260,7 +343,7 @@ class Rule1Parity(Base):
 
 
 # --------------------------------------------------------------------------
-# Rule 2: an unbounded poll (the retired block_unbounded_poll.py's cases).
+# Rule 2: an unbounded poll (block_unbounded_poll.py's cases; that hook stays).
 
 class Rule2(Base):
     def test_until_grep_sleep_refuses(self):
@@ -271,7 +354,7 @@ class Rule2(Base):
     def test_for_loop_with_sleep_refuses(self):
         self.assertRule(2, "for i in 1 2 3; do sleep 5; done")
 
-    def test_retired_hook_denials_hold(self):
+    def test_poll_hook_denials_hold(self):
         for command in (
             "while pgrep -f job >/dev/null\ndo\n  sleep 15\ndone; echo ok",
             "until false; do sleep 1; done; timeout 5 true",
@@ -298,7 +381,7 @@ class Rule2(Base):
             with self.subTest(command=command):
                 self.assertRule(2, command)
 
-    def test_retired_hook_allows_hold(self):
+    def test_poll_hook_allows_hold(self):
         for command in ("timeout 600 bash -c 'until grep -q x f; do sleep 10; done'",
                         "ls | while read f; do echo $f; done", "sleep 5",
                         'git commit -m "wait until ready; do not sleep forever; done"',
@@ -450,20 +533,23 @@ class Rule6(Base):
 # --------------------------------------------------------------------------
 # Rule 7: a timeout below the mode's expected duration.
 
-class Rule7(Base):
+class PatchedRegistry(Base):
     """Every test reads a patched in-test registry, never the live effects.toml."""
 
     def setUp(self) -> None:
         super().setUp()
         import effects  # noqa: PLC0415
-        registry = copy.deepcopy(effects.load(check_examples=False))
+        self.registry = copy.deepcopy(effects.load(check_examples=False))
         for path, name, seconds in (("tools/gh/kill_check.py", "run", 1980),
                                     ("tools/gh/l1_post.py", "post (every --kind)", 300)):
-            tool = next(t for t in registry["tools"] if t["path"] == path)
+            tool = next(t for t in self.registry["tools"] if t["path"] == path)
             next(m for m in tool["modes"] if m["name"] == name)["duration_s"] = seconds
-        patcher = mock.patch.object(lint, "_registry", return_value=registry)
+        patcher = mock.patch.object(lint, "_registry", return_value=self.registry)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+
+class Rule7(PatchedRegistry):
 
     def test_kill_check_run_under_timeout_1700_refuses(self):
         reason = self.assertRule(7, "timeout 1700 " + KILL_RUN)
@@ -563,7 +649,7 @@ class Parse(Base):
 
     def test_rules_1_and_2_survive_a_rule3_lexer_failure(self):
         row = next(r for r in Rule1Parity().corpus() if r["expect"] == "deny-unresolved")
-        with mock.patch.object(lint, "rule3_tokens", side_effect=ValueError("boom")):
+        with mock.patch.object(lint.shell_parse, "words", side_effect=lint.shell_parse.NotOrdinary("boom")):
             poll = lint.decide({"tool_name": "Bash", "tool_input": {
                 "command": 'until grep -q "^exit=" out.log; do sleep 10; done'}})
             cwd = lint.decide({"tool_name": "Bash", "tool_input": {"command": fill(row["command"])}})
@@ -600,6 +686,256 @@ class Parse(Base):
 
 
 # --------------------------------------------------------------------------
+# The branch sweep (amendment item 9): one pinning test per branch, listed
+# against its branch in the module docstring.
+
+class Rule1Branches(Base):
+    def test_1_1_unresolved_cd_relative_write(self):
+        self.assertIn("cannot resolve statically", self.assertRule(1, 'cd "$D" && cat > out.txt'))
+
+    def test_1_2_unexpandable_cd_target(self):
+        self.assertIn("cannot resolve statically",
+                      self.assertRule(1, "cd ~f1292nosuchuser && cat > out.txt"))
+
+    def test_1_3_nested_shell_cd_relative_write(self):
+        self.assertIn("cannot resolve statically", self.assertRule(1, 'bash -c "cd /tmp/x && cat > out.txt"'))
+
+    def test_1_5_absolute_write_after_unresolved_cd(self):
+        self.assertAllows('cd "$D" && cat > /tmp/f1292/out.txt')
+
+    def test_1_6_live_variable_target_refuses(self):
+        """Rule 1(b) reads `Part.variables`: a double-quoted `$X` is live."""
+        self.assertIn("$X", self.assertRule(1, 'echo x > "/tmp/f1292/$X.txt"'))
+        self.assertRule(1, "echo x > /tmp/f1292/$X.txt")
+
+    def test_1_8_env_name_allows(self):
+        self.assertAllows('echo x > "$F1292_ENV/x"', ENV | {"F1292_ENV"})
+
+    def test_1_9_defaulted_name_allows(self):
+        self.assertAllows('echo x > "${F1292_UNSET:-/tmp}/x"')
+
+    def test_1_10_single_quoted_variable_is_literal(self):
+        """Pass-2 S14: `'/tmp/$X.txt'` is a literal path."""
+        self.assertAllows("echo x > '/tmp/f1292/$X.txt'")
+        self.assertAllows("python3 -c 'open(\"$D/x\", \"w\")'")
+
+    def test_1_11_escaped_variable_is_literal(self):
+        self.assertAllows("echo x > /tmp/f1292/\\$X.txt")
+        self.assertAllows('echo x > "/tmp/f1292/\\$X.txt"')
+
+    def test_1_12_words_failure_keeps_the_variable_check(self):
+        verdict = lint.evaluate('echo x > "$X/f" <(true)', None, ENV)
+        self.assertEqual(verdict.refusal[1], "rule1-write-target")
+        self.assertIn(3, verdict.skipped)
+
+    def test_1_13_rm_and_mv_operands(self):
+        self.assertRule(1, "rm -rf -- $nowhere/build")
+        self.assertRule(1, "mv a.txt ${dest}/a.txt")
+        self.assertAllows("rm -rf -- /tmp/f1292/build")
+
+    def test_1_14_segment_failure_skips_rules_1_and_2(self):
+        verdict = lint.evaluate('echo "unbalanced > $x/f', None, ENV)
+        self.assertIsNone(verdict.refusal)
+        self.assertTrue({1, 2} <= set(verdict.skipped))
+
+
+class Rule2Branches(Base):
+    def test_2_1_loop_body_sleep(self):
+        self.assertRule(2, "until x; do sleep 1; done")
+
+    def test_2_2_loop_condition_sleep(self):
+        self.assertRule(2, "while sleep 10; do grep -q x f && break; done")
+
+    def test_2_3_leader_words(self):
+        self.assertRule(2, "! until x; do sleep 1; done")
+        self.assertRule(2, "until x; do command sleep 1; done")
+
+    def test_2_4_shell_payload(self):
+        self.assertRule(2, "bash -c 'until x; do sleep 1; done'")
+
+    def test_2_5_shell_without_c(self):
+        self.assertAllows("bash -x script.sh")
+        self.assertAllows("bash script.sh")
+
+    def test_2_6_shell_flags_before_payload(self):
+        self.assertRule(2, "bash -- -c 'until x; do sleep 1; done'")
+        self.assertRule(2, "bash --norc -c 'until x; do sleep 1; done'")
+
+    def test_2_7_unparsable_payload(self):
+        verdict = lint.evaluate("bash -c \"until x; do sleep 1; 'done\"", None, ENV)
+        self.assertIsNone(verdict.refusal)
+
+    def test_2_8_loop_or_sleep_alone(self):
+        self.assertAllows("while read l; do echo $l; done < f")
+        self.assertAllows("sleep 5")
+
+    def test_2_9_timeout_bounded(self):
+        self.assertAllows("timeout 600 bash -c 'until grep -q x f; do sleep 10; done'")
+
+
+class Rule3Branches(Base):
+    def test_3_1_commit_form(self):
+        self.assertEqual(lint.string_level('git commit -m "a $(date)"'), "read")
+        self.assertIn("git commit -F <file>", self.assertRule(3, 'git commit -m "a $(date)"'))
+
+    def test_3_2_publish_form(self):
+        self.assertIn("--body-file", self.assertRule(3, 'gh issue comment 1 --repo o/r --body "a $(cat f)"'))
+
+    def test_3_4_no_live_substitution(self):
+        self.assertAllows("gh issue comment 1 --repo o/r --body 'see $(x) and `y`'")
+        self.assertAllows('gh issue comment 1 --repo o/r --body "see \\$(x) and \\`y\\`"')
+        self.assertAllows("gh api repos/o/r/issues/1/comments -f body='see `x` here'")
+
+    def test_3_5_arithmetic(self):
+        self.assertAllows('gh issue comment 1 --repo o/r --body "$((1+2))"')
+        self.assertRule(3, 'gh issue comment 1 --repo o/r --body "$((1+$(cat n)))"')
+
+    def test_3_6_redirect_target_dropped(self):
+        self.assertAllows('gh issue comment 1 --repo o/r --body-file f > "$(mktemp)"')
+
+    def test_3_7_separator_splits(self):
+        self.assertAllows("echo $(date) && gh issue comment 1 --repo o/r --body-file f")
+        self.assertAllows("echo $(date)\ngh issue comment 1 --repo o/r --body-file f")
+
+    def test_3_8_reserved_words(self):
+        self.assertRule(3, 'if true; then gh issue comment 1 --repo o/r --body "$(cat f)"; fi')
+
+    def test_3_9_out_of_domain_skips(self):
+        verdict = lint.evaluate('gh issue comment 1 --repo o/r --body "$(case x in a) b;; esac)"', None, ENV)
+        self.assertIsNone(verdict.refusal)
+        self.assertIn(3, verdict.skipped)
+
+    def test_3_10_nested_parse_failure_skips(self):
+        verdict = lint.evaluate("bash -c 'gh issue comment 1 --repo o/r --body x >(y)' \"$(z)\"", None, ENV)
+        self.assertIsNone(verdict.refusal)
+        self.assertIn(3, verdict.skipped)
+
+    def test_3_12_publish_hit_refuses_on_its_own_level(self):
+        """N4: `>(` fails `simple_commands` (level 0, rules 4 to 7 skip), and the
+        publish hit still refuses on its own command's level."""
+        command = "gh issue comment 1 --repo o/r --body `echo >(true)`"
+        verdict = lint.evaluate(command, None, ENV)
+        self.assertEqual(verdict.skipped, (4, 5, 6, 7))
+        self.assertEqual(verdict.refusal[1], "rule3-publish-substitution")
+        self.assertRule(3, 'gh issue comment 1 --repo o/r --body "$(cat f)" >')
+
+
+class CommentStrip(Base):
+    def test_c_1_apostrophe_in_a_trailing_comment(self):
+        """Pass-2 S3: `x # don't` no longer skips rules 4 to 7."""
+        verdict = lint.evaluate('git commit -m "a\nb" # don\'t', None, ENV)
+        self.assertEqual(verdict.skipped, ())
+        self.assertEqual(verdict.refusal[1], "rule4-multiline-commit")
+        self.assertRule(6, "echo body > /tmp/x.md && " + L1_POST + " # it's posted")
+
+    def test_c_2_words_failure_keeps_rules_4_to_7(self):
+        verdict = lint.evaluate('git commit -m "a\nb" <(true)', None, ENV)
+        self.assertEqual(verdict.skipped, (3,))
+        self.assertEqual(verdict.refusal[1], "rule4-multiline-commit")
+
+
+class Rule4Branches(Base):
+    def test_4_1_separate_m(self):
+        self.assertRule(4, 'git commit -m "a\nb"')
+
+    def test_4_2_long_message(self):
+        self.assertRule(4, 'git commit --message "a\nb"')
+        self.assertRule(4, 'git commit --message="a\nb"')
+
+    def test_4_3_cluster_m(self):
+        self.assertRule(4, 'git commit -am "a\nb"')
+
+    def test_4_4_glued_m(self):
+        self.assertRule(4, "git commit -m'a\nb'")
+
+    def test_4_5_value_flag_before_m(self):
+        self.assertAllows('git commit -Fm "a\nb"')
+
+    def test_4_6_m_without_value(self):
+        self.assertAllows("git commit -m")
+
+
+class Rule5Branches(Base):
+    def test_5_2_unregistered_program(self):
+        self.assertAllows("gh issue comment 1 --repo o/r --body x | tail -1")
+
+    def test_5_4_not_piped(self):
+        self.assertAllows(KILL_RUN + "; tail -5 /tmp/f1292/log")
+
+    def test_5_5_non_truncating_reader(self):
+        self.assertAllows(KILL_RUN + " | grep x")
+
+
+class Rule6Branches(Base):
+    def test_6_1_separators(self):
+        for sep in (" && ", "; ", " || ", " & ", "\n"):
+            with self.subTest(sep=sep):
+                self.assertRule(6, "echo a > /tmp/f1292/a" + sep + L1_POST)
+
+    def test_6_3_non_writes(self):
+        self.assertAllows("echo a > /dev/null && " + L1_POST)
+        self.assertAllows("cat < /tmp/f1292/in && " + L1_POST)
+        self.assertAllows("echo a >&2 && " + L1_POST)
+
+
+class Rule7Branches(PatchedRegistry):
+    def test_7_2_no_timeout(self):
+        self.assertAllows(KILL_RUN)
+
+    def test_7_4_no_precheck_mode(self):
+        self.assertAllows("timeout 5 gh issue comment 1 --repo o/r --body x")
+
+    def test_7_6_mode_without_duration(self):
+        tool = next(t for t in self.registry["tools"] if t["path"] == "tools/gh/l1_post.py")
+        next(m for m in tool["modes"] if m["name"] == "post (every --kind)").pop("duration_s")
+        self.assertAllows("timeout 5 " + L1_POST)
+
+
+class GitSubcommand(unittest.TestCase):
+    def test_g_1_not_git(self):
+        self.assertIsNone(lint.git_subcommand([]))
+        self.assertIsNone(lint.git_subcommand(["ls", "commit"]))
+
+    def test_g_2_options_with_a_value(self):
+        for option in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            with self.subTest(option=option):
+                self.assertEqual(lint.git_subcommand(["git", option, "v", "commit"]), ("commit", 3))
+
+    def test_g_3_other_options(self):
+        self.assertEqual(lint.git_subcommand(["git", "--no-pager", "log"]), ("log", 2))
+
+    def test_g_4_options_only(self):
+        self.assertIsNone(lint.git_subcommand(["git", "-C", "d"]))
+
+
+class TimeoutSeconds(unittest.TestCase):
+    def test_t_1_not_a_timeout(self):
+        self.assertIsNone(lint.timeout_seconds(["ls", "5"]))
+        self.assertIsNone(lint.timeout_seconds([]))
+
+    def test_t_2_assignment_prefix(self):
+        self.assertEqual(lint.timeout_seconds(["A=1", "timeout", "5", "x"]), 5)
+
+    def test_t_3_options(self):
+        for raw in (["timeout", "-k", "5", "10"], ["timeout", "-s", "KILL", "10"], ["timeout", "-k5", "10"],
+                    ["timeout", "--kill-after=5", "10"], ["timeout", "--preserve-status", "10"],
+                    ["timeout", "--", "10"]):
+            with self.subTest(raw=raw):
+                self.assertEqual(lint.timeout_seconds(raw + ["x"]), 10)
+
+    def test_t_4_units(self):
+        for duration, seconds in (("2", 2), ("2s", 2), ("2m", 120), ("2h", 7200), ("2d", 172800),
+                                  (".5", 0.5), ("1.5m", 90)):
+            with self.subTest(duration=duration):
+                self.assertEqual(lint.timeout_seconds(["timeout", duration, "x"]), seconds)
+
+    def test_t_5_unreadable(self):
+        for raw in (["timeout"], ["timeout", "-k", "5"], ["timeout", "soon", "x"], ["timeout", "1x", "x"]):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                lint.timeout_seconds(raw)
+
+
+# --------------------------------------------------------------------------
 # The layer set, the wiring and the hook.
 
 class LayerSet(unittest.TestCase):
@@ -627,13 +963,6 @@ class Wiring(unittest.TestCase):
         self.assertEqual(len(lane), 1)
         self.assertEqual(lane, project)
         self.assertEqual(project[0][1:], (10, "block"))
-
-    def test_the_retired_poll_hook_is_unwired(self):
-        """Preclose pass 1 S1/S2: the script stays as an exit-0 no-op for HRSE2's
-        unguarded callers (tools/hooks/test_block_unbounded_poll.py pins it), and
-        forge wires it nowhere."""
-        for path in (ROOT / ".claude" / "settings.json", ROOT / "tools" / "lane" / "lane_hooks.json"):
-            self.assertNotIn("block_unbounded_poll", path.read_text(encoding="utf-8"))
 
 
 class Hook(Base):

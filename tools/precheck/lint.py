@@ -5,14 +5,17 @@ Seven rules over one Bash command string, read with the repo's own shell
 parser (`tools/hooks/shell_parse.py`, operator ruling Q11(a)), never with
 regular expressions on the raw text:
 
-1. a write, `rm` or `mv` target built from a variable that is neither
+1. a write, `rm` or `mv` target built from a live variable that is neither
    assigned earlier in the same string nor in the environment, or a relative
-   write target after a directory change that cannot be resolved (the retired
-   unresolved-cwd guard of `block_lane1_status_claims.py`, kept in meaning);
-2. a `while`/`until`/`for` loop that sleeps, with no `timeout` (the retired
-   `block_unbounded_poll.py`, plus `for`, harmonic-forge#1289 ruling 2);
-3. backticks or `$()` inside a double-quoted or unquoted argument of a
-   `git commit` or of a call at `external-publish` or above;
+   write target after a directory change that cannot be resolved (the
+   unresolved-cwd guard of `block_lane1_status_claims.py`, in meaning; that
+   hook keeps its own copy until harmonic-forge#1922);
+2. a `while`/`until`/`for` loop that sleeps, with no `timeout` (what
+   `block_unbounded_poll.py` denies, plus `for`, harmonic-forge#1289 ruling 2;
+   that hook stays wired beside the lint until harmonic-forge#1922);
+3. a live command substitution (an unescaped backtick or `$(`, not
+   single-quoted) in an argument of a `git commit` or of a call at
+   `external-publish` or above;
 4. a multi-line `git commit -m`;
 5. a registered tool's call at `shared-state` or above piped into `tail`/`head`;
 6. two or more state-changing steps chained in one string (`&&`, `;`, `||`,
@@ -23,16 +26,26 @@ regular expressions on the raw text:
 
 Destructive shapes refuse at any effect level (decision 1): rule 1, rule 2,
 rule 3's `git commit` form and rule 4 (`DESTRUCTIVE`; `git commit` has no
-outside family, operator ruling Q13). Every other rule refuses only when the
+outside family, operator ruling Q13). Rule 3's publish form refuses on its
+own command's level (>= `external-publish`), never on the string's
+`simple_commands` level, so a `simple_commands` failure cannot zero it
+(harmonic-forge#1292 amendment, N4). Every other rule refuses only when the
 string's level is `shared-state` or above.
 
 Parse failure is allowed and logged, never refused (decision 5), and is
 scoped per lexer: a lexer that raises skips only the rules built on it.
 `shell_parse.command_segments` carries rules 1 and 2;
-`shell_parse.simple_commands` carries the level and rules 3 to 7; the
-quote-preserving `shlex` pass (posix=False) carries rule 3 alone. Any other
-fault in rules 3 to 7 (an effect registry that fails validation) skips them
-the same way, keeps rules 1 and 2, and logs a `lint-error` row naming it.
+`shell_parse.simple_commands` carries the level and rules 4 to 7; the
+quote-aware word lexer `shell_parse.words` (operator ruling Q2(a), which
+supersedes Q11(a)'s posix=False pass) carries rule 3, which reads its
+`Part.substitutions`, and rule 1's variable check, which reads its
+`Part.variables`. `words` raises `NotOrdinary` outside its closed domain;
+rule 3 then skips and is logged. `evaluate` cuts the comments `words` finds
+from the heredoc-masked text before `simple_commands` reads it, so an
+apostrophe in a trailing comment no longer skips rules 4 to 7; when `words`
+raises, the text stays unstripped. Any other fault in rules 3 to 7 (an
+effect registry that fails validation) skips them the same way, keeps rules
+1 and 2, and logs a `lint-error` row naming it.
 
 `refuses(command, cwd, env_names)` is the replay harness's layer function (no
 log, no store). `decide(payload)` is the PreToolUse hook's entry
@@ -183,7 +196,7 @@ def _simple(command: str) -> list[shell_parse.SimpleCommand]:
     try:
         items = shell_parse.simple_commands(command)
     except (ValueError, shell_parse.NotOrdinary) as exc:
-        raise ParseFailure(3, 4, 5, 6, 7) from exc
+        raise ParseFailure(4, 5, 6, 7) from exc
     return [item for item in items if isinstance(item, shell_parse.SimpleCommand)]
 
 
@@ -245,16 +258,47 @@ def _assigned_names(segment: list[str]) -> set[str]:
     return names
 
 
-def unresolved_name(target: str, assigned: set[str], env_names) -> str | None:
+def unresolved_name(target: str, assigned: set[str], env_names,
+                    live: set[str] | None = None) -> str | None:
     """The first `$NAME`/`${NAME}` in a write target that is neither assigned
-    earlier in the string nor in `env_names`. A `${NAME:-…}` default resolves."""
+    earlier in the string nor in `env_names`. A `${NAME:-…}` default resolves.
+    With `live` (rule 1(b), pass-2 S14), a name counts only when it is in
+    `live`, the `Part.variables` of the words that hold the target, so a
+    single-quoted or escaped `$X` is a literal path."""
     for match in _VARIABLE.finditer(target):
         name = match.group("b") or match.group("n")
         if match.group("op"):
             continue
+        if live is not None and name not in live:
+            continue
         if name not in assigned and name not in env_names:
             return name
     return None
+
+
+def _posix_text(raw: str) -> str:
+    """A word's source text as `command_segments` (posix shlex) reads it."""
+    try:
+        return " ".join(shlex.split(raw))
+    except ValueError:
+        return ""
+
+
+def live_names(target: str, tokens: list | None, masked: str) -> set[str] | None:
+    """The live variable names (`Part.variables`) of every word that holds the
+    write target `target`, or None when no word does (`words` raised, or the
+    target came from a heredoc body): rule 1(b) then reads the target as before."""
+    if tokens is None or not target:
+        return None
+    live: set[str] = set()
+    found = False
+    for word in tokens:
+        if not isinstance(word, shell_parse.Word):
+            continue
+        if target in word.text or target in _posix_text(masked[word.start:word.end]):
+            found = True
+            live.update(word.variables)
+    return live if found else None
 
 
 def _rm_operands(segment: list[str]) -> list[str]:
@@ -287,7 +331,7 @@ def _relative_after_unresolved(targets: list[str]) -> str | None:
 
 
 def _unresolved_cd_reason(target: str, variable: str | None) -> str:
-    """The retired harmonic-forge#529 denial's text, kept in meaning."""
+    """The harmonic-forge#529 denial's text (block_lane1_status_claims.py), in meaning."""
     named = f"The variable `${variable}` could not be resolved. " if variable else ""
     return (named + "this command changes directory to somewhere the lint cannot resolve "
             "statically (a variable, a bare `cd`/`pushd`, or a nested `bash -c`), and then "
@@ -299,9 +343,11 @@ def _unresolved_cd_reason(target: str, variable: str | None) -> str:
             "for the write target, spelled out literally.")
 
 
-def rule1(segments: list[list[str]], command: str, env_names) -> str | None:
-    """The retired unresolved-cwd guard's directory tracking (`decision()` in
-    `block_lane1_status_claims.py`), plus the variable-target check."""
+def rule1(segments: list[list[str]], command: str, env_names,
+          tokens: list | None = None, masked: str = "") -> str | None:
+    """The unresolved-cwd guard's directory tracking (`decision()` in
+    `block_lane1_status_claims.py`), plus the variable-target check (1(b)),
+    which reads `tokens`' `Part.variables`."""
     allowed = guard.allowlisted_variable_cd(command)
     if allowed is not None and (len(segments) != len(allowed.segments)
                                 or segments[allowed.cd_index][:1] != ["cd"]):
@@ -339,7 +385,8 @@ def rule1(segments: list[list[str]], command: str, env_names) -> str | None:
             if hit is not None:
                 return _unresolved_cd_reason(hit, variable)
         for target in targets:
-            name = unresolved_name(target, assigned, env_names)
+            live = live_names(target, tokens, masked) if "$" in target else None
+            name = unresolved_name(target, assigned, env_names, live)
             if name is not None:
                 return (f"the write target {target!r} is built from `${name}`, which is not assigned "
                         "earlier in this command and is not set in the environment, so it may "
@@ -349,7 +396,8 @@ def rule1(segments: list[list[str]], command: str, env_names) -> str | None:
 
 
 # --------------------------------------------------------------------------
-# Rule 2: an unbounded poll (ported from block_unbounded_poll.py).
+# Rule 2: an unbounded poll (block_unbounded_poll.py's shape, which that hook
+# still denies on its own until harmonic-forge#1922).
 
 LOOP_WORDS = ("until", "while", "for")
 SHELLS = ("bash", "sh", "zsh", "dash")
@@ -402,67 +450,28 @@ def unbounded_poll(segments: list[list[str]]) -> bool:
 
 
 # --------------------------------------------------------------------------
-# Rule 3: substitution in a double-quoted or unquoted argument (the quote-preserving pass).
+# Rule 3: a live substitution in a publish or commit argument (shell_parse.words).
 
-_RULE3_PUNCTUATION = ";&|()<>\n"
 _REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<", "<<", "<<<", "<&", ">&", "<>"})
-#: A backslash pair whose escaped character bash reads literally in double
-#: quotes (`\"`, `\\`, `` \` ``, `\$`); the posix=False lexer honors no escape.
-_ESCAPED = re.compile(r"\\(.)", re.DOTALL)
-#: A flag glued to its quoted value, `--body="…"` or `--body='…'`: the
-#: posix=False lexer opens a quote only at the start of a word.
-_GLUED_FLAG = re.compile(r"(?<=\s)(-{1,2}[A-Za-z][A-Za-z0-9_-]*=)([\"'])")
 
 
-def rule3_tokens(command: str) -> list[str]:
-    """The raw words and operators of `command`, quotes kept (posix=False).
-
-    Preclose pass 1 S4/S5: each escaped `"`, `\\`, `` ` `` or `$` becomes a
-    plain `_` first, so an escaped quote neither closes the argument nor hides
-    a substitution after it, and `--flag="…"` (or `--flag='…'`) is read as
-    `--flag=` then the quoted value."""
-    text = _ESCAPED.sub(lambda m: "_" if m.group(1) in '"\\`$' else m.group(0),
-                        shell_parse.mask_heredoc_bodies(command))
-    lexer = shlex.shlex(_GLUED_FLAG.sub(r"\1 \2", text), posix=False,
-                        punctuation_chars=_RULE3_PUNCTUATION)
-    lexer.whitespace_split = True
-    lexer.whitespace = lexer.whitespace.replace("\n", "")
-    lexer.commenters = ""
-    return list(lexer)
-
-
-def _dequote(token: str) -> str:
-    if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'":
-        return token[1:-1]
-    return token
-
-
-def rule3_segments(tokens: list[str]) -> list[list[str]]:
-    """Each segment's raw words, split at separators and groups. A redirect
-    operator and its target word are dropped.
-
-    The lexer splits an unquoted `$(` into a word ending in `$` and a `(`
-    (harmonic-forge#1292 Q7): that word is closed as `$()` so rule 3 sees the
-    substitution, and the body becomes its own segment, as a group does."""
-    segments: list[list[str]] = [[]]
+def rule3_commands(tokens: list) -> list[list[shell_parse.Word]]:
+    """Each command's words, split at every `words` separator and group
+    operator, independent of `simple_commands`. A redirect operator's target
+    word is dropped; comments are not words."""
+    commands: list[list[shell_parse.Word]] = [[]]
     skip_target = False
     for token in tokens:
-        if token and all(char in _RULE3_PUNCTUATION for char in token):
-            if (token.startswith("(") and not token.startswith("((") and segments[-1]
-                    and segments[-1][-1].endswith("$")
-                    and not segments[-1][-1].startswith(("'", '"'))):
-                segments[-1][-1] += "()"
-            for op in shell_parse._split_operators(token):
-                if op in _REDIRECTS:
-                    skip_target = True
-                elif segments[-1]:
-                    segments.append([])
-            continue
-        if skip_target:
-            skip_target = False
-            continue
-        segments[-1].append(token)
-    return [segment for segment in segments if segment]
+        if isinstance(token, shell_parse.Word):
+            if skip_target:
+                skip_target = False
+            else:
+                commands[-1].append(token)
+        elif token.kind == "op":
+            skip_target = token.text in _REDIRECTS
+            if not skip_target and commands[-1]:
+                commands.append([])
+    return [command for command in commands if command]
 
 
 def git_subcommand(argv: list[str]) -> tuple[str, int] | None:
@@ -487,36 +496,39 @@ def _is_commit(argv: list[str]) -> bool:
     return found is not None and found[0] == "commit"
 
 
-def _unquoted_substitution(token: str) -> bool:
-    """A backtick or `$(` in a word that is not quoted (harmonic-forge#1292 Q7).
-    An escaped one was made `_` by `rule3_tokens`; a single-quoted word is literal."""
-    return not token.startswith(("'", '"')) and ("`" in token or "$(" in token)
-
-
-def rule3(tokens: list[str]) -> tuple[str, str] | None:
-    """(form, reason) for a double-quoted or unquoted substitution in a commit
-    or a publish call."""
-    for raw in rule3_segments(tokens):
-        quoted = False
-        for token in raw:
-            if token.startswith('"') and shell_parse.substitution_bodies(token):
-                quoted = True
-            elif _unquoted_substitution(token):
-                quoted = True
-        if not quoted:
+def rule3(tokens: list) -> tuple[str, str, int] | None:
+    """(form, reason, level) for a commit or publish command with a part whose
+    `substitutions` is not empty. `level` is the command's own `classify`
+    rank, which the publish form refuses on (N4)."""
+    for words in rule3_commands(tokens):
+        if not any(part.substitutions for word in words for part in word.parts):
             continue
-        argv = gate._normalize([_dequote(t) for t in raw if t not in shell_parse.RESERVED_WORDS])
+        argv = gate._normalize([w.text for w in words if w.text not in shell_parse.RESERVED_WORDS])
         if _is_commit(argv):
             return "rule3-commit-substitution", (
                 "this `git commit` has a backtick or `$( )` in an argument that is not single-quoted, which "
                 "bash runs and substitutes into the message. Write the message to a file and use "
-                "`git commit -F <file>`.")
-        if effects.RANK[classify(argv).klass] >= PUBLISH:
+                "`git commit -F <file>`."), 0
+        level = effects.RANK[classify(argv).klass]
+        if level >= PUBLISH:
             return "rule3-publish-substitution", (
                 "this publish call has a backtick or `$( )` in an argument that is not single-quoted, which "
                 "bash runs and substitutes into what is published. Write the text to a file and pass "
-                "it with `--body-file`/`--file`.")
+                "it with `--body-file`/`--file`."), level
     return None
+
+
+def strip_comments(masked: str, tokens: list) -> str:
+    """`masked` with every comment `words` found cut at its offsets
+    (pass-2 S3); `simple_commands`' own `commenters` stays unchanged."""
+    out: list[str] = []
+    cursor = 0
+    for token in tokens:
+        if isinstance(token, shell_parse.Token) and token.kind == "comment":
+            out.append(masked[cursor:token.start])
+            cursor = token.end
+    out.append(masked[cursor:])
+    return "".join(out)
 
 
 # --------------------------------------------------------------------------
@@ -690,26 +702,34 @@ def evaluate(command: str, cwd: str | None, env_names) -> Verdict:
     rules a parse failure skipped. Any other fault reading rules 3 to 7
     (preclose pass 1 S3) skips them the same way and keeps rules 1 and 2."""
     env_names = frozenset(env_names or ())
-    found: list[tuple[int, str, str]] = []
+    #: (rule number, form, reason, the hit's own level).
+    found: list[tuple[int, str, str, int]] = []
     skipped: list[int] = []
     error: str | None = None
+    masked = shell_parse.mask_heredoc_bodies(command)
     try:
-        segments = shell_parse.command_segments(shell_parse.mask_heredoc_bodies(command))
+        tokens = shell_parse.words(command)
+    except (shell_parse.NotOrdinary, ValueError):
+        tokens = None
+        skipped.append(3)
+    lexed = strip_comments(masked, tokens) if tokens is not None else masked
+    try:
+        segments = shell_parse.command_segments(masked)
     except ValueError:
         segments = None
         skipped += [1, 2]
     if segments is not None:
-        reason = rule1(segments, command, env_names)
+        reason = rule1(segments, command, env_names, tokens, masked)
         if reason:
-            found.append((1, "rule1-write-target", reason))
+            found.append((1, "rule1-write-target", reason, 0))
         if unbounded_poll(segments):
             found.append((2, "rule2-unbounded-poll", (
                 "a polling loop (`until`/`while`/`for` with `sleep`) with no `timeout` can spin "
                 "forever if what it waits for never happens (harmonic-forge#948). Wrap it, e.g. "
                 "`timeout 1800 bash -c 'until ...; do sleep 10; done'`, or run the command in the "
-                "background and rely on its completion notice.")))
+                "background and rely on its completion notice."), 0))
     try:
-        steps = _steps(command)
+        steps = _steps(lexed)
         level = max((effects.RANK[s.call.klass] for s in steps), default=0)
     except ParseFailure as exc:
         steps, level = None, 0
@@ -720,10 +740,11 @@ def evaluate(command: str, cwd: str | None, env_names) -> Verdict:
         # The class names the fault; a registry error's message describes
         # effects.toml, never the command, so only it is kept.
         error = type(exc).__name__ + (f": {exc}" if isinstance(exc, effects.RegistryError) else "")
-    if steps is not None:
+    # Rule 3 runs on `words` alone, outside the `steps` branch (N4).
+    if tokens is not None and error is None:
         try:
-            hit = rule3(rule3_tokens(command))
-        except (ValueError, ParseFailure):
+            hit = rule3(tokens)
+        except ParseFailure:
             hit = None
             skipped.append(3)
         except Exception as exc:  # noqa: BLE001 - rule 3's classify, as above
@@ -731,24 +752,25 @@ def evaluate(command: str, cwd: str | None, env_names) -> Verdict:
             skipped.append(3)
             error = type(exc).__name__
         if hit is not None:
-            found.append((3, hit[0], hit[1]))
+            found.append((3, hit[0], hit[1], hit[2]))
+    if steps is not None:
         reason = rule4(steps)
         if reason:
-            found.append((4, RULES[4], reason))
+            found.append((4, RULES[4], reason, 0))
         if level >= FLOOR:
             reason = rule5(steps)
             if reason:
-                found.append((5, RULES[5], reason))
+                found.append((5, RULES[5], reason, 0))
             reason = rule6(steps)
             if reason:
-                found.append((6, RULES[6], reason))
+                found.append((6, RULES[6], reason, 0))
             reason, failed = rule7(steps)
             if failed:
                 skipped.append(7)
             if reason:
-                found.append((7, RULES[7], reason))
-    for number, form, reason in sorted(found):
-        if form in DESTRUCTIVE or level >= FLOOR:
+                found.append((7, RULES[7], reason, 0))
+    for number, form, reason, own in sorted(found):
+        if form in DESTRUCTIVE or max(level, own) >= FLOOR:
             return Verdict((number, form, PREFIX.format(n=number) + reason), tuple(sorted(set(skipped))),
                            error)
     return Verdict(None, tuple(sorted(set(skipped))), error)

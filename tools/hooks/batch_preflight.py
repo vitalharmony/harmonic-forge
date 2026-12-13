@@ -242,8 +242,8 @@ def check_authorization(key: str) -> Finding:
 COMPOSITION_GUARDS = (
     ("block_lane1_status_claims", "denies GitHub auto-close syntax (`Closes #N`) "
      "in a PR body — compose bodies without it"),
-    ("block_inline_prose", "denies a long or multi-line `gh pr --body` — use "
-     "`--body-file`"),
+    ("block_inline_prose", "denies long/metacharacter-bearing prose in `-m`/"
+     "`--body` — use `--body-file`"),
     ("block_irreversible_ops", "owns the merge/close class end to end; "
      "`#502` governs its authorization path"),
 )

@@ -287,7 +287,7 @@ class Build(_Tmp):
                 self.assertNotIn("HOME", handler["command"])
                 self.assertIn("@FORGE_ROOT@/tools/hooks/", handler["command"])
 
-    def test_the_core_set_holds_54_entries(self):
+    def test_the_core_set_holds_55_entries(self):
         # +1: TaskCreate tasklist_hold (harmonic-forge#1477); +1: UserPromptSubmit
         # surface_dry_run_failures (harmonic-forge#1544); -9: the operator
         # overlay (harmonic-forge#1525); +1: PreToolUse worktree_busy_guard
@@ -298,19 +298,21 @@ class Build(_Tmp):
         # (harmonic-forge#1776); -2: the Stop downshift reminder and the PostToolUse
         # gate-readiness sweep reminder (harmonic-forge#1777); +1: UserPromptSubmit
         # provenance_prompt and +2: PostToolUse and PostToolUseFailure
-        # record_provenance (harmonic-forge#1293)
-        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 54)
+        # record_provenance (harmonic-forge#1293); +1: PreToolUse precheck_lint
+        # (harmonic-forge#1292)
+        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 55)
 
-    def test_the_effective_operator_set_holds_64_entries(self):
+    def test_the_effective_operator_set_holds_65_entries(self):
         # +1: PostToolUse CronList enforce_belt_arming (harmonic-forge#1843); -2: the
         # downshift and gate-readiness sweep reminders (harmonic-forge#1777); +3:
-        # provenance_prompt and record_provenance (harmonic-forge#1293)
-        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 64)
+        # provenance_prompt and record_provenance (harmonic-forge#1293); +1:
+        # precheck_lint (harmonic-forge#1292)
+        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 65)
 
 
-# harmonic-forge#1292: settings.json gains precheck_lint.py; the lane set swaps
-# block_unbounded_poll.py for it, so its count is unchanged.
-PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 31, SET_FILE: 29, OVERLAY_FILE: 3}
+# harmonic-forge#1292: settings.json and the lane set each gain precheck_lint.py,
+# in addition to block_unbounded_poll.py (retired only by harmonic-forge#1922).
+PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 31, SET_FILE: 30, OVERLAY_FILE: 3}
 
 
 class OnFailure(_Tmp):
@@ -349,7 +351,7 @@ class OnFailure(_Tmp):
         with mock.patch.dict(os.environ, {"HOME": str(self.fixture_home())}):
             value = hs.build(SET_FILE, ROOT, "test", overlay="operator")
         handlers = [h for block in value["hooks"]["PreToolUse"] for h in block["hooks"]]
-        self.assertEqual(len(handlers), 29 + 3)
+        self.assertEqual(len(handlers), 30 + 3)  # +1 precheck_lint, harmonic-forge#1292
         for handler in handlers:
             self.assertEqual(handler.get("onFailure"), "block", handler)
 
@@ -537,11 +539,8 @@ class Snapshot(unittest.TestCase):
         # entry and both transaction_log_context entries with their two
         # project_specific items; added: the unguarded sweep entry as
         # project_specific. Every other entry, lane-only guards included, stays.
-        # harmonic-forge#1292 (preclose pass 1 S1, the #1777 precedent): the
-        # unguarded block_unbounded_poll.py entry stays, added as project_specific;
-        # the lane set swapped it for precheck_lint.py and the script is a no-op.
         self.assertEqual(len(self.snapshot["entries"]), 58)
-        self.assertEqual(len(self.snapshot["project_specific"]), 10)
+        self.assertEqual(len(self.snapshot["project_specific"]), 9)
 
     def test_every_snapshot_entry_is_in_the_set_or_named_project_specific(self):
         self.assertEqual(hs.snapshot_gaps(_effective(), self.snapshot), [])
@@ -901,9 +900,8 @@ class Overlay(_Tmp):
         # harmonic-forge#1776 two SessionStart rows, role_digest, and
         # harmonic-forge#1843 one PostToolUse row, enforce_belt_arming on CronList, and
         # harmonic-forge#1293 one UserPromptSubmit row, provenance_prompt, and
-        # one PostToolUse and one PostToolUseFailure row, record_provenance, after f61ac37;
-        # harmonic-forge#1292 one PreToolUse row, precheck_lint, and drops
-        # block_unbounded_poll's row (hand-edited out of the fixture);
+        # one PostToolUse and one PostToolUseFailure row, record_provenance, and
+        # harmonic-forge#1292 one PreToolUse row, precheck_lint, after f61ac37;
         # every other handler is f61ac37's. The fixture was edited by hand for
         # harmonic-forge#1777: its gate-readiness sweep and downshift reminder
         # rows and lane_only name were dropped with the hooks, so no frozen copy
@@ -1072,7 +1070,7 @@ class Overlay(_Tmp):
         proc = self.cli("build", "--set", str(SET_FILE))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(_named(json.loads(proc.stdout)) & SIX, SIX)
-        self.assertIn("54 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843; +3 provenance_prompt/record_provenance, harmonic-forge#1293; -2 core, harmonic-forge#1777
+        self.assertIn("55 core + 10 operator", proc.stderr)  # +1 CronList, harmonic-forge#1843; +3 provenance_prompt/record_provenance, harmonic-forge#1293; -2 core, harmonic-forge#1777; +1 precheck_lint, harmonic-forge#1292
         self.assertIn(str(config), proc.stderr)
 
 

@@ -115,6 +115,12 @@
     [
       "PreToolUse",
       "Bash",
+      "python3 \"${HOME}/harmonic-forge/tools/hooks/block_unbounded_poll.py\"",
+      null
+    ],
+    [
+      "PreToolUse",
+      "Bash",
       "python3 \"${HOME}/harmonic-forge/tools/hooks/block_undetermined_phase_close.py\"",
       25
     ],

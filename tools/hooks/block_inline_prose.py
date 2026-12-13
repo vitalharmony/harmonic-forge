@@ -25,13 +25,7 @@ practice -- this is a mechanical, scriptable check instead."
 
 Scope is intentionally narrow. Single-line, metacharacter-free `-m` messages
 stay allowed, because making ordinary commits annoying is how a guard gets
-disabled. Since harmonic-forge#1292 a backtick or `$( )` inside a
-double-quoted `--body` is the command lint's (`tools/precheck/lint.py` rule 3,
-which reads the quoting). The `git commit -m` checks below stay here as well
-(operator ruling Q6, harmonic-forge#1292) until the lint is wired in every
-repo whose sessions load this hook (harmonic-forge#1922). Operator ruling Q14
-kept the `gh pr --body` check here, with its `ALLOW_INLINE_PROSE=1` escape
-hatch; the hatch does not cover the lint's forms.
+disabled.
 """
 
 import json
@@ -105,11 +99,12 @@ def inline_prose_problem(segment: list[str]) -> str | None:
     if segment[:2] == ["gh", "pr"] and len(segment) > 2 and segment[2] in {"create", "edit"}:
         if _has_flag(segment, "--body", "-b") and not _has_flag(segment, "--body-file", "-F"):
             body = _flag_value(segment, "--body", "-b") or ""
-            if "\n" in body or len(body) > 300:
+            if "\n" in body or SUBSTITUTION.search(body) or len(body) > 300:
                 return (
-                    f"`gh pr {segment[2]} --body` is carrying a long or multi-line body. "
-                    "Write it to a file and use `--body-file <path>` -- `%` is a printf "
-                    "specifier, and single-quoted strings silently drop apostrophes."
+                    f"`gh pr {segment[2]} --body` is carrying a long or metacharacter-bearing "
+                    "body. Write it to a file and use `--body-file <path>` -- backticks are "
+                    "executed, `%` is a printf specifier, and single-quoted strings silently "
+                    "drop apostrophes."
                 )
     return None
 

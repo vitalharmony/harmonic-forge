@@ -112,6 +112,11 @@
           },
           {
             "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_unbounded_poll.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "python3 \"@FORGE_ROOT@/tools/hooks/precheck_gate.py\"",
             "timeout": 10,
             "onFailure": "block"
