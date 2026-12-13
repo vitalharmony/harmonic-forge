@@ -192,7 +192,9 @@ def redirected_belt_candidates_dir(tmp_dir: Path):
     file's own module docstring), so there is no conftest.py
     autouse-fixture choke point the way HRSE2's `scripts/conftest.py`
     provides for its pytest suite (see the companion vitalharmony/hrse#1926,
-    `_belt_candidates_real_dir_untouched`). `main()` below is this repo's
+    `_belt_candidates_real_dir_untouched`). The root `conftest.py`
+    (harmonic-forge#1906) carries only the `HARMONIC_FORGE_TESTING=1` export
+    for a bare `python3 -m pytest` run, no fixture. `main()` below is this repo's
     actual single choke point instead -- `build_suite()` already collects
     every `test_*.py` under every `TEST_DIRS` entry into one
     `unittest.TestSuite` that runs exactly once here (`mise run check` and

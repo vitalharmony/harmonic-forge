@@ -514,6 +514,9 @@ class LaneOneOnlyAndArgsTests(unittest.TestCase):
 
     def run_l1(self, extra, lane):
         env = {k: v for k, v in os.environ.items() if k != "LANE"}
+        # harmonic-forge#1906: the child's real run reaches the backstop, whose
+        # refusal row lands in the real decision log unless it is marked a test.
+        env["HARMONIC_FORGE_TESTING"] = "1"
         if lane is not None:
             env["LANE"] = lane
         return subprocess.run([sys.executable, str(L1_POST), "--issue", "1", "--sha", "HEAD",
@@ -570,6 +573,30 @@ class LaneOneOnlyAndArgsTests(unittest.TestCase):
                 result = self.run_l1(self.CF + extra, "1")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"{flag} is not valid with --kind carry-forward", result.stderr)
+
+    def test_run_l1_marks_its_child_so_the_backstop_skips_the_real_log(self):
+        """harmonic-forge#1906 AC2, AC4: `run_l1`'s child carries the testing marker
+        even when the runner exported none, so the backstop's guard suppresses its
+        `refused-backstop` row for the real store. Read-only: nothing is written."""
+        seen = []
+        with mock.patch.dict(os.environ, {}, clear=False), \
+             mock.patch.object(subprocess, "run", side_effect=lambda *a, **kw: seen.append(kw["env"])):
+            os.environ.pop("HARMONIC_FORGE_TESTING", None)
+            self.run_l1(self.CF, "1")
+        self.assertEqual(len(seen), 1)
+        env = dict(seen[0])
+        self.assertEqual(env.get("HARMONIC_FORGE_TESTING"), "1")
+        # The guard's answer for the real store, in a child that imports no `unittest`.
+        for name in ("PRECHECK_GATE_DIR", "PREFLIGHT_RECEIPT_DIR"):
+            env.pop(name, None)
+        import pwd  # noqa: PLC0415
+        env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
+        probe = ("import sys; sys.path.insert(0, sys.argv[1]); import gate_receipt as g; "
+                 "print('unittest' in sys.modules, g.store_dir().resolve() == g.REAL_STORE_DIR.resolve(), "
+                 "g._test_targets_real_store())")
+        out = subprocess.run([sys.executable, "-c", probe, str(_HERE.parent / "precheck")],
+                             env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.split(), ["False", "True", "True"])
 
 
 class CarryForwardOverlapTests(unittest.TestCase):
