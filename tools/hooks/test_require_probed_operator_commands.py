@@ -837,6 +837,14 @@ class BatchRepeatedKeys(Decide):
     def test_ac4_a_mid_sentence_batch_outside_a_span_is_not_scanned(self):
         self.passes("We could hand over BATCH F1 IMC F1 here, but will not.\n")
 
+    def test_a_longer_word_starting_with_batch_is_not_a_batch_line(self):
+        """harmonic-forge#1904 sticky-wicket PATCH (pass-2 survivor 1): the
+        word boundary after `BATCH` is load-bearing; a span or line opening
+        with `BATCHED`/`BATCHES` is no BATCH line."""
+        for text in ("see `BATCHED F1840 F1840` here\n", "BATCHES F1 F1\n"):
+            with self.subTest(text=text):
+                self.passes(text)
+
     def test_span_the_verbatim_0637_line_is_refused(self):
         self.refused("rated Tier deep. The other option, `BATCH F1840 IMC F1840`, would "
                      "skip that review.\n", "BATCH IMC F1840")
