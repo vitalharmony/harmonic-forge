@@ -928,6 +928,44 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(ctx, f"start-gate: {entry_id} already cancelled; reply with nothing.")
         self.assertEqual(self.cancelled_ids(), [entry_id])
 
+    # -- post-verdict survivors (harmonic-forge#838 check) --------------------
+    def test_resend_with_a_lost_claim_promises_no_delivery(self) -> None:
+        # PV2: a cancel moves the due entry before the backstop's claim on the
+        # resend; nothing is delivered, so nothing promises a delivery.
+        text = "AT 9:01pm: rebuild your queue"
+        entry_id = self.store_timed(text)
+        real_claim = sg.claim
+
+        def racing(store, claimed_id):
+            self.assertIsNone(sg.cancel(store, claimed_id, self.P, os.path.realpath(self.cwd),
+                                        str(self.proc)))
+            return real_claim(store, claimed_id)
+
+        with mock.patch.object(sg, "claim", racing):
+            out = self.prompt(text, self.evening(21, 10), owner=self.P)
+        ctx = self.context(out)
+        self.assertNotIn("systemMessage", out)
+        self.assertIn(f"repeats timed instruction {entry_id}", ctx)
+        self.assertNotIn("delivered below", ctx)
+        self.assertNotIn("running from the store", ctx)
+        self.assertIn(f"start-gate: {entry_id} already cancelled", ctx)
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_settled_lines_beside_a_delivery_never_say_reply_with_nothing(self) -> None:
+        # PV3: one notification fires a due entry and two cancelled ones.
+        live = self.store_timed("AT 9:01pm: rebuild your queue")
+        gone = [self.store_timed(f"AT 9:01pm: task {n}") for n in (1, 2)]
+        for entry_id in gone:
+            self.cancel_reason(entry_id)
+        later = self.store_timed("AT 9:30pm: later task")
+        prompt = "\n".join([notification(live)] + [notification(i) for i in gone + [later]])
+        ctx = self.context(self.prompt(prompt, self.evening(21, 2), owner=self.P))
+        self.assertIn(f"Timed instruction {live} is running from the store now", ctx)
+        for entry_id in gone:
+            self.assertIn(f"start-gate: {entry_id} was cancelled.", ctx)
+        self.assertIn(f"start-gate fire {later}", ctx)
+        self.assertNotIn("reply with nothing", ctx)
+
     def test_pending_note_redacts_clock_tokens(self) -> None:
         # S9 (operator Q3): the note carries no clock reading, even from the body.
         entry_id = self.store_timed("AT 9:01pm: rebuild the queue, then at 10:30pm run the belt")

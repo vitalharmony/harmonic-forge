@@ -467,17 +467,23 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
     # Fired ids whose entry is due: the backstop below delivers them, or, when
     # a cancel or another session moves them first, reports where they went.
     fired_due: list[str] = []
+    # Settled-state lines, by index into `contexts`, and the ending each takes
+    # when nothing is delivered beside it: "reply with nothing" would
+    # contradict a delivery in the same context (post-verdict PV3).
+    settled: list[tuple[int, str]] = []
     if envelope == _NOTIFICATION:
         for entry_id in dict.fromkeys(m["id"] for m in _FIRE.finditer(prompt)):
             path = _pending(store) / f"{entry_id}.json"
             entry = _read_entry(path) if path.exists() else None
             if entry is None and (_cancelled(store) / f"{entry_id}.json").exists():
-                contexts.append(f"start-gate: {entry_id} was cancelled; reply with nothing.")
+                settled.append((len(contexts), "; reply with nothing."))
+                contexts.append(f"start-gate: {entry_id} was cancelled")
             elif entry is None:
-                contexts.append(f"start-gate: {entry_id} already delivered; reply with nothing.")
+                settled.append((len(contexts), "; reply with nothing."))
+                contexts.append(f"start-gate: {entry_id} already delivered")
             elif eligible(entry, owner, cwd, proc_root) and not _due(entry, now):
-                contexts.append(waker(entry_id, datetime.fromisoformat(entry["start"]))
-                                + " Then reply with nothing.")
+                settled.append((len(contexts), " Then reply with nothing."))
+                contexts.append(waker(entry_id, datetime.fromisoformat(entry["start"])))
             elif _due(entry, now):
                 fired_due.append(entry_id)
 
@@ -511,14 +517,15 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
     if kind == "timed":
         # A resend of an entry that is already due stores nothing new: the
         # backstop on this prompt delivers that entry (pass-2 survivor S5).
+        # The context naming it waits on the backstop's claim (post-verdict
+        # PV2): it promises a delivery only when one is made.
         resent = next((entry["id"] for entry in pending_entries(store)
                        if entry["text"] == prompt and entry.get("cwd") == cwd
                        and _due(entry, now) and eligible(entry, owner, cwd, proc_root)), None)
         if resent is not None:
             kind = "resent"
-            contexts.append(f"This message repeats timed instruction {resent}, which is due, so "
-                            "nothing new is stored. It runs once, from the store, as delivered "
-                            "below; do not run this message on its own.")
+            resent_at = len(contexts)
+            fired_due.append(resent)
     if kind == "timed":
         try:
             entry_id = store_entry(store, prompt, start, cwd, owner, now, proc_root)
@@ -542,15 +549,24 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
 
     # e. The backstop, on every non-held prompt.
     delivered = _deliver_due(store, now, owner, cwd, proc_root)
+    if kind == "resent":
+        made = any(text.startswith(f"Timed instruction {resent} ") for text in delivered)
+        contexts.insert(resent_at, (f"This message repeats timed instruction {resent}, which is "
+                                    "due, so nothing new is stored. "
+                                    + ("It runs once, from the store, as delivered below; do not "
+                                       "run this message on its own." if made else
+                                       "Do not run this message.")))
     contexts.extend(delivered)
+    for index, ending in settled:
+        contexts[index] += ("." if ending.startswith(";") else "") if delivered else ending
     # A fired id this backstop did not deliver and that is no longer pending
     # lost to a cancel or another delivery: report the winner's state (AC7,
     # pass-2 survivor S8).
     for entry_id in fired_due:
         if (not any(text.startswith(f"Timed instruction {entry_id} ") for text in delivered)
                 and not (_pending(store) / f"{entry_id}.json").exists()):
-            contexts.append(f"start-gate: {entry_id} {_settled_state(store, entry_id)}; "
-                            "reply with nothing.")
+            contexts.append(f"start-gate: {entry_id} {_settled_state(store, entry_id)}"
+                            + ("." if delivered else "; reply with nothing."))
     # f. The pending note (AC8): after the backstop, so an entry delivered on
     # this prompt is not also listed; never on an injected envelope.
     if kind == "untimed" and envelope is None:
