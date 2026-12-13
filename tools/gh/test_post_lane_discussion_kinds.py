@@ -522,6 +522,7 @@ class RoundApprovalTests(unittest.TestCase):
     def _c(cid, kind, sha="21e587db", tier="W"):
         prefix = f"Write tier {tier} throughout.\n\n" if kind == "sweep" else ""
         return {"id": cid, "html_url": f"https://x/issues/1#issuecomment-{cid}",
+                "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z",
                 "body": f"{prefix}b\n\n<!-- l1-post v1; kind={kind}; sha={sha} -->"}
 
     def _check(self, comments, body=None):
@@ -731,6 +732,7 @@ class PostMergeReadonlyClaimTests(unittest.TestCase):
         sha = sha or PostMergeReadonlyClaimTests.FULL
         prefix = f"Write tier {tier} throughout.\n\n" if kind == "sweep" else ""
         return {"id": cid, "html_url": f"https://x/issues/1#issuecomment-{cid}",
+                "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z",
                 "body": f"{prefix}{kind} text\n{extra}\n<!-- l1-post v1; kind={kind}; sha={sha} -->"}
 
     def _drive(self, comments, *, issue=2101, ack=None, first=REFUSAL, body=None):
@@ -801,6 +803,35 @@ class PostMergeReadonlyClaimTests(unittest.TestCase):
         comments = [self._c(1, "ae", sha=earlier, extra=self.CLAIM_LINE), self._c(2, "sweep", sha=earlier),
                     failed, self._c(4, "ready-for-l3", extra=self.CLAIM_LINE)]
         self.assertEqual(authority_kind(comments), "ready-for-l3", "the fixture must be a carry")
+        self._refused(comments)
+
+    def test_a_carried_ready_for_l3_behind_an_ae_decoy_refuses(self):
+        """harmonic-forge#1728 (sticky-wicket PATCH, issuecomment-7660034949,
+        P1): pass-2 survivor #1. The carried ready-for-l3 opens with an
+        indented, digest-valid `kind=ae; sha=HEAD` decoy and carries a claim
+        line; its own footer is `kind=ready-for-l3`, so it is no AE and makes
+        no claim."""
+        import _prod_run  # noqa: PLC0415
+
+        def digest(text):
+            return hashlib.sha256(_prod_run.covered_text(text, None).encode()).hexdigest()
+
+        earlier = "b" * 40
+        fail_text = (f"## Lane 3 Gate Results \u2014 FAIL\n\n**Verdict:** FAIL\n"
+                     f"Head-SHA: `{earlier}`\n\nTCs ran.")
+        failed = {"id": 3, "html_url": "https://x/issues/1#issuecomment-3",
+                  "body": f"{fail_text}\n\n<!-- l1-post v1; kind=gate-result; posted-by=LANE3; "
+                          f"body-sha256={hashlib.sha256(fail_text.encode()).hexdigest()} -->\n"}
+        lead = "    "
+        head = (f"{lead}<!-- l1-post v1; kind=ae; sha={self.FULL}; body-sha256={digest(lead)} -->"
+                f"\n\nReady.\n\n{self.CLAIM_LINE}")
+        ready = {"id": 4, "html_url": "https://x/issues/1#issuecomment-4",
+                 "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z",
+                 "body": f"{head}\n\n<!-- l1-post v1; kind=ready-for-l3; sha={self.FULL}; "
+                         f"body-sha256={digest(head)} -->"}
+        comments = [self._c(1, "ae", sha=earlier), self._c(2, "sweep", sha=earlier), failed, ready]
+        authority, message = P.check_lane3_ready.resolve_gate_authority(comments, self.FULL)
+        self.assertEqual((authority or {}).get("id"), 4, f"the fixture must be a carry: {message}")
         self._refused(comments)
 
     def test_a_newer_ae_at_a_different_sha_refuses(self):

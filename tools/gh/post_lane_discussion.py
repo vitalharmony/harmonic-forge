@@ -625,10 +625,13 @@ def post_merge_readonly_claim(repo: str, issue: int, body: str) -> str | None:
     authority, _message = check_lane3_ready.resolve_gate_authority(comments, sha)
     if authority is None:
         return None
-    kind = check_lane3_ready.FOOTER_KIND.search(authority.get("body", ""))
-    if not kind or kind.group(1).lower() != "ae":
+    # harmonic-forge#1728 (sticky-wicket PATCH, issuecomment-7660034949): a
+    # claim clears a CI refusal, so the authority's kind and sha come from its
+    # OWN footer (`grants`, `_own_sha`), never the first raw match: a carried
+    # ready-for-l3 opening with an indented `kind=ae` decoy is no AE here.
+    if not watch_lane_posts.grants(authority, "l1", "ae"):
         return None
-    if not check_lane3_ready.same_sha(check_lane3_ready.footer_sha(authority), sha):
+    if not check_lane3_ready.same_sha(check_lane3_ready._own_sha(authority), sha):
         return None
     lines = merged_readonly_lines(authority.get("body", ""))
     if len(lines) != 1:

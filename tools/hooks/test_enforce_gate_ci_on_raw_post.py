@@ -280,6 +280,8 @@ def _c(comment_id: int, kind: str, sha: str = SHA, extra: str = "") -> dict:
         "id": comment_id,
         "body": f"{prefix}{extra}body\n\n<!-- l1-post v1; kind={kind}; sha={sha} -->",
         "html_url": f"https://github.com/vitalharmony/hrse/issues/999#issuecomment-{comment_id}",
+        # harmonic-forge#1728: an admitted AE/sweep must `grants` (unedited).
+        "created_at": "2026-08-15T09:00:00Z", "updated_at": "2026-08-15T09:00:00Z",
     }
 
 
