@@ -324,3 +324,15 @@ points R-0341 at its Mechanism text instead of the stale "below". Grammar a sess
 the line, so it stays always-loaded; the mechanism text it points at is in
 rules/lane-tooling-reference.md and returned by grant_reference.py.
 """
+
+[[increase]]
+date = "2026-12-12"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 440
+why = """
+Cumulative since the last baseline: 282 (entry above) plus harmonic-forge#1891 (158): R-0375 names
+Lane 1 inbound exactly as discover_queue queues it (plan, spec, a gate result neither PASS nor
+BLOCKED, a sticky-wicket trigger, Lane 2's completion and blocked, deferral-trigger) as re-offered
+by the belt, and its comment-watch sentence says Lane 1 handles every owed kind its queue does not
+carry. EOQ behavior a lane applies to a belt line the moment it arrives, so it stays always-loaded.
+"""

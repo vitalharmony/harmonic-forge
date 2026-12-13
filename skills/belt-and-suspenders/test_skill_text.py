@@ -306,8 +306,10 @@ class TestSkillIsTheShortProcedure(unittest.TestCase):
     def _text(self) -> str:
         return SKILL.read_text(encoding="utf-8")
 
-    def test_skill_is_at_most_30_lines(self):
-        self.assertLessEqual(len(self._text().splitlines()), 30)
+    def test_skill_is_at_most_32_lines(self):
+        # harmonic-forge#1891: raised from 30 to 32 for AC3's two new rows
+        # (operator Q2, 2026-12-12).
+        self.assertLessEqual(len(self._text().splitlines()), 32)
 
     def test_skill_runs_belt_plan(self):
         self.assertIn("python3 ~/harmonic-forge/tools/lane/belt_plan.py", self._text())

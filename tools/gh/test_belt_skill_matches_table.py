@@ -276,6 +276,8 @@ class ObligationsTableMatchesOwesTests(unittest.TestCase):
         ("l1", "sticky-wicket"): "sticky_receipt.py record",
         ("l1", "sticky-wicket-xf"): "build_cross_family_brief.py --sticky",
         ("l1", "handoff"): "R-0352 deferral",
+        ("l1", "review"): "review it per R-0217",  # harmonic-forge#1891
+        ("l1", "unblock"): "clear the blocker",  # harmonic-forge#1891
     }
     _FULL_ROW_RE = re.compile(r"^\s*\|\s*(l[123])\s*\|\s*`([\w-]+)`\s*\|(.*)\|\s*$", re.MULTILINE)
 

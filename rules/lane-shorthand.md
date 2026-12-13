@@ -175,10 +175,12 @@ A deferred `queued-for-<lane>` line on another issue is an open task entry
 (as R-0376's recovery is) for the finish line. The belt re-offers it to a new
 session at once, else every 4 hours if unchanged, and retracts it
 (`left-queue-for-<lane>`) once it clears. That holds for Lane 2/3 inbound,
-whose markers Lane 1 posts. It does not hold for Lane 1's own waits (R-0376),
+whose markers Lane 1 posts, and for Lane 1 inbound: plan, spec, a gate
+result neither PASS nor BLOCKED, a sticky-wicket trigger, Lane 2's
+completion and blocked, and `deferral-trigger`. It does not hold for Lane 1's own waits (R-0376),
 nor for a same-issue event. A comment-watch line is emitted once against a
 persistent watermark, so a lane handles one carrying owed work as it does
-today: for Lane 1, every owed kind except `plan` and `spec`; for Lane 2, the
+today: for Lane 1, every owed kind its queue does not carry; for Lane 2, the
 Plan-First ratification `discussion`.
 <!-- /R-0375 -->
 <!-- R-0409 -->

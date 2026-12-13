@@ -559,6 +559,25 @@ def _is_l2_finding(lane: str, detail: str) -> bool:
     return lane == "l2" and (detail == "finding" or _L2_FINDING_RE.match(detail) is not None)
 
 
+#: harmonic-forge#1891: the Lane 2 status kinds Lane 1's queue carries.
+_L2_STATUS_KINDS = ("completion", "blocked")
+
+
+def _ends_l2_status(poster: str, kind: str, body: str) -> bool:
+    """harmonic-forge#1891 preclose pass 1 survivor 1: does a comment after a
+    queued Lane 2 `completion` or `blocked` end it on Lane 1's queue? Yes for
+    a Lane 1 post (stamped `posted-by=LANE1`, or any non-`discussion` kind
+    `_classify` reads as `l1`, such as an unlaned `ready-for-l3`) and for a
+    newer Lane 1 queue item, which replaces it. No for a `discussion` from
+    Lane 2, Lane 3 or an unlaned session: the completion is still owed."""
+    if _stamped_lane1(body) or (poster == "l1" and kind != "discussion"):
+        return True
+    if _is_gate_report(kind, body):
+        return True
+    return kind in QUEUE_KINDS["l1"] and (
+        poster in QUEUE_POSTERS["l1"] or kind in QUEUE_ANY_POSTER_KINDS["l1"])
+
+
 def _is_l2_completion(lane: str, detail: str) -> bool:
     """The `completion`-kind analogue of `_is_l2_finding` above, for
     harmonic-forge#583 AC4's branch-ahead-without-completion check."""
@@ -622,7 +641,13 @@ QUEUE_KINDS = {
     #
     # harmonic-forge#1099: `gate-result` too, from any poster
     # (`QUEUE_ANY_POSTER_KINDS`), and only a non-PASS, non-BLOCKED one.
-    "l1": ("plan", "spec", "gate-result"),
+    #
+    # harmonic-forge#1891: Lane 2's `completion` and `blocked` too. Their only
+    # channel was a one-shot comment-watch line, so one printed where no
+    # session read it (hrse#2915: a dying window's last poll; hrse#1810: a
+    # re-scoped belt) was never offered again. As queue kinds they are
+    # re-offered by `OfferState` and retracted by Lane 1's next post.
+    "l1": ("plan", "spec", "gate-result", "completion", "blocked"),
 }
 
 #: WHO must have posted the marker for it to queue work TO a lane.
@@ -699,7 +724,9 @@ OWES: dict[str, dict[str, str]] = {
     "l3": {"ready-for-l3": "spec", "sweep": "gate", "ae-and-sweep": "gate",
            "ae": "sweep-missing"},
     "l2": {"handoff": "implement", "rework": "fix"},
-    "l1": {"plan": "plan-review", "spec": "spec-review", "gate-result": "fail-review"},
+    "l1": {"plan": "plan-review", "spec": "spec-review", "gate-result": "fail-review",
+           # harmonic-forge#1891: Lane 2's completion and blocked posts.
+           "completion": "review", "blocked": "unblock"},
 }
 #: The one value a Lane 2 `handoff` renders instead of `OWES["l2"]["handoff"]`.
 PLAN_FIRST_OWES = "plan"
@@ -1480,7 +1507,9 @@ def read_queue_candidates(
     kind-less design's measured ~200-calls/tick risk. No GitHub call on
     this side, still: `discover_queue`'s own per-issue re-check against the
     live comment thread is what actually decides membership."""
-    return belt_candidates.read_candidates(
+    #: harmonic-forge#1891 post-verdict R3: Lane 1 reads `repos` twice below.
+    repos = list(repos)
+    pairs = belt_candidates.read_candidates(
         repos, lane,
         queue_kinds=QUEUE_KINDS, queue_posters=QUEUE_POSTERS,
         any_poster_kinds=QUEUE_ANY_POSTER_KINDS,
@@ -1491,6 +1520,22 @@ def read_queue_candidates(
         #: docstring on why the default is off).
         prune=True,
     )
+    if lane == "l1":
+        #: harmonic-forge#1891 (Q13): the store keeps one entry per issue, so a
+        #: `discussion` from Lane 2, Lane 3 or an unlaned session overwrites a
+        #: queued Lane 2 `completion` or `blocked`. Such a discussion never ends
+        #: either one (`_ends_l2_status`), so it must not end Lane 1's candidacy
+        #: here: the pair stays a candidate and `discover_queue` decides from
+        #: the thread. A Lane 1 discussion still ends it. Every discussion stays
+        #: recorded for the comment watch (harmonic-forge#1516) and
+        #: `_offer_superseded` (harmonic-forge#1141).
+        pairs |= belt_candidates.read_candidates(
+            repos, lane,
+            queue_kinds={lane: ("discussion",)},
+            queue_posters={lane: ("l2", "l3", "unknown")},
+            now=now, base_dir=base_dir, prune=False,
+        )
+    return pairs
 
 
 def read_watched_discussion_candidates(
@@ -1524,6 +1569,7 @@ def read_watched_discussion_candidates(
         queue_posters={"watch": tuple(sorted(watch))},
         max_age_days=_WATERMARK_STALE_HOURS / 24,
         now=now, base_dir=base_dir, prune=False, posted_at_out=posted_at,
+        honor_closed=False,
     )
     return posted_at
 
@@ -2072,6 +2118,15 @@ def discover_queue(repo: str, lane: str,
             # "not a regression" -- true only while nothing diffed this
             # function's result against a previous cycle, which #596 changed.
             classified = _classify(comment.get("body", ""))
+            if (lane == "l1" and classified is not None and last_kind is not None
+                    and last_kind[0] == "l2" and last_kind[1] in _L2_STATUS_KINDS
+                    and not _ends_l2_status(*classified, comment.get("body", ""))):
+                # harmonic-forge#1891 preclose pass 1 survivor 1: a queued Lane 2
+                # completion or blocked is skipped past like a finding, so a later
+                # non-queue post from Lane 2, Lane 3 or an unlaned session (a
+                # `discussion`) never retracts or hides it. Only Lane 1's post,
+                # or a newer Lane 1 queue item, ends it.
+                continue
             # F1099 preclose pass 2 survivor 2: a gate report is never skipped
             # as a Lane 2 finding, whatever its footer kind says.
             if classified is not None and (not _is_l2_finding(*classified)
@@ -2126,6 +2181,14 @@ def discover_queue(repo: str, lane: str,
                 queued[issue] = f"gate-result owes={sticky}"
                 if marker_ids is not None:
                     marker_ids[issue] = newest_id
+            continue
+        if sticky and kind in ("completion", "blocked"):
+            # harmonic-forge#1891: an uncovered sticky-wicket trigger wins over
+            # a newest Lane 2 completion or blocked, as it did before those
+            # were queue kinds -- the trigger is owed first and never hidden.
+            queued[issue] = f"gate-result owes={sticky}"
+            if marker_ids is not None:
+                marker_ids[issue] = newest_id
             continue
         owes = (sticky if kind == "gate-result" and sticky
                 else _queue_owes(lane, kind, last_body))

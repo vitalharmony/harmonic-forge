@@ -221,6 +221,7 @@ def read_candidates(
     base_dir: Path | None = None,
     prune: bool = False,
     posted_at_out: dict[tuple[str, int], datetime] | None = None,
+    honor_closed: bool = True,
 ) -> set[tuple[str, int]]:
     """`(repo, issue)` pairs recorded recently whose newest entry is
     queue-eligible FOR `lane` (AC2') -- `kind` is one of `queue_kinds[lane]`
@@ -253,7 +254,12 @@ def read_candidates(
     `posted_at_out` (harmonic-forge#1516): when given, each returned pair is also
     recorded in it with its entry's `posted_at`, so a caller that must read from
     the recorded post (the comment watch) needs no second reader of the file
-    format. The returned set is unchanged."""
+    format. The returned set is unchanged.
+
+    `honor_closed=False` (harmonic-forge#1891 post-verdict R1): the `closed_at`
+    mark is the queue's retirement (harmonic-forge#854), so only a queue reader
+    skips on it. The comment watch reads a recorded post whatever the issue's
+    state, so a queue scan's mark never hides a post from it."""
     base = base_dir or DEFAULT_CANDIDATES_DIR
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(days=max_age_days)
@@ -282,7 +288,7 @@ def read_candidates(
             if prune:
                 _prune_if_stale(base, path, cutoff)
             continue
-        if _recently_closed(entry, now):
+        if honor_closed and _recently_closed(entry, now):
             # harmonic-forge#854: retired by `retire_candidate` because the
             # issue was closed. Skipped for CLOSED_RECHECK, then offered again
             # so its state is re-read (a reopen with no new post is not lost);
