@@ -2083,14 +2083,15 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
 
     RETRACTED = f"{REPO}#{N} left-queue-for-l1"
 
-    def _queue(self, comments, now_ts=T0, session=SESSION):
+    def _queue(self, comments, now_ts=T0, session=SESSION, pairs=None):
         offers = watch_lane_posts.OfferState(self.dir / "offered.json", now=now_ts)
         self.err = io.StringIO()
         with patch("watch_lane_posts._fetch_all_comments", return_value=comments), \
              patch("watch_lane_posts._issue_meta", return_value=("open", set(), None)), \
              contextlib.redirect_stderr(self.err):
             _, lines, _ = watch_lane_posts.queue_cycle(
-                [self.REPO], "l1", {}, "t", candidate_pairs={(self.REPO, self.N)},
+                [self.REPO], "l1", {}, "t",
+                candidate_pairs={(self.REPO, self.N)} if pairs is None else pairs,
                 offers=offers, session=session, now_ts=now_ts)
         with contextlib.redirect_stdout(io.StringIO()):
             watch_lane_posts.deliver_queue_lines(lines, offers)
@@ -2219,6 +2220,64 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
                     self._queue([self.c(1, body)]),
                     [f"{self.REPO}#{self.N} queued-for-l1 kind=gate-result "
                      f"owes={watch_lane_posts.STICKY_OWES}"])
+
+    def _post_discussion(self, lane, body):
+        """`post_lane_discussion.main()`'s own record path, posting `body` as
+        a `discussion` under `LANE=lane`, with the store at this test's temp
+        dir and nothing reaching GitHub or `~/.claude/state`."""
+        import post_lane_discussion as P
+        path = self.dir / "body.md"
+        path.write_text(body)
+        argv = ["post_lane_discussion.py", "--repo", self.REPO, "--issue", str(self.N),
+                "--file", str(path), "--kind", "discussion"]
+        with patch.object(sys, "argv", argv), \
+             patch.dict("os.environ", {"LANE": lane}), \
+             patch.object(P, "belt_candidates", belt_candidates), \
+             patch.object(P, "_afk_toggle", None), \
+             patch.object(P, "apply_project_identity"), \
+             patch.object(P, "issue_labels", return_value=set()), \
+             patch.object(P, "comment_body", return_value=("https://example/1", 1)), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            P.main()
+
+    def test_store_keeps_completion_after_a_lane3_discussion(self):
+        """Preclose pass 2 survivor 1: the candidate store, not only the
+        thread, keeps the completion queued after a Lane 3 discussion, so a
+        new session with no worktree candidate is still offered it."""
+        store = self.dir / "candidates"
+        belt_candidates.record_candidate(self.REPO, self.N, "completion", "l2", base_dir=store)
+        self._post_discussion("3", "A note.\n")
+        pairs = watch_lane_posts.read_queue_candidates([self.REPO], "l1", base_dir=store)
+        self.assertEqual(pairs, {(self.REPO, self.N)})
+        thread = [self.c(1, self.L2D_2), self.c(2, self.L3_DISCUSSION)]
+        self.assertEqual(self._queue(thread, session=(9999, 1), pairs=pairs), [self.LINE])
+
+    def test_store_lane1_discussion_still_evicts_the_completion(self):
+        """The inverse: a Lane 1 discussion ends the item, in the store too."""
+        store = self.dir / "candidates"
+        belt_candidates.record_candidate(self.REPO, self.N, "completion", "l2", base_dir=store)
+        self._post_discussion("1", "Noted.\n")
+        pairs = watch_lane_posts.read_queue_candidates([self.REPO], "l1", base_dir=store)
+        self.assertEqual(pairs, set())
+        thread = [self.c(1, self.L2D_2), self.c(2, self.L1_DISCUSSION)]
+        self.assertEqual(self._queue(thread, session=(9999, 1), pairs=pairs), [])
+
+    def test_completion_then_discussion_footered_lane3_fail_queues_fail_review(self):
+        """Preclose pass 2 survivor 2(a): a Lane 3 FAIL gate report posted as
+        `kind=discussion` ends the completion and queues its own review."""
+        fail = ("## Lane 3 Gate Results — H2915 — FAIL\n\n**Verdict:** FAIL\n\n"
+                + _m1891("discussion", "LANE3"))
+        self.assertEqual(
+            self._queue([self.c(1, self.L2D_2), self.c(2, fail)]),
+            [f"{self.REPO}#{self.N} queued-for-l1 kind=gate-result owes=fail-review"])
+
+    def test_completion_then_lane3_spec_queues_spec_review(self):
+        """Preclose pass 2 survivor 2(b): a newer Lane 1 queue item, a Lane 3
+        spec, replaces the completion."""
+        spec = "## Lane 3 Test Spec — H2915\n\n" + _m1891("spec", "LANE3")
+        self.assertEqual(
+            self._queue([self.c(1, self.L2D_2), self.c(2, spec)]),
+            [f"{self.REPO}#{self.N} queued-for-l1 kind=spec owes=spec-review"])
 
 
 class Lane1InboundQueueTests(unittest.TestCase):
