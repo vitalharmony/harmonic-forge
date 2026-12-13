@@ -88,18 +88,6 @@ count = 1
 
 [[finding]]
 rule = "forge-root"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"Run `python3 ~/harmonic-forge/tools/lane/belt_plan.py` for the right command.\")"
-count = 1
-
-[[finding]]
-rule = "forge-root"
-path = "tools/gh/watch_lane_posts.py"
-text = "f\"~/harmonic-forge is {behind} commit(s) behind origin/main \""
-count = 1
-
-[[finding]]
-rule = "forge-root"
 path = "tools/gh/wrapper_parity.py"
 text = "return os.environ.get(\"HARMONIC_FORGE_ROOT\") or str(Path.home() / \"harmonic-forge\")"
 count = 1
@@ -712,30 +700,6 @@ count = 1
 
 [[finding]]
 rule = "import"
-path = "tools/gh/watch_lane_posts.py"
-text = "tools/gh/belt_batch_view.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/gh/watch_lane_posts.py"
-text = "tools/gh/belt_candidates.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/gh/watch_lane_posts.py"
-text = "tools/gh/belt_mechanics.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/gh/watch_lane_posts.py"
-text = "tools/lane/belt_heartbeat.py"
-count = 1
-
-[[finding]]
-rule = "import"
 path = "tools/hooks/batch_auth.py"
 text = "tools/telemetry/archive.py"
 count = 1
@@ -978,36 +942,6 @@ count = 1
 rule = "org"
 path = "tools/gh/repo_hygiene.py"
 text = "help=\"also audit every vitalharmony repo in \""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"1\": [\"--all-worktrees\", \"--account-repos\", \"vitalharmony,harmonicarchitect\","
-count = 2
-
-[[finding]]
-rule = "org"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"2\": [\"--all-worktrees\", \"--account-repos\", \"vitalharmony,harmonicarchitect\","
-count = 2
-
-[[finding]]
-rule = "org"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"3\": [\"--queue-for\", \"l3\", \"--account-repos\", \"vitalharmony,harmonicarchitect\","
-count = 2
-
-[[finding]]
-rule = "org"
-path = "tools/gh/watch_lane_posts.py"
-text = "_ACCOUNT = \"vitalharmony\""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/gh/watch_lane_posts.py"
-text = "if p.onboarded and p.repo and (p.account or \"vitalharmony\") in accounts]"
 count = 1
 
 [[finding]]
@@ -1464,42 +1398,6 @@ count = 1
 rule = "project-name"
 path = "tools/gh/sticky_receipt.py"
 text = "\"verdict, then:\\n python3 ~/harmonic-forge/tools/gh/sticky_receipt.py record \""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"--queue-for scans. Repeatable: a lane carries work in hrse \""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"AND harmonic-forge, and a belt that scans one of them is a \""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"Run `python3 ~/harmonic-forge/tools/lane/belt_plan.py` for the right command.\")"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"hrse and harmonic-forge, and naming them makes the command \""
-count = 2
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/watch_lane_posts.py"
-text = "BELT_LOCK_DIR = Path.home() / \".cache\" / \"harmonic-forge\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/watch_lane_posts.py"
-text = "f\"~/harmonic-forge is {behind} commit(s) behind origin/main \""
 count = 1
 
 [[finding]]
@@ -2010,12 +1908,6 @@ count = 1
 rule = "projects-root"
 path = "tools/gh/l1_tools_env.sh"
 text = "local wt_root=\"${L1_TOOLS_WORKTREE_ROOT:-$HOME/Harmonic_Projects/.worktrees}\""
-count = 1
-
-[[finding]]
-rule = "projects-root"
-path = "tools/gh/watch_lane_posts.py"
-text = "\"ephemeral ~/Harmonic_Projects/.worktrees/<repo>-<issue>-impl worktree is created or \""
 count = 1
 
 [[finding]]

@@ -7,6 +7,7 @@ globs = [
     # belt
     "tools/gh/belt_*",
     "tools/lane/belt_*",
+    "tools/gh/watch_lane_posts.py",
     # memory and telemetry
     "tools/memory/*",
     "tools/telemetry/*",

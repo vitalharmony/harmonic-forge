@@ -74,7 +74,7 @@ def rework_kind(body: str) -> str | None:
     (`watch_lane_posts._own_marker`), or None. One reader, so a quoted, fenced
     or indented copy can never set the rework kind while the classifier reads
     another footer."""
-    import watch_lane_posts as belt  # noqa: PLC0415 -- imports this module; deferred to break the cycle
+    import lane_comment_grammar as belt  # noqa: PLC0415 -- deferred: loaded only when a body is read
 
     marker = belt._own_marker(body or "")
     found = _REWORK_KIND.search(marker) if marker else None
@@ -90,7 +90,7 @@ def _counted_rework(classified: tuple[str, str] | None, body: str) -> bool:
     if classified == ("l1", "rework"):
         return rework_kind(body) not in NOT_A_ROUND
     if classified is None:
-        import watch_lane_posts as belt  # noqa: PLC0415 -- deferred, as above
+        import lane_comment_grammar as belt  # noqa: PLC0415 -- deferred, as above
 
         if belt._own_marker(body or "") is not None:
             return False
@@ -165,7 +165,7 @@ def parse_pages(text: str) -> list[dict]:
 def gate_results(comments: list[dict]) -> list[tuple[int, bool]]:
     """`(comment id, is_pass)` for every Lane 3 gate result, oldest first."""
     import gate_ci  # noqa: PLC0415
-    import watch_lane_posts as belt  # noqa: PLC0415
+    import lane_comment_grammar as belt  # noqa: PLC0415
 
     found = []
     for comment in comments:
@@ -183,7 +183,7 @@ def gate_details(comments: list[dict]) -> list[tuple[int, str | None, str | None
     The same classification as `gate_results`; `verdict` is `gate_ci.verdict_of`
     and the SHA is `gate_ci.gated_sha` (None when the report names none)."""
     import gate_ci  # noqa: PLC0415
-    import watch_lane_posts as belt  # noqa: PLC0415
+    import lane_comment_grammar as belt  # noqa: PLC0415
 
     found = []
     for comment in comments:
@@ -201,7 +201,7 @@ def rounds(comments: list[dict]) -> list[tuple[int, bool, str]]:
     (kind `rework`, a declined completion); a rework that answers the non-PASS
     gate result immediately before it attaches to that round and adds none."""
     import gate_ci  # noqa: PLC0415
-    import watch_lane_posts as belt  # noqa: PLC0415
+    import lane_comment_grammar as belt  # noqa: PLC0415
 
     found: list[tuple[int, bool, str]] = []
     answered = False
@@ -234,7 +234,7 @@ def _open_rounds(comments: list[dict], through: int | None) -> tuple[list[int], 
     if tail and tail[-1][2] == "gate":
         newest = tail[-1][0]
         later = [c for c in comments if int(c["id"]) > newest]
-        import watch_lane_posts as belt  # noqa: PLC0415
+        import lane_comment_grammar as belt  # noqa: PLC0415
         unanswered = not any(_counted_rework(belt._classify(c.get("body") or ""), c.get("body") or "")
                              for c in later)
     return [entry[0] for entry in tail], unanswered

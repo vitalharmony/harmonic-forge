@@ -104,12 +104,12 @@ class GateReportReachesLane1Tests(unittest.TestCase):
 
 
 class UnguardedImportTests(unittest.TestCase):
-    def test_a_missing_watch_lane_posts_fails_the_import_loudly(self) -> None:
+    def test_a_missing_lane_comment_grammar_fails_the_import_loudly(self) -> None:
         """harmonic-forge#1103 preclose pass 2 (R-0381): no optional guard."""
         import importlib
         saved = sys.modules.pop("post_lane_discussion")
         try:
-            with unittest.mock.patch.dict(sys.modules, {"watch_lane_posts": None}):
+            with unittest.mock.patch.dict(sys.modules, {"lane_comment_grammar": None}):
                 with self.assertRaises(ImportError):
                     importlib.import_module("post_lane_discussion")
         finally:

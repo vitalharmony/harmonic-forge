@@ -229,7 +229,7 @@ class CarryForwardValidateTests(_Fixture):
 
     def test_unreadable_comments_is_a_retry_refusal(self):
         """F1036 epoch 2 survivor 1: a failed read is a retry, never 'not covered'."""
-        with mock.patch.object(watch, "_fetch_all_comments", return_value=None):
+        with mock.patch("issue_thread.comments", return_value=None):
             self.assertRefused(cf.validate(REPO, ISSUE, PASS_ID, self.from_sha, self.rebase(), BRANCH,
                                            fake_ci(), stub_git(), cwd=self.repo, labels=self.labels,
                                            excluded=set()), "(retry)", wait=True)
@@ -723,12 +723,12 @@ class SecondRebaseTests(unittest.TestCase):
     GATED, FIRST, SECOND = "1" * 40, "2" * 40, "3" * 40
 
     def marker(self, *bodies):
-        w = lane1_rebase._watch()
+        w = lane1_rebase._thread()
         # harmonic-forge#1694 reforge: a fetched comment carries an id and both
         # timestamps, which `watch_lane_posts.grants` requires of a PASS.
         comments = [{"id": 100 + n, "body": b, "created_at": "2026-11-30T00:00:00Z",
                      "updated_at": "2026-11-30T00:00:00Z"} for n, b in enumerate(bodies)]
-        with mock.patch.object(w, "_fetch_all_comments", return_value=comments), \
+        with mock.patch.object(w, "comments", return_value=comments), \
                 mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
             return lane1_rebase.newest_lane_marker("/x", 7)
 
@@ -766,12 +766,12 @@ class SecondRebaseTests(unittest.TestCase):
 
     def test_preconditions_accept_the_carried_head(self):
         bodies = [self.L2D, gate_body("PASS", self.GATED), cf_body(self.FIRST, self.GATED)]
-        w = lane1_rebase._watch()
+        w = lane1_rebase._thread()
         # harmonic-forge#1694 reforge: a fetched comment carries an id and both
         # timestamps, which `watch_lane_posts.grants` requires of a PASS.
         comments = [{"id": 100 + n, "body": b, "created_at": "2026-11-30T00:00:00Z",
                      "updated_at": "2026-11-30T00:00:00Z"} for n, b in enumerate(bodies)]
-        with mock.patch.object(w, "_fetch_all_comments", return_value=comments), \
+        with mock.patch.object(w, "comments", return_value=comments), \
                 mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"), \
                 mock.patch.object(lane1_rebase, "issue_labels", return_value={"bug"}), \
                 mock.patch.object(lane1_rebase, "lane3_open_on", return_value=None):
