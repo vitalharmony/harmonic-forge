@@ -29,17 +29,19 @@ one malformed key never ends a belt tick.
 
 A core module: filing and posting are core, and core never imports an
 operator-side file (harmonic-forge#1523), so the store lives here rather than
-in `belt_candidates.py`, which imports `REAL_CANDIDATES_DIR` and
-`TESTING_ENV` from this module (operator to core). `_candidate_path`,
-`_store_lock` and `_replace` are that module's helpers, copied unchanged.
+in `belt_candidates.py`, which imports `REAL_CANDIDATES_DIR`,
+`TESTING_ENV`, `_candidate_path`, `_store_lock`, `_replace`,
+`_refuses_real_store` and `_refused` from this module (operator to core):
+`belt_candidates` imports these helpers from here, so both stores share one
+definition of each (harmonic-forge#1574).
 
 **Every mutation takes `_store_lock` of the deferrals directory**:
 `record_deferral`, `discharge_deferral`. A new mutation
 site must take the lock too and join this list.
 
 **A test never writes the operator's real store** (harmonic-forge#865):
-`_refuses_real_store` is `belt_candidates`' detector, applied to the same
-real candidates directory. `tools/run_tests.py`'s
+`_refuses_real_store` is the one detector for both stores; `belt_candidates`
+imports it from here, applied to the same real candidates directory. `tools/run_tests.py`'s
 `redirected_belt_candidates_dir` rebinds this module's
 `DEFAULT_CANDIDATES_DIR` alongside `belt_candidates`'.
 """

@@ -412,5 +412,25 @@ class DeferralStoreTests(unittest.TestCase):
         self.assertFalse(ds.discharge_deferral(self.REPO, 5, "closed", base_dir=self.base))
 
 
+class SharedStoreHelperTests(unittest.TestCase):
+    """harmonic-forge#1574 AC1: `belt_candidates` defines none of the store
+    helpers or the #865 guard; each is `deferral_store`'s own object."""
+
+    def test__candidate_path_is_deferral_stores(self):
+        self.assertIs(getattr(bc, "_candidate_path"), getattr(ds, "_candidate_path"))
+
+    def test__store_lock_is_deferral_stores(self):
+        self.assertIs(getattr(bc, "_store_lock"), getattr(ds, "_store_lock"))
+
+    def test__replace_is_deferral_stores(self):
+        self.assertIs(getattr(bc, "_replace"), getattr(ds, "_replace"))
+
+    def test__refuses_real_store_is_deferral_stores(self):
+        self.assertIs(getattr(bc, "_refuses_real_store"), getattr(ds, "_refuses_real_store"))
+
+    def test__refused_is_deferral_stores(self):
+        self.assertIs(getattr(bc, "_refused"), getattr(ds, "_refused"))
+
+
 if __name__ == "__main__":
     unittest.main()

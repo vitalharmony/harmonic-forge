@@ -25,8 +25,10 @@ marker is ever written calls `record_candidate` on every successful post:
 (harmonic-forge#1564), in the core module `deferral_store.py`. Filing and
 posting are core and never import this operator-side file (harmonic-forge
 #1523), so the store's writers and reader import that module instead; this
-one imports from it the real-store literal and the test marker, so the two
-stores' guards share one definition of each.
+one imports from it the real-store literal, the test marker, the store
+helpers (`_candidate_path`, `_store_lock`, `_replace`) and the #865 guard
+(`_refuses_real_store`, `_refused`), so the two stores share one definition
+of each (harmonic-forge#1574).
 
 **Every mutation of the store happens under `_store_lock`** (harmonic-forge
 #854). The sites are three: `record_candidate`'s write, `retire_candidate`'s
@@ -77,10 +79,7 @@ scratch dir instead of the operator's real state. F706's focused
 """
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import json
-import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -94,31 +93,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 #: here; every test passes `base_dir` instead (AC4'). The literal lives in
 #: `deferral_store.py` (harmonic-forge#1564), so the guard's notion of "the
 #: real store" is one literal for both stores.
-from deferral_store import REAL_CANDIDATES_DIR, TESTING_ENV  # noqa: E402
+#: The store helpers and the #865 guard are imported too, so both stores share
+#: one definition of each (harmonic-forge#1574).
+from deferral_store import (  # noqa: E402
+    REAL_CANDIDATES_DIR, TESTING_ENV, _candidate_path, _refused,
+    _refuses_real_store, _replace, _store_lock,
+)
 #: The default every writer and the reader use; `tools/run_tests.py`
 #: redirects by rebinding this name (and `deferral_store`'s).
 DEFAULT_CANDIDATES_DIR = REAL_CANDIDATES_DIR
-
-
-def _refuses_real_store(base: Path) -> bool:
-    """Whether a mutation of `base` must be refused because this is a test
-    process and `base` is the operator's real store (harmonic-forge#865).
-
-    In-process, `unittest` being imported marks a test (no production writer
-    imports it); a writer a test launched as a subprocess has its own
-    `sys.modules`, so it is marked by the inherited `HARMONIC_FORGE_TESTING=1`."""
-    under_test = "unittest" in sys.modules or os.environ.get(TESTING_ENV) == "1"
-    if not under_test:
-        return False
-    try:
-        return Path(base).resolve() == REAL_CANDIDATES_DIR.resolve()
-    except OSError:
-        return True  # cannot tell: refuse, never write the real store from a test
-
-
-def _refused(action: str) -> None:
-    print(f"[belt-candidates] test process: not {action} the real candidate store "
-          "(pass base_dir) -- harmonic-forge#865", file=sys.stderr)
 
 #: Same value the pre-rescope design used, preserved rather than
 #: re-litigated -- 14 days safely spans a long weekend without an entry
@@ -131,17 +114,6 @@ DEFAULT_MAX_AGE_DAYS = 14
 #: closed is re-marked (the stamp refreshed), so a closed issue costs at most
 #: one issue read per window.
 CLOSED_RECHECK = timedelta(hours=1)
-
-
-def _candidate_path(base_dir: Path, repo: str, issue: int) -> Path:
-    """`candidates/<owner>__<repo>__<issue>.json` (AC3'). `/` cannot survive
-    into a filename, so it is replaced rather than left to fail `mkdir`."""
-    owner, _, name = repo.partition("/")
-    if not name:
-        owner, name = "unknown", repo
-    safe_owner = owner.replace("/", "_") or "unknown"
-    safe_name = name.replace("/", "_") or "unknown"
-    return base_dir / f"{safe_owner}__{safe_name}__{issue}.json"
 
 
 def record_candidate(
@@ -182,27 +154,6 @@ def record_candidate(
     except OSError as exc:
         print(f"[belt-candidates] record failed (non-fatal): {exc}",
               file=sys.stderr)
-
-
-@contextlib.contextmanager
-def _store_lock(base: Path):
-    """An exclusive lock over the candidate store's writers (harmonic-forge#854
-    preclose). `retire_candidate` reads an entry and rewrites it; holding this
-    lock across both steps, and across every `record_candidate` write, means a
-    fresh post can never land between them and be overwritten."""
-    base.mkdir(parents=True, exist_ok=True)
-    with open(base / ".lock", "a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
-def _replace(path: Path, entry: dict) -> None:
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(entry), encoding="utf-8")
-    os.replace(tmp, path)
 
 
 def _parse_iso(stamp: str) -> datetime:
