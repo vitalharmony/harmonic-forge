@@ -940,21 +940,23 @@ class TestF529UnresolvedCwdFailsLoud(_BashWriteSurface):
     """harmonic-forge#529, ratified — fail loud, not open.
 
     When the guard cannot follow a directory change, a relative write target
-    lands somewhere unknown. Since harmonic-forge#1292 that refusal is the
-    command lint's (`tools/precheck/lint.py` rule 1; its parity tests are
-    `tools/precheck/test_lint.py` Rule1Parity). This hook keeps only the
-    negatives below and no longer cites harmonic-forge#529.
+    lands somewhere unknown. Resolving it against a directory the command has
+    already left is a guess, and the guess permits the write.
     """
 
-    def test_unresolved_cwd_is_owned_by_lint(self):
-        for command in ('cd "$x"; echo y > rel', 'cd "$D" && cat > out.txt',
-                        'bash -c "cd /tmp/x && cat > out.txt"'):
-            with self.subTest(command=command):
-                result = m.decision(command, self.lane2)
-                reason = result.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
-                self.assertNotIn("harmonic-forge#529", reason)
-                self.assertNotIn("cannot resolve statically", reason)
-        self.assertFalse(hasattr(m, "unresolved_cwd_denial"))
+    def test_relative_write_after_a_variable_cd_is_denied(self):
+        # harmonic-forge#1116: a same-command literal assignment now resolves,
+        # so the variable here is the outer shell's, which stays unknown.
+        self.assertTrue(self.denied('cd "$D" && cat > out.txt'))
+
+    def test_relative_write_in_a_loop_body_is_denied(self):
+        self.assertTrue(self.denied(
+            'for d in /tmp/a /tmp/b; do cd "$d" && cat > out.txt; done'))
+
+    def test_relative_write_inside_a_nested_shell_cd_is_denied(self):
+        """The nested script is ONE token to the outer pass, so its redirect is
+        never a separate token and nothing was there to check."""
+        self.assertTrue(self.denied('bash -c "cd /tmp/x && cat > out.txt"'))
 
     def test_absolute_targets_survive_an_unresolved_change(self):
         """The required negative. An unresolved directory says nothing about a
@@ -1079,6 +1081,14 @@ class _F1116Fixture(unittest.TestCase):
     def assertAllowed(self, command: str) -> None:
         self.assertIsNone(self.reason(command), command)
 
+    def assertUnresolved(self, command: str, variable: str | None = None) -> None:
+        reason = self.reason(command)
+        self.assertIsNotNone(reason, command)
+        self.assertIn("cannot resolve statically", reason)
+        if variable is not None:
+            self.assertIn(f"`${variable}`", reason)
+            self.assertIn("Pass an absolute path for the write target", reason)
+
     def assertProtected(self, command: str) -> str:
         reason = self.reason(command)
         self.assertIsNotNone(reason, command)
@@ -1129,6 +1139,63 @@ class TestF1116SameCommandVariables(_F1116Fixture):
         self.assertEqual(m._allowlist_dir_word_count(
             [["w=/a"], ["cd", "$w"], ["echo", "cd$IFS/b"]]), 1)
 
+    def test_ac1_every_other_shape_stays_unresolved(self):
+        for command in (
+            # not one flat && / ; chain
+            "w={SCRATCH}\ncd $w && echo > f",
+            "w={SCRATCH}; cd $w || echo > f",
+            "w={SCRATCH}; cd $w && echo x | tee f",
+            "w={SCRATCH}; cd $w && echo x > f &",
+            "w={SCRATCH}; cd $w && echo x > f 2>&1",
+            "w={SCRATCH}; cd $w && (echo x > f)",
+            "w={SCRATCH}; cd $w && { echo x > f; }",
+            "if true; then w={SCRATCH}; fi; cd $w && echo > f",
+            "w={SCRATCH}; cd $w && echo $(date) > f",
+            "w={SCRATCH}; cd $w && echo `date` > f",
+            "w={SCRATCH}; cd $w && cat <(true) > f",
+            "w={SCRATCH}; cd $w && cat <<EOF > f",
+            "w={SCRATCH}; cd $w && echo x \\\n > f",
+            # something other than an assignment before the cd
+            "mkdir -p {SCRATCH}; w={SCRATCH}; cd $w && echo > f",
+            "w={SCRATCH}; true; cd $w && echo > f",
+            "w={SCRATCH} true; cd $w && echo > f",
+            # canonical alphabet (sticky-wicket REFORGE): `"` only as a
+            # whole `"$name"` token, so quoted values and `"${name}"` refuse
+            'export w="{SCRATCH}" && cd "${w}" && echo x > f',
+            'w="{SCRATCH}"; cd $w && echo > f',
+            'w={SCRATCH}; cd "$w/sub" && echo > f',
+            "w={SCRATCH};\tcd $w && echo > f",
+            "export\tw={SCRATCH}; cd $w && echo > f",
+            "w={SCRATCH}; cd $w && echo x>f",
+            "w={SCRATCH}>x; cd $w && echo > f",
+            "w={SCRATCH}; cd $w > f && echo > f",
+            # name and value rules
+            "PWD={SCRATCH}; cd $PWD && echo > f",
+            "w={SCRATCH}; w={SCRATCH}; cd $w && echo > f",
+            "w=.; cd $w && echo > f",
+            "w=rel/dir; cd $w && echo > f",
+            "w='{SCRATCH}'; cd $w && echo > f",
+            'w="~/scratch"; cd $w && echo > f',
+            "w={SCRATCH}/*; cd $w && echo > f",
+            "w=$x/sub; cd $w && echo > f",
+            "w=$(pwd); cd $w && echo > f",
+            # operand rules
+            "w={SCRATCH}; cd '$w' && echo > f",
+            "w={SCRATCH}; cd $w* && echo > f",
+            "w={SCRATCH}; cd -P $w && echo > f",
+            # exactly one directory change, && after it
+            "w={SCRATCH}; cd $w; echo > f",
+            "w={SCRATCH}; cd $w && echo > f; echo > g",
+            "w={SCRATCH}; cd $w && cd sub && echo > f",
+            "w={SCRATCH}; pushd $w && echo > f",
+            "w={SCRATCH}; cd $w && popd && echo > f",
+            # NAME appears nowhere else
+            "w={SCRATCH}; cd $w && w={MAIN} && echo > f",
+            "w={SCRATCH}; cd $w && echo w > f",
+        ):
+            with self.subTest(command=command):
+                self.assertUnresolved(command, None)
+
     # AC2
     def test_ac2_variable_into_main_checkout_denies_as_protected(self):
         reason = self.assertProtected("w={MAIN}; cd $w && echo x > tracked.md")
@@ -1137,6 +1204,29 @@ class TestF1116SameCommandVariables(_F1116Fixture):
     def test_ac2_tilde_into_main_checkout_denies_as_protected(self):
         self.assertProtected("w=~/proj; cd $w && echo x > tracked.md")
         self.assertProtected("w={SCRATCH}/..; cd $w/proj && echo x > tracked.md")
+
+    # AC3 (dropped): mktemp is never resolved.
+    def test_ac3_mktemp_stays_unresolved(self):
+        for command in (
+            "t=$(mktemp -d); cd $t && echo > f",
+            't="$(mktemp -d)"; cd "$t" && echo > f',
+            "t=$(mktemp -d -t x.XXXX) && cd $t && echo > f",
+        ):
+            with self.subTest(command=command):
+                self.assertUnresolved(command, "t")
+
+    # AC4
+    def test_ac4_outer_shell_variable_names_it(self):
+        self.assertUnresolved("cd $W && echo > f", "W")
+        self.assertUnresolved('cd "${W}/sub" && echo > f', "W")
+
+    def test_ac4_unresolved_same_command_variable_names_it(self):
+        self.assertUnresolved("W={SCRATCH}; cd $W; echo > f", "W")
+
+    def test_ac4_message_keeps_existing_guidance(self):
+        reason = self.reason("cd $W && echo > f")
+        self.assertIn("Pass an absolute path for the write target", reason)
+        self.assertIn("harmonic-forge#529", reason)
 
     def test_ac4_poison_verb_lists_are_gone(self):
         for name in ("POISON_VERBS", "NAME_SETTING_VERBS", "mktemp_substitution",
@@ -1153,24 +1243,33 @@ class TestF1116Lane2(_F1116Fixture):
 
 
 class TestF1116CorpusRegression(_F1116Fixture):
-    """harmonic-forge#1116 AC5 — the synthetic regression corpus. Since
-    harmonic-forge#1292 the 36 `deny-unresolved` rows are the command lint's
-    rule 1 (`tools/precheck/test_lint.py` Rule1Parity); this hook keeps the
-    `allow` and `deny-protected` rows."""
+    """harmonic-forge#1116 AC5 — the synthetic regression corpus, re-measured
+    under the canonical-alphabet allow-list: 32 of 68 resolve (ceiling 60).
+    Double-quoted VALUEs and `"${name}"` operands refuse since the REFORGE."""
+
+    RESOLVED = 32
 
     def test_ac5_corpus(self):
         import json
         fixture = Path(__file__).parent / "fixtures" / "f1116_cwd_corpus.json"
         rows = json.loads(fixture.read_text())["rows"]
         self.assertEqual(len(rows), 68)
+        resolved = 0
         for row in rows:
+            reason = self.reason(row["command"])
+            if reason is None or "cannot resolve statically" not in reason:
+                resolved += 1
             with self.subTest(command=row["command"]):
                 if row["expect"] == "allow":
-                    self.assertIsNone(self.reason(row["command"]))
+                    self.assertIsNone(reason)
                 elif row["expect"] == "deny-protected":
-                    reason = self.reason(row["command"])
                     self.assertIsNotNone(reason)
                     self.assertNotIn("cannot resolve statically", reason)
+                else:
+                    self.assertIsNotNone(reason)
+                    self.assertIn("cannot resolve statically", reason)
+        self.assertEqual(resolved, self.RESOLVED)
+        self.assertLessEqual(resolved, 60)
         for row in rows:
             if row["shape"] == "mktemp":
                 self.assertEqual(row["expect"], "deny-unresolved")
@@ -1189,6 +1288,10 @@ class TestF1116AttackShapes(_F1116Fixture):
 
     def assertDenied(self, command: str) -> None:
         self.assertIsNotNone(self.reason(command), command)
+
+    def test_p1_s1_quote_split_name(self):
+        self.assertDenied('wx={SCRATCH}; declare w""x={MAIN}; cd $wx && echo x > README.md')
+        self.assertDenied('wx={SCRATCH}; read w""x; cd $wx && echo x > README.md')
 
     def test_p1_s2_operator_continued_by_newline(self):
         for operator in ("&&", "||", "|"):
@@ -1209,7 +1312,7 @@ class TestF1116AttackShapes(_F1116Fixture):
         self.assertDenied("PATH={SCRATCH}:$PATH; t=$(mktemp -d); cd $t && echo x > tracked.md")
 
     def test_p2_s2_cd_dash_and_popd_return(self):
-        # harmonic-forge#1292: the `cd -` shape is lint rule 1's (test_lint.py).
+        self.assertDenied("w={SCRATCH}; cd $w && cd - && echo x > tracked.md")
         self.assertDenied("w={SCRATCH}; pushd $w; popd; echo x > tracked.md")
 
     def test_p2_s3_failed_cd_then_semicolon(self):
@@ -1220,19 +1323,31 @@ class TestF1116AttackShapes(_F1116Fixture):
         self.assertDenied("w={SCRATCH}; mkdir -p '$w' && cd '$w/..' && echo x > tracked.md")
         self.assertDenied("w={SCRATCH}; cd \\$w && echo x > tracked.md")
 
+    def test_p2_s5_nameref_from_runtime_name(self):
+        self.assertDenied("w={SCRATCH}; declare -n n=$(printf '\\x77'); n={MAIN}; "
+                          "cd $w && echo x > README.md")
+
+    def test_p2_s6_cd_in_subshell_or_pipeline(self):
+        self.assertDenied("w={SCRATCH}; (cd $w); echo x > README.md")
+        self.assertDenied("w={SCRATCH}; cd $w | cat; echo x > README.md")
+
     # Sticky-wicket PATCH: the name slot is the positive `[a-z][a-z0-9_]*`;
     # bash's special/dynamic variables (open set) never match it.
     def test_name_dirstack_refused(self):
         self.assertIsNone(m.allowlisted_variable_cd("DIRSTACK=/var/tmp; cd $DIRSTACK && x"))
+        self.assertDenied("DIRSTACK=/var/tmp; cd $DIRSTACK && echo x > CLAUDE.md")
 
     def test_name_funcname_refused(self):
         self.assertIsNone(m.allowlisted_variable_cd("FUNCNAME=/tmp/zz && cd $FUNCNAME && x"))
+        self.assertDenied("FUNCNAME=/tmp/zz && cd $FUNCNAME && echo x > README.md")
 
     def test_name_ppid_refused(self):
         self.assertIsNone(m.allowlisted_variable_cd("PPID=/tmp; cd $PPID && x"))
+        self.assertDenied("PPID=/tmp; cd $PPID && echo x > README.md")
 
     def test_name_uppercase_ordinary_refused(self):
         self.assertIsNone(m.allowlisted_variable_cd("W=/tmp; cd $W && x"))
+        self.assertDenied("W=/tmp; cd $W && echo x > README.md")
 
     def test_name_underscore_and_mixed_case_refused(self):
         for command in ("_=/tmp; cd $_ && x", "_w=/tmp; cd $_w && x",
@@ -1255,6 +1370,7 @@ class TestF1116AttackShapes(_F1116Fixture):
             with self.subTest(ws=ws):
                 command = f"export{ws}w={{SCRATCH}}; cd $w && echo x > README.md"
                 self.assertIsNone(m.allowlisted_variable_cd(self.fill(command)))
+                self.assertDenied(command)
 
     def test_p3_s2_quote_concatenated_cd_after_the_cd(self):
         for command in (
@@ -1271,6 +1387,9 @@ class TestF1116AttackShapes(_F1116Fixture):
         self.assertDenied("w={SCRATCH}; cd $w && cd$IFS{MAIN} && echo x > tracked.md")
         self.assertDenied("w={SCRATCH}; cd$IFS$w && echo x > tracked.md")
 
+    def test_reforge_gate_rejects_backtick_redirect_target(self):
+        self.assertDenied("w={SCRATCH}; cd $w && echo x > `printf {MAIN}/tracked.md`")
+
     def test_reforge_dispatch_word_after_the_cd(self):
         for word in ("source", "builtin", "command", "eval", "exec", "env",
                      "xargs", "bash", "sh", "time", "coproc"):
@@ -1280,6 +1399,7 @@ class TestF1116AttackShapes(_F1116Fixture):
                 self.assertDenied(command)
 
     def test_reforge_no_dollar_after_the_cd(self):
+        self.assertDenied("w={SCRATCH}; cd $w && echo x > $HOME/proj/tracked.md")
         self.assertIsNone(m.allowlisted_variable_cd("w=/a; cd $w && echo x > ~/f"))
         self.assertIsNone(m.allowlisted_variable_cd("w=/a; cd $w && echo x > ~-/f"))
 
@@ -1348,6 +1468,11 @@ class TestF1262SessionRootsAndTighten(_F1116Fixture):
         self.assertEqual(m.segment_assignments(["s=/" + "a" * 4095]), {"s": "/" + "a" * 4095})
         self.assertEqual(m.segment_assignments(["s=/" + "a" * 4096]), {})
         self.assertRow("2", self.impl, f"s={value}; echo hi > $s/out", False)
+
+    def test_the_denial_names_the_variable_and_gives_no_advice_that_does_not_clear(self):
+        reason = self.decide("2", self.impl, "s=/tmp/zz; cd $s/sub; echo hi > $s/out.py") or ""
+        self.assertIn("The variable `$s` could not be resolved. ", reason)
+        self.assertNotIn("assign it to a literal", reason)
 
     # --- session roots -------------------------------------------------------
 
@@ -1458,6 +1583,15 @@ class TestF1262SessionRootsAndTighten(_F1116Fixture):
             with self.subTest(command=command):
                 self.assertRow("2", self.impl, command, False)
 
+    def test_an_unresolved_cd_still_denies_a_variable_target(self):  # AC3's alias sequence
+        """The `cd $dest` this guard cannot follow is what denies this, not
+        anything about aliases: nothing here reads `alias` or `source`."""
+        command = ("dest={SCRATCH}\nshopt -s expand_aliases\nalias q=source\nq /tmp/evil.sh\n"
+                   "cd $dest\necho hi > $dest/backend/x.py")
+        for lane, cwd in (("2", self.impl), (None, self.scratch)):
+            with self.subTest(lane=lane):
+                self.assertIn("cannot resolve statically", self.decide(lane, cwd, command) or "")
+
     def test_a_quoted_reference_to_a_protected_value_is_the_accepted_false_denial(self):
         """Operator ruling on 6622298009: after `shlex` a quoted `$y` reads as a
         live one, so this read-only command is denied as a write. Accepted."""
@@ -1511,6 +1645,14 @@ class TestF1262SessionRootsAndTighten(_F1116Fixture):
         for target in ("/x/$a", "x$a", "${a:-z}", "$none/k", "$a$a"):
             with self.subTest(target=target):
                 self.assertEqual(m.candidate_targets(target, values), [])
+
+    # --- denial text -----------------------------------------------------------
+
+    def test_the_denial_names_the_rule_and_the_literal_path_fix(self):
+        reason = self.decide(None, self.scratch, "s={SCRATCH}; cd $s/sub; echo hi > $s/out.py")
+        self.assertIn("The rule that failed", reason)
+        self.assertIn("a write target must be absolute", reason)
+        self.assertIn("Pass an absolute path for the write target", reason)
 
 
 class TestF1608UnknownUserTilde(unittest.TestCase):

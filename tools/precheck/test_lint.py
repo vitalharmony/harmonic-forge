@@ -313,7 +313,7 @@ class Rule2(Base):
 
 
 # --------------------------------------------------------------------------
-# Rule 3: substitution in a double-quoted argument.
+# Rule 3: substitution in a double-quoted or unquoted argument.
 
 class Rule3(Base):
     def test_double_quoted_backtick_in_gh_issue_comment_body_refuses(self):
@@ -359,6 +359,30 @@ class Rule3(Base):
         self.assertRule(3, 'git commit --message="$(date) x"')
         self.assertRule(3, 'gh pr create --title t --body="$(cat f) x"')
         self.assertAllows("gh pr create --title t --body='$(cat f) x'")
+
+    def test_an_unquoted_substitution_in_a_publish_argument_refuses(self):
+        """Operator ruling Q7 (preclose pass 1 S12): bash runs an unquoted
+        backtick or `$( )` as readily as a double-quoted one."""
+        reason = self.assertRule(3, "git commit -m `whoami`")
+        self.assertIn("git commit -F <file>", reason)
+        self.assertRule(3, "git commit -m $(date)")
+        self.assertRule(3, "git commit -m x$(date)y")
+        self.assertRule(3, 'git commit -m "fix "$(whoami)')
+        self.assertRule(3, "git commit --message=`whoami`")
+        reason = self.assertRule(3, "gh issue comment 1 --repo o/r --body `cat f`")
+        self.assertIn("--body-file", reason)
+        self.assertRule(3, "gh pr create --title t --body $(cat f)")
+        self.assertRule(3, "gh pr create --title=$(cat t) --body x")
+
+    def test_a_literal_or_escaped_unquoted_marker_allows(self):
+        """Q7 keeps single-quoted text and an escaped `\\$(`/`` \\` `` literal."""
+        self.assertAllows("git commit -m 'a $(b) and `c`'")
+        self.assertAllows("gh pr create --title t --body='see `ls` x'")
+        self.assertAllows("git commit -m \\$(date)")
+        self.assertAllows("git commit -m \\`whoami\\`")
+        self.assertAllows("x=$(date); git commit -m done")
+        self.assertAllows("echo $(date) && gh issue comment 1 --repo o/r --body-file f")
+        self.assertAllows("git commit -m $((1+2))")
 
 
 # --------------------------------------------------------------------------

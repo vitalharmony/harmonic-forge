@@ -11,13 +11,36 @@ def denied(command: str) -> bool:
     return hook.decision(command).get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
 
 
-class CommitFormsMovedToLint(unittest.TestCase):
-    """harmonic-forge#1292: the `git commit -m` forms are the command lint's
-    (`tools/precheck/lint.py` rules 3 and 4, tested in `test_lint.py`)."""
+class GitCommitTests(unittest.TestCase):
+    """Kept in this hook alongside the command lint (operator ruling Q6,
+    harmonic-forge#1292) until the lint is wired everywhere (harmonic-forge#1922)."""
 
-    def test_commit_forms_are_not_this_hooks(self):
-        self.assertEqual(hook.decision('git commit -m "a\nb"'), {})
-        self.assertEqual(hook.decision('git commit -m "release $(date +%Y)"'), {})
+    def test_backtick_in_message_is_denied(self):
+        """The live 2026-08-12 failure: bash ran the backticked command and
+        substituted 36 lines of output into the commit message."""
+        self.assertTrue(denied('git commit -m "docs: adds `mise run hygiene` to the task list"'))
+
+    def test_dollar_paren_substitution_is_denied(self):
+        self.assertTrue(denied('git commit -m "release $(date +%Y)"'))
+
+    def test_multiline_message_is_denied(self):
+        self.assertTrue(denied('git commit -m "subject line\n\nbody paragraph here"'))
+
+    def test_ordinary_one_liner_is_allowed(self):
+        """Must not make everyday commits annoying — that is how guards get
+        switched off."""
+        self.assertFalse(denied('git commit -m "fix: correct the off-by-one in board_sync"'))
+
+    def test_commit_F_file_is_allowed(self):
+        self.assertFalse(denied("git commit -F /tmp/msg.txt"))
+
+    def test_heredoc_commit_is_allowed(self):
+        """`-F -` with a quoted heredoc is the recommended pattern; its body is
+        masked before parsing, so it must not trip the check."""
+        self.assertFalse(denied("git commit -F - <<'EOF'\nsubject\n\nbody with `backticks`\nEOF"))
+
+    def test_commit_with_flags_before_message(self):
+        self.assertTrue(denied('git commit -q -m "line one\nline two"'))
 
 
 class GhPrTests(unittest.TestCase):
@@ -54,11 +77,13 @@ class SafetyTests(unittest.TestCase):
         commit message."""
         with patch.object(hook, "command_segments", side_effect=ValueError("boom")):
             self.assertFalse(denied('gh pr create --title t --body "a\nb"'))
+            self.assertFalse(denied('git commit -m "a\nb"'))
 
     def test_escape_hatch(self):
         self.assertTrue(denied('gh pr create --title t --body "a\nb"'))
         with patch.dict("os.environ", {"ALLOW_INLINE_PROSE": "1"}):
             self.assertFalse(denied('gh pr create --title t --body "a\nb"'))
+            self.assertFalse(denied('git commit -m "a\nb"'))
 
     def test_empty_and_non_string_commands(self):
         self.assertEqual(hook.decision(""), {})
@@ -68,6 +93,9 @@ class SafetyTests(unittest.TestCase):
         out = hook.decision('gh pr create --title t --body "a\nb"')
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("--body-file", reason, "a deny must state the alternative, not just refuse")
+        out = hook.decision('git commit -m "a\nb"')
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("-F", reason, "a deny must state the alternative, not just refuse")
 
 
 if __name__ == "__main__":

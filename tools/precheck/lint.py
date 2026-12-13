@@ -11,8 +11,8 @@ regular expressions on the raw text:
    unresolved-cwd guard of `block_lane1_status_claims.py`, kept in meaning);
 2. a `while`/`until`/`for` loop that sleeps, with no `timeout` (the retired
    `block_unbounded_poll.py`, plus `for`, harmonic-forge#1289 ruling 2);
-3. backticks or `$()` inside a double-quoted argument of a `git commit` or of
-   a call at `external-publish` or above;
+3. backticks or `$()` inside a double-quoted or unquoted argument of a
+   `git commit` or of a call at `external-publish` or above;
 4. a multi-line `git commit -m`;
 5. a registered tool's call at `shared-state` or above piped into `tail`/`head`;
 6. two or more state-changing steps chained in one string (`&&`, `;`, `||`,
@@ -402,16 +402,16 @@ def unbounded_poll(segments: list[list[str]]) -> bool:
 
 
 # --------------------------------------------------------------------------
-# Rule 3: substitution in a double-quoted argument (the quote-preserving pass).
+# Rule 3: substitution in a double-quoted or unquoted argument (the quote-preserving pass).
 
 _RULE3_PUNCTUATION = ";&|()<>\n"
 _REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<", "<<", "<<<", "<&", ">&", "<>"})
 #: A backslash pair whose escaped character bash reads literally in double
 #: quotes (`\"`, `\\`, `` \` ``, `\$`); the posix=False lexer honors no escape.
 _ESCAPED = re.compile(r"\\(.)", re.DOTALL)
-#: A flag glued to its double-quoted value, `--body="…"`: the posix=False lexer
-#: opens a quote only at the start of a word.
-_GLUED_FLAG = re.compile(r"(?<=\s)(-{1,2}[A-Za-z][A-Za-z0-9_-]*=)\"")
+#: A flag glued to its quoted value, `--body="…"` or `--body='…'`: the
+#: posix=False lexer opens a quote only at the start of a word.
+_GLUED_FLAG = re.compile(r"(?<=\s)(-{1,2}[A-Za-z][A-Za-z0-9_-]*=)([\"'])")
 
 
 def rule3_tokens(command: str) -> list[str]:
@@ -419,11 +419,11 @@ def rule3_tokens(command: str) -> list[str]:
 
     Preclose pass 1 S4/S5: each escaped `"`, `\\`, `` ` `` or `$` becomes a
     plain `_` first, so an escaped quote neither closes the argument nor hides
-    a substitution after it, and `--flag="…"` is read as `--flag=` then the
-    double-quoted value."""
+    a substitution after it, and `--flag="…"` (or `--flag='…'`) is read as
+    `--flag=` then the quoted value."""
     text = _ESCAPED.sub(lambda m: "_" if m.group(1) in '"\\`$' else m.group(0),
                         shell_parse.mask_heredoc_bodies(command))
-    lexer = shlex.shlex(_GLUED_FLAG.sub(r'\1 "', text), posix=False,
+    lexer = shlex.shlex(_GLUED_FLAG.sub(r"\1 \2", text), posix=False,
                         punctuation_chars=_RULE3_PUNCTUATION)
     lexer.whitespace_split = True
     lexer.whitespace = lexer.whitespace.replace("\n", "")
@@ -439,11 +439,19 @@ def _dequote(token: str) -> str:
 
 def rule3_segments(tokens: list[str]) -> list[list[str]]:
     """Each segment's raw words, split at separators and groups. A redirect
-    operator and its target word are dropped."""
+    operator and its target word are dropped.
+
+    The lexer splits an unquoted `$(` into a word ending in `$` and a `(`
+    (harmonic-forge#1292 Q7): that word is closed as `$()` so rule 3 sees the
+    substitution, and the body becomes its own segment, as a group does."""
     segments: list[list[str]] = [[]]
     skip_target = False
     for token in tokens:
         if token and all(char in _RULE3_PUNCTUATION for char in token):
+            if (token.startswith("(") and not token.startswith("((") and segments[-1]
+                    and segments[-1][-1].endswith("$")
+                    and not segments[-1][-1].startswith(("'", '"'))):
+                segments[-1][-1] += "()"
             for op in shell_parse._split_operators(token):
                 if op in _REDIRECTS:
                     skip_target = True
@@ -479,24 +487,33 @@ def _is_commit(argv: list[str]) -> bool:
     return found is not None and found[0] == "commit"
 
 
+def _unquoted_substitution(token: str) -> bool:
+    """A backtick or `$(` in a word that is not quoted (harmonic-forge#1292 Q7).
+    An escaped one was made `_` by `rule3_tokens`; a single-quoted word is literal."""
+    return not token.startswith(("'", '"')) and ("`" in token or "$(" in token)
+
+
 def rule3(tokens: list[str]) -> tuple[str, str] | None:
-    """(form, reason) for a double-quoted substitution in a commit or a publish call."""
+    """(form, reason) for a double-quoted or unquoted substitution in a commit
+    or a publish call."""
     for raw in rule3_segments(tokens):
         quoted = False
         for token in raw:
             if token.startswith('"') and shell_parse.substitution_bodies(token):
+                quoted = True
+            elif _unquoted_substitution(token):
                 quoted = True
         if not quoted:
             continue
         argv = gate._normalize([_dequote(t) for t in raw if t not in shell_parse.RESERVED_WORDS])
         if _is_commit(argv):
             return "rule3-commit-substitution", (
-                "this `git commit` has a backtick or `$( )` inside a double-quoted argument, which "
+                "this `git commit` has a backtick or `$( )` in an argument that is not single-quoted, which "
                 "bash runs and substitutes into the message. Write the message to a file and use "
                 "`git commit -F <file>`.")
         if effects.RANK[classify(argv).klass] >= PUBLISH:
             return "rule3-publish-substitution", (
-                "this publish call has a backtick or `$( )` inside a double-quoted argument, which "
+                "this publish call has a backtick or `$( )` in an argument that is not single-quoted, which "
                 "bash runs and substitutes into what is published. Write the text to a file and pass "
                 "it with `--body-file`/`--file`.")
     return None

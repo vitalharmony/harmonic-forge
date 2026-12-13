@@ -1476,6 +1476,48 @@ def nested_shell_write_targets(script: str) -> list[str]:
         return []
 
 
+def unresolved_cwd_denial(targets: list[str],
+                          variable: str | None = None) -> dict | None:
+    """Deny a RELATIVE write target after a directory change we could not follow.
+
+    Fail loud, not open (harmonic-forge#529, ratified). The alternative is to
+    resolve the path against a directory the command is no longer in, which
+    silently permits a write into a checkout on `main` — the failure this issue
+    was filed for, and the one nothing surfaces afterwards.
+
+    Absolute targets are deliberately untouched: they do not depend on cwd, so
+    an unresolved directory change tells us nothing about them, and denying
+    them would break every `> /tmp/...` inside a loop.
+    """
+    for target in targets:
+        if ignorable_write_target(target):
+            continue
+        try:
+            if Path(target).expanduser().is_absolute():
+                continue
+        except (OSError, ValueError, RuntimeError):
+            pass
+        named = ""
+        if variable is not None:
+            # harmonic-forge#1116 AC4: name the variable and the fix.
+            named = f"The variable `${variable}` could not be resolved. "
+        return denial(
+            named
+            + f"Blocked: this command changes directory to somewhere this guard "
+            f"cannot resolve statically (a variable, a bare `cd`/`pushd`, or a "
+            f"nested `bash -c`), and then writes to the RELATIVE path "
+            f"{target!r} (harmonic-forge#529). Where that lands depends on the "
+            "unresolved directory, so the guard cannot tell whether it is a "
+            "protected checkout — and guessing would fail open. The rule that "
+            "failed: after a directory change this guard cannot follow, a write "
+            "target must be absolute, and `$name/...` does not count even when "
+            "`name` is assigned in this command. Pass an absolute path for the "
+            "write target, spelled out literally, and it will be checked "
+            "normally (harmonic-forge#1262)."
+        )
+    return None
+
+
 def denial(message: str) -> dict:
     return {
         "hookSpecificOutput": {
@@ -1498,9 +1540,10 @@ def decision(command: object, cwd: Path) -> dict:
     # process's — hooks run as subprocesses, and nothing guarantees the
     # two match (this is exactly why the payload carries a cwd field).
     effective_cwd = cwd
-    # harmonic-forge#1292: a relative write after a directory change this hook
-    # cannot follow is refused by the command lint (`tools/precheck/lint.py`
-    # rule 1, the retired harmonic-forge#529 branch kept in meaning), not here.
+    # harmonic-forge#529: sticky once set. A command that has changed directory
+    # to somewhere unknown does not come back to a known one just because a
+    # later segment looks ordinary.
+    cwd_unresolved = False
     # harmonic-forge#1116: the one allow-listed variable `cd` shape, or None.
     # Its single parse names the cd segment and its directory; the guard's
     # own tokenizer must agree on the segment count and that the segment is
@@ -1510,6 +1553,7 @@ def decision(command: object, cwd: Path) -> dict:
             len(segments) != len(allowed.segments)
             or segments[allowed.cd_index][:1] != ["cd"]):
         allowed = None
+    unresolved_name: str | None = None
     # harmonic-forge#1262: the payload cwd stays known after a followed `cd`.
     session_cwd = cwd
     # Under LANE=2/3 only. In command order, so a later value replaces an earlier one.
@@ -1529,22 +1573,38 @@ def decision(command: object, cwd: Path) -> dict:
         if change is not None:
             target, resolvable = change
             if not resolvable or target is None:
+                cwd_unresolved = True
+                unresolved_name = unresolved_name or unresolved_variable(segment)
                 continue
             try:
                 expanded = Path(target).expanduser()
             except RuntimeError:
                 # harmonic-forge#1608 P3: `cd ~nosuchuser` names no directory
-                # this hook can resolve (lint rule 1 owns the unresolved cwd).
+                # this hook can resolve, so it takes the unresolved-cwd path.
+                cwd_unresolved = True
                 continue
             effective_cwd = (expanded if expanded.is_absolute()
                              else effective_cwd / expanded)
             continue
+        nested = nested_shell_script(segment)
+        if nested is not None and NESTED_DIR_CHANGE.search(nested):
+            cwd_unresolved = True
+            nested_denial = unresolved_cwd_denial(
+                nested_shell_write_targets(nested))
+            if nested_denial is not None:
+                return nested_denial
         # harmonic-forge#458: the path predicates below govern the Edit/Write
         # surface and, until now, nothing else — so `echo x > <protected>` and
         # `python3 -c "open(<protected>,'w')"` walked straight past a guard
         # that denies the identical write through `Edit`.
         shell_targets = bash_write_targets(segment)
         interpreter_pairs = interpreter_write_targets(segment, command)
+        if cwd_unresolved:
+            unresolved = unresolved_cwd_denial(
+                shell_targets + [target for _c, target in interpreter_pairs],
+                unresolved_name)
+            if unresolved is not None:
+                return unresolved
         write_denial = protected_write_denial(
             [("a shell write construct", target) for target in shell_targets],
             effective_cwd, session_cwd)
