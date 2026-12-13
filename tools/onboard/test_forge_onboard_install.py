@@ -1098,14 +1098,130 @@ class MainPrintsSafeEncoding(InstallBase):
         # Regression guard, not a kill check: the None return precedes both branches.
         self.assertIsNone(foi.fo._emit(text, None))
 
-    def test_run_main_stringio_capture_holds_the_escaped_path(self):
+    def test_run_main_stringio_stderr_holds_the_escaped_path(self):
+        # harmonic-forge#1798 finding 4: the pre-#1683 stderr path was a plain
+        # print, which writes the raw surrogate into a StringIO capture.
+        nogit = Path(os.fsdecode(os.fsencode(self.tmp) + b"/nogit\xff"))
+        nogit.mkdir()
+        code, out, err = self.run_main("--dry-run", repo=nogit)
+        self.assertEqual(code, 2, out + err)
+        self.assertIn(self.NAMED, err)
+        self.assertIn("\\udcff", err)
+        self.assertNotIn("\udcff", err)
+
+    def test_bufferless_idna_writer_residual_is_pinned(self):
+        # harmonic-forge#1798 finding 1: the accepted residual named in _emit's docstring.
+        class IdnaWriter:
+            encoding = "idna"
+
+            def __init__(self) -> None:
+                self.written: list[str] = []
+
+            def write(self, s: str) -> int:
+                s.encode("idna")  # strict: a label over 63 characters raises
+                self.written.append(s)
+                return len(s)
+
+            def flush(self) -> None:
+                pass
+
+        # A fixed dot-free segment over 63 characters, so the label holding it
+        # is too long whatever the host TMPDIR looks like.
+        repo = self.tmp / ("nogit-" + "n" * 64)
+        repo.mkdir()
+        fake = IdnaWriter()
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(sys, "stderr", fake), \
+                self.assertRaises(UnicodeError):
+            foi.fo.main(["--install", "--dry-run", "--repo", str(repo)])
+        with self.assertRaises(UnicodeError):
+            foi.fo._emit("a" * 64, IdnaWriter())
+        short = IdnaWriter()
+        foi.fo._emit("short", short)
+        self.assertEqual(short.written, ["short\n"])
+
+    def raw_cli(self, *args: str, encoding: str, cwd: Path) -> subprocess.CompletedProcess:
+        """The real CLI with PYTHONIOENCODING set (never -I/-E, which ignore it), bytes captured."""
+        return subprocess.run([sys.executable, str(FO), *args], cwd=cwd,
+                              env={**self.env, "PYTHONIOENCODING": encoding}, capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=120)
+
+    def test_raw_unicode_escape_stderr_decodes_in_its_codec(self):
+        # harmonic-forge#1798 finding 2: a literal backslash-u in the path.
+        nogit = self.tmp / "nogit-\\uZZZZ"
+        nogit.mkdir()
+        result = self.raw_cli("--install", "--dry-run", "--repo", str(nogit),
+                              encoding="raw_unicode_escape", cwd=self.app)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        err = result.stderr.decode("raw_unicode_escape")
+        self.assertIn(self.NAMED, err)
+
+    def test_utf7_stdout_escapes_a_lone_surrogate(self):
+        # harmonic-forge#1798 finding 3: utf-7 encodes a lone surrogate instead of escaping it.
         sub = Path(os.fsdecode(os.fsencode(self.app) + b"/sub\xff"))
         sub.mkdir()
         self.lane2.mkdir()  # a plain directory: its FAIL Check names the repo path
-        code, out, err = self.run_main(repo=sub)
-        self.assertEqual(code, 1, out + err)
+        result = self.raw_cli("--install", "--repo", str(sub), encoding="utf-7", cwd=self.app)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        out = result.stdout.decode("utf-7")
         self.assertIn("sub\\udcff", out)
         self.assertNotIn("\udcff", out)
+
+    def test_bufferless_raw_unicode_escape_stream_keeps_the_escape(self):
+        class RawUnicodeEscapeText(io.StringIO):
+            encoding = "raw_unicode_escape"
+
+        s = RawUnicodeEscapeText()
+        self.assertIsNone(getattr(s, "buffer", None))
+        foi.fo._emit("x sub\udcff", s)
+        # Doubled: raw_unicode_escape would read a single-backslash escape back as the surrogate.
+        self.assertEqual(s.getvalue(), "x sub\\\\udcff\n")
+        s.getvalue().encode("utf-8")  # no lone surrogate reached the text sink
+
+        # The text reaches the sink directly: no re-encode in the declared codec
+        # runs, whether with a handler (idna rejects backslashreplace) or strict
+        # (an unknown codec raises LookupError).
+        class IdnaText(io.StringIO):
+            encoding = "idna"
+
+        t = IdnaText()
+        foi.fo._emit("x", t)
+        self.assertEqual(t.getvalue(), "x\n")
+
+        class BogusCodecText(io.StringIO):
+            encoding = "bogus-codec"
+
+        b = BogusCodecText()
+        self.assertIsNone(getattr(b, "buffer", None))
+        foi.fo._emit("x", b)
+        self.assertEqual(b.getvalue(), "x\n")
+
+    def test_raw_unicode_escape_buffered_surrogate_decodes_to_a_literal_escape(self):
+        # harmonic-forge#1798 preclose pass 1: the escape backslashreplace adds is protected too.
+        raw = io.BytesIO()
+        wrapped = io.TextIOWrapper(raw, encoding="raw_unicode_escape", errors="strict")
+        foi.fo._emit("x sub\udcff", wrapped)
+        wrapped.flush()
+        decoded = raw.getvalue().decode("raw_unicode_escape")
+        self.assertNotIn("\udcff", decoded)
+        self.assertIn("sub\\\\udcff", decoded)
+        decoded.encode("utf-8")
+
+    def test_round_tripping_codec_keeps_single_backslashes(self):
+        # ascii round-trips its own ASCII text, so nothing is doubled.
+        raw = io.BytesIO()
+        wrapped = io.TextIOWrapper(raw, encoding="ascii", errors="strict")
+        foi.fo._emit("C:\\demo \u00e9 \udcff", wrapped)
+        wrapped.flush()
+        self.assertEqual(raw.getvalue(), b"C:\\demo \\xe9 \\udcff\n")
+
+    def test_utf8_aliases_take_the_utf8_branch(self):
+        for enc in ("utf-8", "utf8", "UTF-8", "UTF_8"):
+            with self.subTest(enc=enc):
+                raw = io.BytesIO()
+                wrapped = io.TextIOWrapper(raw, encoding=enc, errors="strict")
+                foi.fo._emit("é", wrapped)
+                wrapped.flush()
+                self.assertEqual(raw.getvalue().decode("utf-8"), "é\n")
 
 
 #: One maker per type the four rounds' survivors were (harmonic-forge#1532 epoch-1 sticky PATCH);

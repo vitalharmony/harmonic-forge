@@ -32,6 +32,7 @@ second, competing reconciler that #324 then has to delete.
 from __future__ import annotations
 
 import argparse
+import codecs
 import errno
 import functools
 import json
@@ -1348,28 +1349,61 @@ def report(projects: list[Project], mode: str, dry_run: bool,
 def _emit(text: str, stream) -> None:
     """Write one line to `stream` so no encoding fault can escape (harmonic-forge#1683).
 
-    Escapes once: encodes with `backslashreplace` in the stream's encoding,
-    falling back to ASCII `backslashreplace` when that codec is unknown or
-    rejects the handler (for example `idna`), and records the codec that
-    succeeded. The branch then chooses only the transport. A stream with a
-    `buffer` gets those bytes. A stream without one (`io.StringIO` capture)
-    gets the escaped bytes decoded in the codec that encoded them, so the text
-    is one that codec accepts. A `None` stream (its fd closed at startup:
-    `2>&-` or `>&-`) is skipped, as `print` skips it, so the caller's exit
-    code stands.
+    Reduces the text once, by stream class, before any transport. A UTF-8
+    stream (any alias, or a stream that declares no encoding, such as
+    `io.StringIO`) gets the text with only its lone surrogates escaped. Any
+    other or unknown codec gets the text reduced to ASCII with backslash
+    escapes, so that codec only ever sees ASCII: this covers `utf-7`, which
+    would otherwise encode a lone surrogate instead of escaping it
+    (harmonic-forge#1798 finding 3). When that ASCII text does not survive a
+    round trip through the stream's codec, every backslash in it is then
+    doubled, the escapes the reduction added included: `raw_unicode_escape`
+    reads a literal `\\u` as an escape, so it would reject the bytes (finding
+    2) or decode an escaped lone surrogate back into the surrogate (#1798
+    preclose pass 1). A codec that round-trips (ascii, latin-1, utf-7) keeps
+    single backslashes.
+
+    A stream without a `buffer` gets that text directly, never bytes decoded
+    back through its own codec (finding 1). A stream with a `buffer` gets the
+    text encoded with `backslashreplace` in its encoding, falling back to
+    ASCII when that codec is unknown or rejects the handler (`idna`). A `None`
+    stream (its fd closed at startup: `2>&-` or `>&-`) is skipped, as `print`
+    skips it, so the caller's exit code stands.
+
+    Accepted residual: a buffer-less stream whose writer rejects plain ASCII
+    text (idna's 63-character label limit) raises `UnicodeError` out of
+    `main()`; pinned by `test_bufferless_idna_writer_residual_is_pinned`.
     """
     if stream is None:
         return
     enc = getattr(stream, "encoding", None) or "utf-8"
     try:
-        data = (text + "\n").encode(enc, "backslashreplace")
-    except (LookupError, UnicodeError):
-        enc = "ascii"
-        data = (text + "\n").encode(enc, "backslashreplace")
+        utf8 = codecs.lookup(enc).name == "utf-8"
+    except LookupError:
+        utf8 = False
+    if utf8:
+        text = text.encode("utf-8", "backslashreplace").decode("utf-8")
+    else:
+        text = text.encode("ascii", "backslashreplace").decode("ascii")
+        try:
+            data = text.encode(enc)
+        except (LookupError, UnicodeError):
+            round_trips = True  # unknown or rejecting codec: the buffered write falls back to ASCII
+        else:
+            try:
+                round_trips = data.decode(enc) == text
+            except UnicodeError:
+                round_trips = False
+        if not round_trips:
+            text = text.replace("\\", "\\\\")
     buf = getattr(stream, "buffer", None)
     if buf is None:
-        stream.write(data.decode(enc))
+        stream.write(text + "\n")
         return
+    try:
+        data = (text + "\n").encode(enc, "backslashreplace")
+    except (LookupError, UnicodeError):
+        data = (text + "\n").encode("ascii", "backslashreplace")
     stream.flush()
     buf.write(data)
     buf.flush()
