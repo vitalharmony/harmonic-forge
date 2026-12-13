@@ -31,6 +31,23 @@ shell at all.
   authorizers' dry runs, or the close trigger). Any other such line is a
   shell line like any other; its refusal says it goes in its own
   `operator-directive` block and quotes the prompt hook's refusal.
+- **No prompting `!` line (harmonic-forge#1904).** A line starting with `!`
+  runs in the session's shell with no TTY. It is refused, before the probe
+  check and on a question turn too, when any `&&` part's first word past
+  `VAR=value` tokens has a basename in `PROMPTERS` (`sudo`, `passwd`, `su`,
+  `read`). Wrappers (`env sudo`, `doas`) are accepted misses.
+
+**Repeated BATCH keys (harmonic-forge#1904).** In the final text, fenced or
+bare, every line starting with `BATCH`, and every inline code span (CommonMark:
+a run of n backticks closed by a run of exactly n, on one line, outside a
+fenced block) whose content starts with `BATCH`, is refused when an issue key
+appears more than once, counting the keys before and after `IMC` together.
+Span keys come from the span content only. The same check runs on every
+`operator-directive` body. The refusal names the corrected line (keys before
+`IMC` deduplicated, minus the IMC keys, then `IMC` and its keys). It runs
+before the early returns, so a turn without YOUR NEXT ACTIONS is checked. A
+`BATCH` token mid-sentence outside a code span, and a span crossing lines, are
+not scanned.
 
 **Directive blocks (harmonic-forge#1639, sticky-wicket REFORGE, operator D71).**
 A FORCE, PARK, SCAN, UI or `close` line is typed into the prompt, never run
@@ -114,6 +131,8 @@ _DIRECTIVE_WORDS = ("force", "park", "scan", "ui", "close")
 _DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/close line needs no probe here only when the "
                    "prompt hook accepts it as written, otherwise it goes in its own "
                    "`operator-directive` block")
+#: harmonic-forge#1904: commands a `!` line cannot run, since it has no TTY.
+PROMPTERS = ("sudo", "passwd", "su", "read")
 CLOSE_REFUSAL = ("a close line is exactly `close <KEY>`: lowercase `close`, the key, "
                  "nothing after it")
 
@@ -333,6 +352,138 @@ def directive_problems(texts: list[str], session_id: str | None,
     return problems
 
 
+def _code_spans(line: str) -> list[str]:
+    """The inline code spans on one line, CommonMark style (harmonic-forge#1904,
+    operator Q6): a run of n backticks opens, the next run of exactly n closes,
+    and one leading and one trailing space are stripped from content that is
+    not all spaces. A run with no closer is literal text, never a span."""
+    spans, i = [], 0
+    while i < len(line):
+        if line[i] != "`":
+            i += 1
+            continue
+        n = len(line[i:]) - len(line[i:].lstrip("`"))
+        j, close = i + n, None
+        while j < len(line):
+            if line[j] != "`":
+                j += 1
+                continue
+            m = len(line[j:]) - len(line[j:].lstrip("`"))
+            if m == n:
+                close = j
+                break
+            j += m
+        if close is None:
+            i += n
+            continue
+        content = line[i + n:close]
+        if len(content) >= 2 and content[0] == " " and content[-1] == " " and content.strip(" "):
+            content = content[1:-1]
+        spans.append(content)
+        i = close + n
+    return spans
+
+
+def _batch_candidates(text: str, batch_re, fence_re) -> list[str]:
+    """Every line of `text` that starts with `BATCH` (fenced or bare), then the
+    content of every inline code span that starts with `BATCH` on a line
+    outside a fenced block (harmonic-forge#1904 amendment, operator Q6)."""
+    found, opener = [], None
+    for line in (text or "").splitlines():
+        if batch_re.match(line):
+            found.append(line.strip())
+        fence = fence_re.match(line)
+        if opener is None:
+            if fence:
+                opener = fence.group(1)
+                continue
+        else:
+            if (fence and fence.group(1)[0] == opener[0]
+                    and len(fence.group(1)) >= len(opener) and not fence.group(2).strip()):
+                opener = None
+            continue
+        found += [span.strip() for span in _code_spans(line) if batch_re.match(span)]
+    return found
+
+
+def batch_repeat_problems(text: str) -> list[str]:
+    """A BATCH line or span that names an issue key more than once, counting
+    the keys before and after `IMC` together (harmonic-forge#1904). Keys are
+    read with the prompt hook's own grammar (`_BATCH_RE`, `_BATCH_KEY_RE`,
+    `_IMC_RE`, `_valid_prefixes`) from the raw line, since `_scan_batch` and
+    `imc_keys` deduplicate. A parse that cannot load refuses every line
+    naming `BATCH` (fail closed)."""
+    try:
+        from expand_lane_shorthand import (  # noqa: PLC0415
+            _BATCH_KEY_RE, _BATCH_RE, _FENCE_RE, _IMC_RE, _valid_prefixes)
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # noqa: BLE001 - fail closed
+        return [f"  - `{ln.strip()}`: the BATCH key parse could not load "
+                f"({type(exc).__name__}) (harmonic-forge#1904)"
+                for ln in (text or "").splitlines() if re.search(r"\bBATCH\b", ln)]
+    valid = _valid_prefixes()
+    problems = []
+    for line in _batch_candidates(text, _BATCH_RE, _FENCE_RE):
+        rest = line[_BATCH_RE.match(line).end():]
+        imc = _IMC_RE.search(rest)
+        head, tail = (rest[:imc.start()], rest[imc.end():]) if imc else (rest, "")
+
+        def keys(part: str) -> list[str]:
+            return [k for k in (k.upper() for k in _BATCH_KEY_RE.findall(part)) if k[0] in valid]
+
+        before, after = keys(head), keys(tail)
+        every = before + after
+        if len(every) == len(set(every)):
+            continue
+        imc_set = set(after)
+        words = ["BATCH"]
+        kept = [k for k in dict.fromkeys(before) if k not in imc_set]
+        if kept:
+            words.append(",".join(kept))
+        if after:
+            words += ["IMC", ",".join(dict.fromkeys(after))]
+        problems.append(f"  - `{line}`: an issue key appears more than once; hand over "
+                        f"`{' '.join(words)}` (harmonic-forge#1904)")
+    return problems
+
+
+def bang_prompter(line: str) -> str | None:
+    """The prompting command a `!` line runs, or None (harmonic-forge#1904):
+    any `&&` part whose first word past `VAR=value` tokens has a basename in
+    `PROMPTERS`. A named list, not the real signal: whether a command needs a
+    terminal cannot be known before it runs. Wrappers (`env sudo`, `doas`) are
+    accepted misses."""
+    if not line.startswith("!"):
+        return None
+    parsed = segments(line[1:])
+    if parsed is None:
+        return None
+    for part in parsed[0]:
+        try:
+            tokens = shlex.split(part)
+        except ValueError:
+            continue
+        while tokens and _ASSIGNMENT_RE.match(tokens[0]):
+            tokens.pop(0)
+        if tokens and os.path.basename(tokens[0]) in PROMPTERS:
+            return os.path.basename(tokens[0])
+    return None
+
+
+def _repeats_reason(problems: list[str]) -> str:
+    return ("A BATCH line names an issue key more than once (harmonic-forge#1904):\n"
+            + "\n".join(problems) + "\n\nEvery IMC key is already a BATCH key: list each "
+            "key once, with the IMC keys only after `IMC`.")
+
+
+def _with_repeats(verdict: str, reason: str, repeats: list[str]) -> tuple[str, str]:
+    if not repeats:
+        return verdict, reason
+    extra = _repeats_reason(repeats)
+    return "block", (reason + "\n\n" + extra) if reason else extra
+
+
 def _directive_block(problems: list[str]) -> tuple[str, str]:
     return "block", ("An `operator-directive` block would not be honored as typed "
                      "(harmonic-forge#1639):\n" + "\n".join(problems) + "\n\nEach FORCE, PARK, "
@@ -429,12 +580,21 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
     if not transcript:
         return "allow", ""
     text = last_assistant_text(Path(transcript))
-    directives = directive_problems(turn_texts(transcript), payload.get("session_id"),
+    texts = turn_texts(transcript)
+    directives = directive_problems(texts, payload.get("session_id"),
                                     os.environ.get("LANE"))
+    # harmonic-forge#1904: before the early returns, so prose is checked too.
+    repeats = batch_repeat_problems(text or "")
+    for record in texts:
+        for body in directive_blocks(record)[0]:
+            repeats += batch_repeat_problems(body)
+    repeats = list(dict.fromkeys(repeats))
     if not text:
-        return _directive_block(directives) if directives else ("allow", "")
+        return _with_repeats(*(_directive_block(directives) if directives
+                               else ("allow", "")), repeats)
     if not _ACTIONS_RE.search(text):
-        return _directive_block(directives) if directives else ("allow", "")
+        return _with_repeats(*(_directive_block(directives) if directives
+                               else ("allow", "")), repeats)
     # A question turn withholds only "never probed" (operator-approved
     # 2026-10-22): the block shape and AC2 still run, so a question can end
     # the turn without a probe but never bypass the gate.
@@ -445,8 +605,9 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
                  "`operator-commands` block, opened with four backticks, one command "
                  "per line (`# none` when there is no command) (harmonic-forge#1151).")
         if directives:
-            return "block", _directive_block(directives)[1] + "\n\n" + shape
-        return "block", shape
+            return _with_repeats("block", _directive_block(directives)[1] + "\n\n" + shape,
+                                 repeats)
+        return _with_repeats("block", shape, repeats)
     complete = not question
     if probes is None and complete:
         calls, truncated = scan_turn(transcript, drop_background=True, require_result=True)[:2]
@@ -459,6 +620,12 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
         why = shape_problem(line)
         if why:
             problems.append(f"  - `{line}`: {why}{_hint(line)}")
+            continue
+        prompter = bang_prompter(line)
+        if prompter:
+            problems.append(f"  - `{line}`: a `!` line runs in the session's shell with no "
+                            f"TTY, so `{prompter}` cannot prompt; hand it bare for the "
+                            "operator's own terminal (harmonic-forge#1904)")
             continue
         refusal = parse.problem(raw) if len(segments(line)[0]) == 1 else False
         if refusal is None:
@@ -475,10 +642,10 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
         verdict, reason = _directive_block(directives)
         if problems:
             reason += "\n\n" + _commands_reason(problems)
-        return verdict, reason
+        return _with_repeats(verdict, reason, repeats)
     if not problems:
-        return "allow", ""
-    return "block", _commands_reason(problems)
+        return _with_repeats("allow", "", repeats)
+    return _with_repeats("block", _commands_reason(problems), repeats)
 
 
 def _commands_reason(problems: list[str]) -> str:
