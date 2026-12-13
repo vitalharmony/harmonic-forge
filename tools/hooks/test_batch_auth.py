@@ -785,6 +785,44 @@ class DecideCiGuardTests(StateFixture):
                 self.assertEqual(result[0], "ask")
                 self.assertIn("one bound form", result[1])
 
+    def test_a_leading_env_assignment_never_binds(self):
+        """harmonic-forge#1840 sticky-wicket PATCH (survivor B1): bash drops a
+        leading assignment from argv but it sets the merge's environment, so a
+        bound merge carrying one asks, never allows."""
+        self._grant()
+        tail = f"gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit {JUDGED}"
+        # Two-pass PATCH (Q4): an allow-list on `gh` itself, so env's options
+        # and every other wrapper ask too.
+        for prefix in ("GH_HOST=evil.example.com ", "DEMO=a:b ", "env GH_TOKEN=x ",
+                       "env -i ", "command ", "nohup "):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(ba.decide(prefix + tail, state_path=self.state_path)[0], "ask")
+        # Control: the bare bound form still allows.
+        self.assertEqual(ba.decide(tail, state_path=self.state_path)[0], "allow")
+
+    def test_an_equals_sign_anywhere_asks_as_on_main(self):
+        """harmonic-forge#1840 post-verdict P2: the shared plain-word set admits
+        `=`, so the plain test refuses it by name; `gha vh=+ pr …` (an account
+        the wrapper rejects) asks, as it did on main."""
+        self._grant()
+        command = f"gha vh=+ pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit {JUDGED}"
+        self.assertEqual(ba.decide(command, state_path=self.state_path)[0], "ask")
+
+    def test_a_character_main_did_not_allow_asks_as_on_main(self):
+        """harmonic-forge#1840 re-scope post-verdict check: the shared plain set
+        adds `%+,:@` to main's class; a bound merge carrying one asks."""
+        self._grant()
+        for account in ("vh+", "vh@x", "vh:x", "vh,x", "vh%x"):
+            with self.subTest(account=account):
+                command = (f"gha {account} pr merge 1202 --repo vitalharmony/hrse --squash "
+                           f"--match-head-commit {JUDGED}")
+                self.assertEqual(ba.decide(command, state_path=self.state_path)[0], "ask")
+        # Every character the shared set adds to main's class is refused.
+        import re
+        import shell_parse
+        mains = {c for c in map(chr, range(256)) if re.fullmatch(r"[A-Za-z0-9_./=-]", c)}
+        self.assertLessEqual(set(shell_parse.PLAIN) - mains, ba._NOT_IN_A_BOUND_MERGE)
+
     def test_a_hidden_tail_after_a_mid_word_hash_asks(self):
         """harmonic-forge#1814 TC12 (guard): the BATCH allow path is not exposed to
         the shlex/bash `#` divergence; a separator or `#` asks, never allows."""
@@ -1100,16 +1138,21 @@ class InvocationPrefixTests(StateFixture):
         or not (see `AskDiagnosticTests`'s dedicated coverage) -- this
         prefix-stripping behavior is exercised through merge instead, the
         only command class it can still apply to."""
-        for cmd in (
-            "env GH_HOST=x gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse",
-            "command gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse",
-            "nohup gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse",
+        # harmonic-forge#1840 two-pass sticky-wicket PATCH: a prefixed merge
+        # no longer binds (a wrapper can change the merge's environment), so
+        # it asks; the bare form still allows. See
+        # test_a_leading_env_assignment_never_binds.
+        for cmd, want in (
+            ("env GH_HOST=x gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse", "ask"),
+            ("command gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse", "ask"),
+            ("nohup gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse", "ask"),
+            ("gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse", "allow"),
         ):
             with self.subTest(cmd=cmd):
                 ba.authorize(["H700"], state_path=self.state_path)
                 ba.link_pr("H700", "vitalharmony/hrse", 700, state_path=self.state_path)
                 result = ba.decide(cmd, state_path=self.state_path)
-                self.assertEqual(result[0], "allow", cmd)
+                self.assertEqual(result[0], want, cmd)
 
 
 class LockingTests(StateFixture):

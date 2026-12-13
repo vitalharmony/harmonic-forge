@@ -14,8 +14,12 @@ decision()/denial() logic. This module only parses; it never denies.
 
 import re
 import shlex
+import string
 from pathlib import Path
 from typing import NamedTuple
+
+#: The one closed plain-word character set; `plain_words` and `batch_auth` share it (harmonic-forge#1840).
+PLAIN = frozenset(string.ascii_letters + string.digits + "_./:=@%+,-")
 
 HEREDOC_START = re.compile(
     r"<<(?P<strip_tabs>-?)\s*(?P<quote>['\"]?)(?P<delimiter>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)"

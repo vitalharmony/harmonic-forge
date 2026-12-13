@@ -196,5 +196,24 @@ class SimpleCommandsTests(unittest.TestCase):
                 substitution_bodies(text)
 
 
+# harmonic-forge#1840: one plain-word set (AC2 and AC1 deferred, Q6).
+import shell_parse  # noqa: E402
+
+
+class PlainWordSetTests(unittest.TestCase):
+    def test_ac3_one_plain_word_set(self):
+        import batch_auth
+        import consent_ticket
+        self.assertIs(consent_ticket.PLAIN, shell_parse.PLAIN)
+        for code in range(256):
+            ch = chr(code)
+            if ch == " ":
+                continue
+            with self.subTest(ch=ch):
+                want = ch in shell_parse.PLAIN
+                self.assertEqual(bool(batch_auth._PLAIN_COMMAND_RE.fullmatch(ch)), want)
+                self.assertEqual(bool(batch_auth._PLAIN_COMMAND_RE.fullmatch(f"a{ch}b c")), want)
+
+
 if __name__ == "__main__":
     unittest.main()

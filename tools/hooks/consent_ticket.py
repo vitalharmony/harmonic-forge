@@ -74,16 +74,14 @@ import hashlib
 import json
 import os
 import re
-import string
 import time
 import uuid
 from pathlib import Path
 
+from shell_parse import PLAIN  # the one plain-word set (harmonic-forge#1840)
+
 TTL_S = 60 * 60
 KINDS = ("issue", "pr")
-
-#: The characters `plain_words` admits unquoted (harmonic-forge#1814).
-PLAIN = frozenset(string.ascii_letters + string.digits + "_./:=@%+,-")
 
 
 def state_dir() -> Path:
