@@ -1507,7 +1507,7 @@ def read_queue_candidates(
     kind-less design's measured ~200-calls/tick risk. No GitHub call on
     this side, still: `discover_queue`'s own per-issue re-check against the
     live comment thread is what actually decides membership."""
-    return belt_candidates.read_candidates(
+    pairs = belt_candidates.read_candidates(
         repos, lane,
         queue_kinds=QUEUE_KINDS, queue_posters=QUEUE_POSTERS,
         any_poster_kinds=QUEUE_ANY_POSTER_KINDS,
@@ -1518,6 +1518,22 @@ def read_queue_candidates(
         #: docstring on why the default is off).
         prune=True,
     )
+    if lane == "l1":
+        #: harmonic-forge#1891 (Q13): the store keeps one entry per issue, so a
+        #: `discussion` from Lane 2, Lane 3 or an unlaned session overwrites a
+        #: queued Lane 2 `completion` or `blocked`. Such a discussion never ends
+        #: either one (`_ends_l2_status`), so it must not end Lane 1's candidacy
+        #: here: the pair stays a candidate and `discover_queue` decides from
+        #: the thread. A Lane 1 discussion still ends it. Every discussion stays
+        #: recorded for the comment watch (harmonic-forge#1516) and
+        #: `_offer_superseded` (harmonic-forge#1141).
+        pairs |= belt_candidates.read_candidates(
+            repos, lane,
+            queue_kinds={lane: ("discussion",)},
+            queue_posters={lane: ("l2", "l3", "unknown")},
+            now=now, base_dir=base_dir, prune=False,
+        )
+    return pairs
 
 
 def read_watched_discussion_candidates(

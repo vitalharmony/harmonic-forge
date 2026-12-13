@@ -889,14 +889,7 @@ def main() -> None:
     #: so it is simply never eligible, rather than being misattributed.
     if belt_candidates is not None:
         candidate_poster = f"l{lane}" if lane in ("1", "2", "3") else "unknown"
-        #: harmonic-forge#1891 preclose pass 2 survivor 1: the l2_post.py
-        #: `finding` rule (harmonic-forge#691 preclose finding 1) for a
-        #: discussion not posted by Lane 1. `discussion` is in no lane's
-        #: QUEUE_KINDS, so recording it can only evict the entry before it, and
-        #: `discover_queue` skips such a post after a queued Lane 2 completion or
-        #: blocked. The store must not let it end what the thread keeps.
-        if record_kind != "discussion" or candidate_poster == "l1":
-            belt_candidates.record_candidate(args.repo, args.issue, record_kind, candidate_poster)
+        belt_candidates.record_candidate(args.repo, args.issue, record_kind, candidate_poster)
     else:
         #: harmonic-forge#691 preclose finding 4. Same hole `l1_post.py`'s
         #: `record_queue_candidate` had: a bare `ImportError` fallback to

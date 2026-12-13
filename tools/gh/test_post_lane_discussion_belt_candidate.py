@@ -58,18 +58,20 @@ class PostLaneDiscussionBeltCandidateIntegrationTests(unittest.TestCase):
             "vitalharmony/harmonic-forge", 618, "spec", "l3")
 
     def test_an_unset_lane_records_posted_by_unknown_not_a_real_lane(self) -> None:
-        recorder = self._post("plan", PLAN_BODY, lane=None)
+        recorder = self._post("discussion", "just chatting", lane=None)
         recorder.record_candidate.assert_called_once_with(
-            "vitalharmony/harmonic-forge", 618, "plan", "unknown")
+            "vitalharmony/harmonic-forge", 618, "discussion", "unknown")
 
-    def test_a_discussion_not_posted_by_lane1_is_not_recorded(self) -> None:
-        """harmonic-forge#1891 sticky-wicket PATCH: a discussion is in no lane's
-        QUEUE_KINDS, so recording one not posted by Lane 1 could only evict a
-        queued completion or blocked entry."""
-        for lane in (None, "2", "3"):
+    def test_a_discussion_not_posted_by_lane1_is_still_recorded(self) -> None:
+        """harmonic-forge#1891 (Q13): every discussion is recorded, because the
+        comment watch (harmonic-forge#1516) and `_offer_superseded`
+        (harmonic-forge#1141) read it from the store. Lane 1's queue read, not
+        this writer, keeps it from evicting a queued completion or blocked."""
+        for lane in ("2", "3"):
             with self.subTest(lane=lane):
                 recorder = self._post("discussion", "just chatting", lane=lane)
-                recorder.record_candidate.assert_not_called()
+                recorder.record_candidate.assert_called_once_with(
+                    "vitalharmony/harmonic-forge", 618, "discussion", f"l{lane}")
 
     def test_a_missing_platform_checkout_does_not_break_posting(self) -> None:
         """Same graceful-absence posture as `gate_ci` in this module: a

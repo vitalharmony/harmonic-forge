@@ -2262,6 +2262,56 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
         thread = [self.c(1, self.L2D_2), self.c(2, self.L1_DISCUSSION)]
         self.assertEqual(self._queue(thread, session=(9999, 1), pairs=pairs), [])
 
+    def test_store_lane2_discussion_on_no_worktree_issue_reaches_the_comment_watch(self):
+        """Post-verdict survivor 1 (harmonic-forge#1516): a Lane 2 or Lane 3
+        discussion on an issue with no worktree and no prior store entry is
+        recorded, so Lane 1's comment watch (`--watch l2,l3`) reads it."""
+        for lane in ("2", "3"):
+            with self.subTest(lane=lane):
+                self._post_discussion(lane, "Lane 1: question before I proceed.\n")
+                read = watch_lane_posts.read_watched_discussion_candidates(
+                    [self.REPO], {"l2", "l3"})
+                self.assertIn((self.REPO, self.N), read)
+
+    def test_store_lane3_discussion_retracts_an_offered_item_with_no_thread_read(self):
+        """Post-verdict survivor 2 (harmonic-forge#1141): a Lane 3 discussion
+        after an offered `ready-for-l3` (Lane 3's queue) or `handoff` (Lane 2's)
+        retracts the offer from the store alone when the thread cannot be read."""
+        for lane, kind in (("l3", "ready-for-l3"), ("l2", "handoff")):
+            with self.subTest(lane=lane):
+                body = f"## {kind}\n\n" + _m1891(kind, "LANE1")
+                offers_path = self.dir / f"offered-{lane}.json"
+                t0 = time.time() - 60
+                belt_candidates.record_candidate(self.REPO, self.N, kind, "l1")
+                pairs = watch_lane_posts.read_queue_candidates([self.REPO], lane)
+                self.assertEqual(pairs, {(self.REPO, self.N)})
+                offers = watch_lane_posts.OfferState(offers_path, now=t0)
+                with patch("watch_lane_posts._fetch_all_comments",
+                           return_value=[self.c(1, body)]), \
+                     patch("watch_lane_posts._issue_meta", return_value=("open", set(), None)), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    _, lines, _ = watch_lane_posts.queue_cycle(
+                        [self.REPO], lane, {}, "t", candidate_pairs=pairs,
+                        offers=offers, session=self.SESSION, now_ts=t0)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    watch_lane_posts.deliver_queue_lines(lines, offers)
+                self.assertEqual(len(lines), 1)
+                self.assertIn(f"queued-for-{lane} kind={kind}", lines[0])
+                self._post_discussion("3", "A note.\n")
+                pairs = watch_lane_posts.read_queue_candidates([self.REPO], lane)
+                self.assertEqual(pairs, set())
+                now_ts = time.time() + 1
+                offers = watch_lane_posts.OfferState(offers_path, now=now_ts)
+                with patch("watch_lane_posts._fetch_all_comments",
+                           side_effect=RuntimeError("thread fetch failed")), \
+                     patch("watch_lane_posts._issue_meta",
+                           side_effect=RuntimeError("issue read failed")), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    _, lines, _ = watch_lane_posts.queue_cycle(
+                        [self.REPO], lane, {}, "t", candidate_pairs=pairs,
+                        offers=offers, session=self.SESSION, now_ts=now_ts)
+                self.assertEqual(lines, [f"{self.REPO}#{self.N} left-queue-for-{lane}"])
+
     def test_completion_then_discussion_footered_lane3_fail_queues_fail_review(self):
         """Preclose pass 2 survivor 2(a): a Lane 3 FAIL gate report posted as
         `kind=discussion` ends the completion and queues its own review."""
