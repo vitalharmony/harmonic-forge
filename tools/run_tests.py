@@ -82,7 +82,7 @@ ROOT = Path(__file__).resolve().parent
 TEST_DIRS = ["gate", "gh", "hooks", "lane", "memory", "models", "onboard", "precheck", "registry", "routing", "rules", "runner", "settings", "telemetry",
              "transaction-log",
              "../scripts", "../skills/belt-and-suspenders", "../skills/verification-gate",
-             "../skills/sprint-plan", "../skills/sprint-plan/scripts"]
+             "../skills/sprint-plan", "../skills/sprint-plan/scripts", "../skills/release"]
 PATTERN = "test_*.py"
 
 
