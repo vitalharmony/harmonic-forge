@@ -63,7 +63,9 @@ class CommentsTests(Reads):
         self.assertEqual(len(issue_thread.comments(REPO, 7)), 2)
 
     def test_failed_second_page_gives_none(self) -> None:
-        for failed in (Response(500, None, False), Response(404, "{}", False)):
+        # the 403 carries a valid list body, so only the status check rejects it
+        for failed in (Response(500, None, False), Response(404, "{}", False),
+                       Response(403, page(101, 3).body, False)):
             with self.subTest(status=failed.status):
                 self.answers = [page(1, 100), failed]
                 self.assertIsNone(issue_thread.comments(REPO, 7))
@@ -84,22 +86,34 @@ class CommentsTests(Reads):
         self.answers = [Response(200, json.dumps({"message": "x"}), False)]
         self.assertIsNone(issue_thread.comments(REPO, 7))
 
-    def test_pages_are_capped(self) -> None:
+    def test_a_thread_past_the_page_cap_gives_none(self) -> None:
+        """Every page to the cap full: the rest is unread, so not a whole thread."""
         self.answers = [page(100 * n + 1, 100) for n in range(issue_thread._MAX_PAGES)]
-        self.assertEqual(len(issue_thread.comments(REPO, 7)), 100 * issue_thread._MAX_PAGES)
+        self.assertIsNone(issue_thread.comments(REPO, 7))
         self.assertEqual(self.answers, [])
+
+    def test_a_short_last_page_at_the_cap_is_whole(self) -> None:
+        self.answers = [page(100 * n + 1, 100) for n in range(issue_thread._MAX_PAGES - 1)]
+        self.answers.append(page(100 * (issue_thread._MAX_PAGES - 1) + 1, 7))
+        self.assertEqual(len(issue_thread.comments(REPO, 7)), 100 * (issue_thread._MAX_PAGES - 1) + 7)
 
 
 class LabelsTests(Reads):
     def test_label_names(self) -> None:
-        self.answers = [Response(200, json.dumps({"labels": [{"name": "bug"}, {"name": "tooling"}]}), False)]
+        self.answers = [Response(200, json.dumps({"state": "open",
+                                                  "labels": [{"name": "bug"}, {"name": "tooling"}]}), False)]
         self.assertEqual(issue_thread.labels(REPO, 7), {"bug", "tooling"})
         self.assertEqual(self.paths, [f"repos/{REPO}/issues/7"])
 
     def test_failures_give_none(self) -> None:
+        issue = json.dumps({"state": "open", "labels": [{"name": "bug"}]})
         for answer in (Response(500, None, False), Response(304, None, False), RuntimeError("x"),
                        Response(200, "nope", False), Response(200, "[]", False),
-                       Response(200, json.dumps({"labels": [{}]}), False)):
+                       Response(200, json.dumps({"state": "open", "labels": [{}]}), False),
+                       # a labels-only body is not an issue (no state)
+                       Response(200, json.dumps({"labels": []}), False),
+                       # a valid issue body under a failed status
+                       Response(403, issue, False)):
             with self.subTest(answer=answer):
                 self.answers = [answer]
                 self.assertIsNone(issue_thread.labels(REPO, 7))

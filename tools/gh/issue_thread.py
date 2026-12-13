@@ -25,7 +25,7 @@ for _sub in ("onboard", "gh"):
         sys.path.insert(0, str(_TOOLS / _sub))
 
 #: Comments per page, and a ceiling on pages read for one issue (the belt's
-#: `_PAGE_SIZE`/`_MAX_PAGES`): the cap only bounds a thread that never ends.
+#: `_PAGE_SIZE`/`_MAX_PAGES`): a thread longer than the cap reads as None.
 _PAGE_SIZE = 100
 _MAX_PAGES = 50
 
@@ -44,8 +44,9 @@ def _get(repo: str, path: str):
 
 
 def comments(repo: str, issue: int) -> list[dict] | None:
-    """Every comment on `issue`, deduplicated by id, or None when any page fails.
-    Pages of `_PAGE_SIZE`, read until the first short page."""
+    """Every comment on `issue`, deduplicated by id, or None when any page fails
+    or the thread is not whole within `_MAX_PAGES`. Pages of `_PAGE_SIZE`, read
+    until the first short page."""
     out: list[dict] = []
     seen: set = set()
     for page in range(1, _MAX_PAGES + 1):
@@ -62,14 +63,18 @@ def comments(repo: str, issue: int) -> list[dict] | None:
             seen.add(key)
             out.append(item)
         if len(items) < _PAGE_SIZE:
-            break
-    return out
+            return out
+    # every page up to the cap was full: the thread may go on, so a partial
+    # list would hide its newest comments (a FAIL after a carry-forward)
+    return None
 
 
 def labels(repo: str, issue: int) -> set[str] | None:
-    """The issue's label names, or None when the issue cannot be read."""
+    """The issue's label names, or None when the issue cannot be read. A body
+    with no `state` is not an issue (the belt's `_read_issue_meta` rule)."""
     meta = _get(repo, f"repos/{repo}/issues/{issue}")
     try:
+        str(meta["state"])
         return {str(label["name"]) for label in meta["labels"]}
     except Exception:  # noqa: BLE001 -- None, a non-dict or a malformed label list
         return None

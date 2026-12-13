@@ -199,6 +199,58 @@ def lane1_rebase_newest_lane_marker() -> object:
         return lane1_rebase.newest_lane_marker("/x", 7)
 
 
+def _issue_get(status: int):
+    """A `conditional_get` serving issue o/r#7 (state open, tooling-exception) at
+    `status`, and 404 for any other path, so a swapped argument reads as missing.
+    Patched below `issue_thread.labels`, so each caller's real label read runs."""
+    import _etag_cache
+    body = json.dumps({"state": "open", "labels": [{"name": "tooling-exception"}]})
+
+    def get(account, path, counter=None):
+        if account == "acct" and path == "repos/o/r/issues/7":
+            return _etag_cache.Response(status, body, False)
+        return _etag_cache.Response(404, None, False)
+    return get
+
+
+@check
+def lane1_rebase_issue_labels() -> object:
+    # the second lane1_rebase path that reached the belt (_read_issue_meta)
+    from unittest import mock
+    import issue_thread  # noqa: F401 -- puts tools/onboard (manifest_identity) on the path
+    import lane1_rebase
+    out = []
+    for status in (200, 500):
+        with mock.patch("_etag_cache.conditional_get", side_effect=_issue_get(status)), \
+                mock.patch("manifest_identity.account_for", return_value="acct"), \
+                mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
+            try:
+                out.append(sorted(lane1_rebase.issue_labels("/x", 7)))
+            except lane1_rebase.Exit as exc:
+                out.append([exc.code, exc.message])
+    return out
+
+
+@check
+def carry_forward_validate_reads_labels() -> object:
+    # validate()'s own label read (l1_post passes no labels=); every other check stubbed
+    from unittest import mock
+    import issue_thread  # noqa: F401 -- puts tools/onboard (manifest_identity) on the path
+    import _carry_forward
+    out = []
+    for status in (200, 500):
+        with mock.patch("_etag_cache.conditional_get", side_effect=_issue_get(status)), \
+                mock.patch("manifest_identity.account_for", return_value="acct"), \
+                mock.patch.multiple(_carry_forward, check_pass_comment=lambda *a: [],
+                                    check_no_newer_gate_report=lambda *a: [],
+                                    check_repo=lambda *a: [], fetch=lambda *a: [],
+                                    check_head=lambda *a: [], check_patch_identity=lambda *a: [],
+                                    check_ci=lambda *a: []):
+            out.append([str(r) for r in _carry_forward.validate(
+                "o/r", 7, 1, "a" * 40, "b" * 40, "feat/7-x", comments=[], excluded=set())])
+    return out
+
+
 # --- child entry point and the tests ----------------------------------------------
 
 def _refuse_outside_run() -> str | None:
@@ -278,7 +330,12 @@ class CoreWithoutBeltTests(unittest.TestCase):
     def test_f1592_checks_read_what_the_belt_read(self):
         want = {"grammar_classify_handoff": ["l1", "handoff"], "sticky_receipt_rework_kind": "relay",
                 "carry_forward_check_unreadable_thread": [3, ["cannot read the comments of o/r#7 (retry)"]],
-                "lane1_rebase_newest_lane_marker": f"l3.pass:{'1' * 40}"}
+                "lane1_rebase_newest_lane_marker": f"l3.pass:{'1' * 40}",
+                "lane1_rebase_issue_labels": [["tooling-exception"],
+                                              [4, "cannot read the labels of #7"]],
+                "carry_forward_validate_reads_labels": [
+                    ["the issue is tooling-exception: no Lane 3 gate exists to carry forward"],
+                    ["cannot read the issue's labels (retry)"]]}
         for name, value in want.items():
             with self.subTest(check=name):
                 proc = _run(True, "check", name)
