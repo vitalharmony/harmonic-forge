@@ -23,27 +23,24 @@ and a mechanical gate can. Same reasoning the sprint-plan skill records for its
 own narrative check: "prose reminders have repeatedly failed to hold in
 practice -- this is a mechanical, scriptable check instead."
 
-Scope is intentionally narrow. Single-line, metacharacter-free `-m` messages
-stay allowed, because making ordinary commits annoying is how a guard gets
-disabled.
+Scope is intentionally narrow, and narrower since harmonic-forge#1292: this
+hook keeps only the `gh pr create`/`gh pr edit --body` check (a multi-line or
+over-300-character body). The `git commit -m` forms (a multi-line message, a
+backtick or `$( )` in it) and a backtick or `$( )` inside a double-quoted
+`--body` are owned by the command lint, `tools/precheck/lint.py` rules 3 and 4,
+which reads the quoting (a single-quoted backtick is literal and allowed).
+Operator ruling Q14 kept this check here, with its `ALLOW_INLINE_PROSE=1`
+escape hatch; the hatch does not cover the lint's commit forms.
 """
 
 import json
 import os
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from shell_parse import command_segments, mask_heredoc_bodies  # noqa: E402
-
-# Backtick or $( ) inside a double-quoted argument is the dangerous case: bash
-# evaluates it. Single-quoted arguments are literal, so they are only a prose
-# QUALITY problem (dropped apostrophes), not an execution one -- length is what
-# catches those.
-SUBSTITUTION = re.compile(r"[`]|\$\(")
-
 
 def denial(message: str) -> dict:
     return {
@@ -76,35 +73,15 @@ def inline_prose_problem(segment: list[str]) -> str | None:
     if not segment:
         return None
 
-    # git commit -m
-    if segment[0] == "git" and "commit" in segment[:3]:
-        message = _flag_value(segment, "-m", "--message")
-        if message is not None:
-            if SUBSTITUTION.search(message):
-                return (
-                    "this `git commit -m` message contains a backtick or $( ), which bash "
-                    "evaluates as a command and substitutes into the message. Write the "
-                    "message to a file and use `git commit -F <file>`, or a quoted heredoc "
-                    "(`git commit -F - <<'EOF'`)."
-                )
-            if "\n" in message:
-                return (
-                    "this `git commit -m` message is multi-line. Use `git commit -F <file>` "
-                    "or a quoted heredoc (`git commit -F - <<'EOF'`) so quoting cannot "
-                    "corrupt it."
-                )
-        return None
-
     # gh pr create/edit --body
     if segment[:2] == ["gh", "pr"] and len(segment) > 2 and segment[2] in {"create", "edit"}:
         if _has_flag(segment, "--body", "-b") and not _has_flag(segment, "--body-file", "-F"):
             body = _flag_value(segment, "--body", "-b") or ""
-            if "\n" in body or SUBSTITUTION.search(body) or len(body) > 300:
+            if "\n" in body or len(body) > 300:
                 return (
-                    f"`gh pr {segment[2]} --body` is carrying a long or metacharacter-bearing "
-                    "body. Write it to a file and use `--body-file <path>` -- backticks are "
-                    "executed, `%` is a printf specifier, and single-quoted strings silently "
-                    "drop apostrophes."
+                    f"`gh pr {segment[2]} --body` is carrying a long or multi-line body. "
+                    "Write it to a file and use `--body-file <path>` -- `%` is a printf "
+                    "specifier, and single-quoted strings silently drop apostrophes."
                 )
     return None
 
@@ -120,7 +97,7 @@ def decision(command: object) -> dict:
     except Exception:
         # Fail OPEN on a parse failure. This guard protects prose quality, not
         # safety -- wedging every Bash call over an unparseable command would be
-        # a far worse failure than letting one ugly commit message through.
+        # a far worse failure than letting one ugly PR body through.
         return {}
     for segment in segments:
         reason = inline_prose_problem(segment)

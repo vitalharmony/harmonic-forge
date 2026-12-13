@@ -168,12 +168,16 @@ class Replay(Harness):
 # AC1 decision 2: the live environment.
 
 class LiveEnvironment(Harness):
-    def test_e4_layer_receives_an_empty_env_names_set(self):
+    def test_e4_layer_receives_the_fixed_env_names(self):
         # Survivor (epoch 4): the harness's own os.environ changed a verdict
-        # by the shell it ran from. Layers always receive the empty set.
+        # by the shell it ran from. Layers always receive the fixed
+        # HARNESS_ENV_NAMES list (harmonic-forge#1292 Q12), never a name the
+        # harness's own environment adds.
         self.slip("gh-api|args")
+        expected = sorted(rh.HARNESS_ENV_NAMES)
+        self.assertNotIn("PRECHECK_FIXTURE_VAR", expected)
         module = self.module("def refuses(command, cwd, env_names):\n"
-                             "    return None if env_names == frozenset() else 'env leaked'\n")
+                             f"    return None if sorted(env_names) == {expected!r} else 'env leaked'\n")
         layers = self.layer_set([{"name": "lint", "claims": ["*|shell"], "module": module,
                                   "bar": {"sample_max_refusals": 0}}])
         with mock.patch.dict(os.environ, {"PRECHECK_FIXTURE_VAR": "1"}):

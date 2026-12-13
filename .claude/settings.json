@@ -114,6 +114,12 @@
           },
           {
             "type": "command",
+            "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/precheck_lint.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "f=\"${HOME}/harmonic-forge/tools/hooks/block_blind_repeat.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 5,
             "onFailure": "block"

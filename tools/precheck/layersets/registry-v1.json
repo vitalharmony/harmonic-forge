@@ -7,7 +7,7 @@
         "*|shell"
       ],
       "claims_basis": "validated",
-      "module": null,
+      "module": "../lint.py",
       "bar": {
         "replay": {
           "classes": [

@@ -15,8 +15,9 @@ a refusal measurement. A failure record stores no command, so nothing can run
 a layer on a past slip; only the sample bars execute a layer.
 
 A layer module defines `refuses(command, cwd, env_names) -> str | None`;
-`env_names` is always the empty set: the harness never passes its own
-environment to historical rows. It may also define
+`env_names` is always the fixed `HARNESS_ENV_NAMES` list, never the harness's
+own environment, so the shell it runs from cannot change a verdict on a
+historical row (harmonic-forge#1292, operator ruling Q12). It may also define
 `refuses_post(body) -> str | None` (harmonic-forge#1450), which the harness
 runs over the second input kind, the frozen posts sample
 (`never_refuse_posts.py derive`), for a layer whose bar sets
@@ -59,6 +60,13 @@ sys.path.insert(0, str(HERE))
 import failure_store  # noqa: E402
 import never_refuse_posts  # noqa: E402
 import never_refuse_sample  # noqa: E402
+
+#: harmonic-forge#1292 (operator ruling Q12): the env names every layer
+#: receives. Claude Code or the login shell sets each of these in every
+#: session, so a layer reading the live environment would see them for any
+#: historical row. The list is fixed, so the harness's own `os.environ` still
+#: cannot change a verdict (harmonic-forge#1289 epoch 4).
+HARNESS_ENV_NAMES: frozenset[str] = frozenset({"CLAUDE_JOB_DIR", "CLAUDE_PROJECT_DIR", "HOME", "PATH", "PWD"})
 
 CLASSES_FILE = TOOLS / "memory" / "failure_classes.json"
 EXIT_OK, EXIT_REFUSED, EXIT_ERROR, EXIT_BAR_FAILED = 0, 2, 3, 4
@@ -547,10 +555,10 @@ def score(layer_file: Path, sample: Path, db: Path, logs: dict, overlays: Path,
     replay["keyed_not_overlaid"] = other
     replay["overlay_skipped"] = skipped
     rows = read_sample(sample)
-    # Empty, never the harness's own os.environ: the sample rows are
+    # The fixed list, never the harness's own os.environ: the sample rows are
     # historical, so the shell scoring them must not change a verdict
-    # (harmonic-forge#1289 epoch 4).
-    env_names: frozenset[str] = frozenset()
+    # (harmonic-forge#1289 epoch 4; harmonic-forge#1292 Q12).
+    env_names: frozenset[str] = HARNESS_ENV_NAMES
     # The posts sample is read only when a bar needs it, so a layer set with no
     # posts bar scores exactly as before (harmonic-forge#1450).
     wants_posts = any(layer["posts_max_refusals"] is not None for layer in layer_set["layers"])

@@ -112,12 +112,13 @@
           },
           {
             "type": "command",
-            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_unbounded_poll.py\"",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/precheck_gate.py\"",
+            "timeout": 10,
             "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "python3 \"@FORGE_ROOT@/tools/hooks/precheck_gate.py\"",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/precheck_lint.py\"",
             "timeout": 10,
             "onFailure": "block"
           },

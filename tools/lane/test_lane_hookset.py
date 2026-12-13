@@ -308,7 +308,9 @@ class Build(_Tmp):
         self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 64)
 
 
-PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 30, SET_FILE: 29, OVERLAY_FILE: 3}
+# harmonic-forge#1292: settings.json gains precheck_lint.py; the lane set swaps
+# block_unbounded_poll.py for it, so its count is unchanged.
+PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 31, SET_FILE: 29, OVERLAY_FILE: 3}
 
 
 class OnFailure(_Tmp):
@@ -535,7 +537,9 @@ class Snapshot(unittest.TestCase):
         # entry and both transaction_log_context entries with their two
         # project_specific items; added: the unguarded sweep entry as
         # project_specific. Every other entry, lane-only guards included, stays.
-        self.assertEqual(len(self.snapshot["entries"]), 58)
+        # harmonic-forge#1292: block_unbounded_poll.py's entry was hand-edited out
+        # with the hook (its rule 2 moved into tools/precheck/lint.py).
+        self.assertEqual(len(self.snapshot["entries"]), 57)
         self.assertEqual(len(self.snapshot["project_specific"]), 9)
 
     def test_every_snapshot_entry_is_in_the_set_or_named_project_specific(self):
@@ -897,6 +901,8 @@ class Overlay(_Tmp):
         # harmonic-forge#1843 one PostToolUse row, enforce_belt_arming on CronList, and
         # harmonic-forge#1293 one UserPromptSubmit row, provenance_prompt, and
         # one PostToolUse and one PostToolUseFailure row, record_provenance, after f61ac37;
+        # harmonic-forge#1292 one PreToolUse row, precheck_lint, and drops
+        # block_unbounded_poll's row (hand-edited out of the fixture);
         # every other handler is f61ac37's. The fixture was edited by hand for
         # harmonic-forge#1777: its gate-readiness sweep and downshift reminder
         # rows and lane_only name were dropped with the hooks, so no frozen copy
@@ -905,9 +911,10 @@ class Overlay(_Tmp):
                  or "tmp_pressure_notice.py" in t[2] or "grant_reference.py" in t[2]
                  or "prompt_marker.py" in t[2] or "role_digest.py" in t[2]
                  or "provenance_prompt.py" in t[2] or "record_provenance.py" in t[2]
+                 or "precheck_lint.py" in t[2]
                  or (t[0], t[1]) == ("PostToolUse", "CronList")]
         self.assertEqual(sorted(t[0] for t in added),
-                         ["PostToolUse", "PostToolUse", "PostToolUseFailure", "PreToolUse",
+                         ["PostToolUse", "PostToolUse", "PostToolUseFailure", "PreToolUse", "PreToolUse",
                           "SessionStart", "SessionStart", "SessionStart", "UserPromptSubmit", "UserPromptSubmit",
                           "UserPromptSubmit"])
         self.assertEqual([t for t in _tuples(data) if t not in added],

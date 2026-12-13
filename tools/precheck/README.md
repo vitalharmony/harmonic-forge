@@ -250,9 +250,12 @@ fails); 4 a bar fails; 2 refused; 3 any other error. Never 1.
       """A short refusal reason, or None to allow."""
   ```
 
-  `env_names` is always the empty set: the sample rows are historical, so
-  the harness never passes its own live environment to them, and the shell
-  it runs from cannot change a verdict. A layer that raises (including
+  `env_names` is always the fixed `HARNESS_ENV_NAMES` list
+  (`CLAUDE_JOB_DIR`, `CLAUDE_PROJECT_DIR`, `HOME`, `PATH`, `PWD`: names
+  Claude Code or the login shell sets in every session; harmonic-forge#1292
+  Q12). The sample rows are historical, so the harness never passes its own
+  live environment to them, and the shell it runs from cannot change a
+  verdict. A layer that raises (including
   `SystemExit`; `KeyboardInterrupt` still stops the run), or returns anything
   but `None` or a non-empty `str` (`""`, `False`, `0`), is counted as an
   error, and an error fails its sample bar. A module that exits while loading

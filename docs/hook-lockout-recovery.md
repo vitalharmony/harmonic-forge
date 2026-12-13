@@ -98,7 +98,7 @@ reach the CLI or documents why it fails open.
 
 Separate from crashes: two hooks allow a command they cannot tokenize, by
 design. `block_stale_script_execution.py:219-222` (a `command_segments`
-ValueError means the command is not checked) and `block_inline_prose.py:120`
+ValueError means the command is not checked) and `block_inline_prose.py:97`
 (a parse failure fails open). That is an "unparseable input allows" path, not
 a swallowed crash. Any other exception in `block_stale_script_execution.py`
 reaches the CLI, so a crash there refuses the call like any keyed hook.
