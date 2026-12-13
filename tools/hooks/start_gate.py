@@ -11,24 +11,26 @@ stored, then run in a separate invocation, so it outlives the submitter.
 Two entry modes, chosen by the payload's `hook_event_name`:
 
 - `prompt` (UserPromptSubmit). The first line only, stripped and
-  case-insensitive, is read against a narrow grammar, after any leading
-  markers (`EOQ`, `NOW`, `y,`, `n,`, an issue key such as `F1835`, `Lane 2:`)
-  are set aside, so a time after a marker is still timed (AC4). A STRICT,
-  in-range, unambiguous time ("at 9:01 pm, ...", "21:01 ...", "9pm ...") is
-  timed: the WHOLE prompt is written verbatim to `pending/<id>.json` and the
-  session is told to hold it and arm the waker. A line that only looks like a
-  time (LOOSE), a clock time with no am/pm and an hour from 1 to 12 ("at
-  9:01"), and a bare hour after `at` ("at 9") are held: the prompt is blocked
-  with the reading this hook would use. A `.` separator is never a time on
-  its own, so "0.5 milestone: ..." and "2.1.248 is out" are untimed. A time
+  case-insensitive, is read against a narrow grammar; a waker's completion
+  notification (or any other injected envelope) is never read. A STRICT,
+  in-range, unambiguous time at the very start, followed by `,` `;` `:` or the
+  end of the line ("at 9:01 pm, ...", "21:01: ...", "9pm, ..."), is timed: the
+  WHOLE prompt is written verbatim to `pending/<id>.json` and the session is
+  told to hold it and arm the waker. The grammar fails closed (AC4): a line
+  that only looks like a time (LOOSE), a clock time with no am/pm and an hour
+  from 1 to 12 ("at 9:01"), a bare hour after `at` ("at 9"), and any first
+  line carrying a clock token anywhere else ("close F1835 at 9:01 pm", "the
+  3:00 cron failed") are held: the prompt is blocked with the reading this
+  hook would use, and the operator resends it (ruled residual RR4). A `.`
+  separator is never a time on its own, so "0.5 milestone: ..." and "2.1.248
+  is out" are untimed. A time
   in the current minute is due now: it is not stored and runs at once. A
   store that cannot be written holds the prompt rather than running it. Every non-held prompt, a completion notification
   included, then runs the backstop: each eligible entry that is due is
   claimed by `os.replace` into `fired/` and its stored text delivered, so
-  exactly one delivery wins. A `delivered/<id>` marker is written only after
-  the output is printed; a fired entry left unmarked past RECLAIM_AFTER (its
-  claimer failed before delivery) is moved back to `pending/` by the next
-  prompt or SessionStart, so it is delivered once rather than lost.
+  exactly one delivery wins. Delivery is at most once: an entry claimed by a
+  hook that then fails, or for a prompt a sibling hook blocks, is not
+  redelivered (ruled residuals RR1, RR2).
 - `session` (SessionStart `startup|resume|clear|fork`). On every source it
   asks the session to re-arm the waker for each eligible entry that is not
   yet due. On `clear` the pre-clear sleep usually survives too, but it is
@@ -79,9 +81,11 @@ STORE = Path.home() / STORE_RELDIR
 
 _AP = r"(?P<ap>[ap]\.?m\.?)"
 _END = r"(?=[\s,;:]|$)"
+#: A timed line's start time is followed by `,` `;` `:` or the end of the line.
+_STRICT_END = r"(?=[,;:]|$)"
 STRICT = (
-    re.compile(r"^(?:at\s+)?(?P<h>\d{1,2}):(?P<m>\d{2})\s*" + _AP + r"?" + _END, re.I),
-    re.compile(r"^(?:at\s+)?(?P<h>\d{1,2})\s*" + _AP + _END, re.I),
+    re.compile(r"^(?:at\s+)?(?P<h>\d{1,2}):(?P<m>\d{2})\s*" + _AP + r"?" + _STRICT_END, re.I),
+    re.compile(r"^(?:at\s+)?(?P<h>\d{1,2})\s*" + _AP + _STRICT_END, re.I),
 )
 LOOSE = (
     re.compile(r"^at\s+\d{1,2}" + _END, re.I),
@@ -91,10 +95,8 @@ LOOSE = (
     re.compile(r"^(?:at\s+)?\d{1,2}\s*[ap]\.?\s*m\b", re.I),
 )
 _READING = re.compile(r"(?P<h>\d{1,3})(?:\s*[:.]\s*(?P<m>\d+))?\s*(?P<ap>[ap])?", re.I)
-#: A leading marker that is set aside before the time is read (AC4): an EOQ or
-#: NOW directive, a y/n answer, a repo-prefixed issue key, or a lane address.
-_MARKER = re.compile(r"^(?:(?:EOQ|NOW)\b[,:]?|(?:y|n|yes|no)\s*,|[HFIOKYDP]\d+\b[,:]?"
-                     r"|lane\s*\d\s*:)\s*", re.I)
+#: A clock token anywhere on a first line that is not timed holds it (AC4).
+CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*[ap]\.?m\b", re.I)
 _ENTRY_NAME = re.compile(r"^[0-9a-f]{8}\.json$")
 _FIRE = re.compile(r'<summary>Background command "start-gate fire (?P<id>[0-9a-f]{8})"')
 _NOTIFICATION = batch_provenance.INJECTED_ENVELOPES[0][1]
@@ -115,8 +117,6 @@ def classify(first_line: str) -> tuple[str, tuple[int, int] | None, str]:
     """("timed", (hour, minute), token) | ("held", reading or None, token) |
     ("untimed", None, "")."""
     line = first_line.strip()
-    while (marker := _MARKER.match(line)) and marker.end():
-        line = line[marker.end():]
     for pattern in STRICT:
         match = pattern.match(line)
         if match:
@@ -132,6 +132,9 @@ def classify(first_line: str) -> tuple[str, tuple[int, int] | None, str]:
         match = pattern.match(line)
         if match:
             return "held", _reading(line), match.group(0)
+    match = CLOCK.search(line)
+    if match:
+        return "held", _reading(line[match.start():]), match.group(0)
     return "untimed", None, ""
 
 
@@ -158,13 +161,16 @@ def resolve(hm: tuple[int, int], now: datetime, zone) -> datetime | None:
     DST-correct: the wall-clock date moves before localizing. The current
     minute counts as now, not as past, so its start may be up to 59 seconds
     before `now` (due at once). None when that wall time does not exist on the
-    chosen date (a spring-forward gap). An ambiguous fall-back time takes
-    fold=0."""
+    chosen date (a spring-forward gap). Every comparison is in UTC, so `fold`
+    counts: an ambiguous fall-back time takes fold=0, then fold=1 on the same
+    date when fold=0 is already past, before the next day."""
     local_now = now.astimezone(zone)
     local_today = local_now.date()
-    this_minute = local_now.replace(second=0, microsecond=0)
+    this_minute = now.astimezone(timezone.utc).replace(second=0, microsecond=0)
     start = datetime.combine(local_today, time(*hm), tzinfo=zone)
-    if start < this_minute:
+    if start.astimezone(timezone.utc) < this_minute:
+        start = start.replace(fold=1)
+    if start.astimezone(timezone.utc) < this_minute:
         start = datetime.combine(local_today + timedelta(days=1), time(*hm), tzinfo=zone)
     round_trip = start.astimezone(timezone.utc).astimezone(zone)
     if round_trip.replace(tzinfo=None) != start.replace(tzinfo=None):
@@ -189,7 +195,7 @@ def _read_entry(path: Path) -> dict | None:
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
         start = datetime.fromisoformat(entry["start"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     if start.tzinfo is None or start.utcoffset() is None:
         return None
@@ -215,7 +221,12 @@ def store_entry(store: Path, text: str, start: datetime, cwd: str,
     """Write the entry and return its id. The body goes to a temp file created
     O_EXCL under a name no other writer draws, then is published with
     `os.link`, which never replaces an existing entry: a concurrent writer
-    that drew the same id loses the link and retries with a new id."""
+    that drew the same id loses the link and retries with a new id. A pending
+    entry with the same text, start and project is returned instead of a
+    second one, so a resend stores nothing new (pass-2 survivor 2)."""
+    for entry in pending_entries(store):
+        if (entry["text"], entry["start"], entry.get("cwd")) == (text, start.isoformat(), cwd):
+            return entry["id"]
     pending, fired = _pending(store), _fired(store)
     pending.mkdir(parents=True, exist_ok=True)
     fired.mkdir(parents=True, exist_ok=True)
@@ -242,66 +253,14 @@ def store_entry(store: Path, text: str, start: datetime, cwd: str,
     raise OSError("start-gate: no free entry id")
 
 
-def _delivered(store: Path) -> Path:
-    return store / "delivered"
-
-
-#: How long a claimed entry may wait for its delivered marker before it is
-#: taken as lost and returned to `pending/`. The claiming hook prints within
-#: milliseconds; the margin keeps a slow claimer from being re-armed under it.
-RECLAIM_AFTER = timedelta(seconds=120)
-
-
-def claim(store: Path, entry_id: str, now: datetime | None = None) -> bool:
-    """Move the entry into `fired/`; True only for the one caller that won.
-    The entry's mtime is set to the claim time first (rename keeps it), so
-    `rearm_undelivered` can tell an in-flight claim from a lost one."""
-    stamp = (now or datetime.now(timezone.utc)).timestamp()
-    source = _pending(store) / f"{entry_id}.json"
+def claim(store: Path, entry_id: str) -> bool:
+    """Move the entry into `fired/`; True only for the one caller that won."""
     try:
         _fired(store).mkdir(parents=True, exist_ok=True)
-        os.utime(source, (stamp, stamp))
-        os.replace(source, _fired(store) / f"{entry_id}.json")
+        os.replace(_pending(store) / f"{entry_id}.json", _fired(store) / f"{entry_id}.json")
     except OSError:
         return False
     return True
-
-
-def mark_delivered(store: Path, entry_ids: list[str]) -> None:
-    """Record that each claimed entry's delivery was printed (survivor 11).
-    Called only after the hook's output is written and flushed."""
-    if not entry_ids:
-        return
-    _delivered(store).mkdir(parents=True, exist_ok=True)
-    for entry_id in entry_ids:
-        (_delivered(store) / entry_id).touch()
-
-
-def rearm_undelivered(store: Path, now: datetime) -> list[str]:
-    """Return to `pending/` each fired entry with no delivered marker whose
-    claim is older than RECLAIM_AFTER: its claimer failed before printing, so
-    the instruction would otherwise be lost (survivor 11, AC1). `os.replace`
-    back is the single-winner move, so racing sessions re-arm it once, and the
-    normal claim then delivers it once."""
-    try:
-        names = sorted(p.name for p in _fired(store).iterdir())
-    except OSError:
-        return []
-    rearmed = []
-    for name in names:
-        if not _ENTRY_NAME.match(name) or (_delivered(store) / name[:-5]).exists():
-            continue
-        path = _fired(store) / name
-        try:
-            claimed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-            if now - claimed < RECLAIM_AFTER:
-                continue
-            _pending(store).mkdir(parents=True, exist_ok=True)
-            os.replace(path, _pending(store) / name)
-        except OSError:
-            continue
-        rearmed.append(name[:-5])
-    return rearmed
 
 
 # --------------------------------------------------------------------------
@@ -360,31 +319,24 @@ def delivery(entry: dict) -> str:
             "line, then run it as the operator's message:\n\n" + entry["text"])
 
 
-def _deliver_due(store: Path, now: datetime, owner, cwd: str, proc_root: str,
-                 claimed: list[str] | None) -> list[str]:
+def _deliver_due(store: Path, now: datetime, owner, cwd: str, proc_root: str) -> list[str]:
     out = []
     for entry in pending_entries(store):
-        if (_due(entry, now) and eligible(entry, owner, cwd, proc_root)
-                and claim(store, entry["id"], now)):
+        if _due(entry, now) and eligible(entry, owner, cwd, proc_root) and claim(store, entry["id"]):
             out.append(delivery(entry))
-            if claimed is not None:
-                claimed.append(entry["id"])
     return out
 
 
 def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                   owner: tuple[int, float] | None, entrypoint: str | None,
-                  proc_root: str = "/proc", claimed: list[str] | None = None) -> dict | None:
+                  proc_root: str = "/proc") -> dict | None:
     """The hook's JSON output for one UserPromptSubmit, or None for no output.
-    `zone` is None when the operator's zone could not be read. Each entry the
-    backstop claims is appended to `claimed`; the caller marks it delivered
-    only once the output is printed (`mark_delivered`)."""
+    `zone` is None when the operator's zone could not be read."""
     if entrypoint is not None:
         return None
     prompt = payload.get("prompt")
     if not isinstance(prompt, str):
         return None
-    rearm_undelivered(store, now)
     cwd = project_root(payload.get("cwd") or os.getcwd())
     contexts: list[str] = []
     system: str | None = None
@@ -400,8 +352,10 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                 contexts.append(waker(entry_id, datetime.fromisoformat(entry["start"]))
                                 + " Then reply with nothing.")
 
-    first_line = prompt.split("\n", 1)[0]
-    kind, hm, token = classify(first_line)
+    if batch_provenance.injected_envelope(prompt) is None:
+        kind, hm, token = classify(prompt.split("\n", 1)[0])
+    else:
+        kind, hm, token = "untimed", None, ""
     reading = None
     if kind == "timed":
         if zone is None:
@@ -424,9 +378,10 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
         if reading is None:
             reading = show(hm) if hm is not None else "none"
         return {"decision": "block",
-                "reason": ("start-gate: held, not run. The first line begins like a time but "
-                           f"does not resolve: '{token.strip()}'. Reading I would use: {reading}. "
-                           "Resend with a time like 9:01 pm, or without a leading time.")}
+                "reason": ("start-gate: held, not run. The first line carries a time that does "
+                           f"not resolve as a leading start: '{token.strip()}'. Reading I would "
+                           f"use: {reading}. Resend opening with a time like `9:01 pm, ...`, or "
+                           "with no time on the first line.")}
     if kind == "timed":
         system = f"start-gate: timed instruction stored as {entry_id}."
         contexts.append(f"This message is a timed instruction stored as {entry_id}. "
@@ -434,7 +389,7 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                         + f" Then reply with exactly: `Timed — stored as {entry_id}.`")
 
     # e. The backstop, on every non-held prompt.
-    contexts.extend(_deliver_due(store, now, owner, cwd, proc_root, claimed))
+    contexts.extend(_deliver_due(store, now, owner, cwd, proc_root))
     if not contexts and system is None:
         return None
     out: dict = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
@@ -451,7 +406,6 @@ def handle_session(payload: dict, *, now: datetime, store: Path,
     `clear` included; never claims."""
     if entrypoint is not None:
         return None
-    rearm_undelivered(store, now)
     cwd = project_root(payload.get("cwd") or os.getcwd())
     directives = [waker(entry["id"], datetime.fromisoformat(entry["start"]))
                   for entry in pending_entries(store)
@@ -515,19 +469,14 @@ def main() -> int:
         entrypoint = batch_provenance.non_interactive_entrypoint()
         if entrypoint is not None:
             return 0
-        claimed: list[str] = []
         if mode == "prompt":
             out = handle_prompt(payload, now=now, zone=_zone(), store=store,
-                                owner=current_owner(), entrypoint=entrypoint, claimed=claimed)
+                                owner=current_owner(), entrypoint=entrypoint)
         else:
             out = handle_session(payload, now=now, store=store,
                                  owner=current_owner(), entrypoint=entrypoint)
         if out:
             print(json.dumps(out))
-            sys.stdout.flush()
-        # Only after the delivery is written: a failure before this point
-        # leaves the claim unmarked, and rearm_undelivered returns it.
-        mark_delivered(store, claimed)
     except Exception:  # noqa: BLE001 - print nothing, exit 0
         return 0
     return 0

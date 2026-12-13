@@ -200,9 +200,9 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(self.pending_ids(), [entry_id])
 
     def test_time_first_line_is_timed_whatever_else_it_says(self):
-        entry_id = self.store_timed("9:01 pm stop everything")
+        entry_id = self.store_timed("9:01 pm, stop everything")
         stored = json.loads((self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))
-        self.assertEqual(stored["text"], "9:01 pm stop everything")
+        self.assertEqual(stored["text"], "9:01 pm, stop everything")
 
     def test_never_volunteers_clock_readings(self):
         text = "at 9:01 pm, rebuild your queue"
@@ -233,7 +233,7 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(start.isoformat(), "2026-03-08T21:01:00-07:00")
         self.assertEqual(start.astimezone(UTC), datetime(2026, 3, 9, 4, 1, tzinfo=UTC))
         # A spring-forward gap time is held.
-        out = self.prompt("2:30 am rebuild", self.at(2026, 3, 7, 3, 0), owner=self.P)
+        out = self.prompt("2:30 am, rebuild", self.at(2026, 3, 7, 3, 0), owner=self.P)
         self.assertEqual(out["decision"], "block")
 
     # -- wiring -----------------------------------------------------------
@@ -261,9 +261,9 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(session.call_count, 1)
 
     def test_grammar_boundaries(self):
-        cases = {"9pm rebuild": "timed", "at 12:00 am, x": "timed", "21:01": "timed",
+        cases = {"9pm, rebuild": "timed", "at 12:00 am, x": "timed", "21:01": "timed",
                  "13:00 pm x": "held", "at 9 . 01 x": "held", "9 apples": "untimed",
-                 "10.5 pm x": "held", "F1835 at 9:01 pm": "timed"}
+                 "10.5 pm x": "held", "F1835 at 9:01 pm": "held", "9pm rebuild": "held"}
         for line, kind in cases.items():
             self.assertEqual(sg.classify(line)[0], kind, line)
         self.assertEqual(sg.classify("at 12:00 am, x")[1], (0, 0))
@@ -323,8 +323,11 @@ class StartGateCase(unittest.TestCase):
         # Survivor 4: "at 9:01" is ambiguous; 13-23 and 00 stay 24-hour.
         self.assertEqual(self.held_reading("at 9:01, rebuild", self.evening(20, 30)), "9:01 am")
         self.assertEqual(self.held_reading("12:30 rebuild"), "12:30 pm")
-        self.assertEqual(sg.classify("00:30 rebuild")[:2], ("timed", (0, 30)))
-        self.assertEqual(sg.classify("13:00 rebuild")[:2], ("timed", (13, 0)))
+        self.assertEqual(sg.classify("00:30, rebuild")[:2], ("timed", (0, 30)))
+        self.assertEqual(sg.classify("13:00, rebuild")[:2], ("timed", (13, 0)))
+        # The hold bound at hour 1 (pass-2 survivor 10).
+        self.assertEqual(sg.classify("1:30, rebuild")[:2], ("held", (1, 30)))
+        self.assertEqual(sg.classify("1:30 am, rebuild")[:2], ("timed", (1, 30)))
         self.assertEqual(self.pending_ids(), [])
 
     def test_bare_hour_is_held(self):
@@ -335,17 +338,37 @@ class StartGateCase(unittest.TestCase):
             self.assertIsNone(self.prompt(text, self.evening(20, 0), owner=self.P), text)
         self.assertEqual(self.pending_ids(), [])
 
-    def test_time_after_a_leading_marker_is_timed(self):
-        # Survivor 6 (AC4): a marker before the time does not make it untimed.
-        for text in ("EOQ at 9:01 pm, rebuild", "NOW at 9:01 pm rebuild", "y, at 9:01 pm rebuild",
-                     "F1835 at 9:01 pm", "Lane 2: 9pm rebuild", "EOQ F1835 at 9pm, x"):
-            self.assertEqual(sg.classify(text)[0], "timed", text)
-        self.assertEqual(sg.classify("n, at 9 then")[0], "held")
+    def test_clock_token_outside_the_leading_form_is_held(self):
+        # Pass-2 survivors 4 and 6 (AC4, ruled residual RR4): the grammar fails
+        # closed, so a time anywhere but the strict leading form is held, not run.
+        for text in ("close F1835 at 9:01 pm", "the 3:00 cron failed", "stop the belt at 9pm",
+                     "Q8: at 9:01 pm, rerun", "NOW - at 9:01 pm", "EOQ at 9:01 pm, rebuild",
+                     "y, 2pm works", "at 9:01 pm tomorrow, deploy", "9pm friday",
+                     "21:01 rebuild"):
+            self.assertEqual(sg.classify(text)[0], "held", text)
+        self.assertEqual(self.held_reading("close F1835 at 9:01 pm"), "9:01 pm")
+        self.assertEqual(self.held_reading("the 3:00 cron failed"), "3:00 am")
         for text in ("EOQ file the doc fix for #334", "NOW stop", "y, go ahead", "F1835 looks done"):
             self.assertEqual(sg.classify(text)[0], "untimed", text)
-        entry_id = self.store_timed("EOQ at 9:01 pm, rebuild your queue")
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_strict_time_ends_at_a_separator_or_the_line(self):
+        # Pass-2 survivors 13 and 14: the `:` terminator, and the leading strip.
+        for text in ("9:01 pm: deploy", "9:01 pm; deploy", "9:01 pm, deploy", "9:01 pm",
+                     "   at 9:01 pm, deploy", "\tat 9:01 pm, deploy"):
+            self.assertEqual(sg.classify(text)[:2], ("timed", (21, 1)), text)
+        entry_id = self.store_timed("  9:01 pm: deploy")
         stored = json.loads((self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))
-        self.assertEqual(stored["text"], "EOQ at 9:01 pm, rebuild your queue")
+        self.assertEqual(stored["text"], "  9:01 pm: deploy")
+
+    def test_notification_is_never_classified(self):
+        # An injected envelope is not the operator's first line.
+        entry_id = self.store_timed()
+        envelope = "Report at 9:01 pm\n" + notification(entry_id)
+        out = self.prompt(envelope, self.evening(20, 30), owner=self.P)
+        self.assertNotEqual((out or {}).get("decision"), "block")
+        self.assertIn("reply with nothing", self.context(out))
+        self.assertEqual(self.pending_ids(), [entry_id])
 
     def test_entries_are_keyed_on_the_project_root(self):
         # Survivor 7: a prompt from a subdirectory stores the project root.
@@ -418,7 +441,7 @@ class StartGateCase(unittest.TestCase):
 
     def test_range_checks_hold(self):
         # Survivor 13: every out-of-range clause holds.
-        for text in ("9:75 pm x", "24:00 x", "0:30 pm x", "13:00 pm x"):
+        for text in ("9:75 pm, x", "24:00, x", "0:30 pm, x", "13:00 pm, x"):
             self.assertEqual(sg.classify(text)[0], "held", text)
         self.assertEqual(self.held_reading("at 9.75pm rebuild"), "none")
         self.assertEqual(self.pending_ids(), [])
@@ -461,78 +484,64 @@ class StartGateCase(unittest.TestCase):
         self.assertFalse(sg.claim(self.store, entry_id))
         self.assertFalse(sg.claim(self.store, "0badc0de"))
 
-    # -- survivor 11: a claim that never delivered is re-armed ------------
-    def run_main(self, prompt: str, *, print_side_effect=None) -> list[str]:
-        """Run main() as the hook does, against the test store; return what it printed."""
-        payload = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "cwd": self.cwd}
-        with mock.patch.object(sg, "STORE", self.store), \
-                mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
-                mock.patch.object(sg, "_zone", return_value=self.zone), \
-                mock.patch.object(sg, "current_owner", return_value=None), \
-                mock.patch.object(sys, "stdin") as stdin, \
-                mock.patch("builtins.print", side_effect=print_side_effect) as printed:
-            stdin.read.return_value = json.dumps(payload)
-            self.assertEqual(sg.main(), 0)
-        return [call.args[0] for call in printed.call_args_list]
+    # -- preclose pass-2 survivors (harmonic-forge#1835 sticky-wicket PATCH) --
+    def test_fall_back_night_resolves_in_utc(self):
+        # Pass-2 survivor 5: 2026-11-01, 01:00-02:00 occurs twice in Los Angeles.
+        pdt_130 = datetime(2026, 11, 1, 8, 30, tzinfo=UTC)
+        pst_130 = datetime(2026, 11, 1, 9, 30, tzinfo=UTC)
+        pst_150 = datetime(2026, 11, 1, 9, 50, tzinfo=UTC)
+        self.assertEqual(sg.resolve((1, 45), pdt_130, self.zone).astimezone(UTC),
+                         datetime(2026, 11, 1, 8, 45, tzinfo=UTC))
+        self.assertEqual(sg.resolve((1, 45), pst_130, self.zone).astimezone(UTC),
+                         datetime(2026, 11, 1, 9, 45, tzinfo=UTC))
+        self.assertEqual(sg.resolve((1, 45), pst_150, self.zone).astimezone(UTC),
+                         datetime(2026, 11, 2, 9, 45, tzinfo=UTC))
+        entry_id = self.store_timed("at 1:45 am, rebuild your queue", now=pst_130)
+        start = datetime.fromisoformat(json.loads(
+            (self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))["start"])
+        self.assertEqual(start, datetime(2026, 11, 1, 9, 45, tzinfo=UTC))
 
-    def test_claimed_but_undelivered_entry_is_rearmed_and_delivered_once(self):
-        real_now = datetime.now(UTC)
-        entry_id = sg.store_entry(self.store, "at 9:01 pm, rebuild your queue",
-                                  real_now - timedelta(minutes=1), sg.project_root(self.cwd),
-                                  None, real_now - timedelta(minutes=2))
-        # The claim wins, then printing the delivery fails: claimed, not delivered.
-        self.run_main("hi", print_side_effect=OSError("stdout closed"))
-        self.assertEqual(self.pending_ids(), [])
-        self.assertTrue((self.store / "fired" / f"{entry_id}.json").exists())
-        self.assertFalse((self.store / "delivered" / entry_id).exists())
-        # The next prompt (past the reclaim margin) re-arms it and delivers it.
-        with mock.patch.object(sg, "RECLAIM_AFTER", timedelta(0)):
-            printed = self.run_main("hi")
-            self.assertEqual(len(printed), 1)
-            self.assertIn(f"Timed instruction {entry_id} is running", printed[0])
-            self.assertIn("rebuild your queue", printed[0])
-            self.assertTrue((self.store / "delivered" / entry_id).exists())
-            # Delivered once: later prompts never deliver it again.
-            for _ in range(2):
-                self.assertFalse(any("rebuild your queue" in line for line in self.run_main("hi")))
-        self.assertEqual(self.pending_ids(), [])
+    def test_recursion_error_entry_is_unreadable_and_breaks_nothing(self):
+        # Pass-2 survivor 7: a deeply nested pending file is skipped, not fatal.
+        pending = self.store / "pending"
+        pending.mkdir(parents=True)
+        deep = pending / "deadbeef.json"
+        deep.write_text('{"id": "deadbeef", "text": ' + "[" * 200000 + "]" * 200000 + "}",
+                        encoding="utf-8")
+        self.assertIsNone(sg._read_entry(deep))
+        out = self.prompt("at 9:01 pm, rebuild your queue", self.evening(20, 0), owner=self.P)
+        self.assertIn("Do not act on any of it now", self.context(out))
+        self.assertIsNone(self.prompt("hi", self.evening(20, 5), owner=self.P))
 
-    def test_delivered_entry_is_never_redelivered(self):
-        delivered_id = self.store_timed("at 9:01 pm, delivered thing")
-        lost_id = self.store_timed("at 9:01 pm, lost thing")
-        self.assertTrue(sg.claim(self.store, lost_id, self.evening(21, 2)))  # claimer dies here
-        claimed: list[str] = []
-        ctx = self.context(sg.handle_prompt(
-            {"prompt": "hi", "cwd": self.cwd}, now=self.evening(21, 2), zone=self.zone,
-            store=self.store, owner=self.P, entrypoint=None, proc_root=str(self.proc),
-            claimed=claimed))
-        self.assertIn("delivered thing", ctx)
-        self.assertEqual(claimed, [delivered_id])
-        sg.mark_delivered(self.store, claimed)
-        later = self.evening(21, 2) + timedelta(days=1)
-        self.assertIsNone(self.session("startup", later, owner=self.P))
-        ctx = self.context(self.prompt("hi", later, owner=self.P))
-        self.assertNotIn("delivered thing", ctx)
-        self.assertIn("lost thing", ctx)
-        self.assertNotIn("delivered thing", self.context(self.prompt("hi", later, owner=self.P)))
-        self.assertEqual(self.pending_ids(), [])
+    def test_resend_of_a_stored_prompt_stores_nothing_new(self):
+        # Pass-2 survivor 2: same text, start and project returns the pending id.
+        first = self.store_timed()
+        self.assertEqual(self.store_timed(), first)
+        self.assertEqual(self.pending_ids(), [first])
+        other = self.store_timed("at 9:01 pm, something else")
+        self.assertNotEqual(other, first)
+        self.assertEqual(self.pending_ids(), sorted([first, other]))
 
-    def test_racing_sessions_deliver_a_lost_claim_once(self):
+    def test_session_start_from_a_subdirectory_keys_on_the_project_root(self):
+        # Pass-2 survivor 11: SessionStart maps its cwd to the project root too.
         entry_id = self.store_timed()
         self.kill_proc(self.P)
-        a, b = self.make_proc(200, 900), self.make_proc(201, 950)
-        self.assertTrue(sg.claim(self.store, entry_id, self.evening(21, 5)))
-        # Within the margin the claim is in flight: another session leaves it.
-        in_flight = self.evening(21, 5) + timedelta(seconds=30)
-        self.assertNotIn("rebuild your queue", self.context(self.prompt("hi", in_flight, owner=b)))
-        self.assertIsNone(self.session("startup", in_flight, owner=b))
-        self.assertEqual(self.pending_ids(), [])
-        # Past it, both sessions race: the re-arm and the claim each have one winner.
-        later = self.evening(21, 10)
-        self.assertEqual(sg.rearm_undelivered(self.store, later), [entry_id])
-        self.assertEqual(sg.rearm_undelivered(self.store, later), [])
-        outs = [self.context(self.prompt("hi", later, owner=who)) for who in (a, b, a)]
-        self.assertEqual(sum("rebuild your queue" in ctx for ctx in outs), 1)
+        newer = self.make_proc(200, 900)
+        sub = os.path.join(self.cwd, "tools", "hooks")
+        os.makedirs(sub)
+        self.assertIn(f"start-gate fire {entry_id}",
+                      self.context(self.session("startup", self.evening(20, 30), owner=newer, cwd=sub)))
+
+    def test_symlinked_cwd_keys_on_the_real_path(self):
+        # Pass-2 survivor 12: a symlink to the project keys on the real path.
+        link = self.tmp / "link"
+        link.symlink_to(self.cwd)
+        self.assertEqual(sg.project_root(str(link)), os.path.realpath(self.cwd))
+        out = self.prompt("at 9:01 pm, rebuild your queue", self.evening(20, 0), owner=None,
+                          cwd=str(link))
+        entry_id = re.search(r"stored as ([0-9a-f]{8})", out["systemMessage"]).group(1)
+        self.assertIn(f"Timed instruction {entry_id}",
+                      self.context(self.prompt("hi", self.evening(21, 5), owner=self.P)))
 
 
 if __name__ == "__main__":
