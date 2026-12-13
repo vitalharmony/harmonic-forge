@@ -59,9 +59,10 @@ class BatchGateEndToEndTests(unittest.TestCase):
         self.tmpdir.cleanup()
 
     def _run(self, hook: Path, command: str, lane: str | None = None,
-             agent_id: str | None = None) -> tuple[int, str]:
+             agent_id: str | None = None, prelude: str = "") -> tuple[int, str]:
         bootstrap = (
             f"import sys; sys.path.insert(0, {str(HOOK_DIR)!r})\n"
+            f"{prelude}"
             f"from pathlib import Path\n"
             f"import batch_auth; batch_auth.STATE_PATH = Path({str(self.state_path)!r})\n"
             # harmonic-forge#1178: the merge-time CI read, faked green offline.
@@ -196,6 +197,44 @@ class BatchGateEndToEndTests(unittest.TestCase):
                 hook = self._subagent_hook(command)
                 self.assertEqual(hook["permissionDecision"], "deny")
                 self.assertIn("| tee <path>", hook["permissionDecisionReason"])
+
+    def test_a_subagent_read_beside_git_status_names_the_redirect(self):
+        """Reforge pass-1 survivor 1 (issuecomment-7665597574): `git status` is
+        pinned in the git allowlist in the subagent text too."""
+        hook = self._subagent_hook("git status > /tmp/s.txt && "
+                                   "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("| tee <path>", hook["permissionDecisionReason"])
+        self.assertNotIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_read_beside_a_git_program_option_keeps_the_subagent_text(self):
+        """Reforge pass-1 survivor 3 (issuecomment-7665597574): a git segment
+        carrying `--ext-diff` or `--textconv` is not allowlisted."""
+        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md"
+        for command in (f"git diff --ext-diff > /tmp/a; {read}",
+                        f"git log -p --textconv > /tmp/a && {read}"):
+            with self.subTest(command=command):
+                hook = self._subagent_hook(command)
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+                self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
+
+    def test_a_subagent_whose_redirect_predicate_raises_keeps_the_subagent_text(self):
+        """Reforge pass-1 survivor 2 (issuecomment-7665597574): when the subagent
+        branch's predicate raises, the `except BaseException` fallback is
+        DENY_SUBAGENT, never REDIRECT_DENY; the decision stays deny."""
+        stub = ("import types\n"
+                "stub = types.ModuleType('block_missing_preclose_inspection')\n"
+                "stub.REDIRECT_DENY = 'STUB redirect text | tee <path>'\n"
+                "def _raise(command, reads_only=False): raise RuntimeError('predicate fault')\n"
+                "stub._redirect_only_unprovable = _raise\n"
+                "sys.modules['block_missing_preclose_inspection'] = stub\n")
+        _rc, out = self._run(GATE, "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md",
+                             agent_id="sub1", prelude=stub)
+        hook = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+        self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
 
     def test_an_uncovered_command_is_silent(self):
         _rc, out = self._run(GATE, "git clean -fd")

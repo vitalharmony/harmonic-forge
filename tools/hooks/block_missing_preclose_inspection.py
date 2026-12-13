@@ -428,9 +428,15 @@ def _raw_redirects_plain(command: str) -> bool:
 #: raw token is literally one of these. A literal match: no path, no env
 #: prefix, no wrapper. `git` is exempt only before a literal read-only
 #: subcommand, because its other forms can run a program (`rebase --exec`,
-#: `-c alias.x=!…`, `bisect run`, `difftool -x`).
+#: `-c alias.x=!…`, `bisect run`, `difftool -x`). A leading `-c`/`--config`
+#: is not a subcommand, so it is refused already; after the subcommand, an
+#: option that runs a configured program (`--ext-diff`, `--textconv`) or
+#: writes a file (`--output`, `--output=…`, `-o…`) refuses the segment
+#: (reforge pass-1 survivor 3, issuecomment-7665597574). git rejects
+#: abbreviated long options, so the literal names suffice.
 _ALLOWLISTED_FIRST = ("wc", "cat", "echo")
 _ALLOWLISTED_GIT = ("diff", "log", "show", "status")
+_REFUSED_GIT_OPTIONS = ("--ext-diff", "--textconv", "--output")
 
 
 def _allowlisted(raw_tokens: list[str]) -> bool:
@@ -439,7 +445,9 @@ def _allowlisted(raw_tokens: list[str]) -> bool:
         return False
     if raw_tokens[0] in _ALLOWLISTED_FIRST:
         return True
-    return raw_tokens[0] == "git" and raw_tokens[1:2] != [] and raw_tokens[1] in _ALLOWLISTED_GIT
+    return (raw_tokens[0] == "git" and raw_tokens[1:2] != [] and raw_tokens[1] in _ALLOWLISTED_GIT
+            and not any(token.split("=", 1)[0] in _REFUSED_GIT_OPTIONS or token.startswith("-o")
+                        for token in raw_tokens[2:]))
 
 
 def _redirect_only_unprovable(command: str, reads_only: bool = False) -> bool:

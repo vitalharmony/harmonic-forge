@@ -1221,6 +1221,28 @@ class RedirectDenyText(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(hook._redirect_only_unprovable(command))
 
+    def test_ac1_git_status_is_allowlisted(self) -> None:
+        """Reforge pass-1 survivor 1 (issuecomment-7665597574): pins `status` in
+        the git subcommand allowlist, so `git status > f` beside a read names
+        the redirect."""
+        self._assert_redirect_text(f"git status > /tmp/s.txt && {self.READ} > /tmp/b.md")
+
+    def test_ac1_a_git_option_that_runs_a_program_or_writes_keeps_mains_text(self) -> None:
+        """Reforge pass-1 survivor 3 (issuecomment-7665597574): a git segment
+        carrying `--ext-diff`, `--textconv` or `--output`/`-o` (or a `-c` before
+        the subcommand) is not allowlisted, so the shape keeps main's text."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"git diff --ext-diff > /tmp/a; {read}",
+                        f"git log -p --textconv > /tmp/a && {read}",
+                        f"git show HEAD --textconv > /tmp/a && {read}",
+                        f"git diff --output=/tmp/o.patch > /tmp/a && {read}",
+                        f"git diff --output /tmp/o.patch > /tmp/a && {read}",
+                        f"git log -o /tmp/o.patch > /tmp/a && {read}",
+                        f"git -c diff.external=/tmp/x diff > /tmp/a && {read}"):
+            with self.subTest(command=command):
+                self._assert_mains_text(command)
+                self.assertFalse(hook._redirect_only_unprovable(command))
+
     def test_ac1_a_foreign_segment_without_a_redirect_reads_as_main(self) -> None:
         """Pitch change 1 (main parity): a non-allowlisted segment holding no `>`
         is skipped as on main, so the read still names the redirect (pass-2
