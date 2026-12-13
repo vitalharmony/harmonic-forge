@@ -727,7 +727,11 @@ class GateStep(Case):
         self.body(f"at {SHA}\n")
         with mock.patch.object(P, "decide", side_effect=AssertionError("the gate ran provenance")) as ran:
             for command in (POST, "echo x && gh pr create --title T --body x"):
-                self.assertIsNone(gate.refuses(command, str(self.cwd), frozenset()))
+                # harmonic-forge#1905: POST (post_comment.py) is now a precheck tool, so the
+                # gate refuses its real run; that refusal is the precheck gate's, not provenance's.
+                reason = gate.refuses(command, str(self.cwd), frozenset())
+                self.assertTrue(reason is None or reason.startswith("precheck gate (harmonic-forge#1291)"),
+                                reason)
                 gate.decide({"tool_name": "Bash", "tool_input": {"command": command}, "session_id": SESSION,
                              "cwd": str(self.cwd), "transcript_path": str(self.t.path), "tool_use_id": "t-g"})
             self.assertEqual(ran.call_count, 0)
