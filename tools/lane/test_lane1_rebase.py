@@ -349,16 +349,16 @@ class PrecloseFixTests(unittest.TestCase):
 
     def test_real_l2_completion_marker_is_l2_done(self):
         body = "## L2D\n\n<!-- l1-post v1; kind=completion; posted-by=LANE2 -->"
-        watch = lane1_rebase._watch()
-        with mock.patch.object(watch, "_fetch_all_comments", return_value=[{"body": body}]), \
+        thread = lane1_rebase._thread()
+        with mock.patch.object(thread, "comments", return_value=[{"body": body}]), \
                 mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
             self.assertEqual(lane1_rebase.newest_lane_marker("/x", 7), "l2.done")
 
     def _marker_after(self, *footers):
         bodies = [{"body": "## L2D\n\n<!-- l1-post v1; kind=completion; posted-by=LANE2 -->"}]
         bodies += [{"body": f"## x\n\n<!-- l1-post v1; kind={k}; sha=a; body-sha256=b -->"} for k in footers]
-        watch = lane1_rebase._watch()
-        with mock.patch.object(watch, "_fetch_all_comments", return_value=bodies), \
+        thread = lane1_rebase._thread()
+        with mock.patch.object(thread, "comments", return_value=bodies), \
                 mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
             return lane1_rebase.newest_lane_marker("/x", 7)
 
@@ -417,8 +417,8 @@ class PassPreconditionTests(_Fixture):
         super().setUp()
         self.marker.stop()
         self.bodies = []
-        watch = lane1_rebase._watch()
-        for patcher in (mock.patch.object(watch, "_fetch_all_comments",
+        thread = lane1_rebase._thread()
+        for patcher in (mock.patch.object(thread, "comments",
                                           side_effect=lambda *a: [_c(n, b) for n, b in enumerate(self.bodies)]),
                         mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r")):
             patcher.start()
@@ -754,8 +754,8 @@ class SpecAndRetestAdmissionTests(_Fixture):
         super().setUp()
         self.marker.stop()
         self.comments = []
-        watch = lane1_rebase._watch()
-        for patcher in (mock.patch.object(watch, "_fetch_all_comments",
+        thread = lane1_rebase._thread()
+        for patcher in (mock.patch.object(thread, "comments",
                                           side_effect=lambda *a: list(self.comments)),
                         mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r")):
             patcher.start()

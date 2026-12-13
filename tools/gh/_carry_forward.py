@@ -106,8 +106,8 @@ def _git(*args: str, cwd: Path | str | None = None) -> subprocess.CompletedProce
 
 
 def _watch():
-    import watch_lane_posts  # noqa: PLC0415 -- lazy: the network reader
-    return watch_lane_posts
+    import lane_comment_grammar  # noqa: PLC0415 -- lazy: it imports this module
+    return lane_comment_grammar
 
 
 def _detail(body: str) -> str:
@@ -302,11 +302,11 @@ def validate(repo: str, issue: int, pass_comment_id: int, from_sha: str, sha: st
              excluded: set[str] | None = None) -> list[Refusal]:
     """Every refusal for carrying PASS `pass_comment_id` from `from_sha` to `sha`."""
     git = git or _git
-    watch = _watch()
+    import issue_thread  # noqa: PLC0415 -- lazy: the network reader
     if comments is None:
-        comments = watch._fetch_all_comments(repo, issue)
+        comments = issue_thread.comments(repo, issue)
     if labels is None:
-        labels = watch._read_issue_meta(repo, issue)[1]
+        labels = issue_thread.labels(repo, issue)
     refusals: list[Refusal] = []
     if comments is None:
         refusals.append(Refusal(f"cannot read the comments of {repo}#{issue} (retry)", wait=True))
@@ -359,8 +359,9 @@ def check(repo: str, issue: int, branch: str, run=None, git: GitRunner | None = 
           cwd=None, comments: list[dict] | None = None, labels: set[str] | None = None,
           excluded: set[str] | None = None) -> tuple[int, list[str]]:
     """Re-run every check against the newest carry-forward's own fields."""
+    import issue_thread  # noqa: PLC0415 -- lazy: the network reader
     if comments is None:
-        comments = _watch()._fetch_all_comments(repo, issue)
+        comments = issue_thread.comments(repo, issue)
     if comments is None:
         return WAIT_EXIT, [f"cannot read the comments of {repo}#{issue} (retry)"]
     fields = newest_carry_forward(comments)

@@ -276,8 +276,8 @@ def _watch():
     """The belt's classifier module, imported lazily: it is the network reader.
     Every lane-comment reader in this file classifies through it
     (harmonic-forge#1728)."""
-    import watch_lane_posts  # noqa: PLC0415 -- a sibling (sys.path set above)
-    return watch_lane_posts
+    import lane_comment_grammar  # noqa: PLC0415 -- a sibling (sys.path set above)
+    return lane_comment_grammar
 
 
 def _own_kind(comment: dict) -> tuple[str, str] | None:

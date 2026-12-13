@@ -233,11 +233,11 @@ try:
 except ImportError:  # pragma: no cover - platform checkout absent
     belt_candidates = None
 
-# harmonic-forge#1103: `watch_lane_posts` supplies the recognizer both belt
+# harmonic-forge#1103: `lane_comment_grammar` supplies the recognizer both belt
 # channels use, so the candidate store records a gate report under the kind
 # the belt reads it as. Imported unguarded (preclose pass 2, R-0381): a
 # missing module must fail loudly, not silently drop the kind upgrade.
-import watch_lane_posts
+import lane_comment_grammar
 
 def candidate_kind(kind: str, body: str) -> str:
     """The kind to record in the belt candidate store (harmonic-forge#1103).
@@ -250,8 +250,8 @@ def candidate_kind(kind: str, body: str) -> str:
     as `gate_ci.looks_like_a_gate_report` (the PASS gate's own recognizer)
     accepts it; a quoted or fenced gate heading is not a gate report
     (`_strip_quoted`)."""
-    if (watch_lane_posts._is_gate_report(kind, body)
-            or looks_like_a_gate_report(watch_lane_posts._strip_quoted(body))):
+    if (lane_comment_grammar._is_gate_report(kind, body)
+            or looks_like_a_gate_report(lane_comment_grammar._strip_quoted(body))):
         return "gate-result"
     return kind
 
@@ -468,7 +468,7 @@ def reject_lane3_next_as_discussion(kind: str, body: str, poster_lane: str | Non
     # inside a fenced block or a `>` line is evidence, not the post's own Next,
     # and a refusal would tell the poster to change a line that is not theirs.
     if (kind != "discussion" or poster_lane == "3"
-            or not _NEXT_LANE3_RE.search(watch_lane_posts._strip_quoted(body))):
+            or not _NEXT_LANE3_RE.search(lane_comment_grammar._strip_quoted(body))):
         return
     fail(
         "This hands the next step to Lane 3 (its `**Next:**` line begins `Lane 3`) "
@@ -629,7 +629,7 @@ def post_merge_readonly_claim(repo: str, issue: int, body: str) -> str | None:
     # claim clears a CI refusal, so the authority's kind and sha come from its
     # OWN footer (`grants`, `_own_sha`), never the first raw match: a carried
     # ready-for-l3 opening with an indented `kind=ae` decoy is no AE here.
-    if not watch_lane_posts.grants(authority, "l1", "ae"):
+    if not lane_comment_grammar.grants(authority, "l1", "ae"):
         return None
     if not check_lane3_ready.same_sha(check_lane3_ready._own_sha(authority), sha):
         return None

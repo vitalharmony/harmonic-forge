@@ -49,6 +49,7 @@ import hardcode_scan  # noqa: E402
 MODULES: tuple[str, ...] = (
     "_etag_cache",  # harmonic-forge#1590
     "afk_toggle",  # harmonic-forge#1591
+    "_carry_forward", "sticky_receipt", "lane1_rebase",  # harmonic-forge#1592
 )
 
 #: name -> a function run in a child; its result must match blocked and unblocked.
@@ -156,6 +157,48 @@ def afk_toggle_state() -> object:
     return out
 
 
+# harmonic-forge#1592: these imported watch_lane_posts (now operator) for its comment
+# grammar and thread reads; the grammar moved to lane_comment_grammar, the reads to
+# issue_thread. Each check calls the path that reached the belt.
+HANDOFF = "## Handoff: F7\n\n<!-- l1-post v1; kind=handoff; plan-first=false; posted-by=LANE1 -->\n"
+
+
+@check
+def grammar_classify_handoff() -> object:
+    import lane_comment_grammar
+    return lane_comment_grammar._classify(HANDOFF)
+
+
+@check
+def sticky_receipt_rework_kind() -> object:
+    import sticky_receipt
+    return sticky_receipt.rework_kind("## Rework\n\n<!-- l1-post v1; kind=rework; rework=relay -->\n")
+
+
+@check
+def carry_forward_check_unreadable_thread() -> object:
+    from unittest import mock
+    import _carry_forward
+    with mock.patch("issue_thread.comments", return_value=None):
+        return _carry_forward.check("o/r", 7, "feat/7-x")
+
+
+@check
+def lane1_rebase_newest_lane_marker() -> object:
+    # grants -> _comment_unedited -> _carry_forward.unedited, with the belt blocked.
+    import hashlib
+    from unittest import mock
+    import lane1_rebase
+    prefix = f"## Lane 3 Gate Results — PASS\n\n**Verdict:** PASS\nHead-SHA: `{'1' * 40}`"
+    digest = hashlib.sha256(prefix.encode()).hexdigest()
+    body = f"{prefix}\n\n<!-- l1-post v1; kind=gate-result; posted-by=LANE3; body-sha256={digest}; -->\n"
+    at = "2026-11-30T00:00:00Z"
+    comment = {"id": 100, "body": body, "created_at": at, "updated_at": at}
+    with mock.patch("issue_thread.comments", return_value=[comment]), \
+            mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
+        return lane1_rebase.newest_lane_marker("/x", 7)
+
+
 # --- child entry point and the tests ----------------------------------------------
 
 def _refuse_outside_run() -> str | None:
@@ -231,6 +274,16 @@ class CoreWithoutBeltTests(unittest.TestCase):
                 self.assertEqual(blocked.returncode, 0, blocked.stderr)
                 self.assertEqual(present.returncode, 0, present.stderr)
                 self.assertEqual(json.loads(blocked.stdout), json.loads(present.stdout))
+
+    def test_f1592_checks_read_what_the_belt_read(self):
+        want = {"grammar_classify_handoff": ["l1", "handoff"], "sticky_receipt_rework_kind": "relay",
+                "carry_forward_check_unreadable_thread": [3, ["cannot read the comments of o/r#7 (retry)"]],
+                "lane1_rebase_newest_lane_marker": f"l3.pass:{'1' * 40}"}
+        for name, value in want.items():
+            with self.subTest(check=name):
+                proc = _run(True, "check", name)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout), value)
 
     def test_etag_conditional_get_serves_the_cached_body_on_a_304(self):
         proc = _run(True, "check", "etag_conditional_get")

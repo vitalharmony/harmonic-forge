@@ -721,7 +721,7 @@ path = "tools/gh/watch_lane_posts.py"
   class = "shared-state"
   gap = "writes the belt's seen, offer and tick state under ~/.claude/state/belt"
   guard_note = "enforce_belt_arming.py checks a Monitor command in a LANE session only; deny_retired_belt_sweep.py:27 denies the retired flag only"
-  cite = ["tools/gh/watch_lane_posts.py:694", "tools/gh/watch_lane_posts.py:3203", "tools/gh/watch_lane_posts.py:3459"]
+  cite = ["tools/gh/watch_lane_posts.py:865", "tools/gh/watch_lane_posts.py:4346", "tools/gh/watch_lane_posts.py:4351"]
 
 [[tool]]
 path = "tools/gh/wrapper_parity.py"
@@ -1176,7 +1176,11 @@ path = "tools/gh/footer_digest.py"
 [[library]]
 path = "tools/gh/gh_scan_patterns.py"
 [[library]]
+path = "tools/gh/issue_thread.py"
+[[library]]
 path = "tools/gh/item_list_cache.py"
+[[library]]
+path = "tools/gh/lane_comment_grammar.py"
 [[library]]
 path = "tools/gh/markdown_strip.py"
 [[library]]

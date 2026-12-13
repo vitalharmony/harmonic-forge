@@ -46,8 +46,8 @@ _KIND_RETEST = re.compile(r"(?<![\w-])kind=retest\b")
 
 
 def _watch():
-    import watch_lane_posts  # noqa: PLC0415 -- lazy: the network reader
-    return watch_lane_posts
+    import lane_comment_grammar  # noqa: PLC0415 -- lazy: it imports _carry_forward
+    return lane_comment_grammar
 
 
 def is_lane3_gate_report(comment: dict) -> bool:

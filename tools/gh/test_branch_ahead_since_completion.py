@@ -279,7 +279,7 @@ class PassOneSurvivorTests(Repos):
 
     def test_an_import_failure_in_posting_head_omits_head_and_never_raises(self) -> None:
         err = io.StringIO()
-        with mock.patch.dict(sys.modules, {"watch_lane_posts": None}), contextlib.redirect_stderr(err):
+        with mock.patch.dict(sys.modules, {"lane_comment_grammar": None}), contextlib.redirect_stderr(err):
             self.assertIsNone(l2_post.posting_head(str(self.lane), "o/r"))
         self.assertIn("head=", err.getvalue())
 

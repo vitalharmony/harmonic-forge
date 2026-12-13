@@ -151,14 +151,20 @@ def repo_slug(repo_dir: str) -> str:
 
 def _watch():
     sys.path.insert(0, str(_GH))
-    import watch_lane_posts  # noqa: PLC0415 -- lazy: the network reader
-    return watch_lane_posts
+    import lane_comment_grammar  # noqa: PLC0415 -- lazy: it imports _carry_forward
+    return lane_comment_grammar
 
 
 def _gate_ci():
     sys.path.insert(0, str(_GH))
     import gate_ci  # noqa: PLC0415 -- lazy, beside watch_lane_posts
     return gate_ci
+
+
+def _thread():
+    sys.path.insert(0, str(_GH))
+    import issue_thread  # noqa: PLC0415 -- lazy: the network reader
+    return issue_thread
 
 
 def regenerate_config(repo_dir: str) -> tuple[dict[str, str], str | None]:
@@ -225,7 +231,7 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None,
     can be retested, `_retest.validate`'s newest-report check)."""
     watch = _watch()
     gate_ci = _gate_ci()
-    comments = watch._fetch_all_comments(repo_slug(repo_dir), issue)
+    comments = _thread().comments(repo_slug(repo_dir), issue)
     if comments is None:
         raise Exit(4, f"cannot read the comments of #{issue}")
     newest = None
@@ -352,7 +358,7 @@ def _carry_forward_intact(comment: dict) -> bool:
 
 
 def issue_labels(repo_dir: str, issue: int) -> set[str]:
-    state, labels, _ = _watch()._read_issue_meta(repo_slug(repo_dir), issue)
+    labels = _thread().labels(repo_slug(repo_dir), issue)
     if labels is None:
         raise Exit(4, f"cannot read the labels of #{issue}")
     return labels

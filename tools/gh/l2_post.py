@@ -277,14 +277,14 @@ def posting_head(worktree: str | None, repo: str) -> str | None:
     a missing head only means the footer omits the field, and the post still goes."""
     where = worktree or os.getcwd()
     try:
-        import watch_lane_posts  # noqa: PLC0415  (heavy; only a completion needs it)
-        origin = watch_lane_posts._worktree_repo(where)
+        import lane_comment_grammar  # noqa: PLC0415  (only a completion needs it)
+        origin = lane_comment_grammar._worktree_repo(where)
         if origin is None or origin.lower() != repo.lower():
             print(f"l2-post: worktree {where} is not a checkout of {repo} (origin "
                   f"{origin or 'unreadable'}); the completion carries no head= field",
                   file=sys.stderr)
             return None
-        head = watch_lane_posts._run_git(where, "rev-parse", "--verify", "HEAD^{commit}")
+        head = lane_comment_grammar._run_git(where, "rev-parse", "--verify", "HEAD^{commit}")
     except Exception as exc:  # noqa: BLE001 - the post must never fail on this
         print(f"l2-post: could not read HEAD in {where} ({type(exc).__name__}); "
               "the completion carries no head= field", file=sys.stderr)

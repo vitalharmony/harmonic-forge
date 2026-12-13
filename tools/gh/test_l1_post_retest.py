@@ -289,7 +289,7 @@ class FooterTests(unittest.TestCase):
         at = {"created_at": "2026-11-30T00:00:00Z", "updated_at": "2026-11-30T00:00:00Z"}
         comments = [{"id": 10, "body": gate(10, "FAIL")["body"], **at},
                     {"id": 11, "body": self.posted(), **at}]
-        with mock.patch.object(watch, "_fetch_all_comments", return_value=comments), \
+        with mock.patch("issue_thread.comments", return_value=comments), \
              mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
             self.assertEqual(lane1_rebase.newest_lane_marker("/x", 7), "l1.retest")
 
