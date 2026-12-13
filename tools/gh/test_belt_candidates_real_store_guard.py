@@ -6,8 +6,10 @@ subprocess is marked by the inherited `HARMONIC_FORGE_TESTING=1`. Every test
 here points both `REAL_CANDIDATES_DIR` and `DEFAULT_CANDIDATES_DIR` at a temp
 directory standing in for the real store, so nothing touches ~/.claude.
 """
+import importlib.util
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -206,6 +208,29 @@ class RunnersSetTheFlagTests(unittest.TestCase):
                                  repo="vitalharmony/harmonic-forge", parent=Path(parent), timeout=5)
         self.assertTrue(seen)
         self.assertEqual(set(seen), {"1"})
+
+    @unittest.skipIf(importlib.util.find_spec("pytest") is None, "pytest is not installed (CI)")
+    def test_a_bare_pytest_run_exports_the_flag_from_the_root_and_a_subdirectory(self):
+        """harmonic-forge#1906 AC1: the real root `pytest.ini` and `conftest.py`,
+        copied into a temp tree, mark a bare pytest run from the root and from a
+        subdirectory, with no runner exporting the flag."""
+        root = GH_DIR.parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            for name in ("pytest.ini", "conftest.py"):
+                shutil.copyfile(root / name, tree / name)
+            sub = tree / "tools" / "gh"
+            sub.mkdir(parents=True)
+            (sub / "test_m.py").write_text(
+                "import os\n\n\ndef test_marked():\n"
+                f"    assert os.environ.get({bc.TESTING_ENV!r}) == '1'\n")
+            env = {k: v for k, v in os.environ.items() if k not in (bc.TESTING_ENV, "PYTEST_ADDOPTS")}
+            for cwd, target in ((tree, "tools/gh"), (sub, "test_m.py")):
+                with self.subTest(cwd=str(cwd.relative_to(tree))):
+                    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                           target], cwd=cwd, env=env, capture_output=True, text=True,
+                                          timeout=120)
+                    self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 class DeferralStoreGuardTests(RealStoreFixture):

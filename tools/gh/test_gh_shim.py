@@ -483,7 +483,8 @@ class StateDirStep(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             result = subprocess.run(
                 [sys.executable, str(_SHIM_PATH), "--version"], cwd=scratch, capture_output=True,
-                text=True, env={"PATH": "/usr/bin:/bin"})
+                # harmonic-forge#1906: no HOME resolves the real one; mark the repo tool a test.
+                text=True, env={"PATH": "/usr/bin:/bin", "HARMONIC_FORGE_TESTING": "1"})
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("gh version", result.stdout)
             self.assertEqual(os.listdir(scratch), [], "the real gh wrote into its working directory")
