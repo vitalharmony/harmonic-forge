@@ -78,7 +78,7 @@ class OutsideHome(_Tmp):
         # +2: role_digest (harmonic-forge#1776); +1: CronList arming prune (harmonic-forge#1843);
         # -2: downshift and sweep reminders (harmonic-forge#1777); +1: provenance_prompt
         # and +2: record_provenance PostToolUse and PostToolUseFailure (harmonic-forge#1293)
-        for data, count in ((core, 56), (effective, 66)):  # +2 start_gate, harmonic-forge#1835
+        for data, count in ((core, 57), (effective, 67)):  # +2 start_gate, harmonic-forge#1835; +1 precheck_lint, harmonic-forge#1292
             commands = _commands(data)
             self.assertEqual(len(commands), count)
             for command in commands:
