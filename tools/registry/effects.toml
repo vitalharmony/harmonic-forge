@@ -419,12 +419,29 @@ path = "tools/gh/post_comment.py"
 replay_tool = "post-comment"
 mise_tasks = [{task = "post-comment", prefix = []}]
   [[tool.mode]]
+  name = "--dry-run"
+  match = ["--dry-run"]
+  class = "local-write"
+  note = "runs every pre-POST refusal, posts nothing, writes its preflight receipt (harmonic-forge#1905)"
+  cite = ["tools/gh/post_comment.py:155", "tools/gh/post_comment.py:188-191"]
+  [[tool.mode]]
   name = "post"
   match = []
   class = "external-publish"
-  gap = "role-scoped hooks only"
-  guard_note = "deny_lane3_ae_self_post.py:204 acts in Lane 3 on AE or sweep content only; block_lane1_status_claims.py:328-331 is HRSE2-only; deny_advisory_subagent_gh_writes.py:89 covers subagents only"
-  cite = ["tools/gh/post_comment.py:46"]
+  precheck = "--dry-run"
+  examples = {match = [["--repo", "o/r", "--issue", "1", "--file", "f.md"], ["--issue", "1", "--file", "f.md"]], precheck = [["--issue", "1", "--file", "f.md", "--dry-run"]], not_match = [["--help"]]}
+  binds = ["body_content", "args"]
+  binds_cite = "tools/gh/post_comment.py:186-193"
+  precheck_form = {strip = [], add = ["--dry-run"]}
+  bind_args = {body_content = ["--file"]}
+  receipt_writer = true
+  backstop = "tools/gh/post_comment.py"
+  prefix = true
+  cite = ["tools/gh/post_comment.py:56", "tools/gh/post_comment.py:193"]
+  validates = [
+    {class = "receipt", cite = "tools/gh/post_comment.py:193"},
+    {class = "policy", cite = "tools/gh/post_comment.py:169"},
+  ]
   provenance = {body = ["--file", "--body"]}
 
 [[tool]]

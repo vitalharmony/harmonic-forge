@@ -309,6 +309,11 @@
             "type": "command",
             "command": "f=\"${HOME}/harmonic-forge/tools/hooks/provenance_prompt.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/start_gate.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
           }
         ]
       }
@@ -370,6 +375,11 @@
             "type": "command",
             "command": "f=\"${HOME}/harmonic-forge/tools/hooks/memory_fold_notice.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/start_gate.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
           }
         ]
       }

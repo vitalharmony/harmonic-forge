@@ -21,14 +21,24 @@ verification pass elsewhere (e.g. an agent doing live sub-issue-linkage
 checks) can exhaust it and block ordinary comment-posting for up to an hour
 for a reason unrelated to posting itself. The self-check step below was
 already pure REST and is unchanged.
+
+harmonic-forge#1905: `--dry-run` runs every refusal the real post runs before
+its POST (the repo override, the `--body` refusal, the #1426 amendment route,
+the file check), posts nothing, and records the precheck receipt the
+PreToolUse gate reads. A real post needs that receipt (`_preflight.require`,
+the tool-side backstop). The post-POST self-check runs on the real post only.
 """
 
 import argparse
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _preflight  # noqa: E402  (harmonic-forge#1905)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 from manifest_identity import apply_project_identity  # noqa: E402
@@ -112,6 +122,29 @@ def refuse_amendment_route(repo: str, issue: int) -> None:
             f"--issue {issue} --file <body> (harmonic-forge#1426)")
 
 
+TOOL_PATH = "tools/gh/post_comment.py"
+MISE_TASK = "post-comment"
+
+
+def gate_argv(argv: list[str] | None = None) -> list[str]:
+    """harmonic-forge#1905: the argv the PreToolUse gate fingerprints. Under
+    `mise run post-comment` the wrapper writes `--repo "$GH_REPO"` first, which
+    the caller never typed, so it is dropped here; the repo is bound through
+    the receipt's `extra` instead."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if os.environ.get("MISE_TASK_NAME") == MISE_TASK and len(argv) >= 2 and argv[0] == "--repo":
+        return argv[2:]
+    return argv
+
+
+def dry_run_command(argv: list[str]) -> str:
+    """The exact `--dry-run` command for the entry point actually used."""
+    rest = [a for a in argv if a != "--dry-run"] + ["--dry-run"]
+    if os.environ.get("MISE_TASK_NAME") == MISE_TASK:
+        return f"mise run {MISE_TASK} -- {shlex.join(rest)}"
+    return f"python3 {Path(__file__).resolve()} {shlex.join(rest)}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Post a GitHub issue comment with a mandatory self-check")
     parser.add_argument("--repo", required=True, help="Target repo, e.g. vitalharmony/hrse (no default — must be explicit)")
@@ -119,6 +152,9 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--file", type=Path, help="Path to a file containing the comment body")
     group.add_argument("--body", type=str, help="Comment body as a literal string (written to a tempfile internally)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="run every pre-POST refusal, post nothing, and record the precheck "
+                             "receipt the real post needs (harmonic-forge#1905)")
     args = parser.parse_args()
     _caller_path.resolve_args(args, 'file')  # harmonic-forge#1117 AC2
     _caller_path.refuse_repo_override(parser, 'post-comment')
@@ -148,6 +184,16 @@ def main() -> int:
         source_content = args.body
 
     try:
+        argv = gate_argv()
+        if args.dry_run:
+            # harmonic-forge#1905: every pre-POST refusal above has passed.
+            print("[POST-COMMENT] dry run: every refusal passed; nothing posted")
+            _preflight.record(TOOL_PATH, argv, extra=args.repo)
+            return 0
+        refusal = _preflight.require(TOOL_PATH, argv, dry_run_command(argv), extra=args.repo)
+        if refusal:
+            print(f"[POST-COMMENT] REFUSED: {refusal}", file=sys.stderr)
+            return 1
         return post_comment(args.repo, args.issue, body_file, source_content)
     finally:
         if tmp_path is not None:

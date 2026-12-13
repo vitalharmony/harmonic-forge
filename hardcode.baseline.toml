@@ -772,6 +772,12 @@ count = 2
 
 [[finding]]
 rule = "import"
+path = "tools/hooks/start_gate.py"
+text = "tools/hooks/enforce_belt_arming.py"
+count = 1
+
+[[finding]]
+rule = "import"
 path = "tools/lane/lane3_audit.py"
 text = "tools/telemetry/archive.py"
 count = 2
