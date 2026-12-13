@@ -1507,6 +1507,8 @@ def read_queue_candidates(
     kind-less design's measured ~200-calls/tick risk. No GitHub call on
     this side, still: `discover_queue`'s own per-issue re-check against the
     live comment thread is what actually decides membership."""
+    #: harmonic-forge#1891 post-verdict R3: Lane 1 reads `repos` twice below.
+    repos = list(repos)
     pairs = belt_candidates.read_candidates(
         repos, lane,
         queue_kinds=QUEUE_KINDS, queue_posters=QUEUE_POSTERS,
@@ -1567,6 +1569,7 @@ def read_watched_discussion_candidates(
         queue_posters={"watch": tuple(sorted(watch))},
         max_age_days=_WATERMARK_STALE_HOURS / 24,
         now=now, base_dir=base_dir, prune=False, posted_at_out=posted_at,
+        honor_closed=False,
     )
     return posted_at
 

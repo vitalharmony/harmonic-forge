@@ -5744,14 +5744,34 @@ class DiscussionCandidateWatchTests(unittest.TestCase):
         self.assertEqual(watch_lane_posts.read_watched_discussion_candidates(
             [self.REPO], {"l1"}, now=later, base_dir=self.store), {})
 
-    def test_a_closed_marked_candidate_is_not_read(self):
+    def test_a_closed_marked_candidate_is_still_read(self):
+        # harmonic-forge#1891 post-verdict R1: the closed mark is the queue's
+        # retirement (#854). Lane 1's queue read now unions in Lane 2/3
+        # discussions, so a queue scan can mark one; the comment watch must
+        # still read it.
         belt_candidates.record_candidate(self.REPO, 1, "discussion", "l1", base_dir=self.store)
         path = belt_candidates._candidate_path(self.store, self.REPO, 1)
         entry = json.loads(path.read_text())
         entry["closed_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         path.write_text(json.dumps(entry))
-        self.assertEqual(watch_lane_posts.read_watched_discussion_candidates(
-            [self.REPO], {"l1"}, base_dir=self.store), {})
+        self.assertEqual(set(watch_lane_posts.read_watched_discussion_candidates(
+            [self.REPO], {"l1"}, base_dir=self.store)), {(self.REPO, 1)})
+
+    def test_a_closed_marked_candidate_is_still_skipped_by_the_queue_read(self):
+        belt_candidates.record_candidate(self.REPO, 1, "discussion", "l3", base_dir=self.store)
+        path = belt_candidates._candidate_path(self.store, self.REPO, 1)
+        entry = json.loads(path.read_text())
+        entry["closed_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        path.write_text(json.dumps(entry))
+        self.assertEqual(watch_lane_posts.read_queue_candidates(
+            [self.REPO], "l1", base_dir=self.store), set())
+
+    def test_the_lane1_queue_read_accepts_a_one_shot_iterator(self):
+        # harmonic-forge#1891 post-verdict R3: Lane 1 reads `repos` twice.
+        belt_candidates.record_candidate(self.REPO, 1, "completion", "l2", base_dir=self.store)
+        belt_candidates.record_candidate(self.REPO, 1, "discussion", "l3", base_dir=self.store)
+        self.assertEqual(watch_lane_posts.read_queue_candidates(
+            iter([self.REPO]), "l1", base_dir=self.store), {(self.REPO, 1)})
 
     # -- the cycle: TC1 --------------------------------------------------------
     def test_a_live_candidate_with_no_worktree_is_announced_once_then_not_again(self):
