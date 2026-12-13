@@ -423,7 +423,38 @@ def _raw_redirects_plain(command: str) -> bool:
     return True
 
 
-def _redirect_only_unprovable(command: str) -> bool:
+#: harmonic-forge#1846 AC1 (re-scope, operator Q12 b): a segment that is not a
+#: literal gh call is exempt, its own plain `>` accounted, only when its first
+#: raw token is literally one of these. A literal match: no path, no env
+#: prefix, no wrapper. `git` is exempt only before a literal read-only
+#: subcommand, because its other forms can run a program (`rebase --exec`,
+#: `-c alias.x=!…`, `bisect run`, `difftool -x`). A leading `-c`/`--config`
+#: is not a subcommand, so it is refused already; after the subcommand, an
+#: option that runs a configured program (`--ext-diff`, `--textconv`) or
+#: writes a file (`--output`, `--output=…`, `-o…`) refuses the segment
+#: (reforge pass-1 survivor 3, issuecomment-7665597574). This option list is
+#: best-effort narrowing of deny TEXT only: git accepts unambiguous
+#: abbreviations (`--ext-dif`), and a configured textconv or diff.external
+#: runs on a plain diff/log/show. Both are an accepted text-only residual:
+#: every path here is deny, and the suggested `| tee` retry is checked again
+#: from scratch (sticky-wicket PATCH, issuecomment-7665903762).
+_ALLOWLISTED_FIRST = ("wc", "cat", "echo")
+_ALLOWLISTED_GIT = ("diff", "log", "show", "status")
+_REFUSED_GIT_OPTIONS = ("--ext-diff", "--textconv", "--output")
+
+
+def _allowlisted(raw_tokens: list[str]) -> bool:
+    """harmonic-forge#1846 AC1: the literal first-word allowlist."""
+    if not raw_tokens:
+        return False
+    if raw_tokens[0] in _ALLOWLISTED_FIRST:
+        return True
+    return (raw_tokens[0] == "git" and raw_tokens[1:2] != [] and raw_tokens[1] in _ALLOWLISTED_GIT
+            and not any(token.split("=", 1)[0] in _REFUSED_GIT_OPTIONS or token.startswith("-o")
+                        for token in raw_tokens[2:]))
+
+
+def _redirect_only_unprovable(command: str, reads_only: bool = False) -> bool:
     """harmonic-forge#1712 AC1 (design amendment, operator D79): True only when
     the deny is about nothing but a plain output redirect on a `gh api` read.
     Text only: never changes a decision. Read over the gate's own
@@ -435,8 +466,16 @@ def _redirect_only_unprovable(command: str) -> bool:
     3. every segment the gate leaves undecided is a `gh api` call whose tail is
        only plain redirects (`_redirect_tail`); a gated segment is held to the
        same test, so a decided close or merge beside the read keeps main's text;
-    4. every raw `>` sits in those tails, and passes `_raw_redirects_plain`;
+    4. the whole raw command passes `_raw_redirects_plain`, and either every
+       raw `>` sits in those tails (main's form), or (harmonic-forge#1846 AC1,
+       re-scope) every segment is such a read or `_allowlisted` and every raw
+       `>` sits in those tails or in an allowlisted segment (the strict form);
     5. with its tail removed, each such segment reads decided and not gated.
+
+    `reads_only` (harmonic-forge#1846 AC2, batch_gate's subagent text) takes
+    the strict form only, and also refuses a decided `gh` segment beside the
+    reads and any read holding a `graphql` token (`_protected_graphql`'s own
+    token test), so batch_auth's segment readers can deny only the reads.
 
     Each segment is read as `_gh_reading` reads it, minus its `try`: any fault,
     on the original or the stripped reading, is False and main's text stands."""
@@ -448,18 +487,28 @@ def _redirect_only_unprovable(command: str) -> bool:
             return False
         undecided = 0
         tail_redirects = 0
+        allowlisted_redirects = 0
+        foreign = False
         for raw_tokens in segments:
             if (_shell_payload(raw_tokens) is not None
                     or strip_invocation_prefix(raw_tokens) != strip_invocation_prefix(raw_tokens, unwrap_shells=False)):
                 return False
             reading = _gh_reading(raw_tokens, strict=True)
             if reading is None:
+                if _allowlisted(raw_tokens):
+                    allowlisted_redirects += sum(token.count(">") for token in raw_tokens)
+                else:
+                    foreign = True  # main's skip; the strict form refuses it
                 continue
             tokens, result = reading
             if result.outcome not in (A.UNPARSEABLE, A.UNPROVABLE) and not result.gated:
+                if reads_only:
+                    return False
                 continue
             # Undecided, or gated (a decided close or merge holds no plain tail).
             if tokens[1:2] != ["api"]:
+                return False
+            if reads_only and "graphql" in raw_tokens:
                 return False
             start = _redirect_tail(raw_tokens)
             if start is None:
@@ -471,8 +520,11 @@ def _redirect_only_unprovable(command: str) -> bool:
                 return False
             undecided += 1
             tail_redirects += sum(token.count(">") for token in raw_tokens[start:])
-        return (undecided > 0 and command.count(">") == tail_redirects
-                and _raw_redirects_plain(command))
+        if undecided == 0 or not _raw_redirects_plain(command):
+            return False
+        total = command.count(">")
+        strict = not foreign and total == tail_redirects + allowlisted_redirects
+        return strict if reads_only else (total == tail_redirects or strict)
     except Exception:  # noqa: BLE001 - a fault keeps the existing deny text
         return False
 

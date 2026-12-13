@@ -1153,8 +1153,106 @@ class RedirectDenyText(unittest.TestCase):
             f"{read} $'\\x3e' /tmp/x > /tmp/y",             # ANSI-C quoted `>`
             "gh api repos/o/r/issues/5 '>' out > out",
             f"{read} '>' literal >/dev/null",               # pass-2 survivor 4
-            f"{read} > /tmp/x; echo a > b",                 # a `>` outside the read's tail
         )
+
+    # harmonic-forge#1846 AC1: a `>` in a non-`gh` segment no longer keeps
+    # main's text; every `gh` segment is still held to conditions 3-5.
+
+    CHAINED = ("git diff origin/main...HEAD > /tmp/x/a.patch && wc -l /tmp/x/a.patch && "
+               "gh api repos/vitalharmony/harmonic-forge/issues/1834 --jq .body > /tmp/x/b.md "
+               "&& wc -c /tmp/x/b.md")
+
+    def test_ac1_a_read_chained_with_a_non_gh_redirect_names_the_redirect(self) -> None:
+        """Test (i): the live #1834 shape, and the case moved from condition 4's
+        main-text list, which AC1 requires to name the redirect."""
+        for command in (self.CHAINED, f"{self.READ} > /tmp/x; echo a > b"):
+            with self.subTest(command=command):
+                self._assert_redirect_text(command)
+
+    def test_ac1_a_chained_real_close_keeps_mains_text(self) -> None:
+        """Test (ii): a decided close beside the chained read is not a redirect-only deny."""
+        self._assert_mains_text(f"{self.CHAINED} && gh issue close 5 -R o/r")
+
+    def test_ac1_a_gh_segment_is_any_token_with_basename_gh(self) -> None:
+        """Test (ii-b): `xargs gh …` is a `gh` segment though `_gh_reading`
+        reads None for it, so its `>` still keeps main's text."""
+        payload = run_hook(bash("gh api repos/o/r/issues/5 --jq .body > /tmp/b.md && "
+                                "xargs gh issue close 5 -R o/r > /tmp/c"))
+        self.assertTrue(self._denied(payload))
+        self.assertNotIn("shell redirect", self._reason(payload))
+
+    def test_ac1_a_foreign_segment_with_a_redirect_keeps_mains_text(self) -> None:
+        """Re-scope (Q12 b): a segment `_gh_reading` cannot read and that is not
+        literally allowlisted is read as main reads it, so its own `>` keeps
+        main's text (pass-1 survivors 1-5 carrying a `>`); a `gha` read is not
+        counted twice."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"sudo gh issue close 5 -R o/r && git diff > /tmp/a.patch && {read}",
+                        f"gh/ issue close 5 -R o/r && git diff > /tmp/a.patch && {read}",
+                        f"{read} && xargs gha vh issue close 5 -R o/r > /tmp/c"):
+            with self.subTest(command=command):
+                self.assertFalse(hook._redirect_only_unprovable(command))
+        self.assertTrue(hook._redirect_only_unprovable("gha vh api repos/o/r/issues/5 --jq .body > /tmp/b.md"))
+
+    def test_ac1_allowlisted_segments_name_the_redirect(self) -> None:
+        """Re-scope AC1: pass-2 survivors 1, 3 and 6, a `>` in a literal
+        `echo`/`cat`/`wc` segment or a `git diff|log|show|status` segment."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"echo night > /tmp/a.txt; {read}",
+                        f"git log --right-only > /tmp/l.txt && {read}",
+                        f"git diff > /tmp/highlight.patch && {read}",
+                        f"git diff > /tmp/x/through.patch && {read}",
+                        f"git diff > /tmp/gh.patch && {read}",
+                        f"{self.READ} > /tmp/gh-cache/b.md && wc -c /tmp/gh-cache/b.md",
+                        f"git show HEAD > /tmp/s.txt && cat /tmp/s.txt > /tmp/t.txt && {read}"):
+            with self.subTest(command=command):
+                self._assert_redirect_text(command)
+
+    def test_ac1_the_allowlist_is_literal(self) -> None:
+        """Re-scope AC1: no path, no env prefix, no other first word, and
+        `git` only before a literal read-only subcommand."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"/usr/bin/git diff > /tmp/a.patch && {read}",
+                        f"env git diff > /tmp/a.patch && {read}",
+                        f"grep x /tmp/f > /tmp/o && {read}",
+                        f"git -C /tmp diff > /tmp/a.patch && {read}",
+                        f"git rebase --exec 'gh pr merge 5 -R o/r' main > /tmp/c && {read}",
+                        f"git -c alias.x='!gh issue close 5 -R o/r' x > /tmp/c && {read}"):
+            with self.subTest(command=command):
+                self.assertFalse(hook._redirect_only_unprovable(command))
+
+    def test_ac1_git_status_is_allowlisted(self) -> None:
+        """Reforge pass-1 survivor 1 (issuecomment-7665597574): pins `status` in
+        the git subcommand allowlist, so `git status > f` beside a read names
+        the redirect."""
+        self._assert_redirect_text(f"git status > /tmp/s.txt && {self.READ} > /tmp/b.md")
+
+    def test_ac1_a_git_option_that_runs_a_program_or_writes_keeps_mains_text(self) -> None:
+        """Reforge pass-1 survivor 3 (issuecomment-7665597574): a git segment
+        carrying `--ext-diff`, `--textconv` or `--output`/`-o` (or a `-c` before
+        the subcommand) is not allowlisted, so the shape keeps main's text."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"git diff --ext-diff > /tmp/a; {read}",
+                        f"git log -p --textconv > /tmp/a && {read}",
+                        f"git show HEAD --textconv > /tmp/a && {read}",
+                        f"git diff --output=/tmp/o.patch > /tmp/a && {read}",
+                        f"git diff --output /tmp/o.patch > /tmp/a && {read}",
+                        f"git log -o /tmp/o.patch > /tmp/a && {read}",
+                        f"git -c diff.external=/tmp/x diff > /tmp/a && {read}"):
+            with self.subTest(command=command):
+                self._assert_mains_text(command)
+                self.assertFalse(hook._redirect_only_unprovable(command))
+
+    def test_ac1_a_foreign_segment_without_a_redirect_reads_as_main(self) -> None:
+        """Pitch change 1 (main parity): a non-allowlisted segment holding no `>`
+        is skipped as on main, so the read still names the redirect (pass-2
+        survivor 2's class); the strict `reads_only` form refuses it."""
+        read = f"{self.READ} > /tmp/b.md"
+        for command in (f"mkdir -p /tmp/x && {read}", f"cd /tmp && {read}",
+                        f"{read} && jq . /tmp/b.md"):
+            with self.subTest(command=command):
+                self._assert_redirect_text(command)
+                self.assertFalse(hook._redirect_only_unprovable(command, reads_only=True))
 
     # Condition 5: the stripped segment reads decided and not gated.
 

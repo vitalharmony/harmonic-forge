@@ -115,7 +115,21 @@ def _gate(unarmable: _Unarmable | None) -> None:
         # Mints nothing (harmonic-forge#1824). Unconditional: the hook's own
         # environment cannot say whether the gh call is a lane's, since a
         # `GH_CONFIG_DIR=<x>-lane1` prefix makes it one (sticky-wicket PATCH).
-        _emit("deny", DENY_SUBAGENT)
+        # harmonic-forge#1846 AC2: the same deny, naming the #1712 redirect fix
+        # only in the predicate's strict `reads_only` form, where batch_auth's
+        # segment readers can deny nothing but the reads (re-scope, Q12 b). Imported here only, so a main-thread call pays
+        # nothing and the refuse_reads arming stays main's first act (#1663).
+        # `except BaseException`: a refused overlay read is one, and must fall
+        # back to DENY_SUBAGENT, never reach main's handler, which asks.
+        text = DENY_SUBAGENT
+        try:
+            from block_missing_preclose_inspection import (  # noqa: PLC0415
+                REDIRECT_DENY, _redirect_only_unprovable)
+            if _redirect_only_unprovable(command, reads_only=True):
+                text = REDIRECT_DENY
+        except BaseException:  # noqa: BLE001 - any fault keeps the subagent text
+            text = DENY_SUBAGENT
+        _emit("deny", text)
         return
     if unarmable is not None:
         _emit("ask", ASK_REFUSED.format(

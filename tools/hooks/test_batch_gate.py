@@ -58,9 +58,11 @@ class BatchGateEndToEndTests(unittest.TestCase):
     def tearDown(self):
         self.tmpdir.cleanup()
 
-    def _run(self, hook: Path, command: str, lane: str | None = None) -> tuple[int, str]:
+    def _run(self, hook: Path, command: str, lane: str | None = None,
+             agent_id: str | None = None, prelude: str = "") -> tuple[int, str]:
         bootstrap = (
             f"import sys; sys.path.insert(0, {str(HOOK_DIR)!r})\n"
+            f"{prelude}"
             f"from pathlib import Path\n"
             f"import batch_auth; batch_auth.STATE_PATH = Path({str(self.state_path)!r})\n"
             # harmonic-forge#1178: the merge-time CI read, faked green offline.
@@ -68,6 +70,8 @@ class BatchGateEndToEndTests(unittest.TestCase):
             f"import runpy; runpy.run_path({str(hook)!r}, run_name='__main__')\n"
         )
         payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+        if agent_id is not None:
+            payload["agent_id"] = agent_id
         proc = subprocess.run(
             [sys.executable, "-c", bootstrap],
             input=json.dumps(payload),
@@ -121,6 +125,122 @@ class BatchGateEndToEndTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
         _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse")
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def _subagent_hook(self, command: str) -> dict:
+        _rc, out = self._run(GATE, command, agent_id="sub1")
+        return json.loads(out)["hookSpecificOutput"]
+
+    def test_a_subagent_redirected_read_names_the_redirect(self):
+        """harmonic-forge#1846 test (iii): scenario 3, a subagent's redirected
+        `gh api` reads, gets the #1712 text; the decision stays deny."""
+        command = ("gh api repos/vitalharmony/harmonic-forge/issues/comments/7635699439 "
+                   "--jq .body > /tmp/x/h.md; "
+                   "gh api repos/vitalharmony/harmonic-forge/issues/1843 --jq .body > /tmp/x/i.md")
+        hook = self._subagent_hook(command)
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("| tee <path>", hook["permissionDecisionReason"])
+        self.assertNotIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_close_keeps_the_subagent_text(self):
+        """harmonic-forge#1846 test (iv): a real close from a subagent keeps DENY_SUBAGENT."""
+        hook = self._subagent_hook("gh issue close 5 -R o/r")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+        self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
+
+    def test_a_subagent_wrapped_close_beside_a_redirected_read_keeps_the_subagent_text(self):
+        """Pass-1 survivors 1, 3, 4 (sticky-wicket PATCH): a wrapped or `gh/`
+        close chained with a redirected read keeps DENY_SUBAGENT."""
+        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md"
+        for command in (f"{read} && sudo gh pr merge 5 -R o/r",
+                        f"gh/ issue close 5 -R o/r && git diff > /tmp/a.patch && {read}"):
+            with self.subTest(command=command):
+                hook = self._subagent_hook(command)
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_read_beside_any_other_gh_call_keeps_the_subagent_text(self):
+        """Re-scope AC2 (Q12 b): the redirect text only when batch_auth's segment
+        readers can deny nothing but the reads. A decided `gh` segment (pass-2
+        survivors 4 and 5's graphql mutation, a plain `gh issue view`), a
+        no-`>` wrapped close, and a `git` form that runs a program all keep
+        DENY_SUBAGENT."""
+        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md"
+        for command in (f"{read}; gh api graphql -f query='mutation{{updateIssue(input:{{}}){{issue{{id}}}}}}'",
+                        f"{read}; gh issue view 5 -R o/r",
+                        f"{read} && xargs gh pr merge 5 -R o/r",
+                        f"{read}; find . -exec gh issue close 5 -R o/r ';'",
+                        f"git rebase --exec 'gh pr merge 5 -R o/r' main && {read}",
+                        f"git -c alias.x='!gh issue close 5 -R o/r' x && {read}",
+                        f"mkdir -p /tmp/x && {read}"):
+            with self.subTest(command=command):
+                hook = self._subagent_hook(command)
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_graphql_get_read_keeps_the_subagent_text(self):
+        """Re-scope AC2, pitch change 3: a single redirected `gh api graphql`
+        GET passes condition 5, but batch_auth denies it as a GraphQL
+        mutation, so the strict form refuses a read holding `graphql`."""
+        hook = self._subagent_hook(
+            "gh api graphql -X GET -f query='mutation{closeIssue(input:{issueId:\"x\"}){issue{id}}}' > /tmp/f")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_read_beside_allowlisted_redirects_names_the_redirect(self):
+        """Re-scope AC2: allowlisted segments (literal echo/cat/wc, git diff|log|
+        show|status) with their own `>` keep the redirect text in a subagent."""
+        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md"
+        for command in (f"echo night > /tmp/a.txt; {read}",
+                        f"git diff > /tmp/gh.patch && {read} && wc -c /tmp/b.md"):
+            with self.subTest(command=command):
+                hook = self._subagent_hook(command)
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("| tee <path>", hook["permissionDecisionReason"])
+
+    def test_a_subagent_read_beside_git_status_names_the_redirect(self):
+        """Reforge pass-1 survivor 1 (issuecomment-7665597574): `git status` is
+        pinned in the git allowlist in the subagent text too."""
+        hook = self._subagent_hook("git status > /tmp/s.txt && "
+                                   "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("| tee <path>", hook["permissionDecisionReason"])
+        self.assertNotIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_a_subagent_read_beside_a_git_program_option_keeps_the_subagent_text(self):
+        """Reforge pass-1 survivor 3 (issuecomment-7665597574): a git segment
+        carrying `--ext-diff` or `--textconv` is not allowlisted."""
+        read = "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md"
+        for command in (f"git diff --ext-diff > /tmp/a; {read}",
+                        f"git log -p --textconv > /tmp/a && {read}"):
+            with self.subTest(command=command):
+                hook = self._subagent_hook(command)
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+                self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
+
+    def test_a_subagent_whose_redirect_predicate_raises_keeps_the_subagent_text(self):
+        """Reforge pass-1 survivor 2 (issuecomment-7665597574): when the subagent
+        branch's predicate raises, the `except BaseException` fallback is
+        DENY_SUBAGENT, never REDIRECT_DENY; the decision stays deny."""
+        # F1846 sticky-wicket PATCH (issuecomment-7665903762): a BaseException
+        # subclass too, the shape of a refused overlay read, so narrowing the
+        # clause to `except Exception` fails this test.
+        for raised in ("RuntimeError('predicate fault')",
+                       "type('OverlayReadRefused', (BaseException,), {})('refused')"):
+            with self.subTest(raised=raised):
+                stub = ("import types\n"
+                        "stub = types.ModuleType('block_missing_preclose_inspection')\n"
+                        "stub.REDIRECT_DENY = 'STUB redirect text | tee <path>'\n"
+                        f"def _raise(command, reads_only=False): raise {raised}\n"
+                        "stub._redirect_only_unprovable = _raise\n"
+                        "sys.modules['block_missing_preclose_inspection'] = stub\n")
+                _rc, out = self._run(GATE, "gh api repos/o/r/issues/5 --jq .body > /tmp/b.md",
+                                     agent_id="sub1", prelude=stub)
+                hook = json.loads(out)["hookSpecificOutput"]
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+                self.assertNotIn("| tee <path>", hook["permissionDecisionReason"])
 
     def test_an_uncovered_command_is_silent(self):
         _rc, out = self._run(GATE, "git clean -fd")
