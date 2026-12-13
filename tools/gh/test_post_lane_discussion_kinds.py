@@ -500,20 +500,13 @@ class NoPrRequiredOverrideTests(unittest.TestCase):
 # true end of the file).
 _REAL_REQUIRE_ROUND_APPROVAL = P.require_round_approval
 _round_patcher = mock.patch.object(P, "require_round_approval")
-# harmonic-forge#1905: a real lane-comment/post-comment run now needs a precheck
-# receipt before its post (`_preflight.require`, the tool-side backstop). These
-# tests exercise what runs after it, so the backstop is stubbed for this module;
-# test_post_lane_discussion_dry_run.py and test_post_comment_dry_run.py test it.
-_backstop_patcher = mock.patch.object(P._preflight, "require", return_value=None)
 
 
 def setUpModule():
     _round_patcher.start()
-    _backstop_patcher.start()
 
 
 def tearDownModule():
-    _backstop_patcher.stop()
     _round_patcher.stop()
 
 

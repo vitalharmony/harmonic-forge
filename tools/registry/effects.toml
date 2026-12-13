@@ -456,30 +456,12 @@ path = "tools/gh/post_lane_discussion.py"
 replay_tool = "post-lane-discussion"
 mise_tasks = [{task = "lane-comment", prefix = []}]
   [[tool.mode]]
-  name = "--dry-run"
-  match = ["--dry-run"]
-  class = "local-write"
-  note = "runs every refusal before the post, posts nothing, consumes no pitch receipt, writes its preflight receipt (harmonic-forge#1905)"
-  cite = ["tools/gh/post_lane_discussion.py:824", "tools/gh/post_lane_discussion.py:908-912"]
-  [[tool.mode]]
   name = "post (every --kind)"
   match = []
   class = "external-publish"
-  precheck = "--dry-run"
-  examples = {match = [["--issue", "1", "--file", "f.md", "--kind", "discussion"]], precheck = [["--issue", "1", "--file", "f.md", "--kind", "discussion", "--dry-run"]], not_match = [["--help"]]}
-  binds = ["body_content", "args"]
-  binds_cite = "tools/gh/post_lane_discussion.py:907-913"
-  precheck_form = {strip = [], add = ["--dry-run"]}
-  bind_args = {body_content = ["--file", "--tc-classes", "--tc-results"]}
-  receipt_writer = true
-  backstop = "tools/gh/post_lane_discussion.py"
-  prefix = true
-  cite = ["tools/gh/post_lane_discussion.py:913", "tools/gh/post_lane_discussion.py:916"]
-  validates = [
-    {class = "receipt", cite = "tools/gh/post_lane_discussion.py:913"},
-    {class = "body", cite = "tools/gh/post_lane_discussion.py:852"},
-    {class = "policy", cite = "tools/gh/post_lane_discussion.py:893"},
-  ]
+  gap = "no dry run"
+  guard_note = "deny_lane3_ae_self_post.py:204 covers Lane 3 only"
+  cite = ["tools/gh/post_lane_discussion.py:136", "tools/gh/post_lane_discussion.py:618"]
   provenance = {body = ["--file"]}
 
 [[tool]]

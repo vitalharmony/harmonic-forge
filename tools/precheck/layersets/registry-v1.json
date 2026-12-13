@@ -31,9 +31,6 @@
         "lane1-rebase|receipt",
         "post-comment|policy",
         "post-comment|receipt",
-        "post-lane-discussion|body",
-        "post-lane-discussion|policy",
-        "post-lane-discussion|receipt",
         "preclose_check|receipt"
       ],
       "claims_basis": "validated",

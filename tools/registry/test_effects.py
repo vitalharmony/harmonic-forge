@@ -543,9 +543,9 @@ class TestSchema(unittest.TestCase):
             effects.backstop_problems(registry)
 
     def test_live_backstops_all_hold_their_tool_call(self):
-        # harmonic-forge#1771: the content check over the live registry's 9 modes
-        # (harmonic-forge#1905 added post_comment and post_lane_discussion).
-        self.assertEqual(len(list(effects.precheck_modes(REGISTRY))), 9)
+        # harmonic-forge#1771: the content check over the live registry's 8 modes
+        # (harmonic-forge#1905 added post_comment).
+        self.assertEqual(len(list(effects.precheck_modes(REGISTRY))), 8)
         effects.backstop_problems(REGISTRY)
 
     def test_backstop_problems_reads_each_cited_file_once(self):
@@ -1008,8 +1008,8 @@ class TestGateInputs(unittest.TestCase):
     def test_every_precheck_mode_carries_the_gate_fields(self):
         modes = list(effects.precheck_modes(REGISTRY))
         # harmonic-forge#1736 AC6: sticky_receipt.py record --operator-ruling is the seventh;
-        # harmonic-forge#1905: post_comment and post_lane_discussion are the eighth and ninth.
-        self.assertEqual(len(modes), 9)
+        # harmonic-forge#1905: post_comment is the eighth.
+        self.assertEqual(len(modes), 8)
         for tool, mode in modes:
             self.assertIn("precheck_form", mode, tool["path"])
             self.assertIn("backstop", mode, tool["path"])
@@ -1049,13 +1049,13 @@ class TestExamples(unittest.TestCase):
         return fx
 
     def test_required_modes_carry_examples(self):
-        # AC1: every forge precheck and exact mode, 15 at d6455720; 17 with harmonic-forge#1905.
+        # AC1: every forge precheck and exact mode, 15 at d6455720; 16 with harmonic-forge#1905.
         self.assertEqual(effects.examples_missing(REGISTRY), [])
         required = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"]
                     if "precheck" in m or m.get("exact")}
         carrying = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"] if "examples" in m}
         self.assertEqual(carrying, required)
-        self.assertEqual(len(required), 17)
+        self.assertEqual(len(required), 16)
 
     def test_a_missing_example_is_named_by_validate(self):
         registry = live_copy(KILL_EXAMPLES, "")

@@ -37,22 +37,6 @@ SPEC_CASES = {
 }
 
 
-# harmonic-forge#1905: a real lane-comment/post-comment run now needs a precheck
-# receipt before its post (`_preflight.require`, the tool-side backstop). These
-# tests exercise what runs after it, so the backstop is stubbed for this module;
-# test_post_lane_discussion_dry_run.py and test_post_comment_dry_run.py test it.
-import _preflight as _preflight_1905  # noqa: E402
-_backstop_1905 = mock.patch.object(_preflight_1905, "require", return_value=None)
-
-
-def setUpModule():
-    _backstop_1905.start()
-
-
-def tearDownModule():
-    _backstop_1905.stop()
-
-
 def _spec_post_verdict(body: str):
     try:
         P.require_ae_by_name(body)

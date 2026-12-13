@@ -573,7 +573,7 @@ class CheckForm(GateCase):
 
 
 class CommentDryRun(GateCase):
-    """harmonic-forge#1905: post-comment and lane-comment are precheck tools.
+    """harmonic-forge#1905: post-comment is a precheck tool.
     A real post with no receipt is a gate refusal that prints the exact
     --dry-run; after the tool's own dry run the same call is allowed."""
 
@@ -613,21 +613,10 @@ class CommentDryRun(GateCase):
                                            "--file", "b.md", "--dry-run"], {"MISE_TASK_NAME": "post-comment"})
         self.assertIsNotNone(self.decide("mise run post-comment -- --issue 1 --file b.md"))
 
-    def test_lane_comment_real_post_is_refused_then_allowed_after_the_dry_run(self) -> None:
-        import post_lane_discussion  # noqa: PLC0415
-        (self.repo / "n.md").write_text("A note.\n")
-        call = "mise run lane-comment -- --repo vitalharmony/harmonic-forge --issue 1 --file n.md --kind discussion"
-        reason = self.decide(call)
-        self.assertIn(f"{call} --dry-run\n", reason)
-        self._tool_main(post_lane_discussion, [*shlex.split(call)[4:], "--dry-run"],
-                        {"MISE_TASK_NAME": "lane-comment"})
-        self.assertIsNone(self.decide(call))
-
     def test_the_incident_shapes_are_gate_refusals(self) -> None:
         """AC4: the 17:50 and 20:38 shapes, replayed through the harness layer."""
         for command in ("mise run post-comment -- --issue 1890 --file body.md",
-                        "mise run post-comment -- --issue 1836 --file body.md",
-                        "mise run lane-comment -- --issue 1836 --file body.md --kind discussion"):
+                        "mise run post-comment -- --issue 1836 --file body.md"):
             with self.subTest(command=command):
                 reason = gate.refuses(command, str(self.repo), frozenset())
                 self.assertIsNotNone(reason)
