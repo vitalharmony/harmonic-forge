@@ -260,6 +260,32 @@ from l1_post import (
     apply_project_identity, validate_lead, _afk_toggle, issue_labels,
 )
 import pitch_receipt  # noqa: E402
+import _preflight  # noqa: E402  (harmonic-forge#1905)
+
+TOOL_PATH = "tools/gh/post_lane_discussion.py"
+
+
+def receipt_extra(repo: str, tc_results: Path | None, tc_classes: Path | None) -> str:
+    """harmonic-forge#1905 (pitch change 2): the state the gate cannot read,
+    bound into the precheck receipt: the resolved target repo, and each
+    sidecar case map by content (`absent` when none)."""
+    def digest(path: Path | None) -> str:
+        if path is None:
+            return "absent"
+        try:
+            return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except OSError:
+            return "unreadable"
+    return f"repo={repo};results={digest(tc_results)};classes={digest(tc_classes)}"
+
+
+def dry_run_command(argv: list[str]) -> str:
+    """The exact `--dry-run` command for the entry point actually used."""
+    import shlex  # noqa: PLC0415
+    rest = [a for a in argv if a != "--dry-run"] + ["--dry-run"]
+    if os.environ.get("MISE_TASK_NAME") == "lane-comment":
+        return f"mise run lane-comment -- {shlex.join(rest)}"
+    return f"python3 {Path(__file__).resolve()} {shlex.join(rest)}"
 
 #: The kinds this script may stamp. `discussion` is the default and the
 #: pre-harmonic-forge#473 behaviour, so every existing caller — the
@@ -794,6 +820,11 @@ def main() -> None:
         help="harmonic-forge#1426: a Lane 1 discussion on a tooling-exception issue with a "
              "posted handoff declares itself `design` (changes Affected Files or the "
              "mechanism; needs a fresh pitch verdict, which the post consumes) or `wording`.")
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="harmonic-forge#1905: run every refusal the real post runs, post nothing "
+             "(no pitch consume, afk record or belt candidate), and record the precheck "
+             "receipt the real post needs.")
     args = parser.parse_args()
     _caller_path.resolve_args(args, 'file', 'tc_classes', 'tc_results')  # harmonic-forge#1117 AC2
     if args.ack_no_pr_required is not None and not args.ack_no_pr_required.strip():
@@ -873,6 +904,15 @@ def main() -> None:
         require_write_tier(final, body_len=len(body.rstrip("\n")))
         require_ae_by_name(final)
         require_spec_structure(final)
+    extra = receipt_extra(args.repo, args.tc_results, args.tc_classes)
+    if args.dry_run:
+        # harmonic-forge#1905: every refusal above has passed; nothing below runs.
+        print("[post-comment] dry run: every refusal passed; nothing posted")
+        _preflight.record(TOOL_PATH, sys.argv[1:], extra=extra)
+        return
+    refusal = _preflight.require(TOOL_PATH, sys.argv[1:], dry_run_command(sys.argv[1:]), extra=extra)
+    if refusal:
+        fail(refusal)
     url, _ = comment_body(args.repo, args.issue, final)
     if consume_pitch:
         pitch_receipt.consume(args.repo, args.issue, url)

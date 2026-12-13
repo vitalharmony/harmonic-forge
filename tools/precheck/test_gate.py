@@ -572,6 +572,75 @@ class CheckForm(GateCase):
                           R.consume("tools/lane/lanes-claude", ["--session", "s"], cwd=self.repo))
 
 
+class CommentDryRun(GateCase):
+    """harmonic-forge#1905: post-comment and lane-comment are precheck tools.
+    A real post with no receipt is a gate refusal that prints the exact
+    --dry-run; after the tool's own dry run the same call is allowed."""
+
+    def _tool_main(self, module, argv: list[str], env: dict) -> None:
+        import post_lane1_issue  # noqa: PLC0415
+        tool = str(FORGE / "tools" / "gh" / f"{module.__name__}.py")
+        with mock.patch.object(sys, "argv", [tool, *argv]), \
+                mock.patch.dict(os.environ, {"HF_CALLER_CWD": str(self.repo), "LANE": "1", **env}), \
+                mock.patch.object(module, "apply_project_identity"), \
+                mock.patch.object(post_lane1_issue, "issue_labels", return_value={"bug"}), \
+                mock.patch.object(module, "issue_labels", return_value={"bug"}, create=True), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            if module.__name__ == "post_lane_discussion":
+                with mock.patch.object(module, "require_green_ci", return_value=False), \
+                        mock.patch.object(module, "require_round_approval"):
+                    module.main()
+            else:
+                self.assertEqual(module.main(), 0)
+
+    def test_post_comment_real_post_is_refused_then_allowed_after_the_mise_dry_run(self) -> None:
+        import post_comment  # noqa: PLC0415
+        (self.repo / "b.md").write_text("a comment\n")
+        call = "mise run post-comment -- --issue 1 --file b.md"
+        reason = self.decide(call)
+        self.assertIn("mise run post-comment -- --issue 1 --file b.md --dry-run\n", reason)
+        # The mise wrapper injects --repo "$GH_REPO" ahead of the caller's arguments.
+        self._tool_main(post_comment, ["--repo", "vitalharmony/harmonic-forge", "--issue", "1",
+                                       "--file", "b.md", "--dry-run"], {"MISE_TASK_NAME": "post-comment"})
+        self.assertIsNone(self.decide(call))
+
+    def test_post_comment_injected_repo_unstripped_never_meets(self) -> None:
+        """Kill check 3's target: the receipt binds the argv the gate fingerprints."""
+        import post_comment  # noqa: PLC0415
+        (self.repo / "b.md").write_text("a comment\n")
+        with mock.patch.object(post_comment, "gate_argv", side_effect=lambda argv=None: list(sys.argv[1:])):
+            self._tool_main(post_comment, ["--repo", "vitalharmony/harmonic-forge", "--issue", "1",
+                                           "--file", "b.md", "--dry-run"], {"MISE_TASK_NAME": "post-comment"})
+        self.assertIsNotNone(self.decide("mise run post-comment -- --issue 1 --file b.md"))
+
+    def test_lane_comment_real_post_is_refused_then_allowed_after_the_dry_run(self) -> None:
+        import post_lane_discussion  # noqa: PLC0415
+        (self.repo / "n.md").write_text("A note.\n")
+        call = "mise run lane-comment -- --repo vitalharmony/harmonic-forge --issue 1 --file n.md --kind discussion"
+        reason = self.decide(call)
+        self.assertIn(f"{call} --dry-run\n", reason)
+        self._tool_main(post_lane_discussion, [*shlex.split(call)[4:], "--dry-run"],
+                        {"MISE_TASK_NAME": "lane-comment"})
+        self.assertIsNone(self.decide(call))
+
+    def test_the_incident_shapes_are_gate_refusals(self) -> None:
+        """AC4: the 17:50 and 20:38 shapes, replayed through the harness layer."""
+        for command in ("mise run post-comment -- --issue 1890 --file body.md",
+                        "mise run post-comment -- --issue 1836 --file body.md",
+                        "mise run lane-comment -- --issue 1836 --file body.md --kind discussion"):
+            with self.subTest(command=command):
+                reason = gate.refuses(command, str(self.repo), frozenset())
+                self.assertIsNotNone(reason)
+                self.assertIn("precheck gate (harmonic-forge#1291)", reason)
+                self.assertIn(f"{command} --dry-run", reason)
+                self.assertIsNone(gate.refuses(f"{command} --dry-run", str(self.repo), frozenset()))
+
+    def test_the_registry_validates(self) -> None:
+        done = subprocess.run([sys.executable, str(FORGE / "tools" / "registry" / "effects.py"), "validate"],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
 class HarnessLayer(unittest.TestCase):
     def test_refuses_a_real_run_and_never_an_ordinary_command(self) -> None:
         self.assertIsNotNone(gate.refuses(FORCE_CMD, "/tmp", frozenset()))

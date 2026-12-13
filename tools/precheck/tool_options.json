@@ -45,6 +45,28 @@
     "--sweep-file",
     "-h"
   ],
+  "tools/gh/post_comment.py": [
+    "--body",
+    "--dry-run",
+    "--file",
+    "--help",
+    "--issue",
+    "--repo",
+    "-h"
+  ],
+  "tools/gh/post_lane_discussion.py": [
+    "--ack-no-pr-required",
+    "--amendment",
+    "--dry-run",
+    "--file",
+    "--help",
+    "--issue",
+    "--kind",
+    "--repo",
+    "--tc-classes",
+    "--tc-results",
+    "-h"
+  ],
   "tools/gh/repo_hygiene.py": [
     "--checkout",
     "--checkout-only",

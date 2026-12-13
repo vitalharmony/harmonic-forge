@@ -33,6 +33,22 @@ SPEC_NUMBERED = ("## Lane 3 Test Spec — H1\n\n**Cases:** 2.\nWrite tier: W\n**
 _P_GRAPH = '\"graph\": {\"provision\": \"python3 scripts/graph_fixture.py up\", \"uri\": \"bolt://localhost:7699\"}'
 
 
+# harmonic-forge#1905: a real lane-comment/post-comment run now needs a precheck
+# receipt before its post (`_preflight.require`, the tool-side backstop). These
+# tests exercise what runs after it, so the backstop is stubbed for this module;
+# test_post_lane_discussion_dry_run.py and test_post_comment_dry_run.py test it.
+import _preflight as _preflight_1905  # noqa: E402
+_backstop_1905 = unittest.mock.patch.object(_preflight_1905, "require", return_value=None)
+
+
+def setUpModule():
+    _backstop_1905.start()
+
+
+def tearDownModule():
+    _backstop_1905.stop()
+
+
 def _as_p(spec: str) -> str:
     """A Tier P spec names its graph (harmonic-forge#1342)."""
     return spec.replace("tier: W", "tier: P").replace(
