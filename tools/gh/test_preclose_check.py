@@ -2514,6 +2514,27 @@ class RuledResidualTests(ScratchRepo):
         matched, _ = preclose.apply_residuals(findings, RECORD)
         self.assertEqual(matched, [])
         self.assertNotIn("dismissed", findings[0])
+        # Sticky-wicket P1/P4: an anchor whose path is RR1's but that is not
+        # one `file:line` token is not dismissed, and is listed as unmatched.
+        findings = [dict(ANCHORED, anchor="scripts/x.py:L12", residual="RR1")]
+        matched, unmatched = preclose.apply_residuals(findings, RECORD)
+        self.assertEqual(matched, [])
+        self.assertNotIn("dismissed", findings[0])
+        self.assertEqual([why for _, why in unmatched], ["malformed anchor"])
+
+    def test_residual_id_must_be_rr_form_and_a_string(self) -> None:
+        """Sticky-wicket P5: a record id outside RR<n> refuses, and a non-string
+        citation is never coerced into a match."""
+        for bad in ("42", "rr1", "RR1a", "RR"):
+            with self.subTest(bad), self.assertRaises(SystemExit) as refused:
+                preclose.parse_residuals(residuals_body([dict(RECORD[0], id=bad)]))
+            self.assertIn("is not RR<n>", str(refused.exception))
+        record = [dict(RECORD[0], id="RR42")]
+        findings = [dict(ANCHORED, residual=42), dict(ANCHORED, residual=["RR42"])]
+        matched, unmatched = preclose.apply_residuals(findings, record)
+        self.assertEqual(matched, [])
+        self.assertEqual([why for _, why in unmatched], ["non-string id", "non-string id"])
+        self.assertEqual(len(preclose.surviving_findings(findings)), 2)
 
     def test_residual_match_never_blocks_hostile_author(self) -> None:
         self.commit("scripts/tool.py")
@@ -2598,6 +2619,10 @@ class RuledResidualTests(ScratchRepo):
         out = self._gate([dict(ANCHORED, residual="RR1")])
         complete_line = next(line for line in out.splitlines() if "--complete" in line)
         self.assertIn(f"--residuals-url {shlex.quote(RESIDUALS_URL)}", complete_line)
+        # Sticky-wicket P6: the non-default --base --gate ran with is carried;
+        # the default --head is not.
+        self.assertIn(" --base base", complete_line)
+        self.assertNotIn("--head", complete_line)
 
     def test_comma_joined_anchor_naming_another_file_stays_a_survivor(self) -> None:
         """Preclose pass 1 finding 4: `_ANCHOR` takes the comma-joined anchor as
@@ -2618,6 +2643,17 @@ class RuledResidualTests(ScratchRepo):
                 "## Ruled residuals \u2014 H1208", "## Ruled residualsXYZ"),
             "second block in tildes": residuals_body(RECORD) + "~~~json\n[]\n~~~\n",
             "ruling with spaces": residuals_body([dict(good, ruling=RULING + " and more")]),
+            # Sticky-wicket P2: the whole heading line, not a prefix of it.
+            "heading with trailing words": residuals_body(RECORD).replace(
+                "## Ruled residuals \u2014 H1208", "## Ruled residuals \u2014 F1 (draft, not ruled)"),
+            # Sticky-wicket P3: the pass-2 fence shapes.
+            "json inside an outer text fence": residuals_body(RECORD).replace(
+                "Ruled by the operator.\n", "Ruled by the operator.\n\n````text\n") + "````\n",
+            "second json block under a longer fence":
+                residuals_body(RECORD) + "````json\n[]\n````\n",
+            "nested fence inside the json block": residuals_body(RECORD).replace(
+                "```json\n", "```json\n```\n"),
+            "indented stray fence": residuals_body(RECORD) + "   ~~~\n",
         }
         for name, body in bodies.items():
             with self.subTest(name):

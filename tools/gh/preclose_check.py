@@ -728,6 +728,11 @@ def parse_residuals(body: str) -> list[dict]:
     # json block fenced with tildes counts toward exactly-one too.
     if not lines or not re.fullmatch(rf"{RESIDUALS_HEADING} — \S+", lines[0].strip()):
         raise refuse(f"the comment's first line is not `{RESIDUALS_HEADING} — <KEY>`")
+    # Sticky-wicket P3 (issuecomment-7666834701): exactly two fence lines in
+    # the whole body, so an outer, nested or longer fence of any kind refuses.
+    fences = re.findall(r"^[ \t]*(`{3,}|~{3,})", text, re.M)
+    if len(fences) != 2:
+        raise refuse(f"the comment needs exactly two fence lines (one json block), found {len(fences)}")
     blocks = [body for _, body in re.findall(
         r"^(```|~~~)json[ \t]*\r?\n(.*?)^\1[ \t]*\r?$", text, re.M | re.S)]
     if len(blocks) != 1:
@@ -752,6 +757,8 @@ def parse_residuals(body: str) -> list[dict]:
         if ":" in path or path.startswith("./") or path.startswith("/"):
             raise refuse(f"entry {number}'s path {path!r} is not a bare repo path "
                          "(no `:`, no leading `./` or `/`)")
+        if not re.fullmatch(r"RR\d+", entry["id"]):
+            raise refuse(f"entry {number}'s id {entry['id']!r} is not RR<n>")
         if entry["id"] in seen:
             raise refuse(f"id {entry['id']!r} appears twice")
         seen.add(entry["id"])
@@ -769,6 +776,9 @@ def apply_residuals(findings: list, record: list[dict]) -> tuple[list[dict], lis
     for finding in findings:
         if not isinstance(finding, dict) or str(finding.get("dismissed") or "").strip():
             continue
+        if finding.get("residual") is not None and not isinstance(finding["residual"], str):
+            unmatched.append((finding, "non-string id"))
+            continue
         cited = str(finding.get("residual") or "").strip()
         if not cited:
             continue
@@ -780,6 +790,7 @@ def apply_residuals(findings: list, record: list[dict]) -> tuple[list[dict], lis
         if not _ANCHOR.fullmatch(anchor):
             # Not one `file:line` token: left for require_wellformed_anchors
             # to refuse, never dismissed on the first path it happens to name.
+            unmatched.append((finding, "malformed anchor"))
             continue
         # Preclose pass 1 finding 4: the path is everything before the final
         # `:line`, so a comma-joined anchor naming a second file never equals it.
@@ -975,7 +986,12 @@ def gate(args: argparse.Namespace) -> int:
           + (" --cross-family" if args.cross_family else "")
           # Preclose pass 1 finding 3: --complete must count what --gate counted.
           + (f" --residuals-url {shlex.quote(args.residuals_url)}"
-             if getattr(args, "residuals_url", None) else ""))
+             if getattr(args, "residuals_url", None) else "")
+          # Sticky-wicket P6: and the same refs --gate reviewed.
+          + (f" --base {shlex.quote(args.base)}"
+             if getattr(args, "base", "origin/main") != "origin/main" else "")
+          + (f" --head {shlex.quote(args.head)}"
+             if getattr(args, "head", "HEAD") != "HEAD" else ""))
     if required:
         print("  (add --cross-family-ms <ms> only for a legacy envelope with no duration_ms;")
         print("   the measured duration is recorded otherwise, harmonic-forge#1422)")
