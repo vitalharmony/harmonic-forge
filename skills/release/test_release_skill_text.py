@@ -70,12 +70,38 @@ REQUIRED = {
 }
 
 # Every `gh` invocation in SKILL.md must match one of these (AC3: no step scans issues).
+# A `gh api` call must also use only the HTTP method the skill uses on that path
+# (post-verdict F1768 PV2): GET reads, POST creates (implicit with -f), PATCH closes
+# the milestone, PUT merges. Any other method, e.g. DELETE, fails.
+GH_API = re.compile(r'gh api (?:-X [A-Za-z]+ )?"?repos/vitalharmony/harmonic-forge/'
+                    r'(?P<path>milestones/<n>|milestones|pulls/<pr>/merge|pulls'
+                    r'|actions/runs\?head_sha=<sha>)"?(?=[\s`]|$)')
+GH_API_METHODS = {
+    "milestones": {"GET", "POST"},
+    "milestones/<n>": {"GET", "PATCH"},
+    "pulls": {"POST"},
+    "pulls/<pr>/merge": {"PUT"},
+    "actions/runs?head_sha=<sha>": {"GET"},
+}
 GH_ALLOWED = [
-    re.compile(r'gh api (-X (PUT|PATCH) )?"?repos/vitalharmony/harmonic-forge/'
-               r'(milestones|milestones/<n>|pulls|pulls/<pr>/merge|actions/runs\?head_sha=<sha>)'
-               r'"?(?=[\s`]|$)'),
+    GH_API,
     re.compile(r"gh issue edit <N> --repo vitalharmony/harmonic-forge --milestone "),
 ]
+
+
+def _api_method(call: str) -> str:
+    """The HTTP method of one `gh api` call, read up to its closing backtick:
+    explicit -X/--method, else POST when it sends fields (gh's default), else GET."""
+    segment = call.split("`", 1)[0]
+    methods = {m.upper() for m in
+               re.findall(r"(?:^|\s)(?:-X\s*|--method(?:=|\s+))([A-Za-z]+)", segment)}
+    if len(methods) > 1:
+        return "AMBIGUOUS:" + ",".join(sorted(methods))
+    if methods:
+        return methods.pop()
+    if re.search(r"(?:^|\s)(?:-[fF]|--(?:raw-)?field|--input)(?=[\s=]|$)", segment):
+        return "POST"
+    return "GET"
 
 
 def _flat(text: str) -> str:
@@ -132,13 +158,24 @@ class ReleaseSkillText(unittest.TestCase):
                     self.assertIn(_flat(needle), body)
 
     def test_every_gh_call_is_allowlisted(self):
-        """Any `gh` spelling outside the allowlist fails, wrapped or not (preclose F1768 D, P6)."""
+        """Any `gh` spelling outside the allowlist fails, wrapped or not (preclose F1768 D, P6),
+        path-prefixed or not (post-verdict F1768 PV1), and each API call uses only its
+        path's method (post-verdict F1768 PV2)."""
         text = _flat(SKILL.read_text(encoding="utf-8"))
-        calls = [text[m.start():] for m in re.finditer(r"(?<![\w/.-])gh\s", text)]
-        self.assertTrue(calls)
-        for call in calls:
+        # A `gh` after a `/` (`/usr/bin/gh`, `./gh`) is collected and fails: the allowlist
+        # only admits the bare spelling.
+        starts = [m.start() for m in re.finditer(r"(?<![\w.-])gh\s", text)]
+        self.assertTrue(starts)
+        for start in starts:
+            call = text[start:]
             with self.subTest(call=call[:80]):
+                self.assertNotEqual(text[start - 1:start], "/",
+                                    "path-prefixed gh: " + text[max(0, start - 40):start + 80])
                 self.assertTrue(any(p.match(call) for p in GH_ALLOWED), call[:120])
+                api = GH_API.match(call)
+                if api:
+                    self.assertIn(_api_method(call), GH_API_METHODS[api.group("path")],
+                                  call[:120])
 
     def test_first_release_condition_is_stated(self):
         """The exception's trigger (no prior tag) sits with its label (preclose F1768 P9)."""
