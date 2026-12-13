@@ -10,20 +10,20 @@ stored, then run in a separate invocation, so it outlives the submitter.
 
 Two entry modes, chosen by the payload's `hook_event_name`:
 
-- `prompt` (UserPromptSubmit). The first line only, stripped and
-  case-insensitive, is read against a narrow grammar; a waker's completion
-  notification (or any other injected envelope) is never read. A STRICT,
-  in-range, unambiguous time at the very start, followed by `,` `;` `:` or the
-  end of the line ("at 9:01 pm, ...", "21:01: ...", "9pm, ..."), is timed: the
-  WHOLE prompt is written verbatim to `pending/<id>.json` and the session is
-  told to hold it and arm the waker. The grammar fails closed (AC4): a line
-  that only looks like a time (LOOSE), a clock time with no am/pm and an hour
-  from 1 to 12 ("at 9:01"), a bare hour after `at` ("at 9"), and any first
-  line carrying a clock token anywhere else ("close F1835 at 9:01 pm", "the
-  3:00 cron failed") are held: the prompt is blocked with the reading this
-  hook would use, and the operator resends it (ruled residual RR4). A `.`
-  separator is never a time on its own, so "0.5 milestone: ..." and "2.1.248
-  is out" are untimed. A time
+- `prompt` (UserPromptSubmit). Only the first NON-BLANK line decides, found
+  as FORCE finds its line and matched raw, unstripped (Q10). It is timed
+  only when it opens with the uppercase keyword at column 0, an in-range time
+  and a `:` separator not followed by a digit (`TIMED`: "AT 9:01pm: ...",
+  "AT 21:01: ...", "AT 9pm: ..."): the WHOLE prompt, `AT` line included, is
+  written verbatim to `pending/<id>.json` and the session is told to hold it
+  and arm the waker. A line that opens with `AT ` but is not timed (no
+  separator, an out-of-range time, an hour from 1 to 12 with no am/pm, a bare
+  hour, a spring-forward gap time), and a near-miss (`at <digit>` in any case
+  or indentation, Q15), are held: the prompt is blocked with the reading this
+  hook would use, or none, and the operator resends it in the `AT` form.
+  Every other prompt is untimed, whatever times it mentions; no clock search
+  runs anywhere else, and no injected envelope opens with `AT ` or
+  `at <digit>`. A time
   in the current minute is due now: it is not stored and runs at once. A
   store that cannot be written holds the prompt rather than running it. Every non-held prompt, a completion notification
   included, then runs the backstop: each eligible entry that is due is
@@ -65,7 +65,7 @@ import os
 import re
 import secrets
 import sys
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -79,24 +79,16 @@ STORE_RELDIR = Path(".claude") / "state" / "start-gate"
 #: The store `main` uses; a test points it elsewhere.
 STORE = Path.home() / STORE_RELDIR
 
-_AP = r"(?P<ap>[ap]\.?m\.?)"
-_END = r"(?=[\s,;:]|$)"
-#: A timed line's start time is followed by `,` `;` `:` or the end of the line.
-_STRICT_END = r"(?=[,;:]|$)"
-STRICT = (
-    re.compile(r"^(?:at\s+)?(?P<h>\d{1,2}):(?P<m>\d{2})\s*" + _AP + r"?" + _STRICT_END, re.I),
-    re.compile(r"^(?:at\s+)?(?P<h>\d{1,2})\s*" + _AP + _STRICT_END, re.I),
-)
-LOOSE = (
-    re.compile(r"^at\s+\d{1,2}" + _END, re.I),
-    re.compile(r"^(?:at\s+)?\d{1,3}\s*:\s*\d+", re.I),
-    re.compile(r"^at\s+\d{1,3}\s*\.\s*\d+", re.I),
-    re.compile(r"^\d{1,3}\s*\.\s*\d+\s*[ap]\.?\s*m\b", re.I),
-    re.compile(r"^(?:at\s+)?\d{1,2}\s*[ap]\.?\s*m\b", re.I),
-)
-_READING = re.compile(r"(?P<h>\d{1,3})(?:\s*[:.]\s*(?P<m>\d+))?\s*(?P<ap>[ap])?", re.I)
-#: A clock token anywhere on a first line that is not timed holds it (AC4).
-CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*[ap]\.?m\b", re.I)
+#: The one timed form (Q10). `AT` is case-sensitive, am/pm is not. The
+#: `:(?!\d)` separator cannot be read as the `h:mm` colon, so "AT 9:01pm x"
+#: never backtracks into a bare hour.
+_TIMED_SOURCE = (r"^AT (?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>(?i:[ap]m))?"
+                 r"\s*:(?!\d)\s*(?P<rest>\S.*)$")
+TIMED = re.compile(_TIMED_SOURCE)
+#: The same form read case-insensitively, only to name a near-miss's reading.
+_TIMED_ANY_CASE = re.compile(_TIMED_SOURCE, re.I)
+#: A misplaced keyword is refused out loud (as `_FORCE_ANY_RE`), Q15.
+NEAR_MISS = re.compile(r"^\s*at\s+\d", re.I)
 _ENTRY_NAME = re.compile(r"^[0-9a-f]{8}\.json$")
 _FIRE = re.compile(r'<summary>Background command "start-gate fire (?P<id>[0-9a-f]{8})"')
 _NOTIFICATION = batch_provenance.INJECTED_ENVELOPES[0][1]
@@ -113,42 +105,41 @@ def _hour(h: int, ap: str | None) -> int | None:
     return h if 0 <= h <= 23 else None
 
 
-def classify(first_line: str) -> tuple[str, tuple[int, int] | None, str]:
-    """("timed", (hour, minute), token) | ("held", reading or None, token) |
-    ("untimed", None, "")."""
-    line = first_line.strip()
-    for pattern in STRICT:
-        match = pattern.match(line)
-        if match:
-            hour = _hour(int(match["h"]), match["ap"])
-            minute = int(match.groupdict().get("m") or 0)
-            if hour is not None and 0 <= minute <= 59:
-                if match["ap"] is None and 1 <= hour <= 12:
-                    # No am/pm and an hour that reads either way: held (AC3).
-                    return "held", (hour, minute), match.group(0)
-                return "timed", (hour, minute), match.group(0)
-            return "held", None, match.group(0)
-    for pattern in LOOSE:
-        match = pattern.match(line)
-        if match:
-            return "held", _reading(line), match.group(0)
-    match = CLOCK.search(line)
-    if match:
-        return "held", _reading(line[match.start():]), match.group(0)
-    return "untimed", None, ""
-
-
-def _reading(line: str) -> tuple[int, int] | None:
-    """The in-range (hour, minute) a held line most plausibly opens with, else None."""
-    body = re.sub(r"^at\s+", "", line, flags=re.I)
-    match = _READING.match(body)
-    if not match:
-        return None
+def _read_time(match: re.Match[str]) -> tuple[tuple[int, int] | None, bool]:
+    """(the in-range (hour, minute) a `TIMED` match reads, or None; whether
+    it is unambiguous). Without am/pm the hour must be 0 or 13-23 and a
+    minute must be written: an hour from 1 to 12, or a bare hour, is a
+    reading but ambiguous (AC3)."""
     hour = _hour(int(match["h"]), match["ap"])
     minute = int(match["m"]) if match["m"] else 0
     if hour is None or not 0 <= minute <= 59:
-        return None
-    return hour, minute
+        return None, False
+    if match["ap"] is None and (match["m"] is None or 1 <= hour <= 12):
+        return (hour, minute), False
+    return (hour, minute), True
+
+
+def first_nonblank_line(prompt: str) -> str:
+    """The first non-blank line, raw (as FORCE/PARK/UI find theirs), or ""."""
+    lines = prompt.split("\n")
+    index = next((i for i, t in enumerate(lines) if t.strip()), None)
+    return "" if index is None else lines[index]
+
+
+def classify(prompt: str) -> tuple[str, tuple[int, int] | None, str]:
+    """("timed", (hour, minute), line) | ("held", reading or None, line) |
+    ("untimed", None, ""). Only the first non-blank line is read, unstripped."""
+    line = first_nonblank_line(prompt)
+    if line.startswith("AT "):
+        match = TIMED.match(line)
+        if match is None:
+            return "held", None, line
+        hm, unambiguous = _read_time(match)
+        return ("timed" if unambiguous else "held"), hm, line
+    if NEAR_MISS.match(line):
+        match = _TIMED_ANY_CASE.match(line.lstrip())
+        return "held", _read_time(match)[0] if match else None, line
+    return "untimed", None, ""
 
 
 def show(hm: tuple[int, int]) -> str:
@@ -217,15 +208,22 @@ def pending_entries(store: Path) -> list[dict]:
 
 
 def store_entry(store: Path, text: str, start: datetime, cwd: str,
-                owner: tuple[int, float] | None, now: datetime) -> str:
+                owner: tuple[int, float] | None, now: datetime,
+                proc_root: str = "/proc") -> str:
     """Write the entry and return its id. The body goes to a temp file created
     O_EXCL under a name no other writer draws, then is published with
     `os.link`, which never replaces an existing entry: a concurrent writer
     that drew the same id loses the link and retries with a new id. A pending
-    entry with the same text, start and project is returned instead of a
-    second one, so a resend stores nothing new (pass-2 survivor 2)."""
+    entry with the same text, start and project that this owner is
+    `eligible` for is returned instead of a second one, so a resend stores
+    nothing new (pass-2 survivor 2), a dead owner's entry is reused rather
+    than run twice, and a live foreign owner's entry is left to it
+    (post-verdict survivor 5). An unresolvable owner compares as
+    (None, None)."""
+    me = owner if owner is not None else (None, None)
     for entry in pending_entries(store):
-        if (entry["text"], entry["start"], entry.get("cwd")) == (text, start.isoformat(), cwd):
+        if ((entry["text"], entry["start"], entry.get("cwd")) == (text, start.isoformat(), cwd)
+                and eligible(entry, me, cwd, proc_root)):
             return entry["id"]
     pending, fired = _pending(store), _fired(store)
     pending.mkdir(parents=True, exist_ok=True)
@@ -352,10 +350,7 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                 contexts.append(waker(entry_id, datetime.fromisoformat(entry["start"]))
                                 + " Then reply with nothing.")
 
-    if batch_provenance.injected_envelope(prompt) is None:
-        kind, hm, token = classify(prompt.split("\n", 1)[0])
-    else:
-        kind, hm, token = "untimed", None, ""
+    kind, hm, line = classify(prompt)
     reading = None
     if kind == "timed":
         if zone is None:
@@ -371,17 +366,19 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
                                 "runs now. Say so in one line, then run it.")
     if kind == "timed":
         try:
-            entry_id = store_entry(store, prompt, start, cwd, owner, now)
+            entry_id = store_entry(store, prompt, start, cwd, owner, now, proc_root)
         except Exception:  # noqa: BLE001 - an unwritable store holds, never runs
             kind, reading = "held", f"{show(hm)} (the store could not be written)"
     if kind == "held":
         if reading is None:
             reading = show(hm) if hm is not None else "none"
+        quoted = line.strip() if len(line.strip()) <= 120 else line.strip()[:117] + "..."
         return {"decision": "block",
-                "reason": ("start-gate: held, not run. The first line carries a time that does "
-                           f"not resolve as a leading start: '{token.strip()}'. Reading I would "
-                           f"use: {reading}. Resend opening with a time like `9:01 pm, ...`, or "
-                           "with no time on the first line.")}
+                "reason": ("start-gate: held, not run. The first line opens like a start time "
+                           f"but is not the timed form: '{quoted}'. Reading I would use: "
+                           f"{reading}. Resend as `AT 9:01pm: …` (uppercase `AT` at the start "
+                           "of the first line, the time, then `:`), or without a leading "
+                           "`AT`/`at <digit>` to run it now.")}
     if kind == "timed":
         system = f"start-gate: timed instruction stored as {entry_id}."
         contexts.append(f"This message is a timed instruction stored as {entry_id}. "
@@ -441,7 +438,7 @@ def current_owner(proc_root: str = "/proc") -> tuple[int, float] | None:
     return None if started is None else (pid, started)
 
 
-def _zone():
+def _zone() -> tzinfo | None:
     import instance  # noqa: PLC0415
     try:
         zone, _defaulted = instance.timezone()

@@ -89,7 +89,7 @@ class StartGateCase(unittest.TestCase):
         return sg.handle_session(payload, now=now, store=self.store, owner=owner,
                                  entrypoint=entrypoint, proc_root=str(self.proc))
 
-    def store_timed(self, text="at 9:01 pm, rebuild your queue", owner="P", now=None) -> str:
+    def store_timed(self, text="AT 9:01pm: rebuild your queue", owner="P", now=None) -> str:
         out = self.prompt(text, now or self.evening(20, 0), owner=self.P if owner == "P" else owner)
         match = re.search(r"stored as ([0-9a-f]{8})", out["systemMessage"])
         self.assertIsNotNone(match, out)
@@ -105,7 +105,7 @@ class StartGateCase(unittest.TestCase):
 
     # -- AC tests ---------------------------------------------------------
     def test_timed_message_survives_clear_and_runs_at_its_time(self):
-        text = "at 9:01 pm, rebuild your queue\nand run belt-and-suspenders"
+        text = "AT 9:01pm: rebuild your queue\nand run belt-and-suspenders"
         entry_id = self.store_timed(text)
         stored = json.loads((self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))
         self.assertEqual(stored["text"], text)
@@ -120,7 +120,7 @@ class StartGateCase(unittest.TestCase):
         self.assertNotIn("rebuild your queue", again)
         self.assertIn("already delivered", again)
         # SessionStart: `clear` and `startup` (owner gone) both re-arm only.
-        second = self.store_timed("at 9:01 pm, second thing")
+        second = self.store_timed("AT 9:01pm: second thing")
         ctx = self.context(self.session("clear", self.evening(20, 30), owner=self.P))
         self.assertIn(f"start-gate fire {second}", ctx)
         self.assertNotIn("second thing", ctx)
@@ -140,7 +140,7 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(self.pending_ids(), [entry_id])
         ctx = self.context(self.prompt("hi", self.evening(21, 5), owner=newer))
         self.assertIn(f"Timed instruction {entry_id} is running from the store now. Say so in one line", ctx)
-        self.assertIn("at 9:01 pm, rebuild your queue", ctx)
+        self.assertIn("AT 9:01pm: rebuild your queue", ctx)
         self.assertEqual(self.pending_ids(), [])
 
     def test_headless_session_delivers_nothing(self):
@@ -149,7 +149,7 @@ class StartGateCase(unittest.TestCase):
         for entrypoint in ("sdk-cli", "sdk-py"):
             self.assertIsNone(self.prompt("hi", self.evening(21, 5), entrypoint=entrypoint))
             self.assertIsNone(self.session("startup", self.evening(21, 5), entrypoint=entrypoint))
-            self.assertIsNone(self.prompt("at 10:00 pm, other", self.evening(21, 5), entrypoint=entrypoint))
+            self.assertIsNone(self.prompt("AT 10:00pm: other", self.evening(21, 5), entrypoint=entrypoint))
         self.assertEqual(self.pending_ids(), [entry_id])
 
     def test_other_live_owner_is_never_served(self):
@@ -184,11 +184,11 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(self.pending_ids(), [entry_id])
 
     def test_unparseable_time_is_held(self):
-        for text, reading in (("25:61 rebuild", "none"), ("at 9.01pm rebuild", "9:01 pm")):
+        for text, reading in (("AT 25:61: rebuild", "none"), ("AT 9.01pm: rebuild", "none")):
             out = self.prompt(text, self.evening(20, 0), owner=self.P)
             self.assertEqual(out["decision"], "block", text)
             self.assertIn(f"Reading I would use: {reading}.", out["reason"])
-        out = self.prompt("at 9:01 pm, rebuild", self.evening(20, 0), owner=self.P, zone=None)
+        out = self.prompt("AT 9:01pm: rebuild", self.evening(20, 0), owner=self.P, zone=None)
         self.assertEqual(out["decision"], "block")
         self.assertIn("none (zone unreadable)", out["reason"])
         self.assertEqual(self.pending_ids(), [])
@@ -200,12 +200,12 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(self.pending_ids(), [entry_id])
 
     def test_time_first_line_is_timed_whatever_else_it_says(self):
-        entry_id = self.store_timed("9:01 pm, stop everything")
+        entry_id = self.store_timed("AT 9:01pm: stop everything")
         stored = json.loads((self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))
-        self.assertEqual(stored["text"], "9:01 pm, stop everything")
+        self.assertEqual(stored["text"], "AT 9:01pm: stop everything")
 
     def test_never_volunteers_clock_readings(self):
-        text = "at 9:01 pm, rebuild your queue"
+        text = "AT 9:01pm: rebuild your queue"
         outs = []
         stored = self.prompt(text, self.evening(20, 0), owner=self.P)
         entry_id = re.search(r"stored as ([0-9a-f]{8})", stored["systemMessage"]).group(1)
@@ -224,7 +224,7 @@ class StartGateCase(unittest.TestCase):
             self.assertIsNone(re.search(r"\b[ap]\.?m\b", message, re.I), message)
 
     def test_past_time_means_tomorrow(self):
-        entry_id = self.store_timed("at 9:01 pm, x", now=self.evening(21, 30))
+        entry_id = self.store_timed("AT 9:01pm: x", now=self.evening(21, 30))
         start = datetime.fromisoformat(json.loads(
             (self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))["start"])
         self.assertEqual(start, self.at(2026, 12, 13, 21, 1))
@@ -233,7 +233,7 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(start.isoformat(), "2026-03-08T21:01:00-07:00")
         self.assertEqual(start.astimezone(UTC), datetime(2026, 3, 9, 4, 1, tzinfo=UTC))
         # A spring-forward gap time is held.
-        out = self.prompt("2:30 am, rebuild", self.at(2026, 3, 7, 3, 0), owner=self.P)
+        out = self.prompt("AT 2:30am: rebuild", self.at(2026, 3, 7, 3, 0), owner=self.P)
         self.assertEqual(out["decision"], "block")
 
     # -- wiring -----------------------------------------------------------
@@ -241,7 +241,7 @@ class StartGateCase(unittest.TestCase):
         with mock.patch.object(sys, "stdin") as stdin, \
                 mock.patch.object(sg, "handle_prompt") as handled:
             stdin.read.return_value = json.dumps({"hook_event_name": "UserPromptSubmit",
-                                                  "prompt": "at 9:01 pm, x", "cwd": self.cwd})
+                                                  "prompt": "AT 9:01pm: x", "cwd": self.cwd})
             self.assertEqual(sg.main(), 0)
         handled.assert_not_called()
 
@@ -260,15 +260,6 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(prompt.call_count, 1)
         self.assertEqual(session.call_count, 1)
 
-    def test_grammar_boundaries(self):
-        cases = {"9pm, rebuild": "timed", "at 12:00 am, x": "timed", "21:01": "timed",
-                 "13:00 pm x": "held", "at 9 . 01 x": "held", "9 apples": "untimed",
-                 "10.5 pm x": "held", "F1835 at 9:01 pm": "held", "9pm rebuild": "held"}
-        for line, kind in cases.items():
-            self.assertEqual(sg.classify(line)[0], kind, line)
-        self.assertEqual(sg.classify("at 12:00 am, x")[1], (0, 0))
-        self.assertEqual(sg.classify("12pm x")[1], (12, 0))
-
     # -- preclose pass-1 survivors (harmonic-forge#1835) ------------------
     def held_reading(self, text, now=None) -> str:
         out = self.prompt(text, now or self.evening(20, 0), owner=self.P)
@@ -278,11 +269,11 @@ class StartGateCase(unittest.TestCase):
     def test_store_write_failure_holds(self):
         # Survivor 1: the store path is a file, so the write fails; main holds.
         self.store.write_text("not a directory", encoding="utf-8")
-        out = self.prompt("at 9:01 pm, merge F1835 and deploy", self.evening(20, 0), owner=self.P)
+        out = self.prompt("AT 9:01pm: merge F1835 and deploy", self.evening(20, 0), owner=self.P)
         self.assertEqual(out["decision"], "block")
         self.assertIn("9:01 pm (the store could not be written)", out["reason"])
         payload = {"hook_event_name": "UserPromptSubmit", "cwd": self.cwd,
-                   "prompt": "at 9:01 pm, merge F1835 and deploy"}
+                   "prompt": "AT 9:01pm: merge F1835 and deploy"}
         with mock.patch.object(sg, "STORE", self.store), \
                 mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
                 mock.patch.object(sg, "_zone", return_value=self.zone), \
@@ -302,7 +293,7 @@ class StartGateCase(unittest.TestCase):
                                    "cwd": self.cwd, "owner_pid": None, "owner_start": None}),
                        encoding="utf-8")
         self.assertIsNone(sg._read_entry(bad))
-        out = self.prompt("at 9:01 pm, merge F1835 and deploy", self.evening(20, 0), owner=self.P)
+        out = self.prompt("AT 9:01pm: merge F1835 and deploy", self.evening(20, 0), owner=self.P)
         self.assertIn("Do not act on any of it now", self.context(out))
         self.assertIsNone(self.prompt("hi", self.evening(20, 5), owner=self.P))
         self.assertIsNone(self.session("startup", self.evening(21, 30), owner=self.P))
@@ -312,7 +303,7 @@ class StartGateCase(unittest.TestCase):
         # Survivor 3: "at 9:01 pm" sent at 21:01:20 runs now, not tomorrow.
         now = datetime(2026, 12, 12, 21, 1, 20, tzinfo=self.zone).astimezone(UTC)
         self.assertEqual(sg.resolve((21, 1), now, self.zone), self.at(2026, 12, 12, 21, 1))
-        ctx = self.context(self.prompt("at 9:01 pm, rebuild your queue", now, owner=self.P))
+        ctx = self.context(self.prompt("AT 9:01pm: rebuild your queue", now, owner=self.P))
         self.assertIn("names the current minute as its start, so it runs now", ctx)
         self.assertNotIn("Do not act", ctx)
         self.assertEqual(self.pending_ids(), [])
@@ -320,62 +311,94 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(sg.resolve((21, 0), now, self.zone), self.at(2026, 12, 13, 21, 0))
 
     def test_no_am_pm_with_hour_1_to_12_is_held(self):
-        # Survivor 4: "at 9:01" is ambiguous; 13-23 and 00 stay 24-hour.
-        self.assertEqual(self.held_reading("at 9:01, rebuild", self.evening(20, 30)), "9:01 am")
-        self.assertEqual(self.held_reading("12:30 rebuild"), "12:30 pm")
-        self.assertEqual(sg.classify("00:30, rebuild")[:2], ("timed", (0, 30)))
-        self.assertEqual(sg.classify("13:00, rebuild")[:2], ("timed", (13, 0)))
+        # Survivor 4: "AT 9:01" is ambiguous; 13-23 and 00 stay 24-hour.
+        self.assertEqual(self.held_reading("AT 9:01: x", self.evening(20, 30)), "9:01 am")
+        self.assertEqual(self.held_reading("AT 12:30: rebuild"), "12:30 pm")
+        self.assertEqual(sg.classify("AT 00:30: rebuild")[:2], ("timed", (0, 30)))
+        self.assertEqual(sg.classify("AT 13:00: rebuild")[:2], ("timed", (13, 0)))
         # The hold bound at hour 1 (pass-2 survivor 10).
-        self.assertEqual(sg.classify("1:30, rebuild")[:2], ("held", (1, 30)))
-        self.assertEqual(sg.classify("1:30 am, rebuild")[:2], ("timed", (1, 30)))
+        self.assertEqual(sg.classify("AT 1:30: rebuild")[:2], ("held", (1, 30)))
+        self.assertEqual(sg.classify("AT 1:30am: rebuild")[:2], ("timed", (1, 30)))
         self.assertEqual(self.pending_ids(), [])
 
     def test_bare_hour_is_held(self):
-        # Survivor 5, and the `_END` terminator (survivor 15).
-        self.assertEqual(self.held_reading("at 9, rebuild your queue"), "9:00 am")
-        self.assertEqual(self.held_reading("at 9 tonight, rebuild"), "9:00 am")
+        # Survivor 5: a bare hour with no minute and no am/pm, whatever the hour
+        # (`AT 21: x` is held by this rule alone, not by the 1-12 rule).
+        self.assertEqual(self.held_reading("AT 9: x"), "9:00 am")
+        self.assertEqual(self.held_reading("AT 21: rebuild your queue"), "9:00 pm")
+        self.assertEqual(self.held_reading("AT 0: rebuild"), "12:00 am")
         for text in ("9 amps is the breaker rating", "9 apples"):
             self.assertIsNone(self.prompt(text, self.evening(20, 0), owner=self.P), text)
         self.assertEqual(self.pending_ids(), [])
 
-    def test_clock_token_outside_the_leading_form_is_held(self):
-        # Pass-2 survivors 4 and 6 (AC4, ruled residual RR4): the grammar fails
-        # closed, so a time anywhere but the strict leading form is held, not run.
-        for text in ("close F1835 at 9:01 pm", "the 3:00 cron failed", "stop the belt at 9pm",
-                     "Q8: at 9:01 pm, rerun", "NOW - at 9:01 pm", "EOQ at 9:01 pm, rebuild",
-                     "y, 2pm works", "at 9:01 pm tomorrow, deploy", "9pm friday",
-                     "21:01 rebuild"):
-            self.assertEqual(sg.classify(text)[0], "held", text)
-        self.assertEqual(self.held_reading("close F1835 at 9:01 pm"), "9:01 pm")
-        self.assertEqual(self.held_reading("the 3:00 cron failed"), "3:00 am")
-        for text in ("EOQ file the doc fix for #334", "NOW stop", "y, go ahead", "F1835 looks done"):
-            self.assertEqual(sg.classify(text)[0], "untimed", text)
+    # -- the `AT` keyword (design amendment, Q10/Q15) -----------------------
+    def test_keyword_line_is_timed(self) -> None:
+        cases = {"AT 9:01pm: x": (21, 1), "AT 21:01: x": (21, 1), "AT 9pm: x": (21, 0),
+                 "AT 00:15: x": (0, 15), "\nAT 9pm: x": (21, 0), "AT 9:01PM: x": (21, 1),
+                 "  \n\t\nAT 7am: x\nmore": (7, 0)}
+        for text, hm in cases.items():
+            self.assertEqual(sg.classify(text)[:2], ("timed", hm), repr(text))
+            entry_id = self.store_timed(text)
+            stored = json.loads((self.store / "pending" / f"{entry_id}.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual(stored["text"], text)
+        self.assertEqual(len(self.pending_ids()), len(cases))
+
+    def test_near_miss_is_held_with_resend(self) -> None:
+        for text in ("at 9:01pm: x", "At 9pm: deploy", " AT 9:01pm: x", "at 9:01 pm, deploy",
+                     "\tAT 21:01: x", "\n  at 9 then deploy"):
+            out = self.prompt(text, self.evening(20, 0), owner=self.P)
+            self.assertEqual((out or {}).get("decision"), "block", repr(text))
+            self.assertIn("Resend as `AT 9:01pm: …`", out["reason"], repr(text))
+            self.assertEqual(sg.classify(text)[0], "held", repr(text))
+        self.assertEqual(self.held_reading("at 9:01pm: x"), "9:01 pm")
+        self.assertEqual(self.held_reading("at 9:01 pm, deploy"), "none")
         self.assertEqual(self.pending_ids(), [])
 
-    def test_strict_time_ends_at_a_separator_or_the_line(self):
-        # Pass-2 survivors 13 and 14: the `:` terminator, and the leading strip.
-        for text in ("9:01 pm: deploy", "9:01 pm; deploy", "9:01 pm, deploy", "9:01 pm",
-                     "   at 9:01 pm, deploy", "\tat 9:01 pm, deploy"):
-            self.assertEqual(sg.classify(text)[:2], ("timed", (21, 1)), text)
-        entry_id = self.store_timed("  9:01 pm: deploy")
-        stored = json.loads((self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))
-        self.assertEqual(stored["text"], "  9:01 pm: deploy")
+    def test_keyword_with_bad_time_is_held(self) -> None:
+        cases = {"AT 25:61: x": "none", "AT 9.01pm: x": "none", "AT 9:01pm x": "none",
+                 "AT 9:01 deploy": "none", "AT 9:5: x": "none", "AT 13pm: x": "none",
+                 "AT 9pm:": "none"}
+        for text, reading in cases.items():
+            self.assertEqual(self.held_reading(text), reading, text)
+            self.assertEqual(sg.classify(text)[0], "held", text)
+        # A spring-forward gap time is held with its reading.
+        self.assertEqual(self.held_reading("AT 2:30am: rebuild", self.at(2026, 3, 7, 3, 0)),
+                         "2:30 am")
+        self.assertEqual(self.pending_ids(), [])
 
-    def test_notification_is_never_classified(self):
-        # An injected envelope is not the operator's first line.
-        entry_id = self.store_timed()
-        envelope = "Report at 9:01 pm\n" + notification(entry_id)
-        out = self.prompt(envelope, self.evening(20, 30), owner=self.P)
-        self.assertNotEqual((out or {}).get("decision"), "block")
-        self.assertIn("reply with nothing", self.context(out))
-        self.assertEqual(self.pending_ids(), [entry_id])
+    def test_times_elsewhere_are_untimed(self) -> None:
+        for text in ("n, at 9 then", "Deploy at 21:01Z", "the 3:00 cron failed",
+                     "close F1835 at 9:01 pm", "9:01 pm, deploy", "21:01: deploy",
+                     "9:01 pm, deploy\n" + notification("0badc0de")):
+            self.assertEqual(sg.classify(text)[0], "untimed", repr(text))
+            out = self.prompt(text, self.evening(20, 0), owner=self.P)
+            self.assertNotEqual((out or {}).get("decision"), "block", repr(text))
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_dedupe_ignores_another_live_owners_entry(self) -> None:
+        first = self.store_timed()
+        q = self.make_proc(300, 700)
+        second = self.store_timed(owner=q)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.pending_ids(), sorted([first, second]))
+
+    def test_dedupe_reuses_a_dead_owners_entry(self) -> None:
+        first = self.store_timed()
+        self.kill_proc(self.P)
+        q = self.make_proc(300, 700)
+        self.assertEqual(self.store_timed(owner=q), first)
+        self.assertEqual(self.pending_ids(), [first])
+        # An unresolvable owner reuses it too.
+        self.assertEqual(self.store_timed(owner=None), first)
+        self.assertEqual(self.pending_ids(), [first])
 
     def test_entries_are_keyed_on_the_project_root(self):
         # Survivor 7: a prompt from a subdirectory stores the project root.
         sub = os.path.join(self.cwd, "tools", "gh")
         os.makedirs(sub)
         self.assertEqual(sg.project_root(sub), os.path.realpath(self.cwd))
-        out = self.prompt("at 9:01 pm, rebuild your queue", self.evening(20, 0), owner=self.P, cwd=sub)
+        out = self.prompt("AT 9:01pm: rebuild your queue", self.evening(20, 0), owner=self.P, cwd=sub)
         entry_id = re.search(r"stored as ([0-9a-f]{8})", out["systemMessage"]).group(1)
         stored = json.loads((self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))
         self.assertEqual(stored["cwd"], os.path.realpath(self.cwd))
@@ -441,15 +464,10 @@ class StartGateCase(unittest.TestCase):
 
     def test_range_checks_hold(self):
         # Survivor 13: every out-of-range clause holds.
-        for text in ("9:75 pm, x", "24:00, x", "0:30 pm, x", "13:00 pm, x"):
-            self.assertEqual(sg.classify(text)[0], "held", text)
-        self.assertEqual(self.held_reading("at 9.75pm rebuild"), "none")
+        for text in ("AT 9:75pm: x", "AT 24:00: x", "AT 0:30pm: x", "AT 13:00pm: x"):
+            self.assertEqual(sg.classify(text)[:2], ("held", None), text)
+        self.assertEqual(self.held_reading("AT 9.75pm: rebuild"), "none")
         self.assertEqual(self.pending_ids(), [])
-
-    def test_each_loose_pattern_holds(self):
-        # Survivor 14: one-digit minutes, and a time glued to a word.
-        self.assertEqual(self.held_reading("9:5 pm, rebuild"), "9:05 pm")
-        self.assertEqual(self.held_reading("9pm-rebuild"), "9:00 pm")
 
     def test_headless_session_start_rearms_nothing(self):
         # Survivor 17: a not-yet-due entry, so the entrypoint guard is the only stop.
@@ -496,7 +514,7 @@ class StartGateCase(unittest.TestCase):
                          datetime(2026, 11, 1, 9, 45, tzinfo=UTC))
         self.assertEqual(sg.resolve((1, 45), pst_150, self.zone).astimezone(UTC),
                          datetime(2026, 11, 2, 9, 45, tzinfo=UTC))
-        entry_id = self.store_timed("at 1:45 am, rebuild your queue", now=pst_130)
+        entry_id = self.store_timed("AT 1:45am: rebuild your queue", now=pst_130)
         start = datetime.fromisoformat(json.loads(
             (self.store / "pending" / f"{entry_id}.json").read_text(encoding="utf-8"))["start"])
         self.assertEqual(start, datetime(2026, 11, 1, 9, 45, tzinfo=UTC))
@@ -509,7 +527,7 @@ class StartGateCase(unittest.TestCase):
         deep.write_text('{"id": "deadbeef", "text": ' + "[" * 200000 + "]" * 200000 + "}",
                         encoding="utf-8")
         self.assertIsNone(sg._read_entry(deep))
-        out = self.prompt("at 9:01 pm, rebuild your queue", self.evening(20, 0), owner=self.P)
+        out = self.prompt("AT 9:01pm: rebuild your queue", self.evening(20, 0), owner=self.P)
         self.assertIn("Do not act on any of it now", self.context(out))
         self.assertIsNone(self.prompt("hi", self.evening(20, 5), owner=self.P))
 
@@ -518,7 +536,7 @@ class StartGateCase(unittest.TestCase):
         first = self.store_timed()
         self.assertEqual(self.store_timed(), first)
         self.assertEqual(self.pending_ids(), [first])
-        other = self.store_timed("at 9:01 pm, something else")
+        other = self.store_timed("AT 9:01pm: something else")
         self.assertNotEqual(other, first)
         self.assertEqual(self.pending_ids(), sorted([first, other]))
 
@@ -537,7 +555,7 @@ class StartGateCase(unittest.TestCase):
         link = self.tmp / "link"
         link.symlink_to(self.cwd)
         self.assertEqual(sg.project_root(str(link)), os.path.realpath(self.cwd))
-        out = self.prompt("at 9:01 pm, rebuild your queue", self.evening(20, 0), owner=None,
+        out = self.prompt("AT 9:01pm: rebuild your queue", self.evening(20, 0), owner=None,
                           cwd=str(link))
         entry_id = re.search(r"stored as ([0-9a-f]{8})", out["systemMessage"]).group(1)
         self.assertIn(f"Timed instruction {entry_id}",
