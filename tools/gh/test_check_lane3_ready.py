@@ -1733,6 +1733,16 @@ class VerifiedFooterReaderTests(unittest.TestCase):
         edited = thread(self.LATER)
         self.assertIsNone(c.carry_forward(edited, edited[0], self.HEAD))
 
+    def test_a_fenced_test_cases_unchanged_line_does_not_clear_a_round(self):
+        """Preclose pass 2 sticky-wicket PATCH (issuecomment-7660034949, P2): a
+        granting rework that changes the cases and only quotes a previous
+        rework's TC-unchanged line inside a fence stays a round boundary."""
+        prose = f"Rework: TC3 is new.\n\n```\n{self.TC_LINE}\n```"
+        comments = self._ae_sweep_fail() + [_signed(14, "rework", self.X, prose),
+                                            _signed(15, "ready-for-l3", self.HEAD)]
+        self.assertTrue(c._is_round_artifact(comments[3]))
+        self.assertIsNone(c.carry_forward(comments, comments[0], self.HEAD))
+
     def test_no_first_match_reader_remains(self):
         """Source guard: no reader in check_lane3_ready classifies by the first
         raw match. `footer_sha` stays defined (first-match) for its readers

@@ -239,7 +239,11 @@ def _is_round_artifact(comment: dict) -> bool:
         # Preclose pass 1 sticky-wicket PATCH (issuecomment-7659598369): the
         # `**Test cases:** unchanged` exemption CLEARS a boundary, so it reads
         # `grants`; any other possible rework stays a boundary (fail-closed).
-        return not (_watch().grants(comment, "l1", "rework") and TC_UNCHANGED.search(body))
+        # Preclose pass 2 sticky-wicket PATCH (issuecomment-7660034949): the
+        # declaration counts only in visible text, never a fenced, indented or
+        # quoted copy of another comment's line.
+        return not (_watch().grants(comment, "l1", "rework")
+                    and TC_UNCHANGED.search(_watch().markdown_strip.visible_text(body)))
     return bool(ROUND_HEADING.search(body))
 
 
