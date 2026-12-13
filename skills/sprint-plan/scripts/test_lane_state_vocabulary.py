@@ -174,11 +174,11 @@ class Subkey(unittest.TestCase):
 
 
 class AgreesWithTheWatcher(unittest.TestCase):
-    #: `completion` is Lane 1's on the belt (`KIND_OWNER`) but queues nothing
-    #: (absent from `QUEUE_KINDS` and `OWES`): Lane 1 picks an L2D up from
-    #: its worktrees, not its queue.
-    #: `blocked` likewise: Lane 1's on the belt, queued nowhere.
-    OWES_EXEMPT = {"completion", "blocked"}
+    #: `completion` is a Lane 1 queue kind (harmonic-forge#1891) whose
+    #: `OWES["l1"]` value, `review`, is not the `owes=` token lane_state
+    #: names ("review, push, ready-for-l3" is prose, not a token), so it stays
+    #: exempt. `blocked`'s `unblock` matches and is checked.
+    OWES_EXEMPT = {"completion"}
 
     def test_owner_matches_kind_owner(self) -> None:
         """AC3."""

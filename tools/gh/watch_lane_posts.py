@@ -622,7 +622,13 @@ QUEUE_KINDS = {
     #
     # harmonic-forge#1099: `gate-result` too, from any poster
     # (`QUEUE_ANY_POSTER_KINDS`), and only a non-PASS, non-BLOCKED one.
-    "l1": ("plan", "spec", "gate-result"),
+    #
+    # harmonic-forge#1891: Lane 2's `completion` and `blocked` too. Their only
+    # channel was a one-shot comment-watch line, so one printed where no
+    # session read it (hrse#2915: a dying window's last poll; hrse#1810: a
+    # re-scoped belt) was never offered again. As queue kinds they are
+    # re-offered by `OfferState` and retracted by Lane 1's next post.
+    "l1": ("plan", "spec", "gate-result", "completion", "blocked"),
 }
 
 #: WHO must have posted the marker for it to queue work TO a lane.
@@ -699,7 +705,9 @@ OWES: dict[str, dict[str, str]] = {
     "l3": {"ready-for-l3": "spec", "sweep": "gate", "ae-and-sweep": "gate",
            "ae": "sweep-missing"},
     "l2": {"handoff": "implement", "rework": "fix"},
-    "l1": {"plan": "plan-review", "spec": "spec-review", "gate-result": "fail-review"},
+    "l1": {"plan": "plan-review", "spec": "spec-review", "gate-result": "fail-review",
+           # harmonic-forge#1891: Lane 2's completion and blocked posts.
+           "completion": "review", "blocked": "unblock"},
 }
 #: The one value a Lane 2 `handoff` renders instead of `OWES["l2"]["handoff"]`.
 PLAN_FIRST_OWES = "plan"
@@ -2126,6 +2134,14 @@ def discover_queue(repo: str, lane: str,
                 queued[issue] = f"gate-result owes={sticky}"
                 if marker_ids is not None:
                     marker_ids[issue] = newest_id
+            continue
+        if sticky and kind in ("completion", "blocked"):
+            # harmonic-forge#1891: an uncovered sticky-wicket trigger wins over
+            # a newest Lane 2 completion or blocked, as it did before those
+            # were queue kinds -- the trigger is owed first and never hidden.
+            queued[issue] = f"gate-result owes={sticky}"
+            if marker_ids is not None:
+                marker_ids[issue] = newest_id
             continue
         owes = (sticky if kind == "gate-result" and sticky
                 else _queue_owes(lane, kind, last_body))

@@ -2038,6 +2038,147 @@ class CommentWatchCycleTests(unittest.TestCase):
         self.assertFalse(watch_lane_posts.priming_allowed(self.seen))
 
 
+def _m1891(kind: str, posted_by: str, extra: str = "") -> str:
+    """`_marker`'s footer shape; `_marker` is defined further down."""
+    return f"<!-- l1-post v1; kind={kind};{extra} posted-by={posted_by}; sha=abc -->"
+
+
+class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
+    """harmonic-forge#1891 (hrse#2915, hrse#1810). A Lane 2 completion or
+    blocked post reached Lane 1 only as a one-shot comment-watch line, so one
+    printed where no session read it was never offered again. Both are Lane 1
+    queue kinds now: queued until Lane 1's next post, re-offered by
+    `OfferState` at once to a new session and every 4 hours within one."""
+
+    REPO = "vitalharmony/hrse"
+    N = 2915
+    T0 = 1_800_000_000.0
+    SESSION = (4242, 987654)
+    NOW = "2026-11-27T23:11:30Z"
+    L2D_1 = "## L2D — H2915\n\nFirst.\n\n" + _m1891("completion", "LANE2")
+    L1_REWORK = "## Rework — H2915\n\nFix.\n\n" + _m1891("rework", "LANE1", " rework=correction;")
+    L2D_2 = "## L2D — H2915\n\nSecond.\n\n" + _m1891("completion", "LANE2")
+    L2B = "## L2B — H2915\n\nBlocked.\n\n" + _m1891("blocked", "LANE2")
+    L1_READY = "## Ready for Lane 3\n\n" + _m1891("ready-for-l3", "LANE1")
+    L1_DISCUSSION = "Noted.\n\n" + _m1891("discussion", "LANE1")
+    L2_FINDING = "Finding text.\n\n" + _m1891("finding", "LANE2")
+    LINE = f"{REPO}#{N} queued-for-l1 kind=completion owes=review"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.sticky = False
+        for patcher in (patch.object(belt_candidates, "DEFAULT_CANDIDATES_DIR", self.dir / "candidates"),
+                        patch.object(deferral_store, "DEFAULT_CANDIDATES_DIR", self.dir / "candidates"),
+                        patch("watch_lane_posts._sticky_wicket_owed",
+                              side_effect=lambda *a, **k: self.sticky),
+                        patch("watch_lane_posts._prune_batch")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def c(cid, body, at="2026-11-27T23:00:00Z"):
+        return {"id": cid, "body": body, "created_at": at, "updated_at": at}
+
+    RETRACTED = f"{REPO}#{N} left-queue-for-l1"
+
+    def _queue(self, comments, now_ts=T0, session=SESSION):
+        offers = watch_lane_posts.OfferState(self.dir / "offered.json", now=now_ts)
+        self.err = io.StringIO()
+        with patch("watch_lane_posts._fetch_all_comments", return_value=comments), \
+             patch("watch_lane_posts._issue_meta", return_value=("open", set(), None)), \
+             contextlib.redirect_stderr(self.err):
+            _, lines, _ = watch_lane_posts.queue_cycle(
+                [self.REPO], "l1", {}, "t", candidate_pairs={(self.REPO, self.N)},
+                offers=offers, session=session, now_ts=now_ts)
+        with contextlib.redirect_stdout(io.StringIO()):
+            watch_lane_posts.deliver_queue_lines(lines, offers)
+        return lines
+
+    def _watch(self, seen, comments, allow_priming):
+        wm = Watermarks(self.dir / "wm")
+        deferred = []
+        with patch("watch_lane_posts._fetch_comments", return_value=comments):
+            lines, _ = watch_lane_posts.comment_watch_cycle(
+                [(self.REPO, self.N)], {"l2", "l3"}, self.NOW, wm, seen, set(),
+                allow_priming=allow_priming, deferred_advances=deferred, self_lane="l1")
+        # The sink nobody reads: a dying Monitor window's last poll.
+        watch_lane_posts.deliver_comment_lines(lines, seen, wm, deferred, out=io.StringIO())
+        return lines
+
+    def test_h2915_completion_printed_to_an_unread_sink_is_queued_for_a_new_session(self):
+        """AC2/AC4: the hrse#2915 shape. The second L2D is emitted on a dying
+        window's last poll, the new belt process skips it as settled, and only
+        the queue offers it again -- at once, to a new session."""
+        seen_path = self.dir / "seen.tsv"
+        first = [self.c(1, self.L2D_1), self.c(2, self.L1_REWORK)]
+        self._watch(SeenSet(seen_path), first, allow_priming=True)  # first arm primes
+        thread = first + [self.c(3, self.L2D_2, "2026-11-27T23:07:33Z")]
+        seen = SeenSet(seen_path)
+        emitted = self._watch(seen, thread, watch_lane_posts.priming_allowed(seen))
+        self.assertTrue(any("#2915" in line for line in emitted), emitted)
+        self.assertEqual(seen.status("3"), SeenSet.EMITTED)
+        seen = SeenSet(seen_path)  # the re-armed belt: a new process
+        self.assertEqual(
+            [l for l in self._watch(seen, thread, watch_lane_posts.priming_allowed(seen))
+             if "PRIMED" not in l], [],
+            "comment-watch never re-emits a settled comment; the queue must carry it")
+        self.assertEqual(self._queue(thread, session=(9999, 1)), [self.LINE])
+
+    def _assert_retracted(self, later_body):
+        """Lane 1's own retraction goes to stderr (harmonic-forge#1393), and
+        the offer is dropped, so the item is never offered again."""
+        self.assertEqual(self._queue([self.c(1, self.L2D_2)]), [self.LINE])
+        self.assertEqual(self._queue([self.c(1, self.L2D_2), self.c(2, later_body)],
+                                     now_ts=self.T0 + 1800), [])
+        self.assertIn(self.RETRACTED, self.err.getvalue())
+        self.assertIsNone(watch_lane_posts.OfferState(
+            self.dir / "offered.json", now=self.T0 + 1800).get((self.REPO, self.N)))
+
+    def test_ready_for_l3_retracts_it(self):
+        """AC1/AC4: a newer Lane 1 ready-for-l3 retracts the completion."""
+        self._assert_retracted(self.L1_READY)
+
+    def test_lane1_discussion_and_rework_retract_it(self):
+        for body in (self.L1_DISCUSSION, self.L1_REWORK):
+            with self.subTest(body=body[:20]):
+                (self.dir / "offered.json").unlink(missing_ok=True)
+                self._assert_retracted(body)
+
+    def test_same_session_reoffer_waits_for_the_backstop(self):
+        """AC2: within one session, the existing 4-hour re-offer."""
+        thread = [self.c(1, self.L2D_2)]
+        self.assertEqual(self._queue(thread), [self.LINE])
+        self.assertEqual(self._queue(thread, now_ts=self.T0 + 1800), [])
+        self.assertEqual(self._queue(
+            thread, now_ts=self.T0 + watch_lane_posts.REOFFER_INTERVAL_S), [self.LINE])
+
+    def test_lane2_blocked_queues_as_unblock(self):
+        self.assertEqual(self._queue([self.c(1, self.L2B)]),
+                         [f"{self.REPO}#{self.N} queued-for-l1 kind=blocked owes=unblock"])
+
+    def test_a_lane1_stamped_completion_does_not_queue(self):
+        """Lane 1 never queues work to itself."""
+        body = "## L2D\n\n" + _m1891("completion", "LANE1")
+        self.assertEqual(self._queue([self.c(1, body)]), [])
+
+    def test_a_later_lane2_finding_keeps_the_completion_queued(self):
+        self.assertEqual(self._queue([self.c(1, self.L2D_2), self.c(2, self.L2_FINDING)]),
+                         [self.LINE])
+        self.assertNotIn(self.RETRACTED, self.err.getvalue())
+
+    def test_an_uncovered_sticky_wicket_wins_over_a_newest_completion(self):
+        self.sticky = True
+        for body, kind in ((self.L2D_2, "completion"), (self.L2B, "blocked")):
+            with self.subTest(kind=kind):
+                (self.dir / "offered.json").unlink(missing_ok=True)
+                self.assertEqual(
+                    self._queue([self.c(1, body)]),
+                    [f"{self.REPO}#{self.N} queued-for-l1 kind=gate-result "
+                     f"owes={watch_lane_posts.STICKY_OWES}"])
+
+
 class Lane1InboundQueueTests(unittest.TestCase):
     """harmonic-forge#618. Lane 1's inbound is handed UP by Lane 2, which is the
     reverse of every other lane's, and the code hardcoded the downward

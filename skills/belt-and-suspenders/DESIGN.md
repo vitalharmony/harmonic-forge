@@ -599,10 +599,11 @@ independent-discovery case the operator's own framing excludes, regardless of
 which loop arms it or how narrow its own internal reasoning was. **The accepted
 gap this leaves is wider than "no new comment"**: `--queue-for l1` runs
 `discover_queue`, which admits only `QUEUE_KINDS["l1"] = ("plan", "spec",
-"gate-result")` — so on an issue with no live worktree and no recorded candidate,
-every other inbound marker is uncaught, not only a silent state change. A
-`gate-result` BLOCKED, a `## L2 Finding`, an
-`l2.done`, or a `discussion` on such an issue goes unseen by Lane 1's belt
+"gate-result", "completion", "blocked")` (Lane 2's `completion` and `blocked`
+since harmonic-forge#1891) — so on an issue with no live worktree and no
+recorded candidate, every other inbound marker is uncaught, not only a silent
+state change. A `gate-result` BLOCKED, a `## L2 Finding`, or a `discussion` on
+such an issue goes unseen by Lane 1's belt
 until something else surfaces it (the operator, a different lane's own belt,
 or Lane 1 re-arming after noticing); it is not compensated for with a wider
 scan. EOQ (R-0375) does not defer these comment-watch events: they are emitted
