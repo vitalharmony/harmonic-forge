@@ -356,9 +356,10 @@ class StartGateCase(unittest.TestCase):
         self.assertEqual(self.pending_ids(), [])
 
     def test_keyword_with_bad_time_is_held(self) -> None:
-        cases = {"AT 25:61: x": "none", "AT 9.01pm: x": "none", "AT 9:01pm x": "none",
-                 "AT 9:01 deploy": "none", "AT 9:5: x": "none", "AT 13pm: x": "none",
-                 "AT 9pm:": "none"}
+        # A readable time is named even when the line is otherwise wrong (S1).
+        cases = {"AT 25:61: x": "none", "AT 9.01pm: x": "none", "AT 9:01pm x": "9:01 pm",
+                 "AT 9:01 deploy": "9:01 am", "AT 9:5: x": "none", "AT 13pm: x": "none",
+                 "AT 9pm:": "9:00 pm"}
         for text, reading in cases.items():
             self.assertEqual(self.held_reading(text), reading, text)
             self.assertEqual(sg.classify(text)[0], "held", text)
@@ -561,6 +562,115 @@ class StartGateCase(unittest.TestCase):
         self.assertIn(f"Timed instruction {entry_id}",
                       self.context(self.prompt("hi", self.evening(21, 5), owner=self.P)))
 
+
+    # -- preclose reforge pass-1 survivors (harmonic-forge#1835) -------------
+    def test_keyword_line_with_body_on_next_line_is_timed(self) -> None:
+        # S1: the instruction may follow the keyword line.
+        for text in ("AT 9:01pm:\nrebuild your queue and run belt-and-suspenders",
+                     "AT 9:01pm:   \n\n  rebuild your queue"):
+            self.assertEqual(sg.classify(text)[:2], ("timed", (21, 1)), repr(text))
+            entry_id = self.store_timed(text)
+            stored = json.loads((self.store / "pending" / f"{entry_id}.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual(stored["text"], text)
+        # No instruction anywhere: held, with the reading, never "none".
+        for text in ("AT 9:01pm:", "AT 9:01pm:  \n \n\t", "\nAT 9pm:\n\u200b"):
+            self.assertEqual(sg.classify(text)[0], "held", repr(text))
+            self.assertNotEqual(self.held_reading(text), "none", repr(text))
+        self.assertEqual(self.held_reading("AT 9:01pm: \n"), "9:01 pm")
+        self.assertEqual(len(self.pending_ids()), 2)
+
+    def test_no_space_near_miss_is_held(self) -> None:
+        # S3: `at`/`AT` directly followed by a digit is a near-miss.
+        for text in ("AT9:01pm: rebuild your queue", "at9pm, rebuild your queue", "At9: x",
+                     "  aT9:01pm: x"):
+            out = self.prompt(text, self.evening(20, 0), owner=self.P)
+            self.assertEqual((out or {}).get("decision"), "block", repr(text))
+            self.assertIn("Resend as `AT 9:01pm: …`", out["reason"], repr(text))
+            self.assertEqual(sg.classify(text)[0], "held", repr(text))
+        self.assertEqual(sg.classify("attention: deploy")[0], "untimed")
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_zero_width_prefix_is_held(self) -> None:
+        # S4: zero-width characters count as blank, and as a near-miss's indent.
+        for zw in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"):
+            for text in (zw + "AT 9:01pm: rebuild your queue", zw + "at9pm, deploy",
+                         zw + zw + " at 9:01pm: x"):
+                out = self.prompt(text, self.evening(20, 0), owner=self.P)
+                self.assertEqual((out or {}).get("decision"), "block", repr(text))
+                self.assertEqual(sg.classify(text)[0], "held", repr(text))
+            # A zero-width-only first line is blank: the AT line below decides.
+            text = zw + "\nAT 9:01pm: rebuild your queue"
+            self.assertEqual(sg.first_nonblank_line(text), "AT 9:01pm: rebuild your queue")
+            self.assertEqual(sg.classify(text)[:2], ("timed", (21, 1)), repr(text))
+        self.assertEqual(self.pending_ids(), [])
+
+    def run_main(self, prompt: str):
+        """main() on one UserPromptSubmit; the printed JSON, or None."""
+        payload = {"hook_event_name": "UserPromptSubmit", "cwd": self.cwd, "prompt": prompt}
+        with mock.patch.object(sg, "STORE", self.store), \
+                mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
+                mock.patch.object(sg, "current_owner", return_value=self.P), \
+                mock.patch.object(sys, "stdin") as stdin, \
+                mock.patch("builtins.print") as printed:
+            stdin.read.return_value = json.dumps(payload)
+            self.assertEqual(sg.main(), 0)
+        return json.loads(printed.call_args.args[0]) if printed.called else None
+
+    def test_exception_on_at_prompt_holds(self) -> None:
+        # S5/S6: any error on an AT or near-miss prompt holds it; an untimed
+        # prompt still prints nothing.
+        bad = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        # The backstop after the store (S6), and an error before classifying.
+        for where, texts in (("_deliver_due", ("AT 11:59pm: run the belt",)),
+                             ("project_root", ("AT 11:59pm: run the belt", "at 9:01pm: x",
+                                               "AT9pm: x"))):
+            with mock.patch.object(sg, "_zone", return_value=self.zone), \
+                    mock.patch.object(sg, where, side_effect=bad):
+                for text in texts:
+                    out = self.run_main(text)
+                    self.assertEqual((out or {}).get("decision"), "block", (where, text))
+                    self.assertIn("could not process", out["reason"])
+                for text in ("stop", "hi"):
+                    self.assertIsNone(self.run_main(text), (where, text))
+
+    def test_missing_tzdata_holds(self) -> None:
+        # S5: no tz database raises ZoneInfoNotFoundError (a KeyError) for the
+        # default zone; it is held as an unreadable zone.
+        from zoneinfo import ZoneInfoNotFoundError  # noqa: PLC0415
+        with mock.patch.object(instance, "timezone",
+                               side_effect=ZoneInfoNotFoundError("No time zone found")):
+            self.assertIsNone(sg._zone())
+            out = self.run_main("AT 11:59pm: run the belt")
+        self.assertEqual((out or {}).get("decision"), "block")
+        self.assertIn("none (zone unreadable)", out["reason"])
+        self.assertEqual(self.pending_ids(), [])
+
+    def test_cleanup_failure_after_link_reports_stored(self) -> None:
+        # S8 (post): a failed temp-file removal after the link is not a store failure.
+        real_unlink = Path.unlink
+
+        def unlink(path, *args, **kwargs):
+            if path.name.startswith(".tmp-"):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_unlink(path, *args, **kwargs)
+
+        with mock.patch.object(sg.Path, "unlink", unlink):
+            out = self.prompt("AT 9:01pm: rebuild your queue", self.evening(20, 0), owner=self.P)
+        self.assertNotEqual((out or {}).get("decision"), "block")
+        entry_id = re.search(r"stored as ([0-9a-f]{8})", out["systemMessage"]).group(1)
+        self.assertIn("Do not act on any of it now", self.context(out))
+        self.assertEqual(self.pending_ids(), [entry_id])
+
+    def test_dedupe_keeps_distinct_starts(self) -> None:
+        # S7 (post): same text and project, different starts: two entries.
+        text = "AT 9:01pm: rebuild your queue"
+        first = sg.store_entry(self.store, text, self.at(2026, 12, 12, 21, 1), self.cwd,
+                               self.P, self.evening(20, 0), str(self.proc))
+        second = sg.store_entry(self.store, text, self.at(2026, 12, 13, 21, 1), self.cwd,
+                                self.P, self.evening(21, 30), str(self.proc))
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.pending_ids(), sorted([first, second]))
 
 if __name__ == "__main__":
     unittest.main()

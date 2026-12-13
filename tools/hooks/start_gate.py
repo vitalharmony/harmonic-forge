@@ -55,7 +55,10 @@ live, different owner is never touched.
 
 The hook never states a clock reading in its own directives or messages
 (AC5); only a held line's block reason names the reading AC3 requires.
-Any other internal error prints nothing, exits 0 and writes nothing partial.
+Any other internal error exits 0: for a prompt whose first line is timed or
+held in shape it blocks the prompt (fail closed), otherwise it prints
+nothing. An entry already stored before the error stays pending and is
+delivered at its time; a resend reuses it (dedupe).
 """
 from __future__ import annotations
 
@@ -81,14 +84,21 @@ STORE = Path.home() / STORE_RELDIR
 
 #: The one timed form (Q10). `AT` is case-sensitive, am/pm is not. The
 #: `:(?!\d)` separator cannot be read as the `h:mm` colon, so "AT 9:01pm x"
-#: never backtracks into a bare hour.
+#: never backtracks into a bare hour. The instruction (`rest`) may be empty
+#: when it follows on a later line. A readable time with no separator matches
+#: with `sep` None, so its hold can name the reading; a time followed by a
+#: digit, `.` or `:` does not match at all (no reading).
 _TIMED_SOURCE = (r"^AT (?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>(?i:[ap]m))?"
-                 r"\s*:(?!\d)\s*(?P<rest>\S.*)$")
+                 r"(?:\s*(?P<sep>:)(?!\d)\s*(?P<rest>.*)|(?![\d.:]).*)$")
 TIMED = re.compile(_TIMED_SOURCE)
 #: The same form read case-insensitively, only to name a near-miss's reading.
 _TIMED_ANY_CASE = re.compile(_TIMED_SOURCE, re.I)
-#: A misplaced keyword is refused out loud (as `_FORCE_ANY_RE`), Q15.
-NEAR_MISS = re.compile(r"^\s*at\s+\d", re.I)
+#: Zero-width characters `str.strip()` keeps: they count as blank, and as a
+#: near-miss's indentation (pass-1 survivor S4).
+_ZERO_WIDTH = "\u200b\u200c\u200d\u2060\ufeff"
+#: A misplaced keyword is refused out loud (as `_FORCE_ANY_RE`), Q15: any
+#: case or indentation, with or without a space before the digit (S3).
+NEAR_MISS = re.compile(rf"^[\s{_ZERO_WIDTH}]*at\s*\d", re.I)
 _ENTRY_NAME = re.compile(r"^[0-9a-f]{8}\.json$")
 _FIRE = re.compile(r'<summary>Background command "start-gate fire (?P<id>[0-9a-f]{8})"')
 _NOTIFICATION = batch_provenance.INJECTED_ENVELOPES[0][1]
@@ -120,25 +130,31 @@ def _read_time(match: re.Match[str]) -> tuple[tuple[int, int] | None, bool]:
 
 
 def first_nonblank_line(prompt: str) -> str:
-    """The first non-blank line, raw (as FORCE/PARK/UI find theirs), or ""."""
+    """The first non-blank line, raw (as FORCE/PARK/UI find theirs), or "".
+    A line of whitespace and zero-width characters only is blank."""
     lines = prompt.split("\n")
-    index = next((i for i, t in enumerate(lines) if t.strip()), None)
+    index = next((i for i, t in enumerate(lines)
+                  if not re.fullmatch(rf"[\s{_ZERO_WIDTH}]*", t)), None)
     return "" if index is None else lines[index]
 
 
 def classify(prompt: str) -> tuple[str, tuple[int, int] | None, str]:
     """("timed", (hour, minute), line) | ("held", reading or None, line) |
-    ("untimed", None, ""). Only the first non-blank line is read, unstripped."""
+    ("untimed", None, ""). Only the first non-blank line is read, unstripped.
+    Its instruction may follow on a later line; an `AT <time>:` with no
+    instruction anywhere is held with its reading."""
     line = first_nonblank_line(prompt)
     if line.startswith("AT "):
         match = TIMED.match(line)
         if match is None:
             return "held", None, line
         hm, unambiguous = _read_time(match)
-        return ("timed" if unambiguous else "held"), hm, line
+        has_body = match["sep"] is not None and bool(
+            first_nonblank_line(match["rest"] + "\n" + prompt.partition(line)[2]))
+        return ("timed" if unambiguous and has_body else "held"), hm, line
     if NEAR_MISS.match(line):
         match = _TIMED_ANY_CASE.match(line.lstrip())
-        return "held", _read_time(match)[0] if match else None, line
+        return "held", _read_time(match)[0] if match and match["sep"] else None, line
     return "untimed", None, ""
 
 
@@ -247,7 +263,12 @@ def store_entry(store: Path, text: str, start: datetime, cwd: str,
                 continue
             return entry_id
         finally:
-            tmp.unlink(missing_ok=True)
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                # A failed cleanup is not a failed store: once linked, the
+                # entry is stored (pass-1 survivor S8).
+                pass
     raise OSError("start-gate: no free entry id")
 
 
@@ -442,7 +463,9 @@ def _zone() -> tzinfo | None:
     import instance  # noqa: PLC0415
     try:
         zone, _defaulted = instance.timezone()
-    except ValueError:
+    except (ValueError, KeyError):
+        # KeyError covers ZoneInfoNotFoundError for the default zone with no
+        # tz database (pass-1 survivor S5): held as an unreadable zone.
         return None
     return zone
 
@@ -454,6 +477,7 @@ MODES = {"UserPromptSubmit": "prompt", "SessionStart": "session"}
 
 
 def main() -> int:
+    payload, mode = None, None
     try:
         payload = json.loads(sys.stdin.read() or "{}")
         mode = MODES.get(payload.get("hook_event_name")) if isinstance(payload, dict) else None
@@ -474,7 +498,15 @@ def main() -> int:
                                  owner=current_owner(), entrypoint=entrypoint)
         if out:
             print(json.dumps(out))
-    except Exception:  # noqa: BLE001 - print nothing, exit 0
+    except Exception:  # noqa: BLE001 - fail closed for an AT prompt, else print nothing
+        # An error on a prompt whose first line is timed or held in shape
+        # holds it: printing nothing would run it now (pass-1 survivors S5, S6).
+        prompt = payload.get("prompt") if mode == "prompt" else None
+        if isinstance(prompt, str) and classify(prompt)[0] != "untimed":
+            print(json.dumps({"decision": "block",
+                              "reason": ("start-gate: held, not run now. The hook could not "
+                                         "process this message, so none of it runs now; "
+                                         "resend it as `AT 9:01pm: …`.")}))
         return 0
     return 0
 
