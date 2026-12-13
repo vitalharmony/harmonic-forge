@@ -13,6 +13,7 @@ import sys
 import subprocess
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -6203,6 +6204,252 @@ class PluginFastForwardExits75(unittest.TestCase):
 
     def test_the_periodic_site_exits_75(self):
         self.assertEqual(self._at("periodic"), 75)
+
+
+class SleepOrNudgeTests(unittest.TestCase):
+    """harmonic-forge#1890: a same-machine post wakes the inter-poll sleep early.
+    A post is a valid last_action file whose signature differs from the
+    baseline the poll recorded at its start (sticky-wicket REFORGE,
+    issuecomment-7656843613). A fake monotonic clock and sleeper (no real
+    sleeping); `path_of` points into a temp directory, so no test reads the
+    live afk state."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.now = 0.0
+        self.slept: list[int] = []
+        self.writes: list[tuple[float, str, str]] = []  # (clock time, digit, body)
+
+    def clock(self):
+        return self.now
+
+    def sleeper(self, seconds):
+        self.slept.append(seconds)
+        start = self.now
+        self.now += seconds
+        for at, digit, body in sorted(self.writes):
+            if start < at <= self.now:
+                self._write(digit, body)
+
+    def path_of(self, digit):
+        return self.tmp / f"last_action-{digit}.json"
+
+    def _write(self, digit, body='{"lane": "1", "at": 1}'):
+        # Replace, so each write is a new inode as a fresh post would be.
+        path = self.path_of(digit)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(body)
+        os.replace(tmp, path)
+
+    def baseline(self, digits=("1",)):
+        return watch_lane_posts._nudge_signatures(list(digits), path_of=self.path_of)
+
+    def run_sleep(self, seconds=300, digits=("1",), baseline=None, floor=30):
+        baseline = self.baseline(digits) if baseline is None else baseline
+        return watch_lane_posts._sleep_or_nudge(
+            seconds, list(digits), baseline, self.now + floor,
+            clock=self.clock, sleeper=self.sleeper, path_of=self.path_of)
+
+    def test_an_action_after_the_floor_wakes_within_one_check(self):
+        self.writes.append((61, "1", '{"at": 2}'))
+        self.assertTrue(self.run_sleep())
+        self.assertEqual(sum(self.slept), 65)
+
+    def test_an_unchanged_file_never_wakes(self):
+        self._write("1")
+        self._write("2")
+        self.assertFalse(self.run_sleep(digits=("1", "2")))
+        self.assertEqual(sum(self.slept), 300)
+
+    def test_a_post_during_the_poll_body_wakes_at_the_floor(self):
+        """The baseline is taken at the poll's start, so a post that lands
+        while the poll runs is a change the sleep sees."""
+        baseline = self.baseline()
+        self._write("1")
+        self.assertTrue(self.run_sleep(baseline=baseline))
+        self.assertEqual(sum(self.slept), 30)
+
+    def test_no_afk_toggle_sleeps_once_for_the_full_time(self):
+        with patch.object(watch_lane_posts, "_afk_toggle", None):
+            self.assertEqual(watch_lane_posts._nudge_signatures(["1"]), {})
+            got = watch_lane_posts._sleep_or_nudge(
+                300, ["1"], {}, 30, clock=self.clock, sleeper=self.sleeper)
+        self.assertFalse(got)
+        self.assertEqual(self.slept, [300])
+
+    def test_no_file_sleeps_the_full_time(self):
+        self.assertFalse(self.run_sleep())
+        self.assertEqual(sum(self.slept), 300)
+
+    def test_a_burst_gives_one_early_poll_and_the_next_waits_for_the_floor(self):
+        for k in range(10):
+            self.writes.append((36 + k * 0.1, "1", '{"at": %d}' % k))
+        self.assertTrue(self.run_sleep())
+        self.assertEqual(sum(self.slept), 40)
+        # The loop polls and records a new baseline: the burst is behind it.
+        self.slept.clear()
+        self.assertFalse(self.run_sleep())
+        self.slept.clear()
+        self.writes.append((self.now + 2, "1", '{"at": 99}'))
+        self.assertTrue(self.run_sleep())
+        self.assertEqual(sum(self.slept), 30)
+
+    def test_an_action_before_the_floor_waits_until_the_floor(self):
+        self.writes.append((3, "1", '{"at": 2}'))
+        self.assertTrue(self.run_sleep())
+        self.assertEqual(sum(self.slept), 30)
+
+    def test_a_directory_in_place_of_the_file_never_wakes(self):
+        baseline = self.baseline()
+        self.path_of("1").mkdir()
+        self.assertFalse(self.run_sleep(baseline=baseline))
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a mode-000 file")
+    def test_a_real_mode_000_file_never_wakes(self):
+        baseline = self.baseline()
+        self._write("1")
+        path = self.path_of("1")
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o600)
+        self.assertFalse(self.run_sleep(baseline=baseline))
+        self.assertEqual(sum(self.slept), 300)
+
+    def test_a_file_that_is_not_a_small_json_object_never_wakes(self):
+        for body in ("not json", "[1]", "", "{}" + " " * 5000):
+            with self.subTest(body=body[:12]):
+                self.now = 0.0
+                baseline = self.baseline()
+                self._write("1", body)
+                self.assertFalse(self.run_sleep(baseline=baseline))
+
+    def test_a_fifo_never_blocks_and_never_wakes(self):
+        """Preclose pass 2, P1: a named pipe with no writer must not block."""
+        baseline = self.baseline()
+        os.mkfifo(self.path_of("1"))
+        got = []
+        # A blocking open would hang here, so the case runs in a thread and a
+        # hang fails the test instead of the suite (pitch change 2).
+        worker = threading.Thread(target=lambda: got.append(self.run_sleep(baseline=baseline)),
+                                  daemon=True)
+        worker.start()
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive(), "the FIFO read blocked")
+        self.assertEqual(got, [False])
+        self.assertEqual(sum(self.slept), 300)
+
+    def test_a_fifo_holding_a_json_object_never_wakes(self):
+        """Only a regular file is a post: a pipe whose writer has sent a
+        valid body is still no action."""
+        baseline = self.baseline()
+        path = self.path_of("1")
+        os.mkfifo(path)
+        keep = os.open(path, os.O_RDONLY | os.O_NONBLOCK)  # lets the writer open
+        self.addCleanup(os.close, keep)
+        writer = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, writer)
+        os.write(writer, b'{"lane": "1", "at": 1}')
+        self.assertFalse(self.run_sleep(baseline=baseline))
+
+    @unittest.skipUnless(os.path.exists("/dev/zero"), "needs /dev/zero")
+    def test_a_symlink_to_an_endless_device_never_wakes(self):
+        baseline = self.baseline()
+        os.symlink("/dev/zero", self.path_of("1"))
+        self.assertFalse(self.run_sleep(baseline=baseline))
+
+    def test_a_file_dated_in_the_future_is_still_one_unchanged_file(self):
+        """No file time is compared with the clock: a future mtime on an
+        unchanged file is no action."""
+        self._write("1")
+        future = time.time() + 10_000
+        os.utime(self.path_of("1"), (future, future))
+        self.assertFalse(self.run_sleep())
+
+    def test_an_unreadable_path_never_wakes(self):
+        def no_home(digit):
+            raise RuntimeError("Could not determine home directory.")
+
+        self.assertEqual(watch_lane_posts._nudge_signatures(["1"], path_of=no_home), {"1": None})
+        got = watch_lane_posts._sleep_or_nudge(
+            300, ["1"], {"1": None}, 30, clock=self.clock, sleeper=self.sleeper, path_of=no_home)
+        self.assertFalse(got)
+
+    def test_the_total_slept_never_exceeds_seconds(self):
+        for seconds in (1, 4, 5, 7, 29, 31, 299, 300):
+            with self.subTest(seconds=seconds):
+                self.slept.clear()
+                self.assertFalse(self.run_sleep(seconds=seconds))
+                self.assertEqual(sum(self.slept), seconds)
+                self.assertTrue(all(0 < s <= 5 for s in self.slept))
+
+
+class NudgeMainLoopTests(unittest.TestCase):
+    """harmonic-forge#1890 pitch change 1: `main()` records the baseline at the
+    poll's start and sleeps through `_sleep_or_nudge`, so a post that lands
+    during the poll wakes the sleep at the floor. Reuses the line-filter
+    suite's `main()` harness; the sleep runs the real `_sleep_or_nudge` with
+    a fake clock and sleeper, then stops the loop."""
+
+    def setUp(self):
+        import test_watch_lane_posts_line_filter as lf
+        if watch_lane_posts._afk_toggle is None:
+            self.skipTest("afk_toggle did not import")
+        self.lf = lf
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.files = tmp
+        self.woke = []
+
+    def path_of(self, digit):
+        return self.files / f"last_action-{digit}.json"
+
+    def _spy(self, seconds, digits, baseline, floor_until, **kw):
+        now = [watch_lane_posts._monotonic()]
+
+        def sleeper(s):
+            now[0] += s
+
+        self.woke.append(watch_lane_posts._real_sleep_or_nudge(
+            seconds, digits, baseline, floor_until,
+            clock=lambda: now[0], sleeper=sleeper))
+        raise self.lf.MainLoopWiring._Slept()
+
+    def _plain_sleep(self, seconds):
+        if seconds == 300:
+            raise self.lf.MainLoopWiring._Slept()
+
+    def _run(self, write_during_poll):
+        def queue_effect(kw):
+            if write_during_poll:
+                for digit in "123":
+                    self.path_of(digit).write_text('{"lane": "%s", "at": 1}' % digit)
+            return {}, [], {self.lf.REPO}
+
+        harness = self.lf.MainLoopWiring("run")
+        harness.setUp()
+        self.addCleanup(harness.doCleanups)
+        extra = (
+            patch.object(watch_lane_posts._afk_toggle, "last_action_path", side_effect=self.path_of),
+            patch.object(watch_lane_posts, "_real_sleep_or_nudge",
+                         watch_lane_posts._sleep_or_nudge, create=True),
+            patch.object(watch_lane_posts, "_sleep_or_nudge", side_effect=self._spy),
+            # After the harness's own patch, so this one wins: one 300s sleep.
+            patch.object(watch_lane_posts, "sleep_before_next_poll", return_value=300),
+            # A plain 300s sleep in place of the nudge ends the loop too, so the
+            # test fails on `woke` instead of looping (kill check R12).
+            patch.object(watch_lane_posts.time, "sleep", side_effect=self._plain_sleep),
+        )
+        outcome, _out, err = harness._run(queue_effect=queue_effect, extra=extra)
+        self.assertEqual(outcome, "kept-polling", err)
+
+    def test_a_post_during_the_poll_wakes_the_sleep(self):
+        self._run(write_during_poll=True)
+        self.assertEqual(self.woke, [True])
+
+    def test_no_post_sleeps_the_full_interval(self):
+        self._run(write_during_poll=False)
+        self.assertEqual(self.woke, [False])
+
 
 if __name__ == "__main__":
     unittest.main()
