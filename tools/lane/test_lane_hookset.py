@@ -537,10 +537,11 @@ class Snapshot(unittest.TestCase):
         # entry and both transaction_log_context entries with their two
         # project_specific items; added: the unguarded sweep entry as
         # project_specific. Every other entry, lane-only guards included, stays.
-        # harmonic-forge#1292: block_unbounded_poll.py's entry was hand-edited out
-        # with the hook (its rule 2 moved into tools/precheck/lint.py).
-        self.assertEqual(len(self.snapshot["entries"]), 57)
-        self.assertEqual(len(self.snapshot["project_specific"]), 9)
+        # harmonic-forge#1292 (preclose pass 1 S1, the #1777 precedent): the
+        # unguarded block_unbounded_poll.py entry stays, added as project_specific;
+        # the lane set swapped it for precheck_lint.py and the script is a no-op.
+        self.assertEqual(len(self.snapshot["entries"]), 58)
+        self.assertEqual(len(self.snapshot["project_specific"]), 10)
 
     def test_every_snapshot_entry_is_in_the_set_or_named_project_specific(self):
         self.assertEqual(hs.snapshot_gaps(_effective(), self.snapshot), [])

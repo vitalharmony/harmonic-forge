@@ -106,6 +106,12 @@
     {
       "event": "PreToolUse",
       "matcher": "Bash",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/block_unbounded_poll.py\"",
+      "timeout": null
+    },
+    {
+      "event": "PreToolUse",
+      "matcher": "Bash",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/block_blind_repeat.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
       "timeout": 5
     },
@@ -404,6 +410,12 @@
       "matcher": "Bash",
       "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/remind_gate_readiness_sweep.py\"",
       "reason": "HRSE2 still wires it, unguarded (HRSE2 .claude/settings.json:241); the Forge lane set dropped it and the script is an exit-0 no-op until that entry is gone (harmonic-forge#1777)"
+    },
+    {
+      "event": "PreToolUse",
+      "matcher": "Bash",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/block_unbounded_poll.py\"",
+      "reason": "HRSE2 still wires it, unguarded (HRSE2 .claude/settings.json:116); the Forge lane set swapped it for precheck_lint.py and the script is an exit-0 no-op until that entry is gone (harmonic-forge#1292)"
     }
   ]
 }

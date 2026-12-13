@@ -345,6 +345,21 @@ class Rule3(Base):
         self.assertRule(3, 'for f in a; do echo; done\ngh issue comment 1 --repo o/r --body "see $(cat f)"')
         self.assertRule(3, "cat <<'EOF'\nbody\nEOF\ngh issue comment 1 --repo o/r --body \"see `ls`\"")
 
+    def test_an_escaped_quote_does_not_hide_a_substitution(self):
+        """Preclose pass 1 S4: `\\"` inside the double-quoted argument."""
+        self.assertRule(3, 'git commit -m "fix \\"foo\\" then $(date)"')
+        self.assertRule(3, 'git commit -m "fix \\"foo\\" then `date`"')
+        self.assertRule(3, 'gh issue comment 1 --repo o/r --body "the \\"x\\" flag: $(cat f)"')
+        # An escaped `$`/backtick is literal; an escaped backslash is not an escape of `$(`.
+        self.assertAllows('git commit -m "costs \\$(none) and \\`none\\`"')
+        self.assertRule(3, 'git commit -m "a \\\\$(date)"')
+
+    def test_a_glued_flag_value_is_read(self):
+        """Preclose pass 1 S5: `--message="…"` / `--body="…"`."""
+        self.assertRule(3, 'git commit --message="$(date) x"')
+        self.assertRule(3, 'gh pr create --title t --body="$(cat f) x"')
+        self.assertAllows("gh pr create --title t --body='$(cat f) x'")
+
 
 # --------------------------------------------------------------------------
 # Rule 4: a multi-line git commit -m.
@@ -372,7 +387,11 @@ class Rule5(Base):
 
     def test_read_piped_to_tail_allows(self):
         self.assertAllows("git log --oneline | tail -5")
-        self.assertAllows("python3 tools/gh/kill_check.py run --issue 1 --checks c.json --validate | tail -5")
+        # Preclose pass 1 S11: the string is publish-level, so rule 5 runs and only
+        # its per-step floor lets the local-write --validate form through.
+        command = KILL_RUN + " --validate | tail -5 | gh issue comment 1 --repo o/r --body-file -"
+        self.assertGreaterEqual(lint.effects.RANK[lint.string_level(command)], lint.FLOOR)
+        self.assertAllows(command)
 
     def test_gh_run_view_piped_to_tail_allows(self):
         self.assertAllows("gh run view 1 --log-failed --repo o/r | tail -50")
@@ -389,9 +408,19 @@ class Rule6(Base):
     def test_two_reads_chained_allows(self):
         self.assertAllows("git status && git log --oneline -3")
         self.assertAllows("ls /tmp; " + L1_POST + " --dry-run")
+        # Preclose pass 1 S9: above the floor, a read chained to one publish is
+        # one state-changing step, so rule 6 runs and the read must not count.
+        command = "git status && " + L1_POST
+        self.assertGreaterEqual(lint.effects.RANK[lint.string_level(command)], lint.FLOOR)
+        self.assertAllows(command)
 
     def test_a_pipeline_is_one_step(self):
         self.assertAllows(L1_POST + " | tee /tmp/post.log")
+        # Preclose pass 1 S8: two state-changing members (a shared-state run and
+        # a file write) in one pipeline are one step.
+        command = KILL_RUN + " 2>&1 | grep -v DEBUG > /tmp/kc.log"
+        self.assertGreaterEqual(lint.effects.RANK[lint.string_level(command)], lint.FLOOR)
+        self.assertAllows(command)
 
 
 # --------------------------------------------------------------------------
@@ -435,6 +464,11 @@ class Rule7(Base):
 
     def test_precheck_form_under_short_timeout_allows(self):
         self.assertAllows("timeout 60 " + KILL_RUN + " --validate")
+        # Preclose pass 1 S10: piped into a publish, the string is above the
+        # floor, so rule 7 runs and only the precheck form keeps it allowed.
+        command = "timeout 60 " + KILL_RUN + " --validate | gh issue comment 1 --repo o/r --body-file -"
+        self.assertGreaterEqual(lint.effects.RANK[lint.string_level(command)], lint.FLOOR)
+        self.assertAllows(command)
 
     def test_long_enough_or_disabled_timeouts_allow(self):
         self.assertAllows("timeout 2000 " + KILL_RUN)
@@ -515,6 +549,31 @@ class Parse(Base):
         self.assertEqual(len(failures), 2)
         self.assertTrue(all(r["tool"] == "rule3" for r in failures))
 
+    def test_a_registry_error_keeps_rules_1_and_2_and_is_logged(self):
+        """Preclose pass 1 S3: an effect registry that fails validation skips
+        rules 3 to 7 only; rules 1 and 2 still refuse, and a row names the error."""
+        fault = lint.effects.RegistryError("tools/registry/effects.toml: duration_s must be an int")
+        with mock.patch.object(lint, "_registry", side_effect=fault):
+            poll = lint.decide({"tool_name": "Bash", "tool_input": {"command": "while true; do sleep 5; done"}})
+            target = lint.decide({"tool_name": "Bash", "tool_input": {"command": 'rm -rf "$UNSETX/build"'}})
+        self.assertIn("rule 2:", poll or "")
+        self.assertIn("rule 1:", target or "")
+        errors = [r for r in self.rows() if r["outcome"] == "lint-error"]
+        self.assertEqual(len(errors), 2)
+        for row in errors:
+            self.assertEqual(row["tool"], "rule3,rule4,rule5,rule6,rule7")
+            self.assertIn("RegistryError", row["reason"])
+            self.assertIn("duration_s", row["reason"])
+        self.assertEqual([r["outcome"] for r in self.rows() if r["outcome"] == "lint-refused"],
+                         ["lint-refused", "lint-refused"])
+
+    def test_a_fault_in_rule3s_classify_keeps_rule_2_and_is_logged(self):
+        with mock.patch.object(lint, "rule3", side_effect=KeyError("x")):
+            poll = lint.decide({"tool_name": "Bash", "tool_input": {"command": "while true; do sleep 5; done"}})
+        self.assertIn("rule 2:", poll or "")
+        self.assertEqual([(r["outcome"], r["tool"], r["reason"]) for r in self.rows()
+                          if r["outcome"] == "lint-error"], [("lint-error", "rule3", "KeyError")])
+
 
 # --------------------------------------------------------------------------
 # The layer set, the wiring and the hook.
@@ -545,8 +604,10 @@ class Wiring(unittest.TestCase):
         self.assertEqual(lane, project)
         self.assertEqual(project[0][1:], (10, "block"))
 
-    def test_the_retired_poll_hook_is_gone(self):
-        self.assertFalse((ROOT / "tools" / "hooks" / "block_unbounded_poll.py").exists())
+    def test_the_retired_poll_hook_is_unwired(self):
+        """Preclose pass 1 S1/S2: the script stays as an exit-0 no-op for HRSE2's
+        unguarded callers (tools/hooks/test_block_unbounded_poll.py pins it), and
+        forge wires it nowhere."""
         for path in (ROOT / ".claude" / "settings.json", ROOT / "tools" / "lane" / "lane_hooks.json"):
             self.assertNotIn("block_unbounded_poll", path.read_text(encoding="utf-8"))
 
