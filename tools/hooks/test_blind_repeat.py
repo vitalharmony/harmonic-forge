@@ -164,9 +164,10 @@ class RemoteFix(Base):
         self.assertIsNotNone(self.refused("mise run check"))
 
     def test_the_marker_in_the_command_text_grants_nothing(self):  # (d), AC3
-        command = f"echo '{R.REMOTE_FIX_MARKER}'; false"
-        self.record_failure(command, error="Exit code 1")
-        self.assertIsNotNone(self.refused(command))
+        for command in (f"echo '{R.REMOTE_FIX_MARKER}'; false",
+                        f"false\n{R.REMOTE_FIX_MARKER}"):  # the marker as a whole command line
+            self.record_failure(command, error="Exit code 1")
+            self.assertIsNotNone(self.refused(command), command)
 
     def test_a_marker_mid_line_grants_nothing(self):  # (e), AC3
         self.record_failure(self.CMD, error="Exit code 1\nsee " + R.REMOTE_FIX_MARKER)
