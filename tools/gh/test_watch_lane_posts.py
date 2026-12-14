@@ -5405,6 +5405,34 @@ class OfferStateTest(unittest.TestCase):
         self.assertIsNone(watch_lane_posts.OfferState(
             self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
 
+    def test_1848_unpolled_repo_offer_kept_recorded_only(self):
+        """Preclose finding 1: a repo not in this cycle's `repos` was never read, so a
+        recorded-only belt does not treat its absence as decisive; the offer ages out."""
+        self._cycle({1530: [{"id": 11, "body": self.BODY}]}, now_ts=self.T0)
+        other = "vitalharmony/harmonic-forge"
+        offers = watch_lane_posts.OfferState(self.path, now=self.T0 + 1800)
+        with patch("watch_lane_posts._fetch_all_comments", return_value=[]), \
+                patch("watch_lane_posts._issue_meta", return_value=("open", set())), \
+                contextlib.redirect_stderr(io.StringIO()):
+            _, lines, ok = watch_lane_posts.queue_cycle(
+                [other], "l3", {}, "t", candidate_pairs=set(), recorded_only=True,
+                offers=offers, session=self.SESSION, now_ts=self.T0 + 1800)
+        self.assertNotIn(self.REPO, ok)
+        with contextlib.redirect_stdout(io.StringIO()):
+            watch_lane_posts.deliver_queue_lines(lines, offers)
+        self.assertEqual(lines, [])
+        self.assertIsNotNone(watch_lane_posts.OfferState(
+            self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
+
+    def test_1848_newer_post_supersedes_unchecked_offer_on_failed_repo(self):
+        """Preclose finding 2: no closed mark, not recorded-only, so only #1141's store
+        supersession (a newer non-queue post) retracts the unchecked offer."""
+        lines = self._offer_then_failed_repo(
+            self._store(kind="discussion", posted_at=self._iso(self.T0 + 60)))
+        self.assertEqual(lines, [f"{self.REPO}#1530 left-queue-for-l3"])
+        self.assertIsNone(watch_lane_posts.OfferState(
+            self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
+
     def _failed_repo_cycle(self, *, last_queue, checked, read, closed_mark, recorded_only):
         """Offer 1530 from an earlier cycle, then run a cycle in which sibling 1531's
         fetch fails (the repo leaves ok_repos) and 1530 reads as `read`."""

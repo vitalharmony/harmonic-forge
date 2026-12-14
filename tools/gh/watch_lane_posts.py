@@ -3204,9 +3204,12 @@ def queue_cycle(
             if key[0] not in ok_repos:
                 # harmonic-forge#1848: the in-process failed branch's own rule
                 # (#1834), plus #1141's store supersession for an unchecked key.
+                # Only for a repo this cycle polled: a repo not in `repos` was
+                # never read, so its offer is unknown and ages out (AC2/AC5a).
                 repo_checked = {n for r, n in candidate_pairs if r == key[0]}
-                if (_failed_repo_drops(key[0], key[1], repo_checked, set(),
-                                       recorded_only)
+                if key[0] in repos and (
+                        _failed_repo_drops(key[0], key[1], repo_checked, set(),
+                                           recorded_only)
                         or (key[1] not in repo_checked
                             and _offer_superseded(key[0], key[1], offers.get(key), lane))):
                     retract.add(key)
