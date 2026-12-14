@@ -49,8 +49,8 @@ effect registry that fails validation) skips them the same way, keeps rules
 
 `refuses(command, cwd, env_names)` is the replay harness's layer function (no
 log, no store). `decide(payload)` is the PreToolUse hook's entry
-(`tools/hooks/precheck_lint.py`): it adds the session's env names to the
-harness's fixed list and logs each refusal and parse failure to
+(`tools/hooks/precheck_lint.py`): it reads the hook process's own env names
+(never the harness's fixed list, pass-2 f7) and logs each refusal and parse failure to
 `<precheck store>/lint.jsonl` as a `decision_row` row, never command text.
 """
 from __future__ import annotations
@@ -347,10 +347,13 @@ def _unresolved_cd_reason(target: str, variable: str | None) -> str:
 
 
 def rule1(segments: list[list[str]], command: str, env_names,
-          tokens: list | None = None, masked: str = "") -> str | None:
+          tokens: list | None = None, masked: str = "", depth: int = 0) -> str | None:
     """The unresolved-cwd guard's directory tracking (`decision()` in
     `block_lane1_status_claims.py`), plus the variable-target check (1(b)),
-    which reads `tokens`' `Part.variables`."""
+    which reads `tokens`' `Part.variables`. A shell `-c` payload is read the
+    same way, through `words`, to `rule3`'s depth (pass-2 f1); a payload
+    outside `words`' domain skips that command only and, when nothing
+    refuses, raises `ParseFailure(1)` (logged, never refused)."""
     allowed = guard.allowlisted_variable_cd(command)
     if allowed is not None and (len(segments) != len(allowed.segments)
                                 or segments[allowed.cd_index][:1] != ["cd"]):
@@ -358,6 +361,7 @@ def rule1(segments: list[list[str]], command: str, env_names,
     cwd_unresolved = False
     variable: str | None = None
     assigned: set[str] = set()
+    failed = False
     for position, segment in enumerate(segments):
         assigned |= _assigned_names(segment)
         if allowed is not None and position == allowed.cd_index:
@@ -374,6 +378,27 @@ def rule1(segments: list[list[str]], command: str, env_names,
             except RuntimeError:
                 cwd_unresolved = True
             continue
+        argv = gate._normalize(segment)
+        if (argv and Path(argv[0]).name in gate.SHELLS and len(argv) > 2
+                and argv[1] in ("-c", "-lc", "--command") and depth < 3):
+            # Pass-2 f1: the payload's own words carry its live names. The
+            # child sees the names this string assigned and the call's prefix.
+            prefix = set()
+            for word in segment:
+                if word == argv[0]:
+                    break
+                if match := _ASSIGN.match(word):
+                    prefix.add(match.group(1))
+            try:
+                inner = shell_parse.words(argv[2])
+                inner_masked = shell_parse.mask_heredoc_bodies(argv[2])
+                hit = rule1(shell_parse.command_segments(strip_comments(inner_masked, inner)), argv[2],
+                            frozenset(env_names) | assigned | prefix, inner, inner_masked, depth + 1)
+            except (shell_parse.NotOrdinary, ValueError, ParseFailure):
+                failed = True
+                hit = None
+            if hit is not None:
+                return hit
         nested = guard.nested_shell_script(segment)
         if nested is not None and guard.NESTED_DIR_CHANGE.search(nested):
             cwd_unresolved = True
@@ -395,6 +420,8 @@ def rule1(segments: list[list[str]], command: str, env_names,
                         "earlier in this command and is not set in the environment, so it may "
                         "expand to an empty or unintended path. Spell the target as an absolute "
                         "literal path, or assign the variable in the same command first.")
+    if failed:
+        raise ParseFailure(1)
     return None
 
 
@@ -517,8 +544,11 @@ def rule3(tokens: list, depth: int = 0) -> tuple[str, str, int] | None:
     """(form, reason, level) for a commit or publish command with a part whose
     `substitutions` is not empty. `level` is the command's own `classify`
     rank, which the publish form refuses on (N4). A shell `-c` payload is
-    read the same way, to `classify`'s depth (reforge pass 1 S2); a payload
-    outside `words`' domain is a `ParseFailure`."""
+    read the same way, to `classify`'s depth (reforge pass 1 S2). A nested
+    parse failure (a payload outside `words`' domain, or `classify` failing on
+    it) skips that command only (pass-2 f5); when nothing refuses, it raises
+    `ParseFailure(3)`."""
+    failed = False
     for words in rule3_commands(tokens):
         # Reforge pass 1 S5: a `NAME=value` prefix feeds the environment,
         # never the call's arguments, so its substitutions are not scanned.
@@ -532,9 +562,10 @@ def rule3(tokens: list, depth: int = 0) -> tuple[str, str, int] | None:
                 and argv[1] in ("-c", "-lc", "--command") and depth < 3):
             try:
                 payload = shell_parse.words(argv[2])
-            except (shell_parse.NotOrdinary, ValueError) as exc:
-                raise ParseFailure(3) from exc
-            hit = rule3(payload, depth + 1)
+                hit = rule3(payload, depth + 1)
+            except (shell_parse.NotOrdinary, ValueError, ParseFailure):
+                failed = True
+                continue
             if hit is not None:
                 return hit
         if not any(part.substitutions for word in words for part in word.parts):
@@ -544,12 +575,18 @@ def rule3(tokens: list, depth: int = 0) -> tuple[str, str, int] | None:
                 "this `git commit` has a backtick or `$( )` in an argument that is not single-quoted, which "
                 "bash runs and substitutes into the message. Write the message to a file and use "
                 "`git commit -F <file>`."), 0
-        level = effects.RANK[classify(argv).klass]
+        try:
+            level = effects.RANK[classify(argv).klass]
+        except ParseFailure:
+            failed = True
+            continue
         if level >= PUBLISH:
             return "rule3-publish-substitution", (
                 "this publish call has a backtick or `$( )` in an argument that is not single-quoted, which "
                 "bash runs and substitutes into what is published. Write the text to a file and pass "
                 "it with `--body-file`/`--file`."), level
+    if failed:
+        raise ParseFailure(3)
     return None
 
 
@@ -751,12 +788,18 @@ def evaluate(command: str, cwd: str | None, env_names) -> Verdict:
         skipped.append(3)
     lexed = strip_comments(masked, tokens) if tokens is not None else masked
     try:
-        segments = shell_parse.command_segments(masked)
+        # Pass-2 f3: the comment-stripped text, so posix shlex never drops a
+        # comment with its newline and merges the next line into its segment.
+        segments = shell_parse.command_segments(lexed)
     except ValueError:
         segments = None
         skipped += [1, 2]
     if segments is not None:
-        reason = rule1(segments, command, env_names, tokens, masked)
+        try:
+            reason = rule1(segments, command, env_names, tokens, masked)
+        except ParseFailure:
+            reason = None
+            skipped.append(1)
         if reason:
             found.append((1, "rule1-write-target", reason, 0))
         if unbounded_poll(segments):
@@ -838,9 +881,11 @@ def decide(payload: dict) -> str | None:
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
         return None
-    from replay_harness import HARNESS_ENV_NAMES  # noqa: PLC0415 - the one copy (harmonic-forge#1292 step 5)
     cwd = str(payload.get("cwd") or os.getcwd())
-    env_names = frozenset(os.environ) | HARNESS_ENV_NAMES
+    # Pass-2 f7: the hook's own environment only. HARNESS_ENV_NAMES is the
+    # replay harness's fixed list; CLAUDE_JOB_DIR is set only in a background
+    # session, so the union resolved it where it was unset.
+    env_names = frozenset(os.environ)
     sid = str(payload.get("session_id") or "").strip() or receipts.NO_SESSION
     tuid = payload.get("tool_use_id")
     tuid = tuid if isinstance(tuid, str) and tuid else None

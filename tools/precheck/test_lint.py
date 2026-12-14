@@ -27,6 +27,9 @@ Rule 1 (`rule1`, `unresolved_name`, `live_names`):
   1.14 command_segments fails: 1, 2 skip ...... Rule1Branches.test_1_14_segment_failure_skips_rules_1_and_2
   1.15 a live name inside a `$( )`/backtick ... Rule1Branches.test_1_15_variable_inside_a_substitution
   1.16 a prefix assignment before a program ... Rule1Branches.test_1_16_prefix_assignment_is_scoped
+  1.17 a shell -c payload is read (f1) ........ Rule1Branches.test_1_17_shell_payload
+  1.18 payload outside words: 1 skips (f1) .... Rule1Branches.test_1_18_out_of_domain_payload_skips
+  1.19 payloads read to depth 3 only (f1) ..... Rule1Branches.test_1_19_payload_depth
 Rule 2 (`unbounded_poll`, `_shell_payload_polls`):
   2.1 loop with sleep in its body ............. Rule2Branches.test_2_1_loop_body_sleep
   2.2 sleep as the loop condition ............. Rule2Branches.test_2_2_loop_condition_sleep
@@ -56,9 +59,14 @@ Rule 3 (`rule3`, `rule3_commands`):
   3.14 an assignment prefix is not scanned .... Rule3Branches.test_3_14_assignment_prefix
   3.15 a descriptor word glued to a redirect .. Rule3Branches.test_3_15_descriptor_word_dropped
   3.16 an escaped `\\$(` inside `$(( ))` ....... Rule3Branches.test_3_16_escaped_substitution_in_arithmetic
+  3.17 nested failure skips one command (f5) .. Rule3Branches.test_3_17_nested_failure_skips_one_command
+  3.18 only digits glued to a redirect (f9) ... Rule3Branches.test_3_18_non_digit_word_glued_to_a_redirect
+  3.19 `case` in argument position (f10) ...... Rule3Branches.test_3_19_case_in_argument_position
+  3.20 `$$` is a special parameter (f11) ...... Rule3Branches.test_3_20_special_parameter_is_not_a_substitution
 Comment strip (`strip_comments`):
   C.1 an apostrophe in a trailing comment ..... CommentStrip.test_c_1_apostrophe_in_a_trailing_comment
   C.2 words raises: text unstripped ........... CommentStrip.test_c_2_words_failure_keeps_rules_4_to_7
+  C.3 rules 1, 2 read the stripped text (f3) .. CommentStrip.test_c_3_comment_does_not_merge_the_next_line
 Rule 4 (`commit_message`):
   4.1 `-m V` .................................. Rule4Branches.test_4_1_separate_m
   4.2 `--message V` / `--message=V` ........... Rule4Branches.test_4_2_long_message
@@ -98,6 +106,9 @@ Rule 7 (`rule7`):
   T.3 options with and without a value, `--` .. TimeoutSeconds.test_t_3_options
   T.4 units ................................... TimeoutSeconds.test_t_4_units
   T.5 a missing or unreadable duration ........ TimeoutSeconds.test_t_5_unreadable
+The hook entry (`decide`) and its wiring:
+  H.1 env names are the hook's own (f7) ....... Hook.test_env_names_are_the_hooks_own
+  W.1 a `[ -f ]` presence guard (f8) .......... Wiring.test_settings_and_lane_hookset_wire_it_alike
 """
 from __future__ import annotations
 
@@ -105,6 +116,7 @@ import copy
 import io
 import json
 import os
+import shlex
 import sys
 import tempfile
 import time
@@ -777,6 +789,36 @@ class Rule1Branches(Base):
         self.assertRule(1, 'F1292_UNSET=/tmp true; rm -rf "$F1292_UNSET/build"')
         self.assertAllows('F1292_SET=/tmp; rm -rf "$F1292_SET/build"')
 
+    def test_1_17_shell_payload(self):
+        """Pass-2 f1: a `-c` payload's live names come from its own words,
+        never from the outer single-quoted word (whose variables are empty)."""
+        self.assertIn("$DIRX", self.assertRule(1, "bash -c 'rm -rf $DIRX/build'"))
+        self.assertRule(1, "sh -lc 'echo x > \"$DIRX/f\"'")
+        self.assertRule(1, "bash --command 'mv a $DIRX/a'")
+        self.assertAllows("bash -c 'rm -rf /tmp/f1292/build'")
+        self.assertAllows("bash -c 'rm -rf \"${DIRX:-/tmp/f1292}/build\"'")
+        # The child sees the names this string assigned and the call's prefix.
+        self.assertAllows("export DIRX=/tmp/f1292; bash -c 'rm -rf $DIRX/build'")
+        self.assertAllows("DIRX=/tmp/f1292 bash -c 'rm -rf $DIRX/build'")
+
+    def test_1_18_out_of_domain_payload_skips(self):
+        """Pass-2 f1: a payload outside `words`' domain skips rule 1 for that
+        command, logged, never refused; a later command is still read."""
+        verdict = lint.evaluate("bash -c 'diff <(sort a) b'", None, ENV)
+        self.assertIsNone(verdict.refusal)
+        self.assertIn(1, verdict.skipped)
+        self.assertRule(1, "bash -c 'diff <(sort a) b'; rm -rf $DIRX/build")
+        self.assertIsNone(lint.decide({"tool_name": "Bash", "tool_input": {"command": "bash -c 'diff <(sort a) b'"}}))
+        self.assertIn("rule1", self.rows()[0]["tool"].split(","))
+
+    def test_1_19_payload_depth(self):
+        """Operator ruling 1: nested coverage stops at a depth-3 payload."""
+        command = "rm -rf $DIRX/build"
+        for _depth in range(3):
+            command = "bash -c " + shlex.quote(command)
+        self.assertRule(1, command)
+        self.assertAllows("bash -c " + shlex.quote(command))
+
 
 class Rule2Branches(Base):
     def test_2_1_loop_body_sleep(self):
@@ -916,6 +958,33 @@ class Rule3Branches(Base):
         self.assertAllows('gh issue comment 1 --repo o/r --body "$((1+\\$(x)))"')
         self.assertAllows('gh issue comment 1 --repo o/r --body "$((1+\\`x\\`))"')
 
+    def test_3_17_nested_failure_skips_one_command(self):
+        """Pass-2 f5: a parse failure in one command's payload, from `words`
+        or from `classify`, skips that command only; a later one is read."""
+        self.assertIn("git commit -F <file>", self.assertRule(
+            3, 'bash -c "diff <(sort a) <(sort b)"; git commit -m "$(whoami)"'))
+        # `words` reads `echo >`, `simple_commands` (in `classify`) does not.
+        self.assertRule(3, "bash -c 'echo >' \"$(z)\"; git commit -m \"$(whoami)\"")
+        verdict = lint.evaluate("bash -c 'echo >' \"$(z)\"", None, ENV)
+        self.assertIsNone(verdict.refusal)
+        self.assertIn(3, verdict.skipped)
+
+    def test_3_18_non_digit_word_glued_to_a_redirect(self):
+        """Pass-2 f9: only an all-digit word glued to a redirect is a descriptor."""
+        self.assertIn("git commit -F <file>", self.assertRule(3, "git commit -m $(date)>/dev/null"))
+        self.assertRule(3, 'gh issue comment 1 --repo o/r --body "$(cat f)"2>/dev/null')
+
+    def test_3_19_case_in_argument_position(self):
+        """Pass-2 f10: `case` as an argument inside `$( )` is in the domain."""
+        verdict = lint.evaluate('gh issue comment 1 --repo o/r --body "$(grep -c case f)"', None, ENV)
+        self.assertEqual(verdict.refusal[1], "rule3-publish-substitution")
+        self.assertEqual(verdict.skipped, ())
+
+    def test_3_20_special_parameter_is_not_a_substitution(self):
+        """Pass-2 f11: `$$` is the shell's pid, so `$$(x)` has no `$(`."""
+        self.assertAllows('gh issue comment 1 --repo o/r --body "pid $$(x)"')
+        self.assertAllows("git commit -m pid$$(x)")
+
 
 class CommentStrip(Base):
     def test_c_1_apostrophe_in_a_trailing_comment(self):
@@ -929,6 +998,12 @@ class CommentStrip(Base):
         verdict = lint.evaluate('git commit -m "a\nb" <(true)', None, ENV)
         self.assertEqual(verdict.skipped, (3,))
         self.assertEqual(verdict.refusal[1], "rule4-multiline-commit")
+
+    def test_c_3_comment_does_not_merge_the_next_line(self):
+        """Pass-2 f3: posix shlex drops a comment with its newline, so rules 1
+        and 2 read the comment-stripped text, never the merged line."""
+        self.assertIn("cannot resolve statically", self.assertRule(1, 'cd "$UNSETVAR" # go\nrm out.txt'))
+        self.assertRule(2, "echo start # s\nwhile true; do sleep 5; done")
 
 
 class Rule4Branches(Base):
@@ -1065,14 +1140,22 @@ class Wiring(unittest.TestCase):
         self.assertEqual(len(lane), 1)
         self.assertEqual(lane, project)
         self.assertEqual(project[0][1:], (10, "block"))
+        # Pass-2 f8: block_blind_repeat's `[ -f ]` presence guard, so a main
+        # checkout without the script never blocks every Bash call.
+        self.assertEqual(project[0][0], 'f="${HOME}/harmonic-forge/tools/hooks/precheck_lint.py"; '
+                                        '[ -f "$f" ] && python3 "$f" || true')
 
 
 class Hook(Base):
-    def test_harness_env_names_resolve_without_os_environ(self):
+    def test_env_names_are_the_hooks_own(self):
+        """Pass-2 f7: the replay harness's fixed list is not unioned in, so a
+        name unset in the hook's environment does not resolve."""
+        command = 'echo x > "$CLAUDE_JOB_DIR/x"'
         environ = {k: v for k, v in os.environ.items() if k != "CLAUDE_JOB_DIR"}
         with mock.patch.dict(os.environ, environ, clear=True):
-            self.assertIsNone(lint.decide({"tool_name": "Bash",
-                                           "tool_input": {"command": 'echo x > "$CLAUDE_JOB_DIR/x"'}}))
+            self.assertIn("rule 1:", lint.decide({"tool_name": "Bash", "tool_input": {"command": command}}) or "")
+        with mock.patch.dict(os.environ, {"CLAUDE_JOB_DIR": "/tmp/f1292/job"}):
+            self.assertIsNone(lint.decide({"tool_name": "Bash", "tool_input": {"command": command}}))
 
     def test_a_live_env_name_resolves(self):
         with mock.patch.dict(os.environ, {"F1292_LIVE_DIR": "/tmp"}):

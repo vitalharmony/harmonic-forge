@@ -114,7 +114,7 @@
           },
           {
             "type": "command",
-            "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/precheck_lint.py\"",
+            "command": "f=\"${HOME}/harmonic-forge/tools/hooks/precheck_lint.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 10,
             "onFailure": "block"
           },
