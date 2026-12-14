@@ -3192,12 +3192,12 @@ def queue_cycle(
             if key in read_pairs:
                 retract.add(key)
                 continue
-            if key[0] not in ok_repos:
-                continue
-            # harmonic-forge#1141: an unchecked offer the candidate store
-            # already shows superseded retracts now, not after 14 days.
+            # harmonic-forge#1141: an unchecked offer the local candidate store shows
+            # superseded retracts now, on a failed repo too (harmonic-forge#1848).
             if _offer_superseded(key[0], key[1], offers.get(key), lane):
                 retract.add(key)
+                continue
+            if key[0] not in ok_repos:
                 continue
             if recorded_only or key in checked_pairs:
                 retract.add(key)
