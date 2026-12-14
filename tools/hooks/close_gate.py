@@ -13,6 +13,8 @@ the same decisions here: `block_missing_preclose_inspection.decide_targets`
 phase rule) and `block_data_migration_close.decide_target` (the
 data-migration label, harmonic-forge#1498 reforge). The hooks stay fail-open;
 the shim runs them in strict mode, where any read refuses (`GateReadError`).
+An IMC key's close that `batch_auth.decide` allows without a prompt
+(harmonic-forge#1933, R-0415) still reaches this strict shim, and its deny wins.
 """
 from __future__ import annotations
 

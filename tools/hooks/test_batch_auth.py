@@ -2887,5 +2887,180 @@ class OverlayNeverReachesBatchPrefixes(unittest.TestCase):
                 self.assertNotIn("acme/app", inside)
 
 
+class ImcCloseTests(StateFixture):
+    """harmonic-forge#1933: the canonical close of a live-IMC key whose R-0415
+    preconditions all verify is allowed; every other close asks with exactly
+    `ASK_ISSUE_CLOSE`, and nothing denies. IMC state, BATCH state, the deploy
+    checkout and every GitHub read are isolated."""
+
+    REPO = "vitalharmony/harmonic-forge"
+    CLOSE = "gh issue close 1933 --repo vitalharmony/harmonic-forge"
+    ASK = ("ask", ba.ASK_ISSUE_CLOSE)
+    PR = 1950
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(HOOK_DIR.parent / "gh"))
+        import gate_ci  # noqa: PLC0415
+        import imc_waiver  # noqa: PLC0415
+        self.imc = imc_waiver
+        base = Path(self.tmpdir.name)
+        for name, value in (("IMC_STATE_DIR", base / "imc"),):
+            patcher = mock.patch.object(imc_waiver, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        (base / "imc").mkdir()
+        imc_waiver.receipt_path("F1933").write_text(json.dumps({"status": "recorded"}))
+        # The deploy checkout: a clean `main` whose origin/main is its HEAD.
+        self.root = base / "harmonic-forge"
+        self.root.mkdir()
+        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t.test"),
+                     ("config", "user.name", "t"), ("commit", "-q", "--allow-empty", "-m", "m")):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+        self.sha = subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "-C", str(self.root), "update-ref", "refs/remotes/origin/main",
+                        self.sha], check=True, capture_output=True)
+        root = mock.patch.object(ba, "_deploy_root", return_value=self.root)
+        root.start()
+        self.addCleanup(root.stop)
+        # BATCH: one merge slot, linked to the PR and consumed by its merge.
+        ba.authorize(["F1933"], state_path=self.state_path)
+        ba.link_pr("F1933", self.REPO, self.PR, state_path=self.state_path)
+        self.reset()
+        runner = mock.patch.object(ba, "_ci_runner", side_effect=lambda repo, deadline: self.gh_read)
+        runner.start()
+        self.addCleanup(runner.stop)
+        for name, fn in (("required_checks", lambda repo, run=None: ["verify"]),
+                         ("authorizing_conclusion", lambda repo, sha, req, run=None: (self.ci, "x"))):
+            patcher = mock.patch.object(gate_ci, name, side_effect=fn)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def reset(self) -> None:
+        """Every precondition true: the fixture a row then spoils."""
+        self.imc.receipt_path("F1933").write_text(json.dumps({"status": "recorded"}))
+        subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--hard", self.sha],
+                       check=True, capture_output=True)
+        self.state_path.write_text(self.state_path.read_text().replace("revoked-x", "h"))
+        self.set_slots(consumed=True)
+        self.pull = {"merged_at": "2026-12-14T00:00:00Z", "merge_commit_sha": self.sha,
+                     "base": "main", "head": "feat/1933-impl"}
+        self.labels = ["tooling-exception", "preclose-inspected"]
+        self.comments = [{"association": "OWNER",
+                          "body": f"## Closed — F1933 (R-0415)\n\nmerged {self.sha[:12]}"}]
+        self.ci = "green"
+        self.fail_read = None
+
+    def set_slots(self, consumed: bool, extra: list | None = None) -> None:
+        state = json.loads(self.state_path.read_text())
+        for target in state["F1933"]["targets"]:
+            if "merge" in target["action"]:
+                target["consumed"], target["consumed_by"] = consumed, "h" if consumed else None
+        state["F1933"]["targets"] += extra or []
+        self.state_path.write_text(json.dumps(state))
+
+    def gh_read(self, cmd):
+        path = next(t for t in cmd if t.startswith("repos/"))
+        if self.fail_read and self.fail_read in path:
+            return 1, "HTTP 502"
+        if "/pulls/" in path:
+            return 0, json.dumps(self.pull)
+        if path.endswith("/comments?per_page=100"):
+            return 0, "\n".join(json.dumps(c) for c in self.comments)
+        return 0, json.dumps(self.labels)
+
+    def decide(self, command=None):
+        return ba.decide(command or self.CLOSE, state_path=self.state_path)
+
+    def test_ac1_all_preconditions_allow(self):
+        for command in (self.CLOSE, self.CLOSE + " --reason completed"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), ("allow", ba.ALLOW_IMC_CLOSE))
+
+    def test_ac2_each_precondition_false_asks(self):
+        def no_waiver():
+            self.imc.receipt_path("F1933").unlink()
+
+        def pending_waiver():
+            self.imc.receipt_path("F1933").write_text(json.dumps({"status": "pending"}))
+
+        def dirty_deploy():
+            subprocess.run(["git", "-C", str(self.root), "commit", "-q", "--allow-empty", "-m", "x"],
+                           check=True, capture_output=True)  # HEAD ahead of origin/main
+
+        def undeployed():
+            self.pull["merge_commit_sha"] = "f" * 40
+
+        rows = {
+            "a: no waiver (ended, archived)": no_waiver,
+            "a: pending waiver": pending_waiver,
+            "b: deploy checkout diverged": dirty_deploy,
+            "b: merge SHA not deployed": undeployed,
+            "c: not merged": lambda: self.pull.update(merged_at=None),
+            "c: base not main": lambda: self.pull.update(base="dev"),
+            "c: another issue's branch": lambda: self.pull.update(head="feat/1934-x"),
+            "c: CI not green": lambda: setattr(self, "ci", "pending"),
+            "c: linked slot unconsumed": lambda: self.set_slots(consumed=False),
+            "c: revoked-only slots": lambda: self.set_slots(consumed=True) or self.state_path.write_text(
+                self.state_path.read_text().replace('"consumed_by": "h"', '"consumed_by": "revoked-x"')),
+            "d: no preclose-inspected": lambda: setattr(self, "labels", ["tooling-exception"]),
+            "e: newest trusted comment is not the close comment": lambda: self.comments.append(
+                {"association": "OWNER", "body": "later note"}),
+            "e: close comment omits the merge SHA": lambda: self.comments.__setitem__(
+                0, {"association": "OWNER", "body": "## Closed — F1933 (R-0415)"}),
+            "e: only an untrusted close comment": lambda: setattr(self, "comments", [
+                {"association": "NONE", "body": f"## Closed — F1933 (R-0415) {self.sha}"}]),
+            "read error": lambda: setattr(self, "fail_read", "/issues/1933"),
+        }
+        for name, spoil in rows.items():
+            with self.subTest(row=name):
+                self.reset()
+                spoil()
+                self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_a_raised_read_error_asks_with_the_close_text(self):
+        with mock.patch.object(ba, "_deploy_checkout_ready", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_a_spent_deadline_asks(self):
+        with mock.patch.object(ba, "_HOOK_T0", time.monotonic() - ba.CI_READ_BUDGET_S - 1):
+            self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_a_non_imc_key_and_a_non_forge_repo_ask(self):
+        ba.authorize(["H395"], state_path=self.state_path)
+        for command in ("gh issue close 395 --repo vitalharmony/hrse",
+                        "gh issue close 1934 --repo vitalharmony/harmonic-forge"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), self.ASK)
+
+    def test_ac2_non_canonical_spellings_ask(self):
+        for command in (self.CLOSE + "; echo done", self.CLOSE + " | cat",
+                        "gh issue close 1933 -R vitalharmony/harmonic-forge",
+                        "gh api repos/vitalharmony/harmonic-forge/issues/1933 -X PATCH -f state=closed",
+                        self.CLOSE + " --comment x", self.CLOSE + " --reason 'not planned'",
+                        self.CLOSE + " --duplicate-of 1",
+                        "GH_REPO=vitalharmony/harmonic-forge gh issue close 1933"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), self.ASK)
+
+    def test_ac3_a_batch_grant_alone_never_allows_a_close(self):
+        self.imc.receipt_path("F1933").unlink()
+        self.assertNotIn("gh issue close", ba.DEFAULT_ACTIONS)
+        self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac3_no_close_is_denied(self):
+        for spoil in (lambda: None, lambda: setattr(self, "ci", "red")):
+            spoil()
+            self.assertIn(self.decide()[0], ("allow", "ask"))
+
+    def test_afk_defer_passes_an_allow_through(self):
+        import afk_defer  # noqa: PLC0415
+        with mock.patch.object(afk_defer.afk_toggle, "is_on", return_value=True), \
+                mock.patch.object(ba, "decide", return_value=("allow", ba.ALLOW_IMC_CLOSE)):
+            self.assertIsNone(afk_defer.defer({"tool_name": "Bash",
+                                               "tool_input": {"command": self.CLOSE}}))
+
+
 if __name__ == "__main__":
     unittest.main()

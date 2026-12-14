@@ -168,12 +168,17 @@ matters:
 all three hold — `preclose-inspected` is recorded, the R-0229 human pass is
 done or waived by an IMC waiver that is still live (R-0384; once
 `imc_waiver.py end` runs, R-0229 is owed again), and every half is merged and deployed
-(R-0369) — Lane 1 closes the issue in the same turn, with a comment naming
+(R-0369) — Lane 1 closes the issue once main CI on the merge SHA is green,
+waited out in the background (R-0376), with a comment naming
 the merge SHAs, the deploy and the preclose record. It is never listed as an
 operator decision. A missing precondition leaves this rule entirely; nothing
 here waives `preclose-inspected` or any other close gate. `BATCH` grants the
-merge only (R-0341), so the close's own `gh issue close` prompt is the
-confirmation, never an operator decision to list. Like R-0351, it excepts every rule `check_absolutes.py` pairs. Its forge and
+merge only (R-0341). For a key without a live IMC waiver, the close's own
+`gh issue close` prompt is the confirmation, never an operator decision to
+list; for a live-IMC key, `batch_auth` verifies these preconditions live and
+allows the close (harmonic-forge#1933). R-0461's post-merge step is not
+machine-checked by that allow: Lane 1 never runs the close on such an issue
+until the step reports. Like R-0351, it excepts every rule `check_absolutes.py` pairs. Its forge and
 HRSE2 halves merge forge first: an HRSE2 row naming R-0415 before R-0415
 exists fails `check_absolutes.py`.
 <!-- /R-0415 -->

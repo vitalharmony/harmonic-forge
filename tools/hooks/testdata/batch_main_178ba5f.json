@@ -23,6 +23,14 @@
   ],
   "pr": null
  },
+ "GH_REPO=vitalharmony/harmonic-forge gh issue close 1933": {
+  "decide": "ask",
+  "issue": [
+   null,
+   "1933"
+  ],
+  "pr": null
+ },
  "VAR=x gh pr merge 993 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse": {
   "decide": "ask",
   "issue": null,
@@ -288,6 +296,14 @@
   ],
   "pr": null
  },
+ "gh api repos/vitalharmony/harmonic-forge/issues/1933 -X PATCH -f state=closed": {
+  "decide": "ask",
+  "issue": [
+   "vitalharmony/harmonic-forge",
+   "1933"
+  ],
+  "pr": null
+ },
  "gh api repos/vitalharmony/harmonic-forge/issues/900 -X PATCH -f state=closed": {
   "decide": "ask",
   "issue": [
@@ -506,6 +522,62 @@
   "issue": [
    "o/r",
    "12"
+  ],
+  "pr": null
+ },
+ "gh issue close 1933 --repo vitalharmony/harmonic-forge": {
+  "decide": "ask",
+  "issue": [
+   "vitalharmony/harmonic-forge",
+   "1933"
+  ],
+  "pr": null
+ },
+ "gh issue close 1933 --repo vitalharmony/harmonic-forge --comment x": {
+  "decide": "ask",
+  "issue": [
+   null,
+   "1933"
+  ],
+  "pr": null
+ },
+ "gh issue close 1933 --repo vitalharmony/harmonic-forge --duplicate-of 1": {
+  "decide": "ask",
+  "issue": [
+   "vitalharmony/harmonic-forge",
+   "1933"
+  ],
+  "pr": null
+ },
+ "gh issue close 1933 --repo vitalharmony/harmonic-forge --reason 'not planned'": {
+  "decide": "ask",
+  "issue": [
+   "vitalharmony/harmonic-forge",
+   "1933"
+  ],
+  "pr": null
+ },
+ "gh issue close 1933 --repo vitalharmony/harmonic-forge --reason completed": {
+  "decide": "ask",
+  "issue": [
+   "vitalharmony/harmonic-forge",
+   "1933"
+  ],
+  "pr": null
+ },
+ "gh issue close 1933 -R vitalharmony/harmonic-forge": {
+  "decide": "ask",
+  "issue": [
+   "vitalharmony/harmonic-forge",
+   "1933"
+  ],
+  "pr": null
+ },
+ "gh issue close 1934 --repo vitalharmony/harmonic-forge": {
+  "decide": "ask",
+  "issue": [
+   "vitalharmony/harmonic-forge",
+   "1934"
   ],
   "pr": null
  },

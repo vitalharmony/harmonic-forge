@@ -101,7 +101,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `xf_ledger.py` | record | shared-state | gap: no precheck; cross_family_call.sh files each call's envelope and brief in the cross-family ledger that preclose_check --rebase-verdict reads (harmonic-forge#1756 D13); never fails the call |
 | `git push` | outside command | external-publish | guard (hook): block_unchecked_push.py:118 (check_receipt.push_refusal), and check_receipt.py verify at pre-push (:203) |
 | `gh pr merge` | outside command | irreversible | guard (hook): batch_gate.py:50 (batch_auth.decide: allow on a live BATCH grant, else ask) |
-| `gh issue close` | outside command | external-publish | guard (hook): batch_gate.py:50 (batch_auth.decide asks on every close, batch_auth.py:1344-1353) |
+| `gh issue close` | outside command | external-publish | guard (hook): batch_gate.py:50 (batch_auth.decide asks on every close but one: an IMC key's canonical close whose R-0415 preconditions verify live, batch_auth.py:1429-1450) |
 | `gh` | outside command | external-publish | gap: no guard on a gh write outside the named families |
 | `curl, wget` | outside command | external-publish | gap: no guard on an HTTP write |
 | `podman, docker` | outside command | shared-state | gap: no guard on a container write |
