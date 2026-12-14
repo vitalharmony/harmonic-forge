@@ -100,20 +100,28 @@ def _plain_target(match: re.Match) -> bool:
 def _heredoc_tail(rest: str, delimiter: str, dash: bool) -> str | None:
     """What follows the heredoc's closing line, or None when no line closes it.
 
-    The shell ends the heredoc at the first line equal to the delimiter (after
-    leading tabs for `<<-`), so the first such line is the close."""
+    The shell ends a top-level heredoc at the first line equal to the delimiter
+    (after leading tabs for `<<-`). Inside `$(...)` bash also ends it at a line
+    that only starts with the delimiter (`EOF)`, harmonic-forge#1666 preclose
+    pass 1), and that rule varies by version. So any earlier line that starts
+    with the delimiter, after leading blanks, refuses the shape: the guard
+    never has to know where bash closes, only that it cannot close earlier."""
     lines = rest.split("\n")
     for index, line in enumerate(lines):
         if (line.lstrip("\t") if dash else line) == delimiter:
             return "\n".join(lines[index + 1:])
+        if line.lstrip().startswith(delimiter):
+            return None
     return None
 
 
 def _strip_data(command: str) -> str:
     """`command` with its data removed when the whole command is one of the
     four data-write shapes; otherwise `command` unchanged (inspected in full)."""
-    whole = command.strip()
+    whole = command.strip(" \t\n")
     header, newline, rest = whole.partition("\n")
+    # A CRLF delimiter line (`EOF\r`, cross-family, preclose pass 1) starts
+    # with the delimiter without equaling it, so _heredoc_tail refuses it.
     if newline:
         for pattern in _HEREDOC_HEADERS:
             match = pattern.fullmatch(header)
@@ -131,7 +139,10 @@ def _strip_data(command: str) -> str:
         return whole[:match.start("args")] + whole[match.end("args"):]
     match = _COMMIT_SHAPE.fullmatch(whole)
     if match and _COMMIT_MESSAGE.search(match.group("rest")):
-        return _COMMIT_MESSAGE.sub("-m ''", whole)
+        # Only the matched messages, never an `-m '...'` outside the shape.
+        return (whole[:match.start("rest")]
+                + _COMMIT_MESSAGE.sub("-m ''", match.group("rest"))
+                + whole[match.end("rest"):])
     return command
 
 

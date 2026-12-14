@@ -129,6 +129,37 @@ class Guard(unittest.TestCase):
         for command in cases:
             self.assertIsNotNone(bash(command), command)
 
+    # Preclose pass 1, mechanism A: inside $(...) bash also closes a heredoc at
+    # a line that only starts with the delimiter, so such a line refuses.
+    def test_comsub_early_close_denied(self) -> None:
+        run = 'python3 -c "import gate_receipt; gate_receipt.record(\'t\', [])"'
+        store = f"touch {STORE}/x.json"
+        cases = (
+            f"git commit -m \"$(cat <<'EOF'\nmsg\nEOF)\"; {run}; echo \"\nEOF\n)\"",  # pass-1 repro
+            f"git commit --amend -m \"$(cat <<'EOF'\nmsg\nEOF)\"\n{run}\n{store}\nEOF\n)\"",
+            f"git commit -m \"$(cat <<'EOF'\nmsg\n  EOF)\"; {run}; echo \"\nEOF\n)\"",
+            f"git commit -m \"$(cat <<'EOF'\nmsg\nEOF )\"; {run}; echo \"\nEOF\n)\"",
+            f"git commit -m \"$(cat <<'EOF'\nmsg\r\nEOF\r\n)\"; {run}",               # CRLF
+            f"cat > /tmp/x <<'EOF'\nimport gate_receipt\nEOF)\ngate_receipt.record(1)\nEOF",
+            f"cat > /tmp/x <<'EOF'\nmsg\r\nEOF\r\n{run}",                            # CRLF, (a)
+        )
+        for command in cases:
+            self.assertIsNotNone(bash(command), repr(command))
+
+    # Preclose pass 1, mechanism B: each anchor pinned by a command whose
+    # executing text sits only in the span an unanchored match would strip.
+    def test_whole_command_anchors_denied(self) -> None:
+        write = "import gate_receipt; gate_receipt.record(1)"
+        cases = (
+            f"eval \"$(printf 'python3 -c \"{write}\"' > /dev/stdout)\"",             # print start
+            f"printf 'python3 -c \"{write}\"' > /dev/stdout | sh",                     # print end
+            f"sh -c \"$(echo -m 'python3 -c \"{write}\"' | cut -c4-)\"; git commit -m 'x'",
+            f"git commit -m 'x'; sh -c \"$(echo -m 'python3 -c \"{write}\"' | cut -c4-)\"",
+            f"eval git commit -m \"$(cat <<'EOF'\nx; python3 -c '{write}'\nEOF\n)\"",  # (d) start
+        )
+        for command in cases:
+            self.assertIsNotNone(bash(command), repr(command))
+
     # The eight spellings pitch-inspection found, each denied as before #1666.
     def test_pitch_inspection_spellings_denied(self) -> None:
         for command in (
