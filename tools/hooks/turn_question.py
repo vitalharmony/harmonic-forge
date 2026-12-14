@@ -102,7 +102,22 @@ def _decisions_section_has_content(text: str) -> bool:
     return False
 
 
+#: harmonic-forge#1418: a no-op belt event or loop tick ends with the final
+#: message exactly this marker (R-0409). It says nothing, so it must not hide
+#: an earlier unanswered question from the Stop hooks.
+NOOP_TICK_MARKER = "·"
+
+
 def last_assistant_text(transcript: Path) -> str:
+    """The text of the newest assistant record in the transcript's tail that
+    has any, or "" when none does or the file is unreadable.
+
+    harmonic-forge#1418: a record whose text, stripped, is exactly
+    `NOOP_TICK_MARKER` counts as having no text, so the lookup continues past
+    it exactly as it does past a textless turn. Every Stop hook decision for a
+    marker-only turn therefore equals the decision for a textless turn. Only
+    the bare marker is skipped; "· more text" is still selected.
+    """
     try:
         lines = transcript.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
@@ -116,12 +131,15 @@ def last_assistant_text(transcript: Path) -> str:
             continue
         content = (record.get("message") or {}).get("content")
         if isinstance(content, str):
+            if content.strip() == NOOP_TICK_MARKER:
+                continue
             return content
         if isinstance(content, list):
             parts = [b.get("text", "") for b in content
                      if isinstance(b, dict) and b.get("type") == "text"]
-            if any(parts):
-                return "\n".join(parts)
+            text = "\n".join(parts)
+            if any(parts) and text.strip() != NOOP_TICK_MARKER:
+                return text
     return ""
 
 
