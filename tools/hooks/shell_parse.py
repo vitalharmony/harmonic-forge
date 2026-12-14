@@ -461,7 +461,8 @@ def substitution_bodies(token: str) -> list[str]:
 #
 # The domain is closed. Supported: the quoting kinds below, backslash escapes
 # and line continuations, comments, the operators in `_OPERATORS`, `$(…)` and
-# backtick spans (nested quotes and spans inside them included), `$((…))`,
+# backtick spans (nested quotes and spans inside them included; a backtick
+# body is un-escaped and lexed as a `$(…)` body is), `$((…))`,
 # and `${…}` with no quotes, whitespace, `$`, backtick, `{` or backslash
 # inside. Anything else raises `NotOrdinary` rather than guessing: `case`
 # or a heredoc inside `$(…)`, any other `${…}`, `$"…"`, a `<(…)`/`>(…)`
@@ -553,7 +554,10 @@ class _Lexer:
                 index = end
             elif char in _WORD_BREAK:
                 op = next(o for o in _OPERATORS if text.startswith(o, index))
-                if op in ("<(", ">("):
+                # Reforge pass 1 S13: a `<`/`>` and `(` joined by a line
+                # continuation open a process substitution too.
+                if op in ("<(", ">(") or (op in ("<", ">")
+                                          and text.startswith("(", self.continued(index + 1))):
                     raise NotOrdinary("process substitution")
                 if nested:
                     if op == "<<":
@@ -620,7 +624,7 @@ class _Lexer:
                 part, index = self.double(index)
                 parts.append(part)
             elif char == "`":
-                end = self.backtick(index)
+                end = self.backtick(index, names)
                 buf.append(text[index:end])
                 subs.append((index, end))
                 index = end
@@ -659,7 +663,7 @@ class _Lexer:
                 buf.append(text[index + 1])
                 index += 2
             elif char == "`":
-                end = self.backtick(index)
+                end = self.backtick(index, names, in_double=True)
                 buf.append(text[index:end])
                 subs.append((index, end))
                 index = end
@@ -687,18 +691,41 @@ class _Lexer:
                 index += 1
         raise NotOrdinary("unterminated $'…' quote")
 
-    def backtick(self, index: int) -> int:
-        """The index past the backtick that closes the span opening at `index`."""
+    def backtick(self, index: int, names: list[str], in_double: bool = False) -> int:
+        """The index past the backtick that closes the span opening at `index`.
+        The body, after bash's backtick un-escaping (`\\$`, `` \\` ``, `\\\\`,
+        and `\\"` inside double quotes), is lexed as a `$( )` body is, so the
+        closed domain holds inside it and its live names go to `names`
+        (reforge pass 1 S13, S1)."""
         text = self.text
-        index += 1
+        start = index + 1
+        index = start
         while index < self.n:
             if text[index] == "\\":
                 index += 2
             elif text[index] == "`":
-                return index + 1
+                break
             else:
                 index += 1
-        raise NotOrdinary("unbalanced backtick span")
+        else:
+            raise NotOrdinary("unbalanced backtick span")
+        escapes = '$`\\"' if in_double else "$`\\"
+        body: list[str] = []
+        cursor = start
+        while cursor < index:
+            if text[cursor] == "\\" and cursor + 1 < index and text[cursor + 1] in escapes:
+                body.append(text[cursor + 1])
+                cursor += 2
+            else:
+                body.append(text[cursor])
+                cursor += 1
+        inner = "".join(body)
+        # The newline ends a trailing comment before the `)` closes the body.
+        nested, end = _Lexer(inner + "\n)").tokens(0, nested=True)
+        if end != len(inner) + 2:
+            raise NotOrdinary("unbalanced ( ) inside a backtick span")
+        names.extend(name for token in nested if isinstance(token, Word) for name in token.variables)
+        return index + 1
 
     def dollar(self, index: int, buf: list[str], subs: list, names: list[str]) -> int:
         """One `$` expansion at `index` (not `$'` or `$"`): its source text goes
@@ -711,8 +738,11 @@ class _Lexer:
             if inner < self.n and text[inner] == "(":
                 end = self.arithmetic(inner + 1, subs, names)
             else:
-                _, end = self.tokens(after + 1, nested=True)
+                # Reforge pass 1 S1: a `$NAME` inside the span is live, so the
+                # nested words' names join this part's.
+                nested, end = self.tokens(after + 1, nested=True)
                 subs.append((index, end))
+                names.extend(name for token in nested if isinstance(token, Word) for name in token.variables)
             buf.append(text[index:end])
             return end
         if following == "{":
@@ -750,7 +780,9 @@ class _Lexer:
         text, depth, scratch = self.text, 0, []
         while index < self.n:
             char = text[index]
-            if text.startswith("\\\n", index):
+            if char == "\\":
+                # A line continuation, or (reforge pass 1 S12) an escape: an
+                # escaped `$(` or backtick is literal, never a substitution.
                 index += 2
             elif char in "'\"":
                 raise NotOrdinary("a quote inside $(( ))")
@@ -767,7 +799,7 @@ class _Lexer:
                     return close + 1
                 raise NotOrdinary("unbalanced $(( )) span")
             elif char == "`":
-                end = self.backtick(index)
+                end = self.backtick(index, names)
                 subs.append((index, end))
                 index = end
             elif char == "$":
@@ -787,7 +819,13 @@ def words(command: str) -> list[Token | Word]:
     except RecursionError as exc:
         raise NotOrdinary("nesting too deep") from exc
     heredocs = {t.start for t in tokens if isinstance(t, Token) and t.kind == "op" and t.text == "<<"}
+    # Reforge pass 1 S3: the regex also matches the last two characters of a
+    # `<<<` here-string. That match is harmless when no line follows it, so
+    # `mask_heredoc_bodies` hid nothing; with a line after it, it may have.
+    here_strings = {t.start + 1 for t in tokens if isinstance(t, Token) and t.kind == "op" and t.text == "<<<"}
     for match in HEREDOC_START.finditer(text):
+        if match.start() in here_strings and "\n" not in text[match.end():]:
+            continue
         if match.start() not in heredocs:
             raise NotOrdinary("<<WORD inside quotes or a comment")
     return tokens

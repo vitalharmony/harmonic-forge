@@ -234,6 +234,9 @@ def _assigned_names(segment: list[str]) -> set[str]:
     rest = tokens[index:]
     if not rest:
         return names
+    # Reforge pass 1 S10: a prefix before a program is scoped to that one
+    # command, so it resolves nothing for a later one.
+    names = set()
     head = rest[0]
     if head in _DECLARERS:
         for word in rest[1:]:
@@ -413,8 +416,6 @@ def _shell_payload_polls(tokens: list[str]) -> bool:
     `c`, the first non-flag argument after it is the payload, as bash reads it."""
     seen_c = False
     for token in tokens[1:]:
-        if token == "--":
-            continue
         if token.startswith("-") and not token.startswith("--"):
             seen_c = seen_c or "c" in token[1:]
             continue
@@ -430,23 +431,33 @@ def _shell_payload_polls(tokens: list[str]) -> bool:
 
 
 def unbounded_poll(segments: list[list[str]]) -> bool:
-    """Whether the segments hold a sleeping loop with no timeout. A segment led
-    by `timeout <N>` around a shell payload is bounded: its first word is
-    `timeout`, never a shell, so the payload is not read."""
-    loop = sleeps = False
+    """Whether the segments hold a sleeping loop with no timeout: a sleep as a
+    loop's condition or inside its body, up to its `done` (reforge pass 1 S4).
+    A segment led by `timeout <N>` around a shell payload is bounded: its
+    first word is `timeout`, never a shell, so the payload is not read. GNU
+    `timeout 0` disables the limit (S14), so that prefix is stripped and the
+    rest read."""
+    depth = 0
     for tokens in segments:
         while tokens and tokens[0] in LEADERS:
             tokens = tokens[1:]
+        with contextlib.suppress(ValueError):
+            if timeout_seconds(tokens) == 0:
+                tokens = shell_parse.strip_invocation_prefix(tokens, unwrap_shells=False)
         if not tokens:
             continue
         if tokens[0] in LOOP_WORDS:
-            loop = True
-            sleeps = sleeps or _is_sleep(tokens[1:])
+            depth += 1
+            if _is_sleep(tokens[1:]):
+                return True
+        elif tokens[0] == "done":
+            depth = max(depth - 1, 0)
         elif _is_sleep(tokens):
-            sleeps = True
+            if depth:
+                return True
         elif Path(tokens[0]).name in SHELLS and _shell_payload_polls(tokens):
             return True
-    return loop and sleeps
+    return False
 
 
 # --------------------------------------------------------------------------
@@ -469,6 +480,12 @@ def rule3_commands(tokens: list) -> list[list[shell_parse.Word]]:
                 commands[-1].append(token)
         elif token.kind == "op":
             skip_target = token.text in _REDIRECTS
+            # Reforge pass 1 S11 (fd half): the digits glued to a redirect
+            # (`2>&1`) name a descriptor, never an argument or the program.
+            last = commands[-1][-1] if commands[-1] else None
+            if (skip_target and last is not None and last.end == token.start
+                    and last.text.isdigit() and len(last.parts) == 1 and last.parts[0].quoting == "none"):
+                commands[-1].pop()
             if not skip_target and commands[-1]:
                 commands.append([])
     return [command for command in commands if command]
@@ -496,14 +513,32 @@ def _is_commit(argv: list[str]) -> bool:
     return found is not None and found[0] == "commit"
 
 
-def rule3(tokens: list) -> tuple[str, str, int] | None:
+def rule3(tokens: list, depth: int = 0) -> tuple[str, str, int] | None:
     """(form, reason, level) for a commit or publish command with a part whose
     `substitutions` is not empty. `level` is the command's own `classify`
-    rank, which the publish form refuses on (N4)."""
+    rank, which the publish form refuses on (N4). A shell `-c` payload is
+    read the same way, to `classify`'s depth (reforge pass 1 S2); a payload
+    outside `words`' domain is a `ParseFailure`."""
     for words in rule3_commands(tokens):
+        # Reforge pass 1 S5: a `NAME=value` prefix feeds the environment,
+        # never the call's arguments, so its substitutions are not scanned.
+        start = 0
+        while (start < len(words) and words[start].parts and words[start].parts[0].quoting == "none"
+               and _ASSIGN.match(words[start].parts[0].text)):
+            start += 1
+        words = words[start:]
+        argv = gate._normalize([w.text for w in words if w.text not in shell_parse.RESERVED_WORDS])
+        if (argv and Path(argv[0]).name in gate.SHELLS and len(argv) > 2
+                and argv[1] in ("-c", "-lc", "--command") and depth < 3):
+            try:
+                payload = shell_parse.words(argv[2])
+            except (shell_parse.NotOrdinary, ValueError) as exc:
+                raise ParseFailure(3) from exc
+            hit = rule3(payload, depth + 1)
+            if hit is not None:
+                return hit
         if not any(part.substitutions for word in words for part in word.parts):
             continue
-        argv = gate._normalize([w.text for w in words if w.text not in shell_parse.RESERVED_WORDS])
         if _is_commit(argv):
             return "rule3-commit-substitution", (
                 "this `git commit` has a backtick or `$( )` in an argument that is not single-quoted, which "
@@ -545,6 +580,8 @@ def commit_message(argv: list[str]) -> str | None:
     index = 0
     while index < len(args):
         token = args[index]
+        if token == "--":
+            break  # reforge pass 1 S15: after `--` every word is a pathspec
         if token in ("-m", "--message"):
             if index + 1 < len(args):
                 values.append(args[index + 1])

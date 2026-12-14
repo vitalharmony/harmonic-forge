@@ -294,6 +294,17 @@ LEXER_TABLE = [
     ("backtick inside a span", "$(echo `x`)", [_w(("$(echo `x`)", "none", 1))]),
     ("continuation between $ and (", "$\\\n(x)", [_w(("$\\\n(x)", "none", 1))]),
     ("subshell inside a span", "$( (a) )", [_w(("$( (a) )", "none", 1))]),
+    # reforge pass 1
+    ("backtick inside arithmetic (S9)", "$((1+`cat n`))", [_w(("$((1+`cat n`))", "none", 1))]),
+    ("escaped dollar paren inside arithmetic (S12)", "$((1+\\$(x)))", [_w(("$((1+\\$(x)))", "none", 0))]),
+    ("variable inside a span (S1)", '"$(echo $A)" $(b "${C}")', [
+        _w(("$(echo $A)", "double", 1, "A")), _w(("$(b \"${C}\")", "none", 1, "C"))]),
+    ("variable inside a backtick span (S1)", "`echo $A '$B'`", [_w(("`echo $A '$B'`", "none", 1, "A"))]),
+    # bash un-escapes `\$` in a backtick body before running it, so $A is live
+    ("un-escaped variable inside a backtick span", "`echo \\$A`", [_w(("`echo \\$A`", "none", 1, "A"))]),
+    ("here-string (S3)", 'gh x --body "$(a)" <<<yes', [
+        _w(("gh", "none", 0)), _w(("x", "none", 0)), _w(("--body", "none", 0)), _w(("$(a)", "double", 1)),
+        ("op", "<<<"), _w(("yes", "none", 0))]),
     ("case not in a span", "case x in a) b;; esac", [
         _w(("case", "none", 0)), _w(("x", "none", 0)), _w(("in", "none", 0)), _w(("a", "none", 0)),
         ("op", ")"), _w(("b", "none", 0)), ("op", ";;"), _w(("esac", "none", 0))]),
@@ -317,6 +328,15 @@ OUT_OF_DOMAIN = [
     ("a quote inside arithmetic", "$(('1'+2))"),
     ("quoted <<EOF", "echo '<<EOF'\nx\nEOF"),
     ("commented <<EOF", "echo x # <<EOF\ny\nEOF"),
+    # reforge pass 1 S13: the domain holds inside a backtick body, and across
+    # a line continuation
+    ("process substitution inside backticks", "`cat <(printf x)`"),
+    ("case inside backticks", "`case x in a) b;; esac`"),
+    ("heredoc inside backticks", "`cat <<EOF\nx\nEOF\n`"),
+    ("process substitution split by a continuation", "cat <\\\n(printf x)"),
+    # S3: a here-string the heredoc regex misreads, with a line after it
+    # that `mask_heredoc_bodies` may have hidden
+    ("here-string followed by a line", "cat <<<EOF\necho $A\nEOF"),
 ]
 
 

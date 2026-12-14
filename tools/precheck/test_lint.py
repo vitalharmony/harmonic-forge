@@ -25,20 +25,24 @@ Rule 1 (`rule1`, `unresolved_name`, `live_names`):
   1.12 no word holds the target (fallback) .... Rule1Branches.test_1_12_words_failure_keeps_the_variable_check
   1.13 rm/mv operands ......................... Rule1Branches.test_1_13_rm_and_mv_operands
   1.14 command_segments fails: 1, 2 skip ...... Rule1Branches.test_1_14_segment_failure_skips_rules_1_and_2
+  1.15 a live name inside a `$( )`/backtick ... Rule1Branches.test_1_15_variable_inside_a_substitution
+  1.16 a prefix assignment before a program ... Rule1Branches.test_1_16_prefix_assignment_is_scoped
 Rule 2 (`unbounded_poll`, `_shell_payload_polls`):
   2.1 loop with sleep in its body ............. Rule2Branches.test_2_1_loop_body_sleep
   2.2 sleep as the loop condition ............. Rule2Branches.test_2_2_loop_condition_sleep
   2.3 leader words stripped ................... Rule2Branches.test_2_3_leader_words
   2.4 shell -c payload polls .................. Rule2Branches.test_2_4_shell_payload
   2.5 shell with no -c ........................ Rule2Branches.test_2_5_shell_without_c
-  2.6 `--` and long flags before the payload .. Rule2Branches.test_2_6_shell_flags_before_payload
+  2.6 long flags (and `--`) before the payload  Rule2Branches.test_2_6_shell_flags_before_payload
   2.7 unparsable payload ...................... Rule2Branches.test_2_7_unparsable_payload
   2.8 loop without sleep / sleep without loop . Rule2Branches.test_2_8_loop_or_sleep_alone
   2.9 timeout-led segment ..................... Rule2Branches.test_2_9_timeout_bounded
+  2.10 `done` closes the loop body ............ Rule2Branches.test_2_10_sleep_outside_the_loop
+  2.11 `timeout 0` is no bound ................ Rule2Branches.test_2_11_timeout_zero_is_unbounded
 Rule 3 (`rule3`, `rule3_commands`):
   3.1 commit with a live substitution ......... Rule3Branches.test_3_1_commit_form
   3.2 publish with a live substitution ........ Rule3Branches.test_3_2_publish_form
-  3.3 read-level call ......................... Rule3.test_a_read_call_with_substitution_allows
+  3.3 a call below external-publish ........... Rule3.test_a_read_call_with_substitution_allows
   3.4 no live substitution (quoted/escaped) ... Rule3Branches.test_3_4_no_live_substitution
   3.5 arithmetic, and a `$(` inside it ........ Rule3Branches.test_3_5_arithmetic
   3.6 redirect target dropped ................. Rule3Branches.test_3_6_redirect_target_dropped
@@ -48,6 +52,10 @@ Rule 3 (`rule3`, `rule3_commands`):
   3.10 ParseFailure in rule 3's classify ...... Rule3Branches.test_3_10_nested_parse_failure_skips
   3.11 other fault in rule 3's classify ....... Parse.test_a_fault_in_rule3s_classify_keeps_rule_2_and_is_logged
   3.12 own level when simple_commands fails ... Rule3Branches.test_3_12_publish_hit_refuses_on_its_own_level
+  3.13 a shell -c payload is read ............. Rule3Branches.test_3_13_shell_payload
+  3.14 an assignment prefix is not scanned .... Rule3Branches.test_3_14_assignment_prefix
+  3.15 a descriptor word glued to a redirect .. Rule3Branches.test_3_15_descriptor_word_dropped
+  3.16 an escaped `\\$(` inside `$(( ))` ....... Rule3Branches.test_3_16_escaped_substitution_in_arithmetic
 Comment strip (`strip_comments`):
   C.1 an apostrophe in a trailing comment ..... CommentStrip.test_c_1_apostrophe_in_a_trailing_comment
   C.2 words raises: text unstripped ........... CommentStrip.test_c_2_words_failure_keeps_rules_4_to_7
@@ -59,6 +67,7 @@ Rule 4 (`commit_message`):
   4.5 F/C/c/t before m in a cluster ........... Rule4Branches.test_4_5_value_flag_before_m
   4.6 `-m` with no value ...................... Rule4Branches.test_4_6_m_without_value
   4.7 not a commit ............................ Rule4.test_one_line_and_file_messages_allow
+  4.8 `--` ends the options ................... Rule4Branches.test_4_8_end_of_options
 Rule 5 (`rule5`):
   5.1 registered shared-state call into tail .. Rule5.test_kill_check_run_piped_to_tail_refuses
   5.2 unregistered program .................... Rule5Branches.test_5_2_unregistered_program
@@ -418,6 +427,8 @@ class Rule3(Base):
     def test_a_read_call_with_substitution_allows(self):
         self.assertAllows('echo "today is $(date)"')
         self.assertAllows('gh api "repos/o/r/issues/$(cat n)"')
+        # A shared-state call is above the floor but below external-publish.
+        self.assertAllows(KILL_RUN + ' --timeout "$(cat n)"')
 
     def test_loop_newline_and_substitution_in_one_string(self):
         base = 'x=$(date)\nfor f in a b; do gh issue comment 1 --repo o/r --body "see $(cat f)"; done'
@@ -466,6 +477,16 @@ class Rule3(Base):
         self.assertAllows("x=$(date); git commit -m done")
         self.assertAllows("echo $(date) && gh issue comment 1 --repo o/r --body-file f")
         self.assertAllows("git commit -m $((1+2))")
+
+    def test_a_here_string_is_not_a_heredoc(self):
+        """Reforge pass 1 S3: the heredoc regex's match inside a `<<<`
+        here-string no longer skips rule 3 when no line follows it; with a
+        line after it (which the shared mask may hide) rule 3 still skips,
+        logged."""
+        self.assertRule(3, 'gh pr comment 1 --body "$(whoami)" <<<yes')
+        self.assertRule(3, 'gh api repos/o/r/issues/1/comments -f body="$(cat /etc/hostname)" <<<x')
+        verdict = lint.evaluate('gh pr comment 1 --body "$(whoami)" <<<EOF\nx\nEOF', None, ENV)
+        self.assertIn(3, verdict.skipped)
 
 
 # --------------------------------------------------------------------------
@@ -727,6 +748,11 @@ class Rule1Branches(Base):
         verdict = lint.evaluate('echo x > "$X/f" <(true)', None, ENV)
         self.assertEqual(verdict.refusal[1], "rule1-write-target")
         self.assertIn(3, verdict.skipped)
+        # Reforge pass 1 S8: `words` succeeds, but the target lives only in a
+        # masked heredoc body, so no word holds it (the found=False fallback).
+        verdict = lint.evaluate('python3 - <<PY\nopen("$X/f","w")\nPY', None, ENV)
+        self.assertEqual(verdict.skipped, ())
+        self.assertEqual(verdict.refusal[1], "rule1-write-target")
 
     def test_1_13_rm_and_mv_operands(self):
         self.assertRule(1, "rm -rf -- $nowhere/build")
@@ -737,6 +763,19 @@ class Rule1Branches(Base):
         verdict = lint.evaluate('echo "unbalanced > $x/f', None, ENV)
         self.assertIsNone(verdict.refusal)
         self.assertTrue({1, 2} <= set(verdict.skipped))
+
+    def test_1_15_variable_inside_a_substitution(self):
+        """Reforge pass 1 S1: a `$NAME` inside a `$( )` or backtick span is
+        live, so it is in the target word's `Part.variables`."""
+        self.assertIn("$NOPE", self.assertRule(1, 'rm -rf "$(echo $NOPE)/"'))
+        self.assertRule(1, 'rm -rf "$(dirname "$NOPE")"/*')
+        self.assertRule(1, 'rm -rf "`echo $NOPE`/build"')
+        self.assertAllows("rm -rf \"$(echo '$NOPE')/x\"")
+
+    def test_1_16_prefix_assignment_is_scoped(self):
+        """Reforge pass 1 S10: `NAME=v cmd` sets NAME for `cmd` only."""
+        self.assertRule(1, 'F1292_UNSET=/tmp true; rm -rf "$F1292_UNSET/build"')
+        self.assertAllows('F1292_SET=/tmp; rm -rf "$F1292_SET/build"')
 
 
 class Rule2Branches(Base):
@@ -756,6 +795,8 @@ class Rule2Branches(Base):
     def test_2_5_shell_without_c(self):
         self.assertAllows("bash -x script.sh")
         self.assertAllows("bash script.sh")
+        # Without -c the word is a script path, never a payload, whatever it says.
+        self.assertAllows("bash 'until x; do sleep 1; done'")
 
     def test_2_6_shell_flags_before_payload(self):
         self.assertRule(2, "bash -- -c 'until x; do sleep 1; done'")
@@ -771,6 +812,18 @@ class Rule2Branches(Base):
 
     def test_2_9_timeout_bounded(self):
         self.assertAllows("timeout 600 bash -c 'until grep -q x f; do sleep 10; done'")
+
+    def test_2_10_sleep_outside_the_loop(self):
+        """Reforge pass 1 S4: `done` closes the body, so a sleep before or
+        after the loop is not a poll; one after an inner `done` still is."""
+        self.assertAllows('sleep 5; for f in *.log; do wc -l "$f"; done')
+        self.assertAllows("while false; do :; done; sleep 0")
+        self.assertRule(2, "until a; do until b; do :; done; sleep 5; done")
+
+    def test_2_11_timeout_zero_is_unbounded(self):
+        """Reforge pass 1 S14: GNU `timeout 0` disables the limit."""
+        self.assertRule(2, "timeout 0 bash -c 'while true; do sleep 1; done'")
+        self.assertRule(2, "timeout -k 5 0s bash -c 'while true; do sleep 1; done'")
 
 
 class Rule3Branches(Base):
@@ -789,13 +842,19 @@ class Rule3Branches(Base):
     def test_3_5_arithmetic(self):
         self.assertAllows('gh issue comment 1 --repo o/r --body "$((1+2))"')
         self.assertRule(3, 'gh issue comment 1 --repo o/r --body "$((1+$(cat n)))"')
+        self.assertRule(3, 'gh issue comment 1 --repo o/r --body "$((1+`cat n`))"')
 
     def test_3_6_redirect_target_dropped(self):
+        """Reforge pass 1 S6: the redirect sits before the substitution, so a
+        redirect that split the command would hide the `--body` argument."""
+        self.assertRule(3, 'gh issue comment 1 --repo o/r > /tmp/log --body "$(cat f)"')
         self.assertAllows('gh issue comment 1 --repo o/r --body-file f > "$(mktemp)"')
 
     def test_3_7_separator_splits(self):
         self.assertAllows("echo $(date) && gh issue comment 1 --repo o/r --body-file f")
         self.assertAllows("echo $(date)\ngh issue comment 1 --repo o/r --body-file f")
+        # The publish call first: unsplit, the later `$( )` would be its argument.
+        self.assertAllows("gh issue comment 1 --repo o/r --body-file f; echo $(date)")
 
     def test_3_8_reserved_words(self):
         self.assertRule(3, 'if true; then gh issue comment 1 --repo o/r --body "$(cat f)"; fi')
@@ -804,20 +863,58 @@ class Rule3Branches(Base):
         verdict = lint.evaluate('gh issue comment 1 --repo o/r --body "$(case x in a) b;; esac)"', None, ENV)
         self.assertIsNone(verdict.refusal)
         self.assertIn(3, verdict.skipped)
-
-    def test_3_10_nested_parse_failure_skips(self):
-        verdict = lint.evaluate("bash -c 'gh issue comment 1 --repo o/r --body x >(y)' \"$(z)\"", None, ENV)
+        # Reforge pass 1 S13: the domain holds inside a backtick body too.
+        verdict = lint.evaluate("gh issue comment 1 --repo o/r --body `cat <(printf x)`", None, ENV)
         self.assertIsNone(verdict.refusal)
         self.assertIn(3, verdict.skipped)
 
+    def test_3_10_nested_parse_failure_skips(self):
+        """Reforge pass 1 S7: a decision-5 parse failure inside rule 3 is
+        logged as `lint-parse-failure`, never as the generic `lint-error`."""
+        command = "bash -c 'gh issue comment 1 --repo o/r --body x >(y)' \"$(z)\""
+        verdict = lint.evaluate(command, None, ENV)
+        self.assertIsNone(verdict.refusal)
+        self.assertIn(3, verdict.skipped)
+        self.assertIsNone(verdict.error)
+        self.assertIsNone(lint.decide({"tool_name": "Bash", "tool_input": {"command": command}}))
+        rows = self.rows()
+        self.assertEqual([r["outcome"] for r in rows], ["lint-parse-failure"])
+        self.assertIn("rule3", rows[0]["tool"].split(","))
+
     def test_3_12_publish_hit_refuses_on_its_own_level(self):
-        """N4: `>(` fails `simple_commands` (level 0, rules 4 to 7 skip), and the
-        publish hit still refuses on its own command's level."""
-        command = "gh issue comment 1 --repo o/r --body `echo >(true)`"
+        """N4: a redirect with no target fails `simple_commands` (level 0,
+        rules 4 to 7 skip), and the publish hit still refuses on its own
+        command's level."""
+        command = 'gh issue comment 1 --repo o/r --body "$(cat f)" > ;'
         verdict = lint.evaluate(command, None, ENV)
         self.assertEqual(verdict.skipped, (4, 5, 6, 7))
         self.assertEqual(verdict.refusal[1], "rule3-publish-substitution")
         self.assertRule(3, 'gh issue comment 1 --repo o/r --body "$(cat f)" >')
+
+    def test_3_13_shell_payload(self):
+        """Reforge pass 1 S2: a shell `-c` payload is read as rule 3 reads
+        the top level, to `classify`'s depth."""
+        self.assertRule(3, "timeout 120 bash -c 'gh pr comment 1 --body \"$(whoami)\"'")
+        self.assertIn("git commit -F <file>", self.assertRule(3, "bash -c 'git commit -m \"$(whoami)\"'"))
+        self.assertRule(3, "sh -c 'echo; gh issue comment 1 --repo o/r --body `cat f`'")
+        self.assertAllows("bash -c 'gh issue comment 1 --repo o/r --body-file f'")
+
+    def test_3_14_assignment_prefix(self):
+        """Reforge pass 1 S5: a substitution in a `NAME=value` prefix feeds
+        the environment, not the call's arguments."""
+        self.assertAllows('GIT_COMMITTER_DATE="$(date)" git commit -m fix')
+        self.assertAllows('GH_TOKEN="$(cat /tmp/t)" gh issue comment 1 --body-file /tmp/b')
+        self.assertRule(3, 'GIT_COMMITTER_DATE=x git commit -m "$(date)"')
+
+    def test_3_15_descriptor_word_dropped(self):
+        """Reforge pass 1 S11 (fd half): `2>&1` before the program."""
+        self.assertIn("git commit -F <file>", self.assertRule(3, '2>&1 git commit -m "$(printf MARK)"'))
+        self.assertRule(3, '2>/dev/null gh issue comment 1 --repo o/r --body "$(cat f)"')
+
+    def test_3_16_escaped_substitution_in_arithmetic(self):
+        """Reforge pass 1 S12: an escaped `\\$(` inside `$(( ))` is literal."""
+        self.assertAllows('gh issue comment 1 --repo o/r --body "$((1+\\$(x)))"')
+        self.assertAllows('gh issue comment 1 --repo o/r --body "$((1+\\`x\\`))"')
 
 
 class CommentStrip(Base):
@@ -853,6 +950,11 @@ class Rule4Branches(Base):
 
     def test_4_6_m_without_value(self):
         self.assertAllows("git commit -m")
+
+    def test_4_8_end_of_options(self):
+        """Reforge pass 1 S15: after `--` a word is a pathspec, not `-m`."""
+        self.assertAllows('git commit -- "-mfirst\nsecond"')
+        self.assertAllows('git commit -- -m "a\nb"')
 
 
 class Rule5Branches(Base):
