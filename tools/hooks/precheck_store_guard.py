@@ -140,7 +140,10 @@ def _strip_data(command: str) -> str:
     if newline:
         for pattern in _HEREDOC_HEADERS:
             match = pattern.fullmatch(header)
-            if match and _plain_target(match, var):
+            # After a mktemp line only its own "$NAME" target is admitted, never
+            # a literal path (post-verdict check, cross-family).
+            if match and (not prefix or match.group("var") is not None) \
+                    and _plain_target(match, var):
                 tail = _heredoc_tail(rest, _delimiter(match), bool(match.group("dash")))
                 if tail is not None and not tail.strip():
                     return prefix + header
