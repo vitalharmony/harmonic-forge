@@ -204,6 +204,172 @@ class ScratchRepo(unittest.TestCase):
         return buffer.getvalue()
 
 
+class ForceProbeTests(ScratchRepo):
+    """harmonic-forge#1938: `--force-probe` runs a forced call's own checks
+    and stops at its first write, grant consume or panel print."""
+
+    REPORT = "preclose-check: force-probe: vitalharmony/hrse#1208 "
+
+    def main(self, *flags: str) -> tuple[object, str]:
+        argv = ["preclose_check.py", "--repo", "vitalharmony/hrse", "--issue", "1208",
+                "--base", "base", *flags]
+        buffer = io.StringIO()
+        with patch.object(sys, "argv", argv), contextlib.redirect_stdout(buffer), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                preclose.main()
+            except SystemExit as stop:
+                return stop.code, buffer.getvalue()
+        return None, buffer.getvalue()
+
+    def written(self) -> list[Path]:
+        store = preclose.receipt_dir()
+        return [p for p in store.rglob("*") if p.is_file() and not p.name.endswith(".lock")] \
+            if store.exists() else []
+
+    def test_plan_probe_stops_at_the_panel_print_without_force_grant(self) -> None:
+        self.commit("tools/x.py")
+        with patch.dict(sys.modules, {"force_grant": None}):  # importing it raises
+            for flags in (("--force",), ("--force", "--reforge")):
+                with self.subTest(flags=flags):
+                    code, out = self.main(*flags, "--force-probe")
+                    self.assertEqual(code, 0, out)
+                    mode = "reforge" if "--reforge" in flags else "plain"
+                    self.assertIn(self.REPORT + mode + ": plan would print a", out)
+                    self.assertNotIn("refuters:", out)
+        self.assertEqual(self.written(), [])
+
+    def test_complete_probe_stops_at_the_grant_consume(self) -> None:
+        self.commit("tools/x.py")
+        self.plan()
+        before = sorted(p.read_bytes() for p in self.written())
+        preclose.set_force_probe(True)
+        self.addCleanup(preclose.set_force_probe, False)
+        with patch.dict(sys.modules, {"force_grant": None}), \
+                self.assertRaisesRegex(preclose.ProbeStop, "would consume the FORCE plain grant"):
+            self.complete(force=True)
+        self.assertEqual(sorted(p.read_bytes() for p in self.written()), before)
+
+    def test_plan_probe_reports_a_refusal_after_the_grant_check(self) -> None:
+        code, out = self.main("--force", "--force-probe")  # HEAD == base: no diff
+        self.assertIn("changes nothing", str(code))
+        self.assertNotIn("force-probe:", out)
+
+    def test_probe_meets_the_imc_refusal_in_every_force_mode(self) -> None:
+        self.commit("tools/x.py")
+        with patch.object(preclose.imc_waiver, "waiver_receipt", return_value={"status": "recorded"}):
+            for flags in (("--force",), ("--force", "--reforge"),
+                          ("--complete", "--force", "--own-model", "claude-opus-5",
+                           "--findings", self.findings_file([]), "--not-triggered",
+                           "--threat-model", "good-faith"),
+                          ("--cluster-verdict", "PATCH", "--comment-url", "https://x/1", "--force")):
+                with self.subTest(flags=flags):
+                    code, _out = self.main(*flags, "--force-probe")
+                    self.assertIn("holds an IMC waiver receipt (R-0384)", str(code))
+
+    def cluster(self, covered: str | None) -> tuple[object, str]:
+        prior = {"mechanism_cluster": {"epoch": 0}}
+        with patch.object(preclose, "find_receipt", return_value=prior), \
+                patch.object(preclose, "fetch_issue_comment", return_value={"html_url": "https://x/1"}), \
+                patch.object(preclose, "write_receipt") as write, \
+                patch("force_grant.covered_head", return_value=covered):
+            result = self.main("--cluster-verdict", "PATCH", "--comment-url", "https://x/1",
+                               "--force", "--force-probe")
+        self.assertFalse(write.called)
+        return result
+
+    def test_cluster_probe_without_a_covered_head_refuses(self) -> None:
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        code, _out = self.cluster(None)
+        self.assertIn("no head for the grant to cover", str(code))
+
+    def test_cluster_probe_stops_at_the_grant_consume(self) -> None:
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        code, out = self.cluster("a" * 40)
+        self.assertEqual(code, 0, out)
+        self.assertIn(self.REPORT + "cluster: would consume the FORCE cluster grant here", out)
+
+    def test_usage_errors(self) -> None:
+        for flags in (("--force-probe",), ("--complete", "--force-probe"),
+                      ("--gate", "--findings", "x", "--force", "--force-probe"),
+                      ("--post-verdict", "--force", "--force-probe")):
+            with self.subTest(flags=flags):
+                code, _out = self.main(*flags)
+                self.assertEqual(code, 2)
+
+    def test_a_second_main_call_is_not_probing(self) -> None:
+        self.commit("tools/x.py")
+        self.main("--force", "--force-probe")
+        self.assertFalse(preclose.probing())
+        self.grant_force()
+        code, out = self.main("--force")
+        self.assertIn("refuters:", out)
+        self.assertNotIn("force-probe:", out)
+
+
+class RebaseProbeTests(unittest.TestCase):
+    """harmonic-forge#1938: `--rebase-verdict --force-probe` stops before its
+    sticky refusal record and before its receipt write."""
+
+    def run_probe(self, finding: str, hostile: bool):
+        args = argparse.Namespace(repo="vitalharmony/hrse", issue=1208, findings="f",
+                                  threat_model="hostile-author" if hostile else "good-faith",
+                                  main="origin/main", resolved_path=["a"], resolution_sha256="d",
+                                  envelope="e", own_model="m")
+        resolved = {"resolution_diff_sha256": "d", "replay_base": "b"}
+        names = {
+            "require_writable": None, "load_findings": [], "require_wellformed_anchors": None,
+            "require_sources": None, "registered_repo": "vitalharmony/hrse",
+            "_require_repo_and_head": "h" * 40, "_require_branch_head": None,
+            "find_receipt": {}, "local_change_identity": {"merge_base_sha": "b"},
+            "require_recorded_envelope": None, "require_bound_envelope": ("call", None),
+            "envelope_digest": "s", "refuse_reused_envelope": None,
+            "compute_provenance": preclose.PROVENANCE_TRIGGERED[0], "_brief_refusal": None,
+            "envelope_finding": finding, "_ledger_finding": None, "cross_family_ms": None,
+            "route_declares_hostile": False, "imc_refusal": None, "receipt_lock": None,
+            "_record_rebase_refusal": None, "write_receipt": None}
+        passes = {"ancestry_refusal": None, "rebase_reviewed_entry": {"sha": "p"},
+                  "entry_identity": {}, "close_refusal": None, "reviewed": {"sha": "p"},
+                  "force_head": None, "accepts_entry": False, "resolved_rebase": resolved,
+                  "recorded_hostile": False, "rebase_verdict_fields": {"rebase_verdict": {}}}
+        with contextlib.ExitStack() as stack:
+            mocks = {n: stack.enter_context(patch.object(preclose, n, return_value=v))
+                     for n, v in names.items()}
+            mocks["receipt_lock"].return_value = contextlib.nullcontext()
+            for n, v in passes.items():
+                stack.enter_context(patch.object(preclose.preclose_passes, n, return_value=v))
+            preclose.set_force_probe(True)
+            self.addCleanup(preclose.set_force_probe, False)
+            try:
+                preclose.rebase_verdict(args)
+            except (SystemExit, preclose.ProbeStop) as stop:
+                return stop, mocks
+        return None, mocks
+
+    def test_a_finding_raises_its_text_without_a_refusal_record(self) -> None:
+        stop, mocks = self.run_probe("one finding", hostile=False)
+        self.assertIsInstance(stop, SystemExit)
+        self.assertIn("one finding", str(stop.code))
+        self.assertFalse(mocks["_record_rebase_refusal"].called)
+        self.assertFalse(mocks["write_receipt"].called)
+
+    def test_a_non_hostile_issue_stops_before_the_receipt_write(self) -> None:
+        stop, mocks = self.run_probe("", hostile=False)
+        self.assertIsInstance(stop, preclose.ProbeStop)
+        self.assertIn("no FORCE grant needed", str(stop))
+        self.assertFalse(mocks["write_receipt"].called)
+
+    def test_a_hostile_issue_stops_at_the_grant_consume(self) -> None:
+        with patch.dict(sys.modules, {"force_grant": None}):
+            stop, mocks = self.run_probe("", hostile=True)
+        self.assertIsInstance(stop, preclose.ProbeStop)
+        self.assertIn("would consume the FORCE rebase grant here", str(stop))
+        self.assertTrue(mocks["imc_refusal"].called)
+        self.assertFalse(mocks["write_receipt"].called)
+
+
 class _Args:
     def __init__(self, **kwargs):
         self.allow_repo_mismatch = False  # harmonic-forge#704: complete() now shares plan()'s guard
