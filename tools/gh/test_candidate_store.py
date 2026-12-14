@@ -59,7 +59,8 @@ class RoundTripTests(unittest.TestCase):
 class HrseConftestAttributeTests(unittest.TestCase):
     def test_both_modules_keep_a_default_candidates_dir(self):
         # HRSE2's scripts/conftest.py patches both with raising=True (hrse#2903).
-        self.assertEqual(candidate_store.DEFAULT_CANDIDATES_DIR, deferral_store.REAL_CANDIDATES_DIR)
+        # Presence only: run_tests rebinds candidate_store's value to a temp dir.
+        self.assertTrue(hasattr(candidate_store, "DEFAULT_CANDIDATES_DIR"))
         self.assertTrue(hasattr(belt_candidates, "DEFAULT_CANDIDATES_DIR"))
 
 
