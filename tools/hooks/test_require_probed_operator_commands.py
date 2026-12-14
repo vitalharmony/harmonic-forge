@@ -777,28 +777,54 @@ class MalformedRecords(Decide):
 
 
 class CommandsRecordSelection(Decide):
-    """Post-verdict finding 4: the commands block is read from
-    `last_assistant_text`, as on main (c0446917); only directive blocks read
-    `turn_texts`."""
+    """harmonic-forge#1418 sticky-wicket PATCH: the commands block is read
+    from this turn's final main-thread text, `turn_texts`' last record (it
+    was `last_assistant_text` after #1639's finding 4), because the probes it
+    is checked against are this turn's."""
 
-    def test_the_commands_text_is_last_assistant_text(self):
+    def test_the_commands_text_is_the_turns_final_text(self):
         path = self.t.say("No actions here.")
-        with mock.patch.object(hook, "last_assistant_text", return_value=block("git status")):
+        with mock.patch.object(hook, "turn_texts",
+                               return_value=["No actions here.", block("git status")]):
             verdict, reason = self.decide(path)
         self.assertEqual(verdict, "block")
         self.assertIn("git status", reason)
 
-    def test_forty_tool_records_after_the_text_verdict_is_mains(self):
+    def test_forty_tool_records_after_the_text_still_read(self):
+        """The final text is found past the 40-record tail of
+        `last_assistant_text`, so its unprobed command still blocks."""
         self.t.say(block("git status"))
         for _ in range(40):
             self.t.bash("true")
-        self.assertEqual(self.decide(self.t.write()), ("allow", ""))
+        verdict, reason = self.decide(self.t.write())
+        self.assertEqual(verdict, "block")
+        self.assertIn("git status", reason)
 
-    def test_a_newest_sidechain_text_verdict_is_mains(self):
+    def test_a_newest_sidechain_text_is_not_the_commands_text(self):
         self.t.say("ok")
         self.t.entries.append({"type": "assistant", "isSidechain": True, "message": {
             "content": [{"type": "text", "text": block("git status")}]}})
-        self.assertEqual(self.decide(self.t.write())[0], "block")
+        self.assertEqual(self.decide(self.t.write())[0], "allow")
+
+    def tick_after_a_probed_commands_turn(self) -> Transcript:
+        """A prompt, a turn that probed its command and handed it over under
+        YOUR NEXT ACTIONS, then a belt tick record starting a new turn."""
+        line = "python3 tools/gh/preclose_check.py --gate F1418"
+        t = self.fresh()
+        t.entries = [{"type": "user", "message": {"content": "close F1417"}}]
+        t.bash(line)
+        t.say(block(line))
+        t.entries.append({"type": "user", "message": {
+            "content": "<task-notification>monitor event</task-notification>"}})
+        return t
+
+    def test_a_dot_tick_after_a_probed_commands_turn_allows(self):
+        t = self.tick_after_a_probed_commands_turn()
+        self.assertEqual(self.decide(t.say("·")), ("allow", ""))
+
+    def test_a_textless_tick_after_a_probed_commands_turn_allows(self):
+        t = self.tick_after_a_probed_commands_turn()
+        self.assertEqual(self.decide(t.write()), ("allow", ""))
 
     def test_a_shell_line_gets_no_directive_hint(self):
         self.assertNotIn("operator-directive",

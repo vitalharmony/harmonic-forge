@@ -22,6 +22,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import block_batch_stop as bbs  # noqa: E402
+import turn_question  # noqa: E402
 
 NOW = datetime(2026, 9, 7, 6, 0, tzinfo=timezone.utc)
 
@@ -223,6 +224,69 @@ class DecideTests(unittest.TestCase):
         _v, reason = bbs.decide(payload, {"F502": entry()}, NOW)
         self.assertIn("ASK IT", reason)
         self.assertIn("expire", reason)
+
+
+def _record(*blocks: dict) -> str:
+    return json.dumps({"type": "assistant", "message": {"content": list(blocks)}})
+
+
+QUESTION = _record({"type": "text", "text": "Should I merge F1418 now?"})
+WAKEUP = _record({"type": "tool_use", "id": "toolu_1", "name": "ScheduleWakeup",
+                  "input": {"delaySeconds": 1200}})
+DOT = _record({"type": "text", "text": "\u00b7"})
+
+
+def _jsonl(*records: str) -> str:
+    handle = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False,
+                                         encoding="utf-8")
+    handle.write("".join(r + "\n" for r in records))
+    handle.close()
+    return handle.name
+
+
+class NoopTickMarkerTests(unittest.TestCase):
+    """harmonic-forge#1418: a no-op tick ends with exactly `\u00b7`, which must
+    not hide an earlier unanswered question. `turn_question` has no test file
+    of its own; its detector's tests live in this one."""
+
+    def test_a_dot_record_after_a_question_returns_the_question(self) -> None:
+        self.assertEqual(
+            turn_question.last_assistant_text(Path(_jsonl(QUESTION, WAKEUP, DOT))),
+            "Should I merge F1418 now?")
+
+    def test_a_dot_only_transcript_reads_as_an_empty_one(self) -> None:
+        empty = turn_question.last_assistant_text(Path(_jsonl()))
+        self.assertEqual(empty, "")
+        self.assertEqual(turn_question.last_assistant_text(Path(_jsonl(DOT))), empty)
+        self.assertEqual(
+            turn_question.last_assistant_text(Path(_jsonl(_record(
+                {"type": "text", "text": " \u00b7\n"})))), empty)
+
+    def test_a_dot_string_content_record_is_skipped_too(self) -> None:
+        dot = json.dumps({"type": "assistant", "message": {"content": "\u00b7"}})
+        self.assertEqual(
+            turn_question.last_assistant_text(Path(_jsonl(QUESTION, dot))),
+            "Should I merge F1418 now?")
+
+    def test_only_the_bare_dot_is_skipped(self) -> None:
+        more = _record({"type": "text", "text": "\u00b7 more text"})
+        self.assertEqual(
+            turn_question.last_assistant_text(Path(_jsonl(QUESTION, more))),
+            "\u00b7 more text")
+
+    def _verdict(self, *records: str) -> str:
+        return bbs.decide({"transcript_path": _jsonl(*records)},
+                          {"F502": entry()}, NOW)[0]
+
+    def test_a_dot_tick_after_a_question_decides_as_a_textless_tick(self) -> None:
+        self.assertEqual(self._verdict(QUESTION, WAKEUP, DOT),
+                         self._verdict(QUESTION, WAKEUP))
+        self.assertEqual(self._verdict(QUESTION, WAKEUP, DOT), "allow")
+
+    def test_a_dot_tick_with_no_question_decides_as_a_textless_tick(self) -> None:
+        """The cross-family finding: textless allowed, `\u00b7` blocked."""
+        self.assertEqual(self._verdict(WAKEUP, DOT), self._verdict(WAKEUP))
+        self.assertEqual(self._verdict(WAKEUP, DOT), "allow")
 
 
 class NeverWedgeTests(unittest.TestCase):

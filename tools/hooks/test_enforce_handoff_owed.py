@@ -305,6 +305,35 @@ class F1031QuestionEndsTurn(_TempStore):
         self.assertEqual(verdict, "block")
 
 
+def _record(*blocks: dict) -> str:
+    return json.dumps({"type": "assistant", "message": {"content": list(blocks)}})
+
+
+QUESTION = _record({"type": "text", "text": "Should this be a parent epic?"})
+WAKEUP = _record({"type": "tool_use", "id": "toolu_1", "name": "ScheduleWakeup",
+                  "input": {"delaySeconds": 1200}})
+DOT = _record({"type": "text", "text": "\u00b7"})
+
+
+class F1418NoopTickMarker(_TempStore):
+    """harmonic-forge#1418: a `\u00b7`-only turn decides as a textless turn."""
+
+    def _verdict(self, *records: str) -> str:
+        handoff_owed.record(REPO, 1418, "u", key="s")
+        path = Path(self._tmp.name) / "t.jsonl"
+        path.write_text("".join(r + "\n" for r in records), encoding="utf-8")
+        return hook.decide({"session_id": "s", "transcript_path": str(path)})[0]
+
+    def test_a_dot_tick_after_a_question_decides_as_a_textless_tick(self):
+        self.assertEqual(self._verdict(QUESTION, WAKEUP, DOT),
+                         self._verdict(QUESTION, WAKEUP))
+        self.assertEqual(self._verdict(QUESTION, WAKEUP, DOT), "allow")
+
+    def test_a_dot_tick_with_no_question_decides_as_a_textless_tick(self):
+        self.assertEqual(self._verdict(WAKEUP, DOT), self._verdict(WAKEUP))
+        self.assertEqual(self._verdict(WAKEUP, DOT), "block")
+
+
 class AC6PositiveSignalOnly(_TempStore):
     def test_an_issue_created_by_another_route_produces_no_obligation(self):
         """The obligation exists only because `gh_issue.py` wrote it. This

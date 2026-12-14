@@ -72,13 +72,18 @@ are validated in every main-thread assistant text record of the turn
 a question turn too. An error while checking them, `SystemExit` included,
 refuses the block; only `KeyboardInterrupt` propagates.
 
-Which records are read (post-verdict fixes, harmonic-forge#1639): the
-`operator-commands` block is read from `turn_question.last_assistant_text`,
-exactly as on main before this issue. Directive blocks are read from
-`turn_texts`: every main-thread text record of this turn, walked back within
-`scan_turn`'s byte bound, skipping subagent (`isSidechain`) records and
-stopping at the turn's start, so a previous turn's directive is never
-re-read. Residual: a text record beyond the byte bound is not read.
+Which records are read (post-verdict fixes, harmonic-forge#1639): directive
+blocks are read from `turn_texts`: every main-thread text record of this
+turn, walked back within `scan_turn`'s byte bound, skipping subagent
+(`isSidechain`) records and stopping at the turn's start, so a previous
+turn's directive is never re-read. Residual: a text record beyond the byte
+bound is not read. The `operator-commands` block is read from this turn's
+final main-thread text, `turn_texts`' last record (harmonic-forge#1418
+sticky-wicket PATCH), not from the cross-turn `turn_question.
+last_assistant_text`: its probes cover only this turn, so a turn with no text
+of its own, or a no-op tick ending at `·`, has no commands block to check and
+never re-reads the previous turn's probed one. This clears #1639's accepted
+textless-turn residual (one false "no Bash call this turn" block).
 
 Accepted residuals: the dry run binds the handing session's `session_id`,
 `LANE` and `CLAUDE_CODE_ENTRYPOINT`, and state as it is when the turn ends.
@@ -111,7 +116,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tier_model_stop_backstop as backstop  # noqa: E402
 from tier_model_stop_backstop import scan_turn  # noqa: E402
-from turn_question import asks_a_question, last_assistant_text  # noqa: E402
+from turn_question import asks_a_question  # noqa: E402
 
 PROBE_SUFFIXES = (" --help", " --dry-run")
 _ACTIONS_RE = re.compile(r"YOUR NEXT ACTIONS", re.I)
@@ -581,8 +586,10 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
     transcript = payload.get("transcript_path") or ""
     if not transcript:
         return "allow", ""
-    text = last_assistant_text(Path(transcript))
     texts = turn_texts(transcript)
+    # harmonic-forge#1418: the commands block is this turn's own final text,
+    # as its probes are this turn's; a textless or `·` turn has none.
+    text = texts[-1] if texts else ""
     directives = directive_problems(texts, payload.get("session_id"),
                                     os.environ.get("LANE"))
     # harmonic-forge#1904: before the early returns, so prose is checked too.

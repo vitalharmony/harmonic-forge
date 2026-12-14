@@ -446,6 +446,27 @@ class Stop(Base):
             {"type": "text", "text": "Should I post the rework now?"}]}}) + "\n")
         self.assertEqual(hold.stop_decide(self.stop(transcript_path=str(transcript)))[0], "allow")
 
+    def _tick_verdict(self, *records):
+        """harmonic-forge#1418: Stop verdict for a transcript of these records."""
+        transcript = self.tmp / "t.jsonl"
+        transcript.write_text("".join(json.dumps({"type": "assistant", "message": {
+            "content": [r]}}) + "\n" for r in records), encoding="utf-8")
+        return hold.stop_decide(self.stop(transcript_path=str(transcript)))[0]
+
+    def test_a_dot_tick_decides_as_a_textless_tick(self):
+        """harmonic-forge#1418: a `\u00b7`-only turn neither hides an earlier
+        question nor differs from a textless turn."""
+        owed.record("F9", "handoff", session=SESSION)
+        question = {"type": "text", "text": "Should I post the rework now?"}
+        wakeup = {"type": "tool_use", "id": "toolu_1", "name": "ScheduleWakeup",
+                  "input": {"delaySeconds": 1200}}
+        dot = {"type": "text", "text": "\u00b7"}
+        self.assertEqual(self._tick_verdict(question, wakeup, dot),
+                         self._tick_verdict(question, wakeup))
+        self.assertEqual(self._tick_verdict(question, wakeup, dot), "allow")
+        self.assertEqual(self._tick_verdict(wakeup, dot), self._tick_verdict(wakeup))
+        self.assertEqual(self._tick_verdict(wakeup, dot), "block")
+
     def test_the_latest_marker_wins(self):
         owed.record("F9", "close", session=SESSION)
         owed.record("F9", "handoff", session=SESSION)

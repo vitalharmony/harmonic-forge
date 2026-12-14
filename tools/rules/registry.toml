@@ -2784,8 +2784,8 @@ hooks = []
 id = "R-0409"
 file = "rules/lane-shorthand.md"
 anchor = "mid-turn-messages-queue-is-the-default-now-interrupts"
-statement = "A belt or suspenders tick with nothing owed to this lane produces no text. An owed relay is named once, never on every tick."
-text_sha = "3138f587bc8fc53b"
+statement = "A belt or suspenders tick with nothing owed to this lane ends with the final message exactly `·`, after `ScheduleWakeup` on a loop tick. An owed relay is named once, never on every tick."
+text_sha = "0fbd0258f8df9ad9"
 hooks = []
 
 [[rule]]

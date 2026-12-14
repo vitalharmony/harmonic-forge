@@ -336,3 +336,14 @@ BLOCKED, a sticky-wicket trigger, Lane 2's completion and blocked, deferral-trig
 by the belt, and its comment-watch sentence says Lane 1 handles every owed kind its queue does not
 carry. EOQ behavior a lane applies to a belt line the moment it arrives, so it stays always-loaded.
 """
+
+[[increase]]
+date = "2026-12-13"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 503
+why = """
+Cumulative since the last baseline: 440 (entry above) plus harmonic-forge#1418 (63): R-0409 names
+the one no-op ending, the final message exactly `·` (after `ScheduleWakeup` on a loop tick), in
+place of "produces no text", because Claude Code re-prompts a turn that ends with no text. A lane
+applies it on every belt event before consulting any file, so it stays always-loaded.
+"""

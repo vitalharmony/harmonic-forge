@@ -381,12 +381,19 @@ class TestTickOutputSilence(unittest.TestCase):
         text = SKILL.read_text(encoding="utf-8")
         for phrase in (
             "## Tick output — silence is the default",
-            "**Nothing is owed to this lane → no text at all.**",
+            "**Nothing is owed to this lane → the final message is exactly `·`.**",
+            "A loop tick calls `ScheduleWakeup` with `noop: true` first and writes `·` after its result",
+            "**A no-op writes no text other than `·` and makes no tool call the rules do not require**",
+            "Claude Code re-prompts a turn that ends with no text, so `·` is that floor, not a report.",
             "**Another lane's event is not this lane's news.**",
             "**Speak only when this lane acted, or needs the operator.**",
             "Never relay, restate, or announce another lane's post to the operator.",
         ):
             self.assertIn(phrase, text)
+        # harmonic-forge#1418: an ending with no text is re-prompted by Claude
+        # Code, so the old no-text endings must not survive anywhere in the skill.
+        for stale in ("simply end the turn", "no text at all"):
+            self.assertNotIn(stale, text)
 
     def test_tick_commands_run_as_separate_calls(self):
         """harmonic-forge#1929 AC3: step 5 runs each tick command as its own call."""
