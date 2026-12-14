@@ -228,7 +228,7 @@ class BeltSkillMatchesCanonicalTableTests(unittest.TestCase):
         sys.path.insert(0, str(_BELT_PLAN.parent))
         import belt_plan  # noqa: PLC0415
         skill = _SKILL_MD.read_text(encoding="utf-8")
-        for script in re.findall(r"/(\w+\.py)", belt_plan.TICK_COMMAND):
+        for script in re.findall(r"/(\w+\.py)", " ".join(belt_plan.TICK_COMMANDS)):
             self.assertIn(f"`{script}", skill)
         self.assertIn("A `tmp-sweep: removed N` line is housekeeping, not owed work: "
                       "the tick still ends silently.", skill)

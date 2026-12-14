@@ -388,6 +388,12 @@ class TestTickOutputSilence(unittest.TestCase):
         ):
             self.assertIn(phrase, text)
 
+    def test_tick_commands_run_as_separate_calls(self):
+        """harmonic-forge#1929 AC3: step 5 runs each tick command as its own call."""
+        self.assertIn("Each tick command runs as its own Bash call, in the order printed, "
+                      "and a failure in one does not skip the rest (harmonic-forge#1929).",
+                      SKILL.read_text(encoding="utf-8"))
+
 
 
 class TestPluginMonitorFallback(unittest.TestCase):
