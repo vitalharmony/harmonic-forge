@@ -175,3 +175,10 @@
 "feedback_no_hard_wrapped_email_lines.md" = "operator email practice (Gmail drafts as body_format=html, since Gmail hard-wraps text/plain on send); recurred twice (2026-09-28, 2026-10-09) on outreach drafts, operator-personal, no lane-protocol home; a PreToolUse hook on the Gmail draft tool is the escalation if it recurs a third time"
 "feedback_no_kill_commands_for_operator_on_tablet.md" = "operator device context (works from a tablet, cannot run kill); the general half, stopping own stuck jobs with TaskStop, follows from R-0428/R-0411's never-relay-a-command stance"
 "feedback_release_close_version_checks.md" = "HRSE2 minor-release close checklist the operator asked for after the 2.8.0 badge incident (one bump, --no-bump deploy, badge check); a procedure for HRSE2's release runbook, not a forge predicate"
+
+# --- harmonic-forge#1930 Q13 (2026-12-13 operator ruling "drop them") ---
+# Dropped from the #1930 batch per the sticky-wicket fallback; each memory stays at full text.
+"feedback_stated_start_time_is_a_start_gate.md" = "dropped from harmonic-forge#1930 (Q13); refile separately"
+"feedback_report_why_ae_is_pending.md" = "dropped from harmonic-forge#1930 (Q13); refile separately"
+"feedback_finish_existing_issues_before_new_work.md" = "dropped from harmonic-forge#1930 (Q13); refile separately"
+"feedback_release_work_carries_release_milestone.md" = "dropped from harmonic-forge#1930 (Q13); refile separately"

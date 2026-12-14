@@ -996,6 +996,3 @@ New bugs and features are tracked as GitHub Issues on the project's repo, not
 appended to a local backlog file. Close issues directly on GitHub when work
 completes and is verified.
 <!-- /R-0059 -->
-<!-- R-0459 -->
-An issue whose work belongs to the current release carries that release's milestone, open or closed, filed mid-release included (such as a CI-red fix); a status read that finds one unmilestoned sets it and says so in one line, and Lane 3 reports it to Lane 1 instead (R-0173).
-<!-- /R-0459 -->
