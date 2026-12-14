@@ -68,7 +68,11 @@ _RG_PRE = re.compile(r"(?:^|\s)--pre(?:-glob)?(?:=|\s|$)")
 
 # harmonic-forge#1666: the four anchored data-write shapes. Each header is
 # matched with fullmatch against a whole line, never searched.
-_TARGET = r"(?P<target>[\w./~-]+)"
+_TARGET = r"""(?P<target>[\w./~-]+|"\$(?P<var>[A-Za-z_]\w*)")"""
+# Operator ruling 2026-12-14 (Q4, AC1 amended): the advisory agents' mandated
+# write, `out="$(mktemp "<plain path>")"` then a heredoc header whose target is
+# `"$out"`. This exact first line is kept and inspected in full.
+_MKTEMP_LINE = re.compile(r'(?P<name>[A-Za-z_]\w*)="\$\(mktemp "(?P<target>[\w./~-]+)"\)"')
 _DELIM = r"""(?:'(?P<d1>\w+)'|"(?P<d2>\w+)"|\\(?P<d3>\w+))"""
 _DEV_NULL = r"(?:[ \t]+>[ \t]*/dev/null)?"
 _HEREDOC_HEADERS = (
@@ -94,7 +98,11 @@ def _delimiter(match: re.Match) -> str:
     return match.group("d1") or match.group("d2") or match.group("d3")
 
 
-def _plain_target(match: re.Match) -> bool:
+def _plain_target(match: re.Match, var: str | None = None) -> bool:
+    """A literal path that names no store, or `"$NAME"` naming the variable the
+    command's own mktemp first line just set; any other variable refuses."""
+    if "var" in match.groupdict() and match.group("var") is not None:
+        return match.group("var") == var
     return not _STORE_PATH.search(match.group("target"))
 
 
@@ -120,21 +128,29 @@ def _strip_data(command: str) -> str:
     """`command` with its data removed when the whole command is one of the
     four data-write shapes; otherwise `command` unchanged (inspected in full)."""
     whole = command.strip(" \t\n")
+    prefix, var = "", None
+    first, newline, remainder = whole.partition("\n")
+    mktemp = _MKTEMP_LINE.fullmatch(first) if newline else None
+    if mktemp and _plain_target(mktemp):
+        prefix, var = first + "\n", mktemp.group("name")
+        whole = remainder.strip(" \t\n")
     header, newline, rest = whole.partition("\n")
     # A CRLF delimiter line (`EOF\r`, cross-family, preclose pass 1) starts
     # with the delimiter without equaling it, so _heredoc_tail refuses it.
     if newline:
         for pattern in _HEREDOC_HEADERS:
             match = pattern.fullmatch(header)
-            if match and _plain_target(match):
+            if match and _plain_target(match, var):
                 tail = _heredoc_tail(rest, _delimiter(match), bool(match.group("dash")))
                 if tail is not None and not tail.strip():
-                    return header
-        match = _COMMIT_HEREDOC_HEADER.fullmatch(header)
+                    return prefix + header
+        match = _COMMIT_HEREDOC_HEADER.fullmatch(header) if not prefix else None
         if match:
             tail = _heredoc_tail(rest, _delimiter(match), False)
             if tail is not None and tail.strip() == ')"':
                 return header
+    if prefix:
+        return command  # the mktemp line admits only the heredoc shape (a)
     match = _PRINT_SHAPE.fullmatch(whole)
     # A quoted word that starts with `-` is still an option once bash removes
     # the quotes: `printf '-v' 'a[$(...)]'` evaluates its subscript (preclose

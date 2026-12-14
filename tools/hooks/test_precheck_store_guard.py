@@ -74,6 +74,29 @@ class Guard(unittest.TestCase):
         for command in cases:
             self.assertIsNone(bash(command), command)
 
+    # Operator ruling 2026-12-14 (Q4, AC1 amended): the advisory agents' mandated
+    # write (agents/pitch-inspection.md:261-264), verbatim shape.
+    MKTEMP = ('out="$(mktemp "/tmp/x/advisory-pitch-inspector-XXXXXX.md")"\n'
+              "cat <<'EOF' > \"$out\"\nThe gate_receipt module can record; the store is "
+              f"{STORE}/.\nEOF")
+
+    def test_advisory_mktemp_write_allowed(self) -> None:
+        self.assertIsNone(bash(self.MKTEMP))
+        self.assertIsNone(bash(self.MKTEMP.replace("out", "f1", 2)))
+
+    def test_advisory_mktemp_variants_denied(self) -> None:
+        cases = (
+            self.MKTEMP.replace('> "$out"', '> "$other"'),           # a different variable
+            self.MKTEMP.replace('> "$out"', "> $out"),               # unquoted
+            self.MKTEMP.replace("/tmp/x", STORE),                    # a store path in mktemp
+            self.MKTEMP + "\npython3 -c 'import gate_receipt; gate_receipt.record(1)'",
+            self.MKTEMP.replace('mktemp "', 'mktemp -p "'),          # any other mktemp form
+            self.MKTEMP.replace("cat <<'EOF' > \"$out\"",            # only shape (a) follows it
+                                "printf 'gate_receipt record' > \"$out\"").rsplit("\n", 2)[0],
+        )
+        for command in cases:
+            self.assertIsNotNone(bash(command), repr(command))
+
     def test_description_is_not_inspected(self) -> None:
         payload = {"tool_name": "Bash", "tool_input": {
             "command": "wc -l tools/precheck/gate_receipt.py",
