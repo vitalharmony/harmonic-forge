@@ -2942,6 +2942,19 @@ def cycle_is_quiet(
     return True
 
 
+def _failed_repo_drops(repo: str, issue: int, checked: set[int], retired: set[int],
+                       recorded_only: bool) -> bool:
+    """On a repo whose fetch failed this cycle, whether an unread issue leaves the
+    queue (harmonic-forge#1834, #1848): retired this cycle; checked, by this
+    cycle's own terminal read only; unchecked, on a recorded-only belt or a live
+    closed mark. One rule for the in-process carry-forward and the persisted pass."""
+    if issue in retired:
+        return True
+    if issue in checked:
+        return _READ_STATE.get((repo, issue)) in _TERMINAL_STATES
+    return recorded_only or belt_candidates.closed_marked(repo, issue)
+
+
 def _offer_superseded(repo: str, issue: int, entry: dict | None, lane: str,
                       now: "dt.datetime | None" = None) -> bool:
     """Whether the local candidate store already shows this offer stale
@@ -3071,11 +3084,7 @@ def queue_cycle(
             for issue, marker in unread.items():
                 if issue in retired:
                     continue
-                if ((issue in checked  # `checked` is a set here (:3041)
-                        and _READ_STATE.get((repo, issue)) in _TERMINAL_STATES)
-                        or (issue not in checked
-                            and (recorded_only
-                                 or belt_candidates.closed_marked(repo, issue)))):
+                if _failed_repo_drops(repo, issue, checked, retired, recorded_only):
                     # harmonic-forge#1834: mirrors the success branch item by item;
                     # retired_pairs makes the retraction pass emit its line, since
                     # this repo is not in ok_repos. A checked issue is decided by this
@@ -3189,15 +3198,22 @@ def queue_cycle(
         for key in offers.keys():
             if key in queue:
                 continue
-            if key in read_pairs:
-                retract.add(key)
-                continue
-            # harmonic-forge#1141/#1848: store-superseded retracts; on a failed repo only unchecked (#1834).
-            if ((key[0] in ok_repos or key not in candidate_pairs)
-                    and _offer_superseded(key[0], key[1], offers.get(key), lane)):
+            if key in read_pairs or key in retired_pairs:
                 retract.add(key)
                 continue
             if key[0] not in ok_repos:
+                # harmonic-forge#1848: the in-process failed branch's own rule
+                # (#1834), plus #1141's store supersession for an unchecked key.
+                repo_checked = {n for r, n in candidate_pairs if r == key[0]}
+                if (_failed_repo_drops(key[0], key[1], repo_checked, set(),
+                                       recorded_only)
+                        or (key[1] not in repo_checked
+                            and _offer_superseded(key[0], key[1], offers.get(key), lane))):
+                    retract.add(key)
+                continue
+            if _offer_superseded(key[0], key[1], offers.get(key), lane):
+                # harmonic-forge#1141: superseded in the local store.
+                retract.add(key)
                 continue
             if recorded_only or key in checked_pairs:
                 retract.add(key)

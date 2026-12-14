@@ -5388,15 +5388,87 @@ class OfferStateTest(unittest.TestCase):
         self.assertIsNotNone(watch_lane_posts.OfferState(self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
 
     def test_1848_unsuperseded_offer_kept_on_failed_repo(self):
-        for recorded_only in (False, True):
-            with self.subTest(recorded_only=recorded_only):
+        """AC2: not superseded, not read, not on a recorded-only belt: kept, no line."""
+        lines = self._offer_then_failed_repo(
+            self._store(kind="discussion", posted_at=self._iso(self.T0 - 60)))
+        self.assertEqual(lines, [])
+        self.assertIsNotNone(watch_lane_posts.OfferState(
+            self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
+
+    def test_1848_unchecked_offer_retracts_on_failed_repo_recorded_only(self):
+        """Sticky-wicket latent 3: on a recorded-only belt an unchecked issue's absence is
+        decisive, as in the in-process failed branch (#1834), so a restart retracts it too."""
+        lines = self._offer_then_failed_repo(
+            self._store(kind="discussion", posted_at=self._iso(self.T0 - 60)),
+            recorded_only=True)
+        self.assertEqual(lines, [f"{self.REPO}#1530 left-queue-for-l3"])
+        self.assertIsNone(watch_lane_posts.OfferState(
+            self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
+
+    def _failed_repo_cycle(self, *, last_queue, checked, read, closed_mark, recorded_only):
+        """Offer 1530 from an earlier cycle, then run a cycle in which sibling 1531's
+        fetch fails (the repo leaves ok_repos) and 1530 reads as `read`."""
+        seed, _, _ = self._cycle({1530: [{"id": 11, "body": self.BODY}]}, now_ts=self.T0)
+        offers = watch_lane_posts.OfferState(self.path, now=self.T0 + 1800)
+        mark = (dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                if closed_mark else None)
+        state = {"failed": ("open", set()), "closed": ("closed", set()),
+                 "missing": ("missing", None)}[read]
+        meta = lambda repo, issue: state if issue == 1530 else ("open", set())
+        pairs = {(self.REPO, 1531)} | ({(self.REPO, 1530)} if checked else set())
+        with self._store(kind="ready-for-l3", posted_at=self._iso(self.T0 - 60), closed_at=mark), \
+                patch("watch_lane_posts._issue_meta", side_effect=meta), \
+                patch("watch_lane_posts._fetch_all_comments", return_value=None), \
+                patch("watch_lane_posts._retire_imc"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            _, lines, ok = watch_lane_posts.queue_cycle(
+                [self.REPO], "l3", dict(seed) if last_queue else {}, "t",
+                candidate_pairs=pairs, recorded_only=recorded_only, offers=offers,
+                session=self.SESSION, now_ts=self.T0 + 1800)
+        self.assertNotIn(self.REPO, ok)
+        with contextlib.redirect_stdout(io.StringIO()):
+            watch_lane_posts.deliver_queue_lines(lines, offers)
+        return f"{self.REPO}#1530 left-queue-for-l3" in lines
+
+    def test_1848_restart_matches_in_process_on_failed_repo(self):
+        """Sticky-wicket parity: after a restart the persisted-offer pass makes the
+        in-process failed branch's keep-or-retract call for every kind of key."""
+        rows = [(checked, read, mark, rec)
+                for checked, reads in ((True, ("failed", "closed", "missing")), (False, ("failed",)))
+                for read in reads for mark in (False, True) for rec in (False, True)]
+        for checked, read, mark, rec in rows:
+            with self.subTest(checked=checked, read=read, closed_mark=mark, recorded_only=rec):
+                kw = dict(checked=checked, read=read, closed_mark=mark, recorded_only=rec)
                 self.path.unlink(missing_ok=True)
-                lines = self._offer_then_failed_repo(
-                    self._store(kind="discussion", posted_at=self._iso(self.T0 - 60)),
-                    recorded_only=recorded_only)
-                self.assertEqual(lines, [])
-                self.assertIsNotNone(watch_lane_posts.OfferState(
-                    self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
+                in_process = self._failed_repo_cycle(last_queue=True, **kw)
+                self.path.unlink(missing_ok=True)
+                restart = self._failed_repo_cycle(last_queue=False, **kw)
+                self.assertEqual(restart, in_process)
+
+    def test_1848_restart_checked_closed_read_retracts_on_failed_repo(self):
+        """Preclose pass 2: checked 1530 reads closed while sibling 1531's fetch fails."""
+        self.assertTrue(self._failed_repo_cycle(
+            last_queue=False, checked=True, read="closed", closed_mark=True, recorded_only=False))
+        self.assertIsNone(watch_lane_posts.OfferState(
+            self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
+
+    def test_1848_retired_offer_retracts_on_failed_repo(self):
+        """Sticky-wicket latent 4: an issue retired this cycle (a discharged deferral)
+        retracts after a restart even though its repo's fetch failed."""
+        self._cycle({1530: [{"id": 11, "body": self.BODY}]}, now_ts=self.T0)
+        offers = watch_lane_posts.OfferState(self.path, now=self.T0 + 1800)
+
+        def fake_discover(repo, lane, checked, read_at, *, retired_out=None, **_):
+            retired_out.add(1530)
+            return {}, False
+
+        with patch("watch_lane_posts.discover_queue", side_effect=fake_discover), \
+                contextlib.redirect_stderr(io.StringIO()):
+            _, lines, ok = watch_lane_posts.queue_cycle(
+                [self.REPO], "l3", {}, "t", candidate_pairs={(self.REPO, 1530)},
+                offers=offers, session=self.SESSION, now_ts=self.T0 + 1800)
+        self.assertNotIn(self.REPO, ok)
+        self.assertEqual(lines, [f"{self.REPO}#1530 left-queue-for-l3"])
 
     def test_1015_same_process_poll_not_counted_new_process_counted(self):
         c = {1530: [{"id": 11, "body": self.BODY}]}
