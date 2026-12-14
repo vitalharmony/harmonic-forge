@@ -294,7 +294,7 @@ flag "--all" help="No caps (default: 40 entries / 6000 chars)"
 flag "--out <path>" help="Write to this file instead of stdout"
 '''
 run = """
-python3 tools/transaction-log/transaction_log.py --project-root . --boundary recent:30 ${usage_all:+--all} ${usage_out:+--out "$usage_out"}
+python3 tools/transaction-log/transaction_log.py --project-root . --boundary version-minor:. ${usage_all:+--all} ${usage_out:+--out "$usage_out"}
 """
 
 [tasks.gh-new-issue]
