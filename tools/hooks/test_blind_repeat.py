@@ -124,6 +124,87 @@ class Flaky(Base):
         self.assertIsNotNone(self.refused("mise run check && echo ok"))
 
 
+class RemoteFix(Base):
+    """harmonic-forge#1750: a failure that declares a GitHub-state fix earns one rerun."""
+
+    CMD = "python3 tools/gh/l1_post.py --issue 1 --kind handoff --dry-run"
+
+    def error(self, after=""):
+        return ("Exit code 1\n[l1-post] x has no board Theme set\n"
+                "  python3 ~/harmonic-forge/tools/gh/board_fields.py set ...\n"
+                + R.REMOTE_FIX_MARKER + after)
+
+    def test_a_remote_fix_failure_allows_one_identical_rerun(self):  # (a), AC1
+        self.record_failure(self.CMD, error=self.error())
+        self.assertIsNone(self.refused(self.CMD))
+
+    def test_output_after_the_marker_still_counts(self):  # (a) variant, pitch change 3
+        self.record_failure(self.CMD, error=self.error(after="\nmore output\n"))
+        self.assertIsNone(self.refused(self.CMD))
+
+    def test_stderr_response_carries_the_marker(self):
+        self.record_failure(self.CMD, tool_response={"stderr": self.error()})
+        self.assertIsNone(self.refused(self.CMD))
+
+    def test_a_second_remote_failure_refuses(self):  # (b), AC2
+        self.record_failure(self.CMD, error=self.error())
+        self.record_failure(self.CMD, error=self.error())
+        self.assertIsNotNone(self.refused(self.CMD))
+
+    def test_the_rerun_bound_does_not_slide(self):  # (b2), pitch change 1
+        t0 = time.time()
+        R.record(self.payload(self.CMD, error=self.error()), now=t0)
+        R.record(self.payload(self.CMD, error=self.error()), now=t0 + 20)
+        self.assertIsNotNone(R.refusal(self.payload(self.CMD), now=t0 + R.TTL_SECONDS + 1))
+
+    def test_remote_and_flaky_never_stack(self):  # (c), AC2
+        self.record_failure("mise run check", error=self.error())
+        self.assertIsNone(self.refused("mise run check"))
+        self.record_failure("mise run check", error=self.error())
+        self.assertIsNotNone(self.refused("mise run check"))
+
+    def test_the_marker_in_the_command_text_grants_nothing(self):  # (d), AC3
+        command = f"echo '{R.REMOTE_FIX_MARKER}'; false"
+        self.record_failure(command, error="Exit code 1")
+        self.assertIsNotNone(self.refused(command))
+
+    def test_a_marker_mid_line_grants_nothing(self):  # (e), AC3
+        self.record_failure(self.CMD, error="Exit code 1\nsee " + R.REMOTE_FIX_MARKER)
+        self.assertIsNotNone(self.refused(self.CMD))
+
+    def test_a_dry_run_without_the_marker_is_refused(self):  # (f), AC3
+        self.record_failure(self.CMD, error="Exit code 1\n[l1-post] body is wrong")
+        self.assertIsNotNone(self.refused(self.CMD))
+
+    def test_a_missing_or_malformed_remote_field_grants_nothing(self):  # (g)
+        for value in (None, "yes", 1):
+            with self.subTest(value=value):
+                path = R.session_file(SESSION)
+                if path.exists():
+                    path.unlink()
+                self.record_failure(self.CMD, error=self.error())
+                (record,) = [json.loads(line) for line in path.read_text().splitlines()]
+                if value is None:
+                    record.pop("remote")
+                else:
+                    record["remote"] = value
+                path.write_text(json.dumps(record) + "\n")
+                self.assertIsNotNone(self.refused(self.CMD))
+
+    def test_a_non_string_error_records_remote_false(self):  # (j), AC5
+        self.assertFalse(R._declares_remote_fix({"error": 3, "tool_response": None}))
+        self.record_failure(self.CMD, error=["not", "a", "string"])
+        (record,) = [json.loads(line) for line in R.session_file(SESSION).read_text().splitlines()]
+        self.assertIs(record["remote"], False)
+        self.assertIsNotNone(self.refused(self.CMD))
+
+    def test_a_fault_reading_the_marker_records_remote_false(self):  # (j), kill check
+        class Exploding(dict):
+            def get(self, *a, **k):
+                raise RuntimeError("boom")
+        self.assertFalse(R._declares_remote_fix(Exploding()))
+
+
 class FailOpen(Base):
     def test_outside_a_repo_is_neither_recorded_nor_refused(self):
         outside = self.root / "plain"

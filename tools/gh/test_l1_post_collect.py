@@ -45,6 +45,32 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(str(caught.exception),
                          "[l1-post] 2 problems:\n1. a is wrong\n2. c is wrong")
 
+    # harmonic-forge#1750 AC4 (h): the remote-fix marker through _collect.
+    def test_one_remote_failure_re_raises_byte_identically(self):
+        with self.assertRaises(SystemExit) as direct:
+            l1_post.fail_remote("board unset")
+        with self.assertRaises(SystemExit) as collected:
+            l1_post._collect([lambda: None, lambda: l1_post.fail_remote("board unset")])
+        self.assertEqual(str(collected.exception), str(direct.exception))
+        self.assertEqual(str(collected.exception).splitlines()[-1], l1_post.REMOTE_FIX_MARKER)
+
+    def test_two_remote_failures_carry_one_marker_last(self):
+        with self.assertRaises(SystemExit) as caught:
+            l1_post._collect([lambda: l1_post.fail_remote("board unset"),
+                              lambda: l1_post.fail_remote("milestone unset")])
+        message = str(caught.exception)
+        self.assertEqual(message, "[l1-post] 2 problems:\n1. board unset\n2. milestone unset\n"
+                         + l1_post.REMOTE_FIX_MARKER)
+        self.assertEqual(message.count(l1_post.REMOTE_FIX_MARKER), 1)
+
+    def test_a_remote_and_a_local_failure_carry_no_marker(self):
+        with self.assertRaises(SystemExit) as caught:
+            l1_post._collect([lambda: l1_post.fail_remote("board unset"),
+                              lambda: l1_post.fail("body is wrong")])
+        message = str(caught.exception)
+        self.assertNotIn(l1_post.REMOTE_FIX_MARKER, message)
+        self.assertEqual(message, "[l1-post] 2 problems:\n1. board unset\n2. body is wrong")
+
     def test_an_unrelated_exception_propagates(self):
         with self.assertRaises(ValueError):
             l1_post._collect([lambda: l1_post.fail("x"), lambda: (_ for _ in ()).throw(ValueError("y"))])

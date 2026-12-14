@@ -626,6 +626,19 @@ class EstimateGateTests(unittest.TestCase):
         self.assertIn("field list", str(raised.exception))
         read_call.assert_not_called()
 
+    def test_the_unset_refusal_ends_with_the_remote_fix_marker(self) -> None:
+        """harmonic-forge#1750 AC4 (i): the fix is a board write, so the
+        refusal's last line is the blind-repeat marker; a read failure's is not."""
+        with self.assertRaises(SystemExit) as raised:
+            self._gate({"Tier": None, "Theme": "Ops", "Venture": "CymaGraph"})
+        self.assertEqual(str(raised.exception).splitlines()[-1], post.REMOTE_FIX_MARKER)
+        with patch.object(post, "resolve_project_board", return_value=("vitalharmony", "1")), \
+             patch.object(post, "run", return_value=SimpleNamespace(
+                 returncode=1, stdout="", stderr="rate limited")):
+            with self.assertRaises(SystemExit) as read_failure:
+                post.validate_board_fields_set("vitalharmony/hrse", 627)
+        self.assertNotIn(post.REMOTE_FIX_MARKER, str(read_failure.exception))
+
     def test_board_field_names_parses_the_live_list(self) -> None:
         payload = json.dumps({"fields": [{"name": "Tier"}, {"name": "Theme"}]})
         with patch.object(post, "run", return_value=SimpleNamespace(
@@ -1032,6 +1045,21 @@ class MilestoneGateTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught:
                 post.repo_milestone_titles("vitalharmony/hrse")
         self.assertIn("cannot read milestones", str(caught.exception))
+        self.assertNotIn(post.REMOTE_FIX_MARKER, str(caught.exception))
+
+    def test_the_unset_refusal_ends_with_the_remote_fix_marker(self):
+        """harmonic-forge#1750 AC4 (i)."""
+        with patch.object(post, "repo_milestone_titles", return_value=["2.7", "Later"]), \
+             patch.object(post, "issue_milestone_title", return_value=None):
+            with self.assertRaises(SystemExit) as caught:
+                post.validate_milestone_set("vitalharmony/hrse", 999)
+        self.assertEqual(str(caught.exception).splitlines()[-1], post.REMOTE_FIX_MARKER)
+
+    def test_an_issue_read_failure_carries_no_marker(self):
+        with patch.object(post, "run", return_value=MagicMock(returncode=1, stdout="", stderr="bad creds")):
+            with self.assertRaises(SystemExit) as caught:
+                post.issue_milestone_title("vitalharmony/hrse", 999)
+        self.assertNotIn(post.REMOTE_FIX_MARKER, str(caught.exception))
 
     def test_repo_milestone_titles_parses_titles(self):
         with patch.object(post, "run", return_value=MagicMock(returncode=0, stdout="2.7\nLater\n", stderr="")):
