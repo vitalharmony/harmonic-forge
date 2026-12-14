@@ -84,9 +84,15 @@ def list_path(repo: str, scope: str, page: int) -> str:
     """The REST list path for one page. Exactly the shape the shim admits for
     `bounded_scan`: `repos/<owner>/<repo>/(issues|pulls)?<query>`."""
     kind = "pulls" if scope == "open-prs" else "issues"
-    query = f"state=open&per_page={PER_PAGE}&page={page}"
+    state = "open"
     if scope.startswith("milestone="):
-        query += f"&milestone={scope.split('=', 1)[1]}"
+        # harmonic-forge#1939: `milestone=<n>:all|:closed` reads that state; the
+        # suffix lives in the scope text, so the SCAN grant binds it.
+        number, _, suffix = scope.split("=", 1)[1].partition(":")
+        state = suffix or "open"
+    query = f"state={state}&per_page={PER_PAGE}&page={page}"
+    if scope.startswith("milestone="):
+        query += f"&milestone={number}"
     elif scope.startswith("label="):
         query += f"&labels={scope.split('=', 1)[1]}"
     return f"repos/{repo}/{kind}?{query}"
@@ -265,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", required=True, help="repo letter (H, F, I, O)")
     parser.add_argument("--scope", required=True,
-                        help="open-issues | open-prs | milestone=<number> | label=<name>")
+                        help="open-issues | open-prs | milestone=<number>[:all|:closed] | label=<name>")
     parser.add_argument("--fields", help="comma-separated item fields to keep")
     parser.add_argument("--max-pages", type=int, default=DEFAULT_MAX_PAGES)
     parser.add_argument("--dry-run", action="store_true",

@@ -27,6 +27,16 @@ harmonic-forge#1577: the shim is where a slot's token enters gh. A lane
 session exports GH_CONFIG_DIR and no token, so a gh that skips this shim is
 unauthenticated; the shim supplies the named slot's file token under the
 lane rule in `_slot_rule` and never serves the board slot.
+
+THE ONE-SHOT OVERRIDE (harmonic-forge#1939)
+-------------------------------------------
+`gh_scan_override` is spent only by a call a check refuses, at the scan
+refusal or the budget floor, which then runs. A call no check refuses never
+touches it. Stated residual (operator Q4): a typed
+`GH_SHIM_CALLER=<sanctioned> gh issue list` passes the PreToolUse hook while
+an override is fresh, and the shim treats it as sanctioned without spending
+the override, so one `touch` covers such scans until the override expires.
+The caller marker is a convention, not a boundary.
 """
 
 from __future__ import annotations
@@ -340,20 +350,6 @@ def main() -> None:
             _exec_real_gh(real_gh, argv)
             return  # pragma: no cover -- see the execv note below
 
-        # The override, when fresh, is spent here -- the single place this
-        # process ever actually execs the real `gh` -- and bypasses BOTH
-        # checks below (scan shape and budget floor). It is not scoped to
-        # "unlock one scan": the operator's `touch` means "let the next
-        # call through, whatever it is" (harmonic-forge#650 preclose-check
-        # finding: an override that only bypassed the scan check was still
-        # spent and lost when the budget floor then refused the same call).
-        if gh_scan_patterns.consume_override():
-            _exec_real_gh(real_gh, argv)
-            return  # pragma: no cover -- execv never returns for real; the
-            # return exists so tests that mock it out see the intended
-            # control flow (fall through to the final execv is a bug, not
-            # a fallback -- it would exec `gh` a second time).
-
         # harmonic-forge#964: a sanctioned caller is identified by the marker it
         # sets, never by its argv. It skips only the scan refusal; the budget
         # floor below still applies. A convention, not a boundary: the
@@ -370,6 +366,15 @@ def main() -> None:
                 print(f"gh-shim: bounded_scan not admitted: {refusal}", file=sys.stderr)
         reason = None if sanctioned else gh_scan_patterns.scan_reason(argv)
         if reason is not None:
+            # harmonic-forge#1939: the operator's one-shot override is spent only
+            # here and at the budget floor below, by a call a check refuses, so a
+            # call that would pass anyway never spends it. Each refusal point
+            # spends it and execs, so an override spent at the scan check is
+            # never then lost to the budget floor (harmonic-forge#650). Spent
+            # before the print, so stderr never says "refused" for a call that runs.
+            if gh_scan_patterns.consume_override():
+                _exec_real_gh(real_gh, argv)
+                return  # pragma: no cover -- execv never returns for real
             print(
                 f"gh-shim: refused ({reason}). Read named issues only; for a "
                 "bounded scan the operator types, as the prompt's first line, "
@@ -391,6 +396,9 @@ def main() -> None:
             if result is not None:
                 remaining, reset_epoch = result
                 if remaining < 1000:
+                    if gh_scan_patterns.consume_override():  # harmonic-forge#1939
+                        _exec_real_gh(real_gh, argv)
+                        return  # pragma: no cover -- execv never returns for real
                     reset_str = datetime.fromtimestamp(reset_epoch, tz=timezone.utc).strftime("%H:%M")
                     print(
                         f"gh-shim: refused, REST core budget low: {remaining} remaining, "

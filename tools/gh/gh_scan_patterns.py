@@ -27,9 +27,10 @@ counts as a "scan":
     would then find the file already gone. One override, one consumption,
     at the layer that actually execs.
 
-The override is a single-purpose bypass: when fresh, it unlocks one call to
-the real `gh` unconditionally -- both the scan-shape check AND the budget
-floor -- because the whole point is "the operator has decided this one call
+The override is a single-purpose bypass: when fresh, it unlocks the next call
+the shim would refuse -- at either the scan-shape check or the budget floor,
+spent at the refusal itself (harmonic-forge#1939), so a call no check refuses
+never spends it -- because the whole point is "the operator has decided this one call
 is worth spending on, regardless of what it looks like or what's left in
 the budget."
 

@@ -310,8 +310,8 @@ Mechanism: `rules/lane-tooling-reference.md` § `PARK`, returned when you type t
 Grammar: **`SCAN` + repo letter + scope + `:` + reason**, e.g.
 `SCAN H open-issues: product tune-up compares every open issue`, as the
 prompt's first line, typed unindented and uppercase (FORCE's placement). The
-scopes are `open-issues`, `open-prs`, `milestone=<number>` and
-`label=<name>`. The letter is one of the vitalharmony prefixes below; a
+scopes are `open-issues`, `open-prs`, `milestone=<number>` (open issues;
+`milestone=<number>:all` or `:closed` reads those states) and `label=<name>`. The letter is one of the vitalharmony prefixes below; a
 cross-account letter is refused.
 
 Direction: operator → any session, LANE set or not.

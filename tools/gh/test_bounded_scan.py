@@ -129,6 +129,26 @@ class Grammar(unittest.TestCase):
         self.assertEqual(scan_grant.parse("SCAN H milestone=8: release"),
                          ("H", "milestone=8", "release"))
 
+    # harmonic-forge#1939: an optional state suffix on the milestone scope only.
+    def test_the_milestone_state_suffix_parses_and_renders(self):
+        for suffix, state in (("", "open"), (":all", "all"), (":closed", "closed")):
+            scope = f"milestone=8{suffix}"
+            self.assertEqual(scan_grant.parse(f"SCAN H {scope}: release closure"),
+                             ("H", scope, "release closure"))
+            path = bs.list_path(REPO, scope, 1)
+            self.assertIn(f"state={state}&", path)
+            self.assertIn("&milestone=8", path)
+            self.assertNotIn(":", path.split("?", 1)[1])
+
+    def test_the_suffix_is_refused_anywhere_else(self):
+        for line in ("SCAN H milestone=8:open2: x", "SCAN H open-issues:all: x",
+                     "SCAN H label=bug:all: x", "SCAN H milestone=8:all:closed: x"):
+            self.assertIsInstance(scan_grant.parse(line), str, line)
+
+    def test_a_suffix_with_no_reason_is_not_read_as_the_open_scope(self):
+        for line in ("SCAN H milestone=8:closed", "SCAN H milestone=8:all"):
+            self.assertIsInstance(scan_grant.parse(line), str, line)
+
 
 class Scan(Base):
     def test_1_no_grant_is_refused_naming_the_line(self):
@@ -356,6 +376,15 @@ class Shim(Base):
                      granted + "&state=closed"):
             self.assertFalse(self.shim._bounded_scan_admitted(["api", "-i", path]), path)
 
+    def test_1c_an_open_milestone_grant_never_admits_its_closed_path(self):
+        """harmonic-forge#1939 AC2: the suffix is admitted only under a grant
+        naming that exact scope."""
+        self.grant(scope="milestone=9")
+        self.assertTrue(self.shim._bounded_scan_admitted(["api", "-i", bs.list_path(REPO, "milestone=9", 1)]))
+        for scope in ("milestone=9:all", "milestone=9:closed"):
+            path = bs.list_path(REPO, scope, 1)
+            self.assertFalse(self.shim._bounded_scan_admitted(["api", "-i", path]), path)
+
 
 
 
@@ -455,7 +484,7 @@ class ShimThroughASymlink(unittest.TestCase):
     symlink, the way `~/.local/bin/gh` invokes it. The symlink's directory has no
     `../hooks`, so resolving imports from the link (the defect) cannot pass."""
 
-    SCOPES = ("open-issues", "open-prs", "milestone=9", "label=bug")
+    SCOPES = ("open-issues", "open-prs", "milestone=9", "milestone=9:all", "milestone=9:closed", "label=bug")
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
