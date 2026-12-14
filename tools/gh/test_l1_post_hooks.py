@@ -1025,7 +1025,7 @@ class MilestoneGateTests(unittest.TestCase):
 
     def test_passes_on_the_Later_sentinel(self):
         with patch.object(post, "repo_milestone_titles", return_value=["2.7", "Later"]), \
-             patch.object(post, "issue_milestone_title", return_value="2.6"):
+             patch.object(post, "issue_milestone_title", return_value="Later"):
             post.validate_milestone_set("vitalharmony/hrse", 327)
 
     def test_refuses_and_names_the_fix_command_when_unset(self):

@@ -164,6 +164,13 @@ class RemoteFix(Base):
         R.record(self.payload(self.CMD, error=self.error()), now=t0 + R.TTL_SECONDS + 1)
         self.assertIsNotNone(R.refusal(self.payload(self.CMD), now=t0 + R.TTL_SECONDS + 2))
 
+    def test_an_earlier_unmarked_failure_does_not_spend_the_rerun(self):  # preclose pass 2, survivor 1
+        t0 = time.time()
+        R.record(self.payload(self.CMD, error="Exit code 1\ncannot read milestones: rate limited"),
+                 now=t0)
+        R.record(self.payload(self.CMD, error=self.error()), now=t0 + R.TTL_SECONDS + 100)
+        self.assertIsNone(R.refusal(self.payload(self.CMD), now=t0 + R.TTL_SECONDS + 120))
+
     def test_an_indented_marker_echo_grants_nothing(self):  # preclose pass 1, survivor 2
         diff = ("Exit code 1\nAssertionError: 'a\\n" + R.REMOTE_FIX_MARKER + "' != 'b'\n"
                 "- a\n+ b\n  " + R.REMOTE_FIX_MARKER + "\n")

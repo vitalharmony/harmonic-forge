@@ -213,11 +213,16 @@ def record(payload: dict, now: float | None = None) -> None:
     # remote-fix failure earns its rerun only when no live record has this
     # key, so an allowed rerun that fails again never re-arms another one
     # when the first record expires.
-    # Preclose pass 1: every record in the session file counts, live or
-    # expired, so a rerun that fails after the first record's TTL (or a
-    # command that runs longer than the TTL) never re-arms another rerun.
+    # Preclose pass 1: every earlier remote grant in the session file counts,
+    # live or expired, so a rerun that fails after the first record's TTL (or
+    # a command that runs longer than the TTL) never re-arms another rerun.
+    # Preclose pass 2 (sticky-wicket PATCH): only a record that itself earned
+    # the rerun counts; an earlier unmarked failure of the key does not.
+    # Residual: a marked failure that expired unused still spends the key's
+    # rerun for the session (telling it apart would need new state, R-0381).
     remote = _declares_remote_fix(payload) and not any(
-        isinstance(r, dict) and r.get("key") == key for r in _read(path))
+        isinstance(r, dict) and r.get("key") == key and r.get("remote") is True
+        for r in _read(path))
     # pass 1 survivor 3: one O_APPEND write per record, never a
     # read-modify-replace, so concurrent failures cannot overwrite each other.
     # Expired records are filtered at read time (refusal); a session's file is
