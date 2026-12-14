@@ -178,7 +178,7 @@ HRSE2 halves merge forge first: an HRSE2 row naming R-0415 before R-0415
 exists fails `check_absolutes.py`.
 <!-- /R-0415 -->
 <!-- R-0461 -->
-On an issue with a post-merge production step or post-deploy AC read, Lane 1 asks the operator for the merge only and hands no `close H<N>` until that step has reported.
+On an issue with a post-merge production step or post-deploy AC read, Lane 1 asks the operator for the merge only, and the issue is not closed by any route until that step has reported: not by Lane 1 under R-0351 or R-0415, and not by handing the operator `close H<N>` or `close F<N>`.
 <!-- /R-0461 -->
 <!-- R-0462 -->
 A change that rewords or reverses a rule is swept for stale copies with `git grep` at `origin/main` in every vitalharmony repo before closure, and the result is recorded in the close comment.

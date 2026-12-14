@@ -3055,8 +3055,8 @@ exception_to = ["R-0356"]
 id = "R-0446"
 file = "rules/universal-claude.md"
 anchor = "tool-use-safeguards"
-statement = "A prompt whose first line is AT <time>: is held by start_gate.py and run at that time, or at the session's first turn after it, surviving /clear; the session neither runs it early nor offers clock readings or clock theories (harmonic-forge#1835, filled by harmonic-forge#1930)."
-text_sha = "ace05f6e83536b04"
+statement = "A prompt whose first non-blank line is AT <time>: with an instruction is held by start_gate.py and run at that time, or at the session's first turn after it, surviving /clear; a time it cannot read unambiguously (an hour from 1 to 12 or a bare hour with no am/pm, a malformed or out-of-range time, a wall time a DST change skips or repeats) or a line with no instruction is held for correction, not scheduled; the session neither runs it early nor offers clock readings or clock theories (harmonic-forge#1835, filled by harmonic-forge#1930)."
+text_sha = "2387fb1e5b68a77b"
 hooks = []
 
 [[rule]]
@@ -3071,8 +3071,8 @@ hooks = []
 id = "R-0448"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A `ready-for-l3` on an issue Lane 1 would AE states in the same report whether the AE and sweep are posted (with the link) or what they wait on (such as a stale spec), with the literal trigger. (harmonic-forge#1930)"
-text_sha = "090edc5c79f4952f"
+statement = "A `ready-for-l3` on an issue Lane 1 would AE, sent before the AE and sweep can be posted, names in the same report what they wait on (such as a stale spec) and the literal trigger that releases them; once posted, R-0208 governs. (harmonic-forge#1930)"
+text_sha = "936f41a60dd9e353"
 hooks = []
 
 [[rule]]
@@ -3087,24 +3087,24 @@ hooks = []
 id = "R-0450"
 file = "3-lane-protocol.md"
 anchor = "Lane 2 — Muscle"
-statement = "Lane 2 runs a command bare once from its current cwd before wrapping it in `receipt_runner.py`, because a failing wrapped command writes `LOCKED.json` and blocks its posts. (harmonic-forge#1930)"
-text_sha = "12fe1f8ac5aac420"
+statement = "Lane 2 runs a command bare once from its current cwd before wrapping it in `receipt_runner.py`, because a failing wrapped command writes `LOCKED.json`, which refuses every Lane 2 post except `--kind blocked` (`l2_post.py`'s `LOCK_EXEMPT_KINDS`), the post that reports that failure. (harmonic-forge#1930)"
+text_sha = "3d3bd6137eb4b12c"
 hooks = []
 
 [[rule]]
 id = "R-0451"
 file = "3-lane-protocol.md"
 anchor = "Long waits run in the background"
-statement = "Before starting a new issue, a lane advances each issue it already holds (an owed merge, close or relay, or a test case whose blocker has cleared); a `BATCH` orders new starts and never parks started ones. (harmonic-forge#1930)"
-text_sha = "2ea9b0cbed769c5e"
+statement = "Before starting a new issue, a lane advances each issue it already holds (an owed merge, close or relay, or a test case whose blocker has cleared), unless an operator `NOW` instruction (R-0355) redirects it; a `BATCH` orders new starts and never parks started ones. (harmonic-forge#1930)"
+text_sha = "643b2659d849d650"
 hooks = []
 
 [[rule]]
 id = "R-0452"
 file = "3-lane-protocol.md"
 anchor = "Tooling Exception — Dev/Test Tooling Skips the Full Loop"
-statement = "A preclose `--complete` on a head no panel ran records `--cost-unavailable \"<reason>\"`, never placeholder `--panel-tokens`/`--panel-ms` figures, which every cost report reads as real. (harmonic-forge#1930)"
-text_sha = "87e2656227594db2"
+statement = "A preclose `--complete` whose runtime reported no usage records `--cost-unavailable \"<reason>\"` in place of `--panel-tokens`/`--panel-ms`, never placeholder figures, which every cost report reads as real. (harmonic-forge#1930)"
+text_sha = "db5a5ecee93fdef0"
 hooks = []
 
 [[rule]]
@@ -3159,8 +3159,8 @@ hooks = []
 id = "R-0459"
 file = "rules/universal-agent.md"
 anchor = "issue-tracking"
-statement = "An issue whose work lands during a release carries that release's milestone, open or closed (a CI-red fix filed mid-release included); a status read that finds one unmilestoned sets it and says so in one line. (harmonic-forge#1930)"
-text_sha = "3c185b6c77d8c3c3"
+statement = "An issue whose work lands during a release carries that release's milestone, open or closed (a CI-red fix filed mid-release included); a status read that finds one unmilestoned sets it and says so in one line when its lane may write issues, and a Lane 3 session (R-0173) reports it to Lane 1 instead. (harmonic-forge#1930)"
+text_sha = "2180a904dab6c2a3"
 hooks = []
 
 [[rule]]
@@ -3175,8 +3175,8 @@ hooks = []
 id = "R-0461"
 file = "rules/universal-lane1.md"
 anchor = "role-boundary-never-closes"
-statement = "On an issue with a post-merge production step or post-deploy AC read, Lane 1 asks the operator for the merge only and hands no `close H<N>` until that step has reported. (harmonic-forge#1930)"
-text_sha = "42c63a7b5a99a731"
+statement = "On an issue with a post-merge production step or post-deploy AC read, Lane 1 asks the operator for the merge only, and the issue is not closed by any route until that step has reported: not by Lane 1 under R-0351 or R-0415, and not by handing the operator `close H<N>` or `close F<N>`. (harmonic-forge#1930)"
+text_sha = "0bd521ef236c2b0f"
 hooks = []
 
 [[rule]]
@@ -3239,8 +3239,8 @@ hooks = []
 id = "R-0469"
 file = "rules/testing-gate.md"
 anchor = "rules"
-statement = "A browser check is reported not executed only after the claude-in-chrome connection was retried and the project's local Playwright install tried and shown unusable; one tool's failure is not absence. (harmonic-forge#1930)"
-text_sha = "ee5d5456d2805d4b"
+statement = "A browser check is reported not executed only after the claude-in-chrome connection was retried and the project's local Playwright install tried and shown unusable; one tool's failure is not absence. A confirmed external blocker in a Lane 3 gate is still reported immediately (R-0138). (harmonic-forge#1930)"
+text_sha = "bc54ff7d27db8149"
 hooks = []
 
 [[rule]]
