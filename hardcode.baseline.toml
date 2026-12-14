@@ -528,7 +528,7 @@ count = 1
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "file = \"rules/universal-lane1.md\""
-count = 46
+count = 51
 
 [[finding]]
 rule = "gh-slot"
@@ -996,6 +996,12 @@ count = 1
 rule = "org"
 path = "tools/routing/gates.py"
 text = "HRSE_REPO = \"vitalharmony/hrse\""
+count = 1
+
+[[finding]]
+rule = "org"
+path = "tools/rules/registry.toml"
+text = "statement = \"A change that rewords or reverses a rule is swept for stale copies with `git grep` at `origin/main` in every vitalharmony repo before closure, and the result is recorded in the close comment. (harmonic-forge#1930)\""
 count = 1
 
 [[finding]]

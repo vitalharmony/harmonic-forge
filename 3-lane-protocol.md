@@ -226,6 +226,9 @@ triggered and scoped.*
   plan, correction, rebase — chat is not the record), via `l2_post.py`,
   which also closes the raw-transport hole above (harmonic-forge#371).
 <!-- /R-0160 -->
+<!-- R-0450 -->
+Lane 2 wraps a command in `receipt_runner.py` only after running it bare once, from the same cwd, with correct output, because a failing wrapped command writes that issue's `LOCKED.json`, which refuses every Lane 2 post on the issue except `--kind blocked`.
+<!-- /R-0450 -->
 <!-- R-0406 -->
 Lane 2's `--next` names Lane 1's review. Lane 2 never declares work "ready for Lane 3" or "ready for gate", because readiness is Lane 1's call.
 <!-- /R-0406 -->
@@ -1263,6 +1266,10 @@ a confusing record on the wrong thread. This applies to whichever lane
 receives the trigger — Lane 1, Lane 2, or Lane 3 alike.
 <!-- /R-0211 -->
 
+<!-- R-0447 -->
+A "blocked on #N" or "lands" dependency is met only when #N is closed, read live when implementation starts; #N merged to main with the issue still open does not meet it.
+<!-- /R-0447 -->
+
 <!-- R-0212 -->
 **Every trigger naming an issue — including a bare "continue"/"proceed" —
 means a full, unfiltered re-read first**, body and every comment; a
@@ -1367,6 +1374,9 @@ preview is not the document.
    a comment on #N. A `queued-for-l3 kind=ready-for-l3 owes=spec` belt event
    (harmonic-forge#851) is equivalent to "Spec H<N>".
 <!-- /R-0220 -->
+<!-- R-0449 -->
+   A test case, precondition or AC that Lane 1 adds in a `kind=rework` comment is restated in that issue's `ready-for-l3`, because `fetch_lane1_context.py` does not give Lane 3 rework comments.
+<!-- /R-0449 -->
 <!-- R-0221 -->
 5. **HITL says "Lane 3 done for #N"** (→ Lane 1). Lane 1 reads #N's Lane 3
    gate comment, confirms every claim is backed by live execution (not
@@ -1652,6 +1662,10 @@ has no net at all.
   pushed, and went straight to merge/close, skipping the review entirely.
   It only ran because the operator asked afterward, and then found five
   defects, one of which would have shipped the feature inert and green.
+
+<!-- R-0452 -->
+A preclose `--complete` whose panel cost was not measured (no panel ran on that head, as on a forced completion, or the runtime reported no usage) records `--cost-unavailable "<reason>"`, never placeholder `--panel-tokens`/`--panel-ms` figures, which every cost report reads as real.
+<!-- /R-0452 -->
 
 ## Escalation
 
