@@ -7,8 +7,34 @@ evidence index (`provenance-index/`, harmonic-forge#1293) live in
 `~/.claude/state/precheck-gate/`, which the agent could otherwise write. This
 hook denies any Bash/Write/Edit/MultiEdit/NotebookEdit call that names that
 directory (however spelled: `precheck-gate/`, `precheck_gate/`), or that names
-`gate_receipt` together with `record` (an inline `python3 -c`, a heredoc, an
+`gate_receipt` together with one of `record`, `write_receipt`, `_write_json`
+or `spend_gate_grant` (an inline `python3 -c`, a heredoc, an
 `import gate_receipt`): only a gated tool's own precheck form writes a receipt.
+
+What is inspected (harmonic-forge#1666). For Bash (and Monitor, which Claude
+Code routes through the Bash matcher) only `tool_input.command` is read; the
+`description` and any other key are not. Before the word and store rules run,
+the data of a command is removed only when the **whole** command matches one
+of four anchored data-write shapes whose target is a plain path
+(`[\\w./~-]+`) that does not name the store:
+
+(a) `cat > T <<'W'`, `cat >> T <<'W'`, `cat <<'W' > T` or `tee [-a] T <<'W'`
+    (optional `> /dev/null`), with a fully quoted delimiter (`'W'`, `"W"`,
+    `\\W`; `<<` or `<<-`), the body, the first line equal to the delimiter and
+    nothing after it. The body is the data: a quoted heredoc is not expanded,
+    so its text cannot run.
+(b) `printf`/`echo` (`-n`/`-e` only) whose every argument is single-quoted,
+    then `>` or `>>` T. The quoted arguments are the data.
+(c) `git commit` with flags from `-a`, `-q`, `--amend`, `--no-edit`, `-s`
+    only, and one or more `-m '<single-quoted>'`. The messages are the data.
+(d) `git commit` with (c)'s flags, then exactly one `-m "$(cat <<'W'`, the
+    body, the first line equal to the delimiter, then `)"` and nothing after
+    it. The body is the data.
+
+Any other command, including one that adds a `;`, `&`, `|`, `$(`, backtick,
+`<(`, `>(` or second `<<` outside the data, is inspected in full: an unknown
+shape fails closed. A shape adds no capability beyond the Write tool, which
+already writes any non-store file by path alone.
 
 Reads are not writes: a Bash command whose whole text is a read (`cat`,
 `less`, `grep`/`egrep`/`fgrep`, `jq`, `ls`, or `rg` with no `--pre`/
@@ -18,8 +44,10 @@ this hook, the gate or their tests is not denied.
 
 The guard raises the floor and claims nothing more: like the FORCE and IMC
 grant stores, the store is an audit trail, not proof against a session that
-can write it. A shell spelling the patterns miss, or a process that edits a
-tool file, defeats it.
+can write it. Stated residuals: a shell spelling the patterns miss (such as
+`gate_"receipt"`), a write-then-run split over two calls or through the Write
+tool (both pass, as before harmonic-forge#1666), and a process that edits a
+tool file. A write-then-run in one call stays denied.
 """
 from __future__ import annotations
 
@@ -33,10 +61,78 @@ _PATH_KEYS = ("file_path", "notebook_path", "path")
 #: quote, blank or the end must follow the name.
 _STORE_PATH = re.compile(r"precheck[-_]gate(?=/|$|[\s'\"`;)|&])", re.I)
 _RECORD_CALL = re.compile(r"gate_receipt", re.I)
-_RECORD_WORD = re.compile(r"\brecord\b", re.I)
+_RECORD_WORD = re.compile(r"\b(?:record|write_receipt|_write_json|spend_gate_grant)\b", re.I)
 _READ_COMMANDS = ("cat", "less", "grep", "egrep", "fgrep", "ls", "jq", "rg")
 _NOT_A_READ = re.compile(r"[;&`>]|\$\(|<\(|\btee\b|\n")
 _RG_PRE = re.compile(r"(?:^|\s)--pre(?:-glob)?(?:=|\s|$)")
+
+# harmonic-forge#1666: the four anchored data-write shapes. Each header is
+# matched with fullmatch against a whole line, never searched.
+_TARGET = r"(?P<target>[\w./~-]+)"
+_DELIM = r"""(?:'(?P<d1>\w+)'|"(?P<d2>\w+)"|\\(?P<d3>\w+))"""
+_DEV_NULL = r"(?:[ \t]+>[ \t]*/dev/null)?"
+_HEREDOC_HEADERS = (
+    re.compile(rf"cat[ \t]+>>?[ \t]*{_TARGET}[ \t]+<<(?P<dash>-?)[ \t]*{_DELIM}[ \t]*"),
+    re.compile(rf"cat[ \t]+<<(?P<dash>-?)[ \t]*{_DELIM}[ \t]+>>?[ \t]*{_TARGET}[ \t]*"),
+    re.compile(rf"tee[ \t]+(?:-a[ \t]+)?{_TARGET}{_DEV_NULL}[ \t]+<<(?P<dash>-?)[ \t]*{_DELIM}"
+               rf"{_DEV_NULL}[ \t]*"),
+)
+_SINGLE_QUOTED = r"'[^']*'"
+# Separators are blanks only: a newline outside quotes ends a shell command.
+_PRINT_SHAPE = re.compile(rf"(?:printf|echo)(?:[ \t]+-(?:n|e|ne|en))*"
+                          rf"(?P<args>(?:[ \t]+{_SINGLE_QUOTED})+)[ \t]*>>?[ \t]*{_TARGET}")
+_COMMIT_FLAG = r"(?:-a|-q|--amend|--no-edit|-s)"
+_COMMIT_SHAPE = re.compile(
+    rf"git[ \t]+commit(?P<rest>(?:[ \t]+(?:{_COMMIT_FLAG}|-m[ \t]+{_SINGLE_QUOTED}))+)")
+_COMMIT_MESSAGE = re.compile(rf"-m[ \t]+{_SINGLE_QUOTED}")
+_COMMIT_HEREDOC_HEADER = re.compile(
+    rf"git[ \t]+commit(?:[ \t]+{_COMMIT_FLAG})*[ \t]+-m[ \t]+\"\$\(cat[ \t]+<<[ \t]*{_DELIM}[ \t]*")
+
+
+def _delimiter(match: re.Match) -> str:
+    return match.group("d1") or match.group("d2") or match.group("d3")
+
+
+def _plain_target(match: re.Match) -> bool:
+    return not _STORE_PATH.search(match.group("target"))
+
+
+def _heredoc_tail(rest: str, delimiter: str, dash: bool) -> str | None:
+    """What follows the heredoc's closing line, or None when no line closes it.
+
+    The shell ends the heredoc at the first line equal to the delimiter (after
+    leading tabs for `<<-`), so the first such line is the close."""
+    lines = rest.split("\n")
+    for index, line in enumerate(lines):
+        if (line.lstrip("\t") if dash else line) == delimiter:
+            return "\n".join(lines[index + 1:])
+    return None
+
+
+def _strip_data(command: str) -> str:
+    """`command` with its data removed when the whole command is one of the
+    four data-write shapes; otherwise `command` unchanged (inspected in full)."""
+    whole = command.strip()
+    header, newline, rest = whole.partition("\n")
+    if newline:
+        for pattern in _HEREDOC_HEADERS:
+            match = pattern.fullmatch(header)
+            if match and _plain_target(match):
+                tail = _heredoc_tail(rest, _delimiter(match), bool(match.group("dash")))
+                if tail is not None and not tail.strip():
+                    return header
+        match = _COMMIT_HEREDOC_HEADER.fullmatch(header)
+        if match:
+            tail = _heredoc_tail(rest, _delimiter(match), False)
+            if tail is not None and tail.strip() == ')"':
+                return header
+    match = _PRINT_SHAPE.fullmatch(whole)
+    if match and _plain_target(match):
+        return whole[:match.start("args")] + whole[match.end("args"):]
+    match = _COMMIT_SHAPE.fullmatch(whole)
+    if match and _COMMIT_MESSAGE.search(match.group("rest")):
+        return _COMMIT_MESSAGE.sub("-m ''", whole)
+    return command
 
 
 def _strings(value: object):
@@ -71,10 +167,13 @@ def guard(payload: dict) -> str | None:
         if _STORE_PATH.search(text):
             return _deny()
         return None
-    text = "\n".join(_strings(tool_input))
-    if tool in ("Bash", "Monitor", "shell") and isinstance(tool_input, dict) \
-            and _read_only(str(tool_input.get("command") or "")):
-        return None
+    if tool in ("Bash", "Monitor", "shell") and isinstance(tool_input, dict):
+        command = str(tool_input.get("command") or "")
+        if _read_only(command):
+            return None
+        text = _strip_data(command)
+    else:
+        text = "\n".join(_strings(tool_input))
     if _STORE_PATH.search(text) or (_RECORD_CALL.search(text) and _RECORD_WORD.search(text)):
         return _deny()
     return None

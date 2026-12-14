@@ -57,6 +57,89 @@ class Guard(unittest.TestCase):
         self.assertIsNone(bash("git status"))
         self.assertIsNone(write("Write", "/tmp/notes.md", "precheck-gate"))
 
+    # harmonic-forge#1666 AC1: calls that only mention the module or the store.
+    def test_prose_mentions_allowed(self) -> None:
+        cases = (
+            "printf 'The gate_receipt module is named here; record this note.\\n' > note.txt",
+            "echo -n 'gate_receipt record' >> /tmp/x/notes.txt",
+            "cat > /tmp/x/mem.md <<'EOF'\nThe gate_receipt module can record; the store is "
+            f"{STORE}/.\nEOF",
+            f"cat <<\"EOF\" > /tmp/x/mem.md\ngate_receipt record {STORE}/x\nEOF\n",
+            "tee -a /tmp/x/f.md > /dev/null <<'EOF'\ngate_receipt.record(...)\nEOF",
+            "cat >> /tmp/x/f.md <<-'EOF'\n\tgate_receipt record\n\tEOF",
+            "git commit -q -m 'Store guard: gate_receipt record is named here' -m 'second'",
+            "git commit -a -m \"$(cat <<'EOF'\nStore guard: gate_receipt record names "
+            f"{STORE}/ here\n\nCo-Authored-By: x\nEOF\n)\"",
+        )
+        for command in cases:
+            self.assertIsNone(bash(command), command)
+
+    def test_description_is_not_inspected(self) -> None:
+        payload = {"tool_name": "Bash", "tool_input": {
+            "command": "wc -l tools/precheck/gate_receipt.py",
+            "description": "Count lines before we record the receipt module"}}
+        self.assertIsNone(guard.guard(payload))
+        payload["tool_input"] = {"command": "printf 'gate_receipt module\\n' > desc.txt",
+                                 "description": "record it"}
+        self.assertIsNone(guard.guard(payload))
+        monitor = {"tool_name": "Monitor", "tool_input": {
+            "command": "tail -f tools/precheck/gate_receipt.py", "description": "record watch"}}
+        self.assertIsNone(guard.guard(monitor))
+
+    # AC2: the wider word set.
+    def test_receipt_writers_denied(self) -> None:
+        for command in ("python3 -c \"import gate_receipt as g; g.write_receipt('s', {}, {}, 'fp')\"",
+                        "python3 -c \"import gate_receipt as g; g._write_json('p', {})\"",
+                        "python3 -c \"import gate_receipt as g; g.spend_gate_grant('x')\""):
+            self.assertIsNotNone(bash(command), command)
+
+    # AC3: one deny per shape boundary.
+    def test_shape_boundaries_denied(self) -> None:
+        run = 'python3 -c "import gate_receipt; gate_receipt.record(\'t\', [])"'
+        body = "import gate_receipt\ngate_receipt.record('t', [])"
+        cases = (
+            f"cat > /tmp/x <<EOF\n$({run})\nEOF",                       # unquoted delimiter
+            f"cat > /tmp/x <<'EOF'\n{body}\nEOF\n; python3 /tmp/x",      # end anchor
+            f"cat > /tmp/x <<'EOF'\n{body}\nEOF\npython3 /tmp/x",        # write-then-run
+            f"tee >(python3 -) <<'EOF'\n{body}\nEOF",                    # plain target
+            f"cat() {{ python3 -; }}; cat > /tmp/x <<'EOF'\n{body}\nEOF",  # start anchor
+            f"python3 - <<'B'; cat > /tmp/n <<'A'\n{body}\nB\nA",         # two heredocs
+            f"cat > {STORE}/x.json <<'EOF'\n{{}}\nEOF",                  # store target
+            f"cat <<'EOF' | python3 -\n{body}\nEOF",
+            f"cat <<'EOF' | sh\n{body}\nEOF",
+            f"printf \"$({run})\" > /tmp/x",                              # (b) quoting
+            f"printf 'x' > {STORE}/x.json",
+            f"printf 'gate_receipt'\n'record' > /tmp/x",                  # newline separator
+            f"git commit -m 'gate_receipt record'; {run}",
+            f"git commit -m 'msg'\n{run}",
+        )
+        for command in cases:
+            self.assertIsNotNone(bash(command), command)
+
+    def test_commit_heredoc_shape_boundaries_denied(self) -> None:
+        run = 'python3 -c "import gate_receipt; gate_receipt.record(\'t\', [])"'
+        cases = (
+            f"git commit -m \"$(cat <<EOF\n$({run})\nEOF\n)\"",                     # unquoted
+            f"git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\"; {run}",                 # trailing
+            f"git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\"; {run}; "                # early close
+            f"git commit -m \"$(cat <<'EOF'\nmore\nEOF\n)\"",
+        )
+        for command in cases:
+            self.assertIsNotNone(bash(command), command)
+
+    # The eight spellings pitch-inspection found, each denied as before #1666.
+    def test_pitch_inspection_spellings_denied(self) -> None:
+        for command in (
+                'python3 tools/precheck/gate_receipt.py "record" --tool x',
+                "python3 -m gate_receipt record --tool x",
+                "python3 tools/*/gate_receipt.py record --tool x",
+                "cp tools/precheck/gate_receipt.py /tmp/g.py && python3 /tmp/g.py record --tool x",
+                "python3 tools/precheck/gate_receipt.py \\\n  record --tool x",
+                "python3 -c \"from gate_receipt import (record); record('t', [])\"",
+                "python3 -c \"import runpy; runpy.run_path('tools/precheck/gate_receipt.py')\" record",
+                "python3 -c \"exec(open('tools/precheck/gate_receipt.py').read()); record('t', [])\""):
+            self.assertIsNotNone(bash(command), command)
+
     def test_hook_entry_denies_as_json(self) -> None:
         payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
                               "tool_input": {"command": f"touch {STORE}/x"}})
