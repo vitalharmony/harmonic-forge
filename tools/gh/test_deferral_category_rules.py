@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import belt_candidates  # noqa: E402
+import candidate_store  # noqa: E402  (harmonic-forge#1593: the writer the readers read)
 import deferral_store  # noqa: E402
 import watch_lane_posts  # noqa: E402
 
@@ -225,7 +225,7 @@ class CarryForwardRuleTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name) / "candidates"
-        for patcher in (patch.object(belt_candidates, "DEFAULT_CANDIDATES_DIR", base),
+        for patcher in (patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", base),
                         patch.object(deferral_store, "DEFAULT_CANDIDATES_DIR", base),
                         patch("watch_lane_posts._sticky_wicket_owed", return_value=False),
                         patch("watch_lane_posts._prune_batch"),
@@ -345,7 +345,7 @@ class TerminalStateRuleTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name) / "candidates"
-        for patcher in (patch.object(belt_candidates, "DEFAULT_CANDIDATES_DIR", base),
+        for patcher in (patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", base),
                         patch.object(deferral_store, "DEFAULT_CANDIDATES_DIR", base),
                         patch("watch_lane_posts._sticky_wicket_owed", return_value=False),
                         patch("watch_lane_posts._prune_batch"),

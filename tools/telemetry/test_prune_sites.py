@@ -185,7 +185,7 @@ class BeltArmingTests(_Root):
 class BeltCandidateTests(_Root):
     def test_an_aged_candidate_is_archived_then_pruned(self):
         base = self.tmp / "candidates"
-        belt_candidates.record_candidate("vitalharmony/hrse", 5, "handoff", "l1", base_dir=base)
+        belt_candidates.candidate_store.record_candidate("vitalharmony/hrse", 5, "handoff", "l1", base_dir=base)
         later = datetime.now(timezone.utc) + timedelta(days=belt_candidates.DEFAULT_MAX_AGE_DAYS + 1)
         belt_candidates.read_candidates(["vitalharmony/hrse"], "l2", queue_kinds={"l2": ("handoff",)},
                                         queue_posters={"l2": ("l1",)}, now=later, base_dir=base,
@@ -195,7 +195,7 @@ class BeltCandidateTests(_Root):
 
     def test_the_candidate_is_kept_when_the_archive_fails(self):
         base = self.tmp / "candidates"
-        belt_candidates.record_candidate("vitalharmony/hrse", 6, "handoff", "l1", base_dir=base)
+        belt_candidates.candidate_store.record_candidate("vitalharmony/hrse", 6, "handoff", "l1", base_dir=base)
         later = datetime.now(timezone.utc) + timedelta(days=belt_candidates.DEFAULT_MAX_AGE_DAYS + 1)
         with mock.patch.object(archive, "archive", return_value=0):
             belt_candidates.read_candidates(["vitalharmony/hrse"], "l2",

@@ -1189,6 +1189,8 @@ path = "tools/gh/belt_candidates.py"
 [[library]]
 path = "tools/gh/belt_mechanics.py"
 [[library]]
+path = "tools/gh/candidate_store.py"
+[[library]]
 path = "tools/gh/ci_outage.py"
 [[library]]
 path = "tools/gh/deferral_store.py"

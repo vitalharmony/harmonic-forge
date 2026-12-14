@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import belt_candidates
+import candidate_store  # harmonic-forge#1593: the writer
 import deferral_store  # harmonic-forge#1564
 import watch_lane_posts
 from belt_mechanics import SeenSet, Watermarks, query_since
@@ -2069,7 +2070,7 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.sticky = False
-        for patcher in (patch.object(belt_candidates, "DEFAULT_CANDIDATES_DIR", self.dir / "candidates"),
+        for patcher in (patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", self.dir / "candidates"),
                         patch.object(deferral_store, "DEFAULT_CANDIDATES_DIR", self.dir / "candidates"),
                         patch("watch_lane_posts._sticky_wicket_owed",
                               side_effect=lambda *a, **k: self.sticky),
@@ -2232,7 +2233,7 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
                 "--file", str(path), "--kind", "discussion"]
         with patch.object(sys, "argv", argv), \
              patch.dict("os.environ", {"LANE": lane}), \
-             patch.object(P, "belt_candidates", belt_candidates), \
+             patch.object(P, "candidate_store", candidate_store), \
              patch.object(P, "_afk_toggle", None), \
              patch.object(P, "apply_project_identity"), \
              patch.object(P, "issue_labels", return_value=set()), \
@@ -2245,7 +2246,7 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
         thread, keeps the completion queued after a Lane 3 discussion, so a
         new session with no worktree candidate is still offered it."""
         store = self.dir / "candidates"
-        belt_candidates.record_candidate(self.REPO, self.N, "completion", "l2", base_dir=store)
+        candidate_store.record_candidate(self.REPO, self.N, "completion", "l2", base_dir=store)
         self._post_discussion("3", "A note.\n")
         pairs = watch_lane_posts.read_queue_candidates([self.REPO], "l1", base_dir=store)
         self.assertEqual(pairs, {(self.REPO, self.N)})
@@ -2255,7 +2256,7 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
     def test_store_lane1_discussion_still_evicts_the_completion(self):
         """The inverse: a Lane 1 discussion ends the item, in the store too."""
         store = self.dir / "candidates"
-        belt_candidates.record_candidate(self.REPO, self.N, "completion", "l2", base_dir=store)
+        candidate_store.record_candidate(self.REPO, self.N, "completion", "l2", base_dir=store)
         self._post_discussion("1", "Noted.\n")
         pairs = watch_lane_posts.read_queue_candidates([self.REPO], "l1", base_dir=store)
         self.assertEqual(pairs, set())
@@ -2282,7 +2283,7 @@ class Lane2CompletionQueuesToLane1Tests(unittest.TestCase):
                 body = f"## {kind}\n\n" + _m1891(kind, "LANE1")
                 offers_path = self.dir / f"offered-{lane}.json"
                 t0 = time.time() - 60
-                belt_candidates.record_candidate(self.REPO, self.N, kind, "l1")
+                candidate_store.record_candidate(self.REPO, self.N, kind, "l1")
                 pairs = watch_lane_posts.read_queue_candidates([self.REPO], lane)
                 self.assertEqual(pairs, {(self.REPO, self.N)})
                 offers = watch_lane_posts.OfferState(offers_path, now=t0)
@@ -4223,7 +4224,7 @@ class ReadQueueCandidatesTests(unittest.TestCase):
     kind/poster eligibility (AC2'), not just repo and age."""
 
     def _record(self, base, repo, issue, kind, posted_by):
-        belt_candidates.record_candidate(repo, issue, kind, posted_by, base_dir=base)
+        candidate_store.record_candidate(repo, issue, kind, posted_by, base_dir=base)
 
     def test_a_recent_eligible_entry_is_returned(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4431,7 +4432,7 @@ def setUpModule():
     _CANDIDATES_TMP = tempfile.TemporaryDirectory()
     _CANDIDATES_PATCHERS = [patch.object(module, "DEFAULT_CANDIDATES_DIR",
                                          Path(_CANDIDATES_TMP.name))
-                            for module in (belt_candidates, deferral_store)]
+                            for module in (candidate_store, deferral_store)]
     for patcher in _CANDIDATES_PATCHERS:
         patcher.start()
     # harmonic-forge#1393: no test may write the real `~/.claude/state/belt/etag` cache.
@@ -4499,7 +4500,7 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
-        patcher = patch.object(belt_candidates, "DEFAULT_CANDIDATES_DIR", self.dir)
+        patcher = patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", self.dir)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -4556,7 +4557,7 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         with patch("watch_lane_posts._issue_meta", return_value=("closed", set())), \
              patch("watch_lane_posts._fetch_all_comments", return_value=[]):
             self._discover({4})
-        belt_candidates.record_candidate(self.REPO, 4, "handoff", "l1", base_dir=self.dir)
+        candidate_store.record_candidate(self.REPO, 4, "handoff", "l1", base_dir=self.dir)
         self.assertNotIn("closed_at", self._entry(path))
         self.assertIn((self.REPO, 4), belt_candidates.read_candidates(
             [self.REPO], "l2", queue_kinds={"l2": ("handoff",)}, queue_posters={"l2": ("l1",)},
@@ -4622,7 +4623,7 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         import threading
         self._write(16)
         entered, release = threading.Event(), threading.Event()
-        real_replace = belt_candidates._replace
+        real_replace = candidate_store._replace
         recorder = {}
 
         def slow_replace(path, entry):
@@ -4631,8 +4632,8 @@ class ClosedIssueRetirementTests(unittest.TestCase):
                 release.wait(5)
             real_replace(path, entry)
         result = {}
-        with patch.object(belt_candidates, "_replace", side_effect=slow_replace):
-            record = threading.Thread(target=lambda: belt_candidates.record_candidate(
+        with patch.object(candidate_store, "_replace", side_effect=slow_replace):
+            record = threading.Thread(target=lambda: candidate_store.record_candidate(
                 self.REPO, 16, "ready-for-l3", "l1", base_dir=self.dir))
             recorder["thread"] = record
             record.start()
@@ -4685,9 +4686,11 @@ class ClosedIssueRetirementTests(unittest.TestCase):
         self._write(18)
         with patch.object(belt_candidates, "_store_lock", counting_lock), \
              patch.object(belt_candidates, "_replace", guarded_replace), \
+             patch.object(candidate_store, "_store_lock", counting_lock), \
+             patch.object(candidate_store, "_replace", guarded_replace), \
              patch.object(Path, "unlink", guarded_unlink), \
              patch.object(belt_candidates, "_archive_candidate", guarded_archive):
-            belt_candidates.record_candidate(self.REPO, 19, "handoff", "l1", base_dir=self.dir)
+            candidate_store.record_candidate(self.REPO, 19, "handoff", "l1", base_dir=self.dir)
             self.assertTrue(belt_candidates.retire_candidate(
                 self.REPO, 18, read_before=dt.datetime(2026, 10, 2, tzinfo=dt.timezone.utc)))
             self._candidates_pruned()
@@ -4870,7 +4873,7 @@ class MissingIssueRetiresTests(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         # Only the default is redirected: REAL_CANDIDATES_DIR stays the real
         # path, so harmonic-forge#865's guard does not refuse this temp dir.
-        for target, value in (("belt_candidates.DEFAULT_CANDIDATES_DIR", self.dir),
+        for target, value in (("candidate_store.DEFAULT_CANDIDATES_DIR", self.dir),
                               ("watch_lane_posts._issue_meta", _REAL_ISSUE_META)):
             patcher = patch(target, value)
             patcher.start()
@@ -5076,7 +5079,6 @@ class WorkspaceRepoSetTests(unittest.TestCase):
             watch_lane_posts.manifest_repos("harmonicarchitect", "leasepal")
 
 
-
 class OneReadPerTickTests(unittest.TestCase):
     """harmonic-forge#958 AC5 (rescoped): within a tick, one `issues/{n}` read
     serves `_issue_meta` and `_issue_is_open`, and one full-thread read serves
@@ -5165,7 +5167,6 @@ class OneReadPerTickTests(unittest.TestCase):
                 patch.object(watch_lane_posts, "_confirmed_missing", return_value=True):
             watch_lane_posts._reset_tick_reads()
             self.assertFalse(watch_lane_posts._issue_is_open("vitalharmony/hrse", 5))
-
 
 
 class OfferStateTest(unittest.TestCase):
@@ -5270,7 +5271,7 @@ class OfferStateTest(unittest.TestCase):
         store.mkdir(exist_ok=True)
         (store / f"vitalharmony__hrse__{issue}.json").write_text(json.dumps(
             {"repo": self.REPO, "issue": issue, "posted_by": "LANE3", **entry}))
-        return patch.object(watch_lane_posts.belt_candidates, "DEFAULT_CANDIDATES_DIR", store)
+        return patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", store)
 
     @staticmethod
     def _iso(ts):
@@ -5305,7 +5306,7 @@ class OfferStateTest(unittest.TestCase):
         store = Path(self._tmp.name) / "empty-candidates"
         store.mkdir()
         lines = self._offer_then_unchecked(
-            patch.object(watch_lane_posts.belt_candidates, "DEFAULT_CANDIDATES_DIR", store),
+            patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", store),
             self.T0 + 1800)
         self.assertEqual(lines, [])
 
@@ -5333,7 +5334,7 @@ class OfferStateTest(unittest.TestCase):
         (store / "vitalharmony__hrse__1530.json").write_text(json.dumps(
             {"repo": self.REPO, "issue": 1530, "posted_at": self._iso(self.T0 + 60)}))
         lines = self._offer_then_unchecked(
-            patch.object(watch_lane_posts.belt_candidates, "DEFAULT_CANDIDATES_DIR", store),
+            patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", store),
             self.T0 + 1800)
         self.assertEqual(lines, [])
 
@@ -5342,7 +5343,7 @@ class OfferStateTest(unittest.TestCase):
         store.mkdir()
         (store / "vitalharmony__hrse__1530.json").write_bytes(b"\xff\xfe not utf-8")
         lines = self._offer_then_unchecked(
-            patch.object(watch_lane_posts.belt_candidates, "DEFAULT_CANDIDATES_DIR", store),
+            patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", store),
             self.T0 + 1800)
         self.assertEqual(lines, [])
 
@@ -5477,7 +5478,6 @@ class OfferStateTest(unittest.TestCase):
             with self.assertRaises(BrokenPipeError):
                 watch_lane_posts.deliver_queue_lines(lines, offers)
         self.assertIsNone(watch_lane_posts.OfferState(self.path, now=self.T0 + 3600).get((self.REPO, 1530)))
-
 
 
 class ImcBeltLifecycleTests(unittest.TestCase):
@@ -5726,19 +5726,19 @@ class DiscussionCandidateWatchTests(unittest.TestCase):
     # -- the reader ------------------------------------------------------------
     def test_only_a_watched_lanes_recent_discussion_in_the_belts_repos_is_read(self):
         base = self.store
-        belt_candidates.record_candidate(self.REPO, 1, "discussion", "l1", base_dir=base)   # read
-        belt_candidates.record_candidate(self.REPO, 2, "finding", "l1", base_dir=base)      # not a discussion
-        belt_candidates.record_candidate(self.REPO, 3, "gate-result", "l1", base_dir=base)  # not a discussion
-        belt_candidates.record_candidate(self.REPO, 4, "discussion", "l2", base_dir=base)   # lane not watched
-        belt_candidates.record_candidate("vitalharmony/hrse", 5, "discussion", "l1", base_dir=base)  # other repo
-        belt_candidates.record_candidate(self.REPO, 6, "handoff", "l1", base_dir=base)      # a queue kind
+        candidate_store.record_candidate(self.REPO, 1, "discussion", "l1", base_dir=base)   # read
+        candidate_store.record_candidate(self.REPO, 2, "finding", "l1", base_dir=base)      # not a discussion
+        candidate_store.record_candidate(self.REPO, 3, "gate-result", "l1", base_dir=base)  # not a discussion
+        candidate_store.record_candidate(self.REPO, 4, "discussion", "l2", base_dir=base)   # lane not watched
+        candidate_store.record_candidate("vitalharmony/hrse", 5, "discussion", "l1", base_dir=base)  # other repo
+        candidate_store.record_candidate(self.REPO, 6, "handoff", "l1", base_dir=base)      # a queue kind
         belt_candidates._candidate_path(base, self.REPO, 7).write_text("{not json")          # malformed
         read = watch_lane_posts.read_watched_discussion_candidates([self.REPO], {"l1"}, base_dir=base)
         self.assertEqual(set(read), {(self.REPO, 1)})
         self.assertIsInstance(read[(self.REPO, 1)], dt.datetime)
 
     def test_a_discussion_older_than_the_replay_horizon_is_not_read(self):
-        belt_candidates.record_candidate(self.REPO, 1, "discussion", "l1", base_dir=self.store)
+        candidate_store.record_candidate(self.REPO, 1, "discussion", "l1", base_dir=self.store)
         later = dt.datetime.now(dt.timezone.utc) + dt.timedelta(
             hours=watch_lane_posts._WATERMARK_STALE_HOURS + 1)
         self.assertEqual(watch_lane_posts.read_watched_discussion_candidates(
@@ -5749,7 +5749,7 @@ class DiscussionCandidateWatchTests(unittest.TestCase):
         # retirement (#854). Lane 1's queue read now unions in Lane 2/3
         # discussions, so a queue scan can mark one; the comment watch must
         # still read it.
-        belt_candidates.record_candidate(self.REPO, 1, "discussion", "l1", base_dir=self.store)
+        candidate_store.record_candidate(self.REPO, 1, "discussion", "l1", base_dir=self.store)
         path = belt_candidates._candidate_path(self.store, self.REPO, 1)
         entry = json.loads(path.read_text())
         entry["closed_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -5758,7 +5758,7 @@ class DiscussionCandidateWatchTests(unittest.TestCase):
             [self.REPO], {"l1"}, base_dir=self.store)), {(self.REPO, 1)})
 
     def test_a_closed_marked_candidate_is_still_skipped_by_the_queue_read(self):
-        belt_candidates.record_candidate(self.REPO, 1, "discussion", "l3", base_dir=self.store)
+        candidate_store.record_candidate(self.REPO, 1, "discussion", "l3", base_dir=self.store)
         path = belt_candidates._candidate_path(self.store, self.REPO, 1)
         entry = json.loads(path.read_text())
         entry["closed_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -5768,8 +5768,8 @@ class DiscussionCandidateWatchTests(unittest.TestCase):
 
     def test_the_lane1_queue_read_accepts_a_one_shot_iterator(self):
         # harmonic-forge#1891 post-verdict R3: Lane 1 reads `repos` twice.
-        belt_candidates.record_candidate(self.REPO, 1, "completion", "l2", base_dir=self.store)
-        belt_candidates.record_candidate(self.REPO, 1, "discussion", "l3", base_dir=self.store)
+        candidate_store.record_candidate(self.REPO, 1, "completion", "l2", base_dir=self.store)
+        candidate_store.record_candidate(self.REPO, 1, "discussion", "l3", base_dir=self.store)
         self.assertEqual(watch_lane_posts.read_queue_candidates(
             iter([self.REPO]), "l1", base_dir=self.store), {(self.REPO, 1)})
 
@@ -5869,7 +5869,7 @@ class DeferralTriggerTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
-        for patcher in (patch.object(belt_candidates, "DEFAULT_CANDIDATES_DIR", self.dir / "candidates"),
+        for patcher in (patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", self.dir / "candidates"),
                         patch.object(deferral_store, "DEFAULT_CANDIDATES_DIR", self.dir / "candidates"),
                         patch("watch_lane_posts._sticky_wicket_owed", return_value=False),
                         patch("watch_lane_posts._prune_batch")):

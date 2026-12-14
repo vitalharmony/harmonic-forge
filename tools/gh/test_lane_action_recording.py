@@ -49,7 +49,7 @@ class L2PostRecords(_Home):
                 mock.patch.object(lp, "load_receipts", return_value=[]), \
                 mock.patch.object(lp, "post", return_value={"comment_id": 1, "url": "u"}), \
                 mock.patch.object(lp, "_record_attrib"), \
-                mock.patch.object(lp.belt_candidates, "record_candidate"), \
+                mock.patch.object(lp.candidate_store, "record_candidate"), \
                 mock.patch.object(lp.tasklist_owed, "record_post"):
             lp.main()
         self.assertTrue(self.recorded("2"))
@@ -69,7 +69,7 @@ class L2PostRecords(_Home):
                         mock.patch.object(lp, "post", return_value={"comment_id": 1, "url": "u"}), \
                         mock.patch.object(lp, "_record_attrib",
                                           boom if failing == "_record_attrib" else mock.Mock()), \
-                        mock.patch.object(lp.belt_candidates, "record_candidate",
+                        mock.patch.object(lp.candidate_store, "record_candidate",
                                           boom if failing == "candidate" else mock.Mock()), \
                         mock.patch.object(lp.tasklist_owed, "record_post",
                                           boom if failing == "tasklist" else mock.Mock()):
@@ -101,7 +101,7 @@ class PostLaneDiscussionRecords(_Home):
                     mock.patch.dict(os.environ, {"LANE": lane}), \
                     mock.patch.object(pld, "apply_project_identity"), \
                     mock.patch.object(pld, "comment_body", **kw), \
-                    mock.patch.object(pld, "belt_candidates"):
+                    mock.patch.object(pld, "candidate_store"):
                 pld.main()
 
     def test_a_confirmed_post_records_the_posting_lane(self):

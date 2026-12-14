@@ -180,8 +180,8 @@ def contained_tempdir(prefix: str = "hf-test-run-"):
 @contextlib.contextmanager
 def redirected_belt_candidates_dir(tmp_dir: Path):
     """harmonic-forge#691 preclose finding: `tools/gh/l2_post.py`'s belt-
-    candidate recorder call (`belt_candidates.record_candidate(...)`, no
-    `base_dir`) always targets `belt_candidates.DEFAULT_CANDIDATES_DIR` --
+    candidate recorder call (`candidate_store.record_candidate(...)`, no
+    `base_dir`) always targets `candidate_store.DEFAULT_CANDIDATES_DIR` --
     the operator's real `~/.claude/state/belt/candidates/` -- unless a
     caller redirects it. `tools/gh/test_l2_post.py` drives `l2_post.main()`
     end to end through a successful post and does not mock this call, so
@@ -199,9 +199,9 @@ def redirected_belt_candidates_dir(tmp_dir: Path):
     every `test_*.py` under every `TEST_DIRS` entry into one
     `unittest.TestSuite` that runs exactly once here (`mise run check` and
     CI both call only this script, never a test file directly) -- so
-    patching the one shared `belt_candidates` module object for the
+    patching the one shared `candidate_store` module object for the
     duration of that one run covers every current and future test in the
-    suite, whether or not the test itself imports `belt_candidates`.
+    suite, whether or not the test itself imports `candidate_store`.
 
     Known residual gap, accepted rather than fixed here: invoking a single
     test file directly (e.g. `python3 tools/gh/test_l2_post.py`, which
@@ -214,26 +214,26 @@ def redirected_belt_candidates_dir(tmp_dir: Path):
     module.
 
     Module-attribute patching (not import-time patching of
-    `l2_post.belt_candidates`) because `l2_post.py` imports the module
-    itself (`import belt_candidates`), so `l2_post.belt_candidates` and
-    `sys.modules["belt_candidates"]` are the same object -- patching the
+    `l2_post.candidate_store`) because `l2_post.py` imports the module
+    itself (`import candidate_store`), so `l2_post.candidate_store` and
+    `sys.modules["candidate_store"]` are the same object -- patching the
     one shared attribute here is visible to every alias automatically.
     """
     forge_gh = Path(__file__).resolve().parent / "gh"
     if str(forge_gh) not in sys.path:
         sys.path.insert(0, str(forge_gh))
-    import belt_candidates
+    import candidate_store  # harmonic-forge#1593: the writer; the belt reads it too
     import deferral_store
-    original = belt_candidates.DEFAULT_CANDIDATES_DIR
+    original = candidate_store.DEFAULT_CANDIDATES_DIR
     original_deferrals = deferral_store.DEFAULT_CANDIDATES_DIR
-    belt_candidates.DEFAULT_CANDIDATES_DIR = tmp_dir
+    candidate_store.DEFAULT_CANDIDATES_DIR = tmp_dir
     #: harmonic-forge#1564: the deferral store's base, its `deferrals/` beside
     #: the candidates in the same redirect.
     deferral_store.DEFAULT_CANDIDATES_DIR = tmp_dir
     try:
         yield
     finally:
-        belt_candidates.DEFAULT_CANDIDATES_DIR = original
+        candidate_store.DEFAULT_CANDIDATES_DIR = original
         deferral_store.DEFAULT_CANDIDATES_DIR = original_deferrals
 
 

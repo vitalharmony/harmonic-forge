@@ -313,7 +313,7 @@ class RouteSpendsReceiptTests(_Receipts):
                     patch.object(post_lane_discussion, "comment_body",
                                  return_value=("https://example/d#1", 1)), \
                     patch.object(post_lane_discussion, "_afk_toggle", None), \
-                    patch.object(post_lane_discussion, "belt_candidates"):
+                    patch.object(post_lane_discussion, "candidate_store"):
                 post_lane_discussion.main()
         self.assertTrue(_spent())
 

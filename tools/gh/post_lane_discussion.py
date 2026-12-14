@@ -225,13 +225,9 @@ def require_write_tier(body: str, body_len: int | None = None) -> None:
 # harmonic-forge#691 (AC1'). This is the THIRD marker-posting tool -- the
 # one the pre-rescope design missed, despite it being the actual path
 # Lane 2's own guard routes `plan` postings through (`reject_plan_as_
-# discussion` below refuses a `plan` posted through any OTHER path). Same
-# graceful-absence posture as `gate_ci` immediately above.
-#
-try:
-    import belt_candidates
-except ImportError:  # pragma: no cover - platform checkout absent
-    belt_candidates = None
+# discussion` below refuses a `plan` posted through any OTHER path). The
+# writer is core (harmonic-forge#1593), so it is imported unconditionally.
+import candidate_store
 
 # harmonic-forge#1103: `lane_comment_grammar` supplies the recognizer both belt
 # channels use, so the candidate store records a gate report under the kind
@@ -882,34 +878,13 @@ def main() -> None:
     print(f"[post-comment] posted and refetched {url}")
     #: harmonic-forge#691 (AC1'). `posted_by` here is derived from the SAME
     #: `LANE` env var the footer above already used -- `"l1"`/`"l2"`/`"l3"`
-    #: is `belt_candidates`'s own convention (matching `QUEUE_POSTERS`'
+    #: is the belt's own convention (matching `QUEUE_POSTERS`'
     #: keys/values), not the footer's `"LANE1"`/`"LANE-unset"` spelling.
     #: An unset or unrecognized LANE records as `"unknown"`, which
     #: `QUEUE_POSTERS` never lists as an accepted poster for any lane --
     #: so it is simply never eligible, rather than being misattributed.
-    if belt_candidates is not None:
-        candidate_poster = f"l{lane}" if lane in ("1", "2", "3") else "unknown"
-        belt_candidates.record_candidate(args.repo, args.issue, record_kind, candidate_poster)
-    else:
-        #: harmonic-forge#691 preclose finding 4. Same hole `l1_post.py`'s
-        #: `record_queue_candidate` had: a bare `ImportError` fallback to
-        #: `None` with no visible consequence made this indistinguishable
-        #: from "recorded successfully" -- the `[post-comment] posted...`
-        #: line above still prints either way. `item_list_cache`'s
-        #: graceful-absence posture is not equivalent here: that one falls
-        #: back to a still-functional uncached path, this one falls back
-        #: to doing nothing. Never raises -- the comment itself must still
-        #: succeed -- but the operator/log must be able to tell "recorded"
-        #: from "silently recorded nothing".
-        print(
-            "[post-comment] belt-candidate not recorded: "
-            "could not import belt_candidates from ~/harmonic-forge/tools/gh "
-            "(checkout absent, or harmonic-forge#691's belt_candidates.py "
-            "has not landed on its main branch yet) -- "
-            f"{args.repo}#{args.issue} kind={args.kind} will not appear in "
-            "the belt's recorded-candidate source until this import succeeds",
-            file=sys.stderr,
-        )
+    candidate_poster = f"l{lane}" if lane in ("1", "2", "3") else "unknown"
+    candidate_store.record_candidate(args.repo, args.issue, record_kind, candidate_poster)
 
 
 if __name__ == "__main__":

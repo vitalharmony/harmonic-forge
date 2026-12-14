@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """AC5' integration test: l2_post.py's `main()` actually invokes the
-shared belt-candidate recorder on a successful post, not merely "the
+core belt-candidate recorder (`candidate_store`) on a successful post, not merely "the
 function exists somewhere in the module."
 
 Run: python3 tools/gh/test_l2_post_belt_candidate.py
@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import belt_candidates  # noqa: E402
+import candidate_store  # noqa: E402  (harmonic-forge#1593: the writer)
 import l2_post as lp  # noqa: E402
 
 
@@ -29,7 +30,7 @@ class L2PostBeltCandidateIntegrationTests(unittest.TestCase):
              unittest.mock.patch.object(lp, "lock_blocks", return_value=False), \
              unittest.mock.patch.object(lp, "load_receipts", return_value=[]), \
              unittest.mock.patch.object(lp, "post", return_value={"comment_id": 1, "url": "u"}), \
-             unittest.mock.patch.object(lp.belt_candidates, "record_candidate") as recorder:
+             unittest.mock.patch.object(lp.candidate_store, "record_candidate") as recorder:
             lp.main()
         recorder.assert_called_once_with("vitalharmony/hrse", 1921, "plan", "l2")
 
@@ -56,7 +57,7 @@ class L2PostFindingDoesNotRecordTests(unittest.TestCase):
              unittest.mock.patch.object(lp, "lock_blocks", return_value=False), \
              unittest.mock.patch.object(lp, "load_receipts", return_value=[]), \
              unittest.mock.patch.object(lp, "post", return_value={"comment_id": 1, "url": "u"}), \
-             unittest.mock.patch.object(lp.belt_candidates, "record_candidate") as recorder:
+             unittest.mock.patch.object(lp.candidate_store, "record_candidate") as recorder:
             lp.main()
         recorder.assert_not_called()
 
@@ -68,9 +69,8 @@ class L2PostFindingDoesNotRecordTests(unittest.TestCase):
         candidate afterward."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            with unittest.mock.patch.object(belt_candidates, "DEFAULT_CANDIDATES_DIR", base), \
-                 unittest.mock.patch.object(lp.belt_candidates, "DEFAULT_CANDIDATES_DIR", base):
-                belt_candidates.record_candidate(
+            with unittest.mock.patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", base):
+                candidate_store.record_candidate(
                     "vitalharmony/hrse", 1921, "ready-for-l3", "l1")
 
                 with unittest.mock.patch.object(sys, "argv", self._argv("finding")), \
@@ -108,7 +108,7 @@ class L2PostBlockedTaskListMarkerTests(unittest.TestCase):
              unittest.mock.patch.object(lp, "post", return_value={"comment_id": 1, "url": "u"}), \
              unittest.mock.patch.object(lp, "_record_attrib"), \
              unittest.mock.patch.object(lp.afk_toggle, "record_lane_action"), \
-             unittest.mock.patch.object(lp.belt_candidates, "record_candidate"), \
+             unittest.mock.patch.object(lp.candidate_store, "record_candidate"), \
              unittest.mock.patch.object(lp, "_gh_api", gh), \
              unittest.mock.patch.object(lp.tasklist_owed, "record_post") as record:
             lp.main()

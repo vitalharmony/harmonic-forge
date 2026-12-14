@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import belt_candidates  # noqa: E402
+import candidate_store  # noqa: E402  (harmonic-forge#1593: the writer)
 import post_lane_discussion as P  # noqa: E402
 import watch_lane_posts  # noqa: E402
 
@@ -70,7 +70,7 @@ class GateReportReachesLane1Tests(unittest.TestCase):
                     "--issue", "1103", "--file", str(path)]
             if kind is not None:
                 argv += ["--kind", kind]
-            real = belt_candidates.record_candidate
+            real = candidate_store.record_candidate
 
             def record(*a, **kw):
                 return real(*a, base_dir=base, **kw)
@@ -81,7 +81,7 @@ class GateReportReachesLane1Tests(unittest.TestCase):
                  unittest.mock.patch.object(P, "require_round_approval"), \
                  unittest.mock.patch.object(
                      P, "comment_body", return_value=("https://example/1", 1)), \
-                 unittest.mock.patch.object(P.belt_candidates, "record_candidate",
+                 unittest.mock.patch.object(P.candidate_store, "record_candidate",
                                             side_effect=record):
                 P.main()
 

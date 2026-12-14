@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Unit tests for belt_candidates.py (harmonic-forge#691, rescoped).
-
-Run: python3 tools/gh/test_belt_candidates.py
+"""Unit tests for belt_candidates.py (harmonic-forge#691, rescoped); its writer is
+candidate_store.py (harmonic-forge#1593). Run: python3 tools/gh/test_belt_candidates.py
 """
 import contextlib
 import io
@@ -14,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import belt_candidates as bc  # noqa: E402
+import candidate_store as cs  # noqa: E402
 import deferral_store as ds  # noqa: E402  (harmonic-forge#1564)
 
 UTC = timezone.utc
@@ -34,7 +34,7 @@ class RecordCandidateTests(unittest.TestCase):
     def test_records_one_file_per_issue(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1921, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1921, "handoff", "l1", base_dir=base)
             files = list(base.glob("*.json"))
             self.assertEqual(len(files), 1)
             self.assertEqual(files[0].name, "vitalharmony__hrse__1921.json")
@@ -51,8 +51,8 @@ class RecordCandidateTests(unittest.TestCase):
         only the newest entry survives."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
-            bc.record_candidate("vitalharmony/hrse", 1, "rework", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "rework", "l1", base_dir=base)
             files = list(base.glob("*.json"))
             self.assertEqual(len(files), 1)
             entry = json.loads(files[0].read_text(encoding="utf-8"))
@@ -61,21 +61,21 @@ class RecordCandidateTests(unittest.TestCase):
     def test_two_different_issues_produce_two_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
-            bc.record_candidate("vitalharmony/harmonic-forge", 2, "plan", "l2", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/harmonic-forge", 2, "plan", "l2", base_dir=base)
             self.assertEqual(len(list(base.glob("*.json"))), 2)
 
     def test_the_parent_directory_is_created_if_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "nested" / "dir"
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
             self.assertTrue(base.exists())
 
     def test_a_write_failure_does_not_raise(self):
         """Best-effort: the belt's convenience record must never fail the
         post itself -- the comment is already on GitHub by the time this
         runs."""
-        bc.record_candidate(
+        cs.record_candidate(
             "vitalharmony/hrse", 1, "handoff", "l1",
             base_dir=Path("/nonexistent/dir/of/no/permission"),
         )  # must not raise
@@ -83,7 +83,7 @@ class RecordCandidateTests(unittest.TestCase):
     def test_no_temp_file_is_left_behind_on_success(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
             # `.lock` is the store's writer lock (harmonic-forge#854), not a temp file.
             names = {p.name for p in base.iterdir()} - {".lock"}
             self.assertEqual(names, {"vitalharmony__hrse__1.json"})
@@ -98,7 +98,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
     def test_an_eligible_kind_and_poster_is_returned(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/hrse"], "l2",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -109,7 +109,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             # `discussion` is never queue-eligible for any lane.
-            bc.record_candidate("vitalharmony/hrse", 1, "discussion", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "discussion", "l1", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/hrse"], "l2",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -120,7 +120,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             # `plan` posted by l2 is eligible for l1's queue, not l2's own.
-            bc.record_candidate("vitalharmony/hrse", 1, "plan", "l2", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "plan", "l2", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/hrse"], "l2",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -130,7 +130,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
     def test_lane1_plan_from_lane2_is_eligible_for_l1(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/harmonic-forge", 618, "plan", "l2", base_dir=base)
+            cs.record_candidate("vitalharmony/harmonic-forge", 618, "plan", "l2", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/harmonic-forge"], "l1",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -144,7 +144,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
         gets coverage at the same near-zero cost as Lane 1 and Lane 2."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1530, "ready-for-l3", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1530, "ready-for-l3", "l1", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/hrse"], "l3",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -154,7 +154,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
     def test_a_repo_not_requested_is_excluded(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/harmonic-forge", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/harmonic-forge", 1, "handoff", "l1", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/hrse"], "l2",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -164,7 +164,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
     def test_an_entry_older_than_max_age_is_excluded(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/hrse"], "l2",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -181,7 +181,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
         directory."""
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
             bc.read_candidates(
                 ["vitalharmony/hrse"], "l2",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -192,7 +192,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
     def test_prune_defaults_to_false_and_leaves_the_stale_file_in_place(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
             bc.read_candidates(
                 ["vitalharmony/hrse"], "l2",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -205,7 +205,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
             base = Path(tmp)
             base.mkdir(parents=True, exist_ok=True)
             (base / "vitalharmony__hrse__1.json").write_text("{not json", encoding="utf-8")
-            bc.record_candidate("vitalharmony/hrse", 2, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 2, "handoff", "l1", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/hrse"], "l2",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -232,7 +232,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
     def test_an_unknown_lane_matches_nothing_rather_than_raising(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=base)
             result = bc.read_candidates(
                 ["vitalharmony/hrse"], "l4-does-not-exist",
                 queue_kinds=_QUEUE_KINDS, queue_posters=_QUEUE_POSTERS, base_dir=base,
@@ -241,7 +241,7 @@ class ReadCandidatesEligibilityTests(unittest.TestCase):
 
 
 def _snapshot_real_dir():
-    real_dir = bc.DEFAULT_CANDIDATES_DIR
+    real_dir = cs.DEFAULT_CANDIDATES_DIR
     if not real_dir.exists():
         return None
     return {
@@ -271,7 +271,7 @@ def tearDownModule():
     if after != _REAL_DIR_BEFORE:
         raise AssertionError(
             "a test in test_belt_candidates.py wrote to the real belt "
-            f"candidates directory ({bc.DEFAULT_CANDIDATES_DIR}) without "
+            f"candidates directory ({cs.DEFAULT_CANDIDATES_DIR}) without "
             "passing base_dir -- every call site in this module must pass "
             "an explicit base_dir (harmonic-forge#691 AC4')"
         )
@@ -284,8 +284,8 @@ class PostedAtOutTests(unittest.TestCase):
     def test_each_returned_pair_is_recorded_with_its_posted_at_and_the_set_is_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "discussion", "l1", base_dir=base)
-            bc.record_candidate("vitalharmony/hrse", 2, "handoff", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "discussion", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 2, "handoff", "l1", base_dir=base)
             out: dict = {}
             kinds, posters = {"w": ("discussion",)}, {"w": ("l1",)}
             result = bc.read_candidates(["vitalharmony/hrse"], "w", queue_kinds=kinds,
@@ -301,7 +301,7 @@ class PostedAtOutTests(unittest.TestCase):
     def test_a_float_age_window_is_honored(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            bc.record_candidate("vitalharmony/hrse", 1, "discussion", "l1", base_dir=base)
+            cs.record_candidate("vitalharmony/hrse", 1, "discussion", "l1", base_dir=base)
             kinds, posters = {"w": ("discussion",)}, {"w": ("l1",)}
             later = datetime.now(UTC) + timedelta(hours=30)
             self.assertEqual(bc.read_candidates(["vitalharmony/hrse"], "w", queue_kinds=kinds,
@@ -340,7 +340,7 @@ class DeferralStoreTests(unittest.TestCase):
     def test_a_later_record_candidate_leaves_the_deferral_intact(self):
         ds.record_deferral(self.REPO, 2757, "filing", base_dir=self.base)
         before = ds.deferral_entry(self.REPO, 2757, base_dir=self.base)
-        bc.record_candidate(self.REPO, 2757, "plan", "l2", base_dir=self.base)
+        cs.record_candidate(self.REPO, 2757, "plan", "l2", base_dir=self.base)
         after = ds.deferral_entry(self.REPO, 2757, base_dir=self.base)
         self.assertIsNotNone(after)
         self.assertEqual(after.get("source"), "filing")

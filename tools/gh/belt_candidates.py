@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared belt-candidate recorder/reader (harmonic-forge#691, rescoped).
+"""Shared belt-candidate reader (harmonic-forge#691, rescoped).
 
 Replaces the account-wide `search/issues` scan harmonic-forge#686 removed:
 a fresh Lane 1 handoff/rework/ready-for-l3/ae/sweep, a fresh Lane 2 `plan`,
@@ -9,8 +9,9 @@ in response to the post. `--all-worktrees`/`--issues` alone cannot see that
 class of inbound, which is exactly the gap harmonic-forge#596/#618 already
 fixed once and which removing the scan without a replacement reopened.
 
-**One module, three writers, one reader.** Every place any `l1-post v1`
-marker is ever written calls `record_candidate` on every successful post:
+**Three writers, one reader.** Every place any `l1-post v1` marker is ever
+written calls the core `candidate_store.record_candidate` (harmonic-forge
+#1593) on every successful post:
 
     l1_post.py            (this repo)     -- handoff/ready-for-l3/sweep/ae/
                                               ae-and-sweep/rework, posted_by="l1"
@@ -31,7 +32,7 @@ helpers (`_candidate_path`, `_store_lock`, `_replace`) and the #865 guard
 of each (harmonic-forge#1574).
 
 **Every mutation of the store happens under `_store_lock`** (harmonic-forge
-#854). The sites are three: `record_candidate`'s write, `retire_candidate`'s
+#854). The sites are three: `candidate_store.record_candidate`'s write, `retire_candidate`'s
 read-and-rewrite, and `_prune_if_stale`'s archive-and-unlink. A new mutation
 site must take the lock too and join this list.
 
@@ -65,13 +66,13 @@ decides queue membership and kind, exactly as it does for a worktree- or
 `--issues`-derived candidate -- this module only narrows which issues are
 worth asking about.
 
-**Injectable path, everywhere (AC4').** Both `record_candidate` and
+**Injectable path, everywhere (AC4').** Both `candidate_store.record_candidate` and
 `read_candidates` take an explicit `base_dir`, and every test in this
 module's own `test_belt_candidates.py` passes one. That alone does not
 cover every *caller* of this module, though -- all three writers' end-to-end
 tests can call the recorder without a `base_dir`. `tools/run_tests.py`'s
 `redirected_belt_candidates_dir` context manager
-monkeypatches `DEFAULT_CANDIDATES_DIR` to a per-run tmp dir around the one
+monkeypatches `candidate_store.DEFAULT_CANDIDATES_DIR` to a per-run tmp dir around the one
 `unittest.TextTestRunner` invocation that `mise run check`/CI actually
 call -- so a future test that forgets to pass `base_dir` writes to a
 scratch dir instead of the operator's real state. F706's focused
@@ -99,8 +100,9 @@ from deferral_store import (  # noqa: E402
     REAL_CANDIDATES_DIR, TESTING_ENV, _candidate_path, _refused,
     _refuses_real_store, _replace, _store_lock,
 )
-#: The default every writer and the reader use; `tools/run_tests.py`
-#: redirects by rebinding this name (and `deferral_store`'s).
+import candidate_store  # noqa: E402
+#: Kept while importable: HRSE2's conftest patches it (`raising=True`). The
+#: readers read `candidate_store.DEFAULT_CANDIDATES_DIR` at call time instead.
 DEFAULT_CANDIDATES_DIR = REAL_CANDIDATES_DIR
 
 #: Same value the pre-rescope design used, preserved rather than
@@ -114,46 +116,6 @@ DEFAULT_MAX_AGE_DAYS = 14
 #: closed is re-marked (the stamp refreshed), so a closed issue costs at most
 #: one issue read per window.
 CLOSED_RECHECK = timedelta(hours=1)
-
-
-def record_candidate(
-    repo: str,
-    issue: int,
-    kind: str,
-    posted_by: str,
-    *,
-    base_dir: Path | None = None,
-) -> None:
-    """Record that `repo`#`issue` just received an `l1-post v1` marker of
-    `kind`, posted by lane `posted_by` (`"l1"`/`"l2"`/`"l3"`, or `"unknown"`
-    when the posting session's `LANE` could not be determined).
-
-    Best-effort and non-raising: a write failure here must never fail the
-    post itself -- the comment is already on GitHub by the time any writer
-    calls this. Atomic: a temp file in the same directory, then
-    `os.replace`, so a reader never observes a partially written file
-    (two writer processes never touch the same issue's file at the same
-    instant in practice, but a crash mid-write must still never corrupt
-    it)."""
-    base = base_dir or DEFAULT_CANDIDATES_DIR
-    if _refuses_real_store(base):
-        _refused("writing")
-        return
-    entry = {
-        "repo": repo,
-        "issue": issue,
-        "kind": kind,
-        "posted_by": posted_by,
-        "posted_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-    path = _candidate_path(base, repo, issue)
-    try:
-        base.mkdir(parents=True, exist_ok=True)
-        with _store_lock(base):
-            _replace(path, entry)
-    except OSError as exc:
-        print(f"[belt-candidates] record failed (non-fatal): {exc}",
-              file=sys.stderr)
 
 
 def _parse_iso(stamp: str) -> datetime:
@@ -211,7 +173,7 @@ def read_candidates(
     mark is the queue's retirement (harmonic-forge#854), so only a queue reader
     skips on it. The comment watch reads a recorded post whatever the issue's
     state, so a queue scan's mark never hides a post from it."""
-    base = base_dir or DEFAULT_CANDIDATES_DIR
+    base = base_dir or candidate_store.DEFAULT_CANDIDATES_DIR
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(days=max_age_days)
     wanted_repos = set(repos)
@@ -301,7 +263,7 @@ def closed_marked(repo: str, issue: int, *, base_dir: Path | None = None,
     #854 post-verdict). `queue_cycle` drops a carried-forward queue entry for a
     marked pair: the mark is why the pair left the candidate set, so its absence
     from this cycle's check is not "never looked at"."""
-    path = _candidate_path(base_dir or DEFAULT_CANDIDATES_DIR, repo, issue)
+    path = _candidate_path(base_dir or candidate_store.DEFAULT_CANDIDATES_DIR, repo, issue)
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -335,7 +297,7 @@ def retire_candidate(repo: str, issue: int, *, read_before: datetime,
     cycle read the store, compared to the second as `posted_at` is stored) is
     left unmarked. Archive-then-unlink stays solely the 14-day age prune.
     Returns whether it marked."""
-    base = base_dir or DEFAULT_CANDIDATES_DIR
+    base = base_dir or candidate_store.DEFAULT_CANDIDATES_DIR
     if _refuses_real_store(base):
         _refused("marking")
         return False

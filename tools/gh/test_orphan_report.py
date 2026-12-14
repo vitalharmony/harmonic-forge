@@ -132,7 +132,7 @@ class WiredAtTheFinishLines(unittest.TestCase):
              m.patch.object(lp, "load_receipts", return_value=[]), \
              m.patch.object(lp, "require_real_run"), \
              m.patch.object(lp, "post", return_value={"comment_id": 1, "url": "u"}), \
-             m.patch.object(lp.belt_candidates, "record_candidate"), \
+             m.patch.object(lp.candidate_store, "record_candidate"), \
              m.patch.object(lp.orphan_report, "report") as report:
             lp.main()
         return report
