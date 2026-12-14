@@ -1025,7 +1025,7 @@ class MilestoneGateTests(unittest.TestCase):
 
     def test_passes_on_the_Later_sentinel(self):
         with patch.object(post, "repo_milestone_titles", return_value=["2.7", "Later"]), \
-             patch.object(post, "issue_milestone_title", return_value="Later"):
+             patch.object(post, "issue_milestone_title", return_value="2.6"):
             post.validate_milestone_set("vitalharmony/hrse", 327)
 
     def test_refuses_and_names_the_fix_command_when_unset(self):
@@ -1054,6 +1054,27 @@ class MilestoneGateTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught:
                 post.validate_milestone_set("vitalharmony/hrse", 999)
         self.assertEqual(str(caught.exception).splitlines()[-1], post.REMOTE_FIX_MARKER)
+
+    def test_an_unset_milestone_handoff_keeps_the_marker_through_collect(self):
+        """harmonic-forge#1750 preclose pass 1: the handoff's real step pair, run
+        through _collect, still ends with the marker."""
+        with patch.object(post, "repo_milestone_titles", return_value=["2.7", "Later"]), \
+             patch.object(post, "issue_milestone_title", return_value=None):
+            with self.assertRaises(SystemExit) as caught:
+                post._collect([
+                    lambda: post.validate_milestone_set("vitalharmony/hrse", 999),
+                    lambda: post.validate_milestone_current("vitalharmony/hrse", 999, "handoff", None),
+                ])
+        text = str(caught.exception)
+        self.assertIn("2 problems", text)
+        self.assertEqual(text.splitlines()[-1], post.REMOTE_FIX_MARKER)
+
+    def test_a_wrong_but_set_milestone_carries_no_marker(self):
+        with patch.object(post, "repo_milestone_titles", return_value=["2.7", "Later"]), \
+             patch.object(post, "issue_milestone_title", return_value="2.6"):
+            with self.assertRaises(SystemExit) as caught:
+                post.validate_milestone_current("vitalharmony/hrse", 999, "handoff", None)
+        self.assertNotIn(post.REMOTE_FIX_MARKER, str(caught.exception))
 
     def test_an_issue_read_failure_carries_no_marker(self):
         with patch.object(post, "run", return_value=MagicMock(returncode=1, stdout="", stderr="bad creds")):

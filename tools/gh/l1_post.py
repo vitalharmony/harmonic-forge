@@ -2027,7 +2027,10 @@ def validate_milestone_current(repo: str, issue: int, kind: str, ack: str | None
     current = current_release_milestone(titles)
     if milestone is not None and milestone == current:
         return
-    fail(
+    # harmonic-forge#1750 preclose pass 1: an unset milestone on a handoff also
+    # trips validate_milestone_set, and both fixes are GitHub state, so this
+    # refusal carries the marker too or _collect drops it from the pair.
+    (fail_remote if milestone is None else fail)(
         f"{repo}#{issue} is in milestone {milestone or '(none)'}, not the current "
         f"release ({current or 'none version-shaped'}) -- R-0404: a {kind} posts "
         f"only for current-release work, because the belt queues a lane whatever "

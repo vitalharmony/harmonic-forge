@@ -162,15 +162,16 @@ def _first_failure_line(payload: dict) -> str:
 def _declares_remote_fix(payload: dict) -> bool:
     """harmonic-forge#1750: True only when the failure's output (the same two
     candidates `_first_failure_line` reads) has a line equal to
-    `REMOTE_FIX_MARKER` after strip(). Stdout and stderr interleave and later
-    output may follow it, so any whole line counts; a substring never does.
+    `REMOTE_FIX_MARKER` after rstrip(); an indented echo, such as a diff
+    line, never counts. Stdout and stderr interleave and later output may
+    follow it, so any whole line counts; a substring never does.
     Any fault reads as False (no rerun earned)."""
     try:
         response = payload.get("tool_response")
         candidates = [payload.get("error"),
                       response.get("stderr") if isinstance(response, dict) else response]
         return any(isinstance(text, str)
-                   and any(line.strip() == REMOTE_FIX_MARKER for line in text.splitlines())
+                   and any(line.rstrip() == REMOTE_FIX_MARKER for line in text.splitlines())
                    for text in candidates)
     except Exception:  # noqa: BLE001 - a fault grants nothing (AC5)
         return False
@@ -212,8 +213,11 @@ def record(payload: dict, now: float | None = None) -> None:
     # remote-fix failure earns its rerun only when no live record has this
     # key, so an allowed rerun that fails again never re-arms another one
     # when the first record expires.
+    # Preclose pass 1: every record in the session file counts, live or
+    # expired, so a rerun that fails after the first record's TTL (or a
+    # command that runs longer than the TTL) never re-arms another rerun.
     remote = _declares_remote_fix(payload) and not any(
-        r.get("key") == key for r in _live(_read(path), now))
+        isinstance(r, dict) and r.get("key") == key for r in _read(path))
     # pass 1 survivor 3: one O_APPEND write per record, never a
     # read-modify-replace, so concurrent failures cannot overwrite each other.
     # Expired records are filtered at read time (refusal); a session's file is

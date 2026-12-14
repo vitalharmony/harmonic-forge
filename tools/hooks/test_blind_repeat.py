@@ -157,6 +157,19 @@ class RemoteFix(Base):
         R.record(self.payload(self.CMD, error=self.error()), now=t0 + 20)
         self.assertIsNotNone(R.refusal(self.payload(self.CMD), now=t0 + R.TTL_SECONDS + 1))
 
+    def test_a_rerun_failing_after_the_ttl_does_not_re_arm(self):  # preclose pass 1, survivor 3
+        t0 = time.time()
+        R.record(self.payload(self.CMD, error=self.error()), now=t0)
+        self.assertIsNone(R.refusal(self.payload(self.CMD), now=t0 + R.TTL_SECONDS - 1))
+        R.record(self.payload(self.CMD, error=self.error()), now=t0 + R.TTL_SECONDS + 1)
+        self.assertIsNotNone(R.refusal(self.payload(self.CMD), now=t0 + R.TTL_SECONDS + 2))
+
+    def test_an_indented_marker_echo_grants_nothing(self):  # preclose pass 1, survivor 2
+        diff = ("Exit code 1\nAssertionError: 'a\\n" + R.REMOTE_FIX_MARKER + "' != 'b'\n"
+                "- a\n+ b\n  " + R.REMOTE_FIX_MARKER + "\n")
+        self.record_failure(self.CMD, error=diff)
+        self.assertIsNotNone(self.refused(self.CMD))
+
     def test_remote_and_flaky_never_stack(self):  # (c), AC2
         self.record_failure("mise run check", error=self.error())
         self.assertIsNone(self.refused("mise run check"))
