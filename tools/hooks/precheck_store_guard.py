@@ -73,8 +73,11 @@ _TARGET = r"""(?P<target>[\w./~-]+|"\$(?P<var>[A-Za-z_]\w*)")"""
 # write, `out="$(mktemp "<plain path>")"` then a heredoc header whose target is
 # `"$out"`. This exact first line is kept and inspected in full.
 # ASCII only: Bash rejects a non-ASCII name as an assignment (post-verdict check).
+# The template never starts with `-`: mktemp reads `--tmpdir`/`-p` as an option
+# and writes under an inherited TMPDIR the guard cannot see (operator Q1,
+# 2026-12-14, third post-verdict check).
 _MKTEMP_LINE = re.compile(
-    r'(?P<name>[A-Za-z_]\w*)="\$\(mktemp "(?P<target>[\w./~-]+)"\)"', re.ASCII)
+    r'(?P<name>[A-Za-z_]\w*)="\$\(mktemp "(?P<target>[\w./~][\w./~-]*)"\)"', re.ASCII)
 _DELIM = r"""(?:'(?P<d1>\w+)'|"(?P<d2>\w+)"|\\(?P<d3>\w+))"""
 _DEV_NULL = r"(?:[ \t]+>[ \t]*/dev/null)?"
 _HEREDOC_HEADERS = (

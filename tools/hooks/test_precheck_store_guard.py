@@ -93,6 +93,9 @@ class Guard(unittest.TestCase):
             self.MKTEMP.replace('mktemp "', 'mktemp -p "'),          # any other mktemp form
             self.MKTEMP.replace('> "$out"', "> /tmp/x/elsewhere.md"),  # a literal target after it
             self.MKTEMP.replace("out=", "oü=").replace('"$out"', '"$oü"'),  # a name Bash rejects
+            self.MKTEMP.replace('"/tmp/x/advisory-pitch-inspector-XXXXXX.md"',
+                                '"--tmpdir"'),                       # an option, not a template
+            self.MKTEMP.replace('"/tmp/x/', '"-p/tmp/x/'),           # option-shaped template
             self.MKTEMP.replace("cat <<'EOF' > \"$out\"",            # only shape (a) follows it
                                 "printf 'gate_receipt record' > \"$out\"").rsplit("\n", 2)[0],
         )
