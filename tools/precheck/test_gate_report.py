@@ -343,8 +343,9 @@ class Report(unittest.TestCase):
     def test_guard_allows_report_command(self) -> None:
         sys.path.insert(0, str(FORGE / "tools" / "lane"))
         import belt_plan  # noqa: PLC0415
-        self.assertIsNone(precheck_store_guard.guard(
-            {"tool_name": "Bash", "tool_input": {"command": belt_plan.TICK_COMMAND}}))
+        for command in belt_plan.TICK_COMMANDS:
+            self.assertIsNone(precheck_store_guard.guard(
+                {"tool_name": "Bash", "tool_input": {"command": command}}), command)
 
     def test_report_state_outside_forge(self) -> None:
         self.add("allowed-receipt")

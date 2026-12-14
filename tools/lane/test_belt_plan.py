@@ -160,12 +160,23 @@ class PlanOutput(unittest.TestCase):
         precheck report, then the lane's own task-list scan; #1600 AC3: then the
         stale temp-dir sweep; #1453: then the pending UI plan grant sweep."""
         self.assertEqual(json.loads(_run_vh("1").stdout)["tick"],
-                         "python3 ~/harmonic-forge/tools/precheck/gate_report.py --new-cases --mark-seen"
-                         " ; python3 ~/harmonic-forge/tools/lane/tick_scan.py"
-                         " ; python3 ~/harmonic-forge/tools/lane/tmp_sweep.py"
-                         " ; python3 ~/harmonic-forge/tools/gh/ui_grant.py sweep")
+                         ["python3 ~/harmonic-forge/tools/precheck/gate_report.py --new-cases --mark-seen",
+                          "python3 ~/harmonic-forge/tools/lane/tick_scan.py",
+                          "python3 ~/harmonic-forge/tools/lane/tmp_sweep.py",
+                          "python3 ~/harmonic-forge/tools/gh/ui_grant.py sweep"])
         for lane in ("2", "3"):
             self.assertNotIn("tick", json.loads(_run_vh(lane).stdout))
+
+    def test_each_tick_command_passes_the_precheck_lint(self):
+        """harmonic-forge#1929 AC2: every printed tick command is one step that
+        harmonic-forge#1292's lint allows; the chained form is refused (control)."""
+        sys.path.insert(0, str(HERE.parent / "precheck"))
+        import lint  # noqa: PLC0415
+        tick = json.loads(_run_vh("1").stdout)["tick"]
+        self.assertEqual(len(tick), 4)
+        for command in tick:
+            self.assertIsNone(lint.refuses(command, None, set()), command)
+        self.assertIsNotNone(lint.refuses(" ; ".join(belt_plan.TICK_COMMANDS), None, set()))
 
     def test_heartbeat_follows_the_monitor_scope(self):
         """harmonic-forge#1746 sticky-wicket PATCH: the skill runs `heartbeat`
