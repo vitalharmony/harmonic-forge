@@ -300,6 +300,8 @@ mise_tasks = [{task = "kill-check", prefix = []}]
   match = ["run"]
   class = "shared-state"
   precheck = "run --validate"
+  # harmonic-forge#1292 rule 7: a ~33-minute run; a shorter `timeout` kills it.
+  duration_s = 1980
   examples = {match = [["run", "--issue", "1"]], precheck = [["run", "--issue", "1", "--validate"]], not_match = [["waive", "--issue", "1"]]}
   binds = ["head_sha", "checks_file", "args"]
   binds_cite = "tools/precheck/gate_receipt.py:287-296"
@@ -344,6 +346,8 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   class = "external-publish"
   note = "an AE released by a ci-outage grant consumes it under ~/.claude/state/force/ (harmonic-forge#1565); nothing else is written"
   precheck = "--dry-run"
+  # harmonic-forge#1292 rule 7: a refusal floor, not a measured runtime (a post may run longer).
+  duration_s = 300
   examples = {match = [["--kind", "handoff", "--repo", "o/r", "--issue", "1", "--file", "f.md"]], precheck = [["--kind", "handoff", "--repo", "o/r", "--issue", "1", "--file", "f.md", "--dry-run"]], not_match = [["--help"]]}
   binds = ["head_sha", "body_content", "args"]
   binds_cite = "tools/gh/l1_post.py:3448-3466"

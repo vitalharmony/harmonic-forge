@@ -442,3 +442,390 @@ def substitution_bodies(token: str) -> list[str]:
         else:
             index += 1
     return bodies
+
+
+# --------------------------------------------------------------------------
+# harmonic-forge#1292 (operator ruling Q2(a)): one quote-aware word lexer.
+#
+# Additive: nothing above changes. Stdlib only, and no regular expression
+# reads quoting (Q11(a)'s stdlib constraint stands). `words(command)` returns
+# the command's tokens in source order, each with its (start, end) offsets in
+# the heredoc-masked text: an operator or separator `Token`, a `comment`
+# `Token`, or a `Word`. A `Word` is its `Part`s, one per quoting run.
+#
+# Live substitution and live variables are structural facts on a part, never
+# a substring of its text: `Part.substitutions` holds the span of every live
+# command substitution (an unescaped `$(` or backtick in a `none` or `double`
+# part; `$((…))` is arithmetic and not itself counted, a `$(` inside it is),
+# and `Part.variables` every live `$NAME`/`${NAME}`, so `\$X` is literal.
+#
+# The domain is closed. Supported: the quoting kinds below, backslash escapes
+# and line continuations, comments, the operators in `_OPERATORS`, `$(…)` and
+# backtick spans (nested quotes and spans inside them included; a backtick
+# body is un-escaped and lexed as a `$(…)` body is), `$((…))`,
+# and `${…}` with no quotes, whitespace, `$`, backtick, `{` or backslash
+# inside. Anything else raises `NotOrdinary` rather than guessing: `case`
+# or a heredoc inside `$(…)`, any other `${…}`, `$"…"`, a `<(…)`/`>(…)`
+# body, a quote inside `$((…))`, an unbalanced span, an unterminated quote,
+# and a `<<WORD` that `mask_heredoc_bodies` matched inside quotes or a comment
+# (its regex would have misread it).
+
+#: The quoting kinds a `Part` carries.
+QUOTINGS = ("none", "single", "double", "ansi-c")
+
+
+class Part(NamedTuple):
+    """One quoting run of a word. `text` is the run after quote removal, with
+    a substitution span kept whole as its source text."""
+    text: str
+    quoting: str
+    #: (start, end) source offsets of each live command substitution.
+    substitutions: tuple[tuple[int, int], ...] = ()
+    #: The names of the live `$NAME`/`${NAME}` expansions, in order.
+    variables: tuple[str, ...] = ()
+
+
+class Word(NamedTuple):
+    parts: tuple[Part, ...]
+    start: int
+    end: int
+
+    @property
+    def text(self) -> str:
+        return "".join(part.text for part in self.parts)
+
+    @property
+    def substitutions(self) -> tuple[tuple[int, int], ...]:
+        return tuple(span for part in self.parts for span in part.substitutions)
+
+    @property
+    def variables(self) -> tuple[str, ...]:
+        return tuple(name for part in self.parts for name in part.variables)
+
+
+class Token(NamedTuple):
+    """An operator or separator (`kind` "op", `text` one of `_OPERATORS`) or a
+    comment (`kind` "comment", `text` from `#` to the end of its line)."""
+    kind: str
+    text: str
+    start: int
+    end: int
+
+
+_WORD_BREAK = frozenset(" \t\n;&|()<>")
+_NAME_START = frozenset(string.ascii_letters + "_")
+_NAME_CHARS = _NAME_START | frozenset(string.digits)
+_SPECIAL_PARAMETERS = frozenset("0123456789@*#?$!-")
+_BRACE_FORBIDDEN = frozenset("'\"` \t\n$\\{")
+_DOUBLE_ESCAPES = frozenset('$`"\\')
+_ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b",
+           "f": "\f", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+class _Lexer:
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.n = len(text)
+
+    def continued(self, index: int) -> int:
+        """`index` past any backslash-newline line continuations."""
+        while self.text.startswith("\\\n", index):
+            index += 2
+        return index
+
+    def tokens(self, index: int, nested: bool) -> tuple[list, int]:
+        """Tokens from `index`. Nested (a `$(` body), it stops after the `)`
+        that closes the span and returns the index past it."""
+        text, out, depth = self.text, [], 0
+        while True:
+            if index >= self.n:
+                if nested:
+                    raise NotOrdinary("unbalanced $( ) span")
+                return out, index
+            char = text[index]
+            if text.startswith("\\\n", index):
+                index += 2
+            elif char in " \t":
+                index += 1
+            elif char == "#":
+                end = text.find("\n", index)
+                end = self.n if end < 0 else end
+                out.append(Token("comment", text[index:end], index, end))
+                index = end
+            elif char in _WORD_BREAK:
+                op = next(o for o in _OPERATORS if text.startswith(o, index))
+                # Reforge pass 1 S13: a `<`/`>` and `(` joined by a line
+                # continuation open a process substitution too.
+                if op in ("<(", ">(") or (op in ("<", ">")
+                                          and text.startswith("(", self.continued(index + 1))):
+                    raise NotOrdinary("process substitution")
+                if nested:
+                    if op == "<<":
+                        raise NotOrdinary("heredoc inside $( )")
+                    if op == "(":
+                        depth += 1
+                    elif op == ")":
+                        if not depth:
+                            return out, index + 1
+                        depth -= 1
+                out.append(Token("op", op, index, index + len(op)))
+                index += len(op)
+            else:
+                word, index = self.word(index)
+                if nested and word.parts == (Part("case", "none"),) and self.command_position(out):
+                    raise NotOrdinary("case inside $( )")
+                out.append(word)
+
+    @staticmethod
+    def command_position(out: list) -> bool:
+        if not out:
+            return True
+        last = out[-1]
+        if isinstance(last, Token):
+            return last.kind == "comment" or last.text in _SEPARATORS or last.text in ("(", ")")
+        return last.text in RESERVED_WORDS and len(last.parts) == 1 and last.parts[0].quoting == "none"
+
+    def word(self, index: int) -> tuple[Word, int]:
+        text, start = self.text, index
+        parts: list[Part] = []
+        buf: list[str] = []
+        subs: list[tuple[int, int]] = []
+        names: list[str] = []
+
+        def flush() -> None:
+            if buf or subs or names:
+                parts.append(Part("".join(buf), "none", tuple(subs), tuple(names)))
+            buf.clear()
+            subs.clear()
+            names.clear()
+
+        while index < self.n:
+            char = text[index]
+            if char == "\\":
+                if index + 1 >= self.n:
+                    buf.append(char)
+                    index += 1
+                elif text[index + 1] == "\n":
+                    index += 2
+                else:
+                    buf.append(text[index + 1])
+                    index += 2
+            elif char in _WORD_BREAK:
+                break
+            elif char == "'":
+                flush()
+                end = text.find("'", index + 1)
+                if end < 0:
+                    raise NotOrdinary("unterminated single quote")
+                parts.append(Part(text[index + 1:end], "single"))
+                index = end + 1
+            elif char == '"':
+                flush()
+                part, index = self.double(index)
+                parts.append(part)
+            elif char == "`":
+                end = self.backtick(index, names)
+                buf.append(text[index:end])
+                subs.append((index, end))
+                index = end
+            elif char == "$":
+                after = self.continued(index + 1)
+                following = text[after] if after < self.n else ""
+                if following == "'":
+                    flush()
+                    part, index = self.ansi_c(after)
+                    parts.append(part)
+                elif following == '"':
+                    raise NotOrdinary('$"…" locale string')
+                else:
+                    index = self.dollar(index, buf, subs, names)
+            else:
+                buf.append(char)
+                index += 1
+        flush()
+        return Word(tuple(parts), start, index), index
+
+    def double(self, index: int) -> tuple[Part, int]:
+        """The double-quoted part opening at `index`; only `\\$`, `` \\` ``,
+        `\\"`, `\\\\` and backslash-newline are escapes inside it."""
+        text = self.text
+        buf: list[str] = []
+        subs: list[tuple[int, int]] = []
+        names: list[str] = []
+        index += 1
+        while index < self.n:
+            char = text[index]
+            if char == '"':
+                return Part("".join(buf), "double", tuple(subs), tuple(names)), index + 1
+            if char == "\\" and index + 1 < self.n and text[index + 1] == "\n":
+                index += 2
+            elif char == "\\" and index + 1 < self.n and text[index + 1] in _DOUBLE_ESCAPES:
+                buf.append(text[index + 1])
+                index += 2
+            elif char == "`":
+                end = self.backtick(index, names, in_double=True)
+                buf.append(text[index:end])
+                subs.append((index, end))
+                index = end
+            elif char == "$":
+                index = self.dollar(index, buf, subs, names)
+            else:
+                buf.append(char)
+                index += 1
+        raise NotOrdinary("unterminated double quote")
+
+    def ansi_c(self, index: int) -> tuple[Part, int]:
+        """The `$'…'` part whose quote is at `index`."""
+        text = self.text
+        buf: list[str] = []
+        index += 1
+        while index < self.n:
+            char = text[index]
+            if char == "\\" and index + 1 < self.n:
+                buf.append(_ANSI_C.get(text[index + 1], "\\" + text[index + 1]))
+                index += 2
+            elif char == "'":
+                return Part("".join(buf), "ansi-c"), index + 1
+            else:
+                buf.append(char)
+                index += 1
+        raise NotOrdinary("unterminated $'…' quote")
+
+    def backtick(self, index: int, names: list[str], in_double: bool = False) -> int:
+        """The index past the backtick that closes the span opening at `index`.
+        The body, after bash's backtick un-escaping (`\\$`, `` \\` ``, `\\\\`,
+        and `\\"` inside double quotes), is lexed as a `$( )` body is, so the
+        closed domain holds inside it and its live names go to `names`
+        (reforge pass 1 S13, S1)."""
+        text = self.text
+        start = index + 1
+        index = start
+        while index < self.n:
+            if text[index] == "\\":
+                index += 2
+            elif text[index] == "`":
+                break
+            else:
+                index += 1
+        else:
+            raise NotOrdinary("unbalanced backtick span")
+        escapes = '$`\\"' if in_double else "$`\\"
+        body: list[str] = []
+        cursor = start
+        while cursor < index:
+            if text[cursor] == "\\" and cursor + 1 < index and text[cursor + 1] in escapes:
+                body.append(text[cursor + 1])
+                cursor += 2
+            else:
+                body.append(text[cursor])
+                cursor += 1
+        inner = "".join(body)
+        # The newline ends a trailing comment before the `)` closes the body.
+        nested, end = _Lexer(inner + "\n)").tokens(0, nested=True)
+        if end != len(inner) + 2:
+            raise NotOrdinary("unbalanced ( ) inside a backtick span")
+        names.extend(name for token in nested if isinstance(token, Word) for name in token.variables)
+        return index + 1
+
+    def dollar(self, index: int, buf: list[str], subs: list, names: list[str]) -> int:
+        """One `$` expansion at `index` (not `$'` or `$"`): its source text goes
+        to `buf`, a live substitution to `subs`, a live name to `names`."""
+        text = self.text
+        after = self.continued(index + 1)
+        following = text[after] if after < self.n else ""
+        if following == "(":
+            inner = self.continued(after + 1)
+            if inner < self.n and text[inner] == "(":
+                end = self.arithmetic(inner + 1, subs, names)
+            else:
+                # Reforge pass 1 S1: a `$NAME` inside the span is live, so the
+                # nested words' names join this part's.
+                nested, end = self.tokens(after + 1, nested=True)
+                subs.append((index, end))
+                names.extend(name for token in nested if isinstance(token, Word) for name in token.variables)
+            buf.append(text[index:end])
+            return end
+        if following == "{":
+            close = text.find("}", after + 1)
+            if close < 0:
+                raise NotOrdinary("unbalanced ${ } span")
+            body = text[after + 1:close]
+            if not body or any(char in _BRACE_FORBIDDEN for char in body):
+                raise NotOrdinary("${ } outside the supported domain")
+            if body[0] in "#!" and len(body) > 1:
+                body = body[1:]
+            length = 0
+            if body[0] in _NAME_START:
+                while length < len(body) and body[length] in _NAME_CHARS:
+                    length += 1
+                names.append(body[:length])
+            buf.append(text[index:close + 1])
+            return close + 1
+        if following and following in _NAME_START:
+            end = after
+            while end < self.n and text[end] in _NAME_CHARS:
+                end += 1
+            names.append(text[after:end])
+            buf.append(text[index:end])
+            return end
+        if following and following in _SPECIAL_PARAMETERS:
+            buf.append(text[index:after + 1])
+            return after + 1
+        buf.append("$")
+        return index + 1
+
+    def arithmetic(self, index: int, subs: list, names: list[str]) -> int:
+        """The index past the `))` closing the `$((` whose body starts at
+        `index`. A `$(` or backtick inside is a live substitution."""
+        text, depth, scratch = self.text, 0, []
+        while index < self.n:
+            char = text[index]
+            if char == "\\":
+                # A line continuation, or (reforge pass 1 S12) an escape: an
+                # escaped `$(` or backtick is literal, never a substitution.
+                index += 2
+            elif char in "'\"":
+                raise NotOrdinary("a quote inside $(( ))")
+            elif char == "(":
+                depth += 1
+                index += 1
+            elif char == ")":
+                if depth:
+                    depth -= 1
+                    index += 1
+                    continue
+                close = self.continued(index + 1)
+                if close < self.n and text[close] == ")":
+                    return close + 1
+                raise NotOrdinary("unbalanced $(( )) span")
+            elif char == "`":
+                end = self.backtick(index, names)
+                subs.append((index, end))
+                index = end
+            elif char == "$":
+                index = self.dollar(index, scratch, subs, names)
+            else:
+                index += 1
+        raise NotOrdinary("unbalanced $(( )) span")
+
+
+def words(command: str) -> list[Token | Word]:
+    """The tokens of `command` in source order, offsets into
+    `mask_heredoc_bodies(command)`. Raises `NotOrdinary` outside the closed
+    domain described above this function."""
+    text = mask_heredoc_bodies(command)
+    try:
+        tokens, _ = _Lexer(text).tokens(0, nested=False)
+    except RecursionError as exc:
+        raise NotOrdinary("nesting too deep") from exc
+    heredocs = {t.start for t in tokens if isinstance(t, Token) and t.kind == "op" and t.text == "<<"}
+    # Reforge pass 1 S3: the regex also matches the last two characters of a
+    # `<<<` here-string. That match is harmless when no line follows it, so
+    # `mask_heredoc_bodies` hid nothing; with a line after it, it may have.
+    here_strings = {t.start + 1 for t in tokens if isinstance(t, Token) and t.kind == "op" and t.text == "<<<"}
+    for match in HEREDOC_START.finditer(text):
+        if match.start() in here_strings and "\n" not in text[match.end():]:
+            continue
+        if match.start() not in heredocs:
+            raise NotOrdinary("<<WORD inside quotes or a comment")
+    return tokens

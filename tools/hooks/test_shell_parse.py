@@ -215,5 +215,155 @@ class PlainWordSetTests(unittest.TestCase):
                 self.assertEqual(bool(batch_auth._PLAIN_COMMAND_RE.fullmatch(f"a{ch}b c")), want)
 
 
+
+# --------------------------------------------------------------------------
+# harmonic-forge#1292 amendment item 9: the `words()` lexer table. One row per
+# quoting kind, escape rule, comment rule, operator boundary and nested
+# substitution, then the hard rows (N7), then every out-of-domain construct
+# (item 4) asserting NotOrdinary.
+#
+# A row's expectation is one entry per token: ("op", text), ("#", text), or a
+# word as a list of (text, quoting, live substitution count, variables).
+
+def _summary(tokens):
+    out = []
+    for token in tokens:
+        if isinstance(token, shell_parse.Word):
+            out.append([(p.text, p.quoting, len(p.substitutions), p.variables) for p in token.parts])
+        else:
+            out.append(("op" if token.kind == "op" else "#", token.text))
+    return out
+
+
+def _w(*parts):
+    return [(text, quoting, subs, tuple(names)) for text, quoting, subs, *names in parts]
+
+
+LEXER_TABLE = [
+    # quoting kinds
+    ("none", "abc", [_w(("abc", "none", 0))]),
+    ("single", "'a $(b) `c` $D'", [_w(("a $(b) `c` $D", "single", 0))]),
+    ("double", '"a b"', [_w(("a b", "double", 0))]),
+    ("ansi-c", "$'a\\nb'", [_w(("a\nb", "ansi-c", 0))]),
+    ("mixed parts", "x'y'\"z\"", [_w(("x", "none", 0), ("y", "single", 0), ("z", "double", 0))]),
+    # escape rules
+    ("unquoted backslash escapes", "a\\ b", [_w(("a b", "none", 0))]),
+    ("unquoted line continuation", "ab\\\ncd", [_w(("abcd", "none", 0))]),
+    ("double: the four escapes", '"\\$ \\` \\" \\\\"', [_w(('$ ` " \\', "double", 0))]),
+    ("double: other backslash literal", '"\\n"', [_w(("\\n", "double", 0))]),
+    ("double: line continuation", '"a\\\nb"', [_w(("ab", "double", 0))]),
+    ("single: no escape", "'a\\'", [_w(("a\\", "single", 0))]),
+    # comment rules
+    ("comment at word start", "x # c", [_w(("x", "none", 0)), ("#", "# c")]),
+    ("comment ends at newline", "x #c\ny", [_w(("x", "none", 0)), ("#", "#c"), ("op", "\n"), _w(("y", "none", 0))]),
+    ("comment after an operator", "a;#b", [_w(("a", "none", 0)), ("op", ";"), ("#", "#b")]),
+    ("quoted hash", "'#x'", [_w(("#x", "single", 0))]),
+    # operator boundaries
+    ("separators", "a&&b||c;d|e&f", [
+        _w(("a", "none", 0)), ("op", "&&"), _w(("b", "none", 0)), ("op", "||"), _w(("c", "none", 0)),
+        ("op", ";"), _w(("d", "none", 0)), ("op", "|"), _w(("e", "none", 0)), ("op", "&"),
+        _w(("f", "none", 0))]),
+    ("redirects", "a 2>&1 >>f <g", [
+        _w(("a", "none", 0)), _w(("2", "none", 0)), ("op", ">&"), _w(("1", "none", 0)), ("op", ">>"),
+        _w(("f", "none", 0)), ("op", "<"), _w(("g", "none", 0))]),
+    ("group", "(a)", [("op", "("), _w(("a", "none", 0)), ("op", ")")]),
+    ("quoted operator", "'a;b' \"c|d\"", [_w(("a;b", "single", 0)), _w(("c|d", "double", 0))]),
+    # nested substitution and variables
+    ("dollar paren", "$(a)", [_w(("$(a)", "none", 1))]),
+    ("backtick", "`a`", [_w(("`a`", "none", 1))]),
+    ("double-quoted dollar paren", '"x $(a b) y"', [_w(("x $(a b) y", "double", 1))]),
+    ("variables", "$A${B}\"$C\"'$D'", [_w(("$A${B}", "none", 0, "A", "B"), ("$C", "double", 0, "C"),
+                                          ("$D", "single", 0))]),
+    ("defaulted brace", "${A:-/tmp}", [_w(("${A:-/tmp}", "none", 0, "A"))]),
+    ("special parameters", "$1 $@ $?", [_w(("$1", "none", 0)), _w(("$@", "none", 0)), _w(("$?", "none", 0))]),
+    ("lone dollar", "a$ $", [_w(("a$", "none", 0)), _w(("$", "none", 0))]),
+    # the hard rows (N7)
+    ("escaped dollar paren in double", '"\\$(x)"', [_w(("$(x)", "double", 0))]),
+    ("escaped backticks unquoted", "\\`x\\`", [_w(("`x`", "none", 0))]),
+    ("arithmetic", "$((1+2))", [_w(("$((1+2))", "none", 0))]),
+    ("dollar paren inside arithmetic", "$((1+$(x)))", [_w(("$((1+$(x)))", "none", 1))]),
+    ("single-quoted body flag", "-f body='a`x`b'", [_w(("-f", "none", 0)), _w(("body=", "none", 0),
+                                                                              ("a`x`b", "single", 0))]),
+    ("glued double flag", '--flag="a$(x)"', [_w(("--flag=", "none", 0), ("a$(x)", "double", 1))]),
+    ("apostrophe in double", "\"a'b\"", [_w(("a'b", "double", 0))]),
+    ("ansi-c escaped quote", "$'\\''", [_w(("'", "ansi-c", 0))]),
+    ("apostrophe in a comment", "x # don't", [_w(("x", "none", 0)), ("#", "# don't")]),
+    ("hash inside a word", "a#b", [_w(("a#b", "none", 0))]),
+    ("quoted paren in a span", '$(echo ")")', [_w(('$(echo ")")', "none", 1))]),
+    ("nested span", "$(a $(b))", [_w(("$(a $(b))", "none", 1))]),
+    ("backtick inside a span", "$(echo `x`)", [_w(("$(echo `x`)", "none", 1))]),
+    ("continuation between $ and (", "$\\\n(x)", [_w(("$\\\n(x)", "none", 1))]),
+    ("subshell inside a span", "$( (a) )", [_w(("$( (a) )", "none", 1))]),
+    # reforge pass 1
+    ("backtick inside arithmetic (S9)", "$((1+`cat n`))", [_w(("$((1+`cat n`))", "none", 1))]),
+    ("escaped dollar paren inside arithmetic (S12)", "$((1+\\$(x)))", [_w(("$((1+\\$(x)))", "none", 0))]),
+    ("variable inside a span (S1)", '"$(echo $A)" $(b "${C}")', [
+        _w(("$(echo $A)", "double", 1, "A")), _w(("$(b \"${C}\")", "none", 1, "C"))]),
+    ("variable inside a backtick span (S1)", "`echo $A '$B'`", [_w(("`echo $A '$B'`", "none", 1, "A"))]),
+    # bash un-escapes `\$` in a backtick body before running it, so $A is live
+    ("un-escaped variable inside a backtick span", "`echo \\$A`", [_w(("`echo \\$A`", "none", 1, "A"))]),
+    ("here-string (S3)", 'gh x --body "$(a)" <<<yes', [
+        _w(("gh", "none", 0)), _w(("x", "none", 0)), _w(("--body", "none", 0)), _w(("$(a)", "double", 1)),
+        ("op", "<<<"), _w(("yes", "none", 0))]),
+    ("case not in a span", "case x in a) b;; esac", [
+        _w(("case", "none", 0)), _w(("x", "none", 0)), _w(("in", "none", 0)), _w(("a", "none", 0)),
+        ("op", ")"), _w(("b", "none", 0)), ("op", ";;"), _w(("esac", "none", 0))]),
+]
+
+OUT_OF_DOMAIN = [
+    ("case inside a span", "$(case x in a) b;; esac)"),
+    ("heredoc inside a span", "$(cat <<EOF\nx\nEOF\n)"),
+    ("brace with a quote", '${A:-"x"}'),
+    ("brace with whitespace", "${A:- x}"),
+    ("locale string", '$"x"'),
+    ("input process substitution", "cat <(true)"),
+    ("output process substitution", "tee >(cat)"),
+    ("unbalanced dollar paren", "$(a"),
+    ("unbalanced backtick", "`a"),
+    ("unbalanced arithmetic", "$((1+2)"),
+    ("unbalanced brace", "${A"),
+    ("unterminated single quote", "'a"),
+    ("unterminated double quote", '"a'),
+    ("unterminated ansi-c quote", "$'a"),
+    ("a quote inside arithmetic", "$(('1'+2))"),
+    ("quoted <<EOF", "echo '<<EOF'\nx\nEOF"),
+    ("commented <<EOF", "echo x # <<EOF\ny\nEOF"),
+    # reforge pass 1 S13: the domain holds inside a backtick body, and across
+    # a line continuation
+    ("process substitution inside backticks", "`cat <(printf x)`"),
+    ("case inside backticks", "`case x in a) b;; esac`"),
+    ("heredoc inside backticks", "`cat <<EOF\nx\nEOF\n`"),
+    ("process substitution split by a continuation", "cat <\\\n(printf x)"),
+    # S3: a here-string the heredoc regex misreads, with a line after it
+    # that `mask_heredoc_bodies` may have hidden
+    ("here-string followed by a line", "cat <<<EOF\necho $A\nEOF"),
+]
+
+
+class WordsLexerTable(unittest.TestCase):
+    def test_every_row(self):
+        for name, command, expected in LEXER_TABLE:
+            with self.subTest(row=name):
+                self.assertEqual(_summary(shell_parse.words(command)), expected)
+
+    def test_every_out_of_domain_row_raises(self):
+        for name, command in OUT_OF_DOMAIN:
+            with self.subTest(row=name), self.assertRaises(shell_parse.NotOrdinary):
+                shell_parse.words(command)
+
+    def test_offsets(self):
+        command = 'git commit -m "a $(b)" # c'
+        tokens = shell_parse.words(command)
+        self.assertEqual([(t.start, t.end) for t in tokens], [(0, 3), (4, 10), (11, 13), (14, 22), (23, 26)])
+        self.assertEqual(tokens[3].substitutions, ((17, 21),))
+        self.assertEqual(command[17:21], "$(b)")
+
+    def test_a_heredoc_body_is_masked_first(self):
+        command = "cat <<'EOF' > f\nit's `x`\nEOF\necho ok"
+        tokens = shell_parse.words(command)
+        self.assertFalse(any(isinstance(t, shell_parse.Word) and t.substitutions for t in tokens))
+        self.assertIn("__HEREDOC_BODY__", [t.text for t in tokens if isinstance(t, shell_parse.Word)])
+
+
 if __name__ == "__main__":
     unittest.main()
