@@ -81,6 +81,7 @@ _SINGLE_QUOTED = r"'[^']*'"
 # Separators are blanks only: a newline outside quotes ends a shell command.
 _PRINT_SHAPE = re.compile(rf"(?:printf|echo)(?:[ \t]+-(?:n|e|ne|en))*"
                           rf"(?P<args>(?:[ \t]+{_SINGLE_QUOTED})+)[ \t]*>>?[ \t]*{_TARGET}")
+_QUOTED_OPTION = re.compile(r"(?:^|[ \t])'-")
 _COMMIT_FLAG = r"(?:-a|-q|--amend|--no-edit|-s)"
 _COMMIT_SHAPE = re.compile(
     rf"git[ \t]+commit(?P<rest>(?:[ \t]+(?:{_COMMIT_FLAG}|-m[ \t]+{_SINGLE_QUOTED}))+)")
@@ -135,7 +136,10 @@ def _strip_data(command: str) -> str:
             if tail is not None and tail.strip() == ')"':
                 return header
     match = _PRINT_SHAPE.fullmatch(whole)
-    if match and _plain_target(match):
+    # A quoted word that starts with `-` is still an option once bash removes
+    # the quotes: `printf '-v' 'a[$(...)]'` evaluates its subscript (preclose
+    # pass 2), so such a word refuses the shape.
+    if match and _plain_target(match) and not _QUOTED_OPTION.search(match.group("args")):
         return whole[:match.start("args")] + whole[match.end("args"):]
     match = _COMMIT_SHAPE.fullmatch(whole)
     if match and _COMMIT_MESSAGE.search(match.group("rest")):

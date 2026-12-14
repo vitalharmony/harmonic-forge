@@ -160,6 +160,30 @@ class Guard(unittest.TestCase):
         for command in cases:
             self.assertIsNotNone(bash(command), repr(command))
 
+    # Preclose pass 2, mechanism B: the executing text sits outside the matched
+    # shape and names no trigger word; the stripped data is what it runs.
+    # Each case was run against its loosened-anchor mutant before commit.
+    def test_anchors_pinned_by_runners_outside_the_shape(self) -> None:
+        write = "import gate_receipt; gate_receipt.record(1)"
+        cases = (
+            f"git() {{ python3 -c \"$3\"; }}; git commit -m '{write}'",              # (c) start
+            f"cat > /tmp/x <<'EOF'; python3 /tmp/x\n{write}\nEOF",                  # (a) header end
+            f"git commit -m \"$(cat <<'EOF' | python3 -\n{write}\nEOF\n)\"",         # (d) header end
+        )
+        for command in cases:
+            self.assertIsNotNone(bash(command), repr(command))
+
+    # Preclose pass 2, mechanism C: a quoted option word makes the next word code.
+    def test_quoted_option_words_refuse_the_print_shape(self) -> None:
+        write = "import gate_receipt; gate_receipt.record(1)"
+        cases = (
+            f"printf '-v' 'a[$(python3 -c \"{write}\")]' 'x' > /tmp/out.txt",
+            f"printf '--' '-v' 'a[$(python3 -c \"{write}\")]' 'x' > /tmp/out.txt",
+            f"echo '-e' '{write}' > /tmp/out.txt",
+        )
+        for command in cases:
+            self.assertIsNotNone(bash(command), repr(command))
+
     # The eight spellings pitch-inspection found, each denied as before #1666.
     def test_pitch_inspection_spellings_denied(self) -> None:
         for command in (
