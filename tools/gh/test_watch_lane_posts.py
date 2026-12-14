@@ -5354,7 +5354,7 @@ class OfferStateTest(unittest.TestCase):
         self.assertEqual(lines, [])
 
     # harmonic-forge#1848: the store check runs on a failed repo too.
-    def _offer_then_failed_repo(self, store_patch, *, recorded_only=False):
+    def _offer_then_failed_repo(self, store_patch, *, recorded_only=False, checked=1531):
         self._cycle({1530: [{"id": 11, "body": self.BODY}]}, now_ts=self.T0)
         offers = watch_lane_posts.OfferState(self.path, now=self.T0 + 1800)
         with store_patch, \
@@ -5362,7 +5362,7 @@ class OfferStateTest(unittest.TestCase):
                 patch("watch_lane_posts._issue_meta", return_value=("open", set())), \
                 contextlib.redirect_stderr(io.StringIO()):
             _, lines, ok = watch_lane_posts.queue_cycle(
-                [self.REPO], "l3", {}, "t", candidate_pairs={(self.REPO, 1531)},
+                [self.REPO], "l3", {}, "t", candidate_pairs={(self.REPO, checked)},
                 recorded_only=recorded_only, offers=offers, session=self.SESSION,
                 now_ts=self.T0 + 1800)
         self.assertNotIn(self.REPO, ok)  # the repo's fetch really failed
@@ -5376,6 +5376,16 @@ class OfferStateTest(unittest.TestCase):
             self._store(kind="ready-for-l3", posted_at=self._iso(self.T0 - 60), closed_at=now))
         self.assertEqual(lines, [f"{self.REPO}#1530 left-queue-for-l3"])
         self.assertIsNone(watch_lane_posts.OfferState(self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
+
+    def test_1848_checked_unread_offer_kept_on_failed_repo_despite_closed_mark(self):
+        """Preclose pass 1: a checked issue whose read failed is unknown state, which the
+        in-process failed branch never drops on the closed mark (#1834); a restart must not either."""
+        now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        lines = self._offer_then_failed_repo(
+            self._store(kind="ready-for-l3", posted_at=self._iso(self.T0 - 60), closed_at=now),
+            checked=1530)
+        self.assertEqual(lines, [])
+        self.assertIsNotNone(watch_lane_posts.OfferState(self.path, now=self.T0 + 1800).get((self.REPO, 1530)))
 
     def test_1848_unsuperseded_offer_kept_on_failed_repo(self):
         for recorded_only in (False, True):

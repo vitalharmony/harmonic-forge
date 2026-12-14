@@ -3192,9 +3192,9 @@ def queue_cycle(
             if key in read_pairs:
                 retract.add(key)
                 continue
-            # harmonic-forge#1141: an unchecked offer the local candidate store shows
-            # superseded retracts now, on a failed repo too (harmonic-forge#1848).
-            if _offer_superseded(key[0], key[1], offers.get(key), lane):
+            # harmonic-forge#1141/#1848: store-superseded retracts; on a failed repo only unchecked (#1834).
+            if ((key[0] in ok_repos or key not in candidate_pairs)
+                    and _offer_superseded(key[0], key[1], offers.get(key), lane)):
                 retract.add(key)
                 continue
             if key[0] not in ok_repos:
