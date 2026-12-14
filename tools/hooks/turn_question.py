@@ -114,9 +114,13 @@ def last_assistant_text(transcript: Path) -> str:
 
     harmonic-forge#1418: a record whose text, stripped, is exactly
     `NOOP_TICK_MARKER` counts as having no text, so the lookup continues past
-    it exactly as it does past a textless turn. Every Stop hook decision for a
-    marker-only turn therefore equals the decision for a textless turn. Only
-    the bare marker is skipped; "· more text" is still selected.
+    it exactly as it does past a textless turn. Only the bare marker is
+    skipped; "· more text" is still selected.
+
+    Residual: the skip runs inside the `_TAIL_RECORDS` tail, so each `·`
+    record takes one slot of it, as a textless tick's tool_use and
+    tool_result records already do. A long run of ticks can push older text
+    out of the window either way.
     """
     try:
         lines = transcript.read_text(encoding="utf-8", errors="replace").splitlines()
