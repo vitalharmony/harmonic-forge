@@ -379,7 +379,7 @@ Each case's evidence names the command it ran, on its own line in the item: ``Ra
      browser), not a re-check of something Lane 3 already covered.
 <!-- /R-0140 -->
 <!-- R-0469 -->
-   - A browser check is reported not executed only after the claude-in-chrome connection was retried and the project's local Playwright install tried and shown unusable; one tool's failure is not absence. A confirmed external blocker in a Lane 3 gate is still reported immediately (R-0138).
+   - A browser check is reported not executed only after the claude-in-chrome connection was retried and the project's local Playwright install tried and shown unusable; one tool's failure is not absence, and is not an R-0138 external blocker until both are.
 <!-- /R-0469 -->
    - **Tab-group isolation.** The extension drives only tabs in its own
      MCP-managed tab group — not the operator's regular open tabs, even in

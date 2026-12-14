@@ -227,7 +227,7 @@ triggered and scoped.*
   which also closes the raw-transport hole above (harmonic-forge#371).
 <!-- /R-0160 -->
 <!-- R-0450 -->
-Lane 2 runs a command bare once from its current cwd before wrapping it in `receipt_runner.py`, because a failing wrapped command writes `LOCKED.json`, which refuses every Lane 2 post except `--kind blocked` (`l2_post.py`'s `LOCK_EXEMPT_KINDS`), the post that reports that failure.
+Lane 2 wraps a command in `receipt_runner.py` only after running it bare once, from the same cwd, with correct output, because a failing wrapped command writes that issue's `LOCKED.json`, which refuses every Lane 2 post on the issue except `--kind blocked`.
 <!-- /R-0450 -->
 <!-- R-0406 -->
 Lane 2's `--next` names Lane 1's review. Lane 2 never declares work "ready for Lane 3" or "ready for gate", because readiness is Lane 1's call.
@@ -908,7 +908,7 @@ entry is the only record. This rule adds no shared state.
 On a belt or suspenders tick, a Lane 1 or Lane 2 session whose post waits on another lane or the operator takes the next queued item its own lane owns that does not need the machine (Lane 1: a review, a rebase, a Tooling Exception implementation; Lane 2: a queued handoff or rework); a Lane 3 session takes only its own owed spec or gate, and never fixes application code (R-0173); while a lane's own background wait holds the checkout it does only the read-only work R-0376 allows; it parks on `ScheduleWakeup` only when every item waits on someone else.
 <!-- /R-0431 -->
 <!-- R-0451 -->
-Before starting a new issue, a lane advances each issue it already holds (an owed merge, close or relay, or a test case whose blocker has cleared), unless an operator `NOW` instruction (R-0355) redirects it; a `BATCH` orders new starts and never parks started ones.
+In the turn a held issue's blocker clears, and before starting a new issue, a lane advances each issue it already holds (an owed merge, close or relay, or a test case whose blocker has cleared), unless an operator `NOW` (R-0355) redirects it; a `BATCH` orders new starts and never parks started ones.
 <!-- /R-0451 -->
 <!-- R-0413 -->
 A lane's task list holds one entry per issue it holds until that issue closes. The entry's shape and rules are `tools/hooks/tasklist_hold.py`'s docstring, which the hooks enforce.
@@ -1056,7 +1056,7 @@ operator. A Claude Code Lane 3 belt prints the posted pair as
 trigger, not a new authority.
 <!-- /R-0208 -->
 <!-- R-0448 -->
-A `ready-for-l3` on an issue Lane 1 would AE, sent before the AE and sweep can be posted, names in the same report what they wait on (such as a stale spec) and the literal trigger that releases them; once posted, R-0208 governs.
+Before a `ready-for-l3` on an issue Lane 1 would AE, Lane 1 checks the newest spec's expected values against the new SHA; when the AE and sweep cannot be posted (such as a stale spec), the same report names what they wait on and the literal trigger (`Spec H<N>`). Once posted, R-0208 governs.
 <!-- /R-0448 -->
 <!-- R-0445 -->
 Narrows the global BLUF rule, R-0356's status-report shape and belt rule 8 for Lane 3: a Lane 3 turn omits their next-actions and decisions sections, and puts no discretionary question to the operator (scope, extra checks, what to run next). A turn that posts a status (L3S, L3P, L3F or L3B) ends with that token and the issue link; anything another lane or the operator must act on goes in the posted comment. Every ask another rule requires of Lane 3 (R-0173, R-0181, R-0201, R-0211) stands, as do R-0208's relay line, R-0444's wait line, R-0432's precheck path and R-0409's silent tick.
@@ -1670,7 +1670,7 @@ has no net at all.
   defects, one of which would have shipped the feature inert and green.
 
 <!-- R-0452 -->
-A preclose `--complete` whose runtime reported no usage records `--cost-unavailable "<reason>"` in place of `--panel-tokens`/`--panel-ms`, never placeholder figures, which every cost report reads as real.
+A preclose `--complete` whose panel cost was not measured (no panel ran on that head, as on a forced completion, or the runtime reported no usage) records `--cost-unavailable "<reason>"`, never placeholder `--panel-tokens`/`--panel-ms` figures, which every cost report reads as real.
 <!-- /R-0452 -->
 
 ## Escalation

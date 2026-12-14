@@ -178,7 +178,7 @@ R-0376's Claude Code column, stated as a prohibition: no wait runs in the foregr
 `/clear` does not stop this process's background jobs or Monitors; on resume, match `ps` ppid to the session's claude pid and adopt live jobs, never re-run them or record them as lost.
 <!-- /R-0465 -->
 <!-- R-0446 -->
-A prompt whose first non-blank line is `AT <time>:` with an instruction is held by `start_gate.py` and run at that time, or at the session's first turn after it, surviving `/clear`; a time it cannot read unambiguously (an hour from 1 to 12 or a bare hour with no am/pm, a malformed or out-of-range time, a wall time a DST change skips or repeats) or a line with no instruction is held for correction, not scheduled; the session neither runs it early nor offers clock readings or clock theories (harmonic-forge#1835).
+A prompt whose first non-blank line is `AT <time>:` is held whole by `start_gate.py` and run at that time, or at the session's first turn after it, surviving `/clear`; which prompts it holds for correction instead is its docstring's. The session neither runs it early nor offers clock readings or clock theories (harmonic-forge#1835).
 <!-- /R-0446 -->
 <!-- R-0439 -->
 The model-tier note `tier_model_trigger_check.py` adds to the session's context is advisory only on an Opus or Fable model. The session reads the model id in its own system prompt. On an Opus or Fable model it proceeds without asking for `/model`, whatever the note says. On any other model it does not start the issues the note names and asks the operator for `/model`.
