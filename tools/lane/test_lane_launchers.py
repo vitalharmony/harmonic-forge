@@ -2386,7 +2386,7 @@ class SilenceRuleLaunchPrompt(unittest.TestCase):
     session reads it before its first belt event; Codex launches are unchanged."""
 
     HEAD = "Silence rule (R-0395)"
-    PHRASES = ("R-0395", "no text", "ScheduleWakeup", "queued-for-", "comment-watch", "operator asks")
+    PHRASES = ("R-0395", "final message exactly ·", "ScheduleWakeup", "queued-for-", "comment-watch", "operator asks")
     DIRECTIVE_TAIL = "unavailable from a names-only listing."
 
     @needs_trusted_lane3_policy

@@ -184,7 +184,7 @@ today: for Lane 1, every owed kind its queue does not carry; for Lane 2, the
 Plan-First ratification `discussion`.
 <!-- /R-0375 -->
 <!-- R-0409 -->
-A belt or suspenders tick with nothing owed to this lane produces no text. An owed relay is named once, never on every tick.
+A belt or suspenders tick with nothing owed to this lane ends with the final message exactly `·`, after `ScheduleWakeup` on a loop tick. An owed relay is named once, never on every tick.
 <!-- /R-0409 -->
 
 ## `NOW` — interrupt
