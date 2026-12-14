@@ -32,7 +32,8 @@ THE ONE-SHOT OVERRIDE (harmonic-forge#1939)
 -------------------------------------------
 `gh_scan_override` is spent only by a call a check refuses, at the scan
 refusal or the budget floor, which then runs. A call no check refuses never
-touches it. Stated residual (operator Q4): a typed
+touches it. Ruled residual RR1 (operator ruling, issue comment
+7717431456): a typed
 `GH_SHIM_CALLER=<sanctioned> gh issue list` passes the PreToolUse hook while
 an override is fresh, and the shim treats it as sanctioned without spending
 the override, so one `touch` covers such scans until the override expires.
