@@ -21,6 +21,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import belt_candidates as bc  # noqa: E402
+import candidate_store as cs  # noqa: E402  (harmonic-forge#1593: the writer)
 import deferral_store as ds  # noqa: E402  (harmonic-forge#1564)
 
 GH_DIR = Path(__file__).resolve().parent
@@ -32,9 +33,9 @@ class RealStoreFixture(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.real = Path(tmp.name) / "real-store"
         self.real.mkdir()
-        # harmonic-forge#1564: `deferral_store` holds its own two names.
-        for module in (bc, ds):
-            for name in ("REAL_CANDIDATES_DIR", "DEFAULT_CANDIDATES_DIR"):
+        # harmonic-forge#1564: `deferral_store` holds its own two names; #1593: `cs` its default.
+        for module in (bc, ds, cs):
+            for name in {"REAL_CANDIDATES_DIR", "DEFAULT_CANDIDATES_DIR"} & set(vars(module)):
                 patcher = mock.patch.object(module, name, self.real)
                 patcher.start()
                 self.addCleanup(patcher.stop)
@@ -54,13 +55,13 @@ class InProcessGuardTests(RealStoreFixture):
     def test_a_record_under_test_writes_nothing_to_the_real_store(self):
         err = io.StringIO()
         with mock.patch.object(sys, "stderr", err):
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1")
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1")
         self.assertEqual(self.entries(), [])
         self.assertIn("not writing the real candidate store", err.getvalue())
 
     def test_an_explicit_other_base_dir_still_writes(self):
         with tempfile.TemporaryDirectory() as other:
-            bc.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=Path(other))
+            cs.record_candidate("vitalharmony/hrse", 1, "handoff", "l1", base_dir=Path(other))
             self.assertEqual(len(list(Path(other).glob("*.json"))), 1)
         self.assertEqual(self.entries(), [])
 
@@ -142,8 +143,8 @@ class SubprocessGuardTests(unittest.TestCase):
     """A writer launched as a subprocess has its own `sys.modules`; the flag it
     inherits is what marks it. HOME points the child's real store at a temp dir."""
 
-    SNIPPET = ("import sys; sys.path.insert(0, %r); import belt_candidates as bc; "
-               "bc.record_candidate('vitalharmony/hrse', 7, 'handoff', 'l1'); "
+    SNIPPET = ("import sys; sys.path.insert(0, %r); import candidate_store as cs; "
+               "cs.record_candidate('vitalharmony/hrse', 7, 'handoff', 'l1'); "
                "print('unittest' in sys.modules)")
 
     def run_child(self, flag: bool):

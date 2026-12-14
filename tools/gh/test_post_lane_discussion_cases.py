@@ -78,7 +78,7 @@ class Case(unittest.TestCase):
              unittest.mock.patch.object(P, "comment_body", side_effect=comment_body), \
              unittest.mock.patch.object(P, "require_green_ci", return_value=ack is not None), \
              unittest.mock.patch.object(P, "require_round_approval", return_value=None), \
-             unittest.mock.patch.object(P, "belt_candidates"), \
+             unittest.mock.patch.object(P, "candidate_store"), \
              unittest.mock.patch.object(sys, "stdout", new=io.StringIO()):
             P.main()
         return posted["text"]

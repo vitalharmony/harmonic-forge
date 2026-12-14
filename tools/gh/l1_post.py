@@ -48,15 +48,9 @@ try:
 except ImportError:  # pragma: no cover - platform checkout absent
     _eras = None
 
-# harmonic-forge#691 (AC1'). The shared belt-candidate recorder -- this is
-# the one place every `l1-post v1` marker gets written, so it is also the
-# natural place to record that a belt candidate now exists. Same
-# graceful-absence posture as `item_list_cache` above: a sibling checkout
-# moving must never make this tool unable to post.
-try:
-    import belt_candidates as _belt_candidates
-except ImportError:
-    _belt_candidates = None
+# harmonic-forge#691 (AC1'). The belt-candidate writer, core since
+# harmonic-forge#1593, so it is imported unconditionally.
+import candidate_store  # noqa: E402
 
 # harmonic-forge#1564: a posted handoff discharges the issue's recorded R-0352
 # deferral at the writer, so Lane 1's belt stops watching it for a `go`.
@@ -520,8 +514,8 @@ def resolve_repo(value: str | None, cwd: Path | None = None) -> str:
 #: natural place to record that a candidate now exists -- a fact this tool
 #: already knows, not something the belt has to go ask GitHub for.
 #: `l2_post.py` and `post_lane_discussion.py` are the other two writers,
-#: all three calling the same shared `belt_candidates.record_candidate`
-#: (harmonic-forge) rather than each keeping their own copy of this logic.
+#: all three calling the same core `candidate_store.record_candidate`
+#: (harmonic-forge#1593) rather than each keeping their own copy of this logic.
 def record_queue_candidate(repo: str, issue: int, kind: str) -> None:
     """Record `{repo, issue, kind, posted_by="l1"}` for the belt to pick up
     later -- `posted_by` is hardcoded, not derived from `LANE`, because
@@ -530,29 +524,9 @@ def record_queue_candidate(repo: str, issue: int, kind: str) -> None:
 
     Best-effort: a write failure here must never fail the post itself (the
     comment is already on GitHub by the time this runs) -- the belt is a
-    convenience the record feeds, not the other way around. NOT a silent
-    no-op when the platform checkout is absent (`_belt_candidates is
-    None`) -- harmonic-forge#691 preclose finding 4: `item_list_cache`'s
-    own graceful-absence posture falls back to a still-functional
-    uncached path, so its silence is honest. This one has no fallback --
-    "the import failed" means "nothing was recorded" -- and the
-    `[l1-post] success` message printed by the caller regardless made that
-    indistinguishable from "recorded successfully" (AC1' violation). A
-    stderr warning here is the whole fix: it never raises, so the post
-    itself still succeeds, but the operator/log can now tell "recorded"
-    from "silently recorded nothing"."""
-    if _belt_candidates is None:
-        print(
-            "[l1-post] belt-candidate not recorded: "
-            "could not import belt_candidates from ~/harmonic-forge/tools/gh "
-            "(checkout absent, or harmonic-forge#691's belt_candidates.py "
-            "has not landed on its main branch yet) -- "
-            f"{repo}#{issue} kind={kind} will not appear in the belt's "
-            "recorded-candidate source until this import succeeds",
-            file=sys.stderr,
-        )
-        return
-    _belt_candidates.record_candidate(repo, issue, kind, "l1")
+    convenience the record feeds, not the other way around. The writer is
+    core (harmonic-forge#1593), so there is no belt-absent branch."""
+    candidate_store.record_candidate(repo, issue, kind, "l1")
 
 
 def regular_body(path: Path) -> str:

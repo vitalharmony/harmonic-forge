@@ -41,12 +41,6 @@ count = 1
 [[finding]]
 rule = "forge-root"
 path = "tools/gh/l1_post.py"
-text = "\"could not import belt_candidates from ~/harmonic-forge/tools/gh \""
-count = 1
-
-[[finding]]
-rule = "forge-root"
-path = "tools/gh/l1_post.py"
 text = "f\" python3 ~/harmonic-forge/tools/gh/board_fields.py set --repo {repo} --issue {issue} {flags}\\n\""
 count = 1
 
@@ -60,12 +54,6 @@ count = 1
 rule = "forge-root"
 path = "tools/gh/pitch_receipt.py"
 text = "command = (f\"python3 ~/harmonic-forge/tools/gh/pitch_receipt.py record --repo {repo} \""
-count = 1
-
-[[finding]]
-rule = "forge-root"
-path = "tools/gh/post_lane_discussion.py"
-text = "\"could not import belt_candidates from ~/harmonic-forge/tools/gh \""
 count = 1
 
 [[finding]]
@@ -611,12 +599,6 @@ count = 1
 [[finding]]
 rule = "import"
 path = "tools/gh/l1_post.py"
-text = "tools/gh/belt_candidates.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/gh/l1_post.py"
 text = "tools/gh/projects_token.py"
 count = 2
 
@@ -647,19 +629,7 @@ count = 1
 [[finding]]
 rule = "import"
 path = "tools/gh/l2_post.py"
-text = "tools/gh/belt_candidates.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/gh/l2_post.py"
 text = "tools/telemetry/attrib.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/gh/post_lane_discussion.py"
-text = "tools/gh/belt_candidates.py"
 count = 1
 
 [[finding]]
@@ -804,12 +774,6 @@ count = 1
 rule = "import"
 path = "tools/routing/route_store.py"
 text = "tools/telemetry/emit.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/run_tests.py"
-text = "tools/gh/belt_candidates.py"
 count = 1
 
 [[finding]]
@@ -1163,12 +1127,6 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "tools/gh/l1_post.py"
-text = "\"could not import belt_candidates from ~/harmonic-forge/tools/gh \""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/l1_post.py"
 text = "\"required before a handoff can post (HRSE2's planning rules R-0268–R-0274, .claude/skills/lane1-gate/SKILL.md § Estimation and decomposition; hrse \""
 count = 1
 
@@ -1332,12 +1290,6 @@ count = 1
 rule = "project-name"
 path = "tools/gh/post_comment.py"
 text = "parser.add_argument(\"--repo\", required=True, help=\"Target repo, e.g. vitalharmony/hrse (no default — must be explicit)\")"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/post_lane_discussion.py"
-text = "\"could not import belt_candidates from ~/harmonic-forge/tools/gh \""
 count = 1
 
 [[finding]]

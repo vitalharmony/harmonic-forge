@@ -50,6 +50,9 @@ MODULES: tuple[str, ...] = (
     "_etag_cache",  # harmonic-forge#1590
     "afk_toggle",  # harmonic-forge#1591
     "_carry_forward", "sticky_receipt", "lane1_rebase",  # harmonic-forge#1592
+    # harmonic-forge#1593. l1_post and post_lane_discussion still reach tools/telemetry
+    # through route_store; they join when harmonic-forge#1567 lands (ruled residual RR1).
+    "candidate_store", "l2_post", "run_tests",
 )
 
 #: name -> a function run in a child; its result must match blocked and unblocked.
@@ -251,6 +254,55 @@ def carry_forward_validate_reads_labels() -> object:
     return out
 
 
+# harmonic-forge#1593: the posters and run_tests imported belt_candidates for its writer,
+# which moved to the core candidate_store. Each check records through the poster's path.
+sys.path.append(str(ROOT / "tools"))  # run_tests
+
+
+def _recorded(base: Path) -> list:
+    return [[p.name, {k: v for k, v in json.loads(p.read_text()).items() if k != "posted_at"}]
+            for p in sorted(base.glob("*.json"))]
+
+
+@check
+def candidate_store_record() -> object:
+    import candidate_store
+    with tempfile.TemporaryDirectory() as tmp:
+        candidate_store.record_candidate("o/r", 7, "handoff", "l1", base_dir=Path(tmp))
+        return _recorded(Path(tmp))
+
+
+@check
+def l2_post_main_records() -> object:
+    import contextlib
+    import io
+    from unittest import mock
+    import candidate_store
+    import l2_post as lp
+    argv = ["l2_post.py", "post", "--repo", "o/r", "--issue", "9", "--kind", "plan", "--status",
+            "s", "--change", "c", "--next", "n", "--receipts", "[]", "--narrative-file", "/dev/null"]
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "argv", argv), \
+            mock.patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", Path(tmp)), \
+            mock.patch.multiple(lp, apply_project_identity=mock.Mock(), _record_attrib=mock.Mock(),
+                                lock_blocks=mock.Mock(return_value=False),
+                                load_receipts=mock.Mock(return_value=[]),
+                                post=mock.Mock(return_value={"comment_id": 1, "url": "u"})), \
+            mock.patch.object(lp.afk_toggle, "record_lane_action"), \
+            mock.patch.object(lp.tasklist_owed, "record_post"), \
+            contextlib.redirect_stdout(io.StringIO()):
+        lp.main()
+        return _recorded(Path(tmp))
+
+
+@check
+def run_tests_redirects_the_writer() -> object:
+    import candidate_store
+    import run_tests
+    with tempfile.TemporaryDirectory() as tmp, run_tests.redirected_belt_candidates_dir(Path(tmp)):
+        candidate_store.record_candidate("o/r", 8, "plan", "l2")
+        return _recorded(Path(tmp))
+
+
 # --- child entry point and the tests ----------------------------------------------
 
 def _refuse_outside_run() -> str | None:
@@ -336,6 +388,18 @@ class CoreWithoutBeltTests(unittest.TestCase):
                 "carry_forward_validate_reads_labels": [
                     ["the issue is tooling-exception: no Lane 3 gate exists to carry forward"],
                     ["cannot read the issue's labels (retry)"]]}
+        for name, value in want.items():
+            with self.subTest(check=name):
+                proc = _run(True, "check", name)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout), value)
+
+    def test_f1593_checks_record_what_the_posters_recorded(self):
+        def entry(n, kind, by):
+            return [[f"o__r__{n}.json", {"repo": "o/r", "issue": n, "kind": kind, "posted_by": by}]]
+        want = {"candidate_store_record": entry(7, "handoff", "l1"),
+                "l2_post_main_records": entry(9, "plan", "l2"),
+                "run_tests_redirects_the_writer": entry(8, "plan", "l2")}
         for name, value in want.items():
             with self.subTest(check=name):
                 proc = _run(True, "check", name)

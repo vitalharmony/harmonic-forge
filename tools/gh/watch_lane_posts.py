@@ -87,7 +87,7 @@ without a replacement would have reopened. The replacement is not a scan:
 `l1_post.py` (HRSE2), `l2_post.py` (this repo), and
 `post_lane_discussion.py` (HRSE2, for the `plan` Lane 2 writes by hand and
 Lane 3's `spec`/`gate-result`) are the only three places any `l1-post v1`
-marker is ever written, so all three call the shared `belt_candidates.py`
+marker is ever written, so all three call the core `candidate_store.py`
 module's `record_candidate(repo, issue, kind, posted_by)` on every
 successful post, and `read_queue_candidates` (a thin wrapper over
 `belt_candidates.read_candidates`, below) reads it -- no GitHub call, and a
@@ -2953,7 +2953,7 @@ def _offer_superseded(repo: str, issue: int, entry: dict | None, lane: str,
             return True
     except ValueError:  # e.g. UnicodeDecodeError: an unreadable file is not evidence
         return False
-    path = belt_candidates._candidate_path(belt_candidates.DEFAULT_CANDIDATES_DIR, repo, issue)
+    path = belt_candidates._candidate_path(belt_candidates.candidate_store.DEFAULT_CANDIDATES_DIR, repo, issue)
     try:
         candidate = json.loads(path.read_text(encoding="utf-8"))
         posted = belt_candidates._parse_iso(candidate["posted_at"])

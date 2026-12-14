@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Proves `tools/run_tests.py`'s `redirected_belt_candidates_dir` guard
 (harmonic-forge#691 preclose finding) actually keeps a `base_dir`-less
-`belt_candidates.record_candidate` call off the real
+`candidate_store.record_candidate` call off the real
 `~/.claude/state/belt/candidates/` directory for the duration of the
 context manager -- and restores the original default afterward.
 
@@ -25,19 +25,19 @@ for _dir in (_GH_DIR, _TOOLS_DIR):
     if str(_dir) not in sys.path:
         sys.path.insert(0, str(_dir))
 
-import belt_candidates  # noqa: E402
+import candidate_store  # noqa: E402  (harmonic-forge#1593: the writer the guard redirects)
 import run_tests  # noqa: E402
 
 
 class RedirectedBeltCandidatesDirTests(unittest.TestCase):
     def test_record_with_no_base_dir_lands_in_the_redirect_not_the_real_dir(self):
-        real_dir = belt_candidates.DEFAULT_CANDIDATES_DIR
+        real_dir = candidate_store.DEFAULT_CANDIDATES_DIR
         with tempfile.TemporaryDirectory() as tmp:
             redirect = Path(tmp) / "belt-candidates"
             with run_tests.redirected_belt_candidates_dir(redirect):
-                self.assertEqual(belt_candidates.DEFAULT_CANDIDATES_DIR, redirect)
+                self.assertEqual(candidate_store.DEFAULT_CANDIDATES_DIR, redirect)
                 # The exact call shape l2_post.py makes: no base_dir.
-                belt_candidates.record_candidate(
+                candidate_store.record_candidate(
                     "vitalharmony/harmonic-forge", 691, "completion", "l2")
                 files = list(redirect.glob("*.json"))
                 self.assertEqual(len(files), 1)
@@ -55,12 +55,12 @@ class RedirectedBeltCandidatesDirTests(unittest.TestCase):
             )
 
     def test_original_default_is_restored_after_the_context_exits(self):
-        original = belt_candidates.DEFAULT_CANDIDATES_DIR
+        original = candidate_store.DEFAULT_CANDIDATES_DIR
         with tempfile.TemporaryDirectory() as tmp:
             redirect = Path(tmp) / "belt-candidates"
             with run_tests.redirected_belt_candidates_dir(redirect):
-                self.assertEqual(belt_candidates.DEFAULT_CANDIDATES_DIR, redirect)
-            self.assertEqual(belt_candidates.DEFAULT_CANDIDATES_DIR, original)
+                self.assertEqual(candidate_store.DEFAULT_CANDIDATES_DIR, redirect)
+            self.assertEqual(candidate_store.DEFAULT_CANDIDATES_DIR, original)
 
     def test_the_deferral_store_is_redirected_and_restored_too(self):
         # harmonic-forge#1564: the core deferral store has its own default.
@@ -77,13 +77,13 @@ class RedirectedBeltCandidatesDirTests(unittest.TestCase):
             self.assertEqual(deferral_store.DEFAULT_CANDIDATES_DIR, original)
 
     def test_restored_even_when_the_body_raises(self):
-        original = belt_candidates.DEFAULT_CANDIDATES_DIR
+        original = candidate_store.DEFAULT_CANDIDATES_DIR
         with tempfile.TemporaryDirectory() as tmp:
             redirect = Path(tmp) / "belt-candidates"
             with self.assertRaises(RuntimeError):
                 with run_tests.redirected_belt_candidates_dir(redirect):
                     raise RuntimeError("boom")
-            self.assertEqual(belt_candidates.DEFAULT_CANDIDATES_DIR, original)
+            self.assertEqual(candidate_store.DEFAULT_CANDIDATES_DIR, original)
 
 
 if __name__ == "__main__":

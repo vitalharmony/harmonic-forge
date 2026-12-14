@@ -32,7 +32,7 @@ from manifest_identity import apply_project_identity  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
 from receipt_runner import clear_lock, is_locked, lock_path, strip_ansi, write_receipt  # noqa: E402
-import belt_candidates  # noqa: E402
+import candidate_store  # noqa: E402
 import orphan_report  # noqa: E402  (hrse#2218: report-only, never changes a post)
 import _caller_path  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
@@ -612,7 +612,7 @@ def main() -> int:
     # task-list records, so a failure in any of them cannot leave the idle clock unchanged.
     afk_toggle.record_lane_action("2")  # l2_post is Lane 2's unconditionally
     _record_attrib(args.repo, args.issue, args.kind, "2", (result or {}).get("url"))
-    #: harmonic-forge#691 (AC1'). `belt_candidates` is the one module all
+    #: harmonic-forge#691 (AC1'). `candidate_store` is the one module all
     #: three marker-posting tools call on every successful post --
     #: `posted_by="l2"` matches this tool's own hardcoded footer
     #: (`posted-by=LANE2`, see `compose_body` above) rather than deriving
@@ -633,7 +633,7 @@ def main() -> int:
     #: one; it must not also silently clear the belt's memory of what the
     #: issue is still queued for.
     if args.kind != "finding":
-        belt_candidates.record_candidate(args.repo, args.issue, args.kind, "l2")
+        candidate_store.record_candidate(args.repo, args.issue, args.kind, "l2")
     # harmonic-forge#1828 AC5: an L2B on a Lane-1-owned Tooling Exception issue says the work
     # is not Lane 2's, so it records no task-list marker (R-0413 would hold it until the issue
     # closes). Only a blocked post reads the labels; a failed read records, toward the hold.
