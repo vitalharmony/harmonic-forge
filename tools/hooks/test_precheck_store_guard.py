@@ -102,12 +102,14 @@ class Guard(unittest.TestCase):
             f"cat > /tmp/x <<'EOF'\n{body}\nEOF\n; python3 /tmp/x",      # end anchor
             f"cat > /tmp/x <<'EOF'\n{body}\nEOF\npython3 /tmp/x",        # write-then-run
             f"tee >(python3 -) <<'EOF'\n{body}\nEOF",                    # plain target
+            f"tee >(python3) <<'EOF'\n{body}\nEOF",                      # plain target, no blank
             f"cat() {{ python3 -; }}; cat > /tmp/x <<'EOF'\n{body}\nEOF",  # start anchor
             f"python3 - <<'B'; cat > /tmp/n <<'A'\n{body}\nB\nA",         # two heredocs
             f"cat > {STORE}/x.json <<'EOF'\n{{}}\nEOF",                  # store target
             f"cat <<'EOF' | python3 -\n{body}\nEOF",
             f"cat <<'EOF' | sh\n{body}\nEOF",
             f"printf \"$({run})\" > /tmp/x",                              # (b) quoting
+            "printf \"$(python3 -c 'import gate_receipt; gate_receipt.record(1)')\" > /tmp/x",
             f"printf 'x' > {STORE}/x.json",
             f"printf 'gate_receipt'\n'record' > /tmp/x",                  # newline separator
             f"git commit -m 'gate_receipt record'; {run}",
