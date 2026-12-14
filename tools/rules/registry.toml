@@ -3055,6 +3055,206 @@ exception_to = ["R-0356"]
 id = "R-0446"
 file = "rules/universal-claude.md"
 anchor = "tool-use-safeguards"
-statement = "Reserved (harmonic-forge#1766): this ID is held for the start-time rule deferred to harmonic-forge#1810 and is never allocated to another rule."
-text_sha = "4c68aba3b91c8adc"
+statement = "A prompt whose first line is AT <time>: is held by start_gate.py and run at that time, or at the session's first turn after it, surviving /clear; the session neither runs it early nor offers clock readings or clock theories (harmonic-forge#1835, filled by harmonic-forge#1930)."
+text_sha = "ace05f6e83536b04"
+hooks = []
+
+[[rule]]
+id = "R-0447"
+file = "3-lane-protocol.md"
+anchor = "HITL Gate Language"
+statement = "A \"blocked on #N\" or \"lands\" dependency is met only when #N is closed, read live when implementation starts; #N merged to main with the issue still open does not meet it. (harmonic-forge#1930)"
+text_sha = "b747f714b3df6e7d"
+hooks = []
+
+[[rule]]
+id = "R-0448"
+file = "3-lane-protocol.md"
+anchor = "HITL Gate Language"
+statement = "A `ready-for-l3` on an issue Lane 1 would AE states in the same report whether the AE and sweep are posted (with the link) or what they wait on (such as a stale spec), with the literal trigger. (harmonic-forge#1930)"
+text_sha = "090edc5c79f4952f"
+hooks = []
+
+[[rule]]
+id = "R-0449"
+file = "3-lane-protocol.md"
+anchor = "HITL Gate Language"
+statement = "A test case, precondition or AC that Lane 1 adds in a `kind=rework` comment is restated in that issue's `ready-for-l3`, because `fetch_lane1_context.py` does not give Lane 3 rework comments. (harmonic-forge#1930)"
+text_sha = "48df833736e5b6b8"
+hooks = []
+
+[[rule]]
+id = "R-0450"
+file = "3-lane-protocol.md"
+anchor = "Lane 2 — Muscle"
+statement = "Lane 2 runs a command bare once from its current cwd before wrapping it in `receipt_runner.py`, because a failing wrapped command writes `LOCKED.json` and blocks its posts. (harmonic-forge#1930)"
+text_sha = "12fe1f8ac5aac420"
+hooks = []
+
+[[rule]]
+id = "R-0451"
+file = "3-lane-protocol.md"
+anchor = "Long waits run in the background"
+statement = "Before starting a new issue, a lane advances each issue it already holds (an owed merge, close or relay, or a test case whose blocker has cleared); a `BATCH` orders new starts and never parks started ones. (harmonic-forge#1930)"
+text_sha = "2ea9b0cbed769c5e"
+hooks = []
+
+[[rule]]
+id = "R-0452"
+file = "3-lane-protocol.md"
+anchor = "Tooling Exception — Dev/Test Tooling Skips the Full Loop"
+statement = "A preclose `--complete` on a head no panel ran records `--cost-unavailable \"<reason>\"`, never placeholder `--panel-tokens`/`--panel-ms` figures, which every cost report reads as real. (harmonic-forge#1930)"
+text_sha = "87e2656227594db2"
+hooks = []
+
+[[rule]]
+id = "R-0453"
+file = "rules/universal-agent.md"
+anchor = "verification-gate"
+statement = "An aggregate reported as evidence is confirmed by a second query that lists the rows; a Cypher count over two independent patterns from one anchor uses per-pattern `CALL` subqueries or `count(DISTINCT)`. (harmonic-forge#1930)"
+text_sha = "a2ef16e543d1936d"
+hooks = []
+
+[[rule]]
+id = "R-0454"
+file = "rules/universal-agent.md"
+anchor = "the-filing-bar"
+statement = "An issue whose ACs hold independently gateable phases (a fix, a data cleanup, a doc correction) is filed as one issue per phase, whatever its points; R-0370 still governs Tooling Exception splits. (harmonic-forge#1930)"
+text_sha = "2a15265a715a5f1d"
+hooks = []
+
+[[rule]]
+id = "R-0455"
+file = "rules/universal-agent.md"
+anchor = "the-filing-bar"
+statement = "A filing or lane trigger that names a milestone first confirms, read-only, that the milestone exists, or makes creating it step 0. (harmonic-forge#1930)"
+text_sha = "9c4ad658b6a425d1"
+hooks = []
+
+[[rule]]
+id = "R-0456"
+file = "rules/universal-agent.md"
+anchor = "report-discipline"
+statement = "A question that a tool call available to this session could answer is answered with that call, never put to the operator as a decision. (harmonic-forge#1930)"
+text_sha = "445c3c395ec00241"
+hooks = []
+
+[[rule]]
+id = "R-0457"
+file = "rules/universal-agent.md"
+anchor = "report-discipline"
+statement = "A research or review deliverable never ships with an unread-sources list: access to every named source is prechecked first, and one that cannot be opened is raised with the operator before delivery. (harmonic-forge#1930)"
+text_sha = "b0259e2ed6b31721"
+hooks = []
+
+[[rule]]
+id = "R-0458"
+file = "rules/universal-agent.md"
+anchor = "bug-fix-protocol"
+statement = "Before editing a shared module, grep the test tree for its filename and public names (tests that read its source included); before running a suite, read its conftest guards and run the CI or mise invocation. (harmonic-forge#1930)"
+text_sha = "425f081a0621cfed"
+hooks = []
+
+[[rule]]
+id = "R-0459"
+file = "rules/universal-agent.md"
+anchor = "issue-tracking"
+statement = "An issue whose work lands during a release carries that release's milestone, open or closed (a CI-red fix filed mid-release included); a status read that finds one unmilestoned sets it and says so in one line. (harmonic-forge#1930)"
+text_sha = "3c185b6c77d8c3c3"
+hooks = []
+
+[[rule]]
+id = "R-0460"
+file = "rules/universal-lane1.md"
+anchor = "apq-protocol"
+statement = "An explicit operator wait condition binds until the operator lifts it in words; a later instruction that does not name it adds to it, and one that is ambiguous about it is asked about. (harmonic-forge#1930)"
+text_sha = "6d58045ce68b82e3"
+hooks = []
+
+[[rule]]
+id = "R-0461"
+file = "rules/universal-lane1.md"
+anchor = "role-boundary-never-closes"
+statement = "On an issue with a post-merge production step or post-deploy AC read, Lane 1 asks the operator for the merge only and hands no `close H<N>` until that step has reported. (harmonic-forge#1930)"
+text_sha = "42c63a7b5a99a731"
+hooks = []
+
+[[rule]]
+id = "R-0462"
+file = "rules/universal-lane1.md"
+anchor = "role-boundary-never-closes"
+statement = "A change that rewords or reverses a rule is swept for stale copies with `git grep` at `origin/main` in every vitalharmony repo before closure, and the result is recorded in the close comment. (harmonic-forge#1930)"
+text_sha = "d2d285fabaa14ba7"
+hooks = []
+
+[[rule]]
+id = "R-0463"
+file = "rules/universal-lane1.md"
+anchor = "advisory-triggers"
+statement = "A subagent briefed for credential or auth diagnosis is told the forbidden class of action (no copying credential stores or secrets-bearing files out of containers), not only the forbidden credential. (harmonic-forge#1930)"
+text_sha = "e3f910d990838fea"
+hooks = []
+
+[[rule]]
+id = "R-0464"
+file = "rules/universal-lane1.md"
+anchor = "lane-1-handoff-artifact"
+statement = "A design whose mechanism is a hook changing what the permission system allows cites Claude Code's documented hook and permission precedence before the handoff posts (deny > ask > allow, with no hook exception). (harmonic-forge#1930)"
+text_sha = "23e804c81acdf2c1"
+hooks = []
+
+[[rule]]
+id = "R-0465"
+file = "rules/universal-claude.md"
+anchor = "tool-use-safeguards"
+statement = "`/clear` does not stop this process's background jobs or Monitors; on resume, match `ps` ppid to the session's claude pid and adopt live jobs, never re-run them or record them as lost. (harmonic-forge#1930)"
+text_sha = "f5d1c8c88f75d2e1"
+hooks = []
+
+[[rule]]
+id = "R-0466"
+file = "rules/universal-claude.md"
+anchor = "tool-use-safeguards"
+statement = "A background poller's check runs once in the foreground, giving a concrete found or not-found result, before it is armed (R-0425). (harmonic-forge#1930)"
+text_sha = "13c995bc47630416"
+hooks = []
+
+[[rule]]
+id = "R-0467"
+file = "rules/universal-claude.md"
+anchor = "tool-use-safeguards"
+statement = "A command that prompts (any `sudo` here, a y/n confirm, a silent read) is handed to the operator bare, labelled for their own terminal, never with `!`, because a `!` command runs with no TTY. (harmonic-forge#1930)"
+text_sha = "3ac7a95232c7767e"
+hooks = []
+
+[[rule]]
+id = "R-0468"
+file = "rules/cross-family-review.md"
+anchor = "why-a-second-family-at-all"
+statement = "A strategy deliverable (exec brief, roadmap, positioning, product-decision analysis) gets a `--posture verify` call on a redacted copy before the operator sees it as final. (harmonic-forge#1930)"
+text_sha = "d6bce39f7511cefc"
+hooks = []
+
+[[rule]]
+id = "R-0469"
+file = "rules/testing-gate.md"
+anchor = "rules"
+statement = "A browser check is reported not executed only after the claude-in-chrome connection was retried and the project's local Playwright install tried and shown unusable; one tool's failure is not absence. (harmonic-forge#1930)"
+text_sha = "ee5d5456d2805d4b"
+hooks = []
+
+[[rule]]
+id = "R-0470"
+file = "rules/testing-gate.md"
+anchor = "rules"
+statement = "A handoff or `ready-for-l3` whose gate needs live web testing names the tool (claude-in-chrome or Playwright) and a registered dev port that was checked free when the artifact was written. (harmonic-forge#1930)"
+text_sha = "d39510d16240ac56"
+hooks = []
+
+[[rule]]
+id = "R-0471"
+file = "rules/testing-gate.md"
+anchor = "rules"
+statement = "A sweep whose data-write case runs last requires the read-side cases over that data to run again after the write, with real rows present. (harmonic-forge#1930)"
+text_sha = "8389b0733f39d2c2"
 hooks = []

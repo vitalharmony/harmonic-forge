@@ -24,6 +24,10 @@ asked in one line.
 So the second family is not a second opinion. It is a check on the claims the
 first family had no reason to doubt.
 
+<!-- R-0468 -->
+A strategy deliverable (exec brief, roadmap, positioning, product-decision analysis) gets a `--posture verify` call on a redacted copy before the operator sees it as final.
+<!-- /R-0468 -->
+
 ## The call — two shapes, and they are the only ones permitted
 
 <!-- R-0358 -->

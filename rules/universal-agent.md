@@ -92,6 +92,10 @@ Before an L2D, Lane 2 checks the runtime contract, that each test can fail,
 every variant, and the knock-on effects, so Lane 3 finds nothing new.
 <!-- /R-0426 -->
 
+<!-- R-0453 -->
+An aggregate reported as evidence is confirmed by a second query that lists the rows; a Cypher count over two independent patterns from one anchor uses per-pattern `CALL` subqueries or `count(DISTINCT)`.
+<!-- /R-0453 -->
+
 ## MODULARITY (SUB-300 LINES)
 
 <!-- R-0006 -->
@@ -431,6 +435,9 @@ Skipping a step is a protocol violation.
 1. **Read before touching.** Locate and read the exact file sections involved
    before opening an editor.
 <!-- /R-0032 -->
+<!-- R-0458 -->
+   Before editing a shared module, grep the test tree for its filename and public names (tests that read its source included); before running a suite, read its conftest guards and run the CI or mise invocation.
+<!-- /R-0458 -->
 <!-- R-0033 -->
 2. **Propose before executing.** State in plain text: the root cause (not
    just the symptom), the exact change (which lines, what replaces what), and
@@ -722,6 +729,12 @@ invocation.
 <!-- R-0397 -->
 Before filing, search open and closed issues for an existing owner of the same artifact (an epic and its children, a BACKLOG-NNN, an ADR). If one exists, fold the work into it and do not file.
 <!-- /R-0397 -->
+<!-- R-0454 -->
+An issue whose ACs hold independently gateable phases (a fix, a data cleanup, a doc correction) is filed as one issue per phase, whatever its points; R-0370 still governs Tooling Exception splits.
+<!-- /R-0454 -->
+<!-- R-0455 -->
+A filing or lane trigger that names a milestone first confirms, read-only, that the milestone exists, or makes creating it step 0.
+<!-- /R-0455 -->
 
 ## STANDING-RULE VIOLATIONS ARE SURFACED AND FILED, NOT FIXED, NOT JUST MENTIONED
 
@@ -868,9 +881,15 @@ Work in flight is read first from the live checkouts (`~/Harmonic_Projects/.work
 <!-- R-0396 -->
 Status and advice are re-derived from live state when they are given, never carried forward from earlier in the session. Where the lane cannot see the source, the line says "not visible" or is left out, and an absence claim names the range it searched.
 <!-- /R-0396 -->
+<!-- R-0456 -->
+A question that a tool call available to this session could answer is answered with that call, never put to the operator as a decision.
+<!-- /R-0456 -->
 <!-- R-0422 -->
 A message to the operator that says work is done, committed or posted carries, in the same message, the evidence for what it claims: the commit SHA read from `git log` for a commit, the comment id refetched after the post for a post. Without it, the message says what is not yet confirmed.
 <!-- /R-0422 -->
+<!-- R-0457 -->
+A research or review deliverable never ships with an unread-sources list: access to every named source is prechecked first, and one that cannot be opened is raised with the operator before delivery.
+<!-- /R-0457 -->
 
 ## SURGICAL CHANGES (KARPATHY PRINCIPLE)
 
@@ -977,3 +996,6 @@ New bugs and features are tracked as GitHub Issues on the project's repo, not
 appended to a local backlog file. Close issues directly on GitHub when work
 completes and is verified.
 <!-- /R-0059 -->
+<!-- R-0459 -->
+An issue whose work lands during a release carries that release's milestone, open or closed (a CI-red fix filed mid-release included); a status read that finds one unmilestoned sets it and says so in one line.
+<!-- /R-0459 -->

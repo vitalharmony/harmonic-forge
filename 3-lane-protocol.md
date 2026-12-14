@@ -226,6 +226,9 @@ triggered and scoped.*
   plan, correction, rebase — chat is not the record), via `l2_post.py`,
   which also closes the raw-transport hole above (harmonic-forge#371).
 <!-- /R-0160 -->
+<!-- R-0450 -->
+Lane 2 runs a command bare once from its current cwd before wrapping it in `receipt_runner.py`, because a failing wrapped command writes `LOCKED.json` and blocks its posts.
+<!-- /R-0450 -->
 <!-- R-0406 -->
 Lane 2's `--next` names Lane 1's review. Lane 2 never declares work "ready for Lane 3" or "ready for gate", because readiness is Lane 1's call.
 <!-- /R-0406 -->
@@ -904,6 +907,9 @@ entry is the only record. This rule adds no shared state.
 <!-- R-0431 -->
 On a belt or suspenders tick, a Lane 1 or Lane 2 session whose post waits on another lane or the operator takes the next queued item its own lane owns that does not need the machine (Lane 1: a review, a rebase, a Tooling Exception implementation; Lane 2: a queued handoff or rework); a Lane 3 session takes only its own owed spec or gate, and never fixes application code (R-0173); while a lane's own background wait holds the checkout it does only the read-only work R-0376 allows; it parks on `ScheduleWakeup` only when every item waits on someone else.
 <!-- /R-0431 -->
+<!-- R-0451 -->
+Before starting a new issue, a lane advances each issue it already holds (an owed merge, close or relay, or a test case whose blocker has cleared); a `BATCH` orders new starts and never parks started ones.
+<!-- /R-0451 -->
 <!-- R-0413 -->
 A lane's task list holds one entry per issue it holds until that issue closes. The entry's shape and rules are `tools/hooks/tasklist_hold.py`'s docstring, which the hooks enforce.
 <!-- /R-0413 -->
@@ -1049,6 +1055,9 @@ operator. A Claude Code Lane 3 belt prints the posted pair as
 `queued-for-l3 kind=sweep owes=gate` (harmonic-forge#851); that event is this
 trigger, not a new authority.
 <!-- /R-0208 -->
+<!-- R-0448 -->
+A `ready-for-l3` on an issue Lane 1 would AE states in the same report whether the AE and sweep are posted (with the link) or what they wait on (such as a stale spec), with the literal trigger.
+<!-- /R-0448 -->
 <!-- R-0445 -->
 Narrows the global BLUF rule, R-0356's status-report shape and belt rule 8 for Lane 3: a Lane 3 turn omits their next-actions and decisions sections, and puts no discretionary question to the operator (scope, extra checks, what to run next). A turn that posts a status (L3S, L3P, L3F or L3B) ends with that token and the issue link; anything another lane or the operator must act on goes in the posted comment. Every ask another rule requires of Lane 3 (R-0173, R-0181, R-0201, R-0211) stands, as do R-0208's relay line, R-0444's wait line, R-0432's precheck path and R-0409's silent tick.
 <!-- /R-0445 -->
@@ -1263,6 +1272,10 @@ a confusing record on the wrong thread. This applies to whichever lane
 receives the trigger — Lane 1, Lane 2, or Lane 3 alike.
 <!-- /R-0211 -->
 
+<!-- R-0447 -->
+A "blocked on #N" or "lands" dependency is met only when #N is closed, read live when implementation starts; #N merged to main with the issue still open does not meet it.
+<!-- /R-0447 -->
+
 <!-- R-0212 -->
 **Every trigger naming an issue — including a bare "continue"/"proceed" —
 means a full, unfiltered re-read first**, body and every comment; a
@@ -1367,6 +1380,9 @@ preview is not the document.
    a comment on #N. A `queued-for-l3 kind=ready-for-l3 owes=spec` belt event
    (harmonic-forge#851) is equivalent to "Spec H<N>".
 <!-- /R-0220 -->
+<!-- R-0449 -->
+   A test case, precondition or AC that Lane 1 adds in a `kind=rework` comment is restated in that issue's `ready-for-l3`, because `fetch_lane1_context.py` does not give Lane 3 rework comments.
+<!-- /R-0449 -->
 <!-- R-0221 -->
 5. **HITL says "Lane 3 done for #N"** (→ Lane 1). Lane 1 reads #N's Lane 3
    gate comment, confirms every claim is backed by live execution (not
@@ -1652,6 +1668,10 @@ has no net at all.
   pushed, and went straight to merge/close, skipping the review entirely.
   It only ran because the operator asked afterward, and then found five
   defects, one of which would have shipped the feature inert and green.
+
+<!-- R-0452 -->
+A preclose `--complete` on a head no panel ran records `--cost-unavailable "<reason>"`, never placeholder `--panel-tokens`/`--panel-ms` figures, which every cost report reads as real.
+<!-- /R-0452 -->
 
 ## Escalation
 

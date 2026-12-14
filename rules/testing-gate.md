@@ -57,6 +57,9 @@ for the UI-only variant.
      (merge, deploy, flag flip) still required before it can run — don't
      let "the fixture is ready" stand in for "the test can actually run."
 <!-- /R-0126 -->
+<!-- R-0471 -->
+   - A sweep whose data-write case runs last requires the read-side cases over that data to run again after the write, with real rows present.
+<!-- /R-0471 -->
 <!-- R-0127 -->
    - **Post the sweep as a structured checklist in the handoff/gate
      comment** (one line per TC: executable-as-is, or the named blocking
@@ -363,6 +366,9 @@ Each case's evidence names the command it ran, on its own line in the item: ``Ra
    handoff-authoring responsibility, not something Lane 2/3 improvise
    after the operator asks.
 <!-- /R-0139 -->
+<!-- R-0470 -->
+   - A handoff or `ready-for-l3` whose gate needs live web testing names the tool (claude-in-chrome or Playwright) and a registered dev port that was checked free when the artifact was written.
+<!-- /R-0470 -->
 <!-- R-0140 -->
    - **Capture the evidence yourself when you can.** If the
      Claude-in-Chrome browser tools are available to the session, Lane 1
@@ -372,6 +378,9 @@ Each case's evidence names the command it ran, on its own line in the item: ``Ra
      something Lane 3 is structurally incapable of producing (it has no
      browser), not a re-check of something Lane 3 already covered.
 <!-- /R-0140 -->
+<!-- R-0469 -->
+   - A browser check is reported not executed only after the claude-in-chrome connection was retried and the project's local Playwright install tried and shown unusable; one tool's failure is not absence.
+<!-- /R-0469 -->
    - **Tab-group isolation.** The extension drives only tabs in its own
      MCP-managed tab group — not the operator's regular open tabs, even in
      the same Chrome profile. To reach an already-authenticated session,

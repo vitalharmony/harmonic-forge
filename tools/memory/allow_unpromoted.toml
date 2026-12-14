@@ -24,44 +24,35 @@
 
 # Cited by name in an operator-applied file outside any repo, so the citation
 # cannot be rewritten to the rule id the way the in-store wikilinks were.
-"feedback_verify_time_before_mentioning.md" = "cited by name in ~/.claude/CLAUDE.md as the evidence record for the time-of-day rule; that file is operator-applied and outside any repo, so the citation cannot be rewritten"
+"feedback_verify_time_before_mentioning.md" = "recurred 10 times (instances: 10) across sessions; cited by name in ~/.claude/CLAUDE.md as the evidence record for the time-of-day rule, and that file is operator-applied and outside any repo, so the citation cannot be rewritten to a rule id"
 
 # Operator preference / reference data — not a rule, never promotable.
 
-"feedback_always_include_scheduling_link.md" = "operator preference or reference data — not a rule, never promotable"
-"feedback_classifier_blocks_agent_launcher_installs.md" = "operator preference or reference data — not a rule, never promotable"
-"feedback_expanded_summary_format.md" = "operator preference or reference data — not a rule, never promotable"
+"feedback_always_include_scheduling_link.md" = "recurred 2x on outreach drafts (a missing or wrong-venture scheduling link); operator venture/scheduling-link reference data, not a protocol rule"
+"feedback_expanded_summary_format.md" = "recurred 2x because the expanded-summary format is the operator's own report-format preference; no protocol predicate"
 "feedback_gmail_reply_drafts.md" = "operator preference or reference data — not a rule, never promotable"
 "feedback_marc_gurtman_test_authorization.md" = "operator preference or reference data — not a rule, never promotable"
 "feedback_outreach_offer_first.md" = "operator preference or reference data — not a rule, never promotable"
-"feedback_red_hat_credential_accuracy.md" = "operator preference or reference data — not a rule, never promotable"
+"feedback_red_hat_credential_accuracy.md" = "recurred 2x in resume and outreach copy; personal career facts (operator reference data), not a protocol rule"
 
 # Ranked below the top-15 in the 2026-09-06 audit; batched into the next
 # promotion pass rather than promoted here.
 
 "feedback_always_cleanup_leftover_files.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_always_post_handoff_corrections.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
-"feedback_check_harmonic_forge_branch_before_merges_depend_on_it.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_check_vertical_active_state_before_sweep.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_dictation_core_priority.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
-"feedback_dont_ask_before_safe_reversible_cleanup.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
-"feedback_dont_ask_when_tooling_gap_is_the_answer.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
-"feedback_dont_guess_scope.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
-"feedback_dont_narrate_known_protocol.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_dont_track_other_lanes_owed_work.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_dont_wait_for_ready_for_l3_trigger.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
-"feedback_file_issue_before_implementing.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_handoff_accompanies_every_filing.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_incremental_doc_updates.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_l3_batch_prompt_needs_explicit_ae.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_lane2_no_execute_scope_opinions.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_lane3_self_report_shorthand.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_lane3_single_worktree_sequential_only.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
-"feedback_never_start_issue_unasked.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_plan_first_implement_auto_substitute.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_state_outcome_dont_equivocate.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_tooling_exception_test_credential_scope.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
-"feedback_verify_all_credential_requirements.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 "feedback_verify_routing_field_before_batch_proposal.md" = "ranked below the top-15 in the 2026-09-06 audit; batched into the next promotion pass"
 
 # Audit row 5: the target is ~/.claude/CLAUDE.md, which is operator-applied and
@@ -74,18 +65,17 @@
 # Not promotable: no predicate, operator style/fact, already hook-enforced, or
 # dropped by operator ruling. Existing entries above for verify_time,
 # always_include_scheduling_link, red_hat_credential_accuracy,
-# expanded_summary_format and dont_narrate_known_protocol already cover their C rows.
+# and expanded_summary_format already cover their C rows (dont_narrate_known_protocol
+# left this file in harmonic-forge#1930, promoted to R-0416).
 
-"feedback_close_te_after_merge_no_ask.md" = "operator-dropped: R-0403 ruled out 2026-10-16 ('1 no'); closing stays the operator's explicit close, no second close exception beside R-0351"
 "feedback_shutdown_belt_after_idle_hour.md" = "operator-dropped: R-0414 ruled out 2026-10-16 ('1 yes', harmonic-forge#1030); memory is marked superseded, belt SKILL.md rule 4 governs"
-"feedback_bluf_actions_go_last.md" = "operator output shape, held as a hard rule in ~/.claude/CLAUDE.md (operator-applied, outside any repo)"
-"feedback_number_every_ask.md" = "operator output shape, held in ~/.claude/CLAUDE.md (operator-applied, outside any repo)"
-"feedback_never_send_email_only_draft.md" = "already enforced mechanically by ~/.claude/hooks/deny_outbound_send.py"
-"feedback_cc_leasepal_address_on_leasepal_emails.md" = "client-email fact (LeasePAL recipients), operator reference data, not a protocol rule"
-"feedback_review_queue_keep_criterion.md" = "product criterion in the HRSE2 domain, not protocol"
-"feedback_never_blockquote_copyable_drafts.md" = "operator chat-paste preference, no rule predicate"
-"feedback_token_efficiency.md" = "a judgment with no predicate; the predicate half is R-0364"
-"feedback_discovery_screen_rules.md" = "operator-specific context carried by the operator's global CLAUDE.md or the memory itself; not a shared protocol rule (fold 2026-10-30)"
+"feedback_bluf_actions_go_last.md" = "recurred 4 times, which is why the operator hard-coded BLUF (asks last) in ~/.claude/CLAUDE.md; that file is operator-applied and outside any repo, so there is no rule id to point at"
+"feedback_number_every_ask.md" = "recurred 3 times, which put the one-running-question-counter rule in ~/.claude/CLAUDE.md; that file is operator-applied and outside any repo, so there is no rule id to point at"
+"feedback_never_send_email_only_draft.md" = "recurred 2x as send attempts, which ~/.claude/hooks/deny_outbound_send.py now blocks mechanically; the memory is the hook's incident record"
+"feedback_cc_leasepal_address_on_leasepal_emails.md" = "recurred 2x as missed cc's on LeasePAL drafts; client recipient fact (operator reference data), not a protocol rule"
+"feedback_review_queue_keep_criterion.md" = "recurred 2x on HRSE2 review-queue triage; an HRSE2 product criterion, not protocol"
+"feedback_never_blockquote_copyable_drafts.md" = "recurred 2x on copyable drafts (blockquote bars and hard wraps survive the paste); operator chat-paste preference, no rule predicate"
+"feedback_discovery_screen_rules.md" = "recurred 2x as the operator re-deciding the same HRSE2 discovery-triage screens; operator domain context, not a shared protocol rule"
 "feedback_subagent_waits_must_be_bounded.md" = "enforced by the block_unbounded_poll.py hook; the memory is its incident record (F1336 fold)"
 "feedback_never_raw_graphql_for_board_reads.md" = "enforced by the block_raw_board_scan.py hook; the memory is its incident record (F1336 fold)"
 "feedback_check_lane_impact_before_env_changes.md" = "single-instance batch row (F1336 fold): a judgment about which lane calls an env change affects, no predicate"
@@ -93,9 +83,9 @@
 "feedback_verify_posted_comment_after_backgrounded_l1_post.md" = "single-instance batch row (F1336 fold): l1_post already refetches every post it makes"
 "feedback_ci_green_before_force.md" = "single-instance batch row (F1336 fold): ordering of push, CI and the FORCE line, kept as operator context"
 "feedback_scan_secrets_diff_reads_commits_only.md" = "single-instance batch row (F1336 fold): HRSE2 Lane 2 sequencing note, no shared predicate"
-"feedback_marc_backlog_matt_builds.md" = "LeasePAL ownership split (what/why vs how), operator business context, no protocol predicate (F1458 fold)"
-"feedback_one_lane1_session.md" = "operator's session layout (two Lane 1 sessions split by repo), operator configuration, no protocol predicate (F1458 fold)"
-"feedback_problem_led_never_tech_led.md" = "market-research method for LongStrider work, business context, not protocol (F1458 fold)"
+"feedback_marc_backlog_matt_builds.md" = "recurred 2x as 'who builds' framed as open; LeasePAL ownership split (what/why vs how), operator business context, no protocol predicate"
+"feedback_one_lane1_session.md" = "recurred 2x as mis-routed triggers between the forge and hrse Lane 1 sessions; operator session layout (two Lane 1 sessions split by repo), operator configuration, no protocol predicate"
+"feedback_problem_led_never_tech_led.md" = "recurred 2x in LongStrider market work; a market-research method, business context, not protocol"
 
 # --- harmonic-forge#1421 (2026-12-11 Check 8 re-triage, issuecomment-7641904905 and its design amendment) ---
 # Each reason is row-specific: operator context, a judgment no predicate expresses,
@@ -177,3 +167,11 @@
 "feedback_pass_cross_family_on.md" = "operator's extra cross-family triggers (authorization, live-data mutation, product-strategy) beyond pitch-inspection's auto-trigger; a judgment no predicate expresses (operator ruling Q3)"
 "feedback_stage2_from_lane3_recreates_hrse_graph.md" = "HRSE2 environment detail (containers-up from a lane worktree pins it); HRSE2's to promote, not forge's (operator ruling Q3)"
 "feedback_kill_belt_after_one_hour_idle.md" = "operator's own belt-stop instruction, broader than the afk skill's idle cutoff (2026-11-17 'no matter what'); operator configuration (operator ruling Q3)"
+
+# --- harmonic-forge#1930 (2026-12-13 memory fold) ---
+# Kept rows above were reworded to name each recurrence (instances >= 2);
+# these four are new: operator context or another repo's procedure, no forge predicate.
+"feedback_lane3_probe_scratch_pitfalls.md" = "HRSE2 Lane 3 probe-environment traps (scratch archives need scripts/ and root files, worktree ports live in .mise.local.toml, hrse-graph-w blocks gate-checkout); environment detail for HRSE2's lane3-gate skill, not a forge predicate"
+"feedback_no_hard_wrapped_email_lines.md" = "operator email practice (Gmail drafts as body_format=html, since Gmail hard-wraps text/plain on send); recurred twice (2026-09-28, 2026-10-09) on outreach drafts, operator-personal, no lane-protocol home; a PreToolUse hook on the Gmail draft tool is the escalation if it recurs a third time"
+"feedback_no_kill_commands_for_operator_on_tablet.md" = "operator device context (works from a tablet, cannot run kill); the general half, stopping own stuck jobs with TaskStop, follows from R-0428/R-0411's never-relay-a-command stance"
+"feedback_release_close_version_checks.md" = "HRSE2 minor-release close checklist the operator asked for after the 2.8.0 badge incident (one bump, --no-bump deploy, badge check); a procedure for HRSE2's release runbook, not a forge predicate"
