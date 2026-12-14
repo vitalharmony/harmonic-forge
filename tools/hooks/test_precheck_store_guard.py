@@ -92,6 +92,7 @@ class Guard(unittest.TestCase):
             self.MKTEMP + "\npython3 -c 'import gate_receipt; gate_receipt.record(1)'",
             self.MKTEMP.replace('mktemp "', 'mktemp -p "'),          # any other mktemp form
             self.MKTEMP.replace('> "$out"', "> /tmp/x/elsewhere.md"),  # a literal target after it
+            self.MKTEMP.replace("out=", "oü=").replace('"$out"', '"$oü"'),  # a name Bash rejects
             self.MKTEMP.replace("cat <<'EOF' > \"$out\"",            # only shape (a) follows it
                                 "printf 'gate_receipt record' > \"$out\"").rsplit("\n", 2)[0],
         )
