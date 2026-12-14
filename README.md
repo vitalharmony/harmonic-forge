@@ -8,8 +8,9 @@ process; they inherit this one and override only where they genuinely differ.
 
 > *The platform IS the product.*
 
-**Status:** Draft v0.2 — the protocol is in daily production use across two active
-projects; distribution tooling and per-project rollout are still landing.
+**Status:** v0.3.0, the first tagged release ([notes](release-notes/v0.3.0.md),
+[roadmap](docs/ROADMAP.md)). The protocol is in daily production use across two
+active projects; distribution tooling and per-project rollout are still landing.
 **License:** [MIT](LICENSE) · **Public by design** — see [Why this repo is public](#why-this-repo-is-public).
 
 ---

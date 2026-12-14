@@ -24,6 +24,9 @@ failed (R-0419). Its first content is the precheck-enforcement issues
 (F1291, F1292, F1293 and their follow-ups); everything else waits in `Later`
 until the operator moves it.
 
+**Shipped 2026-12-14** as `v0.3.0` ([release notes](../release-notes/v0.3.0.md)):
+59 issues closed in milestone 0.3, 0 moved out at close.
+
 ## 0.4 — gates hold
 
 Thesis: every gate, guard and filing path refuses correctly the first time and
