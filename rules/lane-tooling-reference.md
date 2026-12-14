@@ -250,6 +250,9 @@ is an audit trail, not proof against a session that can write the grant
 store.
 <!-- /R-0427 -->
 
+A `milestone=<number>` scope reads open issues; `milestone=<number>:all` or
+`milestone=<number>:closed` reads those states (harmonic-forge#1939).
+
 ## `UI` — the operator's approval of a rendered-UI change
 
 <!-- R-0420 -->
