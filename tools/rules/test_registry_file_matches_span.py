@@ -41,8 +41,9 @@ class ShorthandKeepsItsUnconsultedRules(unittest.TestCase):
             self.assertIn(f"<!-- {rid} -->", text)
             self.assertIn(f"<!-- /{rid} -->", text)
         # One pointer for #909's moved section, one per grant keyword whose
-        # mechanism #1775 moved (BATCH, IMC, FORCE, PARK, SCAN, UI).
-        self.assertEqual(text.count("rules/lane-tooling-reference.md"), 7, "one pointer per moved section")
+        # mechanism #1775 moved (BATCH, IMC, FORCE, PARK, SCAN, UI), and
+        # RESUME's (harmonic-forge#1949).
+        self.assertEqual(text.count("rules/lane-tooling-reference.md"), 8, "one pointer per moved section")
 
     def test_the_ratchet_gate_passes_on_this_checkout(self):
         # The gate measures this checkout's own rules/ files (not the link's
