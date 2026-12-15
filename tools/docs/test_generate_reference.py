@@ -341,5 +341,26 @@ class ManifestTests(unittest.TestCase):
                 self.assertIn("Do not edit by hand", text)
 
 
+class ReforgePassTwoFixes(unittest.TestCase):
+    """Reforge epoch pass 2 #1 (sticky-wicket PATCH, harmonic-forge#1950): docs-check's
+    marker-block path, asserted through the exit code the gate reads."""
+
+    def test_a_hand_edit_inside_a_marked_block_is_stale(self):
+        for rel, old, new in (
+                ("README.md", "links 3 universal rule files", "links 7 universal rule files"),
+                ("harmonic-forge.md", "runs `git -C <its own checkout> pull --ff-only`",
+                 "runs `git clone`")):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                copy_checkout(root)
+                page = root / rel
+                text = page.read_text()
+                self.assertIn(old, text)
+                page.write_text(text.replace(old, new))
+                result = docs_check(root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"stale: {rel}", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

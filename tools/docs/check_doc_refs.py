@@ -10,8 +10,9 @@ Q-A on harmonic-forge#1950) and nothing past it:
 1. `R-NNNN` anywhere must be an ID in `tools/rules/registry.toml`.
 2. A markdown link target, bare, `<...>` or with a `"title"`, must exist,
    resolved against the doc's folder.
-3. A backtick span whose first word is a path under a top-level folder of the
-   checkout, or any path prefixed `~/harmonic-forge/` (the prefix is stripped;
+3. A code span (a run of backticks of any length) whose first word is a path
+   under a non-dot top-level folder of the checkout, or any path prefixed
+   `~/harmonic-forge/` (the prefix is stripped;
    it is how a top-level file is named as this repo's), must exist. A word
    holding `*`, `<`, `{` or `$` is a pattern, not a path.
 4. `skills/<name>/` and `agents/<name>.md` must exist, bare or after the
@@ -20,13 +21,16 @@ Q-A on harmonic-forge#1950) and nothing past it:
 5. `mise run <task>` must be a task in `mise.toml`.
 6. One command per backtick span or per line (a fenced line, in practice)
    that starts `python3 <path>.py` or `~/harmonic-forge/<path>.py`: the
-   script must exist when `<path>` is homed or starts with a top-level
-   folder, and every `--flag` (or `[--flag]`) in it must be an option the
+   script must exist when `<path>` is homed or starts with a non-dot
+   top-level folder, and every `--flag` (or `[--flag]`) in it must be an option the
    script declares through argparse's `add_argument`.
 
 Unchecked, by declaration: `$HOME/...` and `${HOME}/...` forms, a command's
-`\\` continuation lines, a bare `name.py` or `./name.py`, and any flag
-outside such a span or line.
+`\\` continuation lines, a bare `name.py` or `./name.py`, any flag
+outside such a span or line, a path under a top-level folder that does not
+exist in the checkout, and a path under a dot folder (`.github/`, `.claude/`,
+`.codex/`, `.githooks/`): adopter docs use those to name the consumer's own
+files (reforge pass 2 #2, under operator Q-A).
 
 Scope is the adopter docs: README.md, CONTRIBUTING.md, harmonic-forge.md,
 docs/agent-foundation.md, docs/reference/*.md and tools/*/README.md. Left out
@@ -55,8 +59,10 @@ EXCLUDED = ("docs/reference/rules.md",)
 
 RULE_ID = re.compile(r"\bR-\d{4}\b")
 LINK = re.compile(r"\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+\"[^\"\n]*\")?\)")
-BACKTICK = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
-MISE_RUN = re.compile(r"\bmise run ([A-Za-z0-9_:.-]+)")
+#: A CommonMark code span: a run of N backticks closed by a run of exactly N
+#: (harmonic-forge#1950 reforge pass 2 #3).
+BACKTICK = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+MISE_RUN = re.compile(r"\bmise\s+run\s+([A-Za-z0-9_:.-]+)")
 HOME = "~/harmonic-forge/"
 #: A bare name, or one qualified by the forge checkout (HOME, or HOME without
 #: its `~/`): both name this repo (harmonic-forge#1950 reforge pass 1 #2).
@@ -90,6 +96,18 @@ def _mise_tasks(root: Path) -> set[str]:
 
 def _top_folders(root: Path) -> set[str]:
     return {p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")}
+
+
+def _spans(line: str) -> list[str]:
+    """Each code span's content, with one leading and trailing space stripped
+    when both are present (CommonMark's rule for ``` `` `x` `` ```)."""
+    out = []
+    for match in BACKTICK.finditer(line):
+        text = match.group(2)
+        if len(text) > 2 and text.startswith(" ") and text.endswith(" ") and text.strip():
+            text = text[1:-1]
+        out.append(text)
+    return out
 
 
 def _clean(path: str) -> str:
@@ -149,7 +167,7 @@ def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
             if path and not (doc.parent / path).exists():
                 misses.append(f"{where}: link target {target} does not exist")
         misses += _script(root, where, line, top) or []
-        for token in ([] if fence else BACKTICK.findall(line)):
+        for token in ([] if fence else _spans(line)):
             command = _script(root, where, token, top)
             if command is not None:
                 misses += command

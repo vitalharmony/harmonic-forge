@@ -123,9 +123,22 @@ class CheckDocRefsTests(unittest.TestCase):
                      "`python3 gone.py --nope`\n",
                      "python3 sync_rules.py --nope\n",
                      "```\npython3 ~/harmonic-forge/sync_rules.py --pull \\\n  --nope\n```\n",
-                     "Pass --nope to `~/harmonic-forge/sync_rules.py`.\n"):
+                     "Pass --nope to `~/harmonic-forge/sync_rules.py`.\n",
+                     "`.github/no-such.yml` and `.claude/skills/lane3-gate/SKILL.md`\n",
+                     "`python3 .github/no-such.py --ghost`\n",
+                     "`tool/gh/no-such.py`\n"):
             with self.subTest(text=text):
+                (self.root / ".github").mkdir(exist_ok=True)
                 self.assertEqual(self.misses(text), [])
+
+    def test_any_length_code_span_and_spaced_mise_run_are_checked(self):
+        """Reforge pass 2 #3: a code span of any backtick run, and `mise run` with
+        any whitespace, are the declared grammar."""
+        self.assertEqual(self.misses("``tools/no-such.py`` and `` `rules/a.md` ``\n"),
+                         ["README.md:1: path tools/no-such.py does not exist"])
+        self.assertEqual(self.misses("`mise  run   no-such-task`\n"),
+                         ["README.md:1: mise task no-such-task is not in mise.toml"])
+        self.assertEqual(self.misses("`` rules/a.md `` and `mise run check`\n"), [])
 
     def test_main_exits_non_zero_on_a_miss_and_zero_when_clean(self):
         """Pass 2 #1: the gate keys on the exit status, so test it."""

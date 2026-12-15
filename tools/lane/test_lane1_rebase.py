@@ -1452,6 +1452,10 @@ class RegenerateTests(VersionConflictTests):
             return subprocess.CompletedProcess([], 1, "", "boom")
         if name == "const":
             return subprocess.CompletedProcess([], 0, "", "")
+        if name == "both":
+            # One task writes two declared pages (harmonic-forge#1950 reforge pass 2 #4).
+            _generate(prep)
+            Path(prep, "count.txt").write_text(f"{len(list(Path(prep).glob('src*.txt')))}\n")
         if name == "gen":
             _generate(prep)
             if self.stray:
@@ -1587,6 +1591,19 @@ class RegenerateTests(VersionConflictTests):
             code, _, err = self.run_captured()
         self.assert_refused(code, err)
         self.assertIn("exit 127", err)
+
+    def test_r16_a_task_rewriting_an_unconflicted_declared_page_pushes_both(self):
+        """harmonic-forge#1950 reforge pass 2 #4: gen.txt conflicts; the same task
+        also rewrites count.txt, declared but unconflicted. Both are committed,
+        the task runs once, and nothing is refused."""
+        self.declared = {"gen.txt": "both", "count.txt": "both"}
+        self.on_branch({"src1.txt": "a\n", "gen.txt": "src1.txt\n", "count.txt": "1\n"}, "feature")
+        self.on_main({"src2.txt": "b\n", "gen.txt": "src2.txt\n"})
+        code, _, err = self.run_captured()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.gen_on_origin(), "src1.txt\nsrc2.txt")
+        self.assertEqual(sh(self.origin, "show", f"refs/heads/{BRANCH}:count.txt"), "2")
+        self.assertEqual(self.calls, ["prov", "both"])
 
     def test_r14_noop_regeneration_adds_no_commit(self):
         # AC2 reworded (pass 2): output equal to HEAD needs no commit.
