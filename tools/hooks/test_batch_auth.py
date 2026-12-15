@@ -1550,6 +1550,8 @@ class AskDiagnosticTests(unittest.TestCase):
         ba.link_pr("H9", "vitalharmony/hrse", 42, state_path=self.tmp)
         reason = self._reason("gh pr merge 42 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse")
         self.assertIn("EXPIRED", reason)
+        # harmonic-forge#1951: the expiry shows local time, never the raw UTC value.
+        self.assertRegex(reason, r"EXPIRED at [^\n]*\(\d{2}:\d{2}Z\)\. Re-issue")
 
     def test_an_unlinked_pr_names_link_pr_and_tells_the_session_not_to_run_it(self):
         """F611: link-pr is TTY-gated, same as authorize/top-up. The

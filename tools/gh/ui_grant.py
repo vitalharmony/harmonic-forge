@@ -99,6 +99,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import imc_waiver  # noqa: E402  (key, time and atomic-write helpers, one copy)
+sys.path.insert(0, str(HERE.parent / "settings"))
+from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
 sys.path.insert(0, str(HERE.parent / "hooks"))
 import handoff_owed  # noqa: E402  (harmonic-forge#1680: re-owes an awaiting-ui-grant handoff)
 import tasklist_owed  # noqa: E402  (sticky-wicket PATCH P4: the task list names a key's owner)
@@ -343,7 +345,7 @@ def drop_pending(key: str, *, now: datetime | None = None) -> tuple[list[str], l
                                "status": STATUS_DROPPED,
                                "dropped_at": plan.get("dropped_at") or imc_waiver._iso(moment)}
             notes.append(f"{key}'s plan grant is marked dropped, not removed: a post of it attempted "
-                         f"at {plan['post_attempted_at']} may have landed on {where}; the next sweep "
+                         f"at {local_time(plan['post_attempted_at'])} may have landed on {where}; the next sweep "
                          "confirms it, and a posted record stays recorded")
         elif plan:
             current["plan"] = None
@@ -850,7 +852,7 @@ def record(key: str, *, now: datetime | None = None, runner=None) -> list[str]:
             if (current.get("merge") or {}).get("granted_at") == entry.get("granted_at"):
                 current["merge"] = None
                 imc_waiver.write_json_atomic(grant_path(key), current)
-        lines.append(f"ui-grant: {key} merge: DROPPED, expired at {entry.get('expires_at')}; "
+        lines.append(f"ui-grant: {key} merge: DROPPED, expired at {local_time(entry.get('expires_at'))}; "
                      "the operator types a new UI line")
         return lines
     ui_change = fetch_ui_change(repo, issue, runner) or ""
@@ -1002,9 +1004,9 @@ def _status_line(key: str) -> str:
         if entry:
             if mode == "merge":
                 parts.append(f"merge pending at {str(entry.get('digest'))[:12]}, "
-                             f"expires {entry.get('expires_at')}")
+                             f"expires {local_time(entry.get('expires_at'))}")
             elif entry.get("status") == STATUS_DROPPED:
-                parts.append(f"plan dropped, a post attempted at {entry.get('post_attempted_at')} "
+                parts.append(f"plan dropped, a post attempted at {local_time(entry.get('post_attempted_at'))} "
                              "unconfirmed; the next sweep records or deletes it")
             else:
                 parts.append("plan pending (no expiry), will post")

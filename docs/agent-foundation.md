@@ -141,3 +141,9 @@ refuses a hardcoded `ZoneInfo("...")` anywhere else in `tools/` or `skills/`.
 It is a tripwire, not a proof: a zone held in a variable first, an assignment
 alias, `**kwargs` and `from_file` pass it by design (its docstring lists them),
 so review still owns those.
+
+Stored times stay UTC; what the operator reads is local (harmonic-forge#1951).
+A receipt or refusal that prints a stored time renders it with
+`instance.local_time()` (e.g. `8:09 AM PST (16:09Z)`), and never writes the
+rendered string back. The `require_local_times.py` Stop hook refuses a reply
+that shows a UTC time without its local time on the same line, outside code.

@@ -4,6 +4,7 @@ by preclose_check's plain --force. The store and GitHub are faked; nothing
 reaches the operator's ~/.claude/state/force/."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -65,6 +66,19 @@ class RecordTests(Store):
         grant = self.recorded()
         self.assertEqual(grant["status"], "usable")
         self.assertEqual(grant["comment_id"], "77")
+
+    def test_the_record_receipt_shows_local_time_and_the_store_keeps_utc(self):
+        """harmonic-forge#1951: what the operator reads is local; the grant stays UTC."""
+        grant = self.recorded()
+        out = io.StringIO()
+        with mock.patch.object(G, "record", return_value=grant), \
+                mock.patch.object(sys, "argv", ["force_grant.py", "record", "--key", KEY]), \
+                mock.patch("sys.stdout", out):
+            self.assertEqual(G.main(), 0)
+        self.assertRegex(out.getvalue(), r" until [^\n]*\(\d{2}:\d{2}Z\) -- ")
+        self.assertNotIn(grant["expires_at"], out.getvalue())
+        stored = json.loads(G.grant_path(KEY).read_text())["expires_at"]
+        self.assertRegex(stored, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
     def test_a_refetch_failure_leaves_it_pending_and_a_retry_completes(self):
         self.pending()

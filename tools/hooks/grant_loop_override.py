@@ -35,11 +35,12 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from enforce_belt_arming import GRANT_TTL_SECONDS, LANES, write_grant  # noqa: E402
-from expand_lane_shorthand import _provenance_refusal, directive_lines  # noqa: E402
+from expand_lane_shorthand import _local_time, _provenance_refusal, directive_lines  # noqa: E402
 
 _ALLOW_LOOP_RE = re.compile(r"^[ \t]*ALLOW LOOP\b(?P<reason>.*)$")
 
@@ -73,7 +74,7 @@ def handle(payload: dict, lane: str | None, now: float | None = None) -> str | N
     if path is None:
         return ("ALLOW LOOP REFUSED: the prompt carried no usable session_id. "
                 "No grant was recorded.")
-    expires = time.strftime("%H:%M:%S", time.localtime(now + GRANT_TTL_SECONDS))
+    expires = _local_time(datetime.fromtimestamp(now + GRANT_TTL_SECONDS, timezone.utc))
     return (f"ALLOW LOOP granted for LANE={lane}: one non-canonical /loop (with "
             f"its CronCreate) or one CronCreate, until {expires} "
             f"({GRANT_TTL_SECONDS // 60} min). Belt Monitor unchanged "

@@ -59,7 +59,9 @@ class ParkTrigger(unittest.TestCase):
                 self.assertEqual(grant["line"], prompt.splitlines()[0])
                 self.assertEqual(grant["created_at"], "2026-11-07T12:00:00Z")
                 self.assertEqual(grant["expires_at"], "2026-11-07T13:00:00Z")
-                self.assertIn(grant["expires_at"], receipt)
+                # harmonic-forge#1951: the receipt shows local time; the store keeps UTC.
+                self.assertIn("13:00Z", receipt)
+                self.assertNotIn(grant["expires_at"], receipt)
                 self.assertTrue(park_grant.usable(SESSION, "H2621", NOW))
 
     def test_park_not_first_line_or_lowercase_writes_nothing(self) -> None:

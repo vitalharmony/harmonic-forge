@@ -44,6 +44,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import imc_waiver  # noqa: E402  (key, time and atomic-write helpers, one copy)
+sys.path.insert(0, str(HERE.parent / "settings"))
+from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
 
 #: `None` means `~/.claude/state/force`, resolved at call time, so a test that
 #: patches this global or `HOME` never reaches the live store.
@@ -221,7 +223,7 @@ def record(key: str, *, now: datetime | None = None, runner=subprocess.run) -> d
     moment = now or imc_waiver._now()
     if _expired(grant, moment):
         raise SystemExit(f"force-grant: the FORCE grant for {key} expired at "
-                         f"{grant.get('expires_at')}. The operator types a new FORCE line.")
+                         f"{local_time(grant.get('expires_at'))}. The operator types a new FORCE line.")
     if grant.get("status") == "consumed":
         raise SystemExit(f"force-grant: the FORCE grant for {key} is already consumed.")
     if grant.get("status") == "usable":
@@ -328,7 +330,8 @@ def require(repo: str, issue: int, head_sha: str, now: datetime | None = None,
         raise GrantRefused(f"the FORCE grant for {key} is {status or 'unreadable'}: run "
                            f"`python3 tools/gh/force_grant.py record --key {key}` first")
     if _expired(grant, now or imc_waiver._now()):
-        raise GrantRefused(f"the FORCE grant for {key} expired at {grant.get('expires_at')}")
+        raise GrantRefused(f"the FORCE grant for {key} expired at "
+                           f"{local_time(grant.get('expires_at'))}")
     refusal = _binding_refusal(grant, key, head_sha, mode, gate)
     if refusal:
         raise GrantRefused(refusal)
@@ -352,7 +355,8 @@ def consume(key: str, expected_granted_at: str, head_sha: str, now: datetime | N
         if not imc_waiver.is_home_repo(grant.get("repo", "")):  # harmonic-forge#1596: every spend path
             raise GrantRefused(f"{grant.get('repo')} is no longer a home repo in projects.toml")
         if _expired(grant, moment):
-            raise GrantRefused(f"the FORCE grant for {key} expired at {grant.get('expires_at')}")
+            raise GrantRefused(f"the FORCE grant for {key} expired at "
+                           f"{local_time(grant.get('expires_at'))}")
         refusal = _binding_refusal(grant, key, head_sha, mode, gate)
         if refusal:
             raise GrantRefused(refusal)
@@ -372,12 +376,12 @@ def main() -> int:
     if args.command == "record":
         grant = record(args.key)
         print(f"force-grant: {grant['key']} usable for {grant['repo']}#{grant['issue']} "
-              f"{_scope(grant)} until {grant['expires_at']} -- {grant['comment_url']}")
+              f"{_scope(grant)} until {local_time(grant['expires_at'])} -- {grant['comment_url']}")
         return 0
     grant = imc_waiver.read_json(grant_path(args.key))
     print(f"force-grant: {args.key.upper()}: " + (
         "none" if grant is None else
-        f"{grant.get('status')} {_scope(grant)}, expires {grant.get('expires_at')}"))
+        f"{grant.get('status')} {_scope(grant)}, expires {local_time(grant.get('expires_at'))}"))
     return 0
 
 

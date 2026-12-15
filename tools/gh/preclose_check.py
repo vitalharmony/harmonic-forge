@@ -68,6 +68,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preclose_passes  # noqa: E402  (harmonic-forge#834)
 import preclose_enrollment  # noqa: E402  (harmonic-forge#890)
 import imc_waiver  # noqa: E402  (harmonic-forge#895)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "settings"))
+from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
 import _caller_path  # noqa: E402  (harmonic-forge#1117)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
@@ -1341,7 +1343,7 @@ def plan(args: argparse.Namespace) -> int:
     if unmatched is not None:
         raise SystemExit(
             f"preclose-check: {repo}#{args.issue} holds a live IMC hook record (granted "
-            f"{unmatched.get('granted_at')}) but no matching waiver receipt. Record the waiver "
+            f"{local_time(unmatched.get('granted_at'))}) but no matching waiver receipt. Record the waiver "
             f"on the issue first: python3 tools/gh/imc_waiver.py record --key "
             f"{unmatched.get('key')}")
     check_pass_cap(repo, args.issue, head_sha, args.base, args.force,

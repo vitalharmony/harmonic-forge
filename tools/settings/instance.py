@@ -37,6 +37,7 @@ import os
 import sys
 import tomllib
 from collections.abc import Mapping
+from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -104,6 +105,44 @@ def timezone() -> tuple[ZoneInfo, bool]:
         return ZoneInfo(name), False
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError(f"{path}: `timezone` {name!r} is not a known IANA zone") from exc
+
+
+def _parse_utc(moment: datetime | str) -> datetime | None:
+    """An aware datetime for `moment`, or None. A string must be ISO-8601 with
+    a `Z` or `+00:00` offset; a naive datetime or string is not a UTC instant."""
+    if isinstance(moment, datetime):
+        value = moment
+    elif isinstance(moment, str):
+        try:
+            value = datetime.fromisoformat(moment.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        return None
+    return value.astimezone(dt_timezone.utc)
+
+
+def local_time(moment: datetime | str, now: datetime | None = None) -> str:
+    """How an operator-facing line shows a stored UTC instant (harmonic-forge#1951):
+    the operator's local time with its zone abbreviation, then the UTC time, e.g.
+    `8:09 AM PST (16:09Z)`. A day other than today (local) is prefixed, e.g.
+    `Tue Dec 15 8:09 AM PST (16:09Z)`. Stored values stay UTC; this only formats.
+
+    An unparseable or naive value is returned unchanged, as `str(value)`. It
+    never raises: a bad `timezone` setting falls back to `16:09Z UTC`."""
+    utc = _parse_utc(moment)
+    if utc is None:
+        return str(moment)
+    try:
+        zone = timezone()[0]
+    except ValueError:
+        return f"{utc:%H:%MZ} UTC"
+    local = utc.astimezone(zone)
+    today = (now or datetime.now(dt_timezone.utc)).astimezone(zone).date()
+    prefix = "" if local.date() == today else f"{local:%a %b} {local.day} "
+    return f"{prefix}{local.hour % 12 or 12}:{local:%M %p %Z} ({utc:%H:%MZ})"
 
 
 def lane_hook_overlay() -> tuple[str, Path]:

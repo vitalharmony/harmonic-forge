@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Tests for require_local_times.py (harmonic-forge#1951)."""
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import require_local_times as hook  # noqa: E402
+
+REPO = HERE.parents[1]
+NOW = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        # check_zone_literals exempts only instance.py and its own test, so the
+        # zone comes from the instance module's own default via its reader.
+        patcher = mock.patch.object(hook.instance, "timezone",
+                                    return_value=(ZoneInfo(hook.instance.DEFAULT_TIMEZONE), True))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def transcript(self, *texts: str) -> str:
+        path = Path(self._tmp.name) / "t.jsonl"
+        entries = [{"type": "user", "message": {"content": "go"}}]
+        entries += [{"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}
+                    for t in texts]
+        path.write_text("\n".join(json.dumps(e) for e in entries) + "\n")
+        return str(path)
+
+    def decide(self, text: str, **extra):
+        return hook.decide({"transcript_path": self.transcript(text), **extra}, now=NOW)
+
+    def found(self, text: str):
+        return hook.find_bare_utc(text, now=NOW)
+
+
+class IssueCases(Base):
+    def test_case_1_an_iso_utc_receipt_time_blocks_and_names_the_local_time(self):
+        verdict, reason = self.decide("auto-AE is ON until 2026-12-15T16:09:52Z.")
+        self.assertEqual(verdict, "block")
+        self.assertIn("8:09 AM PST (16:09Z)", reason)
+        self.assertIn("harmonic-forge#1951", reason)
+
+    def test_case_2_a_time_with_its_local_time_on_the_same_line_passes(self):
+        self.assertEqual(self.decide("FORCE grant usable until 8:09 AM PST (16:09Z).")[0], "allow")
+
+    def test_case_3_a_time_inside_a_fenced_block_or_inline_code_passes(self):
+        fenced = "Receipt:\n```\nuntil 2026-12-15T16:09:52Z\n```\nDone."
+        self.assertEqual(self.decide(fenced)[0], "allow")
+        self.assertEqual(self.decide("The stored value is `2026-12-15T16:09:52Z`.")[0], "allow")
+
+    def test_case_4_a_reply_with_no_utc_time_passes(self):
+        self.assertEqual(self.decide("Merged at 82a831a0; nothing else owed.")[0], "allow")
+
+
+class Matching(Base):
+    def test_an_iso_time_is_one_match_never_also_its_seconds(self):
+        self.assertEqual(self.found("until 2026-12-15T16:09:52Z"),
+                         [("2026-12-15T16:09:52Z", "8:09 AM PST (16:09Z)")])
+
+    def test_a_space_separated_iso_time_labelled_utc_is_one_match(self):
+        self.assertEqual(self.found("expired 2026-12-15 16:09:52 UTC"),
+                         [("2026-12-15 16:09:52 UTC", "8:09 AM PST (16:09Z)")])
+
+    def test_a_plus_zero_offset_is_a_match(self):
+        self.assertEqual(len(self.found("at 2026-12-15T16:09:52+00:00")), 1)
+
+    def test_a_bare_hhmmz_and_a_labelled_time_match(self):
+        self.assertEqual([m for m, _ in self.found("ends 16:09Z")], ["16:09Z"])
+        self.assertEqual([m for m, _ in self.found("ends 16:09 UTC")], ["16:09 UTC"])
+        self.assertEqual([m for m, _ in self.found("ends 4 PM GMT")], ["4 PM GMT"])
+
+    def test_a_count_or_a_version_before_utc_is_not_a_time(self):
+        self.assertEqual(self.found("the 10 UTC sites"), [])
+        self.assertEqual(self.found("Python 3.12 UTC handling"), [])
+
+    def test_a_sha_fragment_is_not_a_time(self):
+        self.assertEqual(self.found("a SHA such as 05f3Z9 and commit 05f3Z"), [])
+
+    def test_another_lines_local_time_does_not_exempt_this_line(self):
+        text = "first until 8:09 AM PST (16:09Z)\nsecond until 2026-12-15T18:00:00Z"
+        self.assertEqual([m for m, _ in self.found(text)], ["2026-12-15T18:00:00Z"])
+
+    def test_another_day_is_named_with_its_date(self):
+        self.assertEqual(self.found("at 2026-12-17T01:30:00Z"),
+                         [("2026-12-17T01:30:00Z", "Wed Dec 16 5:30 PM PST (01:30Z)")])
+
+    def test_an_impossible_clock_value_is_skipped(self):
+        self.assertEqual(self.found("at 27:99Z"), [])
+
+
+class Guards(Base):
+    def test_a_second_stop_with_stop_hook_active_true_is_allowed(self):
+        self.assertEqual(self.decide("until 2026-12-15T16:09:52Z", stop_hook_active=True)[0],
+                         "allow")
+
+    def test_only_the_final_text_of_the_turn_is_scanned(self):
+        path = self.transcript("earlier: 2026-12-15T16:09:52Z", "final: all done")
+        self.assertEqual(hook.decide({"transcript_path": path}, now=NOW)[0], "allow")
+
+    def test_a_missing_transcript_allows(self):
+        self.assertEqual(hook.decide({}, now=NOW)[0], "allow")
+        self.assertEqual(hook.decide({"transcript_path": "/nonexistent/t.jsonl"}, now=NOW)[0],
+                         "allow")
+
+    def test_main_prints_a_block_decision_and_fails_open_on_bad_input(self):
+        payload = json.dumps({"transcript_path": self.transcript("until 2026-12-15T16:09:52Z")})
+        with mock.patch.object(sys, "stdin", io.StringIO(payload)), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(hook.main(), 0)
+        self.assertEqual(json.loads(out.getvalue())["decision"], "block")
+        with mock.patch.object(sys, "stdin", io.StringIO("not json")), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(hook.main(), 0)
+        self.assertEqual(out.getvalue(), "")
+
+
+class Wiring(unittest.TestCase):
+    def _stop_commands(self, data: dict) -> list[str]:
+        return [h["command"] for group in data["hooks"]["Stop"] for h in group["hooks"]]
+
+    def test_the_lane_hook_set_wires_the_hook_on_stop(self):
+        data = json.loads((REPO / "tools" / "lane" / "lane_hooks.json").read_text())
+        self.assertTrue(any("tools/hooks/require_local_times.py" in c
+                            for c in self._stop_commands(data)))
+
+    def test_the_repo_settings_wire_the_hook_on_stop(self):
+        data = json.loads((REPO / ".claude" / "settings.json").read_text())
+        self.assertTrue(any("tools/hooks/require_local_times.py" in c
+                            for c in self._stop_commands(data)))
+
+
+if __name__ == "__main__":
+    unittest.main()
