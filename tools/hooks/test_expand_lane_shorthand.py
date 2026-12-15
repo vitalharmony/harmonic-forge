@@ -1063,5 +1063,82 @@ class OverlayPrefixIsNoBatchKey(unittest.TestCase):
                 self.assertEqual(probe_from(repo, base, self.CODE).strip(), "null")
 
 
+
+class ResumeMarker(unittest.TestCase):
+    """harmonic-forge#1949: `RESUME [forge|hrse]` writes nothing and names the
+    resume note and belt argv; the steps live only in the reference section."""
+
+    REFERENCE = Path(__file__).resolve().parents[2] / "rules" / "lane-tooling-reference.md"
+
+    def setUp(self) -> None:
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+    def resume(self, prompt: str, lane: str | None = "1") -> str:
+        return m.authorize_resume(prompt, lane)
+
+    def section(self) -> str:
+        text = self.REFERENCE.read_text(encoding="utf-8")
+        start = text.index("\n## `RESUME`") + 1
+        return text[start:text.index("\n## ", start)]
+
+    def test_resume_on_the_second_line_grants_nothing(self) -> None:
+        receipt = self.resume("picking up\nRESUME forge")
+        self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+        self.assertNotIn("belt:", receipt)
+
+    def test_a_bare_resume_in_lane_1_is_refused_and_has_no_receipt(self) -> None:
+        receipt = self.resume("RESUME")
+        self.assertIn("type RESUME forge or RESUME hrse", receipt)
+        self.assertNotIn("belt:", receipt)
+        self.assertFalse(m.authorize_resume("RESUME", "1", dry_run=True).ok)
+
+    def test_resume_forge_in_lane_1_names_belt_plan_with_the_forge_repo(self) -> None:
+        receipt = self.resume("RESUME forge")
+        self.assertIn("belt_plan.py --repo vitalharmony/harmonic-forge", receipt)
+        self.assertIn("resume note forge Lane 1", receipt)
+        self.assertIn("belt_plan.py --repo vitalharmony/hrse", self.resume("RESUME hrse"))
+
+    def test_resume_hrse_in_lane_2_has_no_repo(self) -> None:
+        receipt = self.resume("RESUME hrse", lane="2")
+        self.assertIn("resume note hrse Lane 2", receipt)
+        self.assertIn("belt_plan.py", receipt)
+        self.assertNotIn("--repo", receipt)
+
+    def test_no_lane_names_only_the_no_lane_note(self) -> None:
+        receipt = self.resume("RESUME", lane=None)
+        self.assertIn("no-lane", receipt)
+        self.assertNotIn("belt_plan.py", receipt)
+
+    def test_misplaced_or_quoted_resume_is_refused(self) -> None:
+        for prompt in ("resume forge", "  RESUME forge", "> RESUME forge"):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(self.resume(prompt).startswith("RESUME REFUSED"))
+
+    def test_prose_resume_produces_no_refusal(self) -> None:
+        for prompt in ("Resume work on F1925", "please resume the belt", "resumed F1949 earlier"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.resume(prompt), "")
+                self.assertIsNone(m.authorize_resume(prompt, "1", dry_run=True))
+
+    def test_the_dry_run_passes_for_a_well_formed_line(self) -> None:
+        self.assertTrue(m.authorize_resume("RESUME forge", "1", dry_run=True).ok)
+        self.assertTrue(m.authorize_resume("RESUME", "2", dry_run=True).ok)
+
+    def test_the_reference_section_adopts_the_canonical_loop_job(self) -> None:
+        section = self.section()
+        self.assertIn("cron `*/30 * * * *`", section)
+        self.assertIn("prompt\n   `proactively find work to do`", section)
+        self.assertIn("Never\n   `CronDelete` it", section)
+
+    def test_the_reference_section_signals_nothing(self) -> None:
+        section = self.section()
+        self.assertIn("orphan_reap.py", section)
+        self.assertNotRegex(section, r"(?i)\b(kill|pkill|killall|SIGTERM|SIGKILL|TaskStop)\b")
+        self.assertIn("Signal nothing", section)
+
+
 if __name__ == "__main__":
     unittest.main()

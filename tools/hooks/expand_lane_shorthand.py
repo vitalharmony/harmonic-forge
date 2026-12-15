@@ -1129,6 +1129,57 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
             f"session (until {grant['expires_at']}).")
 
 
+#: `RESUME [forge|hrse]` (harmonic-forge#1949): the operator's restart after
+#: `/clear`, FORCE's placement. It writes nothing: the receipt names the resume
+#: note and the `belt_plan.py` argv, and `grant_reference.py` returns the steps
+#: from `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
+_RESUME_RE = re.compile(r"^RESUME(?:[ \t]+(forge|hrse))?[ \t]*$")
+#: A whole line that is RESUME in any case, indentation or quoting. Prose such
+#: as "Resume work on F1925" is not a whole-line match and stays silent.
+_RESUME_ANY_RE = re.compile(r"^[ \t>]*resume(?:[ \t]+(?:forge|hrse))?[ \t]*$", re.IGNORECASE)
+_RESUME_REPOS = {"forge": "vitalharmony/harmonic-forge", "hrse": "vitalharmony/hrse"}
+_BELT_PLAN = "python3 ~/harmonic-forge/tools/lane/belt_plan.py"
+
+
+def authorize_resume(prompt: str, lane: str | None, dry_run: bool = False):
+    """The RESUME receipt (harmonic-forge#1949), or "" when no line looks like
+    RESUME. Every refusal says why. Writes nothing and never raises."""
+    try:
+        result = _authorize_resume(prompt, lane, dry_run)
+    except Exception as exc:  # noqa: BLE001 - nothing is written either way
+        result = f"RESUME REFUSED: the RESUME check failed ({type(exc).__name__}: {exc})."
+    return _dry(result) if dry_run else result
+
+
+def _authorize_resume(prompt, lane, dry_run=False):
+    lines = prompt.splitlines()
+    if not any(_RESUME_ANY_RE.match(line) for line in lines):
+        return ""
+    first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    match = _RESUME_RE.match(lines[first]) if first is not None else None
+    if match is None:
+        return ("RESUME REFUSED: RESUME is honored only as the prompt's first line, typed "
+                "unindented and uppercase, as `RESUME`, `RESUME forge` or `RESUME hrse`.")
+    if first not in dict(directive_lines(prompt)):
+        return "RESUME REFUSED: a RESUME line inside a fenced block or blockquote is quotation."
+    provenance = _provenance_refusal(prompt, first)
+    if provenance is not None:
+        return f"RESUME REFUSED: {provenance}."
+    option = match.group(1)
+    lane = (lane or "").strip()
+    if lane == "1" and option is None:
+        return ("RESUME REFUSED: two Lane 1 sessions split by repo; type RESUME forge or "
+                "RESUME hrse.")
+    if dry_run:
+        return DryRun(True, f"RESUME: would resume {option or 'this checkout'}.")
+    if not lane:
+        return "RESUME: resume note no-lane (the latest no-lane note); no belt."
+    note = f"{option or 'this checkout'} Lane {lane}"
+    # F1746: Lane 2 and 3 never pass --repo; there the option picks the note only.
+    belt = f"{_BELT_PLAN} --repo {_RESUME_REPOS[option]}" if lane == "1" else _BELT_PLAN
+    return f"RESUME: resume note {note}; belt: {belt}"
+
+
 def authorize_scan(prompt: str, session_id: str | None, now=None, dry_run: bool = False):
     """Write a SCAN grant (harmonic-forge#1363 AC1). Returns a receipt for
     `additionalContext`, or "" when no line looks like SCAN. Every refusal says
@@ -1456,6 +1507,13 @@ def main() -> None:
         park_receipt = ""
     if park_receipt:
         batch_receipt = " ".join(p for p in (batch_receipt, park_receipt) if p)
+    # harmonic-forge#1949: the RESUME receipt, beside PARK; it writes nothing.
+    try:
+        resume_receipt = authorize_resume(prompt, os.environ.get("LANE"))
+    except Exception:
+        resume_receipt = ""
+    if resume_receipt:
+        batch_receipt = " ".join(p for p in (batch_receipt, resume_receipt) if p)
     # harmonic-forge#1274: the UI grant, beside FORCE; it mints nothing the
     # other first-line grants own.
     try:

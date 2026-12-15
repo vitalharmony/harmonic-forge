@@ -242,6 +242,37 @@ is an audit trail, not proof against a session that can write the grant
 store.
 <!-- /R-0421 -->
 
+## `RESUME` — the operator restarts a session after `/clear`
+
+<!-- R-0472 -->
+The hook writes nothing. Its receipt names the resume note and the
+`belt_plan.py` argv, and this section is the only copy of the steps, run in
+order:
+
+1. Read `~/Harmonic_Projects/operator-memory/MEMORY.md` and the latest resume
+   note for this lane and repo (with no LANE, the latest no-lane note).
+   Rebuild the task list from its current-state section, and re-verify every
+   blocker live.
+2. (LANE set) Run belt-and-suspenders per its skill, with the receipt's
+   `belt_plan.py` argv. Make no Monitor call when the plan prints
+   `plugin_monitor`. Re-adoption after `/clear` follows R-0465.
+3. (LANE set) `CronList`: a job with cron `*/30 * * * *` and prompt
+   `proactively find work to do` is adopted (report its id), and the plan's
+   `loop` Skill call is skipped. If a `CronCreate` is refused as already
+   armed (harmonic-forge#1843), adopt the id the refusal names. Never
+   `CronDelete` it.
+4. Run `python3 ~/harmonic-forge/tools/lane/orphan_reap.py` in the
+   background (R-0444) and report what it lists. Signal nothing: orphans are
+   reported, never stopped (harmonic-forge#1181's REFORGE).
+5. Report one line each (items rebuilt, belt task id, loop job id adopted or
+   new, orphans listed), then stop.
+
+Lane 1 must name the repo (`RESUME forge` or `RESUME hrse`), since two Lane 1
+sessions split by repo; a bare `RESUME` there is refused. In Lane 2 and 3 the
+option picks only the resume note: `belt_plan.py` gets no `--repo` there
+(harmonic-forge#1746).
+<!-- /R-0472 -->
+
 ## `SCAN` — the operator allows one bounded gh scan
 
 <!-- R-0427 -->

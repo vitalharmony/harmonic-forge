@@ -79,6 +79,7 @@ def keywords(prompt: str, session_id: str | None, lane: str | None) -> list[str]
         ("IMC", lambda: els.authorize_imc(prompt, session_id, lane, dry_run=True)),
         ("FORCE", lambda: els.authorize_force(prompt, session_id, lane, dry_run=True)),
         ("PARK", lambda: els.authorize_park(prompt, session_id, lane, dry_run=True)),
+        ("RESUME", lambda: els.authorize_resume(prompt, lane, dry_run=True)),
         ("SCAN", lambda: els.authorize_scan(prompt, session_id, dry_run=True)),
         ("UI", lambda: els.authorize_ui(prompt, session_id, lane, dry_run=True)),
     )

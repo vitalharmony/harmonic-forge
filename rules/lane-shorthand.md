@@ -305,6 +305,18 @@ passing R-0117 in a LANE-set session, bound to that session and that key.
 
 Mechanism: `rules/lane-tooling-reference.md` § `PARK`, returned when you type the line.
 
+## `RESUME` — the operator restarts a session after `/clear`
+
+Grammar: **`RESUME`, optionally + `forge` or `hrse`**, e.g. `RESUME forge`,
+as the prompt's first line, typed unindented and uppercase (FORCE's
+placement).
+
+Direction: operator → any session, LANE set or not.
+
+Meaning: rebuild the queue from the latest resume note, re-arm the belt and adopt the surviving loop job, and report orphaned processes without stopping any.
+
+Mechanism: `rules/lane-tooling-reference.md` § `RESUME`, returned when you type the line.
+
 ## `SCAN` — the operator allows one bounded gh scan
 
 Grammar: **`SCAN` + repo letter + scope + `:` + reason**, e.g.

@@ -108,6 +108,7 @@ class ReadmeOperatorCommandsTests(unittest.TestCase):
             "imc--per-issue-waiver-of-the-tooling-exception-review",
             "force--the-operators-preclose-override",
             "park--the-operator-lets-an-open-issue-leave-a-lanes-task-list",
+            "resume--the-operator-restarts-a-session-after-clear",
             "scan--the-operator-allows-one-bounded-gh-scan",
             "ui--the-operators-approval-of-a-rendered-ui-change",
             "operator--lane-triggers",
