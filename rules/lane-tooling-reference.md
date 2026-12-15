@@ -245,40 +245,34 @@ store.
 ## `RESUME` — the operator restarts a session after `/clear`
 
 <!-- R-0472 -->
-The hook writes nothing. Its receipt names the resume note and the
-`belt_plan.py` argv, and this section is the only copy of the steps, run in
-order:
+The hook writes nothing. Its receipt names the resume note and carries no
+belt command, and this section is the only copy of the steps, run in order:
 
 1. Read `~/Harmonic_Projects/operator-memory/MEMORY.md` and the latest resume
    note for this lane and repo (with no LANE, the latest no-lane note).
    Rebuild the task list from its current-state section, and re-verify every
    blocker live.
-2. (LANE set) `CronList` first: a job with cron `*/30 * * * *` and prompt
-   `proactively find work to do` is adopted (report its id). If a
-   `CronCreate` is refused as already armed (harmonic-forge#1843), adopt
-   the id the refusal names, and never adopt a second job. Never
-   `CronDelete` it.
-3. (LANE set) Run belt-and-suspenders per its skill, with the receipt's
-   `belt_plan.py` argv, skipping the plan's `loop` Skill call when step 2
-   adopted a job. Make no Monitor call when the plan prints
-   `plugin_monitor`. `belt_plan.py` reaps this session's earlier-conversation
-   watcher (harmonic-forge#1844), and the Monitor call re-arms it.
-4. Run `python3 ~/harmonic-forge/tools/lane/orphan_reap.py` in the
+2. (LANE set) Run belt-and-suspenders per its skill, with a bare
+   `belt_plan.py`: the plan sets the belt's scope itself (a Lane 1 belt
+   scopes to this checkout's own repo, D15a). If the loop's `CronCreate` is
+   refused as already armed (harmonic-forge#1843), adopt the job id the
+   refusal names, and never `CronDelete` it. Make no Monitor call when the
+   plan prints `plugin_monitor`. A `reaped` field is expected: `belt_plan.py`
+   stops this session's earlier-conversation watcher (harmonic-forge#1844),
+   and the Monitor call re-arms it.
+3. Run `python3 ~/harmonic-forge/tools/lane/orphan_reap.py` in the
    background (R-0444) and report what it lists. Signal nothing: orphans are
    reported, never stopped (harmonic-forge#1181's REFORGE).
-5. Report one line each (items rebuilt, belt task id, loop job id adopted or
+4. Report one line each (items rebuilt, belt task id, loop job id adopted or
    new, orphans listed), then stop.
 
 The letter is the repo's issue prefix from `projects.toml` (the F in F1949),
 and the hook resolves it there; an unknown letter, or one whose entry has no
-repo, is refused. Lane 1 must name a letter, since Lane 1 sessions split by
-repo; a bare `RESUME` there is refused with the letters listed. `belt_plan.py`
-decides whether this workspace serves that repo, and exits 2 before any
-reaping when it does not. Nothing compares the letter with this checkout's
-own repo: in a workspace that serves both, a Lane 1 `RESUME H` typed in the
-forge checkout scopes this session's belt to hrse, so type the letter of the
-repo this session serves. In Lane 2 and 3 the letter picks only the resume
-note: `belt_plan.py` gets no `--repo` there (harmonic-forge#1746).
+repo, is refused. The letter picks the resume note and nothing else, in every
+lane: it never reaches `belt_plan.py`. Lane 1 must name a letter, since Lane
+1 sessions split by repo; a bare `RESUME` there is refused with the letters
+listed. A letter that is not this checkout's repo is not refused: it reads
+the other repo's note, and the belt still scopes to this checkout.
 <!-- /R-0472 -->
 
 ## `SCAN` — the operator allows one bounded gh scan

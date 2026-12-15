@@ -58,7 +58,6 @@ and never a blocked prompt.
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -1132,9 +1131,11 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
 
 #: `RESUME [<letter>]` (harmonic-forge#1949): the operator's restart after
 #: `/clear`, FORCE's placement. The letter is a repo's issue prefix (the F in
-#: F1949), resolved through `projects.toml`. It writes nothing: the receipt names
-#: the resume note and the `belt_plan.py` argv, and `grant_reference.py` returns
-#: the steps from `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
+#: F1949), resolved through `projects.toml`, and it picks the resume note and
+#: nothing else: the belt's scope is `belt_plan.py`'s own (D15a), so the receipt
+#: carries no belt argv (sticky-wicket REFORGE, operator Q8). It writes nothing,
+#: and `grant_reference.py` returns the steps from
+#: `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
 _RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
 #: A whole line that is uppercase `RESUME` plus at most one token, at any
 #: indentation or quoting: an old-form `RESUME forge`, an issue key or a
@@ -1142,8 +1143,6 @@ _RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
 #: ("resume", "Resume it") and prose ("Resume work on F1925") stay silent
 #: (harmonic-forge#1949 preclose pass 2: a go-ahead never draws a refusal).
 _RESUME_ANY_RE = re.compile(r"^[ \t>]*RESUME(?:[ \t]+\S+)?[ \t]*$")
-#: This hook's own checkout's belt planner (the hook runs from the forge root).
-_BELT_PLAN = Path(__file__).resolve().parents[2] / "tools" / "lane" / "belt_plan.py"
 
 
 def _resume_projects() -> dict:
@@ -1188,18 +1187,14 @@ def _authorize_resume(prompt, lane, dry_run=False):
                 f"the letters are {letters}.")
     if lane == "1" and letter is None:
         return (f"RESUME REFUSED: Lane 1 sessions are split by repo; type RESUME <letter>, "
-                f"one of {letters} (belt_plan.py decides which this workspace serves).")
+                f"one of {letters} (the letter picks the resume note).")
     if dry_run:
         return DryRun(True, f"RESUME: would resume {letter or 'this checkout'}.")
     if not lane:
         return "RESUME: resume note no-lane (the latest no-lane note); no belt."
     project = projects.get(letter)
     note = f"{project.name if project else 'this checkout'} Lane {lane}"
-    # F1746: Lane 2 and 3 never pass --repo; there the letter picks the note only.
-    belt = f"python3 {shlex.quote(str(_BELT_PLAN))}"
-    if lane == "1":
-        belt += f" --repo {project.repo}"
-    return f"RESUME: resume note {note}; belt: {belt}"
+    return f"RESUME: resume note {note}; belt: run belt-and-suspenders per its skill."
 
 
 def authorize_scan(prompt: str, session_id: str | None, now=None, dry_run: bool = False):

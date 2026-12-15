@@ -3,7 +3,6 @@
 import contextlib
 import io
 import json
-import shlex
 import os
 import sys
 import unittest
@@ -1067,11 +1066,12 @@ class OverlayPrefixIsNoBatchKey(unittest.TestCase):
 
 class ResumeMarker(unittest.TestCase):
     """harmonic-forge#1949: `RESUME [<letter>]` writes nothing and names the
-    resume note and belt argv; the letter is a repo's issue prefix from
-    projects.toml; the steps live only in the reference section."""
+    resume note only (no belt argv: belt_plan.py owns the scope, operator Q8);
+    the letter is a repo's issue prefix from projects.toml; the steps live only
+    in the reference section."""
 
     REFERENCE = Path(__file__).resolve().parents[2] / "rules" / "lane-tooling-reference.md"
-    BELT = Path(m.__file__).resolve().parents[2] / "tools" / "lane" / "belt_plan.py"
+    BELT_STEP = "belt: run belt-and-suspenders per its skill."
     FIXTURE = (
         '[[project]]\nname = "alpha"\nrepo = "acme/alpha"\nprefix = "Q"\naccount = "acme"\n\n'
         '[[project]]\nname = "beta"\nrepo = "acme/beta"\nprefix = "Z"\naccount = "acme"\n\n'
@@ -1115,11 +1115,11 @@ class ResumeMarker(unittest.TestCase):
     def test_the_bare_resume_refusal_lists_the_fixture_manifests_letters(self) -> None:
         self.assertIn("one of Q, Z (", self.resume("RESUME"))
 
-    def test_resume_q_in_lane_1_names_belt_plan_with_the_manifests_repo(self) -> None:
+    def test_resume_q_in_lane_1_names_the_manifests_note_and_the_skill(self) -> None:
         receipt = self.resume("RESUME Q")
-        self.assertIn(f"belt: python3 {self.BELT} --repo acme/alpha", receipt)
         self.assertIn("resume note alpha Lane 1", receipt)
-        self.assertIn("--repo acme/beta", self.resume("RESUME Z"))
+        self.assertIn(self.BELT_STEP, receipt)
+        self.assertIn("resume note beta Lane 1", self.resume("RESUME Z"))
 
     def test_a_headless_session_gets_a_refusal_never_the_receipt(self) -> None:
         os.environ["CLAUDE_CODE_ENTRYPOINT"] = "sdk-py"
@@ -1131,32 +1131,29 @@ class ResumeMarker(unittest.TestCase):
         os.environ["LANE"] = "1"
         result = _run("RESUME Q")
         self.assertIsNotNone(result)
-        self.assertIn(f"belt: python3 {self.BELT} --repo acme/alpha",
+        self.assertIn(f"resume note alpha Lane 1; {self.BELT_STEP}",
                       result["hookSpecificOutput"]["additionalContext"])
 
     def test_a_lowercase_manifest_prefix_resolves_from_its_uppercase_letter(self) -> None:
         manifest = Path(os.environ["FORGE_PROJECTS_MANIFEST"])
         manifest.write_text(self.FIXTURE.replace('prefix = "Q"', 'prefix = "q"'), encoding="utf-8")
-        self.assertIn("--repo acme/alpha", self.resume("RESUME Q"))
+        self.assertIn("resume note alpha Lane 1", self.resume("RESUME Q"))
 
-    def test_a_belt_path_with_a_space_stays_one_argument(self) -> None:
-        with mock.patch.object(m, "_BELT_PLAN", Path("/tmp/Forge Checkout/tools/lane/belt_plan.py")):
-            receipt = self.resume("RESUME Q")
-        argv = shlex.split(receipt.split("belt: ", 1)[1])
-        self.assertEqual(argv[:2], ["python3", "/tmp/Forge Checkout/tools/lane/belt_plan.py"])
-
-    def test_the_real_manifest_resolves_f_to_its_own_repo(self) -> None:
+    def test_the_real_manifest_resolves_f_to_its_own_note(self) -> None:
         os.environ.pop("FORGE_PROJECTS_MANIFEST")
         sys.path.insert(0, str(Path(m.__file__).resolve().parents[1] / "onboard"))
         import manifest  # noqa: PLC0415
-        repo = next(p.repo for p in manifest.load() if p.prefix == "F")
-        self.assertIn(f"--repo {repo}", self.resume("RESUME F"))
+        name = next(p.name for p in manifest.load() if p.prefix == "F")
+        self.assertIn(f"resume note {name} Lane 1", self.resume("RESUME F"))
 
-    def test_resume_z_in_lane_2_has_no_repo(self) -> None:
-        receipt = self.resume("RESUME Z", lane="2")
-        self.assertIn("resume note beta Lane 2", receipt)
-        self.assertIn("belt_plan.py", receipt)
-        self.assertNotIn("--repo", receipt)
+    def test_no_lanes_receipt_carries_a_belt_command(self) -> None:
+        for lane in ("1", "2", "3"):
+            with self.subTest(lane=lane):
+                receipt = self.resume("RESUME Z", lane=lane)
+                self.assertIn(f"resume note beta Lane {lane}", receipt)
+                self.assertTrue(receipt.endswith(self.BELT_STEP), receipt)
+                self.assertNotIn("--repo", receipt)
+                self.assertNotIn("belt_plan.py", receipt)
 
     def test_a_letter_no_manifest_entry_declares_is_refused(self) -> None:
         receipt = self.resume("RESUME X")
@@ -1200,11 +1197,13 @@ class ResumeMarker(unittest.TestCase):
         self.assertTrue(m.authorize_resume("RESUME Q", "1", dry_run=True).ok)
         self.assertTrue(m.authorize_resume("RESUME", "2", dry_run=True).ok)
 
-    def test_the_reference_section_adopts_the_canonical_loop_job(self) -> None:
-        section = self.section()
-        self.assertIn("cron `*/30 * * * *`", section)
-        self.assertIn("prompt\n   `proactively find work to do`", section)
-        self.assertIn("Never\n   `CronDelete` it", section)
+    def test_the_reference_section_adopts_the_job_f1843s_refusal_names(self) -> None:
+        section = " ".join(self.section().split())
+        self.assertIn("If the loop's `CronCreate` is refused as already armed "
+                      "(harmonic-forge#1843), adopt the job id the refusal names, "
+                      "and never `CronDelete` it.", section)
+        self.assertNotIn("CronList", section)
+        self.assertNotIn("--repo", section)
 
     def test_the_reference_section_signals_nothing(self) -> None:
         section = self.section()
