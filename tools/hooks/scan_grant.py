@@ -52,7 +52,7 @@ REPOS = {"H": "vitalharmony/hrse", "F": "vitalharmony/harmonic-forge",
 CROSS_ACCOUNT = frozenset({"K", "Y", "D", "P"})
 
 _SESSION_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$")
-_SCOPE_RE = re.compile(r"^(open-issues|open-prs|milestone=[1-9]\d{0,5}|label=[A-Za-z0-9._-]{1,50})$")
+_SCOPE_RE = re.compile(r"^(open-issues|open-prs|milestone=[1-9]\d{0,5}(?::(?:all|closed))?|label=[A-Za-z0-9._-]{1,50})$")
 #: `SCAN <letter> <scope>: <reason>`; the first line of the prompt, uppercase.
 LINE_RE = re.compile(r"^SCAN[ \t]+([A-Z])[ \t]+(\S+)[ \t]*:[ \t]*(.*)$")
 ANY_RE = re.compile(r"^[ \t>]*scan[ \t]+[A-Za-z][ \t]", re.IGNORECASE)
@@ -85,9 +85,14 @@ def parse(line: str) -> tuple[str, str, str] | str:
         return f"no repo prefix matches {letter!r}"
     if not _SCOPE_RE.match(scope):
         return (f"unknown scope {scope!r}: the scopes are open-issues, open-prs, "
-                "milestone=<number> and label=<name>")
+                "milestone=<number>[:all|:closed] and label=<name>")
     if not reason:
         return "a SCAN line carries a reason after the colon"
+    if scope.startswith("milestone=") and ":" not in scope and reason in ("all", "closed"):
+        # harmonic-forge#1939: `SCAN F milestone=2:closed` with no reason parses
+        # as scope milestone=2, reason "closed", which would grant open-only.
+        return (f"{scope}:{reason} has no reason after it; write "
+                f"`SCAN {letter} {scope}:{reason}: <reason>`")
     return letter, scope, reason
 
 

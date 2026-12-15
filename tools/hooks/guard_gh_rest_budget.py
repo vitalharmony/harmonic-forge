@@ -20,7 +20,8 @@ visible systemMessage and let the tool call through, never crash).
 WHY THE HOOK ONLY *PEEKS* AT THE OVERRIDE
 -------------------------------------------
 The contract is "one `touch ~/.cache/harmonic-forge/gh_scan_override`
-unlocks the next `gh` call, whatever it is." Only `tools/gh/gh_shim` ever
+unlocks the next `gh` call that a check refuses" (harmonic-forge#1939: a
+call no check refuses never spends it). Only `tools/gh/gh_shim` ever
 actually execs the real `gh`, so it is the only layer that *consumes* the
 override (`consume_override()`). This hook only asks "is a grant sitting
 there right now" (`override_present()`), to decide whether to let a

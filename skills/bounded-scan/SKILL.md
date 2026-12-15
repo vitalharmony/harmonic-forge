@@ -20,7 +20,8 @@ The operator types, as the prompt's first line:
     SCAN <letter> <scope>: <reason>
 
 `<letter>` is H, F, I or O. `<scope>` is `open-issues`, `open-prs`,
-`milestone=<number>` or `label=<name>`. The grant lasts 2 hours, for this
+`milestone=<number>` (open; add `:all` or `:closed` for those states) or
+`label=<name>`. The grant lasts 2 hours, for this
 session, this repo and this scope.
 
 ## The run

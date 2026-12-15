@@ -6,6 +6,7 @@ actually exec'ing a real `gh`.
 """
 import importlib.machinery
 import importlib.util
+import io
 import os
 import pwd
 import subprocess
@@ -64,12 +65,16 @@ class RealGhResolution(unittest.TestCase):
 
 
 class Refusal(unittest.TestCase):
-    def _run_main_with(self, argv, scan_reason=None, override=False, budget_result=(4000, 1.0)):
+    def _run_main_with(self, argv, scan_reason=None, override=False, budget_result=(4000, 1.0),
+                       consume_side_effect=None):
         shim = _load_shim()
         fake_patterns = mock.Mock()
         fake_patterns.scan_reason.return_value = scan_reason
         fake_patterns.consume_override.return_value = override
+        if consume_side_effect is not None:
+            fake_patterns.consume_override.side_effect = consume_side_effect
         fake_patterns.budget.return_value = budget_result
+        self.patterns = fake_patterns
         # harmonic-forge#1511: pinned, so a lane shell's GH_CONFIG_DIR never decides it.
         pinned = {k: v for k, v in os.environ.items()
                   if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "GH_ACCT_HOME")}
@@ -93,6 +98,43 @@ class Refusal(unittest.TestCase):
         code, execv = self._run_main_with(["issue", "list"], scan_reason="scan!", override=True)
         self.assertIsNone(code)
         execv.assert_called_once()
+
+    # harmonic-forge#1939 AC3/AC4: the override is spent only at a refusal.
+    def test_an_unrefused_call_never_spends_the_override(self):
+        code, execv = self._run_main_with(["issue", "view", "1"], scan_reason=None, override=True)
+        self.assertIsNone(code)
+        execv.assert_called_once()
+        self.patterns.consume_override.assert_not_called()
+
+    def test_a_scan_spends_the_override_without_saying_refused(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            code, execv = self._run_main_with(["issue", "list"], scan_reason="scan!", override=True)
+        self.assertIsNone(code)
+        self.patterns.consume_override.assert_called_once()
+        self.assertNotIn("refused", err.getvalue())
+
+    def test_a_budget_floor_refusal_spends_the_override_and_runs(self):
+        code, execv = self._run_main_with(["issue", "view", "1"], override=True, budget_result=(500, 1.0))
+        self.assertIsNone(code)
+        execv.assert_called_once()
+        self.patterns.consume_override.assert_called_once()
+
+    def test_a_scan_that_spends_the_override_runs_before_the_budget_floor(self):
+        # Sticky-wicket PATCH (issue comment 7719916183): a real one-shot
+        # override and a low budget. The scan check spends it and the call runs
+        # there, never reaching the floor, where it would find none (#650).
+        code, execv = self._run_main_with(["issue", "list"], scan_reason="scan!",
+                                          budget_result=(500, 1.0),
+                                          consume_side_effect=[True, False])
+        self.assertIsNone(code)
+        execv.assert_called_once()
+        self.assertEqual(self.patterns.consume_override.call_count, 1)
+        self.patterns.budget.assert_not_called()
+
+    def test_a_budget_floor_refusal_without_an_override_still_refuses(self):
+        code, execv = self._run_main_with(["issue", "view", "1"], override=False, budget_result=(500, 1.0))
+        self.assertEqual(code, 3)
+        execv.assert_not_called()
 
     # harmonic-forge#964: the caller marker, not the argv, decides the exemption.
     def _with_caller(self, caller, **kw):
