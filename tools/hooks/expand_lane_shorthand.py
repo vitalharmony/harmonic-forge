@@ -1136,11 +1136,12 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
 #: the resume note and the `belt_plan.py` argv, and `grant_reference.py` returns
 #: the steps from `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
 _RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
-#: A whole line that is `resume` plus at most one token, in any case,
+#: A whole line that is uppercase `RESUME` plus at most one token, at any
 #: indentation or quoting: an old-form `RESUME forge`, an issue key or a
-#: lowercase letter is refused with the letter form named. Prose such as
-#: "Resume work on F1925" is not a whole-line match and stays silent.
-_RESUME_ANY_RE = re.compile(r"^[ \t>]*resume(?:[ \t]+\S+)?[ \t]*$", re.IGNORECASE)
+#: lowercase letter is refused with the letter form named. Plain English
+#: ("resume", "Resume it") and prose ("Resume work on F1925") stay silent
+#: (harmonic-forge#1949 preclose pass 2: a go-ahead never draws a refusal).
+_RESUME_ANY_RE = re.compile(r"^[ \t>]*RESUME(?:[ \t]+\S+)?[ \t]*$")
 #: This hook's own checkout's belt planner (the hook runs from the forge root).
 _BELT_PLAN = Path(__file__).resolve().parents[2] / "tools" / "lane" / "belt_plan.py"
 

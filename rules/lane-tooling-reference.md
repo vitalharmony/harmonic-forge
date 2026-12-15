@@ -261,7 +261,8 @@ order:
 3. (LANE set) Run belt-and-suspenders per its skill, with the receipt's
    `belt_plan.py` argv, skipping the plan's `loop` Skill call when step 2
    adopted a job. Make no Monitor call when the plan prints
-   `plugin_monitor`. Re-adoption after `/clear` follows R-0465.
+   `plugin_monitor`. `belt_plan.py` reaps this session's earlier-conversation
+   watcher (harmonic-forge#1844), and the Monitor call re-arms it.
 4. Run `python3 ~/harmonic-forge/tools/lane/orphan_reap.py` in the
    background (R-0444) and report what it lists. Signal nothing: orphans are
    reported, never stopped (harmonic-forge#1181's REFORGE).

@@ -1178,7 +1178,7 @@ class ResumeMarker(unittest.TestCase):
         self.assertNotIn("belt_plan.py", receipt)
 
     def test_misplaced_or_quoted_resume_is_refused(self) -> None:
-        for prompt in ("resume q", "  RESUME Q", "> RESUME Q"):
+        for prompt in ("  RESUME Q", "> RESUME Q"):
             with self.subTest(prompt=prompt):
                 self.assertTrue(self.resume(prompt).startswith("RESUME REFUSED"))
 
@@ -1190,7 +1190,8 @@ class ResumeMarker(unittest.TestCase):
                 self.assertIn("RESUME <letter>", receipt)
 
     def test_prose_resume_produces_no_refusal(self) -> None:
-        for prompt in ("Resume work on F1925", "please resume the belt", "resumed F1949 earlier"):
+        for prompt in ("Resume work on F1925", "please resume the belt", "resumed F1949 earlier",
+                       "resume", "Resume it", "resume q"):
             with self.subTest(prompt=prompt):
                 self.assertEqual(self.resume(prompt), "")
                 self.assertIsNone(m.authorize_resume(prompt, "1", dry_run=True))
