@@ -190,7 +190,23 @@ def imc_refusal(repo: str, issue: int, what: str) -> None:
 
 class ProbeStop(Exception):
     """harmonic-forge#1938: a `--force-probe` run reached its mode's first
-    write, grant consume or panel print. Every refusal before it was real."""
+    write, grant consume or panel print. Every refusal before it was real.
+    `handover` is False on a path whose real call takes no grant, so no FORCE
+    line is handed over for it (pass-1 P1-2)."""
+
+    def __init__(self, message: str, handover: bool = True):
+        super().__init__(message)
+        self.handover = handover
+
+
+# What `--force-probe` checks of the grant's own binding to the head, per mode
+# (sticky-wicket PATCH, issue comment 7720741851). Whether the FORCE line
+# records at all is the hook's question, answered by the Stop hook's dry run of
+# every operator-directive FORCE line (harmonic-forge#1639), never here.
+_PROBE_BINDING = {"plain": "its binding to this head was checked",
+                  "cluster": "its binding to this head was checked",
+                  "reforge": "its binding to the head the line types is not checked",
+                  "rebase": "its binding to the head the line types is not checked"}
 
 
 _PROBING = False
@@ -213,8 +229,23 @@ def require_force_grant(repo: str, issue: int, head_sha: str, mode: str = "plain
     --cluster-verdict, which take no grant.
 
     Under `--force-probe` (harmonic-forge#1938) the grant does not exist yet:
-    a stub stands in, and `force_grant` is never imported."""
+    a stub stands in, and no grant is read. A plain grant binds the receipt's
+    covered head (`preclose_passes.force_head`), so the probe refuses as the
+    FORCE hook and the forced call would when there is none or it is not this
+    head (pass-1 P1-1)."""
     if _PROBING:
+        if mode == "plain":
+            covered = preclose_passes.force_head(find_receipt(repo, issue))
+            if not covered:
+                raise SystemExit(
+                    f"preclose-check: force-probe: a FORCE line for {repo}#{issue} would be "
+                    "refused: it has no preclose receipt, so there is no head to bind the force "
+                    "to (harmonic-forge#1938).")
+            if covered != head_sha:
+                raise SystemExit(
+                    f"preclose-check: force-probe: a plain FORCE grant for {repo}#{issue} would "
+                    f"cover {covered[:12]}, not {head_sha[:12]}: the head moved after the "
+                    "receipt (harmonic-forge#1938).")
         return {"key": None, "granted_at": None, "mode": mode, "probe": True}
     import force_grant  # noqa: PLC0415
     try:
@@ -2127,8 +2158,11 @@ def main() -> None:
     try:
         _dispatch(parser, args)
     except ProbeStop as stop:
-        print(f"preclose-check: force-probe: {args.repo}#{args.issue} {_probe_mode(args)}: "
-              f"{stop}; the FORCE line may be handed over")
+        mode = _probe_mode(args)
+        tail = (f"; preclose_check would accept the forced call, and {_PROBE_BINDING[mode]}. "
+                "Whether the FORCE line records is checked by its operator-directive dry run "
+                "(harmonic-forge#1639)") if stop.handover else ""
+        print(f"preclose-check: force-probe: {args.repo}#{args.issue} {mode}: {stop}{tail}")
         _finish(0)
     finally:
         set_force_probe(False)
@@ -2659,7 +2693,8 @@ def rebase_verdict(args: argparse.Namespace) -> int:
         grant = reserve_force_grant(repo, args.issue, head_sha, "rebase")
         fields["rebase_verdict"]["grant"] = grant.get("comment_url")
     if _PROBING:
-        raise ProbeStop("no FORCE grant needed (not a hostile-author issue)")
+        raise ProbeStop("no FORCE line needed: a good-faith rebase verdict takes no grant",
+                        handover=False)
     try:
         path = write_receipt(repo, args.issue, preclose_passes.reviewed_head(prior),
                              (prior or {}).get("refuters", 0),

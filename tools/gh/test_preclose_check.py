@@ -229,6 +229,8 @@ class ForceProbeTests(ScratchRepo):
 
     def test_plan_probe_stops_at_the_panel_print_without_force_grant(self) -> None:
         self.commit("tools/x.py")
+        self.plan()  # a plain grant binds the receipt's covered head (P1-1)
+        before = sorted(p.read_bytes() for p in self.written())
         with patch.dict(sys.modules, {"force_grant": None}):  # importing it raises
             for flags in (("--force",), ("--force", "--reforge")):
                 with self.subTest(flags=flags):
@@ -236,8 +238,30 @@ class ForceProbeTests(ScratchRepo):
                     self.assertEqual(code, 0, out)
                     mode = "reforge" if "--reforge" in flags else "plain"
                     self.assertIn(self.REPORT + mode + ": plan would print a", out)
+                    self.assertIn("preclose_check would accept the forced call, and "
+                                  + preclose._PROBE_BINDING[mode], out)
                     self.assertNotIn("refuters:", out)
-        self.assertEqual(self.written(), [])
+        self.assertEqual(sorted(p.read_bytes() for p in self.written()), before)
+
+    def test_plain_probe_with_no_receipt_refuses_as_the_hook_would(self) -> None:
+        """AC4 and pass-1 P1-1: the F1569 shape, with or without a diff."""
+        for diff in (False, True):
+            with self.subTest(diff=diff):
+                if diff:
+                    self.commit("tools/x.py")
+                code, out = self.main("--force", "--force-probe")
+                self.assertIn("no preclose receipt, so there is no head to bind the force to",
+                              str(code))
+                self.assertNotIn("force-probe:", out)
+
+    def test_plain_probe_after_the_head_moved_refuses(self) -> None:
+        """Pass-1 P1-1: the receipt covers head A and the branch is at B."""
+        self.commit("tools/x.py")
+        self.plan()
+        self.commit("tools/y.py")
+        code, out = self.main("--force", "--force-probe")
+        self.assertIn("the head moved after the receipt", str(code))
+        self.assertNotIn("force-probe:", out)
 
     def test_complete_probe_stops_at_the_grant_consume(self) -> None:
         self.commit("tools/x.py")
@@ -249,11 +273,6 @@ class ForceProbeTests(ScratchRepo):
                 self.assertRaisesRegex(preclose.ProbeStop, "would consume the FORCE plain grant"):
             self.complete(force=True)
         self.assertEqual(sorted(p.read_bytes() for p in self.written()), before)
-
-    def test_plan_probe_reports_a_refusal_after_the_grant_check(self) -> None:
-        code, out = self.main("--force", "--force-probe")  # HEAD == base: no diff
-        self.assertIn("changes nothing", str(code))
-        self.assertNotIn("force-probe:", out)
 
     def test_probe_meets_the_imc_refusal_in_every_force_mode(self) -> None:
         self.commit("tools/x.py")
@@ -292,12 +311,22 @@ class ForceProbeTests(ScratchRepo):
         self.assertIn(self.REPORT + "cluster: would consume the FORCE cluster grant here", out)
 
     def test_usage_errors(self) -> None:
-        for flags in (("--force-probe",), ("--complete", "--force-probe"),
-                      ("--gate", "--findings", "x", "--force", "--force-probe"),
-                      ("--post-verdict", "--force", "--force-probe")):
-            with self.subTest(flags=flags):
+        """Pass-1 P1-3: each row carries every other argument its mode needs, and
+        the assertion reads the guard's own text, not only argparse's exit 2."""
+        full = ("--own-model", "claude-opus-5", "--envelope", "e", "--threat-model", "good-faith")
+        for flags, text in (
+                (("--force-probe",), "--force-probe needs --force or --rebase-verdict"),
+                (("--complete", "--findings", "x", *full, "--force-probe"),
+                 "--force-probe needs --force or --rebase-verdict"),
+                (("--gate", "--findings", "x", "--force", "--force-probe"),
+                 "does not apply to --gate or --post-verdict"),
+                (("--post-verdict", "--head", "h", "--findings", "x", *full, "--force",
+                  "--force-probe"), "does not apply to --gate or --post-verdict")):
+            with self.subTest(flags=flags), patch.object(
+                    argparse.ArgumentParser, "error",
+                    lambda _parser, message: (_ for _ in ()).throw(SystemExit("usage: " + message))):
                 code, _out = self.main(*flags)
-                self.assertEqual(code, 2)
+                self.assertIn(text, str(code))
 
     def test_a_second_main_call_is_not_probing(self) -> None:
         self.commit("tools/x.py")
@@ -358,8 +387,21 @@ class RebaseProbeTests(unittest.TestCase):
     def test_a_non_hostile_issue_stops_before_the_receipt_write(self) -> None:
         stop, mocks = self.run_probe("", hostile=False)
         self.assertIsInstance(stop, preclose.ProbeStop)
-        self.assertIn("no FORCE grant needed", str(stop))
+        self.assertIn("no FORCE line needed", str(stop))
+        self.assertFalse(stop.handover)
         self.assertFalse(mocks["write_receipt"].called)
+
+    def test_a_non_hostile_report_never_hands_over_a_line(self) -> None:
+        """Pass-1 P1-2: main()'s report for the no-grant stop."""
+        argv = ["preclose_check.py", "--repo", "vitalharmony/hrse", "--issue", "1208",
+                "--rebase-verdict", "--force-probe"]
+        out = io.StringIO()
+        stop = preclose.ProbeStop("no FORCE line needed: x", handover=False)
+        with patch.object(sys, "argv", argv), patch.object(preclose, "_dispatch", side_effect=stop), \
+                contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            preclose.main()
+        self.assertIn("rebase: no FORCE line needed: x", out.getvalue())
+        self.assertNotIn("would accept", out.getvalue())
 
     def test_a_hostile_issue_stops_at_the_grant_consume(self) -> None:
         with patch.dict(sys.modules, {"force_grant": None}):
