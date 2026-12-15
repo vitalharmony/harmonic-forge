@@ -16,7 +16,8 @@ import check_doc_refs  # noqa: E402
 
 REGISTRY = '[[rule]]\nid = "R-0001"\nfile = "rules/a.md"\nstatement = "s"\n'
 MISE = '[tasks.check]\nrun = "true"\n[tasks.ci-check]\nrun = "true"\n'
-SYNC = 'parser.add_argument("--pull")\nparser.add_argument("--project")\n'
+SYNC = ('parser.add_argument("--pull")\nparser.add_argument("--project")\n'
+        '# runs git pull --ff-only\n')
 
 
 class CheckDocRefsTests(unittest.TestCase):
@@ -73,6 +74,26 @@ class CheckDocRefsTests(unittest.TestCase):
     def test_an_unknown_script_flag_is_a_miss(self):
         self.assertEqual(self.misses("python3 sync_rules.py --no-such-flag\n"),
                          ["README.md:1: sync_rules.py has no flag --no-such-flag"])
+
+    def test_a_flag_must_be_declared_not_merely_present_in_the_text(self):
+        """Operator Q3: a prefix of a real flag, or a string in a comment, is no flag."""
+        self.assertEqual(self.misses("python3 sync_rules.py --pul\n"),
+                         ["README.md:1: sync_rules.py has no flag --pul"])
+        self.assertEqual(self.misses("python3 sync_rules.py --ff-only\n"),
+                         ["README.md:1: sync_rules.py has no flag --ff-only"])
+
+    def test_each_command_on_a_line_is_judged_by_its_own_flags(self):
+        (self.root / "tools" / "x").mkdir(parents=True)
+        (self.root / "tools" / "x" / "gen.py").write_text('p.add_argument("--check")\n')
+        self.assertEqual(self.misses(
+            "Run python3 sync_rules.py --pull and python3 tools/x/gen.py --check.\n"), [])
+
+    def test_a_script_with_no_argparse_flags_is_reported_not_guessed(self):
+        (self.root / "tools" / "x").mkdir(parents=True)
+        (self.root / "tools" / "x" / "bare.py").write_text("import sys\nprint(sys.argv)\n")
+        self.assertEqual(self.misses("python3 tools/x/bare.py --anything\n"),
+                         ["README.md:1: tools/x/bare.py declares no argparse flags to check "
+                          "--anything against"])
 
     def test_a_missing_script_named_as_this_repos_is_a_miss(self):
         self.assertEqual(self.misses("`~/harmonic-forge/tools/gh/gone.py --bogus`\n"),

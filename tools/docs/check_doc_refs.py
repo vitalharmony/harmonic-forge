@@ -14,8 +14,9 @@ checks every such name against the checkout:
   slash command, never read as a forge skill);
 - `mise run <task>` must be a task in `mise.toml`;
 - a script named as this repo's (`~/harmonic-forge/...`, or run as
-  `python3 <top-level folder>/...`) must exist, and `<script>.py --flag` must have that flag
-  somewhere in the script; a bare `name.py` in prose is not resolved.
+  `python3 <top-level folder>/...`) must exist, and `<script>.py --flag` must be an option
+  the script declares through argparse's `add_argument`, each command on a
+  line judged by its own flags; a bare `name.py` in prose is not resolved.
 
 Scope is the adopter docs: README.md, CONTRIBUTING.md, harmonic-forge.md,
 docs/agent-foundation.md, docs/reference/*.md and tools/*/README.md. Left out
@@ -30,6 +31,7 @@ harmonic-forge#1950).
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
 import tomllib
@@ -100,6 +102,32 @@ def _script(root: Path, doc: Path, token: str, top: set[str], line: str) -> Path
     return None
 
 
+def _declared_flags(source: Path) -> set[str] | None:
+    """Every `--flag` the script declares through argparse's `add_argument`
+    (operator Q3 on harmonic-forge#1950), or None when it declares none, so a
+    script that parses its own argv is reported rather than guessed at."""
+    flags: set[str] = set()
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_argument"):
+            flags.update(arg.value for arg in node.args
+                         if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                         and arg.value.startswith("--"))
+    return flags or None
+
+
+def _own_words(rest: str) -> list[str]:
+    """The words of one command: `rest` up to the next command on the line
+    (another `.py` path, or `python`/`python3`), so a later command's flag is
+    never charged to this script."""
+    words = []
+    for word in rest.split():
+        if word.endswith(".py") or word in ("python", "python3"):
+            break
+        words.append(word)
+    return words
+
+
 def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
                top: set[str]) -> list[str]:
     misses: list[str] = []
@@ -139,11 +167,17 @@ def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
             if isinstance(source, str):
                 misses.append(f"{where}: {source}")
                 continue
-            text = source.read_text(encoding="utf-8")
-            for word in rest.split():
-                flag = FLAG.match(word)
-                if flag and flag.group(1) not in text:
-                    misses.append(f"{where}: {script} has no flag {flag.group(1)}")
+            named = [m.group(1) for m in map(FLAG.match, _own_words(rest)) if m]
+            if not named:
+                continue
+            declared = _declared_flags(source)
+            if declared is None:
+                misses.append(f"{where}: {script} declares no argparse flags to check "
+                              f"{', '.join(named)} against")
+                continue
+            for flag in named:
+                if flag not in declared:
+                    misses.append(f"{where}: {script} has no flag {flag}")
     return misses
 
 
