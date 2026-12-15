@@ -1383,10 +1383,15 @@ class Issue1719Survivors(unittest.TestCase):
                 self.assertEqual(case.receipts(case.write()), [(FORGE, 1609, HAIKU)])
 
     # AC1 (survivor 7): a test run's l2_post fixture JSON is not a receipt.
+    # harmonic-forge#1690 (operator Q9, comment 7720273909): beside a real
+    # l2_post post in command position it is read, the accepted residual.
     def test_ac1_test_run_l2_post_json_is_not_a_receipt(self):
-        command = (f"python3 tools/gh/l2_post.py post --repo {FORGE} --issue 999 --kind done; "
-                   f"python3 -m pytest tools/gh/test_l2_post.py")
+        command = "python3 -m pytest tools/gh/test_l2_post.py  # l2_post"
         self.assertEqual(b._receipt_urls(command, json.dumps({"url": self.URL})), [])
+        beside_a_post = (f"python3 tools/gh/l2_post.py post --repo {FORGE} --issue 999 --kind done; "
+                         f"python3 -m pytest tools/gh/test_l2_post.py")
+        self.assertEqual(b._receipt_urls(beside_a_post, json.dumps({"url": self.URL})),
+                         [(FORGE, 999)])
         out, calls = self.run_entries([tool_use("a", command, model=self.LOW),
                                        tool_result("a", content=json.dumps({"url": self.URL}))])
         self.assertEqual(calls, [])
@@ -1514,6 +1519,46 @@ class Issue1719Survivors(unittest.TestCase):
     def test_ac6_raw_field_alone_keeps_the_receipt(self):
         command = f"gh api repos/{FORGE}/issues/999/comments --raw-field body=x"
         self.assertEqual(b._receipt_urls(command, self.URL), [(FORGE, 999)])
+
+
+class Issue1690NamedPoster(unittest.TestCase):
+    """harmonic-forge#1690 (operator Q9, comment 7720273909): a named poster in
+    command position keeps its receipt line beside a test word; main's
+    whole-command test-run match still silences every other call."""
+
+    LINE = f"[l1-post] posted and refetched {receipt(FORGE, 999, comment=5)}"
+    FIXTURE = f"[l1-post] AE posted {receipt(FORGE, 999, comment=5)}"
+
+    def test_ac3_a_test_word_in_a_poster_argument_keeps_the_receipt(self):
+        for command in (
+                "python3 tools/gh/l1_post.py --repo x --issue 999 --summary 'unittest notes'",
+                "python3 tools/gh/l1_post.py --repo x --issue 999  # pytest",
+                "pytest -q; python3 tools/gh/l1_post.py --repo x --issue 999",
+                "tools/gh/post_comment.py --issue 999 --body 'pytest passed'",
+                "pytest -q && mise run l1-post -- --repo x --issue 999",
+                "bash -c 'python3 tools/gh/l1_post.py --issue 999 --summary pytest'",
+                "python3.13 tools/gh/l2_post.py post --issue 999 --body 'see pytest'"):
+            with self.subTest(command=command):
+                self.assertTrue(b._runs_named_poster(command))
+                self.assertEqual(b._receipt_urls(command, self.LINE), [(FORGE, 999)])
+
+    def test_ac2_a_test_run_with_no_poster_in_command_position_stays_silent(self):
+        for command in (
+                "python3 -m unittest tools.gh.test_l1_post_ae_and_sweep",
+                "git diff tools/gh/l1_post.py; pytest -q tools/gh/test_l1_post.py",
+                "uv run --frozen pytest tools/gh/test_l1_post.py",
+                "xargs python3 -m pytest < files  # l1_post",
+                "bash -ec 'pytest -q tools/gh/test_l1_post.py'",
+                "mise run check  # l1_post",
+                "pytest -q; python3 tools/gh/l2_post.py snapshot --issue 999"):
+            with self.subTest(command=command):
+                self.assertFalse(b._runs_named_poster(command))
+                self.assertEqual(b._receipt_urls(command, self.FIXTURE), [])
+
+    def test_ac4_an_unparseable_command_keeps_mains_behavior(self):
+        command = "python3 tools/gh/l1_post.py --issue 999 --summary 'unbalanced pytest"
+        self.assertFalse(b._runs_named_poster(command))
+        self.assertEqual(b._receipt_urls(command, self.LINE), [])
 
 
 if __name__ == "__main__":

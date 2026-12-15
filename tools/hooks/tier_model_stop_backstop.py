@@ -25,6 +25,18 @@ for `deep`, compares the model that made the call (that assistant entry's
 Residual, recorded by the operator's ruling: a post whose output never lands in
 this turn's `tool_result` (a backgrounded call) yields no receipt.
 
+Threat model (harmonic-forge#1690 AC1, operator ruling 2026-12-14): good-faith
+for text-derived receipts. Every receipt is read from command and output text,
+so an author who controls that text can hide a post from this reader (or from
+any text reader): word a test run into the command, print no receipt line,
+post through `curl`. The backstop catches the honest mistake, not the evasion.
+The structural alternative is a receipt source the author does not write: the
+gh shim appending each post's repo, issue, exit status and URL to a session
+ledger (harmonic-forge#1941, in `Later`). The same limit leaves one accepted
+residual (operator Q9, issue comment 7720273909): a call that runs both tests
+and a named poster also reads the tests' fixture receipt lines, because the
+output is not split by segment.
+
 `posted_targets` (command text) was the downshift reminder's suppression hint;
 that reminder was retired in harmonic-forge#1777, and no hook reads it now.
 
@@ -355,6 +367,37 @@ _GH_API_POST_SEGMENT_RE = re.compile(
 # `l2_post` JSON). A bare `gh` post's receipt is already bound to the issue its
 # posting segment names, so a chained test run never hides it.
 _TEST_RUN_RE = re.compile(r"\b(?:unittest|pytest|run_tests\.py|vitest)\b|mise\s+run\s+(?:test|check)\b")
+_PYTHON_RE = re.compile(r"python3?(?:\.\d+)?")
+
+
+def _runs_named_poster(command: str) -> bool:
+    """harmonic-forge#1690 (operator Q9, comment 7720273909): True when some
+    segment's command word, after the shared invocation-prefix strip, is a named
+    poster: the script itself, `python[3] <script>`, or `mise run <poster task>`.
+    `_TEST_RUN_RE` then no longer hides that call's receipt lines, so a test word
+    in a quoted body, a comment or a chained test run cannot drop a real post.
+    A poster named only as an argument (`git diff tools/gh/l1_post.py`) is not one.
+    Stated residual: a call that runs both tests and a named poster also reads the
+    tests' fixture receipt lines; the output is not split by segment (F1941)."""
+    try:
+        segments = command_segments(command)
+    except ValueError:
+        return False
+    for raw in segments:
+        tokens = strip_invocation_prefix(raw)
+        names = [os.path.basename(t) for t in tokens]
+        if names and _PYTHON_RE.fullmatch(names[0]):
+            tokens, names = tokens[1:], names[1:]
+        if not names:
+            continue
+        if names[0] in _POSTER_SCRIPTS:
+            if names[0] == "l2_post.py" and "post" not in tokens[1:]:
+                continue  # snapshot / resolve-lock post nothing (posted_targets)
+            return True
+        if names[0] == "mise" and tokens[1:2] == ["run"] and tokens[2:3] \
+                and tokens[2] in _MISE_POSTERS:
+            return True
+    return False
 
 
 def _bare_gh_post_numbers(command: str) -> set[int]:
@@ -384,13 +427,16 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
 
     A command that runs tests (`_TEST_RUN_RE`) reads no named-poster receipt
     line or `l2_post` JSON, which carry fixture receipts; its bare `gh` post
-    receipts still count (harmonic-forge#1719)."""
+    receipts still count (harmonic-forge#1719). A command that also runs a named
+    poster in command position (`_runs_named_poster`) reads them anyway
+    (harmonic-forge#1690)."""
     bare_numbers = _bare_gh_post_numbers(command)
     # harmonic-forge#1719 survivor 9: a bare `gh api` post the segment regex
     # reads (`--method=POST`, `-fbody=x`) passes the poster gate too.
     if not bare_numbers and not _POSTER_IN_COMMAND_RE.search(command):
         return []
-    test_run = bool(_TEST_RUN_RE.search(command))
+    # harmonic-forge#1690: a named poster in command position keeps its receipt.
+    test_run = bool(_TEST_RUN_RE.search(command)) and not _runs_named_poster(command)
     found: list[tuple[str, int]] = []
     l2_post = "l2_post" in command or "l2-post" in command
 
