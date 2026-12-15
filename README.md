@@ -113,7 +113,7 @@ enforces is in the [hook reference](docs/reference/hooks.md).
 harmonic-forge/
 ├── harmonic-forge.md          # full platform specification (start here)
 ├── 3-lane-protocol.md         # condensed, agent-readable operational protocol
-├── sync_rules.py              # bootstrapper: clone + symlink into a project
+├── sync_rules.py              # bootstrapper: symlink into a project (--pull updates this checkout)
 ├── mise.toml                  # this repo's own tasks
 ├── rules/                     # universal directive files
 ├── agents/                    # project-agnostic subagents

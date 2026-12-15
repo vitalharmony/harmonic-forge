@@ -13,7 +13,9 @@ checks every such name against the checkout:
 - `skills/<name>/` and `agents/<name>.md` must exist (a bare `/name` is a
   slash command, never read as a forge skill);
 - `mise run <task>` must be a task in `mise.toml`;
-- `<repo script>.py --flag` must have that flag somewhere in the script.
+- a script named as this repo's (`~/harmonic-forge/...`, or run as
+  `python3 <top-level folder>/...`) must exist, and `<script>.py --flag` must have that flag
+  somewhere in the script; a bare `name.py` in prose is not resolved.
 
 Scope is the adopter docs: README.md, CONTRIBUTING.md, harmonic-forge.md,
 docs/agent-foundation.md, docs/reference/*.md and tools/*/README.md. Left out
@@ -40,7 +42,7 @@ SCOPE = ("README.md", "CONTRIBUTING.md", "harmonic-forge.md", "docs/agent-founda
 EXCLUDED = ("docs/reference/rules.md",)
 
 RULE_ID = re.compile(r"\bR-\d{4}\b")
-LINK = re.compile(r"\]\(([^)\s]+)\)")
+LINK = re.compile(r"\]\((?:<([^>\n]+)>|([^)\s]+))\)")
 BACKTICK = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 SKILL = re.compile(r"(?<![\w/.~-])skills/([A-Za-z0-9_.-]+)/")
 AGENT = re.compile(r"(?<![\w/.~-])agents/([A-Za-z0-9_.-]+)\.md")
@@ -76,14 +78,25 @@ def _clean(path: str) -> str:
     return LINE_SUFFIX.sub("", path.split("#", 1)[0])
 
 
-def _script(root: Path, doc: Path, token: str) -> Path | None:
-    """The checkout file a script token names, or None when it is not this repo's."""
+def _script(root: Path, doc: Path, token: str, top: set[str], line: str) -> Path | str | None:
+    """The checkout file a script token names; a miss message when the token is
+    this repo's and names no file; None when it cannot be resolved here. A token
+    is this repo's when it starts `~/harmonic-forge/`, or when it is run
+    (`python3 <path>`) by a path under one of this checkout's top-level folders.
+    A bare name (`foo.py`) or a path in prose may be another repo's."""
+    run_here = bool(re.search(rf"\bpython3?\s+(?:\./)?{re.escape(token)}\b", line))
+    original = token
     for prefix in ("~/harmonic-forge/", "./"):
         token = token.removeprefix(prefix)
+    # The loop's first prefix is this repo's home checkout path.
+    homed = token != original and not original.startswith("./")
+    ours = homed or run_here
     for base in (root, doc.parent):
         candidate = base / token
         if candidate.is_file():
             return candidate
+    if ours and ("/" in token and token.split("/")[0] in top or homed):
+        return f"script {token} does not exist"
     return None
 
 
@@ -97,7 +110,8 @@ def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
             if rule not in ids:
                 misses.append(f"{where}: rule {rule} is not in tools/rules/registry.toml")
         fence = line.lstrip().startswith("```")
-        for target in LINK.findall(line):
+        for bracketed, bare in LINK.findall(line):
+            target = bracketed or bare
             if re.match(r"^[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
                 continue
             path = _clean(target)
@@ -119,8 +133,11 @@ def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
             if task not in tasks:
                 misses.append(f"{where}: mise task {task} is not in mise.toml")
         for script, rest in SCRIPT_FLAGS.findall(line):
-            source = _script(root, doc, script)
+            source = _script(root, doc, script, top, line)
             if source is None:
+                continue
+            if isinstance(source, str):
+                misses.append(f"{where}: {source}")
                 continue
             text = source.read_text(encoding="utf-8")
             for word in rest.split():

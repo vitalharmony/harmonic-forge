@@ -74,6 +74,19 @@ class CheckDocRefsTests(unittest.TestCase):
         self.assertEqual(self.misses("python3 sync_rules.py --no-such-flag\n"),
                          ["README.md:1: sync_rules.py has no flag --no-such-flag"])
 
+    def test_a_missing_script_named_as_this_repos_is_a_miss(self):
+        self.assertEqual(self.misses("`~/harmonic-forge/tools/gh/gone.py --bogus`\n"),
+                         ["README.md:1: script tools/gh/gone.py does not exist"])
+        self.assertEqual(self.misses("```\npython3 tools/gh/gone.py --bogus\n```\n"),
+                         ["README.md:2: script tools/gh/gone.py does not exist"])
+
+    def test_a_script_path_in_prose_may_be_another_repos(self):
+        self.assertEqual(self.misses("HRSE2's scripts/preclose_check.py moved here.\n"), [])
+
+    def test_a_missing_angle_bracket_link_target_is_a_miss(self):
+        self.assertEqual(self.misses("See [x](<docs/no such.md>).\n"),
+                         ["README.md:1: link target docs/no such.md does not exist"])
+
     def test_an_unknown_skill_or_agent_in_prose_is_a_miss(self):
         self.assertEqual(self.misses("Opt into skills/no-such-skill/ or agents/no-such.md.\n"), [
             "README.md:1: skill skills/no-such-skill/ does not exist",

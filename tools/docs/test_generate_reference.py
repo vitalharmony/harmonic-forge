@@ -105,13 +105,28 @@ class ReplaceBlockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             copy_targets(root)
-            target = root / "docs" / "reference" / "hooks.md"
-            target.write_text(target.read_text().replace("<!-- generated:hooks -->", ""))
+            # The reference pages are generated in full; README's blocks sit
+            # among hand-written text, so a lost marker there must stop the run.
+            target = root / "README.md"
+            target.write_text(target.read_text().replace("<!-- generated:agents -->", ""))
             proc = subprocess.run([sys.executable, str(GENERATOR), "--root", str(root)],
                                   capture_output=True, text=True)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("docs/reference/hooks.md", proc.stderr)
-        self.assertIn("'hooks'", proc.stderr)
+        self.assertIn("README.md", proc.stderr)
+        self.assertIn("'agents'", proc.stderr)
+
+    def test_a_marker_inside_fenced_code_is_never_a_real_marker(self):
+        text = ("<!-- generated:x -->\nold\n\n```\n<!-- /generated -->\n```\nkeep\n")
+        with self.assertRaises(SystemExit) as caught:
+            gen.replace_block(text, "x", "new", "f.md")
+        self.assertIn("missing marker <!-- /generated -->", str(caught.exception.code))
+
+    def test_a_second_copy_of_a_block_stops_the_run(self):
+        text = ("<!-- generated:x -->\na\n<!-- /generated -->\n"
+                "<!-- generated:x -->\nstale\n<!-- /generated -->\n")
+        with self.assertRaises(SystemExit) as caught:
+            gen.replace_block(text, "x", "new", "f.md")
+        self.assertIn("2 copies", str(caught.exception.code))
 
 
 class DocsCheckTests(unittest.TestCase):
@@ -130,6 +145,42 @@ class DocsCheckTests(unittest.TestCase):
         self.assertNotEqual(stale.returncode, 0)
         self.assertIn("stale: docs/reference/rules.md", stale.stdout)
         self.assertNotIn("R-4998", untouched, "docs-check must never write the working tree")
+
+
+class PassOneFixes(unittest.TestCase):
+    """Preclose pass 1 (sticky-wicket PATCH, harmonic-forge#1950 issuecomment-7726528430)."""
+
+    def test_a_hand_edit_outside_a_reference_block_is_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_checkout(root)
+            target = root / "docs" / "reference" / "hooks.md"
+            target.write_text(target.read_text().replace("# Hook reference", "# Hooks, edited"))
+            result = docs_check(root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("stale: docs/reference/hooks.md", result.stdout)
+
+    def test_reference_pages_carry_no_count_line_a_clean_merge_could_leave_wrong(self):
+        self.assertNotIn("Python files", gen.block_tools_gh())
+        self.assertNotRegex(gen.block_agents_and_skills(), r"### (Agents|Skills) \(\d+\)")
+
+    def test_a_folded_frontmatter_description_renders_its_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "SKILL.md"
+            path.write_text("---\nname: probe\ndescription: >-\n  first line\n  second line\n---\n")
+            self.assertEqual(gen._frontmatter(path),
+                             {"name": "probe", "description": "first line second line"})
+
+    def test_crlf_in_hand_written_readme_text_is_kept_not_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_checkout(root)
+            readme = root / "README.md"
+            text = readme.read_text()
+            first, rest = text.split("\n", 1)
+            readme.write_bytes((first + "\r\n" + rest).encode("utf-8"))
+            result = docs_check(root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class DeterminismTests(unittest.TestCase):

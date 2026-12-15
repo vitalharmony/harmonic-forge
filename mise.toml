@@ -54,8 +54,8 @@ python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_
 test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }
 # harmonic-forge#1950: the generated reference blocks are a fresh render, and the
 # adopter docs name only rule IDs, paths, skills, agents, tasks and flags that exist.
-python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }
-python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }
+test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }
+test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }
 echo "[PRECHECK] effects registry and rules scripts clean"
 """
 
