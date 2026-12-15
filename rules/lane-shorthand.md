@@ -313,7 +313,7 @@ letter is the repo's issue prefix (§ Repo prefixes in this file).
 
 Direction: operator → any session, LANE set or not.
 
-Meaning: on a `RESUME:` receipt only, rebuild the queue from the resume note, adopt the loop job, re-arm the belt, and report orphans without stopping any.
+Meaning: on a `RESUME:` receipt only, rebuild the queue from the resume note, adopt the loop job and re-arm the belt; the daily timer reports orphans.
 
 Mechanism: `rules/lane-tooling-reference.md` § `RESUME`, returned when you type the line.
 

@@ -351,9 +351,9 @@ applies it on every belt event before consulting any file, so it stays always-lo
 [[increase]]
 date = "2026-12-15"
 files = [".claude/rules/lane-shorthand.md"]
-bytes = 1089
+bytes = 1084
 why = """
-Cumulative since the last baseline: 503 (entry above) plus harmonic-forge#1949 (586): the RESUME
+Cumulative since the last baseline: 503 (entry above) plus harmonic-forge#1949 (581): the RESUME
 section, grammar and a one-line Meaning only, as every grant keyword keeps here (harmonic-forge#1775);
 its steps live in lane-tooling-reference.md and grant_reference returns them when the line is typed.
 The operator types RESUME as the first prompt after /clear, before any file is consulted.

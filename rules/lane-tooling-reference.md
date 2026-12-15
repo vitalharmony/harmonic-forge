@@ -261,11 +261,9 @@ belt command, and this section is the only copy of the steps, run in order:
    plan prints `plugin_monitor`. A `reaped` field is expected: `belt_plan.py`
    stops this session's earlier-conversation watcher (harmonic-forge#1844),
    and the Monitor call re-arms it.
-3. Run `python3 ~/harmonic-forge/tools/lane/orphan_reap.py --age-hours 0` in the
-   background (R-0444) and report what it lists. Signal nothing: orphans are
-   reported, never stopped (harmonic-forge#1181's REFORGE).
-4. Report one line each (items rebuilt, belt task id, loop job id adopted or
-   new, orphans listed), then stop.
+3. Report one line each (items rebuilt, belt task id, loop job id adopted or
+   new), then stop. RESUME lists no orphans and signals nothing: the daily
+   `forge-orphan-reap.timer` reports them (harmonic-forge#1181).
 
 The letter is the repo's issue prefix from `projects.toml` (the F in F1949),
 and the hook resolves it there; an unknown letter, or one whose entry has no

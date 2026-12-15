@@ -1219,10 +1219,12 @@ class ResumeMarker(unittest.TestCase):
 
     def test_the_reference_section_signals_nothing(self) -> None:
         section = self.section()
-        # Reforge pass 1 #1/#2: the step lists a freshly orphaned belt too.
-        self.assertIn("orphan_reap.py --age-hours 0` in the", section)
+        # Reforge pass 2 #2, operator Q9: RESUME runs no orphan scan; the
+        # daily timer reports orphans with its own defaults.
+        self.assertNotIn("orphan_reap.py", section)
+        self.assertIn("forge-orphan-reap.timer", section)
         self.assertNotRegex(section, r"(?i)\b(kill|pkill|killall|SIGTERM|SIGKILL|TaskStop)\b")
-        self.assertIn("Signal nothing", section)
+        self.assertIn("signals nothing", section)
 
 
 if __name__ == "__main__":
