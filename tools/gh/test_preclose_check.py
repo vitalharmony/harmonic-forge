@@ -2311,7 +2311,9 @@ class BranchHeadGuard(ScratchRepo):
         text = str(refused.exception)
         self.assertIn(stale, text)
         self.assertIn("before this pass's --plan", text)
-        self.assertIn(self.planned_at(), text)
+        # harmonic-forge#1951: the refusal shows the plan time in the operator's zone.
+        self.assertIn(preclose.local_time(self.planned_at()), text)
+        self.assertNotIn(self.planned_at(), text)
         self.assertIn("Nothing recorded", text)
         self.assertEqual(self.receipt_bytes(), before)
 
