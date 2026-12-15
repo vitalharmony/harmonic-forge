@@ -209,6 +209,11 @@ class ForceProbeTests(ScratchRepo):
     and stops at its first write, grant consume or panel print."""
 
     REPORT = "preclose-check: force-probe: vitalharmony/hrse#1208 "
+    # Literals, never read from the table under test (pass-2 P2-2).
+    CHECKED = "its binding to this head was checked"
+    NOT_CHECKED = "its binding to the head the line types is not checked"
+    BINDING = {"plain": CHECKED, "cluster": CHECKED,
+               "reforge": NOT_CHECKED, "rebase": NOT_CHECKED}
 
     def main(self, *flags: str) -> tuple[object, str]:
         argv = ["preclose_check.py", "--repo", "vitalharmony/hrse", "--issue", "1208",
@@ -239,7 +244,7 @@ class ForceProbeTests(ScratchRepo):
                     mode = "reforge" if "--reforge" in flags else "plain"
                     self.assertIn(self.REPORT + mode + ": plan would print a", out)
                     self.assertIn("preclose_check would accept the forced call, and "
-                                  + preclose._PROBE_BINDING[mode], out)
+                                  + self.BINDING[mode], out)
                     self.assertNotIn("refuters:", out)
         self.assertEqual(sorted(p.read_bytes() for p in self.written()), before)
 
@@ -273,6 +278,41 @@ class ForceProbeTests(ScratchRepo):
                 self.assertRaisesRegex(preclose.ProbeStop, "would consume the FORCE plain grant"):
             self.complete(force=True)
         self.assertEqual(sorted(p.read_bytes() for p in self.written()), before)
+
+    def complete_probe(self) -> object:
+        """`complete --force` under the probe, through the real reserve path."""
+        preclose.set_force_probe(True)
+        self.addCleanup(preclose.set_force_probe, False)
+        with patch.dict(sys.modules, {"force_grant": None}):
+            try:
+                self.complete(force=True)
+            except (SystemExit, preclose.ProbeStop) as stop:
+                return stop
+        return None
+
+    def test_complete_probe_after_the_head_moved_refuses(self) -> None:
+        """Pass-2 P2-1: `complete` reaches the plain binding check too, not only `plan`."""
+        self.commit("tools/x.py")
+        self.plan()
+        covered = preclose.preclose_passes.force_head(
+            preclose.find_receipt("vitalharmony/hrse", 1208))
+        self.assertTrue(covered)
+        self.commit("tools/y.py")
+        self.plan()  # `complete` needs a plan at the head it runs on
+        # The receipt's covered head stays at A, as after a pass at A and a new commit B.
+        with patch.object(preclose.preclose_passes, "force_head", return_value=covered):
+            stop = self.complete_probe()
+        self.assertIsInstance(stop, SystemExit)
+        self.assertIn("the head moved after the receipt", str(stop.code))
+
+    def test_complete_probe_with_no_covered_head_refuses(self) -> None:
+        """Pass-2 P2-1: no head to bind the force to refuses on `complete` as on `plan`."""
+        self.commit("tools/x.py")
+        self.plan()
+        with patch.object(preclose.preclose_passes, "force_head", return_value=None):
+            stop = self.complete_probe()
+        self.assertIsInstance(stop, SystemExit)
+        self.assertIn("no head to bind the force to", str(stop.code))
 
     def test_probe_meets_the_imc_refusal_in_every_force_mode(self) -> None:
         self.commit("tools/x.py")
@@ -309,6 +349,7 @@ class ForceProbeTests(ScratchRepo):
         code, out = self.cluster("a" * 40)
         self.assertEqual(code, 0, out)
         self.assertIn(self.REPORT + "cluster: would consume the FORCE cluster grant here", out)
+        self.assertIn("preclose_check would accept the forced call, and " + self.CHECKED, out)
 
     def test_usage_errors(self) -> None:
         """Pass-1 P1-3: each row carries every other argument its mode needs, and
@@ -402,6 +443,19 @@ class RebaseProbeTests(unittest.TestCase):
             preclose.main()
         self.assertIn("rebase: no FORCE line needed: x", out.getvalue())
         self.assertNotIn("would accept", out.getvalue())
+
+    def test_a_hostile_report_says_the_binding_is_not_checked(self) -> None:
+        """Pass-2 P2-2: main()'s report for the rebase grant stop, as a literal."""
+        argv = ["preclose_check.py", "--repo", "vitalharmony/hrse", "--issue", "1208",
+                "--rebase-verdict", "--force-probe"]
+        out = io.StringIO()
+        stop = preclose.ProbeStop("would consume the FORCE rebase grant here")
+        with patch.object(sys, "argv", argv), patch.object(preclose, "_dispatch", side_effect=stop), \
+                contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
+            preclose.main()
+        self.assertIn("rebase: would consume the FORCE rebase grant here", out.getvalue())
+        self.assertIn("preclose_check would accept the forced call, and "
+                      "its binding to the head the line types is not checked", out.getvalue())
 
     def test_a_hostile_issue_stops_at_the_grant_consume(self) -> None:
         with patch.dict(sys.modules, {"force_grant": None}):

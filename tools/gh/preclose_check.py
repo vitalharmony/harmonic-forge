@@ -260,6 +260,9 @@ def reserve_force_grant(repo: str, issue: int, head_sha: str, mode: str = "plain
     pass 2): a refused spend writes no forced pass. A crash after this costs
     one retyped FORCE line, the fail-closed trade."""
     if _PROBING:
+        # The probe stands in for the consume only, never for a check the real
+        # path runs before it (sticky-wicket PATCH, issue comment 7722111743).
+        require_force_grant(repo, issue, head_sha, mode)
         raise ProbeStop(f"would consume the FORCE {mode} grant here")
     import force_grant  # noqa: PLC0415
     grant = require_force_grant(repo, issue, head_sha, mode)
