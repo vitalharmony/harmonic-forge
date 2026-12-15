@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """Stop hook: a reply never shows the operator a bare UTC time (harmonic-forge#1951).
 
-The turn's final assistant text (`require_probed_operator_commands.turn_texts`)
+The turn's final assistant text (the Stop payload's `last_assistant_message`,
+else the transcript's last text through `require_probed_operator_commands.turn_texts`)
 is scanned outside fenced code and inline backtick spans for three forms, in
 this order, each match masked before the next form runs:
 
 1. ISO-8601 with a UTC offset or label: `2026-12-15T16:09:52Z`,
    `2026-12-15 16:09:52 UTC`, `...+00:00`.
 2. A bare `HH:MMZ` (`16:09Z`), never a SHA fragment (a colon is required).
-3. A labelled clock time: `16:09 UTC`, `4 PM GMT`. A bare number before the
-   label (`the 10 UTC sites`, `Python 3.12 UTC`) is not a time.
+3. A labelled clock time: `16:09 UTC`, `4 PM GMT`, `16:09 (UTC)`, `UTC 16:09`.
+   A bare number before the label (`the 10 UTC sites`, `Python 3.12 UTC`) is
+   not a time, and a label with a nonzero offset (`UTC+05:00`) is another zone.
 
-A line passes when it also carries the operator's local zone abbreviation for
-that instant (`PST`/`PDT` for the default zone), as `instance.local_time()`
-writes it. Otherwise the turn is blocked once, listing each match with its
-local time. `stop_hook_active` allows, so a reply that must quote a raw
+A line passes when it also carries any abbreviation the operator's zone uses
+(`PST` or `PDT` for the default zone; harmonic-forge#1951 Selected approach 1).
+Otherwise the turn is blocked, listing each match with its local time (a
+dateless time is placed on the day nearest now, for that message only). An
+unreadable zone setting finds nothing, so the hook allows. `stop_hook_active` allows, so a reply that must quote a raw
 timestamp cannot loop, and any read error allows (fail open), as the
 commands-block hook does for a missing transcript.
 
@@ -25,7 +28,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,16 +40,21 @@ from require_probed_operator_commands import turn_texts  # noqa: E402
 
 ISSUE = "harmonic-forge#1951"
 
+#: A UTC label followed by a nonzero offset (`UTC+05:00`) is another zone.
+_NO_OFFSET = r"(?!\s*[+-]\d)"
 ISO_RE = re.compile(
-    r"(?P<date>\d{4}-\d{2}-\d{2})[T ](?P<hm>\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?"
-    r"\s*(?:Z|\+00:00|UTC|GMT)\b")
+    r"(?P<date>\d{4}-\d{2}-\d{2})[Tt ](?P<hm>\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?"
+    r"\s*(?:[Zz]|\+00:00|\(?(?:UTC|GMT)\)?" + _NO_OFFSET + r")(?![\w+])")
 BARE_RE = re.compile(r"(?<![\d:])(?P<h>\d{1,2}):(?P<m>\d{2})(?::\d{2})?Z\b")
 LABELLED_RE = re.compile(
     r"(?<![\d:])(?P<h>\d{1,2})(?:(?::(?P<m>\d{2})(?::\d{2})?\s*(?P<ap1>(?i:AM|PM))?)"
-    r"|\s*(?P<ap2>(?i:AM|PM)))\s*(?:UTC|GMT)\b")
-FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+    r"|\s*(?P<ap2>(?i:AM|PM)))\s*\(?(?:UTC|GMT)\)?" + _NO_OFFSET + r"(?![\w+])")
+#: The label first: `UTC 16:09`.
+LABEL_FIRST_RE = re.compile(
+    r"\b(?:UTC|GMT)" + _NO_OFFSET + r"\s+(?P<h>\d{1,2}):(?P<m>\d{2})(?::\d{2})?\b")
+#: A fence opens with at most three spaces of indent, inside any blockquote depth.
+FENCE_RE = re.compile(r"^(?: {0,3}> ?)* {0,3}(`{3,}|~{3,})")
 INLINE_RE = re.compile(r"(`+)[^\n]*?\1")
-ABBREV_RE = re.compile(r"\s(\S+) \(\d{2}:\d{2}Z\)$")
 
 
 def strip_code(text: str) -> str:
@@ -59,7 +67,8 @@ def strip_code(text: str) -> str:
             out.append("")
             continue
         if fence is not None:
-            if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+            bare = line.strip().lstrip(">").strip()
+            if bare.startswith(fence) and not bare.strip(fence[0]):
                 fence = None
             out.append("")
             continue
@@ -67,10 +76,25 @@ def strip_code(text: str) -> str:
     return "\n".join(out)
 
 
-def _today_at(hour: int, minute: int, now: datetime) -> datetime | None:
+def _nearest_at(hour: int, minute: int, now: datetime) -> datetime | None:
+    """The instant with this UTC clock time nearest `now` (yesterday, today or
+    tomorrow). Used only for the local time the refusal shows."""
     if hour > 23 or minute > 59:
         return None
-    return now.astimezone(timezone.utc).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    today = now.astimezone(timezone.utc).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return min((today + timedelta(days=d) for d in (-1, 0, 1)), key=lambda c: abs(c - now))
+
+
+def zone_abbreviations(now: datetime) -> set[str] | None:
+    """Every abbreviation the configured zone uses this year (PST and PDT for
+    the default), or None when the zone setting cannot be read."""
+    try:
+        zone, _ = instance.timezone()
+    except ValueError:
+        return None
+    year = now.year
+    return {datetime(year, month, 1, 12, tzinfo=timezone.utc).astimezone(zone).tzname()
+            for month in (1, 7)} - {None}
 
 
 def _instant(form: str, match: re.Match, now: datetime) -> datetime | None:
@@ -81,23 +105,31 @@ def _instant(form: str, match: re.Match, now: datetime) -> datetime | None:
             return None
     hour, minute = int(match["h"]), int(match["m"] or 0)
     if form == "labelled":
-        meridiem = (match["ap1"] or match["ap2"] or "").upper()
+        groups = match.groupdict()
+        meridiem = (groups.get("ap1") or groups.get("ap2") or "").upper()
         if meridiem:
             if not 1 <= hour <= 12:
                 return None
             hour = hour % 12 + (12 if meridiem == "PM" else 0)
-    return _today_at(hour, minute, now)
+    return _nearest_at(hour, minute, now)
 
 
 def find_bare_utc(text: str, now: datetime | None = None) -> list[tuple[str, str]]:
     """(the match as written, its local rendering) for each UTC time on a line
     that does not also carry the local abbreviation for that instant."""
     now = now or datetime.now(timezone.utc)
+    abbrevs = zone_abbreviations(now)
+    if not abbrevs:
+        return []
+    exempt = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(a) for a in sorted(abbrevs)) + r")(?!\w)")
     found = []
     for line in strip_code(text).split("\n"):
         masked = line
         hits = []
-        for form, pattern in (("iso", ISO_RE), ("bare", BARE_RE), ("labelled", LABELLED_RE)):
+        if exempt.search(line):
+            continue
+        for form, pattern in (("iso", ISO_RE), ("bare", BARE_RE), ("labelled", LABELLED_RE),
+                              ("labelled", LABEL_FIRST_RE)):
             for match in pattern.finditer(masked):
                 hits.append((form, match))
             masked = pattern.sub(lambda m: " " * len(m.group(0)), masked)
@@ -105,24 +137,21 @@ def find_bare_utc(text: str, now: datetime | None = None) -> list[tuple[str, str
             instant = _instant(form, match, now)
             if instant is None:
                 continue
-            shown = instance.local_time(instant, now=now)
-            abbrev = ABBREV_RE.search(shown)
-            if abbrev and re.search(rf"(?<!\w){re.escape(abbrev.group(1))}(?!\w)", line):
-                continue
-            found.append((match.group(0), shown))
+            found.append((match.group(0), instance.local_time(instant, now=now)))
     return found
 
 
 def decide(payload: dict, now: datetime | None = None) -> tuple[str, str]:
     if payload.get("stop_hook_active"):
         return "allow", ""
-    transcript = payload.get("transcript_path") or ""
-    if not transcript:
-        return "allow", ""
-    texts = turn_texts(transcript)
-    if not texts:
-        return "allow", ""
-    found = find_bare_utc(texts[-1], now)
+    final = payload.get("last_assistant_message")
+    if not isinstance(final, str) or not final.strip():
+        transcript = payload.get("transcript_path") or ""
+        texts = turn_texts(transcript) if transcript else []
+        if not texts:
+            return "allow", ""
+        final = texts[-1]
+    found = find_bare_utc(final, now)
     if not found:
         return "allow", ""
     lines = [f"UTC time shown without local time ({ISSUE}):"]

@@ -101,6 +101,51 @@ class Matching(Base):
         self.assertEqual(self.found("at 27:99Z"), [])
 
 
+class PassOneFixes(Base):
+    """Preclose pass 1 (harmonic-forge#1951 sticky-wicket PATCH, comment 7726180695)."""
+
+    def test_a_dst_receipt_paired_with_pdt_passes_on_the_day_before(self):
+        before = datetime(2026, 3, 7, 20, 0, tzinfo=timezone.utc)
+        self.assertEqual(hook.find_bare_utc("until Sun Mar 8 4:00 PM PDT (23:00Z)", before), [])
+
+    def test_a_dst_receipt_across_the_utc_date_rollover_passes(self):
+        late = datetime(2026, 3, 8, 23, 30, tzinfo=timezone.utc)
+        self.assertEqual(hook.find_bare_utc("until 5:30 PM PDT (00:30Z)", late), [])
+
+    def test_an_evening_bare_time_is_shown_on_its_own_day(self):
+        evening = datetime(2026, 12, 15, 2, 0, tzinfo=timezone.utc)
+        self.assertEqual(hook.find_bare_utc("The CI run finished at 16:09Z.", evening),
+                         [("16:09Z", "8:09 AM PST (16:09Z)")])
+
+    def test_an_unreadable_zone_setting_allows(self):
+        with mock.patch.object(hook.instance, "timezone", side_effect=ValueError("bad zone")):
+            self.assertEqual(self.decide("FORCE usable until 8:09 AM PST (16:09Z)")[0], "allow")
+            self.assertEqual(self.decide("until 2026-12-15T16:09:52Z")[0], "allow")
+
+    def test_the_payloads_final_message_is_read_when_the_transcript_lacks_it(self):
+        path = self.transcript("earlier: all clear")
+        payload = {"transcript_path": path,
+                   "last_assistant_message": "until 2026-12-15T16:09:52Z"}
+        self.assertEqual(hook.decide(payload, now=NOW)[0], "block")
+
+    def test_a_label_before_or_around_the_time_matches(self):
+        self.assertEqual([m for m, _ in self.found("ends UTC 16:09")], ["UTC 16:09"])
+        self.assertEqual([m for m, _ in self.found("ends 16:09 (UTC)")], ["16:09 (UTC)"])
+
+    def test_a_utc_label_with_a_nonzero_offset_is_another_zone(self):
+        self.assertEqual(self.found("until 16:09 UTC+05:00"), [])
+
+    def test_a_lowercase_rfc3339_time_matches(self):
+        self.assertEqual(len(self.found("until 2026-12-15t16:09:52z")), 1)
+
+    def test_an_indented_tilde_line_is_not_a_fence(self):
+        text = "    ~~~ ordinary indented line\n\nExpires at 16:09Z."
+        self.assertEqual([m for m, _ in self.found(text)], ["16:09Z"])
+
+    def test_a_fence_inside_a_blockquote_is_code(self):
+        self.assertEqual(self.found("> ```\n> Expires at 16:09Z.\n> ```"), [])
+
+
 class Guards(Base):
     def test_a_second_stop_with_stop_hook_active_true_is_allowed(self):
         self.assertEqual(self.decide("until 2026-12-15T16:09:52Z", stop_hook_active=True)[0],

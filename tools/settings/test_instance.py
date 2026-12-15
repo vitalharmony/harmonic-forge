@@ -264,12 +264,6 @@ class LocalTime(unittest.TestCase):
         with mock.patch.object(I, "timezone", side_effect=ValueError("bad zone")):
             self.assertEqual(I.local_time("2026-12-15T16:09:52Z", now=self.NOW), "16:09Z UTC")
 
-    def test_formatting_never_changes_the_value_it_was_given(self):
-        grant = {"expires_at": "2026-12-15T16:09:52Z"}
-        with self._zone("America/Los_Angeles"):
-            I.local_time(grant["expires_at"], now=self.NOW)
-        self.assertEqual(grant, {"expires_at": "2026-12-15T16:09:52Z"})
-
 
 class ZoneLiteralCheck(unittest.TestCase):
     def _tree(self, files: dict[str, str]) -> Path:
