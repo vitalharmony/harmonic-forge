@@ -188,11 +188,65 @@ def imc_refusal(repo: str, issue: int, what: str) -> None:
             f"{what}. This is an IMC stop: end the turn with the decision the operator owes.")
 
 
+class ProbeStop(Exception):
+    """harmonic-forge#1938: a `--force-probe` run reached its mode's first
+    write, grant consume or panel print. Every refusal before it was real.
+    `handover` is False on a path whose real call takes no grant, so no FORCE
+    line is handed over for it (pass-1 P1-2)."""
+
+    def __init__(self, message: str, handover: bool = True):
+        super().__init__(message)
+        self.handover = handover
+
+
+# What `--force-probe` checks of the grant's own binding to the head, per mode
+# (sticky-wicket PATCH, issue comment 7720741851). Whether the FORCE line
+# records at all is the hook's question, answered by the Stop hook's dry run of
+# every operator-directive FORCE line (harmonic-forge#1639), never here.
+_PROBE_BINDING = {"plain": "its binding to this head was checked",
+                  "cluster": "its binding to this head was checked",
+                  "reforge": "its binding to the head the line types is not checked",
+                  "rebase": "its binding to the head the line types is not checked"}
+
+
+_PROBING = False
+
+
+def set_force_probe(on: bool) -> None:
+    """`main()` sets this for one run and resets it in a `finally`."""
+    global _PROBING
+    _PROBING = bool(on)
+
+
+def probing() -> bool:
+    return _PROBING
+
+
 def require_force_grant(repo: str, issue: int, head_sha: str, mode: str = "plain") -> dict:
     """harmonic-forge#1169 AC3: a plain --force needs the operator's usable FORCE
     grant for exactly this head. Called only after `imc_refusal`, so a grant
     can never reach past an IMC receipt, and never for --reforge or
-    --cluster-verdict, which take no grant."""
+    --cluster-verdict, which take no grant.
+
+    Under `--force-probe` (harmonic-forge#1938) the grant does not exist yet:
+    a stub stands in, and no grant is read. A plain grant binds the receipt's
+    covered head (`preclose_passes.force_head`), so the probe refuses as the
+    FORCE hook and the forced call would when there is none or it is not this
+    head (pass-1 P1-1)."""
+    if _PROBING:
+        if mode == "plain":
+            covered = preclose_passes.force_head(find_receipt(repo, issue))
+            if not covered:
+                raise SystemExit(
+                    f"preclose-check: force-probe: a FORCE line for {repo}#{issue} would be "
+                    "refused: it has no preclose receipt, so there is no head to bind the force "
+                    "to (harmonic-forge#1938).")
+            if covered != head_sha:
+                raise SystemExit(
+                    f"preclose-check: force-probe: a plain FORCE grant for {repo}#{issue} would "
+                    f"cover {covered[:12]}, not {head_sha[:12]}: the head moved after the "
+                    "receipt (harmonic-forge#1938).")
+        return {"key": None, "granted_at": None, "mode": mode, "probe": True}
     import force_grant  # noqa: PLC0415
     try:
         return force_grant.require(repo, issue, head_sha, mode=mode)
@@ -205,6 +259,11 @@ def reserve_force_grant(repo: str, issue: int, head_sha: str, mode: str = "plain
     """Spend the grant BEFORE anything is recorded (F1169 sticky-wicket after
     pass 2): a refused spend writes no forced pass. A crash after this costs
     one retyped FORCE line, the fail-closed trade."""
+    if _PROBING:
+        # The probe stands in for the consume only, never for a check the real
+        # path runs before it (sticky-wicket PATCH, issue comment 7722111743).
+        require_force_grant(repo, issue, head_sha, mode)
+        raise ProbeStop(f"would consume the FORCE {mode} grant here")
     import force_grant  # noqa: PLC0415
     grant = require_force_grant(repo, issue, head_sha, mode)
     try:
@@ -1329,6 +1388,9 @@ def plan(args: argparse.Namespace) -> int:
     enrollment, new_event = preclose_enrollment.decide(
         enrollment_file, receipt_dir(), repo, args.issue, getattr(args, "arm", None) or "auto",
         getattr(args, "re_enroll", None), str(getattr(args, "arm_reason", None) or "").strip(), head_sha)
+    if _PROBING:
+        # harmonic-forge#1938: `decide` writes nothing; the panel print is the stop.
+        raise ProbeStop(f"plan would print a {size}-refuter panel here")
 
     print(f"preclose-check plan for {repo}#{args.issue}")
     print(f"  diff:     {args.base}...{args.head} @ {head_sha[:12]} ({len(files)} files)")
@@ -2082,7 +2144,42 @@ def main() -> None:
                         help="Plan against the committed diff even with uncommitted changes present.")
     parser.add_argument("--allow-repo-mismatch", action="store_true",
                         help="Permit --repo to differ from this checkout's origin remote.")
+    parser.add_argument("--force-probe", action="store_true",
+                        help="With --force or --rebase-verdict: run the call's own checks and stop "
+                             "at its first write, grant consume or panel print, so every refusal "
+                             "a FORCE line would meet shows before it is handed over. Writes "
+                             "nothing but the per-issue lock file (harmonic-forge#1938).")
     args = parser.parse_args()
+    if args.force_probe:
+        if args.gate or args.post_verdict:
+            parser.error("--force-probe does not apply to --gate or --post-verdict: they take no "
+                         "FORCE grant and they write (harmonic-forge#1938)")
+        if not (args.force or args.rebase_verdict):
+            parser.error("--force-probe needs --force or --rebase-verdict: it probes the call a "
+                         "FORCE line would authorize (harmonic-forge#1938)")
+    set_force_probe(args.force_probe)
+    try:
+        _dispatch(parser, args)
+    except ProbeStop as stop:
+        mode = _probe_mode(args)
+        tail = (f"; preclose_check would accept the forced call, and {_PROBE_BINDING[mode]}. "
+                "Whether the FORCE line records is checked by its operator-directive dry run "
+                "(harmonic-forge#1639)") if stop.handover else ""
+        print(f"preclose-check: force-probe: {args.repo}#{args.issue} {mode}: {stop}{tail}")
+        _finish(0)
+    finally:
+        set_force_probe(False)
+
+
+def _probe_mode(args: argparse.Namespace) -> str:
+    if args.rebase_verdict:
+        return "rebase"
+    if args.cluster_verdict:
+        return "cluster"
+    return "reforge" if args.reforge else "plain"
+
+
+def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     _caller_path.resolve_args(args, 'findings', 'envelope', 'brief')  # harmonic-forge#1117 AC2, #1756
     # harmonic-forge#1076: the preflight receipt is recorded (or required) only
     # once main()'s own argument validation has passed, just before dispatch, so
@@ -2574,6 +2671,9 @@ def rebase_verdict(args: argparse.Namespace) -> int:
         # Operator D13 (preclose review 2 P3): any other call that read this
         # head or this resolution diff and was not all-confirmed blocks too.
         what = _ledger_finding(repo, args.issue, resolved, head_sha)
+    if what and _PROBING:
+        # harmonic-forge#1938: the real refusal text, with no sticky record.
+        raise SystemExit(REBASE_FINDING.format(what=what))
     if what:
         _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id,
                                resolved["resolution_diff_sha256"], entry.get("sha"))
@@ -2595,6 +2695,9 @@ def rebase_verdict(args: argparse.Namespace) -> int:
     if hostile:
         grant = reserve_force_grant(repo, args.issue, head_sha, "rebase")
         fields["rebase_verdict"]["grant"] = grant.get("comment_url")
+    if _PROBING:
+        raise ProbeStop("no FORCE line needed: a good-faith rebase verdict takes no grant",
+                        handover=False)
     try:
         path = write_receipt(repo, args.issue, preclose_passes.reviewed_head(prior),
                              (prior or {}).get("refuters", 0),
