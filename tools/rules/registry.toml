@@ -59,7 +59,7 @@ id = "R-0001"
 file = "rules/universal-agent.md"
 anchor = "service-lifecycle-git"
 statement = "All restarts, commits, version bumps and pushes route through the project's single designated service-lifecycle path; no agent manually runs git add/commit/push or starts/stops dev servers as a substitute."
-text_sha = "f4cea2a44831d3db"
+text_sha = "4bec773378ab0268"
 hooks = []
 
 [[rule]]
@@ -1151,7 +1151,7 @@ id = "R-0134"
 file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "A designated disposable test identity's own auth token is sanctioned live-execution proof for a TC whose criterion is backend behavior behind an auth gate, and never extends to the login flow itself or a real credential."
-text_sha = "62c7cdfab877bff5"
+text_sha = "d2b01c9a50036b4c"
 hooks = []
 
 [[rule]]
@@ -1167,7 +1167,7 @@ id = "R-0136"
 file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "Lane 3's style/refactor pass is report-only; it identifies violations and never fixes them, even trivial ones."
-text_sha = "ea32131326545f71"
+text_sha = "fce03a4ee7fcf872"
 hooks = []
 
 [[rule]]
@@ -1207,7 +1207,7 @@ id = "R-0141"
 file = "3-lane-protocol.md"
 anchor = "Lanes are roles, not fixed tools"
 statement = "The protocol's requirements (independent-eyes gating, no lane closes/merges on its own [two named exceptions: R-0351 and R-0415], HITL-gate language) are tool-agnostic and apply identically regardless of which tool fills a lane."
-text_sha = "e599dcd94f71910f"
+text_sha = "3b2dd0e37cc9f5c3"
 hooks = []
 excepted_by = ["R-0351", "R-0415"]
 
@@ -1223,8 +1223,8 @@ hooks = []
 id = "R-0143"
 file = "3-lane-protocol.md"
 anchor = "Lane 1 — Blueprint"
-statement = "Lane 1 maps required changes against the project's CLAUDE.md/.windsurfrules."
-text_sha = "cac79230326cb4f5"
+statement = "Lane 1 maps required changes against the project's CLAUDE.md/AGENTS.md and .claude/rules/."
+text_sha = "127ae521235aeaf2"
 hooks = []
 
 [[rule]]
@@ -1487,7 +1487,7 @@ id = "R-0175"
 file = "3-lane-protocol.md"
 anchor = "Lane 3 — Control Gate"
 statement = "Lane 3's post-pass style/refactor review is report-only — it identifies violations and never fixes them, even trivial ones."
-text_sha = "6aeb95726b5c41ed"
+text_sha = "e77baae76616b577"
 hooks = []
 
 [[rule]]
@@ -1991,7 +1991,7 @@ id = "R-0235"
 file = "3-lane-protocol.md"
 anchor = "Escalation"
 statement = "Any lane escalates to the Tech Lead rather than guessing, looping, or silently narrowing scope; repeated tool/command failures three times for the same underlying reason escalate the same way as failed fix attempts."
-text_sha = "8116cdd72f760c28"
+text_sha = "028cf4db846c5056"
 hooks = []
 
 [[rule]]
