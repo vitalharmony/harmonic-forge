@@ -47,6 +47,9 @@ class PrecheckWiringTests(unittest.TestCase):
         "python3 tools/rules/hardcode_scan.py --check",
         "python3 tools/rules/check_gh_recognizers.py",
         "python3 tools/registry/contracts.py --check",
+        # harmonic-forge#1950: the generated-docs gates.
+        "mise run docs-check",
+        "python3 tools/docs/check_doc_refs.py",
     )
 
     def setUp(self):
@@ -69,7 +72,7 @@ class PrecheckWiringTests(unittest.TestCase):
         run = self.tasks["precheck"]["run"]
         for step in self.STEPS:
             line = next(line for line in run.splitlines() if step in line)
-            name = step.split("/")[-1]
+            name = step.split("/")[-1].removeprefix("mise run ")
             self.assertIn(f"[PRECHECK] FAILED: {name}; the full check did not run", line)
 
 

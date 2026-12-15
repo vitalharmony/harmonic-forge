@@ -1,0 +1,103 @@
+"""Tests for the model-free doc existence check (harmonic-forge#1950 AC4).
+
+Each test builds a small checkout and names one kind of thing that does not
+exist, so each check has a test that fails when that check is removed.
+"""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import check_doc_refs  # noqa: E402
+
+REGISTRY = '[[rule]]\nid = "R-0001"\nfile = "rules/a.md"\nstatement = "s"\n'
+MISE = '[tasks.check]\nrun = "true"\n[tasks.ci-check]\nrun = "true"\n'
+SYNC = 'parser.add_argument("--pull")\nparser.add_argument("--project")\n'
+
+
+class CheckDocRefsTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        for rel, text in (("tools/rules/registry.toml", REGISTRY), ("mise.toml", MISE),
+                          ("sync_rules.py", SYNC), ("rules/a.md", "a\n"),
+                          ("skills/afk/SKILL.md", "---\nname: afk\n---\n"),
+                          ("agents/sticky-wicket.md", "---\nname: sticky-wicket\n---\n"),
+                          ("scripts/git_commit.py", "\n")):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def misses(self, text: str, rel: str = "README.md") -> list[str]:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return check_doc_refs.check(self.root)
+
+    def test_a_doc_naming_only_real_things_is_clean(self):
+        self.assertEqual(self.misses(
+            "R-0001 in [`a.md`](rules/a.md) and `rules/a.md:3`; see skills/afk/ and\n"
+            "agents/sticky-wicket.md. Run `mise run ci-check` and\n"
+            "`python3 ~/harmonic-forge/sync_rules.py --project . --pull`. A slash\n"
+            "command `/no-such-skill` and a pattern `rules/*.md` are not paths.\n"), [])
+
+    def test_issue_case_3_names_both_the_rule_and_the_path(self):
+        misses = self.misses("Cites R-9999 and `tools/no_such_file.py`.\n")
+        self.assertTrue(any("README.md:1" in m and "R-9999" in m for m in misses), misses)
+        self.assertTrue(any("README.md:1" in m and "tools/no_such_file.py" in m
+                            for m in misses), misses)
+
+    def test_an_unknown_rule_id_is_a_miss(self):
+        self.assertEqual(self.misses("Cites R-9999.\n"),
+                         ["README.md:1: rule R-9999 is not in tools/rules/registry.toml"])
+
+    def test_a_nonexistent_backticked_path_is_a_miss(self):
+        self.assertEqual(self.misses("See `rules/no-such.md`.\n"),
+                         ["README.md:1: path rules/no-such.md does not exist"])
+
+    def test_a_nonexistent_link_target_is_a_miss(self):
+        self.assertEqual(self.misses("See [here](docs/no-such.md#x).\n"),
+                         ["README.md:1: link target docs/no-such.md#x does not exist"])
+
+    def test_an_unknown_mise_task_is_a_miss(self):
+        self.assertEqual(self.misses("Run mise run no-such-task first.\n"),
+                         ["README.md:1: mise task no-such-task is not in mise.toml"])
+
+    def test_an_unknown_script_flag_is_a_miss(self):
+        self.assertEqual(self.misses("python3 sync_rules.py --no-such-flag\n"),
+                         ["README.md:1: sync_rules.py has no flag --no-such-flag"])
+
+    def test_an_unknown_skill_or_agent_in_prose_is_a_miss(self):
+        self.assertEqual(self.misses("Opt into skills/no-such-skill/ or agents/no-such.md.\n"), [
+            "README.md:1: skill skills/no-such-skill/ does not exist",
+            "README.md:1: agent agents/no-such.md does not exist"])
+
+    def test_an_hrse_path_passes_in_an_excluded_doc_and_fails_in_readme(self):
+        hrse = "HRSE2 posts with `scripts/l1_post.py`.\n"
+        self.assertEqual(self.misses(hrse, "docs/onboarding-kyle.md"), [])
+        self.assertEqual(self.misses(hrse, "README.md"),
+                         ["README.md:1: path scripts/l1_post.py does not exist"])
+
+    def test_scope_is_the_adopter_docs(self):
+        for rel in ("README.md", "CONTRIBUTING.md", "harmonic-forge.md",
+                    "docs/agent-foundation.md", "docs/reference/x.md", "tools/gh/README.md",
+                    "docs/decisions/ADR-001.md", "docs/CONTRACTS.md", "docs/operator-diffs.md",
+                    "docs/reference/rules.md"):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x\n")
+        scoped = {str(p.relative_to(self.root)) for p in check_doc_refs.scope_files(self.root)}
+        self.assertEqual(scoped, {"README.md", "CONTRIBUTING.md", "harmonic-forge.md",
+                                  "docs/agent-foundation.md", "docs/reference/x.md",
+                                  "tools/gh/README.md"})
+
+
+if __name__ == "__main__":
+    unittest.main()

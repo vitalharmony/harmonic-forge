@@ -530,7 +530,12 @@ class LiveManifestTests(unittest.TestCase):
             # harmonic-forge#1058: hrse's CI-rendered visual baselines.
             "rebase_visual_baselines": {"glob": "frontend/e2e/visual/*-snapshots/*.png",
                                         "workflow": "update-visual-baselines.yml",
-                                        "fetch_task": "visual-baselines-fetch --run {run_id}"}}}
+                                        "fetch_task": "visual-baselines-fetch --run {run_id}"}},
+            # harmonic-forge#1950: forge's generated reference files.
+            "harmonic-forge": {
+                "rebase_regenerate": {f"docs/reference/{name}.md": "docs-generate" for name in (
+                    "adrs", "agents-and-skills", "hooks", "repos", "rules", "tasks", "tools-gh")},
+                "rebase_provision_task": "rebase-provision"}}
         # harmonic-forge#806: kenekted-docs' checkout basename is `docs`; the lane launchers
         # derive worktrees from that basename, so it keeps the default template.
         worktree: dict[str, dict[str, str]] = {}

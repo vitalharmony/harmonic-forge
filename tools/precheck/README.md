@@ -83,7 +83,7 @@ python3 tools/precheck/never_refuse_sample.py derive [--root ~/.claude/projects]
    roots, `/tmp/claude-<uid>/<project-dir>` and
    `$HOME/.cache/claude-tmp/claude-<uid>/<project-dir>` (harmonic-forge#1655)
    (exact strings), runs
-   `tools/memory/secret_scan.findings()` unchanged, and drops the string on any
+   `findings()` in `tools/memory/secret_scan.py` unchanged, and drops the string on any
    hit. The stored command is the original string.
 6. **Ordinary classifier**, a recognizer of literal shapes, not an
    interpreter (harmonic-forge#1289 epoch-2 REFORGE): nothing computes a shell
@@ -92,7 +92,7 @@ python3 tools/precheck/never_refuse_sample.py derive [--root ~/.claude/projects]
    unquoted-delimiter heredoc in a string holding `$(` or whose body holds a
    backtick, a `$` or a backslash (an unquoted body must be literal text,
    epoch-3 PATCH), and `<<<WORD`. Then
-   every simple command from `tools/hooks/shell_parse.simple_commands()` must
+   every simple command from `simple_commands()` in `tools/hooks/shell_parse.py` must
    match one row: a READ program or git/gh read under its option allowlist;
    a SCRATCH_WRITE program whose every operand is a scratch target; `mktemp`
    under its own option row; or a probe, exactly

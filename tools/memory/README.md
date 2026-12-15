@@ -26,7 +26,7 @@ So the wiring is split:
 | runner | store | flag |
 |---|---|---|
 | `mise run check` (harmonic-forge) | `testdata/clean/` | `--gate` |
-| `mise run hygiene` (hrse) | live store | none (report-only) |
+| hrse's `hygiene` mise task | live store | none (report-only) |
 | SessionStart hook | live store | none (report-only) |
 
 `testdata/conventions/` is a synthetic fixture the tests use to pin exact

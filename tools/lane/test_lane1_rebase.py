@@ -1703,7 +1703,9 @@ class RegenerateConfigTests(unittest.TestCase):
                 self.assertEqual(provision, "worktree-provision")
 
     def test_a_project_declaring_nothing_yields_nothing(self):
-        self.assertEqual(self.config_for("https://github.com/vitalharmony/harmonic-forge.git"), ({}, None))
+        # harmonic-forge#1950: forge now declares its docs/reference files, so
+        # the project declaring nothing is cymagraph-infra.
+        self.assertEqual(self.config_for("https://github.com/vitalharmony/cymagraph-infra.git"), ({}, None))
 
 
 if __name__ == "__main__":

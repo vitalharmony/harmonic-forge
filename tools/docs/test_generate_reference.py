@@ -1,0 +1,222 @@
+"""Tests for the generated reference blocks and their gates (harmonic-forge#1950).
+
+Issue test cases 1, 2 and 4, plus AC3's drift places, AC5's manifest entry and
+AC1's determinism (identical output with `HOME` pointed at an empty
+directory).
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FORGE_ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(FORGE_ROOT / "tools" / "onboard"))
+import generate_reference as gen  # noqa: E402
+import manifest  # noqa: E402
+import sync_rules  # noqa: E402
+
+GENERATOR = HERE / "generate_reference.py"
+BLOCK = re.compile(r"<!-- generated:([a-z-]+) -->\n.*?<!-- /generated -->", re.S)
+
+#: The generator's sources and targets, which is all docs-check reads.
+CHECKOUT_PATHS = ("sync_rules.py", "mise.toml", "projects.toml", "README.md",
+                  "harmonic-forge.md", ".claude/settings.json", "agents", "skills", "rules",
+                  "docs/reference", "docs/decisions", "tools/docs", "tools/onboard",
+                  "tools/rules/registry.toml", "tools/lane/lane_hooks.json",
+                  "tools/lane/lane_hooks.operator.json")
+
+#: AC3: each drift place in the issue's table, pinned by (file, phrase). None
+#: may appear outside a generated block.
+DRIFT_PHRASES = (
+    ("README.md", "Seven universal directive files"),          # row 1
+    ("README.md", "# 7 universal directive files"),            # row 1, the tree
+    ("README.md", "Four universal subagents"),                 # row 2
+    ("README.md", "# 4 project-agnostic subagents"),           # row 2, the tree
+    ("README.md", ".windsurfrules"),                           # row 3
+    ("README.md", "| Hook | Stops |"),                         # row 4
+    ("tools/gh/README.md", "Two `gh`-CLI wrappers"),           # row 5
+    ("harmonic-forge.md", "Clones (or pulls)"),                # row 6
+    ("harmonic-forge.md", "| Project | Repo | Status | Primary Stack |"),  # row 7
+    ("README.md", "# verification gate"),                      # row 8
+)
+
+
+def copy_checkout(dest: Path) -> None:
+    """The files the generator and docs-check read, copied under `dest`."""
+    ignore = shutil.ignore_patterns("__pycache__", ".pytest_cache")
+    for rel in CHECKOUT_PATHS:
+        src, out = FORGE_ROOT / rel, dest / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, out, ignore=ignore)
+        else:
+            shutil.copy2(src, out)
+    (dest / "tools" / "gh").mkdir(parents=True)
+    for src in (FORGE_ROOT / "tools" / "gh").glob("*.py"):
+        if not src.name.startswith("test_"):
+            shutil.copy2(src, dest / "tools" / "gh" / src.name)
+
+
+def copy_targets(dest: Path) -> None:
+    for rel in gen.TARGETS:
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(FORGE_ROOT / rel, dest / rel)
+
+
+def docs_check(cwd: Path) -> subprocess.CompletedProcess:
+    """mise.toml's own docs-check script, run in `cwd`."""
+    with (FORGE_ROOT / "mise.toml").open("rb") as fh:
+        script = tomllib.load(fh)["tasks"]["docs-check"]["run"]
+    return subprocess.run(["bash", "-c", script], cwd=cwd, capture_output=True, text=True)
+
+
+def outside_blocks(text: str) -> str:
+    return BLOCK.sub("", text)
+
+
+class ReplaceBlockTests(unittest.TestCase):
+    def test_body_is_replaced_between_the_markers(self):
+        text = "a\n<!-- generated:x -->\nold\n<!-- /generated -->\nb\n"
+        self.assertEqual(gen.replace_block(text, "x", "new", "f.md"),
+                         "a\n<!-- generated:x -->\nnew\n<!-- /generated -->\nb\n")
+
+    def test_missing_start_marker_exits_naming_file_and_block(self):
+        with self.assertRaises(SystemExit) as caught:
+            gen.replace_block("a\n<!-- /generated -->\n", "x", "new", "f.md")
+        self.assertIn("f.md", str(caught.exception.code))
+        self.assertIn("'x'", str(caught.exception.code))
+
+    def test_missing_end_marker_exits_naming_file_and_block(self):
+        with self.assertRaises(SystemExit) as caught:
+            gen.replace_block("<!-- generated:x -->\nold\n", "x", "new", "f.md")
+        self.assertIn("f.md", str(caught.exception.code))
+
+    def test_issue_case_1_a_removed_marker_fails_the_generator(self):
+        """Issue test case 1: the run exits non-zero naming the file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_targets(root)
+            target = root / "docs" / "reference" / "hooks.md"
+            target.write_text(target.read_text().replace("<!-- generated:hooks -->", ""))
+            proc = subprocess.run([sys.executable, str(GENERATOR), "--root", str(root)],
+                                  capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("docs/reference/hooks.md", proc.stderr)
+        self.assertIn("'hooks'", proc.stderr)
+
+
+class DocsCheckTests(unittest.TestCase):
+    def test_issue_case_2_a_registry_row_without_regenerating_is_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_checkout(root)
+            fresh = docs_check(root)
+            self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
+            with (root / "tools" / "rules" / "registry.toml").open("a") as fh:
+                fh.write('\n[[rule]]\nid = "R-4998"\nfile = "rules/universal-agent.md"\n'
+                         'anchor = "x"\nstatement = "A row added without regenerating."\n'
+                         'text_sha = "0000000000000000"\nhooks = []\n')
+            stale = docs_check(root)
+            untouched = (root / "docs" / "reference" / "rules.md").read_text()
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("stale: docs/reference/rules.md", stale.stdout)
+        self.assertNotIn("R-4998", untouched, "docs-check must never write the working tree")
+
+
+class DeterminismTests(unittest.TestCase):
+    def test_output_is_identical_with_home_empty_and_with_a_user_settings_file(self):
+        """AC1: no file outside the checkout is read, ~/.claude included."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            empty, user = tmp / "home-empty", tmp / "home-user"
+            empty.mkdir()
+            (user / ".claude").mkdir(parents=True)
+            (user / ".claude" / "settings.json").write_text(
+                '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", '
+                '"command": "python3 /x/tools/hooks/home_only_hook.py"}]}]}}')
+            outputs = []
+            for home in (empty, user):
+                root = tmp / f"root-{home.name}"
+                copy_targets(root)
+                env = dict(os.environ, HOME=str(home))
+                proc = subprocess.run([sys.executable, str(GENERATOR), "--root", str(root)],
+                                      capture_output=True, text=True, env=env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                outputs.append({rel: (root / rel).read_text() for rel in gen.TARGETS})
+        self.assertEqual(outputs[0], outputs[1])
+
+    def test_the_committed_render_is_fresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_targets(root)
+            gen.generate(root)
+            for rel in gen.TARGETS:
+                self.assertEqual((root / rel).read_text(), (FORGE_ROOT / rel).read_text(),
+                                 f"stale: {rel}")
+
+
+class DriftPlacesTests(unittest.TestCase):
+    def test_no_drift_phrase_survives_outside_a_generated_block(self):
+        for rel, phrase in DRIFT_PHRASES:
+            text = outside_blocks((FORGE_ROOT / rel).read_text(encoding="utf-8"))
+            self.assertNotIn(phrase, text, f"{rel} still hand-keeps {phrase!r}")
+
+    def test_issue_case_4_readme_names_the_real_counts(self):
+        readme = (FORGE_ROOT / "README.md").read_text(encoding="utf-8")
+        blocks = {m.group(1): m.group(0) for m in BLOCK.finditer(readme)}
+        self.assertIn(f"links {len(sync_rules.UNIVERSAL_RULE_FILES)} universal rule files",
+                      blocks["rule-files"])
+        for name in sync_rules.UNIVERSAL_RULE_FILES:
+            self.assertIn(name, blocks["rule-files"])
+        agents = sync_rules._universal_agent_files()
+        self.assertIn(f"{len(agents)} universal subagents", blocks["agents"])
+        for name in agents:
+            self.assertIn(f"(agents/{name})", blocks["agents"])
+
+    def test_drift_places_link_to_the_generated_reference(self):
+        readme = (FORGE_ROOT / "README.md").read_text(encoding="utf-8")
+        for link in ("docs/reference/hooks.md", "docs/reference/tasks.md",
+                     "rules/universal-agent.md"):
+            self.assertIn(f"]({link})", readme)
+        self.assertIn("](../../docs/reference/tools-gh.md)",
+                      (FORGE_ROOT / "tools" / "gh" / "README.md").read_text(encoding="utf-8"))
+        spec = (FORGE_ROOT / "harmonic-forge.md").read_text(encoding="utf-8")
+        self.assertIn("](docs/reference/repos.md)", spec)
+        self.assertIn("<!-- generated:sync-pull -->", spec)
+
+
+class ManifestTests(unittest.TestCase):
+    """AC5: forge's entry regenerates its reference files on a rebase conflict."""
+
+    def test_forge_declares_every_reference_file_and_both_tasks_exist(self):
+        forge = next(p for p in manifest.load(FORGE_ROOT / "projects.toml")
+                     if p.name == "harmonic-forge")
+        regen = forge.protocol.rebase_regenerate or {}
+        files = {f"docs/reference/{p.name}" for p in (FORGE_ROOT / "docs" / "reference").glob("*.md")}
+        self.assertEqual(set(regen), files)
+        with (FORGE_ROOT / "mise.toml").open("rb") as fh:
+            tasks = tomllib.load(fh)["tasks"]
+        for task in list(regen.values()) + [forge.protocol.rebase_provision_task]:
+            self.assertIn(str(task).split()[0], tasks, task)
+
+    def test_each_regenerated_file_is_generated_in_full(self):
+        """One block, and nothing outside it but the fixed title and note."""
+        for rel, blocks in gen.TARGETS.items():
+            if rel.startswith("docs/reference/"):
+                self.assertEqual(len(blocks), 1, rel)
+                text = (FORGE_ROOT / rel).read_text(encoding="utf-8")
+                self.assertEqual(len(BLOCK.findall(text)), 1, rel)
+                self.assertIn("Do not edit by hand", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
