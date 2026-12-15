@@ -38,6 +38,13 @@ TTL_SECONDS = 300
 STALE_FILE_SECONDS = 24 * 60 * 60
 #: AC3: one unchanged retry, matched by exact whole-string equality only.
 FLAKY_COMMANDS = ("mise run check", "mise run check-full")
+#: harmonic-forge#1750: a whole-line marker a failing tool prints as its last
+#: line when the refusal's fix is GitHub state this guard cannot see (a board
+#: field, a milestone). A failure whose output carries it as a whole line earns
+#: one identical rerun, the same bound as a flaky command's. Never read from
+#: the incoming command text.
+REMOTE_FIX_MARKER = ("[remote-state fix] The fix for this refusal is GitHub state the repeat "
+                     "guard cannot see; one unchanged rerun is allowed (harmonic-forge#1750).")
 STORE_ENV = "BLIND_REPEAT_DIR"
 #: harmonic-forge#1608 P1: total wall clock for one state_key, under the 5 s handler timeout.
 STATE_BUDGET_SECONDS = 3.5
@@ -152,6 +159,30 @@ def _first_failure_line(payload: dict) -> str:
     return ""
 
 
+def _declares_remote_fix(payload: dict) -> bool:
+    """harmonic-forge#1750: True only when the failure's output (the same two
+    candidates `_first_failure_line` reads) has a line equal to
+    `REMOTE_FIX_MARKER` after rstrip(); an indented echo, such as a diff
+    line, never counts. Stdout and stderr interleave and later output may
+    follow it, so any whole line counts; a substring never does.
+    Any fault reads as False (no rerun earned)."""
+    try:
+        response = payload.get("tool_response")
+        candidates = [payload.get("error"),
+                      response.get("stderr") if isinstance(response, dict) else response]
+        return any(isinstance(text, str)
+                   and any(line.rstrip() == REMOTE_FIX_MARKER for line in text.splitlines())
+                   for text in candidates)
+    except Exception:  # noqa: BLE001 - a fault grants nothing (AC5)
+        return False
+
+
+def _live(records: list[dict], now: float) -> list[dict]:
+    return [r for r in records
+            if isinstance(r, dict) and isinstance(r.get("t", 0), (int, float))
+            and now - r.get("t", 0) < TTL_SECONDS]
+
+
 def _read(path: Path) -> list[dict]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -178,13 +209,27 @@ def record(payload: dict, now: float | None = None) -> None:
     now = time.time() if now is None else now
     path = session_file(session)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # harmonic-forge#1750 pitch change 1: the rerun bound does not slide. A
+    # remote-fix failure earns its rerun only when no live record has this
+    # key, so an allowed rerun that fails again never re-arms another one
+    # when the first record expires.
+    # Preclose pass 1: every earlier remote grant in the session file counts,
+    # live or expired, so a rerun that fails after the first record's TTL (or
+    # a command that runs longer than the TTL) never re-arms another rerun.
+    # Preclose pass 2 (sticky-wicket PATCH): only a record that itself earned
+    # the rerun counts; an earlier unmarked failure of the key does not.
+    # Residual: a marked failure that expired unused still spends the key's
+    # rerun for the session (telling it apart would need new state, R-0381).
+    remote = _declares_remote_fix(payload) and not any(
+        isinstance(r, dict) and r.get("key") == key and r.get("remote") is True
+        for r in _read(path))
     # pass 1 survivor 3: one O_APPEND write per record, never a
     # read-modify-replace, so concurrent failures cannot overwrite each other.
     # Expired records are filtered at read time (refusal); a session's file is
     # removed by the stale-file prune below once the session has ended.
     line = json.dumps({"key": key, "ck": cheap_key(command, cwd), "t": now,
                        "line": _first_failure_line(payload),
-                       "flaky": command in FLAKY_COMMANDS}) + "\n"
+                       "flaky": command in FLAKY_COMMANDS, "remote": remote}) + "\n"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
         os.write(fd, line.encode("utf-8"))
@@ -208,9 +253,7 @@ def refusal(payload: dict, now: float | None = None) -> str | None:
     # harmonic-forge#1608 P1: the TTL filter and the cheap-key match run before
     # any git call; a record with no `ck` (written before #1608) never matches.
     ck = cheap_key(command, cwd)
-    live = [r for r in _read(session_file(session))
-            if isinstance(r, dict) and isinstance(r.get("t", 0), (int, float))
-            and now - r.get("t", 0) < TTL_SECONDS and r.get("ck") == ck]
+    live = [r for r in _live(_read(session_file(session)), now) if r.get("ck") == ck]
     if not live:
         return None
     key = state_key(command, cwd)
@@ -219,8 +262,11 @@ def refusal(payload: dict, now: float | None = None) -> str | None:
     hits = [r for r in live if r.get("key") == key]
     if not hits:
         return None
-    if command in FLAKY_COMMANDS and len(hits) < 2:
-        return None  # AC3: one unchanged retry of a declared flaky command
+    # AC3 (#1216): one unchanged retry of a declared flaky command; #1750: one
+    # of a failure that declared a GitHub-state fix. One rerun either way, never
+    # two: the bound is the single hit. `is True` so a malformed value grants nothing.
+    if len(hits) == 1 and (command in FLAKY_COMMANDS or hits[0].get("remote") is True):
+        return None
     last = hits[-1]
     ago = int(now - last.get("t", now))
     why = f": {last['line']}" if last.get("line") else ""

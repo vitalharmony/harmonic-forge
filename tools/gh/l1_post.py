@@ -69,6 +69,7 @@ except ImportError:
 # never blocks a real post over a heading-strictness nicety.
 sys.path.insert(0, str(PLATFORM_ROOT / "tools" / "hooks"))
 import check_receipt  # noqa: E402  (harmonic-forge#1134: reuse a same-SHA scratch receipt)
+from blind_repeat import REMOTE_FIX_MARKER  # noqa: E402  (harmonic-forge#1750)
 try:
     from batch_auth import REPO_PREFIXES as _REPO_PREFIXES
 except ImportError:
@@ -411,6 +412,18 @@ def fail(message: str) -> None:
     raise SystemExit(f"[l1-post] {message}")
 
 
+def fail_remote(message: str) -> None:
+    """harmonic-forge#1750: a refusal whose fix is GitHub state (a board field,
+    a milestone) ends with the blind-repeat guard's marker line, so one
+    unchanged rerun after the fix is allowed."""
+    fail(f"{message}\n{REMOTE_FIX_MARKER}")
+
+
+def _strip_remote_marker(text: str) -> str:
+    lines = text.splitlines()
+    return "\n".join(lines[:-1]) if lines and lines[-1] == REMOTE_FIX_MARKER else text
+
+
 def _collect(steps: list) -> list:
     """harmonic-forge#1017: run every fast-stage validator and refuse once.
 
@@ -430,8 +443,14 @@ def _collect(steps: list) -> list:
     if len(failures) == 1:
         raise failures[0]
     if failures:
-        fail(f"{len(failures)} problems:\n" + "\n".join(
-            f"{n}. {str(exc)[len('[l1-post] '):]}" for n, exc in enumerate(failures, 1)))
+        # harmonic-forge#1750: the combined refusal carries the remote-fix
+        # marker, once and last, only when every item carried it; each item's
+        # own marker line is stripped before numbering.
+        texts = [str(exc)[len('[l1-post] '):] for exc in failures]
+        remote = all(text.splitlines()[-1:] == [REMOTE_FIX_MARKER] for text in texts)
+        message = f"{len(failures)} problems:\n" + "\n".join(
+            f"{n}. {_strip_remote_marker(text)}" for n, text in enumerate(texts, 1))
+        fail(message + (f"\n{REMOTE_FIX_MARKER}" if remote else ""))
     return results
 
 
@@ -1899,7 +1918,7 @@ def validate_board_fields_set(repo: str, issue: int) -> None:
     if not missing:
         return
     flags = " ".join(f"--{name.lower()} <{name}>" for name in missing)
-    fail(
+    fail_remote(
         f"{repo}#{issue} has no board {', '.join(missing)} set on project {owner}#{number} -- "
         "required before a handoff can post (HRSE2's planning rules R-0268–R-0274, .claude/skills/lane1-gate/SKILL.md § Estimation and decomposition; hrse "
         "docs/BOARD-FIELDS.md; harmonic-forge#202's model-tier gate silently "
@@ -1957,7 +1976,7 @@ def validate_milestone_set(repo: str, issue: int) -> None:
     # unmilestoned issue at once, with no lazy-population grace period. The fix
     # command is named inline so that is a one-line unblock rather than a
     # surprise mid-handoff.
-    fail(
+    fail_remote(
         f"{repo}#{issue} has no milestone set -- required before a handoff can "
         f"post (harmonic-forge#283: the milestone is release membership, and "
         f"unset reads identically to 'deliberately in no release'). "
@@ -2008,7 +2027,10 @@ def validate_milestone_current(repo: str, issue: int, kind: str, ack: str | None
     current = current_release_milestone(titles)
     if milestone is not None and milestone == current:
         return
-    fail(
+    # harmonic-forge#1750 preclose pass 1: an unset milestone on a handoff also
+    # trips validate_milestone_set, and both fixes are GitHub state, so this
+    # refusal carries the marker too or _collect drops it from the pair.
+    (fail_remote if milestone is None else fail)(
         f"{repo}#{issue} is in milestone {milestone or '(none)'}, not the current "
         f"release ({current or 'none version-shaped'}) -- R-0404: a {kind} posts "
         f"only for current-release work, because the belt queues a lane whatever "
