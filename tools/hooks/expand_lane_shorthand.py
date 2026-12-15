@@ -1190,9 +1190,11 @@ def _authorize_resume(prompt, lane, dry_run=False):
                 f"one of {letters} (the letter picks the resume note).")
     if dry_run:
         return DryRun(True, f"RESUME: would resume {letter or 'this checkout'}.")
-    if not lane:
-        return "RESUME: resume note no-lane (the latest no-lane note); no belt."
     project = projects.get(letter)
+    if not lane:
+        # The letter picks the note in every lane (harmonic-forge#1949 reforge pass 1 #3).
+        mine = f" for {project.name}" if project else ""
+        return f"RESUME: resume note no-lane (the latest no-lane note{mine}); no belt."
     note = f"{project.name if project else 'this checkout'} Lane {lane}"
     return f"RESUME: resume note {note}; belt: run belt-and-suspenders per its skill."
 

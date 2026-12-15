@@ -249,20 +249,19 @@ The hook writes nothing. Its receipt names the resume note and carries no
 belt command, and this section is the only copy of the steps, run in order:
 
 1. Read `~/Harmonic_Projects/operator-memory/MEMORY.md` and the latest resume
-   note for this lane and repo (with no LANE, the latest no-lane note).
+   note for this lane and repo (with no LANE, the latest no-lane note for the
+   letter's repo, or the latest no-lane note when no letter is typed).
    Rebuild the task list from its current-state section, and re-verify every
    blocker live.
-2. (LANE set) Run belt-and-suspenders per its skill, unchanged: the receipt
-   adds no scope, and the plan sets the checkout's belt scope itself (D15a).
-   If the loop's `CronCreate` is
-   refused as already armed (harmonic-forge#1843), adopt the job id the
+2. (LANE set) Run belt-and-suspenders per its skill, unchanged. If the
+   loop's `CronCreate` is refused as already armed (harmonic-forge#1843), adopt the job id the
    refusal names, and never `CronDelete` it. The refusal's own advice to
    `CronDelete` and re-arm does not apply here: the job it names is this
    session's surviving loop. Make no Monitor call when the
    plan prints `plugin_monitor`. A `reaped` field is expected: `belt_plan.py`
    stops this session's earlier-conversation watcher (harmonic-forge#1844),
    and the Monitor call re-arms it.
-3. Run `python3 ~/harmonic-forge/tools/lane/orphan_reap.py` in the
+3. Run `python3 ~/harmonic-forge/tools/lane/orphan_reap.py --age-hours 0` in the
    background (R-0444) and report what it lists. Signal nothing: orphans are
    reported, never stopped (harmonic-forge#1181's REFORGE).
 4. Report one line each (items rebuilt, belt task id, loop job id adopted or
@@ -274,7 +273,7 @@ repo, is refused. The letter picks the resume note and nothing else, in every
 lane: it never reaches `belt_plan.py`. Lane 1 must name a letter, since Lane
 1 sessions split by repo; a bare `RESUME` there is refused with the letters
 listed. A letter that is not this checkout's repo is not refused: it reads
-the other repo's note, and the belt still scopes to this checkout.
+the other repo's note.
 <!-- /R-0472 -->
 
 ## `SCAN` — the operator allows one bounded gh scan

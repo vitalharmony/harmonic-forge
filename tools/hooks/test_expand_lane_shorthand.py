@@ -1174,6 +1174,12 @@ class ResumeMarker(unittest.TestCase):
         self.assertIn("no-lane", receipt)
         self.assertNotIn("belt_plan.py", receipt)
 
+    def test_no_lane_with_a_letter_names_that_repos_no_lane_note(self) -> None:
+        """Reforge pass 1 #3: the letter picks the note in every lane, no-lane included."""
+        receipt = self.resume("RESUME Z", lane=None)
+        self.assertIn("no-lane note for beta", receipt)
+        self.assertNotIn("belt_plan.py", receipt)
+
     def test_misplaced_or_quoted_resume_is_refused(self) -> None:
         for prompt in ("  RESUME Q", "> RESUME Q"):
             with self.subTest(prompt=prompt):
@@ -1207,7 +1213,8 @@ class ResumeMarker(unittest.TestCase):
 
     def test_the_reference_section_signals_nothing(self) -> None:
         section = self.section()
-        self.assertIn("orphan_reap.py", section)
+        # Reforge pass 1 #1/#2: the step lists a freshly orphaned belt too.
+        self.assertIn("orphan_reap.py --age-hours 0` in the", section)
         self.assertNotRegex(section, r"(?i)\b(kill|pkill|killall|SIGTERM|SIGKILL|TaskStop)\b")
         self.assertIn("Signal nothing", section)
 
