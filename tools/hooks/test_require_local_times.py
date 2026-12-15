@@ -138,12 +138,28 @@ class PassOneFixes(Base):
     def test_a_lowercase_rfc3339_time_matches(self):
         self.assertEqual(len(self.found("until 2026-12-15t16:09:52z")), 1)
 
-    def test_an_indented_tilde_line_is_not_a_fence(self):
+    def test_an_unclosed_indented_fence_hides_what_follows_by_design(self):
+        """Pass 2 sticky-wicket: allow-biased, a miss costs one nudge, a false
+        block repeats; pass 1's at-most-three-spaces rule is reverted."""
         text = "    ~~~ ordinary indented line\n\nExpires at 16:09Z."
-        self.assertEqual([m for m, _ in self.found(text)], ["16:09Z"])
+        self.assertEqual(self.found(text), [])
 
     def test_a_fence_inside_a_blockquote_is_code(self):
         self.assertEqual(self.found("> ```\n> Expires at 16:09Z.\n> ```"), [])
+
+    def test_a_fence_nested_in_a_list_item_is_code(self):
+        """Pass 2: a false block repeats on every retry, so code reads allow-biased."""
+        text = ("1. Check the grant:\n   - Run this:\n\n     ```\n"
+                "     force-grant: usable, expires 2026-12-15T16:09:52Z\n     ```\n\nDone.")
+        self.assertEqual(self.found(text), [])
+        self.assertEqual(self.found("10. Log:\n    ```\n    started 2026-12-15T16:09:52Z\n    ```"), [])
+
+    def test_an_indented_code_block_is_code(self):
+        self.assertEqual(self.found("Output:\n\n    expires 2026-12-15T16:09:52Z\n"), [])
+
+    def test_a_nested_blockquote_fence_closes_and_later_prose_is_scanned(self):
+        text = "> > ```\n> > code\n> > ```\n\nExpires at 2026-12-15T16:09:52Z."
+        self.assertEqual([m for m, _ in self.found(text)], ["2026-12-15T16:09:52Z"])
 
 
 class Guards(Base):

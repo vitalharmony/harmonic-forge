@@ -128,7 +128,8 @@ def local_time(moment: datetime | str, now: datetime | None = None) -> str:
     """How an operator-facing line shows a stored UTC instant (harmonic-forge#1951):
     the operator's local time with its zone abbreviation, then the UTC time, e.g.
     `8:09 AM PST (16:09Z)`. A day other than today (local) is prefixed, e.g.
-    `Tue Dec 15 8:09 AM PST (16:09Z)`. Stored values stay UTC; this only formats.
+    `Tue Dec 15 8:09 AM PST (16:09Z)`, and a day in another year also carries
+    its year (`Mon Dec 15 2025 ...`). Stored values stay UTC; this only formats.
 
     An unparseable or naive value is returned unchanged, as `str(value)`. It
     never raises: a bad `timezone` setting falls back to `16:09Z UTC`."""
@@ -141,7 +142,8 @@ def local_time(moment: datetime | str, now: datetime | None = None) -> str:
         return f"{utc:%H:%MZ} UTC"
     local = utc.astimezone(zone)
     today = (now or datetime.now(dt_timezone.utc)).astimezone(zone).date()
-    prefix = "" if local.date() == today else f"{local:%a %b} {local.day} "
+    prefix = ("" if local.date() == today else f"{local:%a %b} {local.day} "
+              + ("" if local.year == today.year else f"{local.year} "))
     return f"{prefix}{local.hour % 12 or 12}:{local:%M %p %Z} ({utc:%H:%MZ})"
 
 

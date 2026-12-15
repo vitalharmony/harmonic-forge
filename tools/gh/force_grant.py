@@ -349,7 +349,8 @@ def consume(key: str, expected_granted_at: str, head_sha: str, now: datetime | N
             raise GrantRefused(f"no FORCE grant exists for {key}")
         if grant.get("granted_at") != expected_granted_at:
             raise GrantRefused(f"the FORCE grant for {key} was replaced (granted "
-                               f"{grant.get('granted_at')}, not {expected_granted_at})")
+                               f"{local_time(grant.get('granted_at'))}, not "
+                               f"{local_time(expected_granted_at)})")
         if grant.get("status") != "usable":
             raise GrantRefused(f"the FORCE grant for {key} is {grant.get('status')}, not usable")
         if not imc_waiver.is_home_repo(grant.get("repo", "")):  # harmonic-forge#1596: every spend path

@@ -227,6 +227,14 @@ class LocalTime(unittest.TestCase):
     def _zone(self, name: str):
         return mock.patch.object(I, "timezone", return_value=(ZoneInfo(name), False))
 
+    def test_a_day_in_another_year_carries_its_year(self):
+        """harmonic-forge#1951 pass 2: a corrected reply never drops the year."""
+        with self._zone("America/Los_Angeles"):
+            self.assertEqual(I.local_time("2025-12-15T16:09:52Z", now=self.NOW),
+                             "Mon Dec 15 2025 8:09 AM PST (16:09Z)")
+            self.assertEqual(I.local_time("2026-12-14T16:09:52Z", now=self.NOW),
+                             "Mon Dec 14 8:09 AM PST (16:09Z)")
+
     def test_a_utc_string_shows_local_time_then_utc(self):
         with self._zone("America/Los_Angeles"):
             self.assertEqual(I.local_time("2026-12-15T16:09:52Z", now=self.NOW),

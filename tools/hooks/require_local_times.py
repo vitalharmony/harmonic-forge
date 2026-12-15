@@ -55,8 +55,13 @@ LABELLED_RE = re.compile(
 #: The label first: `UTC 16:09`.
 LABEL_FIRST_RE = re.compile(
     r"\b(?:UTC|GMT)" + _NO_OFFSET + r"\s+(?P<h>\d{1,2}):(?P<m>\d{2})(?::\d{2})?\b")
-#: A fence opens with at most three spaces of indent, inside any blockquote depth.
-FENCE_RE = re.compile(r"^(?: {0,3}> ?)* {0,3}(`{3,}|~{3,})")
+#: A fence opens at any indent, inside any blockquote or list nesting. The rule
+#: is biased to allow: a false block repeats on every retry (stop_hook_active is
+#: no pass, harmonic-forge#1951 Q1), while a missed time costs one nudge.
+FENCE_RE = re.compile(r"^[\s>]*(`{3,}|~{3,})")
+#: A line indented four or more spaces is taken as code, including a nested list
+#: line that is not: the allow-biased reading.
+INDENTED_RE = re.compile(r"^(?: {4}|\t)")
 INLINE_RE = re.compile(r"(`+)[^\n]*?\1")
 
 
@@ -70,9 +75,13 @@ def strip_code(text: str) -> str:
             out.append("")
             continue
         if fence is not None:
-            bare = line.strip().lstrip(">").strip()
+            bare = line.lstrip(" \t>")
+            bare = bare.strip()
             if bare.startswith(fence) and not bare.strip(fence[0]):
                 fence = None
+            out.append("")
+            continue
+        if INDENTED_RE.match(line):
             out.append("")
             continue
         out.append(INLINE_RE.sub(lambda m: " " * len(m.group(0)), line))

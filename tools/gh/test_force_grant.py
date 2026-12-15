@@ -129,8 +129,11 @@ class GrantIdentityTests(Store):
         self.recorded()
         token = G.require(REPO, ISSUE, SHA, NOW)["granted_at"]
         self.pending(now=NOW + timedelta(minutes=1))
-        with self.assertRaisesRegex(G.GrantRefused, "replaced"):
+        with self.assertRaises(G.GrantRefused) as caught:
             G.consume(KEY, token, SHA, NOW)
+        self.assertIn("replaced", str(caught.exception))
+        # harmonic-forge#1951 pass 2: the refusal's times are local, never the raw stored value.
+        self.assertNotIn(token, str(caught.exception))
         self.assertEqual(json.loads(G.grant_path(KEY).read_text())["status"], "pending")
 
     def test_record_refuses_when_the_grant_is_replaced_during_the_post(self):

@@ -59,6 +59,12 @@ class UiTrigger(unittest.TestCase):
         self.assertIn("pending merge grant written for H2615 at digest", receipt)
         self.assertEqual(self.grant()["merge"]["digest"], DIGEST[:20])
 
+    def test_the_merge_receipt_prints_its_expiry_through_local_time(self) -> None:
+        """harmonic-forge#1951 pass 2: the receipt the operator reads is local time."""
+        with mock.patch.object(m, "_local_time", lambda value: f"LOCAL<{value}>"):
+            receipt = self.ui(f"UI H2615 {DIGEST[:20]}: seen the before and after")
+        self.assertIn(f"pending until LOCAL<{self.grant()['merge']['expires_at']}>", receipt)
+
     def test_a_new_digest_line_replaces_the_merge_grant_and_never_the_plan(self) -> None:
         self.ui("UI H2615: may start")
         self.ui(f"UI H2615 {DIGEST[:16]}: first")

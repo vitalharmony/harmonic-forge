@@ -705,9 +705,9 @@ def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: di
         # is not compared with passes made since.
         if called is None or (not carve and after is not None and called < after):
             raise SystemExit(
-                f"preclose-check: {where} was called at {binding.get('called_at')!r}, which is "
+                f"preclose-check: {where} was called at {local_time(binding.get('called_at'))}, which is "
                 + ("missing or unparsable" if called is None else
-                   f"before the newest recorded pass ({datetime.fromtimestamp(after, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')})")
+                   f"before the newest recorded pass ({local_time(datetime.fromtimestamp(after, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))})")
                 + f". Fix: {fix}. Nothing recorded.")
         if not carve and call in recorded_any:
             raise SystemExit(
@@ -2644,7 +2644,7 @@ def rebase_verdict(args: argparse.Namespace) -> int:
         # head (preclose review 2 P1, sticky-wicket PATCH).
         raise SystemExit(
             f"preclose-check: --rebase-verdict: this resolution (refused at "
-            f"{str(refused.get('sha'))[:12]}, {refused.get('recorded_at')}) was refused for a "
+            f"{str(refused.get('sha'))[:12]}, {local_time(refused.get('recorded_at'))}) was refused for a "
             f"finding ({refused.get('reason')}); correct the resolution (D10). Nothing recorded.")
     identity = local_change_identity(args.main, head_sha)
     if identity.get("merge_base_sha") != resolved["replay_base"]:
