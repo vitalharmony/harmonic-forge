@@ -14,6 +14,7 @@ import fcntl
 import os
 import shlex
 import subprocess
+import shutil
 import sys
 import json
 import tempfile
@@ -2974,12 +2975,15 @@ class ImcCloseTests(StateFixture):
     def reset(self) -> None:
         """Every precondition true: the fixture a row then spoils."""
         self.imc.receipt_path("F1933").write_text(json.dumps({"status": "recorded"}))
-        subprocess.run(["git", "-C", str(self.root), "reset", "-q", "--hard", self.sha],
-                       check=True, capture_output=True)
+        git_dir = self.root / ".git"
+        (git_dir / "MERGE_HEAD").unlink(missing_ok=True)
+        shutil.rmtree(git_dir / "rebase-merge", ignore_errors=True)
+        for args in (("checkout", "-q", "-f", "main"), ("reset", "-q", "--hard", self.sha)):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
         self.state_path.write_text(self.state_path.read_text().replace("revoked-x", "h"))
         self.set_slots(consumed=True)
         self.pull = {"merged_at": "2026-12-14T00:00:00Z", "merge_commit_sha": self.sha,
-                     "base": "main", "head": "feat/1933-impl"}
+                     "base": "main", "head": "feat/1933-impl", "head_repo": self.REPO}
         self.labels = ["tooling-exception", "preclose-inspected"]
         self.comments = [{"association": "OWNER",
                           "body": f"## Closed — F1933 (R-0415)\n\nmerged {self.sha[:12]}"}]
@@ -3024,13 +3028,34 @@ class ImcCloseTests(StateFixture):
                            check=True, capture_output=True)  # HEAD ahead of origin/main
 
         def undeployed():
+            # The close comment names the SHA, so only b's ancestor read can ask.
             self.pull["merge_commit_sha"] = "f" * 40
+            self.comments[0]["body"] += f" {'f' * 12}"
+
+        def git(*args):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+        def merge_in_progress():
+            (self.root / ".git" / "MERGE_HEAD").write_text(self.sha + "\n")
+
+        def rebase_in_progress():
+            (self.root / ".git" / "rebase-merge").mkdir()
+
+        def tracked_change():
+            (self.root / "f").write_text("x")
+            git("add", "f")
 
         rows = {
             "a: no waiver (ended, archived)": no_waiver,
             "a: pending waiver": pending_waiver,
             "b: deploy checkout diverged": dirty_deploy,
             "b: merge SHA not deployed": undeployed,
+            "b: merge in progress": merge_in_progress,
+            "b: rebase in progress": rebase_in_progress,
+            "b: tracked change in the deploy checkout": tracked_change,
+            "b: deploy checkout on another branch": lambda: git("checkout", "-q", "-b", "other"),
+            "b: deploy checkout detached": lambda: git("checkout", "-q", "--detach"),
+            "c: a fork's same-named branch": lambda: self.pull.update(head_repo="evil/harmonic-forge"),
             "c: not merged": lambda: self.pull.update(merged_at=None),
             "c: base not main": lambda: self.pull.update(base="dev"),
             "c: another issue's branch": lambda: self.pull.update(head="feat/1934-x"),

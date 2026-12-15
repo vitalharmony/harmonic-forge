@@ -1356,7 +1356,7 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
        that is an ancestor of `origin/main`, holding every merge SHA from c;
     c. every non-revoked BATCH merge slot is consumed (at least one), and each
        one's PR is merged into `main` from the key's `feat|fix/<N>-` branch
-       with main CI green on its merge SHA (`gate_ci`, operator Q11);
+       in the slot's own repo (never a fork's same-named branch), with main CI green on its merge SHA (`gate_ci`, operator Q11);
     d. the issue carries `preclose-inspected`;
     e. the newest comment by an OWNER, MEMBER or COLLABORATOR starts
        `## Closed — <KEY> (R-0415)` and names every merge SHA (12+ chars).
@@ -1400,12 +1400,14 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
                     or not isinstance(pr, int):
                 return False
             code, out = run(["gh", "api", f"repos/{slot_repo}/pulls/{pr}", "--jq",
-                             "{merged_at, merge_commit_sha, base: .base.ref, head: .head.ref}"])
+                             "{merged_at, merge_commit_sha, base: .base.ref, head: .head.ref,"
+                             " head_repo: .head.repo.full_name}"])
             if code != 0:
                 return False
             pull = json.loads(out)
             sha = pull.get("merge_commit_sha") or ""
             if not (pull.get("merged_at") and _SHA40_RE.match(sha) and pull.get("base") == "main"
+                    and str(pull.get("head_repo") or "").lower() == slot_repo.lower()
                     and imc_waiver.branch_matches(pull.get("head"), number)):
                 return False
             required = gate_ci.required_checks(slot_repo, run=run)
