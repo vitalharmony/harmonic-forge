@@ -281,10 +281,11 @@ class ReforgePassTwoFixes(Base):
         self.assertEqual(self.decide(text)[0], "block")
         self.assertEqual(self.decide("```py\n16:09Z\n```\n")[0], "allow")
 
-    def test_an_inline_span_may_wrap_one_line_but_not_a_paragraph(self):
-        """#6: a span crossing one line break is code; a blank line ends it."""
-        self.assertEqual(self.decide("Run `sleep\n16:09Z` now.\n")[0], "allow")
-        self.assertEqual(self.decide("A ` tick\n\nthen 16:09Z and ` later.\n")[0], "block")
+    def test_a_utc_time_inside_a_wrapped_span_is_refused(self):
+        """Q13: a span that wraps a line is read as text, so its UTC time blocks
+        (fails loud); a one-line span stays code."""
+        self.assertEqual(self.decide("Run `sleep\n16:09Z` now.\n")[0], "block")
+        self.assertEqual(self.decide("Run `sleep 16:09Z` now.\n")[0], "allow")
 
 
 class Wiring(unittest.TestCase):

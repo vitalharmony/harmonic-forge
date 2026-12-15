@@ -76,9 +76,11 @@ FENCE_RE = re.compile(r"^(?:[\s>]|[-*+](?=\s)|\d{1,9}[.)](?=\s))*(`{3,}(?![^\n]*
 #: A line indented four or more spaces is taken as code, including a nested list
 #: line that is not: the allow-biased reading.
 INDENTED_RE = re.compile(r"^(?: {4}|\t)")
-#: An inline code span: a backtick run closed by a run of the same length,
-#: across single line breaks but never a blank line (reforge pass 2 #6).
-INLINE_RE = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t>]*\n).)*?(?<!`)\1(?!`)", re.S)
+#: An inline code span: a backtick run closed by a run of the same length on
+#: the same line. A span that wraps a line is read as text, so a UTC time in
+#: it draws a refusal (fails loud; operator Q13 deleted the multi-line scan
+#: under R-0381).
+INLINE_RE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
 
 
 def strip_code(text: str) -> str:
@@ -100,10 +102,8 @@ def strip_code(text: str) -> str:
         if INDENTED_RE.match(line):
             out.append("")
             continue
-        out.append(line)
-    # Inline spans are blanked over the whole text so a span may wrap a line;
-    # fenced and indented lines are already empty, which ends any span.
-    return INLINE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), "\n".join(out))
+        out.append(INLINE_RE.sub(lambda m: " " * len(m.group(0)), line))
+    return "\n".join(out)
 
 
 def _nearest_at(hour: int, minute: int, now: datetime) -> datetime | None:
