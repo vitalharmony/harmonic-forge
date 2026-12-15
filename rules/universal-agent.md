@@ -2,20 +2,22 @@
 
 Canonical process rules for every AI agent (Claude Code, Codex, and any
 operator-assigned runtime) on every Vital Harmony project. Project-level
-`.windsurfrules` may add constraints but may not weaken these. Precedence:
+rules (the project's own `.claude/rules/` files and its agent entrypoint,
+`CLAUDE.md` or `AGENTS.md`) may add constraints but may not weaken these.
+Precedence:
 
 ```
 harmonic-forge/rules/universal-*.md
   → harmonic-forge/rules/{language}.md
-    → {project}/.windsurfrules  (project overrides)
-      → {project}/CLAUDE.md     (session-specific context)
+    → {project}/.claude/rules/*.md   (project rules)
+      → {project}/CLAUDE.md, AGENTS.md (entrypoint, session context)
 ```
 
 ## SERVICE LIFECYCLE & GIT (NON-NEGOTIABLE)
 
 <!-- R-0001 -->
 - Every project designates exactly one service-lifecycle path (its project
-  `.windsurfrules` names it — e.g. HRSE2's `mise run restart`/`check`/`bump`/
+  own rules name it (its `CLAUDE.md`/`AGENTS.md` or `.claude/rules/`) — e.g. HRSE2's `mise run restart`/`check`/`bump`/
   `commit` tasks, adopted 2026-07-13 per ADR-001, replacing a prior custom
   script). All restarts, commits, version bumps, and pushes route through it.
   No agent manually runs `git add`/`commit`/`push`, or manually starts/stops

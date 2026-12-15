@@ -145,7 +145,6 @@ Each project keeps its own sovereignty and layers on top:
 ```
 {project}/
 ├── CLAUDE.md                  # project context + pointer back here
-├── .windsurfrules             # project-specific overrides
 └── .claude/
     ├── rules/   → symlinks into harmonic-forge/rules/
     ├── agents/  → symlinks into harmonic-forge/agents/   (all, automatically)

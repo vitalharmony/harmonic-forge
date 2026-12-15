@@ -101,7 +101,7 @@ harmonic-forge/
 ├── rules/
 │   ├── universal-lane1.md          # role-general Lane 1 directives (all projects)
 │   ├── universal-claude.md         # Claude-Code-CLI mechanics for Lane 1 (all projects)
-│   ├── universal-agent.md          # universal .windsurfrules directives (all projects)
+│   ├── universal-agent.md          # universal directives (all projects)
 │   ├── backend-python.md           # universal backend guardrails
 │   ├── frontend-typescript.md      # universal frontend guardrails
 │   ├── testing-gate.md             # Lane 3 gate spec + coverage thresholds
@@ -175,7 +175,6 @@ where its positioning commitments (if any) are documented.
 ```
 {project}/
 ├── CLAUDE.md                       # project-specific overrides + pointer to harmonic-forge
-├── .windsurfrules                  # project-specific overrides
 ├── .claude/rules/                  # path-scoped rules (fire on matching files)
 │   ├── backend-python.md           # → symlink to harmonic-forge/rules/backend-python.md
 │   └── frontend-typescript.md      # → symlink to harmonic-forge/rules/frontend-typescript.md
@@ -197,8 +196,8 @@ where its positioning commitments (if any) are documented.
 ```
 harmonic-forge/rules/universal-*.md
   → harmonic-forge/rules/{language}.md
-    → {project}/.windsurfrules (project overrides)
-      → {project}/CLAUDE.md (session-specific context)
+    → {project}/.claude/rules/*.md   (project rules)
+      → {project}/CLAUDE.md, AGENTS.md (entrypoint, session context)
 ```
 
 ---

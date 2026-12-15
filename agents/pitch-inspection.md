@@ -112,7 +112,7 @@ the call gets no retry budget of its own and does not extend it.
    partial state, re-entry. "Cleanup that assumes clean exit" is the known
    hazard class from HRSE2 #233.
 3. **Check the design against standing constraints** (the project's
-   `CLAUDE.md`/`.windsurfrules`, its ADRs, its data model/ontology) — a
+   `CLAUDE.md`/`AGENTS.md` and `.claude/rules/`, its ADRs, its data model/ontology) — a
    design that silently violates a standing rule is a REFORGE, not a
    nitpick.
 4. **Name the failure class, not a list of nitpicks.** You are not a
