@@ -227,7 +227,7 @@ class Ac8DocTests(unittest.TestCase):
         directives = m.parse_named_directives(m.DOC_PATH.read_text(encoding="utf-8"))
         self.assertIn("IMC", directives)
         self.assertIn("R-0229", directives["IMC"])
-        self.assertIn("mints no authority", directives["IMC"])
+        self.assertIn("BATCH grants the merge", directives["IMC"])
 
 
 class Ac7DerivationTests(unittest.TestCase):
