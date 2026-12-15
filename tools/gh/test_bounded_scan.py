@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -431,6 +432,19 @@ class AuthorizeScan(unittest.TestCase):
     def test_a_prompt_without_scan_returns_nothing(self):
         self.assertEqual(self.hook.authorize_scan("BATCH H1 please", SESSION), "")
 
+
+
+class GrantStoresUtc(Base):
+    """harmonic-forge#1956: a grant written with a local-offset `now` stores UTC instants."""
+
+    def test_local_offset_now_stores_utc_and_ttl_is_honored_at_the_utc_moment(self):
+        local = datetime(2026, 12, 15, 8, 9, tzinfo=timezone(timedelta(hours=-8)))
+        grant = scan_grant.write("H", "open-issues", SESSION, "SCAN H open-issues: x", "x", local)
+        self.assertEqual(grant["created_at"], "2026-12-15T16:09:00Z")
+        expiry = datetime(2026, 12, 15, 16, 9, tzinfo=timezone.utc) + timedelta(hours=scan_grant.TTL_HOURS)
+        self.assertEqual(grant["expires_at"], expiry.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertIsNotNone(scan_grant.live(REPO, "open-issues", SESSION, expiry - timedelta(minutes=1)))
+        self.assertIsNone(scan_grant.live(REPO, "open-issues", SESSION, expiry + timedelta(minutes=1)))
 
 
 class RealStoreGuard(unittest.TestCase):

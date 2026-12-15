@@ -93,6 +93,10 @@ def _now() -> datetime:
 
 
 def _iso(moment: datetime) -> str:
+    # harmonic-forge#1956: the literal `Z` is only true in UTC, so an aware
+    # moment is converted first. A naive moment is read as UTC, as before.
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone.utc)
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
