@@ -30,7 +30,12 @@ Unchecked, by declaration: `$HOME/...` and `${HOME}/...` forms, a command's
 outside such a span or line, a code span or `mise run` that crosses a line
 break (the check reads one line at a time), a span inside a fenced block
 (its backticks are literal text; any line opening with three backticks is
-read as a fence delimiter, even a four-backtick span), a path under a top-level folder that does not
+read as a fence delimiter, even a four-backtick span), a tilde (`~~~`) fence,
+whose content is read as ordinary lines, a fence of more than three backticks
+(it is read as a three-backtick delimiter, so a three-backtick line inside it
+toggles the block), a backslash-escaped backtick (read as a span delimiter,
+so the spans after it on that line pair differently; operator Q12, no
+Markdown parser dependency), a path under a top-level folder that does not
 exist in the checkout, and a path under a dot folder (`.github/`, `.claude/`,
 `.codex/`, `.githooks/`): adopter docs use those to name the consumer's own
 files (reforge pass 2 #2, under operator Q-A).
