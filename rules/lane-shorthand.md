@@ -307,9 +307,9 @@ Mechanism: `rules/lane-tooling-reference.md` § `PARK`, returned when you type t
 
 ## `RESUME` — the operator restarts a session after `/clear`
 
-Grammar: **`RESUME`, optionally + `forge` or `hrse`**, e.g. `RESUME forge`,
-as the prompt's first line, typed unindented and uppercase (FORCE's
-placement).
+Grammar: **`RESUME`, optionally + repo letter**, e.g. `RESUME F`, as the
+prompt's first line, typed unindented and uppercase (FORCE's placement). The
+letter is the repo's issue prefix (§ Repo prefixes in this file).
 
 Direction: operator → any session, LANE set or not.
 

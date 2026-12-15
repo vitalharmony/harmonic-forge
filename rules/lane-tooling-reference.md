@@ -267,10 +267,13 @@ order:
 5. Report one line each (items rebuilt, belt task id, loop job id adopted or
    new, orphans listed), then stop.
 
-Lane 1 must name the repo (`RESUME forge` or `RESUME hrse`), since two Lane 1
-sessions split by repo; a bare `RESUME` there is refused. In Lane 2 and 3 the
-option picks only the resume note: `belt_plan.py` gets no `--repo` there
-(harmonic-forge#1746).
+The letter is the repo's issue prefix from `projects.toml` (the F in F1949),
+and the hook resolves it there; an unknown letter, or one whose entry has no
+repo, is refused. Lane 1 must name a letter, since Lane 1 sessions split by
+repo; a bare `RESUME` there is refused with the letters listed. `belt_plan.py`
+decides whether this workspace serves that repo, and exits 2 before any
+reaping when it does not. In Lane 2 and 3 the letter picks only the resume
+note: `belt_plan.py` gets no `--repo` there (harmonic-forge#1746).
 <!-- /R-0472 -->
 
 ## `SCAN` — the operator allows one bounded gh scan

@@ -1065,16 +1065,28 @@ class OverlayPrefixIsNoBatchKey(unittest.TestCase):
 
 
 class ResumeMarker(unittest.TestCase):
-    """harmonic-forge#1949: `RESUME [forge|hrse]` writes nothing and names the
-    resume note and belt argv; the steps live only in the reference section."""
+    """harmonic-forge#1949: `RESUME [<letter>]` writes nothing and names the
+    resume note and belt argv; the letter is a repo's issue prefix from
+    projects.toml; the steps live only in the reference section."""
 
     REFERENCE = Path(__file__).resolve().parents[2] / "rules" / "lane-tooling-reference.md"
+    BELT = Path(m.__file__).resolve().parents[2] / "tools" / "lane" / "belt_plan.py"
+    FIXTURE = (
+        '[[project]]\nname = "alpha"\nrepo = "acme/alpha"\nprefix = "Q"\naccount = "acme"\n\n'
+        '[[project]]\nname = "beta"\nrepo = "acme/beta"\nprefix = "Z"\naccount = "acme"\n\n'
+        '[[project]]\nname = "gamma"\nprefix = "G"\n'
+    )
 
     def setUp(self) -> None:
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        manifest = Path(tmp.name) / "projects.toml"
+        manifest.write_text(self.FIXTURE, encoding="utf-8")
+        os.environ["FORGE_PROJECTS_MANIFEST"] = str(manifest)
 
     def resume(self, prompt: str, lane: str | None = "1") -> str:
         return m.authorize_resume(prompt, lane)
@@ -1085,27 +1097,51 @@ class ResumeMarker(unittest.TestCase):
         return text[start:text.index("\n## ", start)]
 
     def test_resume_on_the_second_line_grants_nothing(self) -> None:
-        receipt = self.resume("picking up\nRESUME forge")
+        receipt = self.resume("picking up\nRESUME Q")
         self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
         self.assertNotIn("belt:", receipt)
 
     def test_a_bare_resume_in_lane_1_is_refused_and_has_no_receipt(self) -> None:
         receipt = self.resume("RESUME")
-        self.assertIn("type RESUME forge or RESUME hrse", receipt)
+        self.assertIn("type RESUME <letter>", receipt)
         self.assertNotIn("belt:", receipt)
         self.assertFalse(m.authorize_resume("RESUME", "1", dry_run=True).ok)
 
-    def test_resume_forge_in_lane_1_names_belt_plan_with_the_forge_repo(self) -> None:
-        receipt = self.resume("RESUME forge")
-        self.assertIn("belt_plan.py --repo vitalharmony/harmonic-forge", receipt)
-        self.assertIn("resume note forge Lane 1", receipt)
-        self.assertIn("belt_plan.py --repo vitalharmony/hrse", self.resume("RESUME hrse"))
+    def test_the_bare_resume_refusal_lists_the_fixture_manifests_letters(self) -> None:
+        self.assertIn("one of Q, Z (", self.resume("RESUME"))
 
-    def test_resume_hrse_in_lane_2_has_no_repo(self) -> None:
-        receipt = self.resume("RESUME hrse", lane="2")
-        self.assertIn("resume note hrse Lane 2", receipt)
+    def test_resume_q_in_lane_1_names_belt_plan_with_the_manifests_repo(self) -> None:
+        receipt = self.resume("RESUME Q")
+        self.assertIn(f"belt: python3 {self.BELT} --repo acme/alpha", receipt)
+        self.assertIn("resume note alpha Lane 1", receipt)
+        self.assertIn("--repo acme/beta", self.resume("RESUME Z"))
+
+    def test_the_real_manifest_resolves_f_to_its_own_repo(self) -> None:
+        os.environ.pop("FORGE_PROJECTS_MANIFEST")
+        sys.path.insert(0, str(Path(m.__file__).resolve().parents[1] / "onboard"))
+        import manifest  # noqa: PLC0415
+        repo = next(p.repo for p in manifest.load() if p.prefix == "F")
+        self.assertIn(f"--repo {repo}", self.resume("RESUME F"))
+
+    def test_resume_z_in_lane_2_has_no_repo(self) -> None:
+        receipt = self.resume("RESUME Z", lane="2")
+        self.assertIn("resume note beta Lane 2", receipt)
         self.assertIn("belt_plan.py", receipt)
         self.assertNotIn("--repo", receipt)
+
+    def test_a_letter_no_manifest_entry_declares_is_refused(self) -> None:
+        receipt = self.resume("RESUME X")
+        self.assertIn("no repo in projects.toml has the issue prefix X", receipt)
+        self.assertNotIn("belt:", receipt)
+
+    def test_a_letter_with_no_repo_is_refused(self) -> None:
+        receipt = self.resume("RESUME G")
+        self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+        self.assertNotIn("belt:", receipt)
+
+    def test_the_dry_run_refuses_a_letter_the_real_hook_refuses(self) -> None:
+        self.assertFalse(m.authorize_resume("RESUME X", "1", dry_run=True).ok)
+        self.assertFalse(m.authorize_resume("RESUME G", "2", dry_run=True).ok)
 
     def test_no_lane_names_only_the_no_lane_note(self) -> None:
         receipt = self.resume("RESUME", lane=None)
@@ -1113,9 +1149,16 @@ class ResumeMarker(unittest.TestCase):
         self.assertNotIn("belt_plan.py", receipt)
 
     def test_misplaced_or_quoted_resume_is_refused(self) -> None:
-        for prompt in ("resume forge", "  RESUME forge", "> RESUME forge"):
+        for prompt in ("resume q", "  RESUME Q", "> RESUME Q"):
             with self.subTest(prompt=prompt):
                 self.assertTrue(self.resume(prompt).startswith("RESUME REFUSED"))
+
+    def test_old_form_and_issue_key_lines_are_refused_with_the_letter_form(self) -> None:
+        for prompt in ("RESUME forge", "RESUME hrse", "RESUME H1949", "RESUME f"):
+            with self.subTest(prompt=prompt):
+                receipt = self.resume(prompt)
+                self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+                self.assertIn("RESUME <letter>", receipt)
 
     def test_prose_resume_produces_no_refusal(self) -> None:
         for prompt in ("Resume work on F1925", "please resume the belt", "resumed F1949 earlier"):
@@ -1124,7 +1167,7 @@ class ResumeMarker(unittest.TestCase):
                 self.assertIsNone(m.authorize_resume(prompt, "1", dry_run=True))
 
     def test_the_dry_run_passes_for_a_well_formed_line(self) -> None:
-        self.assertTrue(m.authorize_resume("RESUME forge", "1", dry_run=True).ok)
+        self.assertTrue(m.authorize_resume("RESUME Q", "1", dry_run=True).ok)
         self.assertTrue(m.authorize_resume("RESUME", "2", dry_run=True).ok)
 
     def test_the_reference_section_adopts_the_canonical_loop_job(self) -> None:

@@ -1842,7 +1842,13 @@ count = 2
 rule = "project-name"
 path = "tools/rules/registry.toml"
 text = "{ script = \"expand_lane_shorthand.py\", events = [\"UserPromptSubmit\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 5
+count = 6
+
+[[finding]]
+rule = "project-name"
+path = "tools/rules/registry.toml"
+text = "{ script = \"grant_reference.py\", events = [\"UserPromptSubmit\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
+count = 1
 
 [[finding]]
 rule = "project-name"

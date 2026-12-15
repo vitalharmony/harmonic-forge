@@ -34,7 +34,7 @@ LINES = {
     "BATCH F874 IMC F892, F893": ["BATCH", "IMC"],
     FORCE_LINE: ["FORCE"],
     "PARK F1: test": ["PARK"],
-    "RESUME forge": ["RESUME"],
+    "RESUME F": ["RESUME"],
     "SCAN H open-issues: product tune-up": ["SCAN"],
     "UI H2615: replaces the header": ["UI"],
 }
@@ -211,7 +211,8 @@ class DeliveredExactlyWhenGranted(unittest.TestCase):
         "PARK F1", "  PARK F1: test", "hello\nPARK F1: test", "UI H2615 drop",
         "UI H2615 zz: bad digest", "UI H2615: ", "ui H2615: lowercase",
         "Implement F1775", "", "BATCH with no keys",
-        "RESUME", "resume forge", "hello\nRESUME forge", "Resume work on F1925",
+        "RESUME", "resume f", "hello\nRESUME F", "RESUME forge", "RESUME X",
+        "Resume work on F1925",
     )
     CONTEXTS = ((SID, "1"), (SID, "2"), (SID, None), (None, "1"))
 

@@ -1129,16 +1129,27 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
             f"session (until {grant['expires_at']}).")
 
 
-#: `RESUME [forge|hrse]` (harmonic-forge#1949): the operator's restart after
-#: `/clear`, FORCE's placement. It writes nothing: the receipt names the resume
-#: note and the `belt_plan.py` argv, and `grant_reference.py` returns the steps
-#: from `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
-_RESUME_RE = re.compile(r"^RESUME(?:[ \t]+(forge|hrse))?[ \t]*$")
-#: A whole line that is RESUME in any case, indentation or quoting. Prose such
-#: as "Resume work on F1925" is not a whole-line match and stays silent.
-_RESUME_ANY_RE = re.compile(r"^[ \t>]*resume(?:[ \t]+(?:forge|hrse))?[ \t]*$", re.IGNORECASE)
-_RESUME_REPOS = {"forge": "vitalharmony/harmonic-forge", "hrse": "vitalharmony/hrse"}
-_BELT_PLAN = "python3 ~/harmonic-forge/tools/lane/belt_plan.py"
+#: `RESUME [<letter>]` (harmonic-forge#1949): the operator's restart after
+#: `/clear`, FORCE's placement. The letter is a repo's issue prefix (the F in
+#: F1949), resolved through `projects.toml`. It writes nothing: the receipt names
+#: the resume note and the `belt_plan.py` argv, and `grant_reference.py` returns
+#: the steps from `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
+_RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
+#: A whole line that is `resume` plus at most one token, in any case,
+#: indentation or quoting: an old-form `RESUME forge`, an issue key or a
+#: lowercase letter is refused with the letter form named. Prose such as
+#: "Resume work on F1925" is not a whole-line match and stays silent.
+_RESUME_ANY_RE = re.compile(r"^[ \t>]*resume(?:[ \t]+\S+)?[ \t]*$", re.IGNORECASE)
+#: This hook's own checkout's belt planner (the hook runs from the forge root).
+_BELT_PLAN = Path(__file__).resolve().parents[2] / "tools" / "lane" / "belt_plan.py"
+
+
+def _resume_projects() -> dict:
+    """`{prefix: Project}` for every `projects.toml` entry that has a repo.
+    Imported here, so an ordinary prompt never loads the manifest."""
+    import manifest  # noqa: PLC0415 -- tools/onboard is on sys.path (module top)
+
+    return {p.prefix: p for p in manifest.load() if p.repo}
 
 
 def authorize_resume(prompt: str, lane: str | None, dry_run: bool = False):
@@ -1159,24 +1170,33 @@ def _authorize_resume(prompt, lane, dry_run=False):
     match = _RESUME_RE.match(lines[first]) if first is not None else None
     if match is None:
         return ("RESUME REFUSED: RESUME is honored only as the prompt's first line, typed "
-                "unindented and uppercase, as `RESUME`, `RESUME forge` or `RESUME hrse`.")
+                "unindented and uppercase, as `RESUME` or `RESUME <letter>`, where the letter "
+                "is the repo's issue prefix (the F in F1949).")
     if first not in dict(directive_lines(prompt)):
         return "RESUME REFUSED: a RESUME line inside a fenced block or blockquote is quotation."
     provenance = _provenance_refusal(prompt, first)
     if provenance is not None:
         return f"RESUME REFUSED: {provenance}."
-    option = match.group(1)
+    letter = match.group(1)
     lane = (lane or "").strip()
-    if lane == "1" and option is None:
-        return ("RESUME REFUSED: two Lane 1 sessions split by repo; type RESUME forge or "
-                "RESUME hrse.")
+    projects = _resume_projects()
+    letters = ", ".join(sorted(projects))
+    if letter is not None and letter not in projects:
+        return (f"RESUME REFUSED: no repo in projects.toml has the issue prefix {letter}; "
+                f"the letters are {letters}.")
+    if lane == "1" and letter is None:
+        return (f"RESUME REFUSED: Lane 1 sessions are split by repo; type RESUME <letter>, "
+                f"one of {letters} (belt_plan.py decides which this workspace serves).")
     if dry_run:
-        return DryRun(True, f"RESUME: would resume {option or 'this checkout'}.")
+        return DryRun(True, f"RESUME: would resume {letter or 'this checkout'}.")
     if not lane:
         return "RESUME: resume note no-lane (the latest no-lane note); no belt."
-    note = f"{option or 'this checkout'} Lane {lane}"
-    # F1746: Lane 2 and 3 never pass --repo; there the option picks the note only.
-    belt = f"{_BELT_PLAN} --repo {_RESUME_REPOS[option]}" if lane == "1" else _BELT_PLAN
+    project = projects.get(letter)
+    note = f"{project.name if project else 'this checkout'} Lane {lane}"
+    # F1746: Lane 2 and 3 never pass --repo; there the letter picks the note only.
+    belt = f"python3 {_BELT_PLAN}"
+    if lane == "1":
+        belt += f" --repo {project.repo}"
     return f"RESUME: resume note {note}; belt: {belt}"
 
 

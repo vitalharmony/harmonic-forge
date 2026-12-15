@@ -300,7 +300,7 @@ The lines the operator types to steer a lane. This table only indexes them: each
 | `IMC` + issue keys, on a `BATCH` line | Waive the Tooling Exception review for the named issues | [`IMC`](rules/lane-shorthand.md#imc--per-issue-waiver-of-the-tooling-exception-review) |
 | `FORCE` + issue key (plain, reforge, cluster, route) | Override a preclose refusal | [`FORCE`](rules/lane-shorthand.md#force--the-operators-preclose-override) |
 | `PARK` + issue key | Let an open issue leave a lane's task list | [`PARK`](rules/lane-shorthand.md#park--the-operator-lets-an-open-issue-leave-a-lanes-task-list) |
-| `RESUME` [+ `forge`/`hrse`] | Restart a session after `/clear`: queue, belt, loop, orphan report | [`RESUME`](rules/lane-shorthand.md#resume--the-operator-restarts-a-session-after-clear) |
+| `RESUME` [+ repo letter] | Restart a session after `/clear`: queue, belt, loop, orphan report | [`RESUME`](rules/lane-shorthand.md#resume--the-operator-restarts-a-session-after-clear) |
 | `SCAN` + repo letter + scope | Allow one bounded GitHub scan | [`SCAN`](rules/lane-shorthand.md#scan--the-operator-allows-one-bounded-gh-scan) |
 | `UI` + issue key (plan or digest) | Approve a rendered-UI change | [`UI`](rules/lane-shorthand.md#ui--the-operators-approval-of-a-rendered-ui-change) |
 | `H`, `F`, `I`, `O`, `K`, `Y`, `D`, `P` | Repo prefixes for issue keys | [Repo prefixes](rules/lane-shorthand.md#repo-prefixes) |
