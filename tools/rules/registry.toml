@@ -2881,8 +2881,8 @@ hooks = [
 id = "R-0472"
 file = "rules/lane-tooling-reference.md"
 anchor = "resume"
-statement = "An operator-typed first-line RESUME [<repo letter>] writes nothing, the letter being the repo's issue prefix resolved through projects.toml; its receipt names the resume note and belt_plan.py argv, and the lane-tooling-reference section is the only copy of the restart steps: rebuild the queue from the latest resume note, re-arm the belt, adopt the surviving 30-minute loop job without deleting or duplicating it, and report orphans without signalling any; Lane 1 must name a letter and Lane 2/3 never pass --repo (harmonic-forge#1949)."
-text_sha = "5666e159c023b2a0"
+statement = "An operator-typed first-line RESUME [<repo letter>] writes nothing, the letter being the repo's issue prefix resolved through projects.toml; its receipt names the resume note only and carries no belt command, and the lane-tooling-reference section is the only copy of the restart steps: rebuild the queue from the latest resume note, run belt-and-suspenders per its skill with a bare belt_plan.py (which owns the belt's scope), adopt the loop job a harmonic-forge#1843 refusal names without deleting it, and report orphans without signalling any; the letter picks only the resume note, and Lane 1 must name one (harmonic-forge#1949)."
+text_sha = "5ca16954cbc53305"
 hooks = [
   { script = "expand_lane_shorthand.py", events = ["UserPromptSubmit"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },
   { script = "grant_reference.py", events = ["UserPromptSubmit"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },
