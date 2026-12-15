@@ -1357,14 +1357,17 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
     error or spent deadline is False, which `decide()` turns into today's ask.
 
     a. the IMC waiver receipt is recorded (`imc_waiver.waiver_satisfied`);
+    0. the session is Lane 1 (`LANE=1`);
     b. the repo is harmonic-forge and `~/harmonic-forge` is a clean `main`
        that is an ancestor of `origin/main`, holding every merge SHA from c;
-    c. every non-revoked BATCH merge slot is consumed (at least one), and each
+    c. no revoked merge slot names a PR, every other BATCH merge slot is
+       consumed (at least one) and in the issue's own repo, and each
        one's PR is merged into `main` from the key's `feat|fix/<N>-` branch
        in the slot's own repo (never a fork's same-named branch), with main CI green on its merge SHA (`gate_ci`, operator Q11);
-    d. the issue carries `preclose-inspected`;
+    d. the issue carries `tooling-exception` and `preclose-inspected`;
     e. the newest comment by an OWNER, MEMBER or COLLABORATOR starts
-       `## Closed — <KEY> (R-0415)` and names every merge SHA (12+ chars).
+       `## Closed — <KEY> (R-0415)` and names every merge SHA (12+ chars);
+    a is read again last, so a waiver ended during the reads asks.
 
     This checks that labels, receipts and SHAs exist and match, not that the
     work is correct (operator Q16)."""
@@ -1373,6 +1376,9 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
         key = issue_key(repo, number)
         target = _deploy_target()
         if key is None or target is None or repo.strip().lower() != target[0]:
+            return False
+        # Close is Lane 1's (3-lane-protocol.md); pass-2 P2-5.
+        if (os.environ.get("LANE") or "").strip() != "1":
             return False
         gh_tools = str(Path(__file__).resolve().parent.parent / "gh")
         if gh_tools not in sys.path:
@@ -1390,9 +1396,12 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
         entry = state.get(key) if isinstance(state, dict) else None
         if not isinstance(entry, dict):
             return False
-        slots = [t for t in entry.get("targets", []) if isinstance(t, dict)
-                 and "merge" in str(t.get("action", "")).lower()
-                 and not str(t.get("consumed_by") or "").startswith("revoked-")]
+        merges = [t for t in entry.get("targets", []) if isinstance(t, dict)
+                  and "merge" in str(t.get("action", "")).lower()]
+        revoked = [t for t in merges if str(t.get("consumed_by") or "").startswith("revoked-")]
+        if any(t.get("pr_number") is not None for t in revoked):
+            return False  # a revoked slot still names a linked half (pass-2 P2-1)
+        slots = [t for t in merges if t not in revoked]
         if any(not t.get("consumed") for t in slots):
             return False  # a linked or open half not merged under the grant
         if not slots:
@@ -1402,8 +1411,8 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
         for slot in slots:
             slot_repo, pr = slot.get("repo"), slot.get("pr_number")
             if not isinstance(slot_repo, str) or not _REPO_RE.match(slot_repo) \
-                    or not isinstance(pr, int):
-                return False
+                    or not isinstance(pr, int) or slot_repo.lower() != repo.strip().lower():
+                return False  # every half is in the issue's own repo (pass-2 P2-6)
             code, out = run(["gh", "api", f"repos/{slot_repo}/pulls/{pr}", "--jq",
                              "{merged_at, merge_commit_sha, base: .base.ref, head: .head.ref,"
                              " head_repo: .head.repo.full_name}"])
@@ -1430,7 +1439,8 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
         # d
         code, out = run(["gh", "api", f"repos/{repo}/issues/{number}", "--jq",
                          "[.labels[].name]"])
-        if code != 0 or "preclose-inspected" not in json.loads(out):
+        labels = json.loads(out) if code == 0 else []
+        if "preclose-inspected" not in labels or "tooling-exception" not in labels:
             return False
         # e
         code, out = run(["gh", "api", "--paginate",
@@ -1447,6 +1457,9 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
             return False
         if not all(sha[:12] in body for sha in merge_shas):
             return False
+        # a, re-read: a waiver ended during the reads asks (pass-2 P2-8).
+        if not imc_waiver.waiver_satisfied(imc_waiver.waiver_receipt(repo, number)):
+            return False
         return time.monotonic() < deadline
     except Exception:
         return False
@@ -1462,6 +1475,8 @@ def _close_decision(command: str, segments: list[list[str]], tokens: list[str],
         if len(segments) != 1 or target is None or not all(target):
             return "ask", ASK_ISSUE_CLOSE
         repo, number = target
+        if not number.isdigit() or number != str(int(number)):
+            return "ask", ASK_ISSUE_CLOSE  # zero-padded: the retire would miss it (pass-2 P2-2)
         plain = (_PLAIN_COMMAND_RE.fullmatch(command) and command.split() == tokens
                  and not _NOT_IN_A_BOUND_MERGE & set(command) and tokens[:1] == ["gh"])
         # Built from the classifier's own reading, so no gh subcommand words

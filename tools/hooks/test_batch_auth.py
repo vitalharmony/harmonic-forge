@@ -2959,6 +2959,9 @@ class ImcCloseTests(StateFixture):
         root = mock.patch.object(ba, "_deploy_target", return_value=(self.REPO, self.root))
         root.start()
         self.addCleanup(root.stop)
+        lane = mock.patch.dict(os.environ, {"LANE": "1"})
+        lane.start()
+        self.addCleanup(lane.stop)
         # BATCH: one merge slot, linked to the PR and consumed by its merge.
         ba.authorize(["F1933"], state_path=self.state_path)
         ba.link_pr("F1933", self.REPO, self.PR, state_path=self.state_path)
@@ -2980,7 +2983,12 @@ class ImcCloseTests(StateFixture):
         shutil.rmtree(git_dir / "rebase-merge", ignore_errors=True)
         for args in (("checkout", "-q", "-f", "main"), ("reset", "-q", "--hard", self.sha)):
             subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
-        self.state_path.write_text(self.state_path.read_text().replace("revoked-x", "h"))
+        self.state_path.write_text(self.state_path.read_text().replace("revoked-x", "h")
+                                   .replace('"repo": "vitalharmony/hrse"', f'"repo": "{self.REPO}"'))
+        state = json.loads(self.state_path.read_text())
+        state["F1933"]["targets"] = [t for t in state["F1933"]["targets"]
+                                     if t.get("pr_number") != self.PR + 1]
+        self.state_path.write_text(json.dumps(state))
         self.set_slots(consumed=True)
         self.pull = {"merged_at": "2026-12-14T00:00:00Z", "merge_commit_sha": self.sha,
                      "base": "main", "head": "feat/1933-impl", "head_repo": self.REPO}
@@ -3045,6 +3053,12 @@ class ImcCloseTests(StateFixture):
             (self.root / "f").write_text("x")
             git("add", "f")
 
+        def slot_in_another_repo():
+            # The PR is that repo's own branch, so only the repo match can ask.
+            self.state_path.write_text(self.state_path.read_text().replace(
+                f'"repo": "{self.REPO}"', '"repo": "vitalharmony/hrse"'))
+            self.pull.update(head_repo="vitalharmony/hrse")
+
         rows = {
             "a: no waiver (ended, archived)": no_waiver,
             "a: pending waiver": pending_waiver,
@@ -3071,12 +3085,36 @@ class ImcCloseTests(StateFixture):
             "e: only an untrusted close comment": lambda: setattr(self, "comments", [
                 {"association": "NONE", "body": f"## Closed — F1933 (R-0415) {self.sha}"}]),
             "read error": lambda: setattr(self, "fail_read", "/issues/1933"),
+            # Sticky-wicket PATCH (issue comment 7720687529): one field each.
+            "0: the session is not Lane 1": lambda: os.environ.__setitem__("LANE", "2"),
+            "c: a revoked slot still names a linked PR": lambda: self.set_slots(consumed=True, extra=[
+                {"action": "gh pr merge", "repo": self.REPO, "pr_number": self.PR + 1,
+                 "consumed": False, "consumed_by": "revoked-x"}]),
+            "c: a slot in another repo": slot_in_another_repo,
+            "d: no tooling-exception label": lambda: setattr(self, "labels", ["preclose-inspected"]),
         }
         for name, spoil in rows.items():
             with self.subTest(row=name):
                 self.reset()
+                os.environ["LANE"] = "1"
                 spoil()
                 self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_a_zero_padded_number_asks(self):
+        """Pass-2 P2-2: `01933` would be allowed as F1933 but retired as F01933."""
+        self.assertEqual(self.decide("gh issue close 01933 --repo vitalharmony/harmonic-forge"),
+                         self.ASK)
+
+    def test_ac2_a_waiver_ended_during_the_reads_asks(self):
+        """Pass-2 P2-8: the receipt is read again after the GitHub reads."""
+        original = self.gh_read
+
+        def end_on_comments(cmd):
+            if any(t.endswith("/comments?per_page=100") for t in cmd):
+                self.imc.receipt_path("F1933").write_text(json.dumps({"status": "ending"}))
+            return original(cmd)
+        self.gh_read = end_on_comments
+        self.assertEqual(self.decide(), self.ASK)
 
     def test_ac2_a_raised_read_error_asks_with_the_close_text(self):
         with mock.patch.object(ba, "_deploy_checkout_ready", side_effect=RuntimeError("boom")):
@@ -3098,6 +3136,11 @@ class ImcCloseTests(StateFixture):
                         "gh issue close 1934 --repo vitalharmony/harmonic-forge"):
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command), self.ASK)
+
+    def test_ac2_a_repo_other_than_the_deploy_target_asks(self):
+        """Pass-2 P2-3: only the repo comparison differs from the allowed row."""
+        with mock.patch.object(ba, "_deploy_target", return_value=("vitalharmony/hrse", self.root)):
+            self.assertEqual(self.decide(), self.ASK)
 
     def test_ac2_non_canonical_spellings_ask(self):
         for command in (self.CLOSE + "; echo done", self.CLOSE + " | cat",
