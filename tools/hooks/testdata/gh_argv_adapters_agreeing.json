@@ -800,6 +800,7 @@
    "gh issue close -c 12 1291",
    "gh issue close -c 13 12 --repo vitalharmony/hrse",
    "gh issue close -r completed 1291",
+   "gh issue close 01933 --repo vitalharmony/harmonic-forge",
    "gh issue close 1933 --repo vitalharmony/harmonic-forge",
    "gh issue close 1933 --repo vitalharmony/harmonic-forge --comment x",
    "gh issue close 1933 --repo vitalharmony/harmonic-forge --duplicate-of 1",

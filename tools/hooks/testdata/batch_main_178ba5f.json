@@ -509,6 +509,14 @@
   ],
   "pr": null
  },
+ "gh issue close 01933 --repo vitalharmony/harmonic-forge": {
+  "decide": "ask",
+  "issue": [
+   "vitalharmony/harmonic-forge",
+   "01933"
+  ],
+  "pr": null
+ },
  "gh issue close 12 --bogus": {
   "decide": "ask",
   "issue": [
