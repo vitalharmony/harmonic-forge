@@ -1545,7 +1545,13 @@ class Issue1690NamedPoster(unittest.TestCase):
                 "mise run check ::: l1-post -- --issue 999",
                 # reforge pass 1 R1-2: a backslash-newline continuation before the word
                 "pytest -q && \\\npython3 tools/gh/l1_post.py --repo x --issue 999",
-                "pytest -q && \\\nmise run l1-post -- --repo x --issue 999"):
+                "pytest -q && \\\nmise run l1-post -- --repo x --issue 999",
+                # preclose pass 2 P2-4: the lane-comment script itself
+                "python3 tools/gh/post_lane_discussion.py --issue 999 --file pytest-notes.md",
+                # P2-6 / P2-7: a skipped segment before the poster does not end the scan
+                "pytest -q; python3 tools/gh/l2_post.py snapshot --issue 999; "
+                "python3 tools/gh/l1_post.py --issue 999",
+                "pytest -q; env; python3 tools/gh/l1_post.py --issue 999"):
             with self.subTest(command=command):
                 self.assertTrue(b._runs_named_poster(command))
                 self.assertEqual(b._receipt_urls(command, self.LINE), [(FORGE, 999)])
@@ -1558,7 +1564,11 @@ class Issue1690NamedPoster(unittest.TestCase):
                 "xargs python3 -m pytest < files  # l1_post",
                 "bash -ec 'pytest -q tools/gh/test_l1_post.py'",
                 "mise run check  # l1_post",
-                "pytest -q; python3 tools/gh/l2_post.py snapshot --issue 999"):
+                "pytest -q; python3 tools/gh/l2_post.py snapshot --issue 999",
+                # preclose pass 2 P2-5: a mise subcommand that runs no task
+                "mise tasks info l1-post; mise run check",
+                # preclose pass 2 XF-2: help output posts nothing
+                "pytest -q; python3 tools/gh/l2_post.py --help post"):
             with self.subTest(command=command):
                 self.assertFalse(b._runs_named_poster(command))
                 self.assertEqual(b._receipt_urls(command, self.FIXTURE), [])

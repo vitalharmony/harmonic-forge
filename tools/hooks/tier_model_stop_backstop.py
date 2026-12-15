@@ -69,7 +69,8 @@ from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
 
 _MAX_TIER_READS = 6
 _READ_TIMEOUT_SECONDS = 3
-_POSTER_SCRIPTS = frozenset({"l1_post.py", "l2_post.py", "post_comment.py"})
+_POSTER_SCRIPTS = frozenset({"l1_post.py", "l2_post.py", "post_comment.py",
+                             "post_lane_discussion.py"})
 # harmonic-forge#843 AC1: no poster defaults to hrse. `l1_post.resolve_repo()`
 # resolves the INVOKING checkout, so a harmonic-forge post was being scored
 # against an hrse issue of the same number.
@@ -393,14 +394,19 @@ def _runs_named_poster(command: str) -> bool:
         if not names:
             continue
         if names[0] in _POSTER_SCRIPTS:
-            if names[0] == "l2_post.py" and "post" not in tokens[1:]:
+            # l2_post has no option before its subcommand, so `post` is the
+            # first argument; `--help post` posts nothing (preclose XF-2).
+            if names[0] == "l2_post.py" and tokens[1:2] != ["post"]:
                 continue  # snapshot / resolve-lock post nothing (posted_targets)
             return True
-        # The same rule posted_targets reads a mise post by: a poster task
-        # anywhere in a `mise` segment, so mise and `run` options (`-C`, `-f`),
-        # the `r` alias and a `:::` task list cannot shift it out of view.
-        if names[0] == "mise" and any(t in _MISE_POSTERS for t in tokens):
-            return True
+        # Q9's `mise run <poster task>`: a poster task anywhere after a `run`
+        # (or `r`) word, so mise and `run` options (`-C`, `-f`) and a `:::` task
+        # list cannot shift it out of view, while a subcommand that runs nothing
+        # (`mise tasks info l1-post`) is not a post (preclose P2-5).
+        if names[0] == "mise":
+            run_at = next((i for i, t in enumerate(tokens) if t in ("run", "r")), None)
+            if run_at is not None and any(t in _MISE_POSTERS for t in tokens[run_at + 1:]):
+                return True
     return False
 
 
