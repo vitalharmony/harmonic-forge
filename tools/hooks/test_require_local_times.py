@@ -61,6 +61,12 @@ class IssueCases(Base):
         self.assertEqual(self.decide(fenced)[0], "allow")
         self.assertEqual(self.decide("The stored value is `2026-12-15T16:09:52Z`.")[0], "allow")
 
+    def test_the_refusal_asks_for_the_local_time_not_backticks(self):
+        """Preclose reforge pass 1 #1: the refusal never offers code as the general fix."""
+        reason = self.decide("until 2026-12-15T16:09:52Z")[1]
+        self.assertNotIn("backticks", reason)
+        self.assertIn("local time on the same line", reason)
+
     def test_case_4_a_reply_with_no_utc_time_passes(self):
         self.assertEqual(self.decide("Merged at 82a831a0; nothing else owed.")[0], "allow")
 
@@ -209,6 +215,17 @@ class AllowBiasedStripper(Base):
 
     def test_an_unclosed_fence_blanks_to_the_end_of_the_reply(self):
         self.assertEqual(self.found("Log:\n```\nstarted 16:09Z\n\nlater 2026-12-15T18:00:00Z"), [])
+
+    def test_a_fence_opened_on_a_list_items_first_line_is_code(self):
+        """Preclose reforge pass 1 #7: `- ```` and `1. ```` open a fence, and it closes."""
+        self.assertEqual(self.found("- ```\n  16:09Z\n  ```"), [])
+        self.assertEqual(self.found("1. ```\n   started 16:09Z\n   ```"), [])
+        self.assertEqual(self.decide("- ```\n  16:09Z\n  ```")[0], "allow")
+        text = "* ~~~\n  code\n  ~~~\n\nExpires at 16:09Z."
+        self.assertEqual([m for m, _ in self.found(text)], ["16:09Z"])
+
+    def test_a_list_marker_with_no_space_does_not_open_a_fence(self):
+        self.assertEqual([m for m, _ in self.found("-```\nExpires at 16:09Z.")], ["16:09Z"])
 
     def test_a_closing_line_with_an_info_string_does_not_close(self):
         text = "```\na\n```py\nstarted 16:09Z\n"

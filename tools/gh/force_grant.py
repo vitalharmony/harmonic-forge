@@ -237,7 +237,7 @@ def record(key: str, *, now: datetime | None = None, runner=subprocess.run) -> d
         current = imc_waiver.read_json(grant_path(key))
         if current is None or current.get("granted_at") != grant.get("granted_at"):
             raise SystemExit(f"force-grant: the FORCE grant for {key} was replaced during the "
-                             f"post (now granted {(current or {}).get('granted_at')}); record "
+                             f"post (now granted {local_time((current or {}).get('granted_at'))}); record "
                              "the newer grant instead.")
         if current.get("status") != "pending":
             return current

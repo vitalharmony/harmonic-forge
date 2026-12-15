@@ -75,7 +75,8 @@ class RecordTests(Store):
                 mock.patch.object(sys, "argv", ["force_grant.py", "record", "--key", KEY]), \
                 mock.patch("sys.stdout", out):
             self.assertEqual(G.main(), 0)
-        self.assertRegex(out.getvalue(), r" until [^\n]*\(\d{2}:\d{2}Z\) -- ")
+        # Preclose reforge pass 1 #9: a local clock time, not a UTC-only display.
+        self.assertRegex(out.getvalue(), r" until (?:\w{3} \w{3} \d{1,2} )?\d{1,2}:\d{2} [AP]M [A-Z]{2,5} \(\d{2}:\d{2}Z\) -- ")
         self.assertNotIn(grant["expires_at"], out.getvalue())
         stored = json.loads(G.grant_path(KEY).read_text())["expires_at"]
         self.assertRegex(stored, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -134,6 +135,10 @@ class GrantIdentityTests(Store):
         self.assertIn("replaced", str(caught.exception))
         # harmonic-forge#1951 pass 2: the refusal's times are local, never the raw stored value.
         self.assertNotIn(token, str(caught.exception))
+        # Preclose reforge pass 1 #3: the replacement grant's time is local too.
+        newer = json.loads(G.grant_path(KEY).read_text())["granted_at"]
+        self.assertNotEqual(newer, token)
+        self.assertNotIn(newer, str(caught.exception))
         self.assertEqual(json.loads(G.grant_path(KEY).read_text())["status"], "pending")
 
     def test_record_refuses_when_the_grant_is_replaced_during_the_post(self):
@@ -148,9 +153,12 @@ class GrantIdentityTests(Store):
             return _done(holder["body"])
 
         holder: dict = {}
-        with self.assertRaisesRegex(SystemExit, "replaced during the post"):
+        with self.assertRaisesRegex(SystemExit, "replaced during the post") as caught:
             G.record(KEY, now=NOW, runner=run)
         newer = json.loads(G.grant_path(KEY).read_text())
+        # Preclose reforge pass 1 #8: the newer grant's time is shown local, never raw.
+        self.assertNotIn(newer["granted_at"], str(caught.exception))
+        self.assertRegex(str(caught.exception), r"now granted [^)]*\(\d{2}:\d{2}Z\)")
         self.assertEqual((newer["status"], newer["granted_at"]), ("pending", "2026-10-23T12:01:00Z"))
 
     def test_a_late_record_never_revives_a_consumed_grant(self):

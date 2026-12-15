@@ -69,7 +69,7 @@ LABELLED_RE = re.compile(
 #: A fence opens at any indent, inside any blockquote or list nesting. The rule
 #: is biased to allow: a false block repeats on every retry (stop_hook_active is
 #: no pass, harmonic-forge#1951 Q1), while a missed time costs one nudge.
-FENCE_RE = re.compile(r"^[\s>]*(`{3,}|~{3,})")
+FENCE_RE = re.compile(r"^(?:[\s>]|[-*+](?=\s)|\d{1,9}[.)](?=\s))*(`{3,}|~{3,})")
 #: A line indented four or more spaces is taken as code, including a nested list
 #: line that is not: the allow-biased reading.
 INDENTED_RE = re.compile(r"^(?: {4}|\t)")
@@ -177,7 +177,8 @@ def decide(payload: dict, now: datetime | None = None) -> tuple[str, str]:
     lines = [f"UTC time shown without local time ({ISSUE}):"]
     lines += [f"  - {raw} → {shown}" for raw, shown in found]
     lines.append("Rewrite each with its local time on the same line "
-                 "(`instance.local_time()` renders it), or put a raw value in backticks.")
+                 "(`instance.local_time()` renders it). Keep a raw UTC value in code only "
+                 "inside a verbatim artifact, such as a quoted log or receipt.")
     return "block", "\n".join(lines)
 
 
