@@ -144,7 +144,12 @@ match, not that the work is correct (operator Q16). Residuals, operator-accepted
   machine-checked (no issue field declares one), so it stays Lane 1's
   discipline, written into R-0415 (Q2, 2026-12-14);
 - (d) the deploy check cannot see a newly registered hook that still needs a
-  session restart (R-0369).
+  session restart (R-0369);
+- (e) the merged-green check reads only the key's BATCH merge slots, so a
+  same-repo PR merged through the operator's prompt rather than the grant is
+  not checked (Q7, issue comment 7720248824);
+- (f) the shared `gate_ci` judge does not limit the merge SHA's runs to push
+  events on main (Q8, same comment; fix filed as harmonic-forge#1945).
 """
 
 from __future__ import annotations
