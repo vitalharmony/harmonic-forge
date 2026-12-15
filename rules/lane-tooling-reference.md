@@ -252,11 +252,13 @@ belt command, and this section is the only copy of the steps, run in order:
    note for this lane and repo (with no LANE, the latest no-lane note).
    Rebuild the task list from its current-state section, and re-verify every
    blocker live.
-2. (LANE set) Run belt-and-suspenders per its skill, with a bare
-   `belt_plan.py`: the plan sets the belt's scope itself (a Lane 1 belt
-   scopes to this checkout's own repo, D15a). If the loop's `CronCreate` is
+2. (LANE set) Run belt-and-suspenders per its skill, unchanged: the receipt
+   adds no scope, and the plan sets the checkout's belt scope itself (D15a).
+   If the loop's `CronCreate` is
    refused as already armed (harmonic-forge#1843), adopt the job id the
-   refusal names, and never `CronDelete` it. Make no Monitor call when the
+   refusal names, and never `CronDelete` it. The refusal's own advice to
+   `CronDelete` and re-arm does not apply here: the job it names is this
+   session's surviving loop. Make no Monitor call when the
    plan prints `plugin_monitor`. A `reaped` field is expected: `belt_plan.py`
    stops this session's earlier-conversation watcher (harmonic-forge#1844),
    and the Monitor call re-arms it.
