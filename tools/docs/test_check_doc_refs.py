@@ -140,6 +140,12 @@ class CheckDocRefsTests(unittest.TestCase):
                          ["README.md:1: mise task no-such-task is not in mise.toml"])
         self.assertEqual(self.misses("`` rules/a.md `` and `mise run check`\n"), [])
 
+    def test_backticks_inside_a_fenced_block_are_not_spans(self):
+        """Post-verdict read: a fenced block's backticks are literal text."""
+        self.assertEqual(self.misses("```sh\necho ``tools/no-such.py``\n```\n"), [])
+        self.assertEqual(self.misses("```\nx\n```\nthen ``tools/no-such.py``\n"),
+                         ["README.md:4: path tools/no-such.py does not exist"])
+
     def test_main_exits_non_zero_on_a_miss_and_zero_when_clean(self):
         """Pass 2 #1: the gate keys on the exit status, so test it."""
         self.misses("Cites R-9999.\n")

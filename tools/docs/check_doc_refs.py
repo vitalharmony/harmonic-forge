@@ -27,7 +27,10 @@ Q-A on harmonic-forge#1950) and nothing past it:
 
 Unchecked, by declaration: `$HOME/...` and `${HOME}/...` forms, a command's
 `\\` continuation lines, a bare `name.py` or `./name.py`, any flag
-outside such a span or line, a path under a top-level folder that does not
+outside such a span or line, a code span or `mise run` that crosses a line
+break (the check reads one line at a time), a span inside a fenced block
+(its backticks are literal text; any line opening with three backticks is
+read as a fence delimiter, even a four-backtick span), a path under a top-level folder that does not
 exist in the checkout, and a path under a dot folder (`.github/`, `.claude/`,
 `.codex/`, `.githooks/`): adopter docs use those to name the consumer's own
 files (reforge pass 2 #2, under operator Q-A).
@@ -153,12 +156,17 @@ def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
                top: set[str]) -> list[str]:
     misses: list[str] = []
     rel = doc.relative_to(root)
+    in_block = False
     for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
         where = f"{rel}:{number}"
         for rule in RULE_ID.findall(line):
             if rule not in ids:
                 misses.append(f"{where}: rule {rule} is not in tools/rules/registry.toml")
         fence = line.lstrip().startswith("```")
+        # Backticks inside a fenced block are literal text, not code spans
+        # (post-verdict read); the block's lines are still read as commands.
+        literal = fence or in_block
+        in_block = in_block != fence
         for bracketed, bare in LINK.findall(line):
             target = bracketed or bare
             if re.match(r"^[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
@@ -167,7 +175,7 @@ def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
             if path and not (doc.parent / path).exists():
                 misses.append(f"{where}: link target {target} does not exist")
         misses += _script(root, where, line, top) or []
-        for token in ([] if fence else _spans(line)):
+        for token in ([] if literal else _spans(line)):
             command = _script(root, where, token, top)
             if command is not None:
                 misses += command

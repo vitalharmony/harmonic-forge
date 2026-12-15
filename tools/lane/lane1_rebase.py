@@ -747,7 +747,10 @@ def _regenerate(prep: Path, declared: dict[str, str], provision: str | None,
         if proc.returncode:
             fail(f"regeneration task `mise run {task}` failed (exit {proc.returncode}); "
                  f"nothing pushed:\n{(proc.stdout + proc.stderr).strip()[-2000:]}")
-    git(prep, "add", "--", *[p for p in allowed if (prep / p).exists()])
+    # A path the task deleted is staged as a deletion when it was tracked; only
+    # a declared path that never existed is left out (post-verdict read).
+    tracked = set(git(prep, "ls-files", "--", *allowed).stdout.splitlines())
+    git(prep, "add", "--", *[p for p in allowed if (prep / p).exists() or p in tracked])
     stray = [line for line in git(prep, "status", "--porcelain").stdout.splitlines()
              if line[3:] not in allowed]
     if stray:
