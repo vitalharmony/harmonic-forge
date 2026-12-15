@@ -27,8 +27,9 @@ consumer issues its body and comments reference (`hrse#3049`,
 `vitalharmony/hrse#3049`). GitHub's timeline does not carry these: a consumer
 issue writes `harmonic-forge#N`, which GitHub links only inside its own repo.
 The list is what the text references; the operator reads it in the draft. Only
-the `<repo>#N` form is read: `H3049` and issue URLs are not, and the
-section's empty line says so rather than asserting no reference exists.
+the `<repo>#N` form is read, and only for issues the log names: `H3049`, issue
+URLs and milestone issues closed with no logged commit are not. The section
+says so on every path (`READ_SCOPE`), so a list never reads as complete.
 
 Exit codes: `table` 0 when no cell is `fail` or `unreachable`, 1 otherwise, 2
 when it cannot run. `notes` 0, or 2 when a read fails.
@@ -98,7 +99,14 @@ def build_table(projects: Iterable, root: Path, run: Runner
         cells["sync_rules"] = "pass" if code == 0 else "fail"
         if code:
             findings.append(f"{name}: sync_rules fail (exit {code}): {last}")
-        if (project.checkout / ".claude" / "effects.toml").is_file():
+        try:
+            has_effects = (project.checkout / ".claude" / "effects.toml").is_file()
+        except OSError as exc:  # an unreadable .claude/ raises on Python 3.13
+            cells["effects"] = "unreachable"
+            findings.append(f"{name}: effects unreachable ({exc.__class__.__name__}: {exc})")
+            rows.append((name, cells))
+            continue
+        if has_effects:
             code, last = run([sys.executable, str(root / "tools" / "registry" / "effects.py"),
                               "validate", "--repo-root", str(project.checkout)])
             cells["effects"] = "pass" if code == 0 else "fail"
@@ -190,18 +198,23 @@ def consumer_refs(texts: Iterable[str], patterns: list[tuple[str, re.Pattern]]) 
     return sorted(refs, key=lambda r: (r.split("#")[0].lower(), int(r.split("#")[1])))
 
 
+#: Printed on every path: what the section read and what it did not, so neither a
+#: non-empty list nor an empty one reads as complete (harmonic-forge#1925 P1-2, P2-2, P2-3).
+READ_SCOPE = ("Read: the body and comments of each `harmonic-forge#N` the transaction log's "
+              "headings name, for consumer references in the `<repo>#N` form only. Not read: "
+              "other forms (`H3049`, an issue URL) and milestone issues the log does not name; "
+              "check those by number against step 4's gap list.")
+
+
 def notes_section(numbers: list[int], unlinked: list[str], fetch: Fetch,
                   patterns: list[tuple[str, re.Pattern]]) -> str:
-    lines = ["## Consumer changes", "",
-             "Consumer issues each closed issue references, from its body and comments:", ""]
+    lines = ["## Consumer changes", "", READ_SCOPE, ""]
     paired = [(n, consumer_refs(fetch(n), patterns)) for n in numbers]
     paired = [(n, refs) for n, refs in paired if refs]
     if paired:
         lines += [f"- harmonic-forge#{n} → {', '.join(refs)}" for n, refs in paired]
     else:
-        lines.append("No closed issue in this release references a consumer issue in the "
-                     "`<repo>#N` form. Other forms (`H3049`, an issue URL) are not read; "
-                     "check the closed issues for those.")
+        lines.append("None of those issues references a consumer issue in that form.")
     if unlinked:
         lines += ["", "Unlinked entries (no `harmonic-forge#N` in the heading):", ""]
         lines += [f"- {heading}" for heading in unlinked]

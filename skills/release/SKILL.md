@@ -60,6 +60,8 @@ in this skill.
    `python3 skills/release/consumer_check.py notes --log <scratch path>`: it
    reads each `harmonic-forge#N` the log names, by number, and lists the
    consumer issues (`hrse#3049`) that issue's body and comments reference.
+   It reads nothing else: for each step-4 gap issue (in the milestone, not
+   named by the log), read it by number and add its consumer issues by hand.
    Keep the section's "Unlinked entries" visible to the operator, and trim a
    listed issue only on the operator's word. The operator reads the draft
    before step 9.

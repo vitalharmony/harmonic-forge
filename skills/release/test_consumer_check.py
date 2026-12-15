@@ -83,6 +83,18 @@ class TableTests(unittest.TestCase):
         self.assertEqual(cells["o/locked"]["sync_rules"], "unreachable")
         self.assertEqual(cells["o/locked"]["effects"], "unreachable")
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads any directory")
+    def test_an_unreadable_claude_dir_is_unreachable_not_a_crash(self) -> None:
+        # harmonic-forge#1925 P2-1: a readable checkout whose .claude/ is mode 000.
+        claude = self.projects[1].checkout / ".claude"
+        os.chmod(claude, 0)
+        self.addCleanup(os.chmod, claude, 0o755)
+        rows, findings = cc.build_table(self.projects, self.root, _Runner())
+        cells = dict(rows)
+        self.assertEqual(cells["o/good"]["effects"], "unreachable")
+        self.assertEqual(cells["o/plain"]["effects"], "n.a.")
+        self.assertTrue(any(f.startswith("o/good: effects unreachable") for f in findings))
+
     def test_a_bad_cell_fails_the_table(self) -> None:
         out = io.StringIO()
         with redirect_stdout(out):
@@ -172,8 +184,17 @@ class NotesTests(unittest.TestCase):
 
     def test_no_reference_at_all_says_so(self) -> None:
         text = self.section(fetch=lambda n: ["nothing"])
-        self.assertIn("No closed issue in this release references a consumer issue in the "
-                      "`<repo>#N` form. Other forms (`H3049`, an issue URL) are not read", text)
+        self.assertIn(cc.READ_SCOPE, text)
+        self.assertIn("None of those issues references a consumer issue", text)
+
+    def test_the_read_scope_is_stated_when_some_issue_matched(self) -> None:
+        # harmonic-forge#1925 P2-3: one match must not drop the unread-forms caveat.
+        refs = {1: ["paired with hrse#3049"], 2: ["consumer half is H3055"]}
+        text = cc.notes_section([1, 2], [], lambda n: refs[n], self.patterns)
+        self.assertIn("harmonic-forge#1 → hrse#3049", text)
+        self.assertIn(cc.READ_SCOPE, text)
+        self.assertIn("`H3049`", text)
+        self.assertIn("milestone issues the log does not name", text)
 
     def test_forge_itself_is_not_a_consumer(self) -> None:
         self.assertEqual([short for short, _ in self.patterns],
