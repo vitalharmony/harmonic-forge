@@ -47,10 +47,11 @@ class CheckDocRefsTests(unittest.TestCase):
 
     def test_a_doc_naming_only_real_things_is_clean(self):
         self.assertEqual(self.misses(
-            "R-0001 in [`a.md`](rules/a.md) and `rules/a.md:3`; see skills/afk/ and\n"
+            "R-0001 in [`a.md`](rules/a.md \"A\") and `rules/a.md:3`; see skills/afk/ and\n"
             "agents/sticky-wicket.md. Run `mise run ci-check` and\n"
-            "`python3 ~/harmonic-forge/sync_rules.py --project . --pull`. A slash\n"
-            "command `/no-such-skill` and a pattern `rules/*.md` are not paths.\n"), [])
+            "`python3 ~/harmonic-forge/sync_rules.py --project . [--pull]`. A slash\n"
+            "command `/no-such-skill` and a pattern `rules/*.md` are not paths;\n"
+            "`~/harmonic-forge/sync_rules.py` and `~/harmonic-forge/rules/a.md` are.\n"), [])
 
     def test_issue_case_3_names_both_the_rule_and_the_path(self):
         misses = self.misses("Cites R-9999 and `tools/no_such_file.py`.\n")
@@ -66,37 +67,65 @@ class CheckDocRefsTests(unittest.TestCase):
         self.assertEqual(self.misses("See `rules/no-such.md`.\n"),
                          ["README.md:1: path rules/no-such.md does not exist"])
 
+    def test_a_homed_path_is_this_repos_even_at_the_top_level(self):
+        """Grammar item 3: the `~/harmonic-forge/` prefix is stripped, then resolved."""
+        self.assertEqual(self.misses("See `~/harmonic-forge/rules/no-such.md` and\n"
+                                     "`~/harmonic-forge/NO-SUCH.md`.\n"),
+                         ["README.md:1: path rules/no-such.md does not exist",
+                          "README.md:2: path NO-SUCH.md does not exist"])
+
     def test_a_nonexistent_link_target_is_a_miss(self):
         self.assertEqual(self.misses("See [here](docs/no-such.md#x).\n"),
                          ["README.md:1: link target docs/no-such.md#x does not exist"])
+
+    def test_a_nonexistent_link_target_with_a_title_is_a_miss(self):
+        self.assertEqual(self.misses('See [here](docs/no-such.md "Title").\n'),
+                         ["README.md:1: link target docs/no-such.md does not exist"])
 
     def test_an_unknown_mise_task_is_a_miss(self):
         self.assertEqual(self.misses("Run mise run no-such-task first.\n"),
                          ["README.md:1: mise task no-such-task is not in mise.toml"])
 
     def test_an_unknown_script_flag_is_a_miss(self):
-        self.assertEqual(self.misses("python3 sync_rules.py --no-such-flag\n"),
+        self.assertEqual(self.misses("`~/harmonic-forge/sync_rules.py --no-such-flag`\n"),
                          ["README.md:1: sync_rules.py has no flag --no-such-flag"])
+
+    def test_an_optional_bracketed_flag_is_checked(self):
+        """Grammar item 6: `[--flag]` is a flag (tools/precheck/README.md's convention)."""
+        self.assertEqual(self.misses("`python3 ~/harmonic-forge/sync_rules.py [--nope]`\n"),
+                         ["README.md:1: sync_rules.py has no flag --nope"])
 
     def test_a_flag_must_be_declared_not_merely_present_in_the_text(self):
         """Operator Q3: a prefix of a real flag, or a string in a comment, is no flag."""
-        self.assertEqual(self.misses("python3 sync_rules.py --pul\n"),
+        self.assertEqual(self.misses("`python3 ~/harmonic-forge/sync_rules.py --pul`\n"),
                          ["README.md:1: sync_rules.py has no flag --pul"])
-        self.assertEqual(self.misses("python3 sync_rules.py --ff-only\n"),
+        self.assertEqual(self.misses("`python3 ~/harmonic-forge/sync_rules.py --ff-only`\n"),
                          ["README.md:1: sync_rules.py has no flag --ff-only"])
 
-    def test_each_command_on_a_line_is_judged_by_its_own_flags(self):
+    def test_a_fenced_command_line_is_checked(self):
         (self.root / "tools" / "x").mkdir(parents=True)
         (self.root / "tools" / "x" / "gen.py").write_text('p.add_argument("--check")\n')
-        self.assertEqual(self.misses(
-            "Run python3 sync_rules.py --pull and python3 tools/x/gen.py --check.\n"), [])
+        self.assertEqual(self.misses("```\npython3 tools/x/gen.py --check\n"
+                                     "python3 tools/x/gen.py --nope\n```\n"),
+                         ["README.md:3: tools/x/gen.py has no flag --nope"])
 
     def test_a_script_with_no_argparse_flags_is_reported_not_guessed(self):
         (self.root / "tools" / "x").mkdir(parents=True)
         (self.root / "tools" / "x" / "bare.py").write_text("import sys\nprint(sys.argv)\n")
-        self.assertEqual(self.misses("python3 tools/x/bare.py --anything\n"),
+        self.assertEqual(self.misses("`python3 tools/x/bare.py --anything`\n"),
                          ["README.md:1: tools/x/bare.py declares no argparse flags to check "
                           "--anything against"])
+
+    def test_declared_unchecked_forms_are_skipped(self):
+        """The docstring's unchecked list: each is silently outside the grammar."""
+        for text in ("`$HOME/harmonic-forge/tools/gone.py --nope`\n",
+                     "`${HOME}/harmonic-forge/tools/gone.py --nope`\n",
+                     "`python3 gone.py --nope`\n",
+                     "python3 sync_rules.py --nope\n",
+                     "```\npython3 ~/harmonic-forge/sync_rules.py --pull \\\n  --nope\n```\n",
+                     "Pass --nope to `~/harmonic-forge/sync_rules.py`.\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.misses(text), [])
 
     def test_main_exits_non_zero_on_a_miss_and_zero_when_clean(self):
         """Pass 2 #1: the gate keys on the exit status, so test it."""

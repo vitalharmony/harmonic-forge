@@ -3,20 +3,29 @@
 
 A model-free existence check. Generating the reference blocks fixes the facts
 forge can render; it cannot stop prose naming a rule, path, skill, agent, task
-or flag that was renamed or never existed. This reads each in-scope doc and
-checks every such name against the checkout:
+or flag that was renamed or never existed. A regex pass over free prose can
+only be precise on a grammar it defines, so this checks a closed one (operator
+Q-A on harmonic-forge#1950) and nothing past it:
 
-- `R-NNNN` must be an ID in `tools/rules/registry.toml`;
-- a path, being a markdown link target (resolved against the doc's folder) or
-  a backticked token starting with one of the checkout's top-level folders,
-  must exist; tokens holding `*`, `<`, `{` or `$` are patterns, not paths;
-- `skills/<name>/` and `agents/<name>.md` must exist (a bare `/name` is a
-  slash command, never read as a forge skill);
-- `mise run <task>` must be a task in `mise.toml`;
-- a script named as this repo's (`~/harmonic-forge/...`, or run as
-  `python3 <top-level folder>/...`) must exist, and `<script>.py --flag` must be an option
-  the script declares through argparse's `add_argument`, each command on a
-  line judged by its own flags; a bare `name.py` in prose is not resolved.
+1. `R-NNNN` anywhere must be an ID in `tools/rules/registry.toml`.
+2. A markdown link target, bare, `<...>` or with a `"title"`, must exist,
+   resolved against the doc's folder.
+3. A backtick span whose first word is a path under a top-level folder of the
+   checkout, or any path prefixed `~/harmonic-forge/` (the prefix is stripped;
+   it is how a top-level file is named as this repo's), must exist. A word
+   holding `*`, `<`, `{` or `$` is a pattern, not a path.
+4. `skills/<name>/` and `agents/<name>.md` must exist (a bare `/name` is a
+   slash command, never read as a forge skill).
+5. `mise run <task>` must be a task in `mise.toml`.
+6. One command per backtick span or per line (a fenced line, in practice)
+   that starts `python3 <path>.py` or `~/harmonic-forge/<path>.py`: the
+   script must exist when `<path>` is homed or starts with a top-level
+   folder, and every `--flag` (or `[--flag]`) in it must be an option the
+   script declares through argparse's `add_argument`.
+
+Unchecked, by declaration: `$HOME/...` and `${HOME}/...` forms, a command's
+`\\` continuation lines, a bare `name.py` or `./name.py`, and any flag
+outside such a span or line.
 
 Scope is the adopter docs: README.md, CONTRIBUTING.md, harmonic-forge.md,
 docs/agent-foundation.md, docs/reference/*.md and tools/*/README.md. Left out
@@ -44,13 +53,15 @@ SCOPE = ("README.md", "CONTRIBUTING.md", "harmonic-forge.md", "docs/agent-founda
 EXCLUDED = ("docs/reference/rules.md",)
 
 RULE_ID = re.compile(r"\bR-\d{4}\b")
-LINK = re.compile(r"\]\((?:<([^>\n]+)>|([^)\s]+))\)")
+LINK = re.compile(r"\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+\"[^\"\n]*\")?\)")
 BACKTICK = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 SKILL = re.compile(r"(?<![\w/.~-])skills/([A-Za-z0-9_.-]+)/")
 AGENT = re.compile(r"(?<![\w/.~-])agents/([A-Za-z0-9_.-]+)\.md")
 MISE_RUN = re.compile(r"\bmise run ([A-Za-z0-9_:.-]+)")
-SCRIPT_FLAGS = re.compile(r"((?:[\w.~-]+/)*[\w.-]+\.py)((?:\s+[^\s`|;&#]+)*)")
-FLAG = re.compile(r"^(--[A-Za-z0-9][\w-]*)")
+HOME = "~/harmonic-forge/"
+COMMAND = re.compile(rf"^(?=python3\s|{re.escape(HOME)})(?:python3\s+)?({re.escape(HOME)})?"
+                     r"((?:[\w.-]+/)*[\w.-]+\.py)(?:\s+(.*))?$")
+FLAG = re.compile(r"^\[?(--[A-Za-z0-9][\w-]*)")
 PATTERN_CHARS = ("*", "<", "{", "$")
 LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
 
@@ -80,28 +91,6 @@ def _clean(path: str) -> str:
     return LINE_SUFFIX.sub("", path.split("#", 1)[0])
 
 
-def _script(root: Path, doc: Path, token: str, top: set[str], line: str) -> Path | str | None:
-    """The checkout file a script token names; a miss message when the token is
-    this repo's and names no file; None when it cannot be resolved here. A token
-    is this repo's when it starts `~/harmonic-forge/`, or when it is run
-    (`python3 <path>`) by a path under one of this checkout's top-level folders.
-    A bare name (`foo.py`) or a path in prose may be another repo's."""
-    run_here = bool(re.search(rf"\bpython3?\s+(?:\./)?{re.escape(token)}\b", line))
-    original = token
-    for prefix in ("~/harmonic-forge/", "./"):
-        token = token.removeprefix(prefix)
-    # The loop's first prefix is this repo's home checkout path.
-    homed = token != original and not original.startswith("./")
-    ours = homed or run_here
-    for base in (root, doc.parent):
-        candidate = base / token
-        if candidate.is_file():
-            return candidate
-    if ours and ("/" in token and token.split("/")[0] in top or homed):
-        return f"script {token} does not exist"
-    return None
-
-
 def _declared_flags(source: Path) -> set[str] | None:
     """Every `--flag` the script declares through argparse's `add_argument`
     (operator Q3 on harmonic-forge#1950), or None when it declares none, so a
@@ -116,16 +105,25 @@ def _declared_flags(source: Path) -> set[str] | None:
     return flags or None
 
 
-def _own_words(rest: str) -> list[str]:
-    """The words of one command: `rest` up to the next command on the line
-    (another `.py` path, or `python`/`python3`), so a later command's flag is
-    never charged to this script."""
-    words = []
-    for word in rest.split():
-        if word.endswith(".py") or word in ("python", "python3"):
-            break
-        words.append(word)
-    return words
+def _script(root: Path, where: str, text: str, top: set[str]) -> list[str] | None:
+    """Grammar item 6 on one span or line; None when `text` is not a command."""
+    match = COMMAND.match(text.strip())
+    if not match:
+        return None
+    homed, script, rest = match.groups()
+    if not homed and script.split("/")[0] not in top:
+        return []
+    source = root / script
+    if not source.is_file():
+        return [f"{where}: script {script} does not exist"]
+    named = [m.group(1) for m in map(FLAG.match, (rest or "").split()) if m]
+    if not named:
+        return []
+    declared = _declared_flags(source)
+    if declared is None:
+        return [f"{where}: {script} declares no argparse flags to check "
+                f"{', '.join(named)} against"]
+    return [f"{where}: {script} has no flag {flag}" for flag in named if flag not in declared]
 
 
 def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
@@ -145,11 +143,18 @@ def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
             path = _clean(target)
             if path and not (doc.parent / path).exists():
                 misses.append(f"{where}: link target {target} does not exist")
+        misses += _script(root, where, line, top) or []
         for token in ([] if fence else BACKTICK.findall(line)):
-            word = token.split()[0] if token.split() else ""
-            if any(c in word for c in PATTERN_CHARS) or word.split("/")[0] not in top:
+            command = _script(root, where, token, top)
+            if command is not None:
+                misses += command
                 continue
-            if "/" in word and not (root / _clean(word)).exists():
+            word = token.split()[0] if token.split() else ""
+            homed = word.startswith(HOME)
+            word = word.removeprefix(HOME)
+            if any(c in word for c in PATTERN_CHARS) or not (homed or word.split("/")[0] in top):
+                continue
+            if not (root / _clean(word)).exists():
                 misses.append(f"{where}: path {word} does not exist")
         for name in SKILL.findall(line):
             if not (root / "skills" / name).is_dir():
@@ -160,24 +165,6 @@ def check_file(root: Path, doc: Path, ids: set[str], tasks: set[str],
         for task in MISE_RUN.findall(line):
             if task not in tasks:
                 misses.append(f"{where}: mise task {task} is not in mise.toml")
-        for script, rest in SCRIPT_FLAGS.findall(line):
-            source = _script(root, doc, script, top, line)
-            if source is None:
-                continue
-            if isinstance(source, str):
-                misses.append(f"{where}: {source}")
-                continue
-            named = [m.group(1) for m in map(FLAG.match, _own_words(rest)) if m]
-            if not named:
-                continue
-            declared = _declared_flags(source)
-            if declared is None:
-                misses.append(f"{where}: {script} declares no argparse flags to check "
-                              f"{', '.join(named)} against")
-                continue
-            for flag in named:
-                if flag not in declared:
-                    misses.append(f"{where}: {script} has no flag {flag}")
     return misses
 
 
