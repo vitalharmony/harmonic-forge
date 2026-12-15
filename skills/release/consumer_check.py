@@ -26,7 +26,9 @@ headings name, by number, from vitalharmony/harmonic-forge only, and lists the
 consumer issues its body and comments reference (`hrse#3049`,
 `vitalharmony/hrse#3049`). GitHub's timeline does not carry these: a consumer
 issue writes `harmonic-forge#N`, which GitHub links only inside its own repo.
-The list is what the text references; the operator reads it in the draft.
+The list is what the text references; the operator reads it in the draft. Only
+the `<repo>#N` form is read: `H3049` and issue URLs are not, and the
+section's empty line says so rather than asserting no reference exists.
 
 Exit codes: `table` 0 when no cell is `fail` or `unreachable`, 1 otherwise, 2
 when it cannot run. `notes` 0, or 2 when a read fails.
@@ -105,8 +107,11 @@ def build_table(projects: Iterable, root: Path, run: Runner
         else:
             cells["effects"] = "n.a."
         rows.append((name, cells))
+    # Pinned to this release's root: without it the check infers the root from
+    # the installed lane1 launcher and only confirms the launchers agree.
     code, last = run([sys.executable,
-                      str(root / "tools" / "lane" / "check_installed_lane_sources.py")])
+                      str(root / "tools" / "lane" / "check_installed_lane_sources.py"),
+                      "--expected-root", str(root / "tools" / "lane")])
     rows.append((MACHINE, {"sync_rules": "n.a.", "effects": "n.a.",
                            "lane sources": "pass" if code == 0 else "fail"}))
     if code:
@@ -194,7 +199,9 @@ def notes_section(numbers: list[int], unlinked: list[str], fetch: Fetch,
     if paired:
         lines += [f"- harmonic-forge#{n} → {', '.join(refs)}" for n, refs in paired]
     else:
-        lines.append("No closed issue in this release references a consumer issue.")
+        lines.append("No closed issue in this release references a consumer issue in the "
+                     "`<repo>#N` form. Other forms (`H3049`, an issue URL) are not read; "
+                     "check the closed issues for those.")
     if unlinked:
         lines += ["", "Unlinked entries (no `harmonic-forge#N` in the heading):", ""]
         lines += [f"- {heading}" for heading in unlinked]
@@ -202,15 +209,18 @@ def notes_section(numbers: list[int], unlinked: list[str], fetch: Fetch,
 
 
 def gh_fetch(number: int) -> list[str]:
-    """One forge issue's body and every comment body, read by number."""
+    """One forge issue's body and every comment body, read by number. Bodies are
+    read as raw text: a JSON-encoded body escapes a newline to `\\n`, which the
+    consumer patterns' lookbehind then rejects. A failed read exits 2."""
     texts: list[str] = []
     for argv in (["gh", "api", f"repos/{FORGE_REPO}/issues/{number}", "--jq", ".body"],
                  ["gh", "api", "--paginate", f"repos/{FORGE_REPO}/issues/{number}/comments",
-                  "--jq", "[.[].body]"]):
+                  "--jq", ".[].body"]):
         result = subprocess.run(argv, capture_output=True, text=True, check=False)
         if result.returncode:
-            raise SystemExit(f"consumer-check: reading harmonic-forge#{number} failed: "
-                             f"{result.stderr.strip()}")
+            print(f"consumer-check: reading harmonic-forge#{number} failed: "
+                  f"{result.stderr.strip()}", file=sys.stderr)
+            raise SystemExit(2)
         texts.append(result.stdout)
     return texts
 

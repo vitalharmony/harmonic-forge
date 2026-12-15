@@ -7,6 +7,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import consumer_check as cc  # noqa: E402
@@ -121,6 +122,14 @@ class TableTests(unittest.TestCase):
         self.assertIn(str(self.projects[1].path), verified)
         self.assertNotIn(str(self.projects[3].path), verified)
 
+    def test_lane_sources_is_pinned_to_the_release_root(self) -> None:
+        """Preclose P1-3: without --expected-root the check infers its root from
+        the launcher it is checking, so a stale worktree reads as pass."""
+        runner = _Runner()
+        self.cells(runner)
+        [argv] = [a for a in runner.calls if a[1].endswith("check_installed_lane_sources.py")]
+        self.assertEqual(argv[2:], ["--expected-root", str(self.root / "tools" / "lane")])
+
 
 LOG = """# Transaction log
 
@@ -134,8 +143,8 @@ LOG = """# Transaction log
 
 TEXTS = {
     1293: ["The consumer half is separate.",
-           '["Paired with hrse#3049 (HRSE2 side).", "See vitalharmony/hrse#3049 again."]'],
-    1939: ["No consumer here; harmonic-forge#1938 and P10 are not consumer issues.", "[]"],
+           "Paired with hrse#3049 (HRSE2 side).\nSee vitalharmony/hrse#3049 again.\n"],
+    1939: ["No consumer here; harmonic-forge#1938 and P10 are not consumer issues.", ""],
 }
 
 
@@ -163,7 +172,8 @@ class NotesTests(unittest.TestCase):
 
     def test_no_reference_at_all_says_so(self) -> None:
         text = self.section(fetch=lambda n: ["nothing"])
-        self.assertIn("No closed issue in this release references a consumer issue.", text)
+        self.assertIn("No closed issue in this release references a consumer issue in the "
+                      "`<repo>#N` form. Other forms (`H3049`, an issue URL) are not read", text)
 
     def test_forge_itself_is_not_a_consumer(self) -> None:
         self.assertEqual([short for short, _ in self.patterns],
@@ -171,6 +181,34 @@ class NotesTests(unittest.TestCase):
 
     def test_a_longer_repo_name_is_not_read_as_a_shorter_one(self) -> None:
         self.assertEqual(cc.consumer_refs(["see my-hrse#7 and x/hrse#8"], self.patterns), [])
+
+
+class GhFetchTests(unittest.TestCase):
+    def fetch(self, outputs: list[tuple[int, str]]) -> tuple[list[str], list[list[str]]]:
+        calls: list[list[str]] = []
+        results = iter(outputs)
+
+        def run(argv, **_kw):
+            calls.append(argv)
+            code, out = next(results)
+            return mock.Mock(returncode=code, stdout=out, stderr="boom")
+        with mock.patch.object(cc.subprocess, "run", run):
+            return cc.gh_fetch(1293), calls
+
+    def test_comments_are_read_as_raw_text(self) -> None:
+        """Preclose P1-1: a JSON-encoded body escapes a newline to `\\n`, and
+        the lookbehind then rejects a reference that starts a line."""
+        texts, calls = self.fetch([(0, "body\n"), (0, "Paired:\nhrse#3049\nx\thrse#3051\n")])
+        self.assertEqual(calls[1][-2:], ["--jq", ".[].body"])
+        patterns = cc.consumer_patterns([_Project("hrse", "vitalharmony/hrse", None)])
+        self.assertEqual(cc.consumer_refs(texts, patterns), ["hrse#3049", "hrse#3051"])
+
+    def test_a_failed_read_exits_2(self) -> None:
+        """Preclose P1-4: the docstring's exit code for a failed read."""
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+            self.fetch([(1, "")])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("reading harmonic-forge#1293 failed: boom", err.getvalue())
 
 
 if __name__ == "__main__":
