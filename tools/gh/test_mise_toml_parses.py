@@ -48,7 +48,7 @@ class PrecheckWiringTests(unittest.TestCase):
         "python3 tools/rules/check_gh_recognizers.py",
         "python3 tools/registry/contracts.py --check",
         # harmonic-forge#1950: the generated-docs gates.
-        "mise run docs-check",
+        "python3 tools/docs/generate_reference.py --check",
         "python3 tools/docs/check_doc_refs.py",
     )
 
@@ -62,9 +62,14 @@ class PrecheckWiringTests(unittest.TestCase):
 
     def test_each_step_appears_once_and_in_order_in_precheck(self):
         run = self.tasks["precheck"]["run"]
+        # Once on the check path: precheck holds it and check/ci-check never
+        # repeat it. harmonic-forge#1950: the docs gate is also its own
+        # `docs-check` task, the operator's direct run of the same command.
+        check_path = "\n".join(self.tasks[t]["run"] for t in ("precheck", "check", "ci-check"))
         for step in self.STEPS:
-            self.assertEqual(self.text.count(step), 1, step)
+            self.assertEqual(check_path.count(step), 1, step)
             self.assertIn(step, run)
+        self.assertEqual(self.tasks["docs-check"]["run"], "python3 tools/docs/generate_reference.py --check")
         positions = [run.index(step) for step in self.STEPS]
         self.assertEqual(positions, sorted(positions))
 
@@ -72,7 +77,7 @@ class PrecheckWiringTests(unittest.TestCase):
         run = self.tasks["precheck"]["run"]
         for step in self.STEPS:
             line = next(line for line in run.splitlines() if step in line)
-            name = step.split("/")[-1].removeprefix("mise run ")
+            name = step.split("/")[-1]
             self.assertIn(f"[PRECHECK] FAILED: {name}; the full check did not run", line)
 
 

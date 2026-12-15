@@ -561,6 +561,8 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("hardcode_scan", 'python3 tools/rules/hardcode_scan.py --check || { echo "[PRECHECK] FAILED: hardcode_scan.py --check; the full check did not run" >&2; exit 1; }'),
     ("check_gh_recognizers", 'python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_gh_recognizers.py; the full check did not run" >&2; exit 1; }'),
     ("contracts_check", 'test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }'),
+    ("docs_check", 'python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }'),
+    ("check_doc_refs", 'python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }'),
     ("precheck_banner", 'echo "[PRECHECK] effects registry and rules scripts clean"'),
     ("py_compile_tools", "find tools -name '*.py' -print0 | xargs -0 -n1 python3 -m py_compile"),
     ("py_compile_sync_rules", "python3 -m py_compile sync_rules.py"),

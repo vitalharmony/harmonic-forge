@@ -54,7 +54,7 @@ python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_
 test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }
 # harmonic-forge#1950: the generated reference blocks are a fresh render, and the
 # adopter docs name only rule IDs, paths, skills, agents, tasks and flags that exist.
-mise run docs-check || { echo "[PRECHECK] FAILED: docs-check; the full check did not run" >&2; exit 1; }
+python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }
 python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }
 echo "[PRECHECK] effects registry and rules scripts clean"
 """
@@ -548,17 +548,7 @@ run = "python3 tools/docs/generate_reference.py"
 
 [tasks.docs-check]
 description = "Fail with stale: <file> when a generated reference block is not a fresh render (harmonic-forge#1950). Regenerates into a scratch copy and compares, so it never writes the working tree. Run by precheck, so ci-check and CI enforce it."
-run = """
-set -e
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-targets="README.md harmonic-forge.md $(ls docs/reference/*.md)"
-for f in $targets; do mkdir -p "$scratch/$(dirname "$f")"; cp "$f" "$scratch/$f"; done
-python3 tools/docs/generate_reference.py --root "$scratch"
-stale=0
-for f in $targets; do cmp -s "$f" "$scratch/$f" || { echo "stale: $f"; stale=1; }; done
-test "$stale" -eq 0 || { echo "docs-check: run mise run docs-generate and commit the result" >&2; exit 1; }
-"""
+run = "python3 tools/docs/generate_reference.py --check"
 
 [tasks.rebase-provision]
 description = "The rebase prep worktree's provisioning step (harmonic-forge#1950): nothing to provision, since docs-generate needs only python3. projects.toml requires one wherever rebase_regenerate is set."

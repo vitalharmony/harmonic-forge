@@ -21,11 +21,12 @@ machine and with `HOME` pointed at an empty directory. Rows are sorted and
 nothing carries a timestamp. Rule rows render the registry's `statement`, a
 paraphrase by design, so no rule text is copied.
 
-    generate_reference.py [--root DIR]
+    generate_reference.py [--root DIR] [--check]
 
 `--root` (default: this checkout) is where the target files are read and
-written. `mise run docs-check` regenerates into a scratch copy with it and
-compares; `mise run docs-generate` writes in place.
+written. `--check` (`mise run docs-check`, and precheck) regenerates a scratch
+copy, prints `stale: <file>` for each target that differs, exits 1 on any, and
+writes nothing; `mise run docs-generate` writes in place.
 """
 from __future__ import annotations
 
@@ -33,7 +34,9 @@ import argparse
 import ast
 import json
 import re
+import shutil
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -251,11 +254,34 @@ def generate(root: Path) -> None:
         target.write_text(text, encoding="utf-8")
 
 
+def check(root: Path) -> int:
+    """Regenerate a scratch copy of `root`'s targets and compare: 1 and one
+    `stale: <file>` line per differing target, else 0. Never writes `root`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        for relpath in TARGETS:
+            (scratch / relpath).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / relpath, scratch / relpath)
+        generate(scratch)
+        stale = [relpath for relpath in TARGETS
+                 if (root / relpath).read_bytes() != (scratch / relpath).read_bytes()]
+    for relpath in stale:
+        print(f"stale: {relpath}")
+    if stale:
+        print("docs-check: run mise run docs-generate and commit the result", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=FORGE_ROOT,
                         help="where the target files are read and written (default: this checkout)")
+    parser.add_argument("--check", action="store_true",
+                        help="compare against a scratch regeneration and write nothing (docs-check)")
     args = parser.parse_args(argv)
+    if args.check:
+        return check(args.root)
     generate(args.root)
     return 0
 
