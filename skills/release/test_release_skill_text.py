@@ -21,9 +21,30 @@ MANIFEST = ROOT / ".claude" / "platform-skills.toml"
 STEP_HEAD = re.compile(r"^\s*(\d+)\.\s+\*\*(.+?)\*\*", re.M)
 
 ORDER = ["Clean and current", "Milestone empty, read by number", "Branch",
-         "Notes source", "Draft", "README and ROADMAP", "Gate", "Commit",
+         "Notes source", "Draft", "README and ROADMAP", "Gate", "Consumer check", "Commit",
          "HOLD: push", "CI", "HOLD: merge", "HOLD: tag",
-         "One-time boundary switch", "Next milestone, then close", "Back to main"]
+         "One-time boundary switch", "Next milestone, then close", "Refinement pass",
+         "Back to main"]
+
+# harmonic-forge#1925: every `step N` phrase in SKILL.md -> the heading prefix the
+# step it names must carry. A renumbering that leaves a reference stale fails here,
+# and a new reference the table does not list fails too.
+STEP_REFS = {
+    "is step 16's refinement pass": "Refinement pass",
+    "if step 15's read finds": "Next milestone, then close",
+    "run step 15's create command": "Next milestone, then close",
+    "Keep `created_at` for step 4": "Notes source",
+    "`created_at` from step 2": "Milestone empty, read by number",
+    "reads the draft before step 9": "Commit",
+    "before step 15 creates the milestone": "Next milestone, then close",
+    "the one step 1 cleaned": "Clean and current",
+    "already landed in step 6": "README and ROADMAP",
+    "with step 2's command": "Milestone empty, read by number",
+    "arrived since step 2": "Milestone empty, read by number",
+}
+CONSUMER_CHECK = "python3 skills/release/consumer_check.py table"
+CONSUMER_NOTES = "python3 skills/release/consumer_check.py notes --log <scratch path>"
+SCAN = "python3 tools/gh/bounded_scan.py --repo F --scope open-issues"
 
 MILESTONE_READ = ("gh api repos/vitalharmony/harmonic-forge/milestones/<n> "
                   "--jq '{title,open_issues,closed_issues,created_at}'")
@@ -43,9 +64,16 @@ REQUIRED = {
                      LOG + "--boundary recent:<N> --all --out <scratch path>",
                      "git rev-list --first-parent --count --since=<created_at> HEAD",
                      "closed_issues"],
-    "Draft": ["release-notes/v0.y.0.md"],
+    "Draft": ["release-notes/v0.y.0.md", "Consumer changes", CONSUMER_NOTES,
+              "Unlinked entries"],
     "README and ROADMAP": ["README.md", "docs/ROADMAP.md", "## 0.<y+1>"],
     "Gate": ["mise run check"],
+    "Consumer check": [CONSUMER_CHECK, "sync_rules.py --verify --project <path>",
+                       "tools/registry/effects.py validate --repo-root <path>",
+                       "tools/lane/check_installed_lane_sources.py",
+                       "pass / fail / unreachable / n.a.", "never pass",
+                       "before the push hold", "edits no consumer repo",
+                       "makes no network call", "exits 2"],
     "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md", "git commit"],
     "HOLD: push": ["git push -u origin release/0.y.0",
                    "gh api repos/vitalharmony/harmonic-forge/pulls -f title=",
@@ -65,6 +93,12 @@ REQUIRED = {
                                    "gh api repos/vitalharmony/harmonic-forge/milestones -f title=0.<y+1>",
                                    MILESTONE_READ, "open_issues == 0", MILESTONE_CLOSE,
                                    "r.current_release("],
+    "Refinement pass": ["never blocks the tag", "`SCAN F open-issues: <reason>`", SCAN,
+                        "~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/",
+                        "ledger.json", "harmonic-forge#1788",
+                        "python3 tools/rules/query_rules.py --duplicates",
+                        "python3 tools/memory/memory_triage.py --counts",
+                        "at most 10 reductions", 'reported as "late", with no rescan'],
     "Back to main": ["git switch main", "git fetch origin", "git merge --ff-only origin/main",
                      "git branch -d release/0.y.0", "git status --short"],
 }
@@ -240,6 +274,58 @@ class ReleaseSkillText(unittest.TestCase):
                         "git tag -a v0.y.0", "git push origin v0.y.0"):
             head, _ = self.steps[self._at(command)[0]]
             self.assertTrue(head.startswith("HOLD"), f"step naming {command!r} is not a HOLD")
+
+    def test_consumer_check_runs_after_the_gate_and_before_the_push_hold(self):
+        """harmonic-forge#1925 AC1."""
+        gate, _ = self._step("Gate")
+        check, _ = self._step("Consumer check")
+        push, _ = self._step("HOLD: push")
+        self.assertEqual(check, gate + 1)
+        self.assertLess(check, push)
+
+    def test_refinement_pass_runs_after_the_close_and_before_back_to_main(self):
+        """harmonic-forge#1925 fold AC1, AC3."""
+        close, _ = self._step("Next milestone, then close")
+        refine, _ = self._step("Refinement pass")
+        back, _ = self._step("Back to main")
+        self.assertEqual((refine, back), (close + 1, close + 2))
+        self.assertIn("after the milestone close", self.steps[refine][0])
+
+    def test_the_holds_allow_only_the_refinement_scan(self):
+        """harmonic-forge#1925 fold AC2: one named exception, still forbidden elsewhere."""
+        holds = _flat(re.search(r"^## Holds\n(.*?)(?=^## )", SKILL.read_text(encoding="utf-8"),
+                                re.M | re.S).group(1))
+        self.assertIn("Never scan issues", holds)
+        self.assertIn("step 16's refinement pass", holds)
+        self.assertIn("`bounded_scan.py`", holds)
+        self.assertIn("`SCAN F open-issues` line", holds)
+        self.assertIn("scanning stays forbidden everywhere else", holds)
+        for head, body in self.steps:
+            if not head.startswith("Refinement pass"):
+                self.assertNotIn("bounded_scan", body, head)
+
+    def test_description_names_the_consumer_check_and_the_refinement_pass(self):
+        """harmonic-forge#1925 fold AC4."""
+        front = SKILL.read_text(encoding="utf-8").split("---")[1]
+        self.assertIn("consumer check", front)
+        self.assertIn("refinement pass", front)
+
+    def test_every_step_reference_names_the_right_step(self):
+        """harmonic-forge#1925 fold AC1: references resolve after the renumbering."""
+        text = _flat(SKILL.read_text(encoding="utf-8"))
+        heads = [head for head, _ in self.steps]
+        covered: set[int] = set()
+        for phrase, prefix in STEP_REFS.items():
+            with self.subTest(phrase=phrase):
+                starts = [m.start() for m in re.finditer(re.escape(phrase), text)]
+                self.assertEqual(len(starts), 1, f"want {phrase!r} exactly once")
+                number = int(re.search(r"step (\d+)", phrase).group(1))
+                self.assertTrue(heads[number - 1].startswith(prefix),
+                                f"{phrase!r} names step {number}, {heads[number - 1]!r}")
+                covered.add(starts[0] + phrase.index("step "))
+        unlisted = [text[m.start():m.start() + 40] for m in re.finditer(r"\bsteps? \d+", text)
+                    if m.start() not in covered]
+        self.assertEqual(unlisted, [], "a step reference STEP_REFS does not list")
 
     def test_forge_links_the_skill(self):
         manifest = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))
