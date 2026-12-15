@@ -287,7 +287,7 @@ Each case's evidence names the command it ran, on its own line in the item: ``Ra
      Concretely: if a project provisions a fixture like a designated
      `*_TEST_USER`/`*_TEST_PASSWORD` pair and a script that trades it for
      a bearer token (see HRSE2's `scripts/get_test_token.py` and its
-     `.windsurfrules` pointer for a worked instance), a TC that asserts
+     `.claude/rules/hrse2-extended/verification.md` section for a worked instance), a TC that asserts
      "endpoint X behaves correctly given a valid authenticated caller" is
      satisfied by that token directly — no separate proof that the token
      came from the real login/PKCE/SSO UI flow is required, because the
@@ -314,7 +314,7 @@ Each case's evidence names the command it ran, on its own line in the item: ``Ra
 <!-- /R-0135 -->
 <!-- R-0136 -->
 6. Once tests pass, Lane 3 performs a style/refactor pass per the project's
-   `.windsurfrules`, then is unblocked to commit. **This pass is
+   own rules (`CLAUDE.md`/`AGENTS.md`, `.claude/rules/`), then is unblocked to commit. **This pass is
    report-only — Lane 3 identifies violations, it does not fix them,
    whether the violation is pre-existing or was introduced by the change
    just gated.** Implementing a fix (even a small one, even one that only

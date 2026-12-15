@@ -67,7 +67,7 @@ principle.
 ## What's Still Unknown — Fill In Before This Doc Is Complete
 
 - [ ] Primary stack (frontend framework, backend framework/language, DB)
-- [ ] Does the repo already have a `.windsurfrules`/`CLAUDE.md`-equivalent?
+- [ ] Does the repo already have a `CLAUDE.md`/`AGENTS.md`-equivalent, or `.claude/rules/`?
       If yes, this migration mirrors HRSE2's issue #6. If no, this is a
       greenfield setup instead of a migration.
 - [ ] Is Playwright (or an equivalent visual-regression tool) already wired

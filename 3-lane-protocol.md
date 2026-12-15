@@ -22,7 +22,7 @@ is retained below as a historical example where it clarifies intent —
 Devin is retired from active use as of 2026-08 (see harmonic-forge#317's
 multi-agent parity epic). Codex is a current live example for either
 Lane 2 or Lane 3 per issue (see the operator's own project rules file,
-e.g. `.windsurfrules`, for the exact trigger phrasing); Claude is qualified
+e.g. its `CLAUDE.md`/`AGENTS.md` or `.claude/rules/`, for the exact trigger phrasing); Claude is qualified
 for the same role (the Gemini CLI is retired, harmonic-forge#1113). Claude
 Code is Lane 1's
 reference/default implementation — this platform's own authoring tool —
@@ -50,7 +50,7 @@ summarizes.*
 - Reads the GitHub issue (spec, acceptance criteria, labels).
 <!-- /R-0142 -->
 <!-- R-0143 -->
-- Maps required changes against the project's `CLAUDE.md`/`.windsurfrules`.
+- Maps required changes against the project's `CLAUDE.md`/`AGENTS.md` and `.claude/rules/`.
 <!-- /R-0143 -->
 <!-- R-0144 -->
 - Cites exact file(s) and line range(s) affected before writing the handoff.
@@ -151,8 +151,8 @@ than silently corrected, so the old wording is not restored as a fix.
 as of 2026-08 (harmonic-forge#317). An operator assigning Claude, Codex, or
 another tool to Lane 2 follows the same requirements below, with that
 tool's own equivalent mechanism where a Devin-specific file/path is named.
-See the project's own rules file (e.g. HRSE2's `.windsurfrules` "Codex
-role" section) for how a given tool's Lane 2 assignment is actually
+See the project's own rules file (e.g. HRSE2's
+`.claude/rules/hrse2-extended/lane-protocol.md` "Codex role" section) for how a given tool's Lane 2 assignment is actually
 triggered and scoped.*
 
 <!-- R-0153 -->
@@ -421,7 +421,7 @@ harmonic-forge#317's capability-tier work.*
 <!-- /R-0174 -->
 <!-- R-0175 -->
 - After tests pass, performs a style/refactor pass per the project's
-  `.windsurfrules` — **report-only, same absolute rule as above**: identifies
+  own rules files — **report-only, same absolute rule as above**: identifies
   violations, never fixes them itself, even trivial ones.
 <!-- /R-0175 -->
 <!-- R-0176 -->
@@ -1673,7 +1673,7 @@ A preclose `--complete` whose panel cost was not measured (no panel ran on that 
 Any lane escalates to the Tech Lead (human) rather than guessing, looping, or
 silently narrowing scope, when:
 - The issue spec is ambiguous (Lane 1).
-- The handoff itself is unclear or contradicts `.windsurfrules` (Lane 2).
+- The handoff itself is unclear or contradicts the project's own rules (`CLAUDE.md`/`AGENTS.md`, `.claude/rules/`) (Lane 2).
 - The same root cause survives 3 fix attempts (Lane 3), or a check cannot be
   live-verified in the current environment (Lane 3 — report the gap, don't
   fake the check). **This covers repeated tool/command failures during test

@@ -25,7 +25,7 @@ You have read access to this codebase (`Read`, `Grep`, `Glob`) and to live GitHu
 
 - Survey the relevant epic(s) and their child issues live (`gh issue view <epic#>`, follow sub-issue links) rather than assuming you know current scope/sequencing from the prompt alone.
 - Check whether the direction is already partially built, already ruled out, or already the subject of a standing ADR.
-- Read the project's own `README.md` (or equivalent) for its domain model/ontology, and its `CLAUDE.md`/`.windsurfrules` for current architecture and standing constraints — a strategic proposal that violates a standing platform or project rule needs to say so explicitly and argue for changing the rule, not silently ignore it.
+- Read the project's own `README.md` (or equivalent) for its domain model/ontology, and its `CLAUDE.md`/`AGENTS.md` and `.claude/rules/` for current architecture and standing constraints — a strategic proposal that violates a standing platform or project rule needs to say so explicitly and argue for changing the rule, not silently ignore it.
 - If a roadmap question spans many issues, look before opining — a recommendation that duplicates or contradicts an already-planned issue without noticing is worse than no recommendation.
 - If the prompt didn't supply enough of the current state to ground your answer and you can't find it live, ask for it before reasoning further.
 
