@@ -147,9 +147,16 @@ class PassOneFixes(Base):
 
 
 class Guards(Base):
-    def test_a_second_stop_with_stop_hook_active_true_is_allowed(self):
+    def test_a_stop_after_another_hooks_block_is_still_scanned(self):
+        """Operator Q1: stop_hook_active is no pass."""
         self.assertEqual(self.decide("until 2026-12-15T16:09:52Z", stop_hook_active=True)[0],
-                         "allow")
+                         "block")
+
+    def test_the_corrected_reply_after_a_block_passes(self):
+        reason = self.decide("until 2026-12-15T16:09:52Z")[1]
+        local = next(t for t in ("8:09 AM PST", "8:09:52 AM PST") if t in reason)
+        self.assertEqual(self.decide(f"until {local} (2026-12-15T16:09:52Z)",
+                                     stop_hook_active=True)[0], "allow")
 
     def test_only_the_final_text_of_the_turn_is_scanned(self):
         path = self.transcript("earlier: 2026-12-15T16:09:52Z", "final: all done")

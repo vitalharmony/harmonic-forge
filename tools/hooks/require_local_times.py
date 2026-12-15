@@ -17,9 +17,12 @@ A line passes when it also carries any abbreviation the operator's zone uses
 (`PST` or `PDT` for the default zone; harmonic-forge#1951 Selected approach 1).
 Otherwise the turn is blocked, listing each match with its local time (a
 dateless time is placed on the day nearest now, for that message only). An
-unreadable zone setting finds nothing, so the hook allows. `stop_hook_active` allows, so a reply that must quote a raw
-timestamp cannot loop, and any read error allows (fail open), as the
-commands-block hook does for a missing transcript.
+unreadable zone setting finds nothing, so the hook allows. Any read error
+allows (fail open), as the commands-block hook does for a missing transcript.
+
+`stop_hook_active` is not a pass (operator Q1 on harmonic-forge#1951): another
+Stop hook's block must not let the next reply through unscanned. It cannot loop,
+because the refusal names each local time, and a line carrying it passes.
 
 Stored values stay UTC everywhere; this hook only reads the reply.
 """
@@ -142,8 +145,6 @@ def find_bare_utc(text: str, now: datetime | None = None) -> list[tuple[str, str
 
 
 def decide(payload: dict, now: datetime | None = None) -> tuple[str, str]:
-    if payload.get("stop_hook_active"):
-        return "allow", ""
     final = payload.get("last_assistant_message")
     if not isinstance(final, str) or not final.strip():
         transcript = payload.get("transcript_path") or ""
