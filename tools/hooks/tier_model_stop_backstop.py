@@ -384,7 +384,9 @@ def _runs_named_poster(command: str) -> bool:
     except ValueError:
         return False
     for raw in segments:
-        tokens = strip_invocation_prefix(raw)
+        # A backslash-newline continuation leaves the newline on the next word
+        # (posix shlex); bash drops it, so the command word is read without it.
+        tokens = [t.lstrip() for t in strip_invocation_prefix(raw)]
         names = [os.path.basename(t) for t in tokens]
         if names and _PYTHON_RE.fullmatch(names[0]):
             tokens, names = tokens[1:], names[1:]
@@ -394,8 +396,10 @@ def _runs_named_poster(command: str) -> bool:
             if names[0] == "l2_post.py" and "post" not in tokens[1:]:
                 continue  # snapshot / resolve-lock post nothing (posted_targets)
             return True
-        if names[0] == "mise" and tokens[1:2] == ["run"] and tokens[2:3] \
-                and tokens[2] in _MISE_POSTERS:
+        # The same rule posted_targets reads a mise post by: a poster task
+        # anywhere in a `mise` segment, so mise and `run` options (`-C`, `-f`),
+        # the `r` alias and a `:::` task list cannot shift it out of view.
+        if names[0] == "mise" and any(t in _MISE_POSTERS for t in tokens):
             return True
     return False
 

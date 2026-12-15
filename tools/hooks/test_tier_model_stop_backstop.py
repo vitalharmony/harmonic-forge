@@ -1537,7 +1537,15 @@ class Issue1690NamedPoster(unittest.TestCase):
                 "tools/gh/post_comment.py --issue 999 --body 'pytest passed'",
                 "pytest -q && mise run l1-post -- --repo x --issue 999",
                 "bash -c 'python3 tools/gh/l1_post.py --issue 999 --summary pytest'",
-                "python3.13 tools/gh/l2_post.py post --issue 999 --body 'see pytest'"):
+                "python3.13 tools/gh/l2_post.py post --issue 999 --body 'see pytest'",
+                # reforge pass 1 R1-1: mise and `run` options, the `r` alias, a task list
+                "mise run -f post-comment -- --issue 999 --file pytest-summary.md",
+                "mise -C ~/harmonic-forge run l1-post -- --issue 999 --summary 'pytest green'",
+                "mise r l1-post -- --issue 999 --summary pytest",
+                "mise run check ::: l1-post -- --issue 999",
+                # reforge pass 1 R1-2: a backslash-newline continuation before the word
+                "pytest -q && \\\npython3 tools/gh/l1_post.py --repo x --issue 999",
+                "pytest -q && \\\nmise run l1-post -- --repo x --issue 999"):
             with self.subTest(command=command):
                 self.assertTrue(b._runs_named_poster(command))
                 self.assertEqual(b._receipt_urls(command, self.LINE), [(FORGE, 999)])
