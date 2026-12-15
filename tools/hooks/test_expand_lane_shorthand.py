@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import shlex
 import os
 import sys
 import unittest
@@ -1078,6 +1079,10 @@ class ResumeMarker(unittest.TestCase):
     )
 
     def setUp(self) -> None:
+        # batch_auth maps repo prefixes once, at import; import it (through
+        # _run's main()) before the fixture manifest, or the fixture's map
+        # leaks into every later test in the process.
+        import batch_auth  # noqa: F401, PLC0415
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
@@ -1115,6 +1120,30 @@ class ResumeMarker(unittest.TestCase):
         self.assertIn(f"belt: python3 {self.BELT} --repo acme/alpha", receipt)
         self.assertIn("resume note alpha Lane 1", receipt)
         self.assertIn("--repo acme/beta", self.resume("RESUME Z"))
+
+    def test_a_headless_session_gets_a_refusal_never_the_receipt(self) -> None:
+        os.environ["CLAUDE_CODE_ENTRYPOINT"] = "sdk-py"
+        receipt = self.resume("RESUME Q")
+        self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+        self.assertNotIn("belt:", receipt)
+
+    def test_main_delivers_the_receipt_as_additional_context(self) -> None:
+        os.environ["LANE"] = "1"
+        result = _run("RESUME Q")
+        self.assertIsNotNone(result)
+        self.assertIn(f"belt: python3 {self.BELT} --repo acme/alpha",
+                      result["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_lowercase_manifest_prefix_resolves_from_its_uppercase_letter(self) -> None:
+        manifest = Path(os.environ["FORGE_PROJECTS_MANIFEST"])
+        manifest.write_text(self.FIXTURE.replace('prefix = "Q"', 'prefix = "q"'), encoding="utf-8")
+        self.assertIn("--repo acme/alpha", self.resume("RESUME Q"))
+
+    def test_a_belt_path_with_a_space_stays_one_argument(self) -> None:
+        with mock.patch.object(m, "_BELT_PLAN", Path("/tmp/Forge Checkout/tools/lane/belt_plan.py")):
+            receipt = self.resume("RESUME Q")
+        argv = shlex.split(receipt.split("belt: ", 1)[1])
+        self.assertEqual(argv[:2], ["python3", "/tmp/Forge Checkout/tools/lane/belt_plan.py"])
 
     def test_the_real_manifest_resolves_f_to_its_own_repo(self) -> None:
         os.environ.pop("FORGE_PROJECTS_MANIFEST")

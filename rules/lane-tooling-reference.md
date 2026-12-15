@@ -253,14 +253,15 @@ order:
    note for this lane and repo (with no LANE, the latest no-lane note).
    Rebuild the task list from its current-state section, and re-verify every
    blocker live.
-2. (LANE set) Run belt-and-suspenders per its skill, with the receipt's
-   `belt_plan.py` argv. Make no Monitor call when the plan prints
-   `plugin_monitor`. Re-adoption after `/clear` follows R-0465.
-3. (LANE set) `CronList`: a job with cron `*/30 * * * *` and prompt
-   `proactively find work to do` is adopted (report its id), and the plan's
-   `loop` Skill call is skipped. If a `CronCreate` is refused as already
-   armed (harmonic-forge#1843), adopt the id the refusal names. Never
+2. (LANE set) `CronList` first: a job with cron `*/30 * * * *` and prompt
+   `proactively find work to do` is adopted (report its id). If a
+   `CronCreate` is refused as already armed (harmonic-forge#1843), adopt
+   the id the refusal names, and never adopt a second job. Never
    `CronDelete` it.
+3. (LANE set) Run belt-and-suspenders per its skill, with the receipt's
+   `belt_plan.py` argv, skipping the plan's `loop` Skill call when step 2
+   adopted a job. Make no Monitor call when the plan prints
+   `plugin_monitor`. Re-adoption after `/clear` follows R-0465.
 4. Run `python3 ~/harmonic-forge/tools/lane/orphan_reap.py` in the
    background (R-0444) and report what it lists. Signal nothing: orphans are
    reported, never stopped (harmonic-forge#1181's REFORGE).
@@ -272,7 +273,10 @@ and the hook resolves it there; an unknown letter, or one whose entry has no
 repo, is refused. Lane 1 must name a letter, since Lane 1 sessions split by
 repo; a bare `RESUME` there is refused with the letters listed. `belt_plan.py`
 decides whether this workspace serves that repo, and exits 2 before any
-reaping when it does not. In Lane 2 and 3 the letter picks only the resume
+reaping when it does not. Nothing compares the letter with this checkout's
+own repo: in a workspace that serves both, a Lane 1 `RESUME H` typed in the
+forge checkout scopes this session's belt to hrse, so type the letter of the
+repo this session serves. In Lane 2 and 3 the letter picks only the resume
 note: `belt_plan.py` gets no `--repo` there (harmonic-forge#1746).
 <!-- /R-0472 -->
 

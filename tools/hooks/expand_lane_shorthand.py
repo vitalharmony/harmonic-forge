@@ -58,6 +58,7 @@ and never a blocked prompt.
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -1149,7 +1150,7 @@ def _resume_projects() -> dict:
     Imported here, so an ordinary prompt never loads the manifest."""
     import manifest  # noqa: PLC0415 -- tools/onboard is on sys.path (module top)
 
-    return {p.prefix: p for p in manifest.load() if p.repo}
+    return {p.prefix.upper(): p for p in manifest.load() if p.repo}
 
 
 def authorize_resume(prompt: str, lane: str | None, dry_run: bool = False):
@@ -1194,7 +1195,7 @@ def _authorize_resume(prompt, lane, dry_run=False):
     project = projects.get(letter)
     note = f"{project.name if project else 'this checkout'} Lane {lane}"
     # F1746: Lane 2 and 3 never pass --repo; there the letter picks the note only.
-    belt = f"python3 {_BELT_PLAN}"
+    belt = f"python3 {shlex.quote(str(_BELT_PLAN))}"
     if lane == "1":
         belt += f" --repo {project.repo}"
     return f"RESUME: resume note {note}; belt: {belt}"
