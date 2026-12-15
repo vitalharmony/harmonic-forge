@@ -262,7 +262,8 @@ belt command, and this section is the only copy of the steps, run in order:
    stops this session's earlier-conversation watcher (harmonic-forge#1844),
    and the Monitor call re-arms it.
 3. Report one line each (items rebuilt, belt task id, loop job id adopted or
-   new), then stop. RESUME lists no orphans and signals nothing: the daily
+   new), then stop. RESUME lists no orphans and stops none (step 2's reap
+   touches only this session's own earlier watcher): the daily
    `forge-orphan-reap.timer` reports them (harmonic-forge#1181).
 
 The letter is the repo's issue prefix from `projects.toml` (the F in F1949),

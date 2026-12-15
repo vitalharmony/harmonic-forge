@@ -1224,7 +1224,10 @@ class ResumeMarker(unittest.TestCase):
         self.assertNotIn("orphan_reap.py", section)
         self.assertIn("forge-orphan-reap.timer", section)
         self.assertNotRegex(section, r"(?i)\b(kill|pkill|killall|SIGTERM|SIGKILL|TaskStop)\b")
-        self.assertIn("signals nothing", section)
+        # Post-verdict read: step 2's belt plan reaps this session's own
+        # earlier watcher, so the section claims only that it stops no orphan.
+        self.assertIn("lists no orphans and stops none", section)
+        self.assertNotIn("signals nothing", section)
 
 
 if __name__ == "__main__":
