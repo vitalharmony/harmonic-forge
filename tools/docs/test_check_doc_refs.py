@@ -5,9 +5,12 @@ exist, so each check has a test that fails when that check is removed.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -94,6 +97,15 @@ class CheckDocRefsTests(unittest.TestCase):
         self.assertEqual(self.misses("python3 tools/x/bare.py --anything\n"),
                          ["README.md:1: tools/x/bare.py declares no argparse flags to check "
                           "--anything against"])
+
+    def test_main_exits_non_zero_on_a_miss_and_zero_when_clean(self):
+        """Pass 2 #1: the gate keys on the exit status, so test it."""
+        self.misses("Cites R-9999.\n")
+        with mock.patch.object(check_doc_refs.check, "__defaults__", (self.root,)), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(check_doc_refs.main(), 1)
+            (self.root / "README.md").write_text("Cites R-0001.\n")
+            self.assertEqual(check_doc_refs.main(), 0)
 
     def test_a_missing_script_named_as_this_repos_is_a_miss(self):
         self.assertEqual(self.misses("`~/harmonic-forge/tools/gh/gone.py --bogus`\n"),

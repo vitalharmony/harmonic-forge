@@ -84,9 +84,10 @@ explicitly via `UNIVERSAL_SKILL_DIRS` or `--skill`. Every skill is listed in the
 
 ### Enforcement that isn't prose
 Prose rules proved insufficient on their own, repeatedly, so the constraints
-that kept getting violated became executable hooks in `tools/hooks/`. Every
-wired hook, the event it runs on, the file that wires it and the rules it
-enforces is in the [hook reference](docs/reference/hooks.md).
+that kept getting violated became executable hooks in `tools/hooks/`. Each hook
+wired by the lane hooksets or this repo's `.claude/settings.json`, the event it
+runs on, the file that wires it and the rules it enforces is in the
+[hook reference](docs/reference/hooks.md). Codex wiring is not listed there.
 
 ### Shared tooling
 - **`tools/gh/`** — repo-agnostic GitHub helpers. `gh_issue.py` (create + board

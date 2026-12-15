@@ -113,13 +113,28 @@ class ReplaceBlockTests(unittest.TestCase):
                                   capture_output=True, text=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("README.md", proc.stderr)
-        self.assertIn("'agents'", proc.stderr)
+        # The orphaned closer may be reported at the block before it, which
+        # is caught first; either way the run names the file and a block.
+        self.assertRegex(proc.stderr, r"block '(agents|[a-z-]+)': (missing marker|a second)")
 
     def test_a_marker_inside_fenced_code_is_never_a_real_marker(self):
         text = ("<!-- generated:x -->\nold\n\n```\n<!-- /generated -->\n```\nkeep\n")
         with self.assertRaises(SystemExit) as caught:
             gen.replace_block(text, "x", "new", "f.md")
         self.assertIn("missing marker <!-- /generated -->", str(caught.exception.code))
+
+    def test_a_shorter_fence_line_inside_a_longer_fence_stays_code(self):
+        """Pass 2 #9: CommonMark closes a fence only at the opener's length or more."""
+        text = ("<!-- generated:x -->\nold\n<!-- /generated -->\n````\n```\n"
+                "<!-- generated:x -->\nexample\n<!-- /generated -->\n```\n````\n")
+        self.assertEqual(gen.replace_block(text, "x", "new", "f.md"),
+                         text.replace("old", "new", 1))
+
+    def test_a_second_closing_marker_stops_the_run(self):
+        text = "<!-- generated:x -->\na\n<!-- /generated -->\nb\n<!-- /generated -->\n"
+        with self.assertRaises(SystemExit) as caught:
+            gen.replace_block(text, "x", "new", "f.md")
+        self.assertIn("a second", str(caught.exception.code))
 
     def test_a_second_copy_of_a_block_stops_the_run(self):
         text = ("<!-- generated:x -->\na\n<!-- /generated -->\n"
@@ -171,16 +186,31 @@ class PassOneFixes(unittest.TestCase):
             self.assertEqual(gen._frontmatter(path),
                              {"name": "probe", "description": "first line second line"})
 
-    def test_crlf_in_hand_written_readme_text_is_kept_not_reported(self):
+    def test_a_crlf_checkout_of_an_unchanged_readme_is_fresh(self):
+        """Pass 2 #15: one line-ending policy, the file's own."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             copy_checkout(root)
             readme = root / "README.md"
-            text = readme.read_text()
-            first, rest = text.split("\n", 1)
-            readme.write_bytes((first + "\r\n" + rest).encode("utf-8"))
+            readme.write_bytes(readme.read_bytes().replace(b"\n", b"\r\n"))
             result = docs_check(root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_every_generated_in_full_page_is_rewritten_whole(self):
+        """Pass 2 #2: each declared page, not one sample, reports a hand edit."""
+        forge = next(p for p in manifest.load(FORGE_ROOT / "projects.toml")
+                     if p.name == "harmonic-forge")
+        self.assertEqual(set(gen.HEADERS), set(forge.protocol.rebase_regenerate or {}))
+        for rel in gen.HEADERS:
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                copy_checkout(root)
+                page = root / rel
+                lines = page.read_text().split("\n")
+                page.write_text("\n".join([lines[0] + " (edited)"] + lines[1:]))
+                result = docs_check(root)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"stale: {rel}", result.stdout)
 
 
 class DeterminismTests(unittest.TestCase):

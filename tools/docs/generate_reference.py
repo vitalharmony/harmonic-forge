@@ -62,16 +62,25 @@ def start_marker(name: str) -> str:
 def _marker_lines(text: str, marker: str) -> list[int]:
     """Offsets of the lines that are exactly `marker`, outside fenced code, so
     an example marker in a code sample is never taken for a real one."""
+    return [offset for offset, line in _outside_fences(text) if line == marker]
+
+
+def _outside_fences(text: str) -> list[tuple[int, str]]:
+    """(offset, stripped line) for each line outside fenced code. A fence closes
+    only on its own character at least as long as the opener (CommonMark), so a
+    shorter fence-like line inside a longer fence stays code."""
     found, fence, offset = [], None, 0
     for line in text.splitlines(keepends=True):
         stripped = line.strip()
         opener = FENCE.match(line)
         if fence is None and opener:
-            fence = opener.group(1)[0]
-        elif fence is not None and stripped.startswith(fence * 3) and not stripped.strip(fence):
-            fence = None
-        elif fence is None and stripped == marker:
-            found.append(offset)
+            fence = opener.group(1)
+        elif fence is not None:
+            if (stripped.startswith(fence[0] * len(fence))
+                    and not stripped.strip(fence[0])):
+                fence = None
+        else:
+            found.append((offset, stripped))
         offset += len(line)
     return found
 
@@ -88,6 +97,11 @@ def replace_block(text: str, name: str, body: str, where: str) -> str:
     ends = [o for o in _marker_lines(text, END_MARKER) if o > begin]
     if not ends:
         sys.exit(f"generate_reference: {where}: block {name!r}: missing marker {END_MARKER}")
+    later = [o for o, line in _outside_fences(text)
+             if o > ends[0] and (line == END_MARKER or line.startswith("<!-- generated:"))]
+    if later and text[later[0]:].split("\n", 1)[0].strip() == END_MARKER:
+        sys.exit(f"generate_reference: {where}: block {name!r}: a second {END_MARKER} "
+                 "before the next block")
     return text[:begin] + f"{start}\n{body.rstrip()}\n" + text[ends[0]:]
 
 
@@ -328,8 +342,14 @@ def generate(root: Path) -> None:
         else:
             with target.open(encoding="utf-8", newline="") as fh:
                 text = fh.read()
+            # One line-ending policy: a file checked out with CRLF is rendered
+            # whole in CRLF, so an unchanged checkout is never reported stale.
+            crlf = "\r\n" in text
+            text = text.replace("\r\n", "\n")
             for name, render in blocks:
                 text = replace_block(text, name, render(), relpath)
+            if crlf:
+                text = text.replace("\n", "\r\n")
         with target.open("w", encoding="utf-8", newline="") as fh:
             fh.write(text)
 

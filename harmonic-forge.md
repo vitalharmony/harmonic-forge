@@ -149,7 +149,7 @@ harmonic-forge/
 │   ├── decisions/                  # platform ADRs (ADR-NNN-*.md, sequential)
 │   ├── operator-diffs.md           # HITL-facing "what's different from the norm" notes
 │   └── onboarding-*.md             # per-developer onboarding addenda
-└── sync_rules.py                   # bootstrapper — clone + symlink setup for
+└── sync_rules.py                   # bootstrapper — symlink setup for
                                      # rules/ (UNIVERSAL_RULE_FILES list), agents/
                                      # (auto-discovered, every *.md in agents/), and
                                      # skills/ (UNIVERSAL_SKILL_DIRS list + --skill,
