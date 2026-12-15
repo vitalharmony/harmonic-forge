@@ -95,6 +95,25 @@ class TableTests(unittest.TestCase):
         self.assertEqual(cells["o/plain"]["effects"], "n.a.")
         self.assertTrue(any(f.startswith("o/good: effects unreachable") for f in findings))
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads any directory")
+    def test_a_checkout_under_an_untraversable_dir_is_unreachable(self) -> None:
+        # harmonic-forge#1925 post-verdict PV-1: is_dir() itself raises.
+        fence = self.root.parent / "fence"
+        (fence / "inner" / ".claude").mkdir(parents=True)
+        os.chmod(fence, 0)
+        self.addCleanup(os.chmod, fence, 0o755)
+        projects = self.projects + [_Project("inner", "o/inner", fence / "inner")]
+        rows, findings = cc.build_table(projects, self.root, _Runner())
+        self.assertEqual(dict(rows)["o/inner"]["sync_rules"], "unreachable")
+        self.assertTrue(any(f.startswith("o/inner: unreachable") for f in findings))
+
+    def test_an_effects_symlink_loop_is_unreachable_not_na(self) -> None:
+        # harmonic-forge#1925 post-verdict PV-2: Path.is_file() reads ELOOP as absent.
+        effects = self.projects[5].checkout / ".claude" / "effects.toml"
+        os.symlink(effects, effects)
+        cells = self.cells(_Runner())
+        self.assertEqual(cells["o/plain"]["effects"], "unreachable")
+
     def test_a_bad_cell_fails_the_table(self) -> None:
         out = io.StringIO()
         with redirect_stdout(out):
@@ -195,6 +214,8 @@ class NotesTests(unittest.TestCase):
         self.assertIn(cc.READ_SCOPE, text)
         self.assertIn("`H3049`", text)
         self.assertIn("milestone issues the log does not name", text)
+        # post-verdict PV-3: other forms are checked on every closed issue, not the gap list.
+        self.assertIn("check every closed issue by number", text)
 
     def test_forge_itself_is_not_a_consumer(self) -> None:
         self.assertEqual([short for short, _ in self.patterns],

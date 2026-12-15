@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Iterable
@@ -73,7 +74,11 @@ def _reachable(checkout: Path | None) -> str | None:
     """None when the checkout can be read, else why it cannot."""
     if checkout is None:
         return "no checkout declared"
-    if not checkout.is_dir():
+    try:
+        is_dir = checkout.is_dir()
+    except OSError as exc:  # an untraversable ancestor raises on Python 3.13
+        return f"unreadable: {checkout} ({exc.__class__.__name__})"
+    if not is_dir:
         return f"missing: {checkout}"
     if not os.access(checkout, os.R_OK | os.X_OK):
         return f"unreadable: {checkout}"
@@ -100,7 +105,10 @@ def build_table(projects: Iterable, root: Path, run: Runner
         if code:
             findings.append(f"{name}: sync_rules fail (exit {code}): {last}")
         try:
-            has_effects = (project.checkout / ".claude" / "effects.toml").is_file()
+            # os.stat, not Path.is_file(): is_file() reads ELOOP as absent.
+            has_effects = stat.S_ISREG(os.stat(project.checkout / ".claude" / "effects.toml").st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            has_effects = False
         except OSError as exc:  # an unreadable .claude/ raises on Python 3.13
             cells["effects"] = "unreachable"
             findings.append(f"{name}: effects unreachable ({exc.__class__.__name__}: {exc})")
@@ -202,8 +210,8 @@ def consumer_refs(texts: Iterable[str], patterns: list[tuple[str, re.Pattern]]) 
 #: non-empty list nor an empty one reads as complete (harmonic-forge#1925 P1-2, P2-2, P2-3).
 READ_SCOPE = ("Read: the body and comments of each `harmonic-forge#N` the transaction log's "
               "headings name, for consumer references in the `<repo>#N` form only. Not read: "
-              "other forms (`H3049`, an issue URL) and milestone issues the log does not name; "
-              "check those by number against step 4's gap list.")
+              "other forms (`H3049`, an issue URL), so check every closed issue by number for "
+              "those; and milestone issues the log does not name, which step 4's gap list names.")
 
 
 def notes_section(numbers: list[int], unlinked: list[str], fetch: Fetch,
