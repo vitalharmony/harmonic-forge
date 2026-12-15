@@ -14,6 +14,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -211,6 +212,47 @@ class PassOneFixes(unittest.TestCase):
                 result = docs_check(root)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"stale: {rel}", result.stdout)
+
+
+class ReforgePassOneFixes(unittest.TestCase):
+    """Reforge epoch pass 1 (sticky-wicket PATCH, harmonic-forge#1950 issuecomment-7744777039)."""
+
+    def test_a_crlf_checkout_of_every_unchanged_page_is_fresh(self):
+        """#1: the full-file pages keep the file's own line endings too."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_checkout(root)
+            for rel in ("README.md", "harmonic-forge.md", *gen.HEADERS):
+                page = root / rel
+                page.write_bytes(page.read_bytes().replace(b"\n", b"\r\n"))
+            result = docs_check(root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_full_page_missing_a_marker_is_refused_not_rebuilt(self):
+        """#5: generate exits non-zero and leaves the page as it was."""
+        for marker in ("<!-- generated:hooks -->", gen.END_MARKER):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                copy_checkout(root)
+                page = root / "docs" / "reference" / "hooks.md"
+                page.write_text(page.read_text().replace(marker + "\n", ""))
+                before = page.read_bytes()
+                result = subprocess.run([sys.executable, str(GENERATOR), "--root", str(root)],
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("docs/reference/hooks.md", result.stderr)
+                self.assertEqual(page.read_bytes(), before)
+
+    def test_no_renderer_states_a_claim_it_does_not_derive(self):
+        """#3, #10: no hand-kept claim; the link prefixes and hook sources come from code."""
+        self.assertNotIn("never clones", gen.block_sync_pull())
+        self.assertNotIn("CI runs", gen.HEADERS["docs/reference/tasks.md"])
+        for src in gen.HOOK_SOURCES:
+            self.assertIn(f"`{src}`", gen.HEADERS["docs/reference/hooks.md"])
+        with mock.patch.object(sync_rules, "RULES_DIR", sync_rules.PLATFORM_ROOT / "moved-rules"), \
+                mock.patch.object(sync_rules, "AGENTS_DIR", sync_rules.PLATFORM_ROOT / "moved-agents"):
+            self.assertIn("](moved-rules/", gen.block_rule_files())
+            self.assertIn("subagents in `moved-agents/`", gen.block_agents())
 
 
 class DeterminismTests(unittest.TestCase):

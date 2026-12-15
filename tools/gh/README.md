@@ -17,7 +17,7 @@ target before acting.
 
 ## Files
 
-- **`post_comment.py`** — post a GitHub issue comment via `--body-file`,
+- **`post_comment.py`** — post a GitHub issue comment via `--file`,
   then refetch and byte-diff it against the source (ADR-004/005's mandatory
   self-check). No project-specific state beyond the repo slug.
   ```bash

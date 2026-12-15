@@ -154,6 +154,15 @@ class CheckDocRefsTests(unittest.TestCase):
             "README.md:1: skill skills/no-such-skill/ does not exist",
             "README.md:1: agent agents/no-such.md does not exist"])
 
+    def test_a_forge_qualified_skill_or_agent_is_checked(self):
+        """Reforge pass 1 #2: `harmonic-forge/` and `~/harmonic-forge/` name this repo."""
+        self.assertEqual(self.misses("See harmonic-forge/agents/no-such-agent.md and "
+                                     "~/harmonic-forge/skills/ghost/.\n"), [
+            "README.md:1: skill skills/ghost/ does not exist",
+            "README.md:1: agent agents/no-such-agent.md does not exist"])
+        self.assertEqual(self.misses("See harmonic-forge/agents/sticky-wicket.md.\n"), [])
+        self.assertEqual(self.misses("See vitalharmony-harmonic-forge/agents/x.md.\n"), [])
+
     def test_an_hrse_path_passes_in_an_excluded_doc_and_fails_in_readme(self):
         hrse = "HRSE2 posts with `scripts/l1_post.py`.\n"
         self.assertEqual(self.misses(hrse, "docs/onboarding-kyle.md"), [])

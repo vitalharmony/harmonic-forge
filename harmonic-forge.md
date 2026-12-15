@@ -210,7 +210,7 @@ machine into the platform, and again whenever platform rules change.
 **What it does:**
 
 <!-- generated:sync-pull -->
-`sync_rules.py --pull` runs `git -C <its own checkout> pull --ff-only` in the checkout it runs from. It never clones.
+`sync_rules.py --pull` runs `git -C <its own checkout> pull --ff-only` in the checkout it runs from.
 <!-- /generated -->
 
 1. Creates symlinks from the project's `.claude/rules/` to the platform's

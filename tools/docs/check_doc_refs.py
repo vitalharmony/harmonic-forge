@@ -14,7 +14,8 @@ Q-A on harmonic-forge#1950) and nothing past it:
    checkout, or any path prefixed `~/harmonic-forge/` (the prefix is stripped;
    it is how a top-level file is named as this repo's), must exist. A word
    holding `*`, `<`, `{` or `$` is a pattern, not a path.
-4. `skills/<name>/` and `agents/<name>.md` must exist (a bare `/name` is a
+4. `skills/<name>/` and `agents/<name>.md` must exist, bare or after
+   `harmonic-forge/` or `~/harmonic-forge/` (a bare `/name` is a
    slash command, never read as a forge skill).
 5. `mise run <task>` must be a task in `mise.toml`.
 6. One command per backtick span or per line (a fenced line, in practice)
@@ -55,8 +56,11 @@ EXCLUDED = ("docs/reference/rules.md",)
 RULE_ID = re.compile(r"\bR-\d{4}\b")
 LINK = re.compile(r"\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+\"[^\"\n]*\")?\)")
 BACKTICK = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
-SKILL = re.compile(r"(?<![\w/.~-])skills/([A-Za-z0-9_.-]+)/")
-AGENT = re.compile(r"(?<![\w/.~-])agents/([A-Za-z0-9_.-]+)\.md")
+#: A bare name, or one qualified by the forge checkout (`harmonic-forge/`,
+#: `~/harmonic-forge/`): both name this repo (harmonic-forge#1950 reforge pass 1 #2).
+_FORGE_NAME = r"(?:(?<![\w/.~-])|(?<=(?<![\w/.-])harmonic-forge/)|(?<=~/harmonic-forge/))"
+SKILL = re.compile(_FORGE_NAME + r"skills/([A-Za-z0-9_.-]+)/")
+AGENT = re.compile(_FORGE_NAME + r"agents/([A-Za-z0-9_.-]+)\.md")
 MISE_RUN = re.compile(r"\bmise run ([A-Za-z0-9_:.-]+)")
 HOME = "~/harmonic-forge/"
 COMMAND = re.compile(rf"^(?=python3\s|{re.escape(HOME)})(?:python3\s+)?({re.escape(HOME)})?"
