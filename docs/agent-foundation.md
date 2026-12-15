@@ -146,4 +146,9 @@ Stored times stay UTC; what the operator reads is local (harmonic-forge#1951).
 A receipt or refusal that prints a stored time renders it with
 `instance.local_time()` (e.g. `8:09 AM PST (16:09Z)`), and never writes the
 rendered string back. The `require_local_times.py` Stop hook refuses a reply
-that shows a UTC time without its local time on the same line, outside code.
+that shows a UTC time without its local time on the same line, outside code,
+for a closed set of three forms only: ISO `YYYY-MM-DD[Tt ]HH:MM[:SS[.f]]`
+followed by `Z`, `+00:00`, or ` UTC`/` GMT`; `HH:MM[:SS]Z`; and time-then-label
+`H[:MM] [AM|PM] UTC|GMT`. Anything outside the set (label-first `UTC 16:09`,
+`(UTC)`, git's `+0000`) is not caught, by design: a miss costs one nudge, a
+false block costs a retry.

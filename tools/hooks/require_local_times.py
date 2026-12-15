@@ -3,15 +3,25 @@
 
 The turn's final assistant text (the Stop payload's `last_assistant_message`,
 else the transcript's last text through `require_probed_operator_commands.turn_texts`)
-is scanned outside fenced code and inline backtick spans for three forms, in
-this order, each match masked before the next form runs:
+is scanned outside code for a CLOSED set of three UTC forms, in this order,
+each match masked before the next form runs (operator Q6 on harmonic-forge#1951):
 
-1. ISO-8601 with a UTC offset or label: `2026-12-15T16:09:52Z`,
-   `2026-12-15 16:09:52 UTC`, `...+00:00`.
-2. A bare `HH:MMZ` (`16:09Z`), never a SHA fragment (a colon is required).
-3. A labelled clock time: `16:09 UTC`, `4 PM GMT`, `16:09 (UTC)`, `UTC 16:09`.
-   A bare number before the label (`the 10 UTC sites`, `Python 3.12 UTC`) is
-   not a time, and a label with a nonzero offset (`UTC+05:00`) is another zone.
+1. ISO `YYYY-MM-DD[Tt ]HH:MM[:SS[.f]]` followed by `Z` (or `z`), `+00:00`, or a
+   ` UTC`/` GMT` label: `2026-12-15T16:09:52Z`, `2026-12-15 16:09:52 UTC`.
+2. `HH:MM[:SS]Z` (`16:09Z`), never a SHA fragment (a colon is required).
+3. Time then label, `H[:MM[:SS]] [AM|PM] UTC|GMT`: `16:09 UTC`, `4 PM GMT`. A bare
+   number before the label (`the 10 UTC sites`, `Python 3.12 UTC`) is not a
+   time, and a label with a nonzero offset (`UTC+05:00`) is another zone.
+
+Anything outside the set is NOT caught, by design: label-first `UTC 16:09`, a
+parenthesized `(UTC)`, git's `+0000`, `UTC+0`, a lowercase dateless `16:09z`.
+The hook is a fail-open nudge, not a general recognizer: a miss costs one
+nudge, a false block costs a retry, so a finding outside the set is a residual.
+
+Code is read biased to allow: a fence opens at any indent inside any
+blockquote or list nesting, closes on the same test once every `>` and space
+is stripped, and an unclosed fence blanks to the end of the reply; a line
+indented four or more spaces is code; inline backtick spans are blanked.
 
 A line passes when it also carries any abbreviation the operator's zone uses
 (`PST` or `PDT` for the default zone; harmonic-forge#1951 Selected approach 1).
@@ -21,8 +31,12 @@ unreadable zone setting finds nothing, so the hook allows. Any read error
 allows (fail open), as the commands-block hook does for a missing transcript.
 
 `stop_hook_active` is not a pass (operator Q1 on harmonic-forge#1951): another
-Stop hook's block must not let the next reply through unscanned. It cannot loop,
-because the refusal names each local time, and a line carrying it passes.
+Stop hook's block must not let the next reply through unscanned. A false
+block (a time inside code the stripper misses, a zone abbreviation outside
+the sample) can therefore repeat; the bound is the harness's consecutive
+Stop-hook block cap (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`, Claude Code 2.1.347),
+which ends the turn once reached. The local time the refusal shows is
+best-effort (a dateless time is placed on the nearest day).
 
 Stored values stay UTC everywhere; this hook only reads the reply.
 """
@@ -47,14 +61,11 @@ ISSUE = "harmonic-forge#1951"
 _NO_OFFSET = r"(?!\s*[+-]\d)"
 ISO_RE = re.compile(
     r"(?P<date>\d{4}-\d{2}-\d{2})[Tt ](?P<hm>\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?"
-    r"\s*(?:[Zz]|\+00:00|\(?(?:UTC|GMT)\)?" + _NO_OFFSET + r")(?![\w+])")
+    r"\s*(?:[Zz]|\+00:00|(?:UTC|GMT)" + _NO_OFFSET + r")(?![\w+])")
 BARE_RE = re.compile(r"(?<![\d:])(?P<h>\d{1,2}):(?P<m>\d{2})(?::\d{2})?Z\b")
 LABELLED_RE = re.compile(
     r"(?<![\d:])(?P<h>\d{1,2})(?:(?::(?P<m>\d{2})(?::\d{2})?\s*(?P<ap1>(?i:AM|PM))?)"
-    r"|\s*(?P<ap2>(?i:AM|PM)))\s*\(?(?:UTC|GMT)\)?" + _NO_OFFSET + r"(?![\w+])")
-#: The label first: `UTC 16:09`.
-LABEL_FIRST_RE = re.compile(
-    r"\b(?:UTC|GMT)" + _NO_OFFSET + r"\s+(?P<h>\d{1,2}):(?P<m>\d{2})(?::\d{2})?\b")
+    r"|\s*(?P<ap2>(?i:AM|PM)))\s*(?:UTC|GMT)" + _NO_OFFSET + r"(?![\w+])")
 #: A fence opens at any indent, inside any blockquote or list nesting. The rule
 #: is biased to allow: a false block repeats on every retry (stop_hook_active is
 #: no pass, harmonic-forge#1951 Q1), while a missed time costs one nudge.
@@ -106,7 +117,7 @@ def zone_abbreviations(now: datetime) -> set[str] | None:
         return None
     year = now.year
     return {datetime(year, month, 1, 12, tzinfo=timezone.utc).astimezone(zone).tzname()
-            for month in (1, 7)} - {None}
+            for month in range(1, 13)} - {None}
 
 
 def _instant(form: str, match: re.Match, now: datetime) -> datetime | None:
@@ -140,8 +151,7 @@ def find_bare_utc(text: str, now: datetime | None = None) -> list[tuple[str, str
         hits = []
         if exempt.search(line):
             continue
-        for form, pattern in (("iso", ISO_RE), ("bare", BARE_RE), ("labelled", LABELLED_RE),
-                              ("labelled", LABEL_FIRST_RE)):
+        for form, pattern in (("iso", ISO_RE), ("bare", BARE_RE), ("labelled", LABELLED_RE)):
             for match in pattern.finditer(masked):
                 hits.append((form, match))
             masked = pattern.sub(lambda m: " " * len(m.group(0)), masked)

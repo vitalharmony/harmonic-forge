@@ -128,10 +128,6 @@ class PassOneFixes(Base):
                    "last_assistant_message": "until 2026-12-15T16:09:52Z"}
         self.assertEqual(hook.decide(payload, now=NOW)[0], "block")
 
-    def test_a_label_before_or_around_the_time_matches(self):
-        self.assertEqual([m for m, _ in self.found("ends UTC 16:09")], ["UTC 16:09"])
-        self.assertEqual([m for m, _ in self.found("ends 16:09 (UTC)")], ["16:09 (UTC)"])
-
     def test_a_utc_label_with_a_nonzero_offset_is_another_zone(self):
         self.assertEqual(self.found("until 16:09 UTC+05:00"), [])
 
@@ -160,6 +156,63 @@ class PassOneFixes(Base):
     def test_a_nested_blockquote_fence_closes_and_later_prose_is_scanned(self):
         text = "> > ```\n> > code\n> > ```\n\nExpires at 2026-12-15T16:09:52Z."
         self.assertEqual([m for m, _ in self.found(text)], ["2026-12-15T16:09:52Z"])
+
+
+class ClosedSet(Base):
+    """Operator Q6 on harmonic-forge#1951: the hook catches three forms only."""
+
+    def test_form_1_iso_with_z_plus_zero_or_a_label(self):
+        for text in ("2026-12-15T16:09:52Z", "2026-12-15 16:09 Z", "2026-12-15T16:09:52.5+00:00",
+                     "2026-12-15 16:09:52 UTC", "2026-12-15 16:09 GMT"):
+            with self.subTest(text=text):
+                self.assertEqual([m for m, _ in self.found(f"at {text} today")], [text])
+
+    def test_form_2_hhmm_or_hhmmss_then_z(self):
+        self.assertEqual([m for m, _ in self.found("at 16:09Z")], ["16:09Z"])
+        self.assertEqual([m for m, _ in self.found("at 16:09:52Z")], ["16:09:52Z"])
+
+    def test_form_3_time_then_label(self):
+        for text in ("16:09 UTC", "4 PM GMT", "4:09 PM UTC", "4:09pm UTC"):
+            with self.subTest(text=text):
+                self.assertEqual([m for m, _ in self.found(f"ends {text} sharp")], [text])
+
+    def test_an_am_pm_label_time_is_read_on_the_twelve_hour_clock(self):
+        self.assertEqual(self.found("ends 4:09 PM UTC"), [("4:09 PM UTC", "8:09 AM PST (16:09Z)")])
+
+    def test_forms_outside_the_set_are_allowed(self):
+        for text in ("ends UTC 16:09", "ends GMT 4:09", "ends 16:09 (UTC)",
+                     "ends 2026-12-15 16:09:52 (UTC)", "Date: Tue Dec 15 16:09:52 2026 +0000",
+                     "at 2026-12-15T16:09:52+0000", "ends 16:09 UTC+0", "ends 16:09z"):
+            with self.subTest(text=text):
+                self.assertEqual(self.found(text), [])
+                self.assertEqual(self.decide(text)[0], "allow")
+
+
+class AllowBiasedStripper(Base):
+    """Sticky-wicket reforge step 2 (pass 2 #2-#4): code is read biased to allow."""
+
+    def test_a_list_nested_fence_is_code(self):
+        text = "- step:\n  - run:\n    ```\n    expires 16:09Z\n    ```\nDone."
+        self.assertEqual(self.found(text), [])
+
+    def test_a_ten_dot_list_fence_is_code(self):
+        self.assertEqual(self.found("10. Log:\n   ```\n   started 16:09Z\n   ```"), [])
+
+    def test_a_four_space_indented_line_is_code(self):
+        self.assertEqual(self.found("Output:\n\n    started 16:09Z\n"), [])
+        self.assertEqual(self.found("Output:\n\n\tstarted 16:09Z\n"), [])
+
+    def test_a_nested_blockquote_fence_is_code_and_closes(self):
+        self.assertEqual(self.found("> > ```\n> > started 16:09Z\n> > ```"), [])
+        text = "> > ~~~\n> > code\n>>~~~\n\nExpires at 16:09Z."
+        self.assertEqual([m for m, _ in self.found(text)], ["16:09Z"])
+
+    def test_an_unclosed_fence_blanks_to_the_end_of_the_reply(self):
+        self.assertEqual(self.found("Log:\n```\nstarted 16:09Z\n\nlater 2026-12-15T18:00:00Z"), [])
+
+    def test_a_closing_line_with_an_info_string_does_not_close(self):
+        text = "```\na\n```py\nstarted 16:09Z\n"
+        self.assertEqual(self.found(text), [])
 
 
 class Guards(Base):
