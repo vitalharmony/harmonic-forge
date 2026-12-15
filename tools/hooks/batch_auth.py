@@ -1287,14 +1287,32 @@ def merge_ci_state(repo: str, number: int, run=None) -> tuple[str, str, str | No
     return state, f"{sha[:12]}: {detail}", sha
 
 
-#: harmonic-forge#1933: the one repo whose deploy a local checkout shows
-#: (R-0369); any other repo's deploy includes a restart it cannot see.
-IMC_CLOSE_DEPLOY_REPO = "vitalharmony/harmonic-forge"
 _TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 
-def _deploy_root() -> Path:
-    return Path.home() / "harmonic-forge"
+def _deploy_target() -> tuple[str, Path] | None:
+    """harmonic-forge#1933: `(repo, checkout)` of the one repo whose deploy a
+    local checkout shows (R-0369), the forge: instance.toml's `forge_root` and
+    the manifest row whose checkout it is. Any other repo's deploy includes a
+    restart a checkout cannot show. None when either cannot be read, so the
+    close asks."""
+    try:
+        tools = Path(__file__).resolve().parent.parent
+        for sub in ("settings", "onboard"):
+            if str(tools / sub) not in sys.path:
+                sys.path.insert(0, str(tools / sub))
+        import instance  # noqa: PLC0415
+        import manifest as _manifest  # noqa: PLC0415
+        root = instance.forge_root()
+        if root is None:
+            return None
+        for project in _manifest.load():
+            if project.repo and project.checkout \
+                    and project.checkout.resolve() == root.resolve():
+                return project.repo.lower(), root
+    except Exception:  # noqa: BLE001 - unreadable config asks
+        return None
+    return None
 
 
 def _git_on_deadline(root: Path, deadline: float, *args: str) -> subprocess.CompletedProcess | None:
@@ -1348,7 +1366,8 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
     try:
         deadline = _HOOK_T0 + CI_READ_BUDGET_S
         key = issue_key(repo, number)
-        if key is None or repo.strip().lower() != IMC_CLOSE_DEPLOY_REPO:
+        target = _deploy_target()
+        if key is None or target is None or repo.strip().lower() != target[0]:
             return False
         gh_tools = str(Path(__file__).resolve().parent.parent / "gh")
         if gh_tools not in sys.path:
@@ -1359,7 +1378,7 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
         if not imc_waiver.waiver_satisfied(imc_waiver.waiver_receipt(repo, number)):
             return False
         # b (local half)
-        root = _deploy_root()
+        root = target[1]
         if not _deploy_checkout_ready(root, deadline):
             return False
         # c

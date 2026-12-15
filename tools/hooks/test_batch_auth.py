@@ -2887,6 +2887,40 @@ class OverlayNeverReachesBatchPrefixes(unittest.TestCase):
                 self.assertNotIn("acme/app", inside)
 
 
+class DeployTargetTests(unittest.TestCase):
+    """harmonic-forge#1933: the IMC close's deploy repo and checkout are read
+    from instance.toml's `forge_root` and the manifest row whose checkout it
+    is, never written into the hook."""
+
+    def setUp(self):
+        ba._deploy_target()  # puts tools/settings and tools/onboard on sys.path
+        import instance  # noqa: PLC0415
+        import manifest  # noqa: PLC0415
+        self.instance, self.manifest = instance, manifest
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "forge"
+        self.root.mkdir()
+
+    def rows(self, *rows):
+        return [mock.Mock(repo=repo, checkout=checkout) for repo, checkout in rows]
+
+    def target(self, root, rows):
+        with mock.patch.object(self.instance, "forge_root", return_value=root), \
+                mock.patch.object(self.manifest, "load", return_value=rows):
+            return ba._deploy_target()
+
+    def test_the_row_whose_checkout_is_the_forge_root_names_the_repo(self):
+        rows = self.rows(("Acme/Other", Path(self.tmp.name) / "other"), ("Acme/Forge", self.root))
+        self.assertEqual(self.target(self.root, rows), ("acme/forge", self.root))
+
+    def test_no_root_no_row_or_a_read_error_is_none(self):
+        self.assertIsNone(self.target(None, self.rows(("acme/forge", self.root))))
+        self.assertIsNone(self.target(self.root, self.rows(("acme/other", Path(self.tmp.name)))))
+        with mock.patch.object(self.instance, "forge_root", side_effect=OSError("x")):
+            self.assertIsNone(ba._deploy_target())
+
+
 class ImcCloseTests(StateFixture):
     """harmonic-forge#1933: the canonical close of a live-IMC key whose R-0415
     preconditions all verify is allowed; every other close asks with exactly
@@ -2921,7 +2955,7 @@ class ImcCloseTests(StateFixture):
                                   capture_output=True, text=True).stdout.strip()
         subprocess.run(["git", "-C", str(self.root), "update-ref", "refs/remotes/origin/main",
                         self.sha], check=True, capture_output=True)
-        root = mock.patch.object(ba, "_deploy_root", return_value=self.root)
+        root = mock.patch.object(ba, "_deploy_target", return_value=(self.REPO, self.root))
         root.start()
         self.addCleanup(root.stop)
         # BATCH: one merge slot, linked to the PR and consumed by its merge.
@@ -3021,6 +3055,12 @@ class ImcCloseTests(StateFixture):
 
     def test_ac2_a_raised_read_error_asks_with_the_close_text(self):
         with mock.patch.object(ba, "_deploy_checkout_ready", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_an_unreadable_deploy_target_asks(self):
+        """The forge's repo and checkout come from instance.toml and the
+        manifest; either unreadable means no repo's close is allowed."""
+        with mock.patch.object(ba, "_deploy_target", return_value=None):
             self.assertEqual(self.decide(), self.ASK)
 
     def test_ac2_a_spent_deadline_asks(self):
