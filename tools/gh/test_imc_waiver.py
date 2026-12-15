@@ -1003,5 +1003,20 @@ class RearmAfterEndTests(unittest.TestCase):
         self.assertIsNone(imc_waiver.unmatched_hook_record(
             "vitalharmony/harmonic-forge", 892, second))
 
+class IsoUtcTests(unittest.TestCase):
+    """harmonic-forge#1956: `_iso` labels only a UTC instant with `Z`."""
+
+    def test_local_offset_moment_is_converted_to_utc(self) -> None:
+        local = datetime(2026, 12, 15, 8, 9, tzinfo=timezone(timedelta(hours=-8)))
+        self.assertEqual(imc_waiver._iso(local), "2026-12-15T16:09:00Z")
+
+    def test_utc_moment_is_unchanged(self) -> None:
+        self.assertEqual(imc_waiver._iso(datetime(2026, 12, 15, 16, 9, tzinfo=timezone.utc)),
+                         "2026-12-15T16:09:00Z")
+
+    def test_naive_moment_is_read_as_utc(self) -> None:
+        self.assertEqual(imc_waiver._iso(datetime(2026, 12, 15, 16, 9)), "2026-12-15T16:09:00Z")
+
+
 if __name__ == "__main__":
     unittest.main()
