@@ -1137,12 +1137,15 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
 #: and `grant_reference.py` returns the steps from
 #: `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
 _RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
-#: A whole line that is uppercase `RESUME` plus at most one token, at any
-#: indentation or quoting: an old-form `RESUME forge`, an issue key or a
-#: lowercase letter is refused with the letter form named. Plain English
-#: ("resume", "Resume it") and prose ("Resume work on F1925") stay silent
-#: (harmonic-forge#1949 preclose pass 2: a go-ahead never draws a refusal).
-_RESUME_ANY_RE = re.compile(r"^[ \t>]*RESUME(?:[ \t]+\S+)?[ \t]*$")
+#: A line that starts with the uppercase word `RESUME`, at any indentation or
+#: quoting, as FORCE, PARK and UI match their keywords: an old-form
+#: `RESUME forge`, an issue key, a lowercase letter or extra words
+#: (`RESUME F: after clear`) are refused with the letter form named. The match
+#: is case-sensitive, so plain English ("resume", "Resume it") and prose
+#: ("Resume work on F1925") stay silent (harmonic-forge#1949 preclose pass 2:
+#: a go-ahead never draws a refusal; reforge pass 2 #1: a malformed uppercase
+#: line never ends in silence).
+_RESUME_ANY_RE = re.compile(r"^[ \t>]*RESUME\b")
 
 
 def _resume_projects() -> dict:

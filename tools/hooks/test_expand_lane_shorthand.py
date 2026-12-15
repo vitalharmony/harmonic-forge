@@ -1173,12 +1173,17 @@ class ResumeMarker(unittest.TestCase):
         receipt = self.resume("RESUME", lane=None)
         self.assertIn("no-lane", receipt)
         self.assertNotIn("belt_plan.py", receipt)
+        # Reforge pass 2 #3: a no-lane session is told it has no belt.
+        self.assertTrue(receipt.endswith("; no belt."), receipt)
+        self.assertNotIn("belt-and-suspenders", receipt)
 
     def test_no_lane_with_a_letter_names_that_repos_no_lane_note(self) -> None:
         """Reforge pass 1 #3: the letter picks the note in every lane, no-lane included."""
         receipt = self.resume("RESUME Z", lane=None)
         self.assertIn("no-lane note for beta", receipt)
         self.assertNotIn("belt_plan.py", receipt)
+        self.assertTrue(receipt.endswith("; no belt."), receipt)
+        self.assertNotIn("belt-and-suspenders", receipt)
 
     def test_misplaced_or_quoted_resume_is_refused(self) -> None:
         for prompt in ("  RESUME Q", "> RESUME Q"):
@@ -1186,7 +1191,8 @@ class ResumeMarker(unittest.TestCase):
                 self.assertTrue(self.resume(prompt).startswith("RESUME REFUSED"))
 
     def test_old_form_and_issue_key_lines_are_refused_with_the_letter_form(self) -> None:
-        for prompt in ("RESUME forge", "RESUME hrse", "RESUME H1949", "RESUME f"):
+        for prompt in ("RESUME forge", "RESUME hrse", "RESUME H1949", "RESUME f",
+                       "RESUME F: after clear", "RESUME F now", "RESUME F"):
             with self.subTest(prompt=prompt):
                 receipt = self.resume(prompt)
                 self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
