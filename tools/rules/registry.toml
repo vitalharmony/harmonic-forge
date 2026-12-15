@@ -2317,8 +2317,8 @@ exception_to = ["R-0091", "R-0115", "R-0141", "R-0223", "R-0224", "R-0252", "R-0
 id = "R-0415"
 file = "rules/universal-lane1.md"
 anchor = "role-boundary-never-closes"
-statement = "Lane 1 closes a Tooling Exception issue itself, in the same turn and never as an operator decision, when preclose-inspected is recorded, the R-0229 pass is done or waived by an IMC waiver still live (one ended with imc_waiver.py end does not count), and every half is merged and deployed; a missing precondition leaves the rule, and BATCH grants the merge only, so the close's own prompt is the confirmation."
-text_sha = "a3c71b57f62dcfbe"
+statement = "Lane 1 closes a Tooling Exception issue itself, never as an operator decision, once main CI on the merge SHA is green (R-0376), when preclose-inspected is recorded, the R-0229 pass is done or waived by a still-live IMC waiver (an ended one does not count), and every half is merged and deployed; a missing precondition leaves the rule. BATCH grants the merge only, so the close's own prompt is the confirmation, except that batch_auth allows a live-IMC key's verified close (harmonic-forge#1933), which Lane 1 never runs before R-0461's post-merge step reports."
+text_sha = "fc2ba5416f36145d"
 hooks = []
 exception_to = ["R-0091", "R-0115", "R-0141", "R-0223", "R-0224", "R-0252", "R-0300", "R-0317"]
 
@@ -2572,7 +2572,7 @@ hooks = []
 id = "R-0384"
 file = "rules/lane-tooling-reference.md"
 anchor = "imc"
-statement = "IMC on an operator-typed BATCH line records a per-issue waiver of R-0229 and R-0230 for a LANE=1, vitalharmony, tooling-exception issue, minting no authority; imc_waiver.py record writes a pending receipt before posting and refetching the fixed-format waiver comment, then marks it recorded; while the receipt exists (an unparseable one counts) preclose_check forces the cross-family gate and refuses --force, --allow-dirty, --reforge, --cluster-verdict --force, --not-triggered and the in-family fallback. Like BATCH, IMC trusts the operator-typed line and the session; the receipt and comment are an audit trail, not proof against a session that can write files (harmonic-forge#895)."
+statement = "IMC on an operator-typed BATCH line records a per-issue waiver of R-0229 and R-0230 for a LANE=1, vitalharmony, tooling-exception issue; BATCH still grants the merge, and a live recorded waiver also opens batch_auth's verified R-0415 close (harmonic-forge#1933); imc_waiver.py record writes a pending receipt before posting and refetching the fixed-format waiver comment, then marks it recorded; while the receipt exists (an unparseable one counts) preclose_check forces the cross-family gate and refuses --force, --allow-dirty, --reforge, --cluster-verdict --force, --not-triggered and the in-family fallback. Like BATCH, IMC trusts the operator-typed line and the session; the receipt and comment are an audit trail, not proof against a session that can write files (harmonic-forge#895)."
 text_sha = "7dd49859ecc5973a"
 exception_to = ["R-0229", "R-0230"]
 hooks = [

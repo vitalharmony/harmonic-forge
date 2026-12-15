@@ -262,8 +262,8 @@ Direction: operator → Lane 1, on a `BATCH` line in a genuine chat message.
 
 Meaning: Lane 1 implements, merges and closes each IMC issue (Tooling
 Exception only) without R-0229's human pass or R-0230's second read, which
-are waived for that issue by name. IMC mints no authority: the merge grant is
-the line's BATCH grant.
+are waived for that issue by name. BATCH grants the merge; each waiver opens
+R-0415's verified close.
 
 Mechanism: `rules/lane-tooling-reference.md` § `IMC`, returned when you type the line.
 

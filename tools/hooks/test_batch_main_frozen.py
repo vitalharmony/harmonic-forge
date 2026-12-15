@@ -40,8 +40,10 @@ import migration_main_table  # noqa: E402
 MAIN = "178ba5f76eca2c3f900617af15f503873ef257c0"
 #: The regeneration compares only the table's own keys, so the key set itself is
 #: pinned. Adding a key updates both on purpose.
-KEY_COUNT = 193
-KEYS_SHA256 = "0c0242ca72ab9e72a9db52d6cdd792503c448b2c7ab19b095b9187eadb58b3ae"
+#: harmonic-forge#1933 added the IMC close rows (main asks on each), and its
+#: pass-2 PATCH the zero-padded close (main asks on it too).
+KEY_COUNT = 203
+KEYS_SHA256 = "240f06cb5b18217b0dafdb517c1a2f3bff51325a6dd223a91599551c7adfb8e5"
 #: No grant, so `decide()` never reads CI (the table's own evaluator does the same).
 NO_STATE = HERE / "testdata" / "no-such-batch-state.json"
 

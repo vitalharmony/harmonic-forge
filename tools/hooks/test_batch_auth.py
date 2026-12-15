@@ -14,6 +14,7 @@ import fcntl
 import os
 import shlex
 import subprocess
+import shutil
 import sys
 import json
 import tempfile
@@ -2885,6 +2886,288 @@ class OverlayNeverReachesBatchPrefixes(unittest.TestCase):
                 inside = probe_from(repo, base, self.CODE)
                 self.assertEqual(inside, probe_from(root / "outside", base, self.CODE))
                 self.assertNotIn("acme/app", inside)
+
+
+class DeployTargetTests(unittest.TestCase):
+    """harmonic-forge#1933: the IMC close's deploy repo and checkout are read
+    from instance.toml's `forge_root` and the manifest row whose checkout it
+    is, never written into the hook."""
+
+    def setUp(self):
+        ba._deploy_target()  # puts tools/settings and tools/onboard on sys.path
+        import instance  # noqa: PLC0415
+        import manifest  # noqa: PLC0415
+        self.instance, self.manifest = instance, manifest
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "forge"
+        self.root.mkdir()
+
+    def rows(self, *rows):
+        return [mock.Mock(repo=repo, checkout=checkout) for repo, checkout in rows]
+
+    def target(self, root, rows):
+        with mock.patch.object(self.instance, "forge_root", return_value=root), \
+                mock.patch.object(self.manifest, "load", return_value=rows):
+            return ba._deploy_target()
+
+    def test_the_row_whose_checkout_is_the_forge_root_names_the_repo(self):
+        rows = self.rows(("Acme/Other", Path(self.tmp.name) / "other"), ("Acme/Forge", self.root))
+        self.assertEqual(self.target(self.root, rows), ("acme/forge", self.root))
+
+    def test_no_root_no_row_or_a_read_error_is_none(self):
+        self.assertIsNone(self.target(None, self.rows(("acme/forge", self.root))))
+        self.assertIsNone(self.target(self.root, self.rows(("acme/other", Path(self.tmp.name)))))
+        with mock.patch.object(self.instance, "forge_root", side_effect=OSError("x")):
+            self.assertIsNone(ba._deploy_target())
+
+
+class ImcCloseTests(StateFixture):
+    """harmonic-forge#1933: the canonical close of a live-IMC key whose R-0415
+    preconditions all verify is allowed; every other close asks with exactly
+    `ASK_ISSUE_CLOSE`, and nothing denies. IMC state, BATCH state, the deploy
+    checkout and every GitHub read are isolated."""
+
+    REPO = "vitalharmony/harmonic-forge"
+    CLOSE = "gh issue close 1933 --repo vitalharmony/harmonic-forge"
+    ASK = ("ask", ba.ASK_ISSUE_CLOSE)
+    PR = 1950
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(HOOK_DIR.parent / "gh"))
+        import gate_ci  # noqa: PLC0415
+        import imc_waiver  # noqa: PLC0415
+        self.imc = imc_waiver
+        base = Path(self.tmpdir.name)
+        for name, value in (("IMC_STATE_DIR", base / "imc"),):
+            patcher = mock.patch.object(imc_waiver, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        (base / "imc").mkdir()
+        imc_waiver.receipt_path("F1933").write_text(json.dumps({"status": "recorded"}))
+        # The deploy checkout: a clean `main` whose origin/main is its HEAD.
+        self.root = base / "harmonic-forge"
+        self.root.mkdir()
+        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t.test"),
+                     ("config", "user.name", "t"), ("commit", "-q", "--allow-empty", "-m", "m")):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+        self.sha = subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "-C", str(self.root), "update-ref", "refs/remotes/origin/main",
+                        self.sha], check=True, capture_output=True)
+        root = mock.patch.object(ba, "_deploy_target", return_value=(self.REPO, self.root))
+        root.start()
+        self.addCleanup(root.stop)
+        lane = mock.patch.dict(os.environ, {"LANE": "1"})
+        lane.start()
+        self.addCleanup(lane.stop)
+        # BATCH: one merge slot, linked to the PR and consumed by its merge.
+        ba.authorize(["F1933"], state_path=self.state_path)
+        ba.link_pr("F1933", self.REPO, self.PR, state_path=self.state_path)
+        self.reset()
+        runner = mock.patch.object(ba, "_ci_runner", side_effect=lambda repo, deadline: self.gh_read)
+        runner.start()
+        self.addCleanup(runner.stop)
+        for name, fn in (("required_checks", lambda repo, run=None: ["verify"]),
+                         ("authorizing_conclusion", lambda repo, sha, req, run=None: (self.ci, "x"))):
+            patcher = mock.patch.object(gate_ci, name, side_effect=fn)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def reset(self) -> None:
+        """Every precondition true: the fixture a row then spoils."""
+        self.imc.receipt_path("F1933").write_text(json.dumps({"status": "recorded"}))
+        git_dir = self.root / ".git"
+        (git_dir / "MERGE_HEAD").unlink(missing_ok=True)
+        shutil.rmtree(git_dir / "rebase-merge", ignore_errors=True)
+        for args in (("checkout", "-q", "-f", "main"), ("reset", "-q", "--hard", self.sha)):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+        self.state_path.write_text(self.state_path.read_text().replace("revoked-x", "h")
+                                   .replace('"repo": "vitalharmony/hrse"', f'"repo": "{self.REPO}"'))
+        state = json.loads(self.state_path.read_text())
+        state["F1933"]["targets"] = [t for t in state["F1933"]["targets"]
+                                     if t.get("pr_number") != self.PR + 1]
+        self.state_path.write_text(json.dumps(state))
+        self.set_slots(consumed=True)
+        self.pull = {"merged_at": "2026-12-14T00:00:00Z", "merge_commit_sha": self.sha,
+                     "base": "main", "head": "feat/1933-impl", "head_repo": self.REPO}
+        self.labels = ["tooling-exception", "preclose-inspected"]
+        self.comments = [{"association": "OWNER",
+                          "body": f"## Closed — F1933 (R-0415)\n\nmerged {self.sha[:12]}"}]
+        self.ci = "green"
+        self.fail_read = None
+
+    def set_slots(self, consumed: bool, extra: list | None = None) -> None:
+        state = json.loads(self.state_path.read_text())
+        for target in state["F1933"]["targets"]:
+            if "merge" in target["action"]:
+                target["consumed"], target["consumed_by"] = consumed, "h" if consumed else None
+        state["F1933"]["targets"] += extra or []
+        self.state_path.write_text(json.dumps(state))
+
+    def gh_read(self, cmd):
+        path = next(t for t in cmd if t.startswith("repos/"))
+        if self.fail_read and self.fail_read in path:
+            return 1, "HTTP 502"
+        if "/pulls/" in path:
+            return 0, json.dumps(self.pull)
+        if path.endswith("/comments?per_page=100"):
+            return 0, "\n".join(json.dumps(c) for c in self.comments)
+        return 0, json.dumps(self.labels)
+
+    def decide(self, command=None):
+        return ba.decide(command or self.CLOSE, state_path=self.state_path)
+
+    def test_ac1_all_preconditions_allow(self):
+        for command in (self.CLOSE, self.CLOSE + " --reason completed"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), ("allow", ba.ALLOW_IMC_CLOSE))
+
+    def test_ac2_each_precondition_false_asks(self):
+        def no_waiver():
+            self.imc.receipt_path("F1933").unlink()
+
+        def pending_waiver():
+            self.imc.receipt_path("F1933").write_text(json.dumps({"status": "pending"}))
+
+        def dirty_deploy():
+            subprocess.run(["git", "-C", str(self.root), "commit", "-q", "--allow-empty", "-m", "x"],
+                           check=True, capture_output=True)  # HEAD ahead of origin/main
+
+        def undeployed():
+            # The close comment names the SHA, so only b's ancestor read can ask.
+            self.pull["merge_commit_sha"] = "f" * 40
+            self.comments[0]["body"] += f" {'f' * 12}"
+
+        def git(*args):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+        def merge_in_progress():
+            (self.root / ".git" / "MERGE_HEAD").write_text(self.sha + "\n")
+
+        def rebase_in_progress():
+            (self.root / ".git" / "rebase-merge").mkdir()
+
+        def tracked_change():
+            (self.root / "f").write_text("x")
+            git("add", "f")
+
+        def slot_in_another_repo():
+            # The PR is that repo's own branch, so only the repo match can ask.
+            self.state_path.write_text(self.state_path.read_text().replace(
+                f'"repo": "{self.REPO}"', '"repo": "vitalharmony/hrse"'))
+            self.pull.update(head_repo="vitalharmony/hrse")
+
+        rows = {
+            "a: no waiver (ended, archived)": no_waiver,
+            "a: pending waiver": pending_waiver,
+            "b: deploy checkout diverged": dirty_deploy,
+            "b: merge SHA not deployed": undeployed,
+            "b: merge in progress": merge_in_progress,
+            "b: rebase in progress": rebase_in_progress,
+            "b: tracked change in the deploy checkout": tracked_change,
+            "b: deploy checkout on another branch": lambda: git("checkout", "-q", "-b", "other"),
+            "b: deploy checkout detached": lambda: git("checkout", "-q", "--detach"),
+            "c: a fork's same-named branch": lambda: self.pull.update(head_repo="evil/harmonic-forge"),
+            "c: not merged": lambda: self.pull.update(merged_at=None),
+            "c: base not main": lambda: self.pull.update(base="dev"),
+            "c: another issue's branch": lambda: self.pull.update(head="feat/1934-x"),
+            "c: CI not green": lambda: setattr(self, "ci", "pending"),
+            "c: linked slot unconsumed": lambda: self.set_slots(consumed=False),
+            "c: revoked-only slots": lambda: self.set_slots(consumed=True) or self.state_path.write_text(
+                self.state_path.read_text().replace('"consumed_by": "h"', '"consumed_by": "revoked-x"')),
+            "d: no preclose-inspected": lambda: setattr(self, "labels", ["tooling-exception"]),
+            "e: newest trusted comment is not the close comment": lambda: self.comments.append(
+                {"association": "OWNER", "body": "later note"}),
+            "e: close comment omits the merge SHA": lambda: self.comments.__setitem__(
+                0, {"association": "OWNER", "body": "## Closed — F1933 (R-0415)"}),
+            "e: only an untrusted close comment": lambda: setattr(self, "comments", [
+                {"association": "NONE", "body": f"## Closed — F1933 (R-0415) {self.sha}"}]),
+            "read error": lambda: setattr(self, "fail_read", "/issues/1933"),
+            # Sticky-wicket PATCH (issue comment 7720687529): one field each.
+            "0: the session is not Lane 1": lambda: os.environ.__setitem__("LANE", "2"),
+            "c: a revoked slot still names a linked PR": lambda: self.set_slots(consumed=True, extra=[
+                {"action": "gh pr merge", "repo": self.REPO, "pr_number": self.PR + 1,
+                 "consumed": False, "consumed_by": "revoked-x"}]),
+            "c: a slot in another repo": slot_in_another_repo,
+            "d: no tooling-exception label": lambda: setattr(self, "labels", ["preclose-inspected"]),
+        }
+        for name, spoil in rows.items():
+            with self.subTest(row=name):
+                self.reset()
+                os.environ["LANE"] = "1"
+                spoil()
+                self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_a_zero_padded_number_asks(self):
+        """Pass-2 P2-2: `01933` would be allowed as F1933 but retired as F01933."""
+        self.assertEqual(self.decide("gh issue close 01933 --repo vitalharmony/harmonic-forge"),
+                         self.ASK)
+
+    def test_ac2_a_waiver_ended_during_the_reads_asks(self):
+        """Pass-2 P2-8: the receipt is read again after the GitHub reads."""
+        original = self.gh_read
+
+        def end_on_comments(cmd):
+            if any(t.endswith("/comments?per_page=100") for t in cmd):
+                self.imc.receipt_path("F1933").write_text(json.dumps({"status": "ending"}))
+            return original(cmd)
+        self.gh_read = end_on_comments
+        self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_a_raised_read_error_asks_with_the_close_text(self):
+        with mock.patch.object(ba, "_deploy_checkout_ready", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_an_unreadable_deploy_target_asks(self):
+        """The forge's repo and checkout come from instance.toml and the
+        manifest; either unreadable means no repo's close is allowed."""
+        with mock.patch.object(ba, "_deploy_target", return_value=None):
+            self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_a_spent_deadline_asks(self):
+        with mock.patch.object(ba, "_HOOK_T0", time.monotonic() - ba.CI_READ_BUDGET_S - 1):
+            self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_a_non_imc_key_and_a_non_forge_repo_ask(self):
+        ba.authorize(["H395"], state_path=self.state_path)
+        for command in ("gh issue close 395 --repo vitalharmony/hrse",
+                        "gh issue close 1934 --repo vitalharmony/harmonic-forge"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), self.ASK)
+
+    def test_ac2_a_repo_other_than_the_deploy_target_asks(self):
+        """Pass-2 P2-3: only the repo comparison differs from the allowed row."""
+        with mock.patch.object(ba, "_deploy_target", return_value=("vitalharmony/hrse", self.root)):
+            self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac2_non_canonical_spellings_ask(self):
+        for command in (self.CLOSE + "; echo done", self.CLOSE + " | cat",
+                        "gh issue close 1933 -R vitalharmony/harmonic-forge",
+                        "gh api repos/vitalharmony/harmonic-forge/issues/1933 -X PATCH -f state=closed",
+                        self.CLOSE + " --comment x", self.CLOSE + " --reason 'not planned'",
+                        self.CLOSE + " --duplicate-of 1",
+                        "GH_REPO=vitalharmony/harmonic-forge gh issue close 1933"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), self.ASK)
+
+    def test_ac3_a_batch_grant_alone_never_allows_a_close(self):
+        self.imc.receipt_path("F1933").unlink()
+        self.assertNotIn("gh issue close", ba.DEFAULT_ACTIONS)
+        self.assertEqual(self.decide(), self.ASK)
+
+    def test_ac3_no_close_is_denied(self):
+        for spoil in (lambda: None, lambda: setattr(self, "ci", "red")):
+            spoil()
+            self.assertIn(self.decide()[0], ("allow", "ask"))
+
+    def test_afk_defer_passes_an_allow_through(self):
+        import afk_defer  # noqa: PLC0415
+        with mock.patch.object(afk_defer.afk_toggle, "is_on", return_value=True), \
+                mock.patch.object(ba, "decide", return_value=("allow", ba.ALLOW_IMC_CLOSE)):
+            self.assertIsNone(afk_defer.defer({"tool_name": "Bash",
+                                               "tool_input": {"command": self.CLOSE}}))
 
 
 if __name__ == "__main__":

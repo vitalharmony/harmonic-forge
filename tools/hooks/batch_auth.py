@@ -126,6 +126,30 @@ one tool call or two, and only the two-call form went through silently.
 Not a bug in `decide()` -- a structural fact about hook evaluation timing.
 Always issue `authorize` (and `link_pr()`) as their own tool call, with the
 authorized command as a separate, later one.
+
+## The one allowed close: an IMC key's verified R-0415 close (harmonic-forge#1933)
+
+`decide()` asks on every `gh issue close` except one: the canonical
+`gh issue close <N> --repo <owner/repo> [--reason completed]`, alone, for a key
+whose live IMC waiver and every R-0415 precondition `_imc_close_verified` reads
+true. BATCH alone never opens it, and no path returns `deny`; the strict close
+shim and the preclose, phase and data-migration hooks still run after an allow,
+and their deny wins. The check reads that labels, receipts and SHAs exist and
+match, not that the work is correct (operator Q16). Residuals, operator-accepted:
+
+- (a) a same-user process can forge the IMC receipt and BATCH state files and
+  get an allowed close (Q12);
+- (b) an unlinked cross-repo half is invisible to the merged-green check (Q12);
+- (c) R-0461's post-merge production step or post-deploy AC read is not
+  machine-checked (no issue field declares one), so it stays Lane 1's
+  discipline, written into R-0415 (Q2, 2026-12-14);
+- (d) the deploy check cannot see a newly registered hook that still needs a
+  session restart (R-0369);
+- (e) the merged-green check reads only the key's BATCH merge slots, so a
+  same-repo PR merged through the operator's prompt rather than the grant is
+  not checked (Q7, issue comment 7720248824);
+- (f) the shared `gate_ci` judge does not limit the merge SHA's runs to push
+  events on main (Q8, same comment; fix filed as harmonic-forge#1945).
 """
 
 from __future__ import annotations
@@ -283,6 +307,9 @@ ASK_ISSUE_CLOSE = (
     "command after its merge, never by a closing keyword in a PR body "
     "(harmonic-forge#911)."
 )
+#: harmonic-forge#1933: the one close `decide()` allows (R-0415).
+ALLOW_IMC_CLOSE = ("IMC close verified (R-0415): waiver live, preclose-inspected, merged green, "
+                   "deployed, close comment posted")
 
 
 def _now() -> datetime:
@@ -1265,6 +1292,205 @@ def merge_ci_state(repo: str, number: int, run=None) -> tuple[str, str, str | No
     return state, f"{sha[:12]}: {detail}", sha
 
 
+_TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def _deploy_target() -> tuple[str, Path] | None:
+    """harmonic-forge#1933: `(repo, checkout)` of the one repo whose deploy a
+    local checkout shows (R-0369), the forge: instance.toml's `forge_root` and
+    the manifest row whose checkout it is. Any other repo's deploy includes a
+    restart a checkout cannot show. None when either cannot be read, so the
+    close asks."""
+    try:
+        tools = Path(__file__).resolve().parent.parent
+        for sub in ("settings", "onboard"):
+            if str(tools / sub) not in sys.path:
+                sys.path.insert(0, str(tools / sub))
+        import instance  # noqa: PLC0415
+        import manifest as _manifest  # noqa: PLC0415
+        root = instance.forge_root()
+        if root is None:
+            return None
+        for project in _manifest.load():
+            if project.repo and project.checkout \
+                    and project.checkout.resolve() == root.resolve():
+                return project.repo.lower(), root
+    except Exception:  # noqa: BLE001 - unreadable config asks
+        return None
+    return None
+
+
+def _git_on_deadline(root: Path, deadline: float, *args: str) -> subprocess.CompletedProcess | None:
+    """One read-only git call on the close check's shared deadline; None when
+    the deadline is spent or the call fails to run."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return None
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True,
+                              text=True, timeout=left)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _deploy_checkout_ready(root: Path, deadline: float) -> bool:
+    """`staleness_ff`'s four read-only checks (tools/gh/staleness_ff.py:80-89),
+    each its own git call on the shared deadline; never its fast-forward."""
+    for name in ("MERGE_HEAD", "rebase-merge", "rebase-apply"):
+        path = _git_on_deadline(root, deadline, "rev-parse", "--git-path", name)
+        if path is None or path.returncode != 0 or (root / path.stdout.strip()).exists():
+            return False
+    dirty = _git_on_deadline(root, deadline, "status", "--porcelain", "--untracked-files=no")
+    if dirty is None or dirty.returncode != 0 or dirty.stdout.strip():
+        return False
+    sym = _git_on_deadline(root, deadline, "symbolic-ref", "-q", "HEAD")
+    if sym is None or sym.returncode != 0 or sym.stdout.strip() != "refs/heads/main":
+        return False
+    fresh = _git_on_deadline(root, deadline, "merge-base", "--is-ancestor", "HEAD", "origin/main")
+    return fresh is not None and fresh.returncode == 0
+
+
+def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
+    """harmonic-forge#1933 (R-0415): True only when every precondition of an
+    IMC key's close reads true live, on one deadline under the hook timeout.
+    Local reads first, then GitHub; the first False stops. Any exception, read
+    error or spent deadline is False, which `decide()` turns into today's ask.
+
+    a. the IMC waiver receipt is recorded (`imc_waiver.waiver_satisfied`);
+    0. the session is Lane 1 (`LANE=1`);
+    b. the repo is harmonic-forge and `~/harmonic-forge` is a clean `main`
+       that is an ancestor of `origin/main`, holding every merge SHA from c;
+    c. no revoked merge slot names a PR, every other BATCH merge slot is
+       consumed (at least one) and in the issue's own repo, and each
+       one's PR is merged into `main` from the key's `feat|fix/<N>-` branch
+       in the slot's own repo (never a fork's same-named branch), with main CI green on its merge SHA (`gate_ci`, operator Q11);
+    d. the issue carries `tooling-exception` and `preclose-inspected`;
+    e. the newest comment by an OWNER, MEMBER or COLLABORATOR starts
+       `## Closed — <KEY> (R-0415)` and names every merge SHA (12+ chars);
+    a is read again last, so a waiver ended during the reads asks.
+
+    This checks that labels, receipts and SHAs exist and match, not that the
+    work is correct (operator Q16)."""
+    try:
+        deadline = _HOOK_T0 + CI_READ_BUDGET_S
+        key = issue_key(repo, number)
+        target = _deploy_target()
+        if key is None or target is None or repo.strip().lower() != target[0]:
+            return False
+        # Close is Lane 1's (3-lane-protocol.md); pass-2 P2-5.
+        if (os.environ.get("LANE") or "").strip() != "1":
+            return False
+        gh_tools = str(Path(__file__).resolve().parent.parent / "gh")
+        if gh_tools not in sys.path:
+            sys.path.insert(0, gh_tools)
+        import gate_ci  # noqa: PLC0415
+        import imc_waiver  # noqa: PLC0415
+        # a
+        if not imc_waiver.waiver_satisfied(imc_waiver.waiver_receipt(repo, number)):
+            return False
+        # b (local half)
+        root = target[1]
+        if not _deploy_checkout_ready(root, deadline):
+            return False
+        # c
+        entry = state.get(key) if isinstance(state, dict) else None
+        if not isinstance(entry, dict):
+            return False
+        merges = [t for t in entry.get("targets", []) if isinstance(t, dict)
+                  and "merge" in str(t.get("action", "")).lower()]
+        revoked = [t for t in merges if str(t.get("consumed_by") or "").startswith("revoked-")]
+        if any(t.get("pr_number") is not None for t in revoked):
+            return False  # a revoked slot still names a linked half (pass-2 P2-1)
+        slots = [t for t in merges if t not in revoked]
+        if any(not t.get("consumed") for t in slots):
+            return False  # a linked or open half not merged under the grant
+        if not slots:
+            return False
+        run = _ci_runner(repo, deadline)
+        merge_shas: list[str] = []
+        for slot in slots:
+            slot_repo, pr = slot.get("repo"), slot.get("pr_number")
+            if not isinstance(slot_repo, str) or not _REPO_RE.match(slot_repo) \
+                    or not isinstance(pr, int) or slot_repo.lower() != repo.strip().lower():
+                return False  # every half is in the issue's own repo (pass-2 P2-6)
+            code, out = run(["gh", "api", f"repos/{slot_repo}/pulls/{pr}", "--jq",
+                             "{merged_at, merge_commit_sha, base: .base.ref, head: .head.ref,"
+                             " head_repo: .head.repo.full_name}"])
+            if code != 0:
+                return False
+            pull = json.loads(out)
+            sha = pull.get("merge_commit_sha") or ""
+            if not (pull.get("merged_at") and _SHA40_RE.match(sha) and pull.get("base") == "main"
+                    and str(pull.get("head_repo") or "").lower() == slot_repo.lower()
+                    and imc_waiver.branch_matches(pull.get("head"), number)):
+                return False
+            required = gate_ci.required_checks(slot_repo, run=run)
+            if required is None:
+                return False
+            ci, _detail = gate_ci.authorizing_conclusion(slot_repo, sha, required, run=run)
+            if ci != "green":
+                return False
+            merge_shas.append(sha)
+        # b (the merge SHAs are deployed)
+        for sha in merge_shas:
+            held = _git_on_deadline(root, deadline, "merge-base", "--is-ancestor", sha, "HEAD")
+            if held is None or held.returncode != 0:
+                return False
+        # d
+        code, out = run(["gh", "api", f"repos/{repo}/issues/{number}", "--jq",
+                         "[.labels[].name]"])
+        labels = json.loads(out) if code == 0 else []
+        if "preclose-inspected" not in labels or "tooling-exception" not in labels:
+            return False
+        # e
+        code, out = run(["gh", "api", "--paginate",
+                         f"repos/{repo}/issues/{number}/comments?per_page=100", "--jq",
+                         ".[] | {association: .author_association, body}"])
+        if code != 0:
+            return False
+        trusted = [c for c in (json.loads(line) for line in out.splitlines() if line.strip())
+                   if c.get("association") in _TRUSTED_ASSOCIATIONS]
+        if not trusted:
+            return False
+        body = str(trusted[-1].get("body") or "")
+        if not body.startswith(f"## Closed — {key} (R-0415)"):
+            return False
+        if not all(sha[:12] in body for sha in merge_shas):
+            return False
+        # a, re-read: a waiver ended during the reads asks (pass-2 P2-8).
+        if not imc_waiver.waiver_satisfied(imc_waiver.waiver_receipt(repo, number)):
+            return False
+        return time.monotonic() < deadline
+    except Exception:
+        return False
+
+
+def _close_decision(command: str, segments: list[list[str]], tokens: list[str],
+                    state: dict) -> tuple[str, str]:
+    """harmonic-forge#1933: `allow` only for the one canonical close of a
+    live-IMC key whose R-0415 preconditions verify (`_imc_close_verified`);
+    every other close, and any error, is today's ask. Never `deny`."""
+    try:
+        target = classify_issue_close(tokens)
+        if len(segments) != 1 or target is None or not all(target):
+            return "ask", ASK_ISSUE_CLOSE
+        repo, number = target
+        if not number.isdigit() or number != str(int(number)):
+            return "ask", ASK_ISSUE_CLOSE  # zero-padded: the retire would miss it (pass-2 P2-2)
+        plain = (_PLAIN_COMMAND_RE.fullmatch(command) and command.split() == tokens
+                 and not _NOT_IN_A_BOUND_MERGE & set(command) and tokens[:1] == ["gh"])
+        # Built from the classifier's own reading, so no gh subcommand words
+        # are written here (check_gh_recognizers.py).
+        canonical = tokens[:3] + [number, "--repo", repo]
+        if not plain or tokens not in (canonical, canonical + ["--reason", "completed"]):
+            return "ask", ASK_ISSUE_CLOSE
+        if _imc_close_verified(repo, int(number), state):
+            return "allow", ALLOW_IMC_CLOSE
+    except Exception:
+        pass
+    return "ask", ASK_ISSUE_CLOSE
+
+
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 _MERGE_METHODS = frozenset({"--squash", "--merge", "--rebase"})
@@ -1445,15 +1671,16 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
             covered = True
 
             if is_close:
-                # harmonic-forge#612 AC1: no code path in this module
-                # authorizes `gh issue close` -- unconditional, regardless of
-                # what a state file (even a hand-edited or pre-#612 one
-                # still inside its TTL) might contain. `_match_issue_close`
-                # is never reached for this command class any more; closing
-                # a batched issue happens by an explicit close command
-                # after its merge (harmonic-forge#911), never through this
-                # function.
-                return "ask", ASK_ISSUE_CLOSE
+                # harmonic-forge#612 AC1: BATCH never authorizes `gh issue
+                # close`, whatever a state file says; a batched issue closes
+                # by an explicit close command after its merge
+                # (harmonic-forge#911). The one exception (harmonic-forge#1933,
+                # R-0415): the canonical close of a key holding a live,
+                # operator-typed IMC waiver whose preconditions all verify
+                # live. Only that waiver opens it, so a BATCH grant alone still
+                # asks; the strict close shim still runs after an allow, and
+                # its deny wins.
+                return _close_decision(command, segments, tokens, state)
 
             match = _match_pr_merge(tokens, state)
             reason = _ask_pr_merge_reason(tokens)
@@ -1662,11 +1889,11 @@ def consume(command: str, state_path: Path | None = None,
         if not repo or not number:
             continue
         if is_close:
-            # harmonic-forge#612: no code path authorizes a close, so none
-            # ever consumes one either -- `decide()` already never returns
-            # "allow" for this command class, and `consume()` (called by
-            # `batch_consume.py` only after an "allow") should agree by
-            # construction, not merely by there being nothing left to match.
+            # harmonic-forge#612: BATCH never authorizes a close, so no close
+            # consumes BATCH state. The one allowed close (harmonic-forge#1933,
+            # an IMC key's verified R-0415 close) is authorized by the IMC
+            # waiver, not a BATCH slot; `batch_consume._retire_closed_imc`
+            # retires that waiver once the close lands.
             continue
         try:
             # Match, derive and confirm-landed all happen OUTSIDE the lock.

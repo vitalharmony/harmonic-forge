@@ -1307,7 +1307,7 @@ match = {adjacent = ["issue", "close"], recognizer = "classify_issue_close"}
 class = "external-publish"
 read_shape = "none"
 guard_kind = "hook"
-guard = "batch_gate.py:50 (batch_auth.decide asks on every close, batch_auth.py:1344-1353)"
+guard = "batch_gate.py:50 (batch_auth.decide asks on every close but one: an IMC key's canonical close whose R-0415 preconditions verify live, batch_auth.py:1429-1450)"
 replay_tool = "gh-issue-close"
 provenance = {body = ["--comment", "-c"]}
 
