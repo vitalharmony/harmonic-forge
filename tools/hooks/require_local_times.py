@@ -69,11 +69,16 @@ LABELLED_RE = re.compile(
 #: A fence opens at any indent, inside any blockquote or list nesting. The rule
 #: is biased to allow: a false block repeats on every retry (stop_hook_active is
 #: no pass, harmonic-forge#1951 Q1), while a missed time costs one nudge.
-FENCE_RE = re.compile(r"^(?:[\s>]|[-*+](?=\s)|\d{1,9}[.)](?=\s))*(`{3,}|~{3,})")
+#: A backtick opener's info string may not contain a backtick (CommonMark; the
+#: rule tools/gh/markdown_strip.py uses), so "- ```py``` x" is inline code, not a
+#: fence (reforge pass 2 #5).
+FENCE_RE = re.compile(r"^(?:[\s>]|[-*+](?=\s)|\d{1,9}[.)](?=\s))*(`{3,}(?![^\n]*`)|~{3,})")
 #: A line indented four or more spaces is taken as code, including a nested list
 #: line that is not: the allow-biased reading.
 INDENTED_RE = re.compile(r"^(?: {4}|\t)")
-INLINE_RE = re.compile(r"(`+)[^\n]*?\1")
+#: An inline code span: a backtick run closed by a run of the same length,
+#: across single line breaks but never a blank line (reforge pass 2 #6).
+INLINE_RE = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t>]*\n).)*?(?<!`)\1(?!`)", re.S)
 
 
 def strip_code(text: str) -> str:
@@ -95,8 +100,10 @@ def strip_code(text: str) -> str:
         if INDENTED_RE.match(line):
             out.append("")
             continue
-        out.append(INLINE_RE.sub(lambda m: " " * len(m.group(0)), line))
-    return "\n".join(out)
+        out.append(line)
+    # Inline spans are blanked over the whole text so a span may wrap a line;
+    # fenced and indented lines are already empty, which ends any span.
+    return INLINE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), "\n".join(out))
 
 
 def _nearest_at(hour: int, minute: int, now: datetime) -> datetime | None:
@@ -159,7 +166,10 @@ def find_bare_utc(text: str, now: datetime | None = None) -> list[tuple[str, str
             instant = _instant(form, match, now)
             if instant is None:
                 continue
-            found.append((match.group(0), instance.local_time(instant, now=now)))
+            # A dateless time is shown dateless (now=instant): the hook cannot know
+            # its day, so it never names one (reforge pass 2 #2).
+            found.append((match.group(0), instance.local_time(
+                instant, now=now if form == "iso" else instant)))
     return found
 
 

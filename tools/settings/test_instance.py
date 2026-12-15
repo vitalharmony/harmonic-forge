@@ -270,7 +270,8 @@ class LocalTime(unittest.TestCase):
 
     def test_a_bad_timezone_setting_falls_back_to_utc_and_never_raises(self):
         with mock.patch.object(I, "timezone", side_effect=ValueError("bad zone")):
-            self.assertEqual(I.local_time("2026-12-15T16:09:52Z", now=self.NOW), "16:09Z UTC")
+            self.assertEqual(I.local_time("2026-12-15T16:09:52Z", now=self.NOW),
+                             "2026-12-15 16:09Z UTC")
 
 
 class ZoneLiteralCheck(unittest.TestCase):

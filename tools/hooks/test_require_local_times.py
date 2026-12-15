@@ -265,6 +265,28 @@ class Guards(Base):
         self.assertEqual(out.getvalue(), "")
 
 
+class ReforgePassTwoFixes(Base):
+    """Reforge epoch pass 2 (sticky-wicket PATCH, harmonic-forge#1951 issuecomment-7746850892)."""
+
+    def test_a_dateless_time_is_rendered_without_a_day(self):
+        """#2: at 10:00Z, 22:30Z is never placed on a day (it was Dec 14)."""
+        self.assertEqual(self.found("expires at 22:30Z."), [("22:30Z", "2:30 PM PST (22:30Z)")])
+        self.assertEqual(self.found("expires at 2026-12-14T22:30Z."),
+                         [("2026-12-14T22:30Z", "Mon Dec 14 2:30 PM PST (22:30Z)")])
+
+    def test_an_inline_triple_backtick_span_is_not_a_fence(self):
+        """#5: a backtick opener with a backtick later on the line is inline code."""
+        text = ("- ```py``` opens a Python block.\n"
+                "- The FORCE grant for F1951 expires 2026-12-15T16:09:52Z.\n")
+        self.assertEqual(self.decide(text)[0], "block")
+        self.assertEqual(self.decide("```py\n16:09Z\n```\n")[0], "allow")
+
+    def test_an_inline_span_may_wrap_one_line_but_not_a_paragraph(self):
+        """#6: a span crossing one line break is code; a blank line ends it."""
+        self.assertEqual(self.decide("Run `sleep\n16:09Z` now.\n")[0], "allow")
+        self.assertEqual(self.decide("A ` tick\n\nthen 16:09Z and ` later.\n")[0], "block")
+
+
 class Wiring(unittest.TestCase):
     def _stop_commands(self, data: dict) -> list[str]:
         return [h["command"] for group in data["hooks"]["Stop"] for h in group["hooks"]]

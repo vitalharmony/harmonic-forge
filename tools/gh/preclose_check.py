@@ -1564,7 +1564,7 @@ def require_fresh_findings(args: argparse.Namespace, prior: dict | None) -> None
     if written < planned_at:
         raise SystemExit(
             f"preclose-check: --complete: the findings file {args.findings} was last written "
-            f"{written.isoformat()}, before this pass's --plan at {planned_at.isoformat()}; it is "
+            f"{local_time(written)}, before this pass's --plan at {local_time(planned_at)}; it is "
             "a previous pass's findings (record 622 shape). Write this pass's findings, then "
             "re-run --complete. Nothing recorded.")
 

@@ -132,14 +132,15 @@ def local_time(moment: datetime | str, now: datetime | None = None) -> str:
     its year (`Mon Dec 15 2025 ...`). Stored values stay UTC; this only formats.
 
     An unparseable or naive value is returned unchanged, as `str(value)`. It
-    never raises: a bad `timezone` setting falls back to `16:09Z UTC`."""
+    never raises: a bad `timezone` setting falls back to `2026-12-15 16:09Z UTC`,
+    which keeps the date (harmonic-forge#1951 reforge pass 2 #4)."""
     utc = _parse_utc(moment)
     if utc is None:
         return str(moment)
     try:
         zone = timezone()[0]
     except ValueError:
-        return f"{utc:%H:%MZ} UTC"
+        return f"{utc:%Y-%m-%d %H:%MZ} UTC"
     local = utc.astimezone(zone)
     today = (now or datetime.now(dt_timezone.utc)).astimezone(zone).date()
     prefix = ("" if local.date() == today else f"{local:%a %b} {local.day} "

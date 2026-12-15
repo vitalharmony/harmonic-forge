@@ -69,14 +69,25 @@ class RecordTests(Store):
 
     def test_the_record_receipt_shows_local_time_and_the_store_keeps_utc(self):
         """harmonic-forge#1951: what the operator reads is local; the grant stays UTC."""
+        import functools  # noqa: PLC0415
+        from zoneinfo import ZoneInfo  # noqa: PLC0415
+        import instance  # noqa: PLC0415
         grant = self.recorded()
         out = io.StringIO()
+        # Reforge pass 2 #1: the zone and the clock are pinned, so the receipt is
+        # the same on every machine and in every year.
+        now = datetime.fromisoformat(grant["expires_at"].replace("Z", "+00:00")) - timedelta(hours=1)
         with mock.patch.object(G, "record", return_value=grant), \
+                mock.patch.object(instance, "timezone",
+                                  return_value=(ZoneInfo(instance.DEFAULT_TIMEZONE), False)), \
+                mock.patch.object(G, "local_time", functools.partial(instance.local_time, now=now)), \
                 mock.patch.object(sys, "argv", ["force_grant.py", "record", "--key", KEY]), \
                 mock.patch("sys.stdout", out):
             self.assertEqual(G.main(), 0)
+            expected = instance.local_time(grant["expires_at"], now=now)
         # Preclose reforge pass 1 #9: a local clock time, not a UTC-only display.
-        self.assertRegex(out.getvalue(), r" until (?:\w{3} \w{3} \d{1,2} )?\d{1,2}:\d{2} [AP]M [A-Z]{2,5} \(\d{2}:\d{2}Z\) -- ")
+        self.assertRegex(expected, r"^\d{1,2}:\d{2} [AP]M P[DS]T \(\d{2}:\d{2}Z\)$")
+        self.assertIn(f" until {expected} -- ", out.getvalue())
         self.assertNotIn(grant["expires_at"], out.getvalue())
         stored = json.loads(G.grant_path(KEY).read_text())["expires_at"]
         self.assertRegex(stored, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -445,6 +456,31 @@ class RuleTableTests(unittest.TestCase):
         self.assertEqual(len(rows), len(set(rows)), rows)
         self.assertEqual(set(rows) | self.UNTABLED, set(G._AUTHORIZES))
         self.assertTrue(self.UNTABLED.isdisjoint(rows), "ci-outage gained a row: drop UNTABLED")
+
+
+class StaleFindingsRefusal(unittest.TestCase):
+    """harmonic-forge#1951 reforge pass 2 #3: the stale-findings refusal shows
+    local times, never a bare `+00:00` value."""
+
+    def test_the_refusal_shows_both_times_local(self):
+        import argparse  # noqa: PLC0415
+        from zoneinfo import ZoneInfo  # noqa: PLC0415
+        import instance  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as tmp:
+            findings = Path(tmp) / "f.json"
+            findings.write_text("[]")
+            written = datetime(2026, 12, 15, 16, 0, tzinfo=timezone.utc).timestamp()
+            os.utime(findings, (written, written))
+            args = argparse.Namespace(findings=str(findings), force=False, reforge=False)
+            prior = {"status": "planned", "planned_at": "2026-12-15T17:00:00+00:00"}
+            with mock.patch.object(instance, "timezone",
+                                   return_value=(ZoneInfo(instance.DEFAULT_TIMEZONE), False)), \
+                    self.assertRaises(SystemExit) as caught:
+                P.require_fresh_findings(args, prior)
+        message = str(caught.exception.code)
+        self.assertNotIn("+00:00", message)
+        self.assertIn("8:00 AM PST (16:00Z)", message)
+        self.assertIn("9:00 AM PST (17:00Z)", message)
 
 
 class GateGrant(unittest.TestCase):
