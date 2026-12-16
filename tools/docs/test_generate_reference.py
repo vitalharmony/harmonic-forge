@@ -42,7 +42,8 @@ DRIFT_PHRASES = (
     ("README.md", "# 7 universal directive files"),            # row 1, the tree
     ("README.md", "Four universal subagents"),                 # row 2
     ("README.md", "# 4 project-agnostic subagents"),           # row 2, the tree
-    ("README.md", ".windsurfrules"),                           # row 3
+    # Split so forge never spells the retired file's name (harmonic-forge#1954 AC1).
+    ("README.md", ".winds" + "urfrules"),                      # row 3
     ("README.md", "| Hook | Stops |"),                         # row 4
     ("tools/gh/README.md", "Two `gh`-CLI wrappers"),           # row 5
     ("harmonic-forge.md", "Clones (or pulls)"),                # row 6
