@@ -90,7 +90,7 @@
 # --- harmonic-forge#1421 (2026-12-11 Check 8 re-triage, issuecomment-7641904905 and its design amendment) ---
 # Each reason is row-specific: operator context, a judgment no predicate expresses,
 # or a promotion in flight. Operator ruled the five low-confidence rows (Q3).
-"feedback_answered_decisions_get_trigger_file.md" = "operator workflow for the no-lane advisor session (trigger-file hand-off to lanes under HRSE2/research); a session-shape preference, no shared predicate"
+"feedback_answered_decisions_get_trigger_file.md" = "recurred 2x (instances: 2) in the no-lane advisor session; operator workflow for that session (trigger-file hand-off to lanes under HRSE2/research), a session-shape preference with no shared predicate (harmonic-forge#1957 fold)"
 "feedback_app_exercise_bugs_top_sequence.md" = "operator prioritization ruling on board Sequence for defects found while the operator exercises the app; a priority judgment, not protocol"
 "feedback_apply_opportunity_guardrails_to_drafts.md" = "outreach-draft discipline against graph opportunity guardrails; operator business context"
 "feedback_default_to_plan_not_api.md" = "operator billing preference (subscription plan over API for model runs); operator configuration, no protocol predicate"
@@ -178,7 +178,13 @@
 
 # --- harmonic-forge#1930 Q13 (2026-12-13 operator ruling "drop them") ---
 # Dropped from the #1930 batch per the sticky-wicket fallback; each memory stays at full text.
-"feedback_stated_start_time_is_a_start_gate.md" = "dropped from harmonic-forge#1930 (Q13); refile separately"
+"feedback_stated_start_time_is_a_start_gate.md" = "recurred 3 times; now enforced mechanically by tools/hooks/start_gate.py (harmonic-forge#1835); R-0446 stays Reserved by operator Q13 on harmonic-forge#1930"
 "feedback_report_why_ae_is_pending.md" = "dropped from harmonic-forge#1930 (Q13); refile separately"
 "feedback_finish_existing_issues_before_new_work.md" = "dropped from harmonic-forge#1930 (Q13); refile separately"
 "feedback_release_work_carries_release_milestone.md" = "dropped from harmonic-forge#1930 (Q13); refile separately"
+
+# --- harmonic-forge#1957 ---
+"feedback_never_sendmessage.md" = "harness and hook fact: the harmonic-forge#399 deny hook enforces it mechanically; the memory only stops the attempt"
+"feedback_resume_note_carries_operator_owed.md" = "operator-memory practice for resume notes, which are store files, not forge artifacts; the task-list half is R-0413"
+"feedback_reaped_job_is_not_a_block.md" = "Lane 2 harness fact (operator Q2, harmonic-forge#1957): a check the harness killed for memory is rerun before L2D, never parked on the operator; R-0436 covers only Lane 1's task list"
+"feedback_read_red_ci_before_ready_for_l3.md" = "refiled into harmonic-forge#1962: the red-CI ready-for-l3 rule ships with the classifier fixes it depends on (jobless runs, publication read, required-check scope); harmonic-forge#1957 sticky-wicket deletion route"
