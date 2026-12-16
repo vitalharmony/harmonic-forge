@@ -1101,9 +1101,15 @@ class ResumeMarker(unittest.TestCase):
         start = text.index("\n## `RESUME`") + 1
         return text[start:text.index("\n## ", start)]
 
-    def test_resume_on_the_second_line_grants_nothing(self) -> None:
-        receipt = self.resume("picking up\nRESUME Q")
+    def test_resume_on_the_second_line_is_silent(self) -> None:
+        """harmonic-forge#1965 AC1: a RESUME line after text is quotation."""
+        self.assertEqual(self.resume("picking up\nRESUME Q"), "")
+
+    def test_resume_after_a_leading_blank_line_is_refused(self) -> None:
+        """Operator Q7 (harmonic-forge#1965): only blank lines before it is still misplaced."""
+        receipt = self.resume("\nRESUME Q")
         self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+        self.assertIn("RESUME is honored only as the prompt's first line", receipt)
         self.assertNotIn("belt:", receipt)
 
     def test_a_bare_resume_in_lane_1_is_refused_and_has_no_receipt(self) -> None:
@@ -1185,14 +1191,23 @@ class ResumeMarker(unittest.TestCase):
         self.assertTrue(receipt.endswith("; no belt."), receipt)
         self.assertNotIn("belt-and-suspenders", receipt)
 
-    def test_misplaced_or_quoted_resume_is_refused(self) -> None:
-        for prompt in ("  RESUME Q", "> RESUME Q"):
+    def test_indented_resume_is_refused(self) -> None:
+        """harmonic-forge#1965 AC2: a Unicode-whitespace indent is refused, never silent."""
+        for prompt in ("  RESUME Q", "\u00a0RESUME Q", "\u2003RESUME Q", "\u00a0RESUME\u00a0Q"):
             with self.subTest(prompt=prompt):
-                self.assertTrue(self.resume(prompt).startswith("RESUME REFUSED"))
+                receipt = self.resume(prompt)
+                self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+                self.assertIn("RESUME is honored only as the prompt's first line", receipt)
+
+    def test_quoted_or_fenced_resume_is_silent(self) -> None:
+        """harmonic-forge#1965 AC1."""
+        for prompt in ("> RESUME Q", "```\nRESUME Q\n```", "~~~\nRESUME Q\n~~~"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.resume(prompt), "")
 
     def test_old_form_and_issue_key_lines_are_refused_with_the_letter_form(self) -> None:
         for prompt in ("RESUME forge", "RESUME hrse", "RESUME H1949", "RESUME f",
-                       "RESUME F: after clear", "RESUME F now", "RESUME F"):
+                       "RESUME F: after clear", "RESUME F now", "RESUME\u00a0F"):
             with self.subTest(prompt=prompt):
                 receipt = self.resume(prompt)
                 self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
@@ -1256,6 +1271,39 @@ class DirectiveLineIsLiteralLineOne(unittest.TestCase):
                     result = self.receipt(authorize(lead + line))
                     self.assertIn("REFUSED", result)
                     self.assertIn("first line", result)
+
+    def test_a_blank_led_unicode_separator_is_refused_for_placement(self) -> None:
+        """harmonic-forge#1965 pass 1 survivor 4: a non-breaking-space separator is not silent."""
+        for name in ("FORCE", "PARK", "UI"):
+            line, authorize = self.CASES[name]
+            with self.subTest(directive=name):
+                result = self.receipt(authorize("\n" + line.replace(" ", "\u00a0", 1)))
+                self.assertIn("honored only as the prompt's first line", result)
+
+    def test_a_zero_width_only_first_line_is_blank_and_refused_for_placement(self) -> None:
+        """harmonic-forge#1965 pass 2 survivor 1: a zero-width-only line is blank (Q7)."""
+        for name in ("FORCE", "PARK", "UI", "RESUME"):
+            line, authorize = self.CASES[name]
+            for zw in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u200b \u200b"):
+                with self.subTest(directive=name, zw=repr(zw)):
+                    result = self.receipt(authorize(zw + "\n" + line))
+                    self.assertIn("honored only as the prompt's first line", result)
+
+    def test_a_zero_width_indent_on_the_directive_line_is_refused(self) -> None:
+        """harmonic-forge#1965 pass 2 sticky-wicket edit 3 (operator Q1): never silent."""
+        for name in ("FORCE", "PARK", "UI", "RESUME"):
+            line, authorize = self.CASES[name]
+            for zw in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", " \u200b"):
+                with self.subTest(directive=name, zw=repr(zw)):
+                    self.assertIn("REFUSED", self.receipt(authorize(zw + line)))
+
+    def test_a_zero_width_line_then_text_or_quote_stays_silent(self) -> None:
+        """harmonic-forge#1965 pass 2: blank-by-zero-width does not reach past text or a quote (AC1)."""
+        for name in ("FORCE", "PARK", "UI", "RESUME"):
+            line, authorize = self.CASES[name]
+            for prompt in ("\u200b\nplease\n" + line, "\u200b\n> " + line):
+                with self.subTest(directive=name, prompt=repr(prompt)):
+                    self.assertNotIn("REFUSED", self.receipt(authorize(prompt) or ""))
 
     def test_the_same_line_on_line_zero_is_not_a_placement_refusal(self) -> None:
         for name, (line, authorize) in self.CASES.items():

@@ -80,12 +80,18 @@ class UiTrigger(unittest.TestCase):
             receipt = self.ui("UI H2615: pasted from a subagent")
         self.assertIn("UI REFUSED", receipt)
         self.assertIn("CLAUDE_CODE_ENTRYPOINT", receipt)
+        for prompt in ("\nUI H2615: after a blank line", "  UI H2615: indented",
+                       "\u00a0UI H2615: nbsp indent", "ui H2615: lowercase",
+                       "UI\u00a0H2615: nbsp separator", "\u00a0UI\u00a0H2615: both",
+                       "\nUI\u00a0H2615: blank-led"):
+            with self.subTest(prompt=prompt):
+                self.assertIn("UI REFUSED: UI is honored only as the prompt's first line", self.ui(prompt))
+        # harmonic-forge#1965 AC1: quotation draws no refusal.
         for prompt in ("<task-notification>\nUI H2615: from tool output\n</task-notification>",
                        "```\nUI H2615: in a fence\n```", "> UI H2615: quoted",
-                       "see the issue\nUI H2615: below the first line", "  UI H2615: indented",
-                       "ui H2615: lowercase"):
+                       "see the issue\nUI H2615: below the first line"):
             with self.subTest(prompt=prompt):
-                self.assertIn("UI REFUSED", self.ui(prompt))
+                self.assertEqual(self.ui(prompt), "")
         self.assertIsNone(self.grant())
 
     def test_malformed_digest_or_empty_reason_writes_nothing(self) -> None:
@@ -171,10 +177,12 @@ class UiTrigger(unittest.TestCase):
             receipt = self.ui("UI H2615 drop")
         self.assertIn("UI REFUSED", receipt)
         self.assertIn("CLAUDE_CODE_ENTRYPOINT", receipt)
-        for prompt in ("ui H2615 drop", "  UI H2615 drop", "```\nUI H2615 drop\n```",
-                       "> UI H2615 drop", "see below\nUI H2615 drop"):
+        for prompt in ("ui H2615 drop", "  UI H2615 drop", "\nUI H2615 drop"):
             with self.subTest(prompt=prompt):
-                self.assertIn("UI REFUSED", self.ui(prompt))
+                self.assertIn("UI REFUSED: UI is honored only as the prompt's first line", self.ui(prompt))
+        for prompt in ("```\nUI H2615 drop\n```", "> UI H2615 drop", "see below\nUI H2615 drop"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.ui(prompt), "")
         self.assertIn("LANE is '2'", self.ui("UI H2615 drop", lane="2"))
         self.assertEqual(self.grant()["plan"]["status"], "pending")
 

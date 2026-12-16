@@ -63,12 +63,30 @@ class ForceTrigger(unittest.TestCase):
         self.assertIn("CLAUDE_CODE_ENTRYPOINT", receipt)
         self.assertIsNone(self.grant())
 
-    def test_quoted_misplaced_lowercase_or_empty_lines_write_nothing(self) -> None:
-        for prompt in ("```\nFORCE F1166: reason\n```", "> FORCE F1166: reason",
-                       "please\nFORCE F1166: reason", "  FORCE F1166: reason",
-                       "force F1166: reason", "FORCE F1166:"):
+    def test_misplaced_lowercase_or_empty_lines_write_nothing(self) -> None:
+        """harmonic-forge#1965 AC2/Q7: a misplaced line draws the placement refusal."""
+        for prompt in ("force\u00a0F1166: reason", "\u00a0force F1166: reason",
+                       "\nforce\u00a0F1166: reason",
+                       "\nFORCE F1166: reason", "  FORCE F1166: reason",
+                       "\u00a0FORCE F1166: reason", "force F1166: reason",
+                       "\u00a0FORCE\u00a0F1166: reason", "\nFORCE\u00a0F1166: reason",
+                       " FORCE 1169: reason", "\u00a0FORCE 1169: reason"):
             with self.subTest(prompt=prompt):
-                self.assertIn("FORCE REFUSED", self.force(prompt))
+                self.assertIn("honored only as the prompt's first line", self.force(prompt))
+                self.assertIsNone(self.grant())
+        for prompt in ("FORCE\u00a0F1166: reason", "FORCE 1169: reason"):
+            with self.subTest(prompt=prompt):
+                self.assertIn("needs a key like F1244", self.force(prompt))
+                self.assertIsNone(self.grant())
+        self.assertIn("FORCE REFUSED", self.force("FORCE F1166:"))
+        self.assertIsNone(self.grant())
+
+    def test_quoted_or_later_lines_are_silent_and_write_nothing(self) -> None:
+        """harmonic-forge#1965 AC1: a FORCE line in a fence or quote, or after text, is quotation."""
+        for prompt in ("```\nFORCE F1166: reason\n```", "> FORCE F1166: reason",
+                       "please\nFORCE F1166: reason", "~~~\nFORCE F1166: reason\n~~~"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.force(prompt), "")
                 self.assertIsNone(self.grant())
 
     def test_lane_other_than_one_and_a_foreign_key_write_nothing(self) -> None:

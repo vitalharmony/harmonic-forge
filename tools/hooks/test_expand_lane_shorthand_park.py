@@ -65,24 +65,27 @@ class ParkTrigger(unittest.TestCase):
                 self.assertTrue(park_grant.usable(SESSION, "H2621", NOW))
 
     def test_park_not_first_line_or_lowercase_writes_nothing(self) -> None:
-        for prompt in ("please\nPARK H2621", "  PARK H2621", "park H2621", "Park H2621",
-                       "PARK H2621 extra"):
+        for prompt in ("\nPARK H2621", "  PARK H2621", " PARK H2621", "park H2621",
+                       "Park H2621", "PARK H2621 extra",
+                       "PARK\u00a0H2621", "\u00a0PARK\u00a0H2621", "\nPARK\u00a0H2621"):
             with self.subTest(prompt=prompt):
                 receipt = self.park(prompt)
                 self.assertIn("PARK REFUSED", receipt)
+                if prompt != "PARK H2621 extra":  # well placed, malformed
+                    self.assertIn("honored only as the prompt's first line", receipt)
                 self.assertIn("No grant written", receipt)
         self.assertNothingWritten()
 
-    def test_park_in_fence_or_blockquote_writes_nothing(self) -> None:
-        for prompt in ("```\nPARK H2621\n```", "> PARK H2621", "~~~\nPARK H2621\n~~~"):
+    def test_park_in_fence_blockquote_or_after_text_is_silent(self) -> None:
+        """harmonic-forge#1965 AC1: quotation draws no refusal and writes nothing."""
+        for prompt in ("```\nPARK H2621\n```", "> PARK H2621", "~~~\nPARK H2621\n~~~",
+                       "please\nPARK H2621"):
             with self.subTest(prompt=prompt):
-                self.assertIn("PARK REFUSED", self.park(prompt))
-        # Today's directive_lines never excludes a line that already matched
-        # as the first one, so the membership test is pinned directly: a
-        # first line directive_lines calls quotation writes nothing.
+                self.assertEqual(self.park(prompt), "")
+        # The membership test is pinned directly: a first line directive_lines
+        # calls quotation is never read.
         with mock.patch.object(m, "directive_lines", lambda prompt: iter(())):
-            receipt = self.park("PARK H2621")
-        self.assertIn("PARK REFUSED for H2621: a PARK line inside a fenced block", receipt)
+            self.assertEqual(self.park("PARK H2621"), "")
         self.assertNothingWritten()
 
     def test_park_in_task_notification_envelope_writes_nothing(self) -> None:
