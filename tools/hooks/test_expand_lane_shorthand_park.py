@@ -66,10 +66,13 @@ class ParkTrigger(unittest.TestCase):
 
     def test_park_not_first_line_or_lowercase_writes_nothing(self) -> None:
         for prompt in ("\nPARK H2621", "  PARK H2621", " PARK H2621", "park H2621",
-                       "Park H2621", "PARK H2621 extra"):
+                       "Park H2621", "PARK H2621 extra",
+                       "PARK\u00a0H2621", "\u00a0PARK\u00a0H2621", "\nPARK\u00a0H2621"):
             with self.subTest(prompt=prompt):
                 receipt = self.park(prompt)
                 self.assertIn("PARK REFUSED", receipt)
+                if prompt != "PARK H2621 extra":  # well placed, malformed
+                    self.assertIn("honored only as the prompt's first line", receipt)
                 self.assertIn("No grant written", receipt)
         self.assertNothingWritten()
 

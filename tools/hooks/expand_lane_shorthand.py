@@ -962,9 +962,9 @@ def _force_mode(tokens: list[str]) -> tuple[str, str | None] | str:
 #: The `*_ANY_RE` patterns below test only `directive_head`'s line. Their
 #: indent class `\s` is Unicode whitespace, so a first line indented with a
 #: non-breaking space is refused for placement, never silent (harmonic-forge#1965, RR7).
-_FORCE_ANY_RE = re.compile(r"^\s*force[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
+_FORCE_ANY_RE = re.compile(r"^\s*force\s+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
 #: An unindented, uppercase FORCE first line that is not the grammar: well placed, malformed.
-_FORCE_MALFORMED_RE = re.compile(r"^FORCE[ \t]+\S")
+_FORCE_MALFORMED_RE = re.compile(r"^FORCE\s+\S")
 
 
 class DryRun(NamedTuple):
@@ -1019,7 +1019,7 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
     if head is None:
         return ""
     typed, placed = head
-    if not (_FORCE_ANY_RE.match(typed) or _FORCE_MALFORMED_RE.match(typed)):
+    if not (_FORCE_ANY_RE.match(typed) or _FORCE_MALFORMED_RE.match(typed.lstrip())):
         return ""
     # The same placement rule IMC is honored by: the prompt's first line, typed
     # unindented, uppercase. Anywhere else it is quotation (harmonic-forge#895).
@@ -1136,7 +1136,7 @@ def _local_time(value: object) -> str:
 #: this session remove an open issue's last task-list entry once
 #: (`tasklist_hold._park_decide`). A lowercase or misplaced PARK is refused.
 _PARK_RE = re.compile(r"^PARK[ \t]+([A-Za-z]\d{1,6})[ \t]*(?::[ \t]*(.*))?$")
-_PARK_ANY_RE = re.compile(r"^\s*park[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
+_PARK_ANY_RE = re.compile(r"^\s*park\s+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
 
 
 def authorize_park(prompt: str, session_id: str | None, lane: str | None, now=None,
@@ -1305,7 +1305,7 @@ def _authorize_scan(prompt, session_id, now, dry_run=False):
 #: placement. No token is a plan grant; one 12-64 hex token is a merge grant
 #: bound to that digest prefix. Anything else gets its own refusal.
 _UI_RE = re.compile(r"^UI[ \t]+([A-Za-z]\d{1,6})((?:[ \t]+[^ \t:]+)*?)[ \t]*:[ \t]*(.*)$")
-_UI_ANY_RE = re.compile(r"^\s*ui[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
+_UI_ANY_RE = re.compile(r"^\s*ui\s+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
 #: `UI <KEY> drop[: <reason>]` (harmonic-forge#1453): the operator removes a key's
 #: pending grants. Matched before `_UI_RE`, so it never reaches the digest parse.
 _UI_DROP_RE = re.compile(r"^UI[ \t]+([A-Za-z]\d{1,6})[ \t]+drop(?:[ \t]*:[ \t]*(.*))?$")

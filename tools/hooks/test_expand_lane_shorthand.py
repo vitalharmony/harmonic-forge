@@ -1109,6 +1109,7 @@ class ResumeMarker(unittest.TestCase):
         """Operator Q7 (harmonic-forge#1965): only blank lines before it is still misplaced."""
         receipt = self.resume("\nRESUME Q")
         self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+        self.assertIn("RESUME is honored only as the prompt's first line", receipt)
         self.assertNotIn("belt:", receipt)
 
     def test_a_bare_resume_in_lane_1_is_refused_and_has_no_receipt(self) -> None:
@@ -1192,9 +1193,11 @@ class ResumeMarker(unittest.TestCase):
 
     def test_indented_resume_is_refused(self) -> None:
         """harmonic-forge#1965 AC2: a Unicode-whitespace indent is refused, never silent."""
-        for prompt in ("  RESUME Q", " RESUME Q", " RESUME Q"):
+        for prompt in ("  RESUME Q", "\u00a0RESUME Q", "\u2003RESUME Q", "\u00a0RESUME\u00a0Q"):
             with self.subTest(prompt=prompt):
-                self.assertTrue(self.resume(prompt).startswith("RESUME REFUSED"))
+                receipt = self.resume(prompt)
+                self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+                self.assertIn("RESUME is honored only as the prompt's first line", receipt)
 
     def test_quoted_or_fenced_resume_is_silent(self) -> None:
         """harmonic-forge#1965 AC1."""
@@ -1268,6 +1271,14 @@ class DirectiveLineIsLiteralLineOne(unittest.TestCase):
                     result = self.receipt(authorize(lead + line))
                     self.assertIn("REFUSED", result)
                     self.assertIn("first line", result)
+
+    def test_a_blank_led_unicode_separator_is_refused_for_placement(self) -> None:
+        """harmonic-forge#1965 pass 1 survivor 4: a non-breaking-space separator is not silent."""
+        for name in ("FORCE", "PARK", "UI"):
+            line, authorize = self.CASES[name]
+            with self.subTest(directive=name):
+                result = self.receipt(authorize("\n" + line.replace(" ", "\u00a0", 1)))
+                self.assertIn("honored only as the prompt's first line", result)
 
     def test_the_same_line_on_line_zero_is_not_a_placement_refusal(self) -> None:
         for name, (line, authorize) in self.CASES.items():
