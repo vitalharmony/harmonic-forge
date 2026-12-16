@@ -2878,6 +2878,17 @@ hooks = [
 ]
 
 [[rule]]
+id = "R-0472"
+file = "rules/lane-tooling-reference.md"
+anchor = "resume"
+statement = "An operator-typed first-line RESUME [<repo letter>] writes nothing; its receipt names the resume note only and carries no belt command, the letter picks only the note, Lane 1 must name one, and the lane-tooling-reference section is the only copy of the restart steps (harmonic-forge#1949)."
+text_sha = "6431a7dc10a3b93b"
+hooks = [
+  { script = "expand_lane_shorthand.py", events = ["UserPromptSubmit"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },
+  { script = "grant_reference.py", events = ["UserPromptSubmit"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },
+]
+
+[[rule]]
 id = "R-0425"
 file = "rules/universal-agent.md"
 anchor = "verification-gate"

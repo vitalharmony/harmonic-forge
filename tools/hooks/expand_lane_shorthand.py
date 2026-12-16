@@ -1129,6 +1129,79 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
             f"session (until {grant['expires_at']}).")
 
 
+#: `RESUME [<letter>]` (harmonic-forge#1949): the operator's restart after
+#: `/clear`, FORCE's placement. The letter is a repo's issue prefix (the F in
+#: F1949), resolved through `projects.toml`, and it picks the resume note and
+#: nothing else: the belt's scope is `belt_plan.py`'s own (D15a), so the receipt
+#: carries no belt argv (sticky-wicket REFORGE, operator Q8). It writes nothing,
+#: and `grant_reference.py` returns the steps from
+#: `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
+_RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
+#: A line that starts with the uppercase word `RESUME`, at any indentation or
+#: quoting, as FORCE, PARK and UI match their keywords: an old-form
+#: `RESUME forge`, an issue key, a lowercase letter or extra words
+#: (`RESUME F: after clear`) are refused with the letter form named. The match
+#: is case-sensitive, so plain English ("resume", "Resume it") and prose
+#: ("Resume work on F1925") stay silent (harmonic-forge#1949 preclose pass 2:
+#: a go-ahead never draws a refusal; reforge pass 2 #1: a malformed uppercase
+#: line never ends in silence).
+_RESUME_ANY_RE = re.compile(r"^[ \t>]*RESUME\b")
+
+
+def _resume_projects() -> dict:
+    """`{prefix: Project}` for every `projects.toml` entry that has a repo.
+    Imported here, so an ordinary prompt never loads the manifest."""
+    import manifest  # noqa: PLC0415 -- tools/onboard is on sys.path (module top)
+
+    return {p.prefix.upper(): p for p in manifest.load() if p.repo}
+
+
+def authorize_resume(prompt: str, lane: str | None, dry_run: bool = False):
+    """The RESUME receipt (harmonic-forge#1949), or "" when no line looks like
+    RESUME. Every refusal says why. Writes nothing and never raises."""
+    try:
+        result = _authorize_resume(prompt, lane, dry_run)
+    except Exception as exc:  # noqa: BLE001 - nothing is written either way
+        result = f"RESUME REFUSED: the RESUME check failed ({type(exc).__name__}: {exc})."
+    return _dry(result) if dry_run else result
+
+
+def _authorize_resume(prompt, lane, dry_run=False):
+    lines = prompt.splitlines()
+    if not any(_RESUME_ANY_RE.match(line) for line in lines):
+        return ""
+    first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    match = _RESUME_RE.match(lines[first]) if first is not None else None
+    if match is None:
+        return ("RESUME REFUSED: RESUME is honored only as the prompt's first line, typed "
+                "unindented and uppercase, as `RESUME` or `RESUME <letter>`, where the letter "
+                "is the repo's issue prefix (the F in F1949).")
+    if first not in dict(directive_lines(prompt)):
+        return "RESUME REFUSED: a RESUME line inside a fenced block or blockquote is quotation."
+    provenance = _provenance_refusal(prompt, first)
+    if provenance is not None:
+        return f"RESUME REFUSED: {provenance}."
+    letter = match.group(1)
+    lane = (lane or "").strip()
+    projects = _resume_projects()
+    letters = ", ".join(sorted(projects))
+    if letter is not None and letter not in projects:
+        return (f"RESUME REFUSED: no repo in projects.toml has the issue prefix {letter}; "
+                f"the letters are {letters}.")
+    if lane == "1" and letter is None:
+        return (f"RESUME REFUSED: Lane 1 sessions are split by repo; type RESUME <letter>, "
+                f"one of {letters} (the letter picks the resume note).")
+    if dry_run:
+        return DryRun(True, f"RESUME: would resume {letter or 'this checkout'}.")
+    project = projects.get(letter)
+    if not lane:
+        # The letter picks the note in every lane (harmonic-forge#1949 reforge pass 1 #3).
+        mine = f" for {project.name}" if project else ""
+        return f"RESUME: resume note no-lane (the latest no-lane note{mine}); no belt."
+    note = f"{project.name if project else 'this checkout'} Lane {lane}"
+    return f"RESUME: resume note {note}; belt: run belt-and-suspenders per its skill."
+
+
 def authorize_scan(prompt: str, session_id: str | None, now=None, dry_run: bool = False):
     """Write a SCAN grant (harmonic-forge#1363 AC1). Returns a receipt for
     `additionalContext`, or "" when no line looks like SCAN. Every refusal says
@@ -1456,6 +1529,13 @@ def main() -> None:
         park_receipt = ""
     if park_receipt:
         batch_receipt = " ".join(p for p in (batch_receipt, park_receipt) if p)
+    # harmonic-forge#1949: the RESUME receipt, beside PARK; it writes nothing.
+    try:
+        resume_receipt = authorize_resume(prompt, os.environ.get("LANE"))
+    except Exception:
+        resume_receipt = ""
+    if resume_receipt:
+        batch_receipt = " ".join(p for p in (batch_receipt, resume_receipt) if p)
     # harmonic-forge#1274: the UI grant, beside FORCE; it mints nothing the
     # other first-line grants own.
     try:

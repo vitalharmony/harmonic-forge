@@ -305,6 +305,18 @@ passing R-0117 in a LANE-set session, bound to that session and that key.
 
 Mechanism: `rules/lane-tooling-reference.md` § `PARK`, returned when you type the line.
 
+## `RESUME` — the operator restarts a session after `/clear`
+
+Grammar: **`RESUME`, optionally + repo letter**, e.g. `RESUME F`, as the
+prompt's first line, typed unindented and uppercase (FORCE's placement). The
+letter is the repo's issue prefix (§ Repo prefixes in this file).
+
+Direction: operator → any session, LANE set or not.
+
+Meaning: on a `RESUME:` receipt only, rebuild the queue from the resume note, adopt the loop job and re-arm the belt; the daily timer reports orphans.
+
+Mechanism: `rules/lane-tooling-reference.md` § `RESUME`, returned when you type the line.
+
 ## `SCAN` — the operator allows one bounded gh scan
 
 Grammar: **`SCAN` + repo letter + scope + `:` + reason**, e.g.

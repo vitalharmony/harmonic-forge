@@ -242,6 +242,39 @@ is an audit trail, not proof against a session that can write the grant
 store.
 <!-- /R-0421 -->
 
+## `RESUME` — the operator restarts a session after `/clear`
+
+<!-- R-0472 -->
+The hook writes nothing. Its receipt names the resume note and carries no
+belt command, and this section is the only copy of the steps, run in order:
+
+1. Read `~/Harmonic_Projects/operator-memory/MEMORY.md` and the latest resume
+   note for this lane and repo (with no LANE, the latest no-lane note for the
+   letter's repo, or the latest no-lane note when no letter is typed).
+   Rebuild the task list from its current-state section, and re-verify every
+   blocker live.
+2. (LANE set) Run belt-and-suspenders per its skill, unchanged. If the
+   loop's `CronCreate` is refused as already armed (harmonic-forge#1843), adopt the job id the
+   refusal names, and never `CronDelete` it. The refusal's own advice to
+   `CronDelete` and re-arm does not apply here: the job it names is this
+   session's surviving loop. Make no Monitor call when the
+   plan prints `plugin_monitor`. A `reaped` field is expected: `belt_plan.py`
+   stops this session's earlier-conversation watcher (harmonic-forge#1844),
+   and the Monitor call re-arms it.
+3. Report one line each (items rebuilt, belt task id, loop job id adopted or
+   new), then stop. RESUME lists no orphans and stops none (step 2's reap
+   touches only this session's own earlier watcher): the daily
+   `forge-orphan-reap.timer` reports them (harmonic-forge#1181).
+
+The letter is the repo's issue prefix from `projects.toml` (the F in F1949),
+and the hook resolves it there; an unknown letter, or one whose entry has no
+repo, is refused. The letter picks the resume note and nothing else, in every
+lane: it never reaches `belt_plan.py`. Lane 1 must name a letter, since Lane
+1 sessions split by repo; a bare `RESUME` there is refused with the letters
+listed. A letter that is not this checkout's repo is not refused: it reads
+the other repo's note.
+<!-- /R-0472 -->
+
 ## `SCAN` — the operator allows one bounded gh scan
 
 <!-- R-0427 -->

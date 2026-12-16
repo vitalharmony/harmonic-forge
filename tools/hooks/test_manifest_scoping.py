@@ -367,7 +367,10 @@ class OverlayContentNeverChangesGrantScope(unittest.TestCase):
                          "harmonic-forge#1663's refusal will cover the hook process"
         for mode in ("route", "cluster", "gate", "ci-outage")
     } | {("ui", "merge"): "residual 1: not driven (operator D89); harmonic-forge#1663's "
-                          "refusal will cover the hook process"}
+                          "refusal will cover the hook process",
+         ("resume", None): "writes no grant and has no terminal file: its receipt is text "
+                           "only, and it reads projects.toml, never the overlay "
+                           "(harmonic-forge#1949)"}
     #: P7(a): accepted fields no variant varies, each with its reason. Empty:
     #: the mallory V1 varies every one.
     AXIS_EXEMPT: dict[str, str] = {}

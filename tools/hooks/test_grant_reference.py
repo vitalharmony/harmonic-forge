@@ -26,7 +26,7 @@ CAP = 10000
 SID, LANE = "probe-session", "1"
 #: A route FORCE binds the typed head, so its dry run needs no preclose receipt.
 FORCE_LINE = "FORCE F1765 route " + "a" * 40 + ": the panel was cross-family"
-KEYS = ("BATCH", "IMC", "FORCE", "PARK", "SCAN", "UI")
+KEYS = ("BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI")
 
 #: One first line per keyword, and the section(s) each must return.
 LINES = {
@@ -34,6 +34,7 @@ LINES = {
     "BATCH F874 IMC F892, F893": ["BATCH", "IMC"],
     FORCE_LINE: ["FORCE"],
     "PARK F1: test": ["PARK"],
+    "RESUME F": ["RESUME"],
     "SCAN H open-issues: product tune-up": ["SCAN"],
     "UI H2615: replaces the header": ["UI"],
 }
@@ -64,7 +65,7 @@ class ShorthandKeepsTheGrammar(unittest.TestCase):
 
     def test_named_directives_gloss_every_keyword(self):
         directives = els.parse_named_directives(SHORTHAND.read_text(encoding="utf-8"))
-        for key in ("EOQ", "NOW", "BATCH", "IMC", "FORCE", "PARK", "SCAN", "UI"):
+        for key in ("EOQ", "NOW", "BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI"):
             with self.subTest(key=key):
                 self.assertTrue(directives.get(key), f"{key} has no Meaning paragraph")
 
@@ -72,7 +73,7 @@ class ShorthandKeepsTheGrammar(unittest.TestCase):
         """Survivor 7: Scope 1 keeps Direction in every grant section, and no
         kept line points "below" at a span that moved out of the file."""
         text = SHORTHAND.read_text(encoding="utf-8")
-        for key in ("BATCH", "IMC", "FORCE", "PARK", "SCAN", "UI"):
+        for key in ("BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI"):
             with self.subTest(key=key):
                 start = text.index(_heading(key))
                 end = text.index("\n## ", start + 1)
@@ -81,7 +82,7 @@ class ShorthandKeepsTheGrammar(unittest.TestCase):
 
     def test_each_grant_section_points_at_its_reference(self):
         text = SHORTHAND.read_text(encoding="utf-8")
-        for key in ("BATCH", "IMC", "FORCE", "PARK", "SCAN", "UI"):
+        for key in ("BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI"):
             with self.subTest(key=key):
                 self.assertIn(f"Mechanism: `rules/lane-tooling-reference.md` § `{key}`, "
                               "returned when you type the line.", text)
@@ -210,6 +211,8 @@ class DeliveredExactlyWhenGranted(unittest.TestCase):
         "PARK F1", "  PARK F1: test", "hello\nPARK F1: test", "UI H2615 drop",
         "UI H2615 zz: bad digest", "UI H2615: ", "ui H2615: lowercase",
         "Implement F1775", "", "BATCH with no keys",
+        "RESUME", "resume f", "hello\nRESUME F", "RESUME forge", "RESUME X",
+        "Resume work on F1925",
     )
     CONTEXTS = ((SID, "1"), (SID, "2"), (SID, None), (None, "1"))
 
@@ -221,6 +224,7 @@ class DeliveredExactlyWhenGranted(unittest.TestCase):
         for key, dry in (("IMC", els.authorize_imc(prompt, sid, lane, dry_run=True)),
                          ("FORCE", els.authorize_force(prompt, sid, lane, dry_run=True)),
                          ("PARK", els.authorize_park(prompt, sid, lane, dry_run=True)),
+                         ("RESUME", els.authorize_resume(prompt, lane, dry_run=True)),
                          ("SCAN", els.authorize_scan(prompt, sid, dry_run=True)),
                          ("UI", els.authorize_ui(prompt, sid, lane, dry_run=True))):
             if dry is not None and dry.ok is True:
