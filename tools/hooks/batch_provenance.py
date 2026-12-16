@@ -126,6 +126,12 @@ a `/loop` iteration itself fetches and echoes -- still mints a grant after
 this fix. Not filed as a follow-up by this module -- Lane 2 does not file
 issues (R-0157) -- named here and in this PR's own completion report instead,
 for whoever confirms or refutes a per-prompt signal exists.
+
+**Closed at schedule time (harmonic-forge#1960):** `auto_ae_toggle.guard` now
+refuses a `CronCreate`, `ScheduleWakeup` or `RemoteTrigger` whose prompt carries
+a grant directive line, so a scheduled delivery can no longer carry one. What
+remains is a cron created before that guard existed, and a schedule written
+outside those three tools.
 """
 
 from __future__ import annotations
