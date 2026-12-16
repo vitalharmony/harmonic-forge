@@ -149,7 +149,7 @@ harmonic-forge/
 │   ├── decisions/                  # platform ADRs (ADR-NNN-*.md, sequential)
 │   ├── operator-diffs.md           # HITL-facing "what's different from the norm" notes
 │   └── onboarding-*.md             # per-developer onboarding addenda
-└── sync_rules.py                   # bootstrapper — clone + symlink setup for
+└── sync_rules.py                   # bootstrapper — symlink setup for
                                      # rules/ (UNIVERSAL_RULE_FILES list), agents/
                                      # (auto-discovered, every *.md in agents/), and
                                      # skills/ (UNIVERSAL_SKILL_DIRS list + --skill,
@@ -208,22 +208,26 @@ harmonic-forge/rules/universal-*.md
 machine into the platform, and again whenever platform rules change.
 
 **What it does:**
-1. Clones (or pulls) `vitalharmony/harmonic-forge` into `~/harmonic-forge/`.
-2. Creates symlinks from the project's `.claude/rules/` to the platform's
+
+<!-- generated:sync-pull -->
+`sync_rules.py --pull` runs `git -C <its own checkout> pull --ff-only` in the checkout it runs from.
+<!-- /generated -->
+
+1. Creates symlinks from the project's `.claude/rules/` to the platform's
    universal rule files, **and** from `.claude/agents/` to every
    auto-discovered agent in `harmonic-forge/agents/` (no separate list to
    maintain — anything placed in `agents/` is definitionally universal,
    see the `agents/` note above).
-3. Symlinks whole skill directories (`harmonic-forge#169`) from
+2. Symlinks whole skill directories (`harmonic-forge#169`) from
    `harmonic-forge/skills/<name>/` into the project's `.claude/skills/<name>/`
    — but only for names in `UNIVERSAL_SKILL_DIRS` (empty by default) or passed
    explicitly via a repeatable `--skill <name>` flag. Unlike `agents/`, nothing
    in `skills/` distributes just by existing — a skill's `description` is
    surfaced in every session's skill listing and is directly invocable the
    moment it's linked, with no activation gate the way a vertical package has.
-4. Verifies symlink integrity (rules, agents, and any opted-in skills) and
+3. Verifies symlink integrity (rules, agents, and any opted-in skills) and
    reports any broken links.
-5. Prints a checklist of manual steps remaining (e.g. project-level
+4. Prints a checklist of manual steps remaining (e.g. project-level
    `CLAUDE.md` setup).
 
 **Usage:**
@@ -320,14 +324,10 @@ project-specific addenda.
 
 ## 7. Project Registry
 
-| Project | Repo | Status | Primary Stack |
-|---|---|---|---|
-| CymaGraph (HRSE2) | vitalharmony/hrse | Active — 3-lane operational | FastAPI + Neo4j + React 19 |
-| Ke'nekted | harmonicarchitect/kenekted-platform (private, `marc@kenekted.ai`) | Active | TBD |
-| LeasePAL | TBD | Active | TBD |
-| OWE Studio | TBD | Active | TBD |
+The registry is [`projects.toml`](projects.toml). Its repos, prefixes, accounts
+and boards are rendered in the generated [repo and prefix table](docs/reference/repos.md).
 
-**Cross-project sequencing:** `docs/PRIORITIES.md` in the `hrse` repo is the
+**Cross-project sequencing:** `PRIORITIES.md` in the `hrse` repo's `docs/` is the
 canonical "what gets worked on next" doc — it deliberately spans both
 `vitalharmony/hrse` and `vitalharmony/harmonic-forge` issues (Marc operates
 across both from the same working session, so a hrse-only or

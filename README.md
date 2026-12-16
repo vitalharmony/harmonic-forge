@@ -53,56 +53,41 @@ hooks actually key on.
 ## Capabilities
 
 ### Rules that travel
-Seven universal directive files in `rules/` — role directives for each lane,
-language guardrails for Python and TypeScript, and the Lane 3 gate spec with its
-pass/fail thresholds. `sync_rules.py` symlinks them into every project, so a rule
-fixed once is fixed everywhere on the next pull.
+`rules/` holds the lane role directives, language guardrails and the Lane 3 gate
+spec. A rule fixed once is fixed everywhere on the next pull.
 
-**Override precedence** (lowest → highest):
-```
-harmonic-forge/rules/universal-*.md
-  → harmonic-forge/rules/{language}.md
-    → {project}/.windsurfrules
-      → {project}/CLAUDE.md
-```
+<!-- generated:rule-files -->
+`sync_rules.py` links 3 universal rule files from `rules/` into every project's `.claude/rules/`: [`backend-python.md`](rules/backend-python.md), [`frontend-typescript.md`](rules/frontend-typescript.md), [`lane-shorthand.md`](rules/lane-shorthand.md).
+<!-- /generated -->
+
+Every rule has a stable ID in the [rule index](docs/reference/rules.md). Override
+precedence between platform rules and a project's own files is stated in
+[`rules/universal-agent.md`](rules/universal-agent.md).
 
 ### Agents that are project-agnostic
-Four universal subagents in `agents/`, distributed to every project automatically:
+<!-- generated:agents -->
+5 universal subagents in `agents/`, every one linked into each project's `.claude/agents/` (full descriptions in [the agent and skill catalogue](docs/reference/agents-and-skills.md)):
 
-- **`sticky-wicket`** — a circuit breaker. Two consecutive gate failures on one
-  issue means the approach may be wrong, not the latest patch. Reads the thread
-  cold and asks whether to reforge rather than patch again.
-- **`pitch-inspection`** — a pre-flight second read on a Lane 1 handoff *before*
-  it ships, triggered by checkable conditions (design alternatives existed,
-  assumptions are asserted rather than verified, the work mutates live state).
-- **`product-strategy`** — high-judgment architecture and positioning calls,
-  parameterized by project rather than hardcoded to one.
-- **`ai-review-queue-synthesis`** — batch-synthesizes external research briefs
-  into one deduplicated, live-verified backlog proposal. Advisory only: it
-  surveys read-only and proposes, and never touches an issue.
+- [`ai-review-queue-synthesis`](agents/ai-review-queue-synthesis.md)
+- [`pitch-inspection`](agents/pitch-inspection.md)
+- [`preclose-inspection`](agents/preclose-inspection.md)
+- [`product-strategy`](agents/product-strategy.md)
+- [`sticky-wicket`](agents/sticky-wicket.md)
+<!-- /generated -->
 
 ### Skills that are opt-in
 `skills/` holds distributable Claude Code skill directories. Unlike agents,
 **nothing here distributes just by existing** — a skill's description is
 surfaced and directly invocable the moment it's linked, so projects opt in
-explicitly via `UNIVERSAL_SKILL_DIRS` or `--skill`.
+explicitly via `UNIVERSAL_SKILL_DIRS` or `--skill`. Every skill is listed in the
+[agent and skill catalogue](docs/reference/agents-and-skills.md).
 
 ### Enforcement that isn't prose
 Prose rules proved insufficient on their own, repeatedly, so the constraints
-that kept getting violated became executable hooks in `tools/hooks/`:
-
-| Hook | Stops |
-|---|---|
-| `block_lane1_status_claims.py` | Lane 1 posting unverified status, or a Lane 2 session writing into the main checkout |
-| `deny_lane3_ae_self_post.py` | Lane 3 authorizing its own approval |
-| `model_tier_gate.py` | `deep`-Tier issues entering a lane on an under-powered model |
-| `tier_model_trigger_check.py` | A Lane 1/2 prompt naming a `deep`-Tier issue on a non-high model, blocked before work starts; `fast`/`standard` work proceeds silently (Claude Code only) |
-| `tier_model_stop_backstop.py` | A lane artifact posted on a `deep`-Tier issue from a non-high model going unnoticed; reports at turn end, never blocks (Claude Code only) |
-| `mypy_cwd_trap.py` | A known mechanical footgun that produced phantom type errors |
-| `remind_gate_readiness_sweep.py` | Nothing: an exit-0 no-op kept only because HRSE2's `.claude/settings.json` still calls it (harmonic-forge#1777) |
-| `check_worktree_busy.py` | A checkout yanking state out from under a live process in a sibling worktree |
-| `block_data_migration_close.py` | A `data-migration` issue closing without a `migration-executed` label |
-| `block_stale_script_execution.py` | A script running from a checkout that lacks the commit which last fixed it |
+that kept getting violated became executable hooks in `tools/hooks/`. Each hook
+wired by the lane hooksets or this repo's `.claude/settings.json`, the event it
+runs on, the file that wires it and the rules it enforces is in the
+[hook reference](docs/reference/hooks.md). Codex wiring is not listed there.
 
 ### Shared tooling
 - **`tools/gh/`** — repo-agnostic GitHub helpers. `gh_issue.py` (create + board
@@ -129,10 +114,10 @@ that kept getting violated became executable hooks in `tools/hooks/`:
 harmonic-forge/
 ├── harmonic-forge.md          # full platform specification (start here)
 ├── 3-lane-protocol.md         # condensed, agent-readable operational protocol
-├── sync_rules.py              # bootstrapper: clone + symlink into a project
+├── sync_rules.py              # bootstrapper: symlink into a project (--pull updates this checkout)
 ├── mise.toml                  # this repo's own tasks
-├── rules/                     # 7 universal directive files
-├── agents/                    # 4 project-agnostic subagents
+├── rules/                     # universal directive files
+├── agents/                    # project-agnostic subagents
 ├── skills/                    # opt-in distributable skills
 ├── templates/                 # handoff, HITL review, golden path
 ├── tools/                     # gh, hooks, lane launchers, transaction log, worktree
@@ -231,10 +216,12 @@ documents every key. The Lane 3 keys:
 **Working on this repo itself:**
 ```bash
 git config core.hooksPath .githooks   # required — direct commits to main are rejected
-mise run check                        # verification gate
 mise run commit                       # stage + commit
 mise run transaction-log              # recent commits, rendered from git
 ```
+
+The verification gate is a mise task: see the [task index](docs/reference/tasks.md),
+where `ci-check` is what CI runs and what a fork runs.
 
 Contributing from outside? Start with [`CONTRIBUTING.md`](CONTRIBUTING.md).
 

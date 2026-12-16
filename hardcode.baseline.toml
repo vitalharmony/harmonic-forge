@@ -34,6 +34,12 @@ count = 1
 
 [[finding]]
 rule = "forge-root"
+path = "tools/docs/check_doc_refs.py"
+text = "HOME = \"~/harmonic-forge/\""
+count = 1
+
+[[finding]]
+rule = "forge-root"
 path = "tools/gh/_scratch.py"
 text = "default = Path.home() / \"harmonic-forge\""
 count = 1
@@ -1050,6 +1056,24 @@ count = 1
 rule = "project-name"
 path = "sync_rules.py"
 text = "print(f\"\\n[OK] {project_root} is linked to harmonic-forge {summary}.\")"
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/docs/check_doc_refs.py"
+text = "SCOPE = (\"README.md\", \"CONTRIBUTING.md\", \"harmonic-forge.md\", \"docs/agent-foundation.md\","
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/docs/check_doc_refs.py"
+text = "HOME = \"~/harmonic-forge/\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/docs/generate_reference.py"
+text = "\"harmonic-forge.md\": ((\"sync-pull\", block_sync_pull),),"
 count = 1
 
 [[finding]]

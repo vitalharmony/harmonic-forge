@@ -1,19 +1,23 @@
 # tools/gh/ — repo-agnostic GitHub issue/comment helpers
 
-Two `gh`-CLI wrappers, extracted from HRSE2's originals (harmonic-forge#53)
-after a hardcoded repo default caused a real mis-post: `mise run
-post-comment` was run for an `harmonic-forge` issue out of HRSE2 habit, and —
-because the script defaulted to `REPO = "vitalharmony/hrse"` — silently
-posted the comment to an unrelated HRSE2 issue instead. Caught and fixed
-immediately, but it's the same failure shape as ADR-004/005 already named
-for a different mechanism: **make the compliant path the only easy one to
-invoke.** A hardcoded default that can silently target the wrong repo is
-the opposite of that — so both tools require `--repo` explicitly, with no
-default, and print a banner naming the resolved target before acting.
+Every script in this directory, with the first paragraph of its docstring, is
+listed in the generated [`tools/gh` reference](../../docs/reference/tools-gh.md).
+
+The first two, `post_comment.py` and `gh_issue.py`, were extracted from HRSE2's
+originals (harmonic-forge#53) after a hardcoded repo default caused a real
+mis-post: `mise run post-comment` was run for an `harmonic-forge` issue out of
+HRSE2 habit, and — because the script defaulted to
+`REPO = "vitalharmony/hrse"` — silently posted the comment to an unrelated
+HRSE2 issue instead. Caught and fixed immediately, but it's the same failure
+shape as ADR-004/005 already named for a different mechanism: **make the
+compliant path the only easy one to invoke.** A hardcoded default that can
+silently target the wrong repo is the opposite of that — so both tools require
+`--repo` explicitly, with no default, and print a banner naming the resolved
+target before acting.
 
 ## Files
 
-- **`post_comment.py`** — post a GitHub issue comment via `--body-file`,
+- **`post_comment.py`** — post a GitHub issue comment via `--file`,
   then refetch and byte-diff it against the source (ADR-004/005's mandatory
   self-check). No project-specific state beyond the repo slug.
   ```bash
@@ -154,5 +158,5 @@ already tolerates (e.g. `gh` unavailable entirely).
   supplies itself, by design (see the incident above for why it's not a
   default).
 - Migrating a project already running its own local copy of these scripts
-  (e.g. HRSE2's `scripts/post_comment.py`/`scripts/gh_issue.py`) — that's
+  (e.g. HRSE2's own `post_comment.py`/`gh_issue.py`, in its `scripts/` folder) — that's
   a separate, per-project follow-up issue, not part of this extraction.

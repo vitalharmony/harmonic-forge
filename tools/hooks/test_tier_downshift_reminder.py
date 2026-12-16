@@ -38,10 +38,15 @@ class NoOp(unittest.TestCase):
 
 class NoDocCallsTheDownshiftLive(unittest.TestCase):
     def test_the_readme_names_no_model_sonnet_suggestion(self):
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        row = next(line for line in readme.splitlines()
-                   if line.startswith("| `tier_model_trigger_check.py` |"))
-        self.assertNotIn("/model sonnet", row)
+        # harmonic-forge#1950: README's hand-kept hook table became a link to the
+        # generated docs/reference/hooks.md, so the hook's row lives there now.
+        # Neither page may describe the retired suggestion as live.
+        hooks = (ROOT / "docs" / "reference" / "hooks.md").read_text(encoding="utf-8")
+        self.assertTrue(any("`tier_model_trigger_check.py`" in line
+                            for line in hooks.splitlines()), "hooks.md lost the hook's row")
+        for page in ("README.md", "docs/reference/hooks.md"):
+            with self.subTest(page=page):
+                self.assertNotIn("/model sonnet", (ROOT / page).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

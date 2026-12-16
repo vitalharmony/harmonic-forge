@@ -37,7 +37,7 @@ description = "Verify the installed lane1/lane2/lane3 commands all resolve to th
 run = "python3 tools/lane/check_installed_lane_sources.py --bin-dir \"$HOME/.local/bin\""
 
 [tasks.precheck]
-description = "The seconds-long static gates (harmonic-forge#1761): the effects-registry validate and the four rules scripts. ci-check and check both depend on it, so a failure here stops either one before its busy lock, heavy slot and test suite."
+description = "The seconds-long static gates (harmonic-forge#1761): the effects-registry validate, the four rules scripts, the contract index and the generated-docs gates (harmonic-forge#1950). ci-check and check both depend on it, so a failure here stops either one before its busy lock, heavy slot and test suite."
 run = """
 set -e
 # harmonic-forge#1761: every script under the declared roots has a registry entry.
@@ -52,6 +52,10 @@ python3 tools/rules/hardcode_scan.py --check || { echo "[PRECHECK] FAILED: hardc
 python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_gh_recognizers.py; the full check did not run" >&2; exit 1; }
 # harmonic-forge#1501: the contract index is valid and docs/CONTRACTS.md is a fresh render.
 test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }
+# harmonic-forge#1950: the generated reference blocks are a fresh render, and the
+# adopter docs name only rule IDs, paths, skills, agents, tasks and flags that exist.
+test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }
+test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }
 echo "[PRECHECK] effects registry and rules scripts clean"
 """
 
@@ -537,6 +541,18 @@ arg "args" var=#true help="tools/registry/contracts.py arguments verbatim: valid
 run = '''
 eval python3 tools/registry/contracts.py $usage_args
 '''
+
+[tasks.docs-generate]
+description = "Rewrite every generated reference block (harmonic-forge#1950): docs/reference/*.md in full, plus the small blocks in README.md and harmonic-forge.md, from the registry, hook wiring, agents, skills, mise.toml, ADRs, projects.toml, sync_rules.py and tools/gh docstrings. Reads only files in this checkout."
+run = "python3 tools/docs/generate_reference.py"
+
+[tasks.docs-check]
+description = "Fail with stale: <file> when a generated reference block is not a fresh render (harmonic-forge#1950). Regenerates into a scratch copy and compares, so it never writes the working tree. Run by precheck, so ci-check and CI enforce it."
+run = "python3 tools/docs/generate_reference.py --check"
+
+[tasks.rebase-provision]
+description = "The rebase prep worktree's provisioning step (harmonic-forge#1950): nothing to provision, since docs-generate needs only python3. projects.toml requires one wherever rebase_regenerate is set."
+run = "true"
 
 [tasks.preclose-check]
 description = "Plan an adversarial pre-close check panel for Tooling Exception work (harmonic-forge#704 -- the canonical platform copy of what was HRSE2's scripts/preclose_check.py, hrse#1208). Computes panel size from blast radius (primary) and Tier (secondary), and writes a one-pass receipt to a user-level store, ~/.claude/state/preclose/ (harmonic-forge#778 -- shared across checkouts, survives a disposable worktree's deletion; still keyed by --repo/--issue, so run from the repo under review). --repo is required and never defaulted (ADR-008 decision 2) -- pass tools/gh/preclose_check.py's own flags verbatim, e.g. `mise run preclose-check -- --repo vitalharmony/harmonic-forge --issue 704 --base origin/main --head HEAD --tier standard`."

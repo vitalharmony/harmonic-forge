@@ -738,14 +738,21 @@ def _regenerate(prep: Path, declared: dict[str, str], provision: str | None,
         git(prep, "clean", "-fdq", check=False)
         raise Exit(2, message)
 
-    for task in ([provision] if provision else []) + [declared[p] for p in paths]:
+    # One run per task; every declared path whose task ran may change, not only
+    # the conflicted ones (harmonic-forge#1950 reforge pass 2 #4).
+    ran = list(dict.fromkeys(declared[p] for p in paths))
+    allowed = sorted(p for p, task in declared.items() if task in ran)
+    for task in ([provision] if provision else []) + ran:
         proc = run_task(prep, task)
         if proc.returncode:
             fail(f"regeneration task `mise run {task}` failed (exit {proc.returncode}); "
                  f"nothing pushed:\n{(proc.stdout + proc.stderr).strip()[-2000:]}")
-    git(prep, "add", "--", *paths)
+    # A path the task deleted is staged as a deletion when it was tracked; only
+    # a declared path that never existed is left out (post-verdict read).
+    tracked = set(git(prep, "ls-files", "--", *allowed).stdout.splitlines())
+    git(prep, "add", "--", *[p for p in allowed if (prep / p).exists() or p in tracked])
     stray = [line for line in git(prep, "status", "--porcelain").stdout.splitlines()
-             if line[3:] not in paths]
+             if line[3:] not in allowed]
     if stray:
         fail("regeneration left changes outside the declared paths; nothing pushed:\n"
              + "\n".join(f"  {line}" for line in stray))

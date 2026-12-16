@@ -1452,6 +1452,14 @@ class RegenerateTests(VersionConflictTests):
             return subprocess.CompletedProcess([], 1, "", "boom")
         if name == "const":
             return subprocess.CompletedProcess([], 0, "", "")
+        if name == "both":
+            # One task writes two declared pages (harmonic-forge#1950 reforge pass 2 #4).
+            _generate(prep)
+            Path(prep, "count.txt").write_text(f"{len(list(Path(prep).glob('src*.txt')))}\n")
+        if name == "drop":
+            # Regenerates gen.txt and deletes the declared count.txt (post-verdict read).
+            _generate(prep)
+            Path(prep, "count.txt").unlink(missing_ok=True)
         if name == "gen":
             _generate(prep)
             if self.stray:
@@ -1588,6 +1596,31 @@ class RegenerateTests(VersionConflictTests):
         self.assert_refused(code, err)
         self.assertIn("exit 127", err)
 
+    def test_r16_a_task_rewriting_an_unconflicted_declared_page_pushes_both(self):
+        """harmonic-forge#1950 reforge pass 2 #4: gen.txt conflicts; the same task
+        also rewrites count.txt, declared but unconflicted. Both are committed,
+        the task runs once, and nothing is refused."""
+        self.declared = {"gen.txt": "both", "count.txt": "both"}
+        self.on_branch({"src1.txt": "a\n", "gen.txt": "src1.txt\n", "count.txt": "1\n"}, "feature")
+        self.on_main({"src2.txt": "b\n", "gen.txt": "src2.txt\n"})
+        code, _, err = self.run_captured()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.gen_on_origin(), "src1.txt\nsrc2.txt")
+        self.assertEqual(sh(self.origin, "show", f"refs/heads/{BRANCH}:count.txt"), "2")
+        self.assertEqual(self.calls, ["prov", "both"])
+
+    def test_r17_a_declared_page_the_task_deletes_is_committed_deleted(self):
+        """Post-verdict read: a tracked declared page the task removes is staged
+        as a deletion, not left unstaged behind a clean exit."""
+        self.declared = {"gen.txt": "drop", "count.txt": "drop"}
+        self.on_branch({"src1.txt": "a\n", "gen.txt": "src1.txt\n", "count.txt": "1\n"}, "feature")
+        self.on_main({"src2.txt": "b\n", "gen.txt": "src2.txt\n"})
+        code, _, err = self.run_captured()
+        self.assertEqual(code, 0, err)
+        files = sh(self.origin, "ls-tree", "--name-only", f"refs/heads/{BRANCH}").split()
+        self.assertNotIn("count.txt", files)
+        self.assertEqual(self.gen_on_origin(), "src1.txt\nsrc2.txt")
+
     def test_r14_noop_regeneration_adds_no_commit(self):
         # AC2 reworded (pass 2): output equal to HEAD needs no commit.
         self.declared = {"gen.txt": "const"}
@@ -1703,7 +1736,9 @@ class RegenerateConfigTests(unittest.TestCase):
                 self.assertEqual(provision, "worktree-provision")
 
     def test_a_project_declaring_nothing_yields_nothing(self):
-        self.assertEqual(self.config_for("https://github.com/vitalharmony/harmonic-forge.git"), ({}, None))
+        # harmonic-forge#1950: forge now declares its docs/reference files, so
+        # the project declaring nothing is cymagraph-infra.
+        self.assertEqual(self.config_for("https://github.com/vitalharmony/cymagraph-infra.git"), ({}, None))
 
 
 if __name__ == "__main__":

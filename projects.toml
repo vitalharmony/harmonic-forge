@@ -265,6 +265,12 @@ runs_lane3 = true
 # or live app service of its own -- its own lane3-end says it plainly:
 # "unlike hrse, this repo has no backend and no lease".
 needs_gate_adapter = false
+# harmonic-forge#1950: the reference files generated in full; lane1-rebase takes
+# main's side and reruns docs-generate. README.md and harmonic-forge.md hold
+# generated blocks inside hand-written prose, so they are deliberately absent
+# and a conflict there exits 2.
+rebase_regenerate = { "docs/reference/adrs.md" = "docs-generate", "docs/reference/agents-and-skills.md" = "docs-generate", "docs/reference/hooks.md" = "docs-generate", "docs/reference/repos.md" = "docs-generate", "docs/reference/rules.md" = "docs-generate", "docs/reference/tasks.md" = "docs-generate", "docs/reference/tools-gh.md" = "docs-generate" }
+rebase_provision_task = "rebase-provision"
 
 [[project]]
 name = "cymagraph-infra"
