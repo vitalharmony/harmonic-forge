@@ -2361,7 +2361,7 @@ anchor = "report-discipline"
 statement = "Scope: a STATUS REPORT to the operator -- what a lane says in chat about where it is. NOT a protocol artifact; a handoff, test spec, gate report, issue comment or PR body has its own mandated shape and is untouched. A status report carries only what the operator must decide or must know: bottom line, outcome, then the operator's own actions. Never paste a raw INPUT -- a subagent's return, an issue body, a comment thread, a log you read to reach a conclusion, a file you opened; relay the verdict and the action. This does not license silence and PROGRESS NOTES ARE EXEMPT from the three-part shape: narrating as you work is expected and must not stop, a one-line note is a complete report, and the rule is about volume and content, not frequency."
 text_sha = "7db371401769df86"
 hooks = []
-excepted_by = ["R-0357", "R-0445"]
+excepted_by = ["R-0357", "R-0445", "R-0473"]
 
 [[rule]]
 id = "R-0357"
@@ -3245,3 +3245,12 @@ anchor = "rules"
 statement = "A sweep whose data-write case runs last requires the read-side cases over that data to run again after the write, with real rows present. (harmonic-forge#1930)"
 text_sha = "8389b0733f39d2c2"
 hooks = []
+
+[[rule]]
+id = "R-0473"
+file = "3-lane-protocol.md"
+anchor = "lane-2-muscle"
+statement = "Narrows the global BLUF rule and R-0356 for Lane 2: Lane 2 hands the operator no discretionary instruction (a UI, FORCE, close or trigger line, or a next-actions list); it records on the issue and Lane 1 composes every operator-facing step, while every ask another rule requires of Lane 2 stands (the SCAN-line request, R-0432's precheck path, R-0444's wait line, R-0409's silent tick) (harmonic-forge#1957)."
+text_sha = "9eef24b4382222cc"
+hooks = []
+exception_to = ["R-0356"]

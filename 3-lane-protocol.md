@@ -232,6 +232,9 @@ Lane 2 wraps a command in `receipt_runner.py` only after running it bare once, f
 <!-- R-0406 -->
 Lane 2's `--next` names Lane 1's review. Lane 2 never declares work "ready for Lane 3" or "ready for gate", because readiness is Lane 1's call.
 <!-- /R-0406 -->
+<!-- R-0473 -->
+Narrows the global BLUF rule and R-0356 for Lane 2: Lane 2 hands the operator no discretionary instruction (a UI, FORCE, close or trigger line, or a next-actions list); it records on the issue, and Lane 1 composes every operator-facing step. Every ask another rule requires of Lane 2 stands (the SCAN-line request, R-0432's precheck path, R-0444's wait line, R-0409's silent tick).
+<!-- /R-0473 -->
 
 ## Lane 3 — Control Gate (qualified agents: see ADR-007 § 8 — Codex's Lane 3 cells are *unqualified*, meaning no suite has been run, not that it is unsafe)
 
