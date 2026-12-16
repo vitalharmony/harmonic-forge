@@ -512,6 +512,22 @@ def directive_line_index(lines: list[str]) -> int | None:
     return 0 if lines and lines[0].strip() else None
 
 
+def directive_head(prompt: str) -> tuple[str, bool] | None:
+    """`(line, placed)` for the one line FORCE, PARK, UI and RESUME read, else
+    None (harmonic-forge#1965, RR6). The line is the prompt's first non-blank
+    line, when it could carry a typed directive (not opening a fence and not
+    quote-prefixed). `placed` is True only when it is the literal first line
+    (`directive_line_index`): a directive after leading blank lines is read
+    unplaced, so it is still refused for placement (operator Q7). A
+    directive-shaped line after text, or inside a fence or quote, is never read
+    and draws no refusal."""
+    lines = prompt.splitlines()
+    head = next((index for index, line in enumerate(lines) if line.strip()), None)
+    if head is None or head not in dict(directive_lines(prompt)):
+        return None
+    return lines[head], directive_line_index(lines) == head
+
+
 def carries_grant_directive(text: str) -> str | None:
     """The first grant directive any line of `text` opens with, else None."""
     for line in text.splitlines():
@@ -943,7 +959,10 @@ def _force_mode(tokens: list[str]) -> tuple[str, str | None] | str:
     return word, value
 
 
-_FORCE_ANY_RE = re.compile(r"^[ \t>]*force[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
+#: The `*_ANY_RE` patterns below test only `directive_head`'s line. Their
+#: indent class `\s` is Unicode whitespace, so a first line indented with a
+#: non-breaking space is refused for placement, never silent (harmonic-forge#1965, RR7).
+_FORCE_ANY_RE = re.compile(r"^\s*force[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
 #: An unindented, uppercase FORCE first line that is not the grammar: well placed, malformed.
 _FORCE_MALFORMED_RE = re.compile(r"^FORCE[ \t]+\S")
 
@@ -996,24 +1015,26 @@ def authorize_force(prompt: str, session_id: str | None, lane: str | None, now=N
 
 
 def _authorize_force(prompt, session_id, lane, now, dry_run=False):
-    lines = prompt.splitlines()
-    head_at = directive_line_index(lines)
-    head = lines[head_at] if head_at is not None else ""
-    if not any(_FORCE_ANY_RE.match(line) for line in lines) and not _FORCE_MALFORMED_RE.match(head):
+    head = directive_head(prompt)
+    if head is None:
+        return ""
+    typed, placed = head
+    if not (_FORCE_ANY_RE.match(typed) or _FORCE_MALFORMED_RE.match(typed)):
         return ""
     # The same placement rule IMC is honored by: the prompt's first line, typed
     # unindented, uppercase. Anywhere else it is quotation (harmonic-forge#895).
-    first = directive_line_index(lines)
-    match = _FORCE_RE.match(lines[first]) if first is not None else None
-    if match is None and first is not None and _FORCE_MALFORMED_RE.match(lines[first]):
+    first = 0
+    if not placed:
+        return ("FORCE REFUSED: FORCE is honored only as the prompt's first line, typed "
+                "unindented and uppercase, as `FORCE <KEY>: <reason>`. No grant written.")
+    match = _FORCE_RE.match(typed)
+    if match is None and _FORCE_MALFORMED_RE.match(typed):
         return ("FORCE REFUSED: the line needs a key like F1244 and a colon before the reason. "
                 f"The form is `FORCE <KEY> [{_force_alternatives()}]: <reason>`. "
                 "No grant written.")
     if match is None:
         return ("FORCE REFUSED: FORCE is honored only as the prompt's first line, typed "
                 "unindented and uppercase, as `FORCE <KEY>: <reason>`. No grant written.")
-    if first not in dict(directive_lines(prompt)):
-        return "FORCE REFUSED: a FORCE line inside a fenced block or blockquote is quotation. No grant written."
     key, reason = match.group(1).upper(), match.group(3).strip()
     mode = _force_mode(match.group(2).split())
     if isinstance(mode, str):
@@ -1075,7 +1096,7 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
             return (f"FORCE REFUSED for {key}: {repo}#{number} has no preclose receipt, so there is "
                     "no head to bind the force to. No grant written.")
     previous = grants.read_grant(key)
-    grant = grants.write_pending(key, repo, number, head, reason, session_id, lines[first], now,
+    grant = grants.write_pending(key, repo, number, head, reason, session_id, typed, now,
                                  mode=mode, sha_prefix=sha_prefix, gate=gate_binding,
                                  dry_run=dry_run)
     if dry_run:
@@ -1115,7 +1136,7 @@ def _local_time(value: object) -> str:
 #: this session remove an open issue's last task-list entry once
 #: (`tasklist_hold._park_decide`). A lowercase or misplaced PARK is refused.
 _PARK_RE = re.compile(r"^PARK[ \t]+([A-Za-z]\d{1,6})[ \t]*(?::[ \t]*(.*))?$")
-_PARK_ANY_RE = re.compile(r"^[ \t>]*park[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
+_PARK_ANY_RE = re.compile(r"^\s*park[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
 
 
 def authorize_park(prompt: str, session_id: str | None, lane: str | None, now=None,
@@ -1131,19 +1152,17 @@ def authorize_park(prompt: str, session_id: str | None, lane: str | None, now=No
 
 
 def _authorize_park(prompt, session_id, lane, now, dry_run=False):
-    lines = prompt.splitlines()
-    if not any(_PARK_ANY_RE.match(line) for line in lines):
+    head = directive_head(prompt)
+    if head is None or not _PARK_ANY_RE.match(head[0]):
         return ""
-    first = directive_line_index(lines)
-    match = _PARK_RE.match(lines[first]) if first is not None else None
+    typed, placed = head
+    first = 0
+    match = _PARK_RE.match(typed) if placed else None
     if match is None:
         return ("PARK REFUSED: PARK is honored only as the prompt's first line, typed "
                 "unindented and uppercase, as `PARK <KEY>` or `PARK <KEY>: <reason>`. "
                 "No grant written.")
     key = match.group(1).upper()
-    if first not in dict(directive_lines(prompt)):
-        return (f"PARK REFUSED for {key}: a PARK line inside a fenced block or blockquote is "
-                "quotation. No grant written.")
     provenance = _provenance_refusal(prompt, first)
     if provenance is not None:
         return f"PARK REFUSED for {key}: {provenance}. No grant written."
@@ -1163,7 +1182,7 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
         return (f"PARK REFUSED for {key}: the prompt carries no session id to bind the grant "
                 "to. No grant written.")
     import park_grant  # noqa: PLC0415
-    grant = park_grant.write(key, session_id, lines[first], now, dry_run=dry_run)
+    grant = park_grant.write(key, session_id, typed, now, dry_run=dry_run)
     if dry_run:
         return DryRun(True, f"PARK: would grant {key}.")
     return (f"PARK: {key}'s open task-list entry may now be completed or deleted once in this "
@@ -1178,15 +1197,15 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
 #: and `grant_reference.py` returns the steps from
 #: `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
 _RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
-#: A line that starts with the uppercase word `RESUME`, at any indentation or
-#: quoting, as FORCE, PARK and UI match their keywords: an old-form
+#: A directive line that starts with the uppercase word `RESUME`, at any
+#: indentation, as FORCE, PARK and UI match their keywords: an old-form
 #: `RESUME forge`, an issue key, a lowercase letter or extra words
 #: (`RESUME F: after clear`) are refused with the letter form named. The match
 #: is case-sensitive, so plain English ("resume", "Resume it") and prose
 #: ("Resume work on F1925") stay silent (harmonic-forge#1949 preclose pass 2:
 #: a go-ahead never draws a refusal; reforge pass 2 #1: a malformed uppercase
 #: line never ends in silence).
-_RESUME_ANY_RE = re.compile(r"^[ \t>]*RESUME\b")
+_RESUME_ANY_RE = re.compile(r"^\s*RESUME\b")
 
 
 def _resume_projects() -> dict:
@@ -1208,17 +1227,16 @@ def authorize_resume(prompt: str, lane: str | None, dry_run: bool = False):
 
 
 def _authorize_resume(prompt, lane, dry_run=False):
-    lines = prompt.splitlines()
-    if not any(_RESUME_ANY_RE.match(line) for line in lines):
+    head = directive_head(prompt)
+    if head is None or not _RESUME_ANY_RE.match(head[0]):
         return ""
-    first = directive_line_index(lines)
-    match = _RESUME_RE.match(lines[first]) if first is not None else None
+    typed, placed = head
+    first = 0
+    match = _RESUME_RE.match(typed) if placed else None
     if match is None:
         return ("RESUME REFUSED: RESUME is honored only as the prompt's first line, typed "
                 "unindented and uppercase, as `RESUME` or `RESUME <letter>`, where the letter "
                 "is the repo's issue prefix (the F in F1949).")
-    if first not in dict(directive_lines(prompt)):
-        return "RESUME REFUSED: a RESUME line inside a fenced block or blockquote is quotation."
     provenance = _provenance_refusal(prompt, first)
     if provenance is not None:
         return f"RESUME REFUSED: {provenance}."
@@ -1287,7 +1305,7 @@ def _authorize_scan(prompt, session_id, now, dry_run=False):
 #: placement. No token is a plan grant; one 12-64 hex token is a merge grant
 #: bound to that digest prefix. Anything else gets its own refusal.
 _UI_RE = re.compile(r"^UI[ \t]+([A-Za-z]\d{1,6})((?:[ \t]+[^ \t:]+)*?)[ \t]*:[ \t]*(.*)$")
-_UI_ANY_RE = re.compile(r"^[ \t>]*ui[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
+_UI_ANY_RE = re.compile(r"^\s*ui[ \t]+[A-Za-z]\d{1,6}\b", re.IGNORECASE)
 #: `UI <KEY> drop[: <reason>]` (harmonic-forge#1453): the operator removes a key's
 #: pending grants. Matched before `_UI_RE`, so it never reaches the digest parse.
 _UI_DROP_RE = re.compile(r"^UI[ \t]+([A-Za-z]\d{1,6})[ \t]+drop(?:[ \t]*:[ \t]*(.*))?$")
@@ -1314,20 +1332,19 @@ def authorize_ui(prompt: str, session_id: str | None, lane: str | None, now=None
 
 
 def _authorize_ui(prompt, session_id, lane, now, dry_run=False):
-    lines = prompt.splitlines()
-    if not any(_UI_ANY_RE.match(line) for line in lines):
+    head = directive_head(prompt)
+    if head is None or not _UI_ANY_RE.match(head[0]):
         return ""
-    first = directive_line_index(lines)
-    drop = _UI_DROP_RE.match(lines[first]) if first is not None else None
+    typed, placed = head
+    first = 0
+    drop = _UI_DROP_RE.match(typed) if placed else None
     if drop is not None:
         return _drop_ui(prompt, first, drop.group(1).upper(), lane, dry_run)
-    match = _UI_RE.match(lines[first]) if first is not None else None
+    match = _UI_RE.match(typed) if placed else None
     if match is None:
         return ("UI REFUSED: UI is honored only as the prompt's first line, typed unindented "
                 "and uppercase, as `UI <KEY>: <reason>` or `UI <KEY> <digest>: <reason>`. "
                 "No grant written.")
-    if first not in dict(directive_lines(prompt)):
-        return "UI REFUSED: a UI line inside a fenced block or blockquote is quotation. No grant written."
     key, reason = match.group(1).upper(), match.group(3).strip()
     grants = _ui_module()
     tokens = match.group(2).split()
@@ -1355,7 +1372,7 @@ def _authorize_ui(prompt, session_id, lane, now, dry_run=False):
         return (f"UI REFUSED for {key}: {repo} is a cross-account repo, and UI fails closed "
                 "there. No grant written.")
     entry, replaced = grants.write_pending(key, repo, number, mode, digest, reason, session_id,
-                                           lines[first], now, dry_run=dry_run)
+                                           typed, now, dry_run=dry_run)
     if dry_run:
         return DryRun(True, f"UI: would grant a {mode} grant for {key}.")
     bound = f" at digest {digest[:12]}" if digest else ""

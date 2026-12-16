@@ -1101,8 +1101,13 @@ class ResumeMarker(unittest.TestCase):
         start = text.index("\n## `RESUME`") + 1
         return text[start:text.index("\n## ", start)]
 
-    def test_resume_on_the_second_line_grants_nothing(self) -> None:
-        receipt = self.resume("picking up\nRESUME Q")
+    def test_resume_on_the_second_line_is_silent(self) -> None:
+        """harmonic-forge#1965 AC1: a RESUME line after text is quotation."""
+        self.assertEqual(self.resume("picking up\nRESUME Q"), "")
+
+    def test_resume_after_a_leading_blank_line_is_refused(self) -> None:
+        """Operator Q7 (harmonic-forge#1965): only blank lines before it is still misplaced."""
+        receipt = self.resume("\nRESUME Q")
         self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
         self.assertNotIn("belt:", receipt)
 
@@ -1185,10 +1190,17 @@ class ResumeMarker(unittest.TestCase):
         self.assertTrue(receipt.endswith("; no belt."), receipt)
         self.assertNotIn("belt-and-suspenders", receipt)
 
-    def test_misplaced_or_quoted_resume_is_refused(self) -> None:
-        for prompt in ("  RESUME Q", "> RESUME Q"):
+    def test_indented_resume_is_refused(self) -> None:
+        """harmonic-forge#1965 AC2: a Unicode-whitespace indent is refused, never silent."""
+        for prompt in ("  RESUME Q", " RESUME Q", " RESUME Q"):
             with self.subTest(prompt=prompt):
                 self.assertTrue(self.resume(prompt).startswith("RESUME REFUSED"))
+
+    def test_quoted_or_fenced_resume_is_silent(self) -> None:
+        """harmonic-forge#1965 AC1."""
+        for prompt in ("> RESUME Q", "```\nRESUME Q\n```", "~~~\nRESUME Q\n~~~"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.resume(prompt), "")
 
     def test_old_form_and_issue_key_lines_are_refused_with_the_letter_form(self) -> None:
         for prompt in ("RESUME forge", "RESUME hrse", "RESUME H1949", "RESUME f",

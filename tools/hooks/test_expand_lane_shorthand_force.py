@@ -63,12 +63,19 @@ class ForceTrigger(unittest.TestCase):
         self.assertIn("CLAUDE_CODE_ENTRYPOINT", receipt)
         self.assertIsNone(self.grant())
 
-    def test_quoted_misplaced_lowercase_or_empty_lines_write_nothing(self) -> None:
-        for prompt in ("```\nFORCE F1166: reason\n```", "> FORCE F1166: reason",
-                       "please\nFORCE F1166: reason", "  FORCE F1166: reason",
-                       "force F1166: reason", "FORCE F1166:"):
+    def test_misplaced_lowercase_or_empty_lines_write_nothing(self) -> None:
+        for prompt in ("\nFORCE F1166: reason", "  FORCE F1166: reason",
+                       " FORCE F1166: reason", "force F1166: reason", "FORCE F1166:"):
             with self.subTest(prompt=prompt):
                 self.assertIn("FORCE REFUSED", self.force(prompt))
+                self.assertIsNone(self.grant())
+
+    def test_quoted_or_later_lines_are_silent_and_write_nothing(self) -> None:
+        """harmonic-forge#1965 AC1: a FORCE line in a fence or quote, or after text, is quotation."""
+        for prompt in ("```\nFORCE F1166: reason\n```", "> FORCE F1166: reason",
+                       "please\nFORCE F1166: reason", "~~~\nFORCE F1166: reason\n~~~"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.force(prompt), "")
                 self.assertIsNone(self.grant())
 
     def test_lane_other_than_one_and_a_foreign_key_write_nothing(self) -> None:
