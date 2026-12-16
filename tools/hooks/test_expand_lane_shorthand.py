@@ -1280,6 +1280,23 @@ class DirectiveLineIsLiteralLineOne(unittest.TestCase):
                 result = self.receipt(authorize("\n" + line.replace(" ", "\u00a0", 1)))
                 self.assertIn("honored only as the prompt's first line", result)
 
+    def test_a_zero_width_only_first_line_is_blank_and_refused_for_placement(self) -> None:
+        """harmonic-forge#1965 pass 2 survivor 1: a zero-width-only line is blank (Q7)."""
+        for name in ("FORCE", "PARK", "UI", "RESUME"):
+            line, authorize = self.CASES[name]
+            for zw in ("​", "‌", "‍", "⁠", "﻿", "​ ​"):
+                with self.subTest(directive=name, zw=repr(zw)):
+                    result = self.receipt(authorize(zw + "\n" + line))
+                    self.assertIn("honored only as the prompt's first line", result)
+
+    def test_a_zero_width_line_then_text_or_quote_stays_silent(self) -> None:
+        """harmonic-forge#1965 pass 2: blank-by-zero-width does not reach past text or a quote (AC1)."""
+        for name in ("FORCE", "PARK", "UI", "RESUME"):
+            line, authorize = self.CASES[name]
+            for prompt in ("​\nplease\n" + line, "​\n> " + line):
+                with self.subTest(directive=name, prompt=repr(prompt)):
+                    self.assertNotIn("REFUSED", self.receipt(authorize(prompt) or ""))
+
     def test_the_same_line_on_line_zero_is_not_a_placement_refusal(self) -> None:
         for name, (line, authorize) in self.CASES.items():
             with self.subTest(directive=name):

@@ -504,6 +504,11 @@ GRANT_DIRECTIVE_RE = re.compile(
     r"^[ \t]*(" + "|".join(re.escape(name) for name in GRANT_DIRECTIVES) + r")(?:[ \t]|$)")
 
 
+#: Zero-width characters a "blank" line may hold, as `start_gate._ZERO_WIDTH`
+#: (harmonic-forge#1965 pass 2): a line of only these is blank, never the head.
+_ZERO_WIDTH = "​‌‍⁠﻿"
+
+
 def directive_line_index(lines: list[str]) -> int | None:
     """Index of the prompt's directive line: `0` when line 0 is not blank, else
     `None`. A grant directive counts only on the prompt's literal first line
@@ -515,14 +520,16 @@ def directive_line_index(lines: list[str]) -> int | None:
 def directive_head(prompt: str) -> tuple[str, bool] | None:
     """`(line, placed)` for the one line FORCE, PARK, UI and RESUME read, else
     None (harmonic-forge#1965, RR6). The line is the prompt's first non-blank
-    line, when it could carry a typed directive (not opening a fence and not
+    line (blank includes zero-width characters, `_ZERO_WIDTH`), when it could
+    carry a typed directive (not opening a fence and not
     quote-prefixed). `placed` is True only when it is the literal first line
     (`directive_line_index`): a directive after leading blank lines is read
     unplaced, so it is still refused for placement (operator Q7). A
     directive-shaped line after text, or inside a fence or quote, is never read
     and draws no refusal."""
     lines = prompt.splitlines()
-    head = next((index for index, line in enumerate(lines) if line.strip()), None)
+    head = next((index for index, line in enumerate(lines)
+                 if not re.fullmatch(rf"[\s{_ZERO_WIDTH}]*", line)), None)
     if head is None or head not in dict(directive_lines(prompt)):
         return None
     return lines[head], directive_line_index(lines) == head
