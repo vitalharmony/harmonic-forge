@@ -75,6 +75,18 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "gh"))
 
+def _local_time(value: object) -> str:
+    """`instance.local_time()` for a printed time (harmonic-forge#1951), imported
+    lazily and never raising: a display helper must not break the hook."""
+    try:
+        settings = str(Path(__file__).resolve().parent.parent / "settings")
+        if settings not in sys.path:
+            sys.path.insert(0, settings)
+        import instance  # noqa: PLC0415
+        return instance.local_time(value)
+    except Exception:  # noqa: BLE001
+        return str(value)
+
 STATE_RELPATH = Path(".claude") / "state" / "auto-ae.json"
 PROBE_RELPATH = Path(".local") / "state" / "auto-ae" / "probe.jsonl"
 MAX_PROMPT = 32
@@ -201,7 +213,7 @@ def toggle(payload: dict, lane: str | None, entrypoint: str | None,
                     "issues first; auto-AE covers only issues under a live lease. Nothing was written.")
         expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + TTL_SECONDS))
         _write_state({"on": True, "leases_at_set": leases, "expires_at": expires, **record})
-    return (f"auto-AE is ON until {expires} for the BATCH leases live now "
+    return (f"auto-AE is ON until {_local_time(expires)} for the BATCH leases live now "
             f"({', '.join(sorted(leases))}): Lane 1 approves their Tier R/W specs and posts "
             "AE+sweep itself. Never Tier P. A renewed or later BATCH is not covered until "
             "`/auto-ae on` is typed again; `/auto-ae off` ends it.")

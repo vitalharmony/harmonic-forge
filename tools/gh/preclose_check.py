@@ -68,6 +68,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preclose_passes  # noqa: E402  (harmonic-forge#834)
 import preclose_enrollment  # noqa: E402  (harmonic-forge#890)
 import imc_waiver  # noqa: E402  (harmonic-forge#895)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "settings"))
+from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
 import _caller_path  # noqa: E402  (harmonic-forge#1117)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
@@ -703,9 +705,9 @@ def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: di
         # is not compared with passes made since.
         if called is None or (not carve and after is not None and called < after):
             raise SystemExit(
-                f"preclose-check: {where} was called at {binding.get('called_at')!r}, which is "
+                f"preclose-check: {where} was called at {local_time(binding.get('called_at'))}, which is "
                 + ("missing or unparsable" if called is None else
-                   f"before the newest recorded pass ({datetime.fromtimestamp(after, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')})")
+                   f"before the newest recorded pass ({local_time(datetime.fromtimestamp(after, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))})")
                 + f". Fix: {fix}. Nothing recorded.")
         if not carve and call in recorded_any:
             raise SystemExit(
@@ -1341,7 +1343,7 @@ def plan(args: argparse.Namespace) -> int:
     if unmatched is not None:
         raise SystemExit(
             f"preclose-check: {repo}#{args.issue} holds a live IMC hook record (granted "
-            f"{unmatched.get('granted_at')}) but no matching waiver receipt. Record the waiver "
+            f"{local_time(unmatched.get('granted_at'))}) but no matching waiver receipt. Record the waiver "
             f"on the issue first: python3 tools/gh/imc_waiver.py record --key "
             f"{unmatched.get('key')}")
     check_pass_cap(repo, args.issue, head_sha, args.base, args.force,
@@ -1562,7 +1564,7 @@ def require_fresh_findings(args: argparse.Namespace, prior: dict | None) -> None
     if written < planned_at:
         raise SystemExit(
             f"preclose-check: --complete: the findings file {args.findings} was last written "
-            f"{written.isoformat()}, before this pass's --plan at {planned_at.isoformat()}; it is "
+            f"{local_time(written)}, before this pass's --plan at {local_time(planned_at)}; it is "
             "a previous pass's findings (record 622 shape). Write this pass's findings, then "
             "re-run --complete. Nothing recorded.")
 
@@ -2642,7 +2644,7 @@ def rebase_verdict(args: argparse.Namespace) -> int:
         # head (preclose review 2 P1, sticky-wicket PATCH).
         raise SystemExit(
             f"preclose-check: --rebase-verdict: this resolution (refused at "
-            f"{str(refused.get('sha'))[:12]}, {refused.get('recorded_at')}) was refused for a "
+            f"{str(refused.get('sha'))[:12]}, {local_time(refused.get('recorded_at'))}) was refused for a "
             f"finding ({refused.get('reason')}); correct the resolution (D10). Nothing recorded.")
     identity = local_change_identity(args.main, head_sha)
     if identity.get("merge_base_sha") != resolved["replay_base"]:

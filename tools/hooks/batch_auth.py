@@ -1295,6 +1295,20 @@ def merge_ci_state(repo: str, number: int, run=None) -> tuple[str, str, str | No
 _TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 
+def _local_time(value: object) -> str:
+    """`instance.local_time()` for a printed time (harmonic-forge#1951), imported
+    lazily and never raising, as `_deploy_target` reads instance: a display
+    helper must not break the permission decision."""
+    try:
+        settings = str(Path(__file__).resolve().parent.parent / "settings")
+        if settings not in sys.path:
+            sys.path.insert(0, settings)
+        import instance  # noqa: PLC0415
+        return instance.local_time(value)
+    except Exception:  # noqa: BLE001
+        return str(value)
+
+
 def _deploy_target() -> tuple[str, Path] | None:
     """harmonic-forge#1933: `(repo, checkout)` of the one repo whose deploy a
     local checkout shows (R-0369), the forge: instance.toml's `forge_root` and
@@ -1696,7 +1710,7 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
             if not _entry_live(entry, now):
                 return "ask", reason + (
                     f"\n\n[BATCH] {key} WAS authorized but EXPIRED at "
-                    f"{entry.get('expires_at', '?')}. Re-issue BATCH {key}.")
+                    f"{_local_time(entry.get('expires_at', '?'))}. Re-issue BATCH {key}.")
             if target.get("consumed") and target.get("consumed_by") != command_hash:
                 return "ask", reason + (
                     f"\n\n[BATCH] {key}'s "

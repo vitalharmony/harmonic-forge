@@ -1066,8 +1066,21 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
         releases = (f" It releases exactly one call: {refusal.get('tool')} {refusal.get('mode')} with "
                     f"arguments {json.dumps(refusal.get('canonical') or [])}.")
     return (f"FORCE: pending {mode} grant written for {key} at {bound} (single use, until "
-            f"{grant['expires_at']}).{releases}{replaced} Next: `python3 tools/gh/force_grant.py record --key "
+            f"{_local_time(grant['expires_at'])}).{releases}{replaced} Next: `python3 tools/gh/force_grant.py record --key "
             f"{key}`, then {after} (harmonic-forge#1169, #1174, #1244, #1291).")
+
+
+def _local_time(value: object) -> str:
+    """`instance.local_time()` for a printed time (harmonic-forge#1951), imported
+    lazily and never raising: a display helper must not break the hook."""
+    try:
+        settings = str(Path(__file__).resolve().parent.parent / "settings")
+        if settings not in sys.path:
+            sys.path.insert(0, settings)
+        import instance  # noqa: PLC0415
+        return instance.local_time(value)
+    except Exception:  # noqa: BLE001
+        return str(value)
 
 
 #: `PARK <KEY>[: <reason>]` (harmonic-forge#1281): FORCE's placement. It lets
@@ -1126,7 +1139,7 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
     if dry_run:
         return DryRun(True, f"PARK: would grant {key}.")
     return (f"PARK: {key}'s open task-list entry may now be completed or deleted once in this "
-            f"session (until {grant['expires_at']}).")
+            f"session (until {_local_time(grant['expires_at'])}).")
 
 
 #: `RESUME [<letter>]` (harmonic-forge#1949): the operator's restart after
@@ -1239,7 +1252,7 @@ def _authorize_scan(prompt, session_id, now, dry_run=False):
     if dry_run:
         return DryRun(True, f"SCAN: would grant {letter} {scope}.")
     return (f"SCAN: {grant['repo']} {scope} may be scanned with tools/gh/bounded_scan.py in "
-            f"this session until {grant['expires_at']}.")
+            f"this session until {_local_time(grant['expires_at'])}.")
 
 
 #: `UI <KEY>[ <digest>]: <reason>` (harmonic-forge#1274): FORCE's shape and
@@ -1331,7 +1344,7 @@ def _authorize_ui(prompt, session_id, lane, now, dry_run=False):
     return (f"UI: pending merge grant written for {key}{bound}, to be recorded on the one open "
             "PR naming the key whose head digest starts with it; the PR's required "
             f"`ui-approval` status then passes for that digest; pending until "
-            f"{entry['expires_at']}.{note} Next: `python3 tools/gh/ui_grant.py record --key "
+            f"{_local_time(entry['expires_at'])}.{note} Next: `python3 tools/gh/ui_grant.py record --key "
             f"{key}` posts its public record (harmonic-forge#1274).")
 
 

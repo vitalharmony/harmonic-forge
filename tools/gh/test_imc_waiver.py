@@ -97,6 +97,8 @@ class RecordTests(unittest.TestCase):
             self.record()
         self.assertIn("expired", str(refused.exception))
         self.assertFalse(self.receipt_exists())
+        # harmonic-forge#1951: the refusal shows the grant time local, never raw UTC.
+        self.assertRegex(str(refused.exception), r"\(granted [^)]*\(\d{2}:\d{2}Z\), 12h TTL\)")
 
     def test_refuses_with_no_live_batch_grant(self) -> None:
         self.hook_record()

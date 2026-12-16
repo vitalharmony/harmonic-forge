@@ -98,9 +98,15 @@ class HookCase(unittest.TestCase):
 class ToggleTests(HookCase):
     def test_on_with_a_live_batch_turns_it_on(self):
         self.lease()
-        self.assertIn("auto-AE is ON", self.message("/auto-ae on"))
+        message = self.message("/auto-ae on")
+        self.assertIn("auto-AE is ON", message)
         self.assertTrue(self.is_on())
-        self.assertEqual(json.loads(self.state.read_text())["lane"], "1")
+        stored = json.loads(self.state.read_text())
+        self.assertEqual(stored["lane"], "1")
+        # harmonic-forge#1951: the receipt shows local time; the state keeps UTC.
+        self.assertRegex(message, r"ON until [^\n]*\(\d{2}:\d{2}Z\) for")
+        self.assertRegex(stored["expires_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertNotIn(stored["expires_at"], message)
 
     def test_on_without_a_live_batch_refuses_loudly_and_writes_nothing(self):
         self.assertIn("REFUSED", self.message("/auto-ae on"))

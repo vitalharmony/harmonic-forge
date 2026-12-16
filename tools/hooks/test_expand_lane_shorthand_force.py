@@ -113,6 +113,12 @@ class ForceModes(ForceTrigger):
         self.assertIn("pending cluster grant", receipt)
         self.assertEqual((self.grant()["mode"], self.grant()["sha"]), ("cluster", HEAD))
 
+    def test_the_force_receipt_prints_its_expiry_through_local_time(self) -> None:
+        """harmonic-forge#1951 pass 2: the receipt the operator reads is local time."""
+        with mock.patch.object(m, "_local_time", lambda value: f"LOCAL<{value}>"):
+            receipt = self.force("FORCE F1166: x".replace(":", " cluster:", 1))
+        self.assertIn(f"until LOCAL<{self.grant()['expires_at']}>", receipt)
+
     def test_a_reforge_grant_binds_the_typed_sha_not_the_covered_head(self) -> None:
         with mock.patch.object(force_grant, "covered_head", lambda repo, issue: None):
             receipt = self.force("FORCE F1166 reforge ABCDEF123456: new approach")

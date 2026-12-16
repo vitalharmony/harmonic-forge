@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -215,6 +216,62 @@ class LaneHookOverlay(unittest.TestCase):
         self.assertEqual(I.timezone(), (ZoneInfo("America/Los_Angeles"), True))
         self._write('lane_hook_overlay = "none"\ntimezone = "Europe/Berlin"\n')
         self.assertEqual(I.timezone(), (ZoneInfo("Europe/Berlin"), False))
+
+
+class LocalTime(unittest.TestCase):
+    """`local_time()`, the one display formatter for a stored UTC instant
+    (harmonic-forge#1951). Each test pins the zone by patching `timezone()`."""
+
+    NOW = datetime(2026, 12, 15, 10, 0, tzinfo=dt_timezone.utc)
+
+    def _zone(self, name: str):
+        return mock.patch.object(I, "timezone", return_value=(ZoneInfo(name), False))
+
+    def test_a_day_in_another_year_carries_its_year(self):
+        """harmonic-forge#1951 pass 2: a corrected reply never drops the year."""
+        with self._zone("America/Los_Angeles"):
+            self.assertEqual(I.local_time("2025-12-15T16:09:52Z", now=self.NOW),
+                             "Mon Dec 15 2025 8:09 AM PST (16:09Z)")
+            self.assertEqual(I.local_time("2026-12-14T16:09:52Z", now=self.NOW),
+                             "Mon Dec 14 8:09 AM PST (16:09Z)")
+
+    def test_a_utc_string_shows_local_time_then_utc(self):
+        with self._zone("America/Los_Angeles"):
+            self.assertEqual(I.local_time("2026-12-15T16:09:52Z", now=self.NOW),
+                             "8:09 AM PST (16:09Z)")
+
+    def test_a_plus_zero_offset_and_an_aware_datetime_read_the_same(self):
+        with self._zone("America/Los_Angeles"):
+            self.assertEqual(I.local_time("2026-12-15T16:09:52+00:00", now=self.NOW),
+                             "8:09 AM PST (16:09Z)")
+            self.assertEqual(I.local_time(datetime(2026, 12, 15, 16, 9, 52, tzinfo=dt_timezone.utc),
+                                          now=self.NOW), "8:09 AM PST (16:09Z)")
+
+    def test_a_summer_instant_shows_the_daylight_abbreviation(self):
+        july = datetime(2026, 7, 15, 10, 0, tzinfo=dt_timezone.utc)
+        with self._zone("America/Los_Angeles"):
+            self.assertEqual(I.local_time("2026-07-15T16:09:52Z", now=july),
+                             "9:09 AM PDT (16:09Z)")
+
+    def test_another_day_is_prefixed_with_its_local_date(self):
+        with self._zone("America/Los_Angeles"):
+            self.assertEqual(I.local_time("2026-12-17T01:30:00Z", now=self.NOW),
+                             "Wed Dec 16 5:30 PM PST (01:30Z)")
+
+    def test_a_non_default_zone_is_used(self):
+        with self._zone("Europe/Berlin"):
+            self.assertEqual(I.local_time("2026-12-15T16:09:52Z", now=self.NOW),
+                             "5:09 PM CET (16:09Z)")
+
+    def test_an_unparseable_or_naive_value_is_returned_unchanged(self):
+        with self._zone("America/Los_Angeles"):
+            for value in ("soon", "", "2026-12-15T16:09:52", None):
+                self.assertEqual(I.local_time(value, now=self.NOW), str(value))
+
+    def test_a_bad_timezone_setting_falls_back_to_utc_and_never_raises(self):
+        with mock.patch.object(I, "timezone", side_effect=ValueError("bad zone")):
+            self.assertEqual(I.local_time("2026-12-15T16:09:52Z", now=self.NOW),
+                             "2026-12-15 16:09Z UTC")
 
 
 class ZoneLiteralCheck(unittest.TestCase):

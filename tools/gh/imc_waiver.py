@@ -64,6 +64,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "hooks"))
 sys.path.insert(0, str(HERE.parent / "onboard"))
+sys.path.insert(0, str(HERE.parent / "settings"))
+from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
 
 #: The one place the state directory is named. `None` means `~/.claude/state/imc`,
 #: resolved at CALL time (`state_dir()`): a test patching it or `HOME` never reaches it.
@@ -310,7 +312,7 @@ def record(key: str, *, branch: str | None = None, now: datetime | None = None,
                          f"`BATCH ... IMC {key}` line creates one.")
     if live_hook_record(key, moment) is None:
         raise SystemExit(f"imc-waiver: the IMC hook record for {key} has expired (granted "
-                         f"{record_data.get('granted_at')}, {TTL_HOURS:g}h TTL). The operator "
+                         f"{local_time(record_data.get('granted_at'))}, {TTL_HOURS:g}h TTL). The operator "
                          "types a new IMC line to start a run.")
     if not live_merge_grant(key, batch_state_path, moment):
         raise SystemExit(f"imc-waiver: no live BATCH merge grant covers {key}. IMC mints no "
