@@ -1207,7 +1207,7 @@ class ResumeMarker(unittest.TestCase):
 
     def test_old_form_and_issue_key_lines_are_refused_with_the_letter_form(self) -> None:
         for prompt in ("RESUME forge", "RESUME hrse", "RESUME H1949", "RESUME f",
-                       "RESUME F: after clear", "RESUME F now", "RESUME F"):
+                       "RESUME F: after clear", "RESUME F now", "RESUME\u00a0F"):
             with self.subTest(prompt=prompt):
                 receipt = self.resume(prompt)
                 self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
@@ -1284,16 +1284,24 @@ class DirectiveLineIsLiteralLineOne(unittest.TestCase):
         """harmonic-forge#1965 pass 2 survivor 1: a zero-width-only line is blank (Q7)."""
         for name in ("FORCE", "PARK", "UI", "RESUME"):
             line, authorize = self.CASES[name]
-            for zw in ("​", "‌", "‍", "⁠", "﻿", "​ ​"):
+            for zw in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u200b \u200b"):
                 with self.subTest(directive=name, zw=repr(zw)):
                     result = self.receipt(authorize(zw + "\n" + line))
                     self.assertIn("honored only as the prompt's first line", result)
+
+    def test_a_zero_width_indent_on_the_directive_line_is_refused(self) -> None:
+        """harmonic-forge#1965 pass 2 sticky-wicket edit 3 (operator Q1): never silent."""
+        for name in ("FORCE", "PARK", "UI", "RESUME"):
+            line, authorize = self.CASES[name]
+            for zw in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", " \u200b"):
+                with self.subTest(directive=name, zw=repr(zw)):
+                    self.assertIn("REFUSED", self.receipt(authorize(zw + line)))
 
     def test_a_zero_width_line_then_text_or_quote_stays_silent(self) -> None:
         """harmonic-forge#1965 pass 2: blank-by-zero-width does not reach past text or a quote (AC1)."""
         for name in ("FORCE", "PARK", "UI", "RESUME"):
             line, authorize = self.CASES[name]
-            for prompt in ("​\nplease\n" + line, "​\n> " + line):
+            for prompt in ("\u200b\nplease\n" + line, "\u200b\n> " + line):
                 with self.subTest(directive=name, prompt=repr(prompt)):
                     self.assertNotIn("REFUSED", self.receipt(authorize(prompt) or ""))
 

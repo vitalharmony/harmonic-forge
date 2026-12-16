@@ -65,8 +65,8 @@ class ForceTrigger(unittest.TestCase):
 
     def test_misplaced_lowercase_or_empty_lines_write_nothing(self) -> None:
         """harmonic-forge#1965 AC2/Q7: a misplaced line draws the placement refusal."""
-        for prompt in ("force F1166: reason", " force F1166: reason",
-                       "\nforce F1166: reason",
+        for prompt in ("force\u00a0F1166: reason", "\u00a0force F1166: reason",
+                       "\nforce\u00a0F1166: reason",
                        "\nFORCE F1166: reason", "  FORCE F1166: reason",
                        "\u00a0FORCE F1166: reason", "force F1166: reason",
                        "\u00a0FORCE\u00a0F1166: reason", "\nFORCE\u00a0F1166: reason",
