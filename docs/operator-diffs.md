@@ -16,11 +16,11 @@ not an automated suite. So this was never "wire up a coverage tool" — it was
 
 Three options were considered: (A) build to the full 80%-coverage spec now
 (weeks of work, competes with feature work), (B) explicitly override the
-threshold in HRSE2's `.windsurfrules` and park test-suite-building
+threshold in HRSE2's local rules file and park test-suite-building
 indefinitely, (C) same override as B, plus a scoped pilot issue to start
 concretely rather than leave it fully unowned.
 
-**Decision: Option C.** `.windsurfrules` §VERIFICATION GATE now carries an
+**Decision: Option C.** HRSE2's local rules file (§VERIFICATION GATE) now carries an
 explicit "Coverage gate — HRSE2-specific override" note stating the 80%
 threshold is not enforced and verification is lint+build+mypy+live-check
 only. A scoped pilot ticket — vitalharmony/hrse#135 — targets
@@ -46,7 +46,7 @@ HRSE2-specific items that would've been lost by a straight symlink swap
 (the exact `app/database.py`/`llm_gateway.py` file pointers, and the "no
 React Router" rule) were preserved in two new local-only files:
 `.claude/rules/backend-hrse2.md` and `.claude/rules/frontend-hrse2.md`.
-`.windsurfrules` and `CLAUDE.md` were also trimmed of now-duplicated generic
+HRSE2's local rules file and `CLAUDE.md` were also trimmed of now-duplicated generic
 content, verified via full diff against the originals before editing, and
 confirmed via a live restart (lint/build/mypy gate + `db_connected: true`).
 
@@ -80,7 +80,7 @@ session reintroduce the cloud framing.
 
 The platform's `universal-agent.md` deliberately doesn't hardcode any one
 tool — it says "every project designates exactly one service-lifecycle
-path" and defers the actual mechanism to the project's own `.windsurfrules`.
+path" and defers the actual mechanism to the project's own `CLAUDE.md`/`AGENTS.md` or `.claude/rules/`.
 HRSE2's is `mise run restart`/`check`/`bump`/`commit` (mise + process-compose,
 adopted 2026-07-13 per ADR-001, replacing the retired custom
 `hrse_manager.py` script). This means Ke'nekted will need its own equivalent

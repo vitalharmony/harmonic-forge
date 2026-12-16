@@ -67,16 +67,6 @@ class MembershipTests(SurfaceTestBase):
         self.assertEqual(cats["project CLAUDE.md"], ["CLAUDE.md"])
         self.assertEqual(cats["unscoped rule"], ["unscoped.md"])
 
-    def test_windsurfrules_is_not_counted(self) -> None:
-        """It is named as canonical in HRSE2's CLAUDE.md but the harness does
-        not inject it — measured, not assumed. At 16 KB it was 18% of the
-        reported total and the third item the over-budget report told the
-        operator to cut, for zero actual saving."""
-        self.write("CLAUDE.md", "project\n")
-        self.write(".windsurfrules", "x" * 5000)
-        self.assertNotIn("rules file", self.categories())
-        self.assertEqual(sum(s for _c, _p, s in cb.surface(self.repo)), 8)
-
     def test_globs_frontmatter_is_still_always_loaded(self) -> None:
         """`globs:` reads like a scope key and is not one. A rules file
         carrying it is injected at session start regardless of what file is

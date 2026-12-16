@@ -16,9 +16,9 @@ compact repeatedly (160 times across all sessions since 2026-09-01) down to
 session has room to think in.
 
 An earlier figure of 88,546 B circulated during this issue's own
-implementation and was wrong in both directions at once: it counted
-`.windsurfrules` (16,037 B), which the harness does not inject, and dropped two
-`globs:`-carrying rule files (4,887 B), which it does. Both were corrected by
+implementation and was wrong: it counted a rules file the harness does not
+inject (16,037 B), and dropped two `globs:`-carrying rule files (4,887 B),
+which it does. Both were corrected by
 measuring headless sessions rather than reasoning from the frontmatter.
 
 **Path-scoped rules are deliberately excluded.** `.claude/rules/*.md` files
@@ -189,15 +189,6 @@ def surface(repo: Path) -> list[tuple[str, Path, int]]:
     add("project CLAUDE.md", project_md)
     for imported in _imports_of(project_md):
         add("project @import", imported)
-
-    # `.windsurfrules` is NOT counted. HRSE2's CLAUDE.md names it the canonical
-    # rules file, which is why it was included here at first, but the harness
-    # does not inject it: a headless session in a repo containing one never
-    # sees its body. At 16,037 B it was 18% of HRSE2's reported total and the
-    # third-largest "contributor" the over-budget report told the operator to
-    # cut -- text whose deletion would free zero session context, and which
-    # could trip `--gate` on its own. Being named in a directive is not the
-    # same as being loaded.
 
     rules_dir = repo / ".claude" / "rules"
     own = _platform_rule_sources(repo)

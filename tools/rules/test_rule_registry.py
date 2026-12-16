@@ -384,8 +384,8 @@ class UnknownRegistryField(unittest.TestCase):
 class ConfigurableGlobs(unittest.TestCase):
     """`--glob` exists so HRSE2's half can reuse this tool rather than fork it.
 
-    HRSE2's corpus lives at `.claude/rules/*.md`, `.windsurfrules` and
-    `CLAUDE.md` — different paths, not a different kind of corpus. A second
+    HRSE2's corpus lives at `.claude/rules/*.md` and `CLAUDE.md` —
+    different paths, not a different kind of corpus. A second
     copy of the drift check is exactly the duplication `harmonic-forge#328`
     found drifts, so the paths are a parameter and the logic is shared.
     """
@@ -421,7 +421,7 @@ class ConfigurableGlobs(unittest.TestCase):
         self.assertEqual(failures, [])
 
     def test_multiple_globs_are_unioned(self):
-        _write(self.root, ".windsurfrules", """
+        _write(self.root, "CLAUDE.md", """
             <!-- R-0254 -->
             - A second obligation, in a differently-named file.
             <!-- /R-0254 -->
@@ -437,14 +437,14 @@ class ConfigurableGlobs(unittest.TestCase):
 
             [[rule]]
             id = "R-0254"
-            file = ".windsurfrules"
+            file = "CLAUDE.md"
             anchor = "a"
             statement = "s"
             text_sha = "{drift.span_sha('- A second obligation, in a differently-named file.')}"
             hooks = []
             """)
         self.assertEqual(
-            drift.check(self.root, registry, (".claude/rules/*.md", ".windsurfrules")), [])
+            drift.check(self.root, registry, (".claude/rules/*.md", "CLAUDE.md")), [])
 
     def test_drift_still_detected_under_custom_globs(self):
         """The flag must not weaken the check it reroutes."""
