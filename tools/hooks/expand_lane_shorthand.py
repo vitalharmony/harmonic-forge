@@ -494,6 +494,33 @@ def _provenance_refusal(prompt: str, line_index: int) -> str | None:
                 "guard failed to load)")
 
 
+GRANT_DIRECTIVES: tuple[str, ...] = (
+    "BATCH", "FORCE", "PARK", "SCAN", "UI", "RESUME", "ALLOW LOOP", "ALLOW EDIT")
+"""Every directive whose line mints an operator grant (harmonic-forge#1960, Q8).
+`auto_ae_toggle.guard` refuses a scheduled prompt carrying any of them, and a
+completeness test fails when a `_provenance_refusal` caller's token is missing."""
+
+GRANT_DIRECTIVE_RE = re.compile(
+    r"^[ \t]*(" + "|".join(re.escape(name) for name in GRANT_DIRECTIVES) + r")(?:[ \t]|$)")
+
+
+def directive_line_index(lines: list[str]) -> int | None:
+    """Index of the prompt's directive line: `0` when line 0 is not blank, else
+    `None`. A grant directive counts only on the prompt's literal first line
+    (operator ruling Q6, harmonic-forge#1960), so a leading blank line no longer
+    qualifies. One definition for every first-line grant."""
+    return 0 if lines and lines[0].strip() else None
+
+
+def carries_grant_directive(text: str) -> str | None:
+    """The first grant directive any line of `text` opens with, else None."""
+    for line in text.splitlines():
+        match = GRANT_DIRECTIVE_RE.match(line)
+        if match:
+            return match.group(1)
+    return None
+
+
 def directive_lines(prompt: str):
     """Yield `(index, line)` for every line that could carry a typed directive:
     outside fenced code blocks and not quote-prefixed (`_QUOTE_PREFIX_RE`).
@@ -784,7 +811,7 @@ def _authorize_imc(prompt, session_id, lane, label_reader, now, dry_run=False):
     # else (an indented code block, a list-item fence, an HTML comment, a
     # pasted post below the first line) it is quotation, however the Markdown
     # nests (harmonic-forge#895 reforged pass 1).
-    first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    first = directive_line_index(lines)
     if batch_index != first or not line.startswith("BATCH"):
         return refuse_all("IMC is honored only on the prompt's first line, typed unindented")
     provenance = _provenance_refusal(prompt, batch_index)
@@ -970,12 +997,13 @@ def authorize_force(prompt: str, session_id: str | None, lane: str | None, now=N
 
 def _authorize_force(prompt, session_id, lane, now, dry_run=False):
     lines = prompt.splitlines()
-    head = next((text for text in lines if text.strip()), "")
+    head_at = directive_line_index(lines)
+    head = lines[head_at] if head_at is not None else ""
     if not any(_FORCE_ANY_RE.match(line) for line in lines) and not _FORCE_MALFORMED_RE.match(head):
         return ""
     # The same placement rule IMC is honored by: the prompt's first line, typed
     # unindented, uppercase. Anywhere else it is quotation (harmonic-forge#895).
-    first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    first = directive_line_index(lines)
     match = _FORCE_RE.match(lines[first]) if first is not None else None
     if match is None and first is not None and _FORCE_MALFORMED_RE.match(lines[first]):
         return ("FORCE REFUSED: the line needs a key like F1244 and a colon before the reason. "
@@ -1106,7 +1134,7 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
     lines = prompt.splitlines()
     if not any(_PARK_ANY_RE.match(line) for line in lines):
         return ""
-    first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    first = directive_line_index(lines)
     match = _PARK_RE.match(lines[first]) if first is not None else None
     if match is None:
         return ("PARK REFUSED: PARK is honored only as the prompt's first line, typed "
@@ -1183,7 +1211,7 @@ def _authorize_resume(prompt, lane, dry_run=False):
     lines = prompt.splitlines()
     if not any(_RESUME_ANY_RE.match(line) for line in lines):
         return ""
-    first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    first = directive_line_index(lines)
     match = _RESUME_RE.match(lines[first]) if first is not None else None
     if match is None:
         return ("RESUME REFUSED: RESUME is honored only as the prompt's first line, typed "
@@ -1233,7 +1261,7 @@ def _authorize_scan(prompt, session_id, now, dry_run=False):
     lines = prompt.splitlines()
     if not any(scan_grant.ANY_RE.match(line) for line in lines):
         return ""
-    first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    first = directive_line_index(lines)
     parsed = scan_grant.parse(lines[first]) if first is not None else "no first line"
     if isinstance(parsed, str):
         return f"SCAN REFUSED: {parsed}. No grant written."
@@ -1289,7 +1317,7 @@ def _authorize_ui(prompt, session_id, lane, now, dry_run=False):
     lines = prompt.splitlines()
     if not any(_UI_ANY_RE.match(line) for line in lines):
         return ""
-    first = next((i for i, text in enumerate(lines) if text.strip()), None)
+    first = directive_line_index(lines)
     drop = _UI_DROP_RE.match(lines[first]) if first is not None else None
     if drop is not None:
         return _drop_ui(prompt, first, drop.group(1).upper(), lane, dry_run)

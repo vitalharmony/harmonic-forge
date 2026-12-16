@@ -116,8 +116,10 @@ class FirstLineReturnsItsSection(unittest.TestCase):
     def test_ui_drop_line_returns_ui(self):
         self.assertIn(_heading("UI"), gr.build_context("UI H2615 drop", SID, LANE))
 
-    def test_first_non_blank_line_is_the_first_line(self):
-        self.assertIn(_heading("PARK"), gr.build_context("\n\nPARK F1: test", SID, LANE))
+    def test_a_leading_blank_line_is_not_the_first_line(self):
+        """Flipped by design (harmonic-forge#1960, Q6): only literal line 1 counts."""
+        self.assertNotIn(_heading("PARK"), gr.build_context("\n\nPARK F1: test", SID, LANE))
+        self.assertIn(_heading("PARK"), gr.build_context("PARK F1: test", SID, LANE))
 
     def test_indented_batch_gets_its_text(self):
         """Survivor 1: `batch_keys()` grants an indented BATCH line, so it gets text."""

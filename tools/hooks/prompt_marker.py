@@ -18,8 +18,9 @@ each row carries `reason`:
 Only an `operator` row resets a run. Stated residual
 (`batch_provenance.py`, "a scheduled delivery inside an interactive `cli`
 session"): a `/loop` or ScheduleWakeup re-fire there carries no envelope and
-is written as `operator`. Shadow mode denies nothing; the enforcement issue
-owns that gap.
+is written as `operator`; harmonic-forge#1960 refuses a grant directive in such a
+prompt at schedule time (`auto_ae_toggle.guard`), leaving only a cron created
+before that guard. Shadow mode denies nothing; the enforcement issue owns that gap.
 
 The row holds the hashed session only: never the prompt text. Prints nothing
 and exits 0 on every error.

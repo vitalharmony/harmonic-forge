@@ -40,6 +40,11 @@ No agent may toggle auto-AE (ruling 2). This half denies, in every lane:
   auto-ae: a `/loop` re-fire or a scheduled wakeup is delivered into the same
   interactive session and is indistinguishable from a typed prompt at the
   hook, so no session may schedule its own toggle;
+- any `CronCreate`, `ScheduleWakeup` or `RemoteTrigger` whose input carries a
+  grant directive line (`BATCH`, `FORCE`, `PARK`, `SCAN`, `UI`, `RESUME`,
+  `ALLOW LOOP`, `ALLOW EDIT`; harmonic-forge#1960, the list is
+  `expand_lane_shorthand.GRANT_DIRECTIVES`): a scheduled prompt is delivered as
+  if the operator typed it, and only the operator types a grant line;
 - any other tool call whose input names the toggle's state file or the probe
   log: the state is written only by this hook. Default-deny on the path, not
   an allowlist of write shapes (the `guard_gh_rest_budget.py` lesson,
@@ -256,6 +261,19 @@ def _read_only(command: str) -> bool:
     return all(s and any(s == c or s.startswith(c + " ") for c in _READ_COMMANDS) for s in segments)
 
 
+def _grant_directive(text: str) -> str | None:
+    """The grant directive `text` carries, or None. Fails closed: a hook that
+    cannot load the directive list denies, because a scheduled grant line is
+    the case this guard exists for."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from expand_lane_shorthand import carries_grant_directive  # noqa: PLC0415
+
+        return carries_grant_directive(text)
+    except Exception:  # noqa: BLE001
+        return "grant (the directive list failed to load)"
+
+
 def guard(payload: dict) -> str | None:
     """The deny reason, or None to let the call through.
 
@@ -280,6 +298,11 @@ def guard(payload: dict) -> str | None:
         return (f"auto-AE guard (R-0378): {tool} may not carry auto-ae. A scheduled prompt is "
                 "delivered into an interactive session and would toggle auto-AE as if the "
                 "operator typed it. Only the operator types `/auto-ae`.")
+    if tool in _SCHEDULE_TOOLS:
+        directive = _grant_directive(text)
+        if directive is not None:
+            return (f"grant guard (harmonic-forge#1960): {tool} may not carry a {directive} line. "
+                    "A scheduled prompt is delivered as if typed; only the operator types a grant line.")
     if tool in ("Bash", "Monitor", "shell") and isinstance(tool_input, dict) \
             and _read_only(str(tool_input.get("command") or "")):
         return None

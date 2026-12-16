@@ -1230,5 +1230,89 @@ class ResumeMarker(unittest.TestCase):
         self.assertNotIn("signals nothing", section)
 
 
+class DirectiveLineIsLiteralLineOne(unittest.TestCase):
+    """harmonic-forge#1960 (operator Q6): a grant directive counts only on the
+    prompt's literal first line, so a leading blank line no longer qualifies."""
+
+    CASES = {
+        "IMC": ("BATCH H1 IMC H2", lambda prompt: m.authorize_imc(
+            prompt, "s", "1", label_reader=lambda *_: [], dry_run=True)),
+        "FORCE": ("FORCE F1: probe", lambda prompt: m.authorize_force(prompt, "s", "1", dry_run=True)),
+        "PARK": ("PARK F1: probe", lambda prompt: m.authorize_park(prompt, "s", "1", dry_run=True)),
+        "SCAN": ("SCAN H open-issues: probe", lambda prompt: m.authorize_scan(prompt, "s", dry_run=True)),
+        "UI": ("UI H1: probe", lambda prompt: m.authorize_ui(prompt, "s", "1", dry_run=True)),
+        "RESUME": ("RESUME", lambda prompt: m.authorize_resume(prompt, "1", dry_run=True)),
+    }
+
+    @staticmethod
+    def receipt(result) -> str:
+        """A dry run returns a `DryRun`; its `receipt` is the text the hook prints."""
+        return str(getattr(result, "receipt", result))
+
+    def test_a_leading_blank_line_is_refused_for_every_directive(self) -> None:
+        for name, (line, authorize) in self.CASES.items():
+            for lead in ("\n", "\n\n", "   \n"):
+                with self.subTest(directive=name, lead=repr(lead)):
+                    result = self.receipt(authorize(lead + line))
+                    self.assertIn("REFUSED", result)
+                    self.assertIn("first line", result)
+
+    def test_the_same_line_on_line_zero_is_not_a_placement_refusal(self) -> None:
+        for name, (line, authorize) in self.CASES.items():
+            with self.subTest(directive=name):
+                self.assertNotIn("first line", self.receipt(authorize(line)))
+
+    def test_the_helper_reads_only_line_zero(self) -> None:
+        self.assertEqual(m.directive_line_index(["FORCE F1: x"]), 0)
+        self.assertEqual(m.directive_line_index(["FORCE F1: x", ""]), 0)
+        self.assertIsNone(m.directive_line_index(["", "FORCE F1: x"]))
+        self.assertIsNone(m.directive_line_index(["  ", "FORCE F1: x"]))
+        self.assertIsNone(m.directive_line_index([]))
+
+    def test_no_site_keeps_the_old_idiom(self) -> None:
+        source = Path(m.__file__).read_text()
+        self.assertNotIn("first = next((i for i, text in enumerate(lines) if text.strip()), None)", source)
+
+
+class GrantDirectiveCompleteness(unittest.TestCase):
+    """harmonic-forge#1960 (operator Q8): every grant-minting caller of
+    `_provenance_refusal` has its token in `GRANT_DIRECTIVES`."""
+
+    # Callers outside expand_lane_shorthand.py, and the directive each gates.
+    EXTERNAL = {"grant_loop_override.py": "ALLOW LOOP", "grant_ci_plan_override.py": "ALLOW EDIT"}
+    # The directives expand_lane_shorthand.py itself mints a grant for.
+    INTERNAL = ("BATCH", "FORCE", "PARK", "SCAN", "UI", "RESUME")
+
+    def callers(self) -> list[str]:
+        hooks = Path(m.__file__).resolve().parent
+        return sorted(path.name for path in hooks.glob("*.py")
+                      if not path.name.startswith("test_") and path.name != "expand_lane_shorthand.py"
+                      and "_provenance_refusal(" in path.read_text())
+
+    def test_every_caller_is_mapped(self) -> None:
+        unmapped = [name for name in self.callers() if name not in self.EXTERNAL]
+        self.assertEqual(unmapped, [], "a _provenance_refusal caller has no GRANT_DIRECTIVES mapping: add it here "
+                                       "and to GRANT_DIRECTIVES")
+
+    def test_every_mapped_token_is_in_the_tuple(self) -> None:
+        for token in (*self.EXTERNAL.values(), *self.INTERNAL):
+            with self.subTest(token=token):
+                self.assertIn(token, m.GRANT_DIRECTIVES)
+
+    def test_dropping_a_token_fails_the_check(self) -> None:
+        trimmed = tuple(name for name in m.GRANT_DIRECTIVES if name != "ALLOW EDIT")
+        self.assertNotIn("ALLOW EDIT", trimmed)
+        self.assertIn("ALLOW EDIT", self.EXTERNAL.values())
+
+    def test_carries_grant_directive(self) -> None:
+        for name in m.GRANT_DIRECTIVES:
+            with self.subTest(directive=name):
+                self.assertEqual(m.carries_grant_directive(f"do work\n  {name} x"), name)
+        self.assertEqual(m.carries_grant_directive("RESUME"), "RESUME")
+        self.assertIsNone(m.carries_grant_directive("check the FORCE grant"))
+        self.assertIsNone(m.carries_grant_directive("/loop proactively find work to do"))
+        self.assertIsNone(m.carries_grant_directive("UIKit is fine"))
+
+
 if __name__ == "__main__":
     unittest.main()
