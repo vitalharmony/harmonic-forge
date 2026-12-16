@@ -483,7 +483,7 @@ def _receipt_urls(command: str, text: str, errored: bool = False) -> list[tuple[
 
 
 def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background: bool = False,
-              require_result: bool = False):
+              require_result: bool = False, with_output: bool = False):
     """`(turn_posts, truncated)`. `truncated` is True when the bounded tail
     read ran out before reaching the turn's first entry (harmonic-forge#656
     preclose fix 6), so earlier calls in this turn were never seen.
@@ -500,6 +500,11 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
     with `run_in_background`: its tool_result acknowledges the launch, so a
     non-error result says nothing about the command's exit. `require_result=True`
     also drops a call with no tool_result yet: no result is no evidence.
+
+    `with_output=True` (harmonic-forge#1974) returns each kept call as
+    `(command, output_text)` instead of `(command, model, tool_use_id)`, the
+    text read as `with_receipts` reads it (`_record_result_text`, Code Mode
+    included). The default shape is unchanged for every other caller.
 
     Code Mode (harmonic-forge#1642): a script call is a virtual assistant
     record with model `"<synthetic>"` and a `repl_` tool_use id, answered by a
@@ -570,7 +575,7 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                             result_records.setdefault(tool_use_id, entry)
                             if block.get("is_error"):
                                 errored.add(tool_use_id)
-                            if with_receipts:
+                            if with_receipts or with_output:
                                 # harmonic-forge#1647 A2: an errored call's output
                                 # is read too; `cmd; exit 1` posts and errors.
                                 # harmonic-forge#1719 survivor 5: every duplicate
@@ -644,6 +649,8 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
     calls.reverse()
     kept = [call for call in calls if call[2] not in errored
             and (not require_result or call[2] in answered)]
+    if with_output:
+        kept = [(call[0], results.get(call[2], "")) for call in kept]
     if not with_receipts:
         return kept, truncated
     # harmonic-forge#1647 A2: receipts come from errored calls too. An exit

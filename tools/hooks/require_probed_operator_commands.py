@@ -31,6 +31,17 @@ shell at all.
   authorizers' dry runs, or the close trigger). Any other such line is a
   shell line like any other; its refusal says it goes in its own
   `operator-directive` block and quotes the prompt hook's refusal.
+- **A FORCE line needs its probe (harmonic-forge#1974).** A FORCE line the
+  prompt hook accepts, in either block kind and in a question turn too, is
+  handed over only when a foreground Bash call this turn, not errored, names
+  `preclose_check`/`preclose-check` with `--force-probe` and printed
+  `preclose-check: force-probe: <repo>#<N> <mode>: ... would accept the forced
+  call ...` for the line's own repo, number and mode (`force_probe_problem`).
+  Modes `plain`, `reforge`, `cluster` and `rebase` need one; `route`, `gate`
+  and `ci-outage` release no preclose refusal and need none. The probe's
+  printed line is the receipt: no state file, and the shell text is never
+  parsed. A rebase probe that printed "no FORCE line needed" carries no
+  "would accept" line and does not count. A truncated scan does not refuse.
 - **No prompting `!` line (harmonic-forge#1904).** A line starting with `!`
   runs in the session's shell with no TTY. It is refused, before the probe
   check and on a question turn too, when any `&&` part's first word past
@@ -357,6 +368,104 @@ def directive_problems(texts: list[str], session_id: str | None,
     return problems
 
 
+#: harmonic-forge#1974: the FORCE modes whose forced call `--force-probe` can run.
+#: route, gate and ci-outage release no preclose refusal (`force_grant._AUTHORIZES`).
+PROBED_FORCE_MODES = ("plain", "reforge", "cluster", "rebase")
+_PROBE_FLAGS = {"plain": "--complete --force", "reforge": "--complete --force --reforge",
+                "cluster": "--cluster-verdict --force", "rebase": "--rebase-verdict"}
+_PROBE_OK = "would accept the forced call"
+
+
+def force_line(body: str) -> tuple[str | None, int, str] | None:
+    """`(repo, number, mode)` for a FORCE line whose mode needs a probe, else
+    None (not a FORCE line, a mode with no probe, or a parse the directive
+    check owns). `repo` is None when the key's letter resolves to no repo. The
+    parse is the prompt hook's own: `_FORCE_RE`, `_force_mode`,
+    `parse_repo_prefixes` (harmonic-forge#1974); nothing is re-implemented."""
+    import expand_lane_shorthand as shorthand  # noqa: PLC0415
+
+    match = shorthand._FORCE_RE.match(body)
+    if match is None:
+        return None
+    parsed = shorthand._force_mode(match.group(2).split())
+    if isinstance(parsed, str) or parsed[0] not in PROBED_FORCE_MODES:
+        return None
+    key = match.group(1)
+    prefixes = shorthand.parse_repo_prefixes(shorthand.DOC_PATH.read_text())
+    repo = shorthand.STRIP_MARKDOWN.sub("", prefixes.get(key[0].upper(), ("", ""))[0]).strip()
+    return (repo if "/" in repo else None), int(key[1:]), parsed[0]
+
+
+def force_probe_problem(body: str, calls: list[tuple[str, str]]) -> str | None:
+    """Why no probe in `calls` (`(command, output)` of this turn's foreground,
+    non-errored Bash calls) covers the FORCE line `body`, or None."""
+    try:
+        parsed = force_line(body)
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # noqa: BLE001 - fail closed, SystemExit included
+        return f"the FORCE parse could not load ({type(exc).__name__}) (harmonic-forge#1974)"
+    if parsed is None:
+        return None
+    repo, number, mode = parsed
+    if repo is None:
+        return "its key's repo prefix resolves to no repo, so no probe can match (harmonic-forge#1974)"
+    wanted = f"preclose-check: force-probe: {repo}#{number} {mode}:"
+    for command, output in calls:
+        if "--force-probe" not in command or not re.search(r"preclose[_-]check", command):
+            continue
+        if any(ln.startswith(wanted) and _PROBE_OK in ln for ln in (output or "").splitlines()):
+            return None
+    return (f"no foreground, non-errored Bash call this turn ran `preclose_check.py --repo {repo} "
+            f"--issue {number} {_PROBE_FLAGS[mode]} --force-probe` and printed `{wanted} ... "
+            f"{_PROBE_OK}`; run the forced call with --force-probe before handing over this "
+            "line (R-0418, harmonic-forge#1974)")
+
+
+class _ForceProbes:
+    """This turn's probe calls, scanned once and only when a FORCE line needs
+    them. A truncated scan never refuses (a partial view is not absence)."""
+
+    def __init__(self, transcript: str, given: list[tuple[str, str]] | None):
+        self.transcript, self._calls, self._truncated = transcript, given, False
+
+    def problem(self, body: str) -> str | None:
+        try:
+            needs = force_line(body) is not None
+        except KeyboardInterrupt:
+            raise
+        except BaseException:  # noqa: BLE001 - force_probe_problem fails closed below
+            needs = True
+        if not needs:
+            return None
+        if self._calls is None:
+            self._calls, self._truncated = scan_turn(
+                self.transcript, drop_background=True, require_result=True, with_output=True)[:2]
+        return None if self._truncated else force_probe_problem(body, self._calls)
+
+
+def force_probe_problems(texts: list[str], session_id: str | None, lane: str | None,
+                         probes: "_ForceProbes") -> list[str]:
+    """A FORCE line, in an `operator-directive` block or an `operator-commands`
+    line, of any of the turn's texts, that the prompt hook accepts as typed but
+    no probe covers (harmonic-forge#1974)."""
+    problems, parse = [], _Directives(session_id, lane)
+    for text in texts:
+        bodies = list(directive_blocks(text)[0])
+        for body in blocks(text):
+            bodies += [raw for raw, line in raw_lines_of(body)
+                       if shape_problem(line) is None and len(segments(line)[0]) == 1]
+        for body in bodies:
+            # Only a FORCE line the prompt hook accepts as typed: any other is
+            # refused already, by the directive check or as a shell line.
+            if not body.startswith("FORCE") or parse.problem(body) is not None:
+                continue
+            why = probes.problem(body)
+            if why:
+                problems.append(f"  - `{body}`: {why}")
+    return list(dict.fromkeys(problems))
+
+
 def _code_spans(line: str) -> list[str]:
     """The inline code spans on one line, CommonMark style (harmonic-forge#1904,
     operator Q6): a run of n backticks opens, the next run of exactly n closes,
@@ -582,7 +691,9 @@ class _Directives:
             return f"the directive check failed ({type(exc).__name__})"
 
 
-def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
+def decide(payload: dict,
+           probes: list[tuple[str, str]] | None = None) -> tuple[str, str]:
+    """`probes` is the test hook: this turn's `(command, output)` probe calls."""
     transcript = payload.get("transcript_path") or ""
     if not transcript:
         return "allow", ""
@@ -592,6 +703,11 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
     text = texts[-1] if texts else ""
     directives = directive_problems(texts, payload.get("session_id"),
                                     os.environ.get("LANE"))
+    # harmonic-forge#1974: a FORCE line handed over needs its --force-probe, in
+    # either block kind, in any of the turn's texts, a question turn included.
+    directives += force_probe_problems(
+        texts, payload.get("session_id"), os.environ.get("LANE"),
+        _ForceProbes(transcript, probes))
     # harmonic-forge#1904: before the early returns, so prose is checked too.
     # Only this turn's main-thread final text: a textless turn is not scanned.
     repeats = batch_repeat_problems(texts[-1] if texts else "")
@@ -622,8 +738,8 @@ def decide(payload: dict, probes: list[str] | None = None) -> tuple[str, str]:
     if probes is None and complete:
         calls, truncated = scan_turn(transcript, drop_background=True, require_result=True)[:2]
         complete = not truncated  # a partial view is not absence
-        probes = [call[0] for call in calls]
-    probe_set = {p.strip() for p in probes or []}
+        probes = [(call[0], "") for call in calls]
+    probe_set = {p.strip() for p, _output in probes or []}
     problems = []
     parse = _Directives(payload.get("session_id"), os.environ.get("LANE"))
     for raw, line in raw_lines_of(declared[0]):

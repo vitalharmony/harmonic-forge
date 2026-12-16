@@ -27,7 +27,8 @@ class Transcript:
         self.entries = [{"type": "user", "message": {"content": "go"}}]
         self.n = 0
 
-    def bash(self, command: str, error: bool = False, background: bool = False) -> "Transcript":
+    def bash(self, command: str, error: bool = False, background: bool = False,
+             output: str = "ok") -> "Transcript":
         self.n += 1
         tid = f"t{self.n}"
         call = {"command": command}
@@ -36,7 +37,7 @@ class Transcript:
         self.entries.append({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "id": tid, "name": "Bash", "input": call}]}})
         self.entries.append({"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": tid, "is_error": error, "content": "ok"}]}})
+            {"type": "tool_result", "tool_use_id": tid, "is_error": error, "content": output}]}})
         return self
 
     def say(self, text: str) -> str:
@@ -47,6 +48,12 @@ class Transcript:
     def write(self) -> str:
         self.path.write_text("\n".join(json.dumps(e) for e in self.entries) + "\n")
         return str(self.path)
+
+
+def probe_line(number: int, mode: str, repo: str = "vitalharmony/harmonic-forge") -> str:
+    return (f"preclose-check: force-probe: {repo}#{number} {mode}: would consume the FORCE "
+            f"{mode} grant here; preclose_check would accept the forced call, and its binding "
+            "to this head was checked")
 
 
 def block(*cmds: str) -> str:
@@ -362,9 +369,13 @@ class DirectiveStores(unittest.TestCase):
     def files(self, root: Path | None = None) -> list[Path]:
         return sorted(p for p in (root or self.root).rglob("*") if p.is_file())
 
-    def decide(self, text: str):
+    def decide(self, text: str, probed: bool = True):
+        """`probed` supplies a matching `--force-probe` for every F1166 FORCE
+        mode (harmonic-forge#1974); the grant tests are about the directive parse."""
+        calls = [("preclose_check.py --force-probe", probe_line(1166, mode))
+                 for mode in hook.PROBED_FORCE_MODES] if probed else []
         return hook.decide({"transcript_path": Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
-                            .say(text), "session_id": SESSION})
+                            .say(text), "session_id": SESSION}, probes=calls)
 
 
 ALLOWED = ("FORCE F1166: both passes clean",
@@ -1082,6 +1093,115 @@ class GrantWritesDryRun(unittest.TestCase):
         self.assertIsInstance(refused, shorthand.DryRun)
         self.assertFalse(refused.ok)
         self.assertIn("no repo prefix", refused.receipt)
+
+
+class ForceNeedsProbe(DirectiveStores):
+    """harmonic-forge#1974: a FORCE line is handed over only after a matching
+    `--force-probe` ran this turn. Each case builds a real transcript."""
+
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+    PROBE = "python3 tools/gh/preclose_check.py --repo vitalharmony/harmonic-forge --issue 1166 --force-probe"
+
+    def run_turn(self, text: str, *calls: dict):
+        transcript = Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
+        for call in calls:
+            transcript.bash(self.PROBE, **call)
+        return hook.decide({"transcript_path": transcript.say(text), "session_id": SESSION})
+
+    def forms(self, line: str):
+        return {"directive": with_actions(directive(line)),
+                "commands": with_actions(commands=line),
+                "question": with_actions(directive(line)) + "\nWhich do you want?\n"}
+
+    def test_no_probe_is_refused_in_each_block_kind(self):
+        for kind, text in self.forms("FORCE F1166: both passes clean").items():
+            with self.subTest(kind=kind):
+                verdict, reason = self.run_turn(text)
+                self.assertEqual(verdict, "block")
+                self.assertIn("--force-probe", reason)
+                self.assertIn("vitalharmony/harmonic-forge --issue 1166", reason)
+
+    def test_a_matching_probe_allows(self):
+        for kind, text in self.forms("FORCE F1166: both passes clean").items():
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    self.run_turn(text, {"output": probe_line(1166, "plain")}), ("allow", ""))
+
+    def test_a_probe_that_does_not_match_is_refused(self):
+        text = with_actions(directive("FORCE F1166: both passes clean"))
+        for name, call in {
+                "errored": {"output": probe_line(1166, "plain"), "error": True},
+                "background": {"output": probe_line(1166, "plain"), "background": True},
+                "other issue": {"output": probe_line(1164, "plain")},
+                "other repo": {"output": probe_line(1166, "plain", "vitalharmony/hrse")},
+                "reforge mode": {"output": probe_line(1166, "reforge")},
+                "cluster mode": {"output": probe_line(1166, "cluster")},
+                "no accept line": {"output": "preclose-check: force-probe: "
+                                   "vitalharmony/harmonic-forge#1166 plain: refused"},
+        }.items():
+            with self.subTest(probe=name):
+                self.assertEqual(self.run_turn(text, call)[0], "block")
+
+    def test_each_mode_needs_its_own_probe(self):
+        for line, mode in ((f"FORCE F1166 reforge {self.SHA[:12]}: new approach", "reforge"),
+                           ("FORCE F1166 cluster: one cluster", "cluster")):
+            text = with_actions(directive(line))
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_turn(text, {"output": probe_line(1166, "plain")})[0],
+                                 "block")
+                self.assertEqual(self.run_turn(text, {"output": probe_line(1166, mode)}),
+                                 ("allow", ""))
+
+    def test_a_rebase_line_needs_an_accepting_probe(self):
+        text = with_actions(directive(f"FORCE F1166 rebase {self.SHA}: hand-resolved"))
+        no_need = "preclose-check: force-probe: vitalharmony/harmonic-forge#1166 rebase: " \
+                  "no FORCE line needed"
+        self.assertEqual(self.run_turn(text, {"output": no_need})[0], "block")
+        self.assertEqual(self.run_turn(text, {"output": probe_line(1166, "rebase")}),
+                         ("allow", ""))
+
+    def test_modes_with_no_probe_behave_as_before(self):
+        for line in (f"FORCE F1166 route {self.SHA}: merge it",
+                     f"FORCE F1166 gate {GATE_ID}: stale receipt"):
+            with self.subTest(line=line):
+                self.assertEqual(self.run_turn(with_actions(directive(line))), ("allow", ""))
+
+    def test_other_directives_are_unchanged(self):
+        for line in ("PARK H2621", "SCAN H open-issues: tune-up", "UI H2615: nav", "close F1639"):
+            with self.subTest(line=line):
+                self.assertEqual(self.run_turn(with_actions(directive(line))), ("allow", ""))
+
+    def test_an_earlier_text_of_the_turn_is_checked(self):
+        transcript = Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
+        transcript.entries.append({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": with_actions(directive("FORCE F1166: x"))}]}})
+        verdict, _reason = hook.decide({"transcript_path": transcript.say("·"),
+                                        "session_id": SESSION})
+        self.assertEqual(verdict, "block")
+
+    def test_a_turn_without_a_force_line_never_reads_output(self):
+        with mock.patch.object(hook, "scan_turn", wraps=hook.scan_turn) as scan:
+            self.run_turn(with_actions(directive("PARK H2621")))
+        for call in scan.call_args_list:
+            self.assertFalse(call.kwargs.get("with_output"))
+
+    def test_a_truncated_scan_does_not_refuse(self):
+        with mock.patch.object(hook, "scan_turn", return_value=([], True)):
+            self.assertEqual(self.run_turn(with_actions(directive("FORCE F1166: x"))),
+                             ("allow", ""))
+
+
+class ScanTurnWithOutput(unittest.TestCase):
+    def test_with_output_returns_command_and_result_text_only_for_kept_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            transcript = Transcript(Path(tmp))
+            transcript.bash("a", output="out-a").bash("b", error=True, output="out-b")
+            transcript.bash("c", background=True, output="out-c")
+            path = transcript.say("done")
+            self.assertEqual(backstop.scan_turn(path, drop_background=True, require_result=True,
+                                                with_output=True)[0], [("a", "out-a")])
+            self.assertEqual(backstop.scan_turn(path, drop_background=True,
+                                                require_result=True)[0][0][0], "a")
 
 
 if __name__ == "__main__":
