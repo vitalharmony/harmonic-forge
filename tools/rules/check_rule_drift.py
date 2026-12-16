@@ -330,7 +330,7 @@ def main() -> int:
     parser.add_argument("--glob", action="append", dest="globs", metavar="PATTERN",
                         help="annotated-file glob, relative to --root; repeatable. "
                              "Defaults to this repo's own corpus. HRSE2's pass supplies "
-                             "its own (`.claude/rules/*.md`, `.windsurfrules`, ...) because "
+                             "its own (`.claude/rules/*.md`, `CLAUDE.md`, ...) because "
                              "its corpus lives at different paths, NOT because it is a "
                              "different kind of corpus.")
     parser.add_argument("--next-id", action="store_true",

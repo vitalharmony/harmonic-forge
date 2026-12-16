@@ -52,7 +52,7 @@ class Scope(unittest.TestCase):
             "`tools/hooks/x.py:42`": ["tools/hooks/x.py"],
             "`tools/hooks/x.py:42-60`": ["tools/hooks/x.py"],
             "`tools/hooks/Makefile`": ["tools/hooks/Makefile"],
-            "`.windsurfrules`": [".windsurfrules"],
+            "`.gitignore`": [".gitignore"],
             "`backend/`": ["backend/"],
         }
         for body, expected in cases.items():

@@ -67,13 +67,12 @@ class MembershipTests(SurfaceTestBase):
         self.assertEqual(cats["project CLAUDE.md"], ["CLAUDE.md"])
         self.assertEqual(cats["unscoped rule"], ["unscoped.md"])
 
-    def test_windsurfrules_is_not_counted(self) -> None:
-        """It is named as canonical in HRSE2's CLAUDE.md but the harness does
-        not inject it — measured, not assumed. At 16 KB it was 18% of the
-        reported total and the third item the over-budget report told the
-        operator to cut, for zero actual saving."""
+    def test_an_unimported_root_dotfile_is_not_counted(self) -> None:
+        """A root dotfile the harness does not inject adds nothing to the
+        surface, however large: only named and imported files count. Being
+        present in the repo is not the same as being loaded."""
         self.write("CLAUDE.md", "project\n")
-        self.write(".windsurfrules", "x" * 5000)
+        self.write(".editorconfig", "x" * 5000)
         self.assertNotIn("rules file", self.categories())
         self.assertEqual(sum(s for _c, _p, s in cb.surface(self.repo)), 8)
 

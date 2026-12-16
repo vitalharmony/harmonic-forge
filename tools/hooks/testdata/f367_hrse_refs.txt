@@ -81,7 +81,7 @@ lane2/hrse-1099-cutover
 docs/reconcile-priorities-2026-08-21-pm
 feat/1166-remediate-false-anchors
 fix/1158-name-match-attendee-guard
-tooling/1177-windsurfrules-dangling-paths
+tooling/1177-rules-dangling-paths
 tooling/1149-fix-branch-hygiene-rule
 docs/reconcile-priorities-2026-08-21
 tooling/remove-devin-surface

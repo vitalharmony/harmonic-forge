@@ -211,7 +211,7 @@ PYEOF
 """
 
 [tasks.context-budget]
-description = "Measure a repo's always-loaded context surface — user + project CLAUDE.md and their @-imports, unscoped .claude/rules/, the memory index (harmonic-forge#497). Measured, not assumed: .windsurfrules is NOT counted (the harness does not inject it) and `globs:` does NOT scope a rule file (those ARE injected at start). Only appliesTo:/paths:/scope: suppress injection. Report-only unless --gate. Token figures are bytes/4 estimates and must never be quoted as counts."
+description = "Measure a repo's always-loaded context surface — user + project CLAUDE.md and their @-imports, unscoped .claude/rules/, the memory index (harmonic-forge#497). Measured, not assumed: `globs:` does NOT scope a rule file (those ARE injected at start). Only appliesTo:/paths:/scope: suppress injection. Report-only unless --gate. Token figures are bytes/4 estimates and must never be quoted as counts."
 usage = '''
 flag "--repo <repo>" help="Measure this repo's surface (default: cwd)."
 flag "--budget <budget>" help="Byte ceiling (default 60000)."

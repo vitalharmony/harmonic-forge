@@ -348,7 +348,7 @@ location — not done yet since it's only ever covered two repos so far.
 - [x] Write all `rules/` files
 - [x] Write both `templates/` files
 - [x] Implement `sync_rules.py`
-- [x] Migrate HRSE2 `.windsurfrules` and `CLAUDE.md` to local-override pattern
+- [x] Migrate HRSE2's local rules and `CLAUDE.md` to the local-override pattern
 - [ ] Add `sync_rules.py` step to HRSE2 `setup/first_time_setup.md`
 - [x] Write Kyle-specific and Greg-specific onboarding addenda (Greg's stays
       a placeholder pending the still-TBD registry entries above)
