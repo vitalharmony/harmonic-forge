@@ -1643,10 +1643,16 @@ def main() -> int:
         parser.error(f"--parked-with-handoff applies only to a parking milestone "
                      f"(a future release); {args.milestone or '(none)'!r} is not one "
                      f"on {args.repo} (harmonic-forge#1749).")
-    if parked and args.milestone == "Later":
-        parser.error("--parked-with-handoff refuses 'Later': a handoff leaves a "
-                     "waiting-on entry, which a Later issue never has (R-0404). "
-                     "Use the deferral pair (harmonic-forge#1749).")
+    # Test the property, not one title (F1749 preclose pass 1): the belt only
+    # ever activates a numbered release, so any other title (`Later`, `Icebox`)
+    # would hold the handoff forever.
+    from release_milestone import is_release_title  # noqa: PLC0415
+    if parked and not is_release_title(args.milestone or ""):
+        parser.error(f"--parked-with-handoff refuses {args.milestone!r}: it is not a "
+                     "numbered release, so the belt never activates it and the "
+                     "handoff would wait forever (a Later issue never has a "
+                     "waiting-on entry, R-0404). Use the deferral pair "
+                     "(harmonic-forge#1749).")
     if parked and not repo_filters_milestones(args.repo):
         parser.error(f"--parked-with-handoff: {args.repo}'s projects.toml entry has no "
                      "active_milestones, so the belt would queue the handoff at once "

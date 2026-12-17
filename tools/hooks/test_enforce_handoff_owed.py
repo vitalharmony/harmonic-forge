@@ -696,7 +696,7 @@ class ParkedHandoffRouteText(_TempStore):
                                    "reason": "it's 3.4 work"})
         reason = self.block_reason("s-park")
         self.assertIn("--kind handoff", reason)
-        self.assertIn("--milestone-ack 'it'\"'\"'s 3.4 work'", reason)
+        self.assertIn("--milestone-ack='it'\"'\"'s 3.4 work'", reason)
         self.assertIn("parked-with-handoff", reason)
         self.assertNotIn("--defer-existing 79", reason)
         self.assertIn("Route 2 below does not apply", reason)

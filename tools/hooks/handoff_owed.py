@@ -361,7 +361,9 @@ def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
     if isinstance(route, dict) and route.get("kind") == "parked-handoff":
         import shlex  # noqa: PLC0415
         # harmonic-forge#1749: the filing's one reason is the handoff's R-0404 ack.
-        command += f" --milestone-ack {shlex.quote(str(route.get('reason') or '<reason>'))}"
+        # One `--opt=value` token: a reason that starts with "-" must not be
+        # read by l1-post's argparse as an option (F1749 preclose pass 1).
+        command += f" --milestone-ack={shlex.quote(str(route.get('reason') or '<reason>'))}"
     return command
 
 

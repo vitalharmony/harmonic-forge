@@ -2856,7 +2856,7 @@ class TestParkedWithHandoff(unittest.TestCase):
         discharge.assert_not_called()
         self.assertEqual(record.call_args.kwargs["route"],
                          {"kind": "parked-handoff", "milestone": "0.5", "reason": "r"})
-        self.assertIn("--milestone-ack r", out)
+        self.assertIn("--milestone-ack=r", out)
 
     def test_b_body_ends_with_the_parked_line(self):
         _, created, *_ = self._main(self.PARK)
@@ -2881,7 +2881,19 @@ class TestParkedWithHandoff(unittest.TestCase):
 
     def test_c_later_is_refused(self):
         out = self._refused(["--title", "t", "--milestone", "Later", "--parked-with-handoff", "r"])
-        self.assertIn("'Later'", out)
+        self.assertIn("refuses 'Later': it is not a numbered release", out)
+
+    def test_c_a_non_release_title_is_refused(self):
+        # F1749 preclose pass 1: the property, not the one title `Later`.
+        out = self._refused(["--title", "t", "--milestone", "Icebox",
+                             "--parked-with-handoff", "r"],
+                            milestones={**PARKING_MILESTONES, "Icebox": 99})
+        self.assertIn("refuses 'Icebox': it is not a numbered release", out)
+
+    def test_c_a_repo_with_no_milestones_is_refused(self):
+        # F1749 preclose pass 1: AC4's no-milestones refusal had no test.
+        out = self._refused(self.PARK, milestones={})
+        self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
 
     def test_c_a_repo_whose_belt_does_not_filter_milestones_is_refused(self):
         out = self._refused(self.PARK, filters=False)

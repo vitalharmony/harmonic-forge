@@ -70,7 +70,21 @@ class ParkedHandoffDischargeCommand(unittest.TestCase):
         command = handoff_owed.discharge_command(
             "o/r", 7, {"kind": "parked-handoff", "milestone": "3.4", "reason": "it's 3.4"})
         self.assertIn("--kind handoff", command)
-        self.assertTrue(command.endswith("--milestone-ack 'it'\"'\"'s 3.4'"), command)
+        self.assertTrue(command.endswith("--milestone-ack='it'\"'\"'s 3.4'"), command)
+
+    def test_a_dash_leading_reason_parses_as_the_ack(self):
+        # F1749 preclose pass 1: a reason starting with "-" must reach
+        # --milestone-ack as its value, not be read as an option by argparse.
+        import argparse
+        import shlex
+        command = handoff_owed.discharge_command(
+            "o/r", 7, {"kind": "parked-handoff", "milestone": "3.4", "reason": "--after-3.3"})
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--milestone-ack")
+        tokens = shlex.split(command)
+        # l1-post's own argv: what `mise run l1-post --` hands it.
+        args, _ = parser.parse_known_args(tokens[tokens.index("--") + 1:])
+        self.assertEqual(args.milestone_ack, "--after-3.3")
 
     def test_other_routes_carry_no_ack(self):
         self.assertNotIn("--milestone-ack", handoff_owed.discharge_command("o/r", 7, None))
