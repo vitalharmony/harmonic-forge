@@ -891,7 +891,8 @@ def _fetch_project_context(project_owner: str, project_number: str) -> dict | No
         return None
 
     fields_result = _run_board(
-        ["gh", "project", "field-list", project_number, "--owner", project_owner, "--format", "json"],
+        ["gh", "project", "field-list", project_number, "--owner", project_owner, "--format", "json",
+         "--limit", str(FILING_FIELD_LIST_LIMIT)],
         check=False,
     )
     if fields_result.returncode != 0:
@@ -964,9 +965,14 @@ def filing_board_field_errors(owner: str, number: str,
         return unread(f"{len(fields)} fields, the read limit")
     errors: list[str] = []
     for flag, name in FILING_REQUIRED_FIELDS:
-        if name not in names:
-            continue
         value = values.get(flag)
+        if name not in names:
+            # Not required here, but a value given for it cannot be written
+            # after creation either (preclose pass 1), so it refuses now.
+            if value is not None:
+                errors.append(f"--{flag}: board {board} defines no {name!r} field; "
+                              f"drop --{flag}")
+            continue
         if value is None:
             field = next(f for f in fields if str(f.get("name")) == name)
             options = sorted(str(o.get("name", "")) for o in (field.get("options") or []))

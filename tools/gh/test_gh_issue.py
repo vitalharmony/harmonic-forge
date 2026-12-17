@@ -2736,6 +2736,21 @@ class TestFilingBoardFields(unittest.TestCase):
         code, created, _, _, _ = self._main([], _field_list("Status"))
         created.assert_called_once()
 
+    def test_c_an_explicit_value_for_an_undefined_field_refuses(self):
+        code, created, _, _, err = self._main(
+            ["--tier", "fast", "--theme", "Tooling"], _field_list("Tier"))
+        self.assertEqual(code, 2)
+        created.assert_not_called()
+        self.assertIn("defines no 'Theme' field", err)
+
+    def test_post_create_field_read_uses_the_same_limit(self):
+        with patch("gh_issue._run_board",
+                   side_effect=[_completed('{"id": "P"}'), _completed('{"fields": []}')]) as run_board, \
+             contextlib.redirect_stderr(io.StringIO()):
+            gh_issue._fetch_project_context("o", "3")
+        reads = [c.args[0] for c in run_board.call_args_list if "field-list" in c.args[0]]
+        self.assertEqual(reads[0][-2:], ["--limit", str(gh_issue.FILING_FIELD_LIST_LIMIT)])
+
     def test_c_an_unresolved_board_is_not_gated(self):
         with patch("gh_issue.resolve_board_for_repo", side_effect=SystemExit("unmapped")), \
              patch("gh_issue._run_board") as run_board, \
