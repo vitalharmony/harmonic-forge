@@ -62,9 +62,6 @@ class DischargeReportsAFailedWrite(unittest.TestCase):
         self.assertEqual(handoff_owed.outstanding("s1"), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ParkedHandoffDischargeCommand(unittest.TestCase):
     """harmonic-forge#1749 AC2: the parked route carries its reason, shell-quoted."""
@@ -77,3 +74,7 @@ class ParkedHandoffDischargeCommand(unittest.TestCase):
 
     def test_other_routes_carry_no_ack(self):
         self.assertNotIn("--milestone-ack", handoff_owed.discharge_command("o/r", 7, None))
+
+
+if __name__ == "__main__":
+    unittest.main()

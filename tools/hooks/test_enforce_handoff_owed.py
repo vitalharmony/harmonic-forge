@@ -685,9 +685,6 @@ def _stdin(payload: dict):
     return io.StringIO(json.dumps(payload))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ParkedHandoffRouteText(_TempStore):
     """harmonic-forge#1749 AC2: a parked-with-handoff entry names the handoff
@@ -703,3 +700,7 @@ class ParkedHandoffRouteText(_TempStore):
         self.assertIn("parked-with-handoff", reason)
         self.assertNotIn("--defer-existing 79", reason)
         self.assertIn("Route 2 below does not apply", reason)
+
+
+if __name__ == "__main__":
+    unittest.main()
