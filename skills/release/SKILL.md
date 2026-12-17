@@ -91,9 +91,14 @@ in this skill.
    step 1 cleaned) and exits 2 from any other checkout or worktree.
 9. **Commit:** `git add release-notes/v0.y.0.md README.md docs/ROADMAP.md`,
    then `git commit` on `release/0.y.0`.
-10. **HOLD: push.** Ask the operator. Then `git push -u origin release/0.y.0`
-   and open the PR with no closing keyword in the body:
-   `gh api repos/vitalharmony/harmonic-forge/pulls -f title="Release v0.y.0" -f head=release/0.y.0 -f base=main -f body=<body> --jq .number`.
+10. **HOLD: push.** Ask the operator, and ask in the same hold for the number
+   `<r>` of the release's tracking issue: an existing issue the operator names,
+   never a `tooling-exception` one, never filed or closed by this skill. The
+   merge gate denies a PR from a non-bot author whose branch and title name no
+   issue (harmonic-forge#1436), and `release/0.y.0` names none, so the title
+   must. Then `git push -u origin release/0.y.0` and open the PR with no
+   closing keyword in the body:
+   `gh api repos/vitalharmony/harmonic-forge/pulls -f title="Release v0.y.0 (harmonic-forge#<r>)" -f head=release/0.y.0 -f base=main -f body=<body> --jq .number`.
    Keep the printed number as `<pr>`; it is not the milestone number `<n>`.
 11. **CI:** wait in the background for the PR's runs on its full
     40-character head SHA (the endpoint does not match an abbreviated one),

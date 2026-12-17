@@ -86,7 +86,9 @@ The merge gate ties a PR to its issue by the branch name, else the PR
 title's `(<repo-name>#<N>)` suffix, and denies a non-bot PR that names
 neither (harmonic-forge#1436); a title naming the PR's own number names
 no issue. A bot-authored PR (`author.is_bot` with a login) and an
-unreadable PR merge ungated, as before. Residual: an author can title an
+unreadable PR merge ungated, as before. The release PR names its tracking
+issue in its title (skills/release/SKILL.md step 10), the one issue-less PR
+kind the repo's own workflows open (sticky-wicket PATCH, operator ruling). Residual: an author can title an
 off-convention PR after a non-Tooling-Exception issue, the same trust the
 branch name already carries; `is_bot` trusts GitHub's account type.
 
