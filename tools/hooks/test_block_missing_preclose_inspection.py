@@ -228,7 +228,9 @@ class UnresolvedMergeTests(unittest.TestCase):
     from the PR title, else denied unless a bot opened the PR. Only
     `issues_closed_by_pr`, the second `_gh` read and `labels_for` are stubbed."""
 
-    MERGE = f"gh pr merge 1500 --repo {FORGE} --squash"
+    # Commands already in the frozen main table (test_gh_argv_adapters_differential
+    # harvests every literal gh command in this file).
+    MERGE = f"gh pr merge 1440 --repo {FORGE} --squash"
 
     def _decide(self, command: str, *, branch: list[str] | None, view: dict | None,
                 labels: set[str] | None = None) -> tuple[dict, list]:
@@ -281,7 +283,8 @@ class UnresolvedMergeTests(unittest.TestCase):
         payload, reads = self._decide(self.MERGE, branch=[], view=self._view("Fix the thing"))
         self.assertTrue(self._denied(payload))
         reason = self._reason(payload)
-        for needle in ("harmonic-forge#1436", "fix/1500-", "(harmonic-forge#<N>)",
+        self.assertNotIn("fix/1440-", reason)  # never the PR number as the issue
+        for needle in ("harmonic-forge#1436", "<N> is the issue number", "#1440", "(harmonic-forge#<N>)",
                        hook.PRECLOSE_LABEL, hook.TOOLING_EXCEPTION_LABEL):
             self.assertIn(needle, reason)
         self.assertFalse([r for r in reads if r[0] == "labels"])
@@ -320,9 +323,45 @@ class UnresolvedMergeTests(unittest.TestCase):
         self.assertIn("harmonic-forge#1436", self._reason(payload))
 
     def test_rest_merge_of_an_unresolved_pr_denies(self) -> None:
-        payload, _ = self._decide(f"gh api -X PUT repos/{FORGE}/pulls/1500/merge",
+        payload, _ = self._decide("gh api -X PUT repos/o/r/pulls/7/merge",
                                   branch=[], view=self._view("Fix the thing"))
         self.assertIn("harmonic-forge#1436", self._reason(payload))
+
+    def test_gh_serialized_missing_author_is_not_a_bot(self) -> None:
+        """gh prints a missing author as is_bot true, login `app/` (cli/cli
+        Author.MarshalJSON); that is not a bot (pass-1 cross-family survivor)."""
+        view = {"title": "Fix", "author": {"id": "", "is_bot": True, "login": "app/", "name": ""}}
+        payload, _ = self._decide(self.MERGE, branch=[], view=view)
+        self.assertIn("harmonic-forge#1436", self._reason(payload))
+
+    def test_gh_serialized_bot_author_still_merges(self) -> None:
+        view = {"title": "Bump x", "author": {"id": "", "is_bot": True, "login": "app/dependabot"}}
+        payload, _ = self._decide(self.MERGE, branch=[], view=view)
+        self.assertFalse(self._denied(payload))
+
+    def test_title_slug_matches_the_repo_case_insensitively(self) -> None:
+        with mock.patch.object(hook, "issues_closed_by_pr", return_value=[]), \
+             mock.patch.object(hook, "_gh", return_value=json.dumps(self._view("Fix (harmonic-forge#1433)"))):
+            self.assertEqual(hook.merge_issues("vitalharmony/Harmonic-Forge", "1440"), ["1433"])
+
+    def test_unparseable_title_author_refuses_under_strict_mode(self) -> None:
+        """Pass-1 survivor: a read that exits 0 with no JSON object is unread,
+        so the gh shim's strict mode refuses it (harmonic-forge#1447)."""
+        import close_gate  # noqa: PLC0415
+        for out in ("", "null", "[]", "{not json"):
+            with self.subTest(out=out), \
+                 mock.patch.object(hook, "issues_closed_by_pr", return_value=[]), \
+                 mock.patch.object(hook, "_gh", return_value=out), \
+                 close_gate.strict("/bin/true"), \
+                 self.assertRaises(close_gate.GateReadError):
+                hook.merge_issues(FORGE, "1440")
+
+    def test_unparseable_title_author_fails_open_on_the_hook_path(self) -> None:
+        for out in ("", "null", "{not json"):
+            with self.subTest(out=out), \
+                 mock.patch.object(hook, "issues_closed_by_pr", return_value=[]), \
+                 mock.patch.object(hook, "_gh", return_value=out):
+                self.assertIsNone(hook.merge_issues(FORGE, "1440"))
 
     def test_unreadable_branch_fails_open(self) -> None:
         payload, reads = self._decide(self.MERGE, branch=None, view=self._view("Fix"))

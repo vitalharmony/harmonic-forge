@@ -605,11 +605,15 @@ def merge_issues(repo: str, pr: str) -> list[str] | str | None:
 
     The branch name first (`issues_closed_by_pr`, unchanged), else the PR
     title's `(<repo-name>#<N>)` suffix, read only when the slug is this PR's
-    own repo. Neither: `[]` for a bot-authored PR (`author.is_bot`, e.g.
-    dependabot), which merges ungated as before; `UNRESOLVED` for any other
-    PR, a null author included. `None` when a read fails: the merge fails
-    open, as every unreadable PR did before (a gh outage must not block every
-    merge)."""
+    own repo (compared case-insensitively, as GitHub names repos). Neither:
+    `[]` for a bot-authored PR, which merges ungated as before; `UNRESOLVED`
+    for any other PR. A bot is `author.is_bot` true with a login: gh derives
+    `is_bot` from a missing User id and prints a missing author as `is_bot:
+    true`, login `app/` (cli/cli `Author.MarshalJSON`), so that author is
+    not a bot. `None` when a read fails or its output is unparseable: the
+    merge fails open, as every unreadable PR did before (a gh outage must not
+    block every merge), and under the gh shim's strict mode the read refuses
+    (`close_gate.unread`, harmonic-forge#1447)."""
     issues = issues_closed_by_pr(repo, pr)
     if issues is None or issues:
         return issues
@@ -619,14 +623,17 @@ def merge_issues(repo: str, pr: str) -> list[str] | str | None:
     try:
         data = json.loads(out)
     except ValueError:
-        return None
+        data = None
     if not isinstance(data, dict):
-        return None
+        import close_gate  # noqa: PLC0415
+        return close_gate.unread(("pr", "view", pr), "unparseable title,author")
     match = TITLE_ISSUE.search(str(data.get("title") or ""))
-    if match and match.group("slug") == repo.split("/")[-1]:
+    if match and match.group("slug").lower() == repo.split("/")[-1].lower():
         return [match.group("number")]
     author = data.get("author")
-    if isinstance(author, dict) and author.get("is_bot") is True:
+    login = author.get("login") if isinstance(author, dict) else None
+    if (isinstance(author, dict) and author.get("is_bot") is True and isinstance(login, str)
+            and login.removeprefix("app/").strip()):
         return []
     return UNRESOLVED
 
@@ -635,7 +642,8 @@ def _unresolved_message(repo: str, pr: str) -> str:
     return (f"Blocked: PR #{pr} in {repo} names no issue, so this hook cannot check "
             f"its {TOOLING_EXCEPTION_LABEL!r} / {PRECLOSE_LABEL!r} labels "
             f"(harmonic-forge#1436). Name the issue in either place:\n"
-            f"  - the branch: <type>/<N>-<slug>, e.g. fix/{pr}-short-name\n"
+            f"  - the branch: <type>/<N>-<slug>, where <N> is the issue number, "
+            f"never the PR's own (#{pr})\n"
             f"  - the PR title, ending `({repo.split('/')[-1]}#<N>)`\n"
             f"Only a bot-authored PR (e.g. dependabot) merges without one.")
 
