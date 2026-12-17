@@ -28,7 +28,11 @@ _GH_ISSUE_FUNCTIONS = frozenset(k for k, v in vars(gh_issue).items() if inspect.
                                 and v.__module__ == gh_issue.__name__)
 #: harmonic-forge#1680: the real-store test uses the unstubbed `record`.
 _REAL_RECORD = gh_issue.handoff_owed.record
+#: harmonic-forge#1748: the pre-create board-field check is stubbed to "no
+#: errors" for every main()-level test; its own tests use the original.
+_ORIGINAL_FILING_BOARD_FIELD_ERRORS = gh_issue.filing_board_field_errors
 _PATCHERS = (patch("gh_issue.find_prior_owners", return_value=[]),
+             patch("gh_issue.filing_board_field_errors", return_value=[]),
              patch("gh_issue.handoff_owed.record", return_value=True),
              patch("gh_issue._route_at_filing", return_value=None))
 
@@ -2645,3 +2649,165 @@ class ExceptionRecordsDeferralTests(unittest.TestCase):
         span = text[text.index("<!-- R-0352 -->"):text.index("<!-- /R-0352 -->")]
         flat = " ".join(span.replace("**", "").split())
         self.assertIn(" ".join(self.ds.RELEASE_SENTENCE.split()), flat)
+
+
+def _field_list(*names, total=None, extra=0):
+    """A `gh project field-list` payload defining `names` (single-selects with
+    the options below) plus Title and `extra` filler fields."""
+    options = {"Tier": ["fast", "standard", "deep"],
+               "Theme": ["Platform", "Tooling"],
+               "Venture": ["Forge", "HRSE"]}
+    fields = [{"name": "Title"}] + [
+        {"name": n, "options": [{"name": o} for o in options.get(n, [])]} for n in names]
+    fields += [{"name": f"F{i}"} for i in range(extra)]
+    return json.dumps({"fields": fields,
+                       "totalCount": len(fields) if total is None else total})
+
+
+ALL_FIELDS = ["--tier", "fast", "--theme", "Tooling", "--venture", "Forge"]
+
+
+class TestFilingBoardFields(unittest.TestCase):
+    """harmonic-forge#1748: a filing refuses, before the issue exists, a board
+    Tier/Theme/Venture its handoff would later be refused for."""
+
+    def _main(self, argv, payload=None, rc=0, board=("vitalharmony", "3")):
+        reads: list[list[str]] = []
+
+        def run_board(cmd, check=True, owner=None):
+            reads.append(cmd)
+            return _completed(payload if payload is not None else "", returncode=rc)
+
+        with patch.object(sys, "argv", ["gh_issue.py", "--repo", FORGE, "--title", "t",
+                                        "--milestone", "0.3"] + argv), \
+             patch("gh_issue.filing_board_field_errors", _ORIGINAL_FILING_BOARD_FIELD_ERRORS), \
+             patch("gh_issue.fetch_milestones", return_value=FORGE_MILESTONES), \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue.resolve_board_for_repo", return_value=board) as resolve, \
+             patch("gh_issue._run_board", side_effect=run_board), \
+             patch("gh_issue.create_issue", return_value=None) as created, \
+             contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                code = gh_issue.main()
+            except SystemExit as exc:
+                code = exc.code
+        field_reads = [c for c in reads if "field-list" in c]
+        return code, created, field_reads, resolve, err.getvalue()
+
+    def test_a_omitted_theme_and_venture_refuse_naming_every_option(self):
+        code, created, _, _, err = self._main(
+            ["--tier", "fast"], _field_list("Tier", "Theme", "Venture"))
+        self.assertEqual(code, 2)
+        created.assert_not_called()
+        for text in ("--theme is required", "--venture is required",
+                     "Platform", "Tooling", "Forge", "HRSE"):
+            self.assertIn(text, err)
+
+    def test_a_omitted_tier_alone_refuses(self):
+        code, created, _, _, err = self._main(
+            ["--theme", "Tooling", "--venture", "Forge"], _field_list("Tier", "Theme", "Venture"))
+        self.assertEqual(code, 2)
+        created.assert_not_called()
+        self.assertIn("--tier is required", err)
+        self.assertNotIn("--theme is required", err)
+
+    def test_b_invalid_value_refuses_and_lowercase_is_accepted(self):
+        code, created, _, _, err = self._main(
+            ["--tier", "fast", "--theme", "Nope", "--venture", "Forge"],
+            _field_list("Tier", "Theme", "Venture"))
+        self.assertEqual(code, 2)
+        created.assert_not_called()
+        self.assertIn("Theme has no option 'Nope'", err)
+        self.assertIn("Platform, Tooling", err)
+        code, created, _, _, _ = self._main(
+            ["--tier", "fast", "--theme", "tooling", "--venture", "forge"],
+            _field_list("Tier", "Theme", "Venture"))
+        created.assert_called_once()
+
+    def test_b_every_problem_is_reported_in_one_run(self):
+        code, created, _, _, err = self._main(
+            ["--tier", "fast", "--theme", "Nope"], _field_list("Tier", "Theme", "Venture"))
+        self.assertEqual(code, 2)
+        self.assertIn("Theme has no option 'Nope'", err)
+        self.assertIn("--venture is required", err)
+
+    def test_c_a_field_the_board_does_not_define_is_not_required(self):
+        code, created, _, _, _ = self._main([], _field_list("Status"))
+        created.assert_called_once()
+
+    def test_c_an_explicit_value_for_an_undefined_field_refuses(self):
+        code, created, _, _, err = self._main(
+            ["--tier", "fast", "--theme", "Tooling"], _field_list("Tier"))
+        self.assertEqual(code, 2)
+        created.assert_not_called()
+        self.assertIn("defines no 'Theme' field", err)
+
+    def test_post_create_field_read_uses_the_same_limit(self):
+        with patch("gh_issue._run_board",
+                   side_effect=[_completed('{"id": "P"}'), _completed('{"fields": []}')]) as run_board, \
+             contextlib.redirect_stderr(io.StringIO()):
+            gh_issue._fetch_project_context("o", "3")
+        reads = [c.args[0] for c in run_board.call_args_list if "field-list" in c.args[0]]
+        self.assertEqual(reads[0][-2:], ["--limit", str(gh_issue.FILING_FIELD_LIST_LIMIT)])
+
+    def test_c_an_unresolved_board_is_not_gated(self):
+        with patch("gh_issue.resolve_board_for_repo", side_effect=SystemExit("unmapped")), \
+             patch("gh_issue._run_board") as run_board, \
+             patch.object(sys, "argv", ["gh_issue.py", "--repo", FORGE, "--title", "t",
+                                        "--milestone", "0.3"]), \
+             patch("gh_issue.filing_board_field_errors", _ORIGINAL_FILING_BOARD_FIELD_ERRORS), \
+             patch("gh_issue.fetch_milestones", return_value=FORGE_MILESTONES), \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue.create_issue", return_value=None) as created, \
+             contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()):
+            gh_issue.main()
+        self.assertFalse([c for c in run_board.call_args_list if "field-list" in c.args[0]])
+        created.assert_called_once()
+
+    def test_d_every_failed_read_refuses_before_creation(self):
+        cases = {
+            "rc 1": ("", 1),
+            "bad json": ("{not json", 0),
+            "no fields key": (json.dumps({"totalCount": 0}), 0),
+            "empty": (json.dumps({"fields": [], "totalCount": 0}), 0),
+            "short page": (_field_list("Tier", "Theme", "Venture", total=20), 0),
+            "at the limit": (_field_list("Tier", "Theme", "Venture", extra=96), 0),
+        }
+        for label, (payload, rc) in cases.items():
+            with self.subTest(label):
+                code, created, _, _, err = self._main(ALL_FIELDS, payload, rc=rc)
+                self.assertEqual(code, 2)
+                created.assert_not_called()
+                self.assertIn("nothing was filed", err)
+
+    def test_e_filing_fields_equal_the_handoff_gate(self):
+        import l1_post
+        self.assertEqual({name for _, name in gh_issue.FILING_REQUIRED_FIELDS},
+                         set(l1_post.BOARD_FIELDS_REQUIRED))
+        self.assertEqual(gh_issue.FILING_FIELD_LIST_LIMIT, l1_post.FIELD_LIST_LIMIT)
+
+    def test_f_the_override_pair_is_the_board_read(self):
+        code, created, reads, resolve, _ = self._main(
+            ALL_FIELDS + ["--project-owner", "X", "--project-number", "9"],
+            _field_list("Tier", "Theme", "Venture"))
+        created.assert_called_once()
+        self.assertEqual(reads[0][3:6], ["9", "--owner", "X"])
+        resolve.assert_not_called()
+
+    def test_f_defer_existing_makes_no_field_list_read(self):
+        with patch.object(sys, "argv", ["gh_issue.py", "--repo", FORGE,
+                                        "--defer-existing", "7"] + DEFER), \
+             patch("gh_issue.filing_board_field_errors",
+                   wraps=_ORIGINAL_FILING_BOARD_FIELD_ERRORS) as check, \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue._defer_existing", return_value=0):
+            self.assertEqual(gh_issue.main(), 0)
+        check.assert_not_called()
+
+    def test_board_fields_set_shares_the_option_check(self):
+        import board_fields
+        self.assertFalse(hasattr(board_fields, "_option_error"))
+        src = Path(board_fields.__file__).read_text()
+        self.assertIn("gh_issue.board_option_error(", src)

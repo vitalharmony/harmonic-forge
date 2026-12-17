@@ -128,18 +128,6 @@ def find_item(repo: str, issue: int, board_owner: str, board_number: str) -> str
     return None
 
 
-def _option_error(fields: list[dict], name: str, value: str) -> str | None:
-    """Why `value` cannot be written to field `name`, or None. Read from the
-    live field list, never a hardcoded enum (harmonic-forge#300)."""
-    field = next((f for f in fields if f.get("name") == name), None)
-    if field is None:
-        return f"the board defines no {name!r} field"
-    options = [str(o.get("name", "")) for o in (field.get("options") or [])]
-    if value.strip().lower() not in {o.strip().lower() for o in options}:
-        return f"{name} has no option {value!r}. Valid options: {', '.join(sorted(options)) or '(none)'}"
-    return None
-
-
 def _sequence_field(owner: str, number: str) -> str:
     """Sequence's field id on board `owner`#`number`. Raises SequenceRefusal
     when the board has none or it is not a NUMBER field, ItemQueryError when
@@ -238,7 +226,7 @@ def cmd_set(args: argparse.Namespace) -> int:
         return 1
     # Every option is checked before anything is written, so a typo in one
     # flag never leaves the item half-edited.
-    errors = [e for e in (_option_error(ctx["fields"], name, value) for name, value in wanted) if e]
+    errors = [e for e in (gh_issue.board_option_error(ctx["fields"], name, value) for name, value in wanted) if e]
     if errors:
         for error in errors:
             print(f"[board-fields] {error}", file=sys.stderr)

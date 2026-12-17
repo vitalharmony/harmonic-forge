@@ -891,7 +891,8 @@ def _fetch_project_context(project_owner: str, project_number: str) -> dict | No
         return None
 
     fields_result = _run_board(
-        ["gh", "project", "field-list", project_number, "--owner", project_owner, "--format", "json"],
+        ["gh", "project", "field-list", project_number, "--owner", project_owner, "--format", "json",
+         "--limit", str(FILING_FIELD_LIST_LIMIT)],
         check=False,
     )
     if fields_result.returncode != 0:
@@ -904,6 +905,85 @@ def _fetch_project_context(project_owner: str, project_number: str) -> dict | No
         return None
 
     return {"project_id": project_id, "fields": fields}
+
+
+#: harmonic-forge#1748: the board fields a filing must carry wherever the
+#: target board defines them, as (flag, field name). Equal to
+#: `l1_post.BOARD_FIELDS_REQUIRED` (a test asserts it), because the handoff that
+#: must follow the filing (R-0039) is refused without each of them.
+FILING_REQUIRED_FIELDS = (("tier", "Tier"), ("theme", "Theme"), ("venture", "Venture"))
+#: The `gh project field-list` page size, as `l1_post.FIELD_LIST_LIMIT`.
+FILING_FIELD_LIST_LIMIT = 100
+
+
+def board_option_error(fields: list[dict], name: str, value: str) -> str | None:
+    """Why `value` cannot be written to field `name`, or None. Read from the
+    live field list, never a hardcoded enum (harmonic-forge#300). Shared by the
+    pre-create filing check and `board_fields.py set` (harmonic-forge#1748)."""
+    field = next((f for f in fields if f.get("name") == name), None)
+    if field is None:
+        return f"the board defines no {name!r} field"
+    options = [str(o.get("name", "")) for o in (field.get("options") or [])]
+    if value.strip().lower() not in {o.strip().lower() for o in options}:
+        return f"{name} has no option {value!r}. Valid options: {', '.join(sorted(options)) or '(none)'}"
+    return None
+
+
+def filing_board_field_errors(owner: str, number: str,
+                              values: dict[str, str | None]) -> list[str]:
+    """harmonic-forge#1748: every reason this filing's Tier/Theme/Venture would
+    later fail the handoff's board-field gate, read before the issue exists.
+
+    `values` maps each flag in FILING_REQUIRED_FIELDS to its value (None when
+    omitted). A field the board does not define is not required, as in
+    `l1_post.validate_board_fields_set`. A failed field-list read is one error
+    and is never read as "the board defines no fields" (AC4).
+    """
+    board = f"{owner}#{number}"
+    result = _run_board(["gh", "project", "field-list", number, "--owner", owner,
+                         "--format", "json", "--limit", str(FILING_FIELD_LIST_LIMIT)],
+                        check=False, owner=owner)
+
+    def unread(why: str) -> list[str]:
+        return [f"cannot read the field list of board {board} ({why}), so its required "
+                "Tier/Theme/Venture could not be checked; nothing was filed"]
+
+    if result.returncode != 0:
+        return unread((result.stderr or "").strip() or f"exit {result.returncode}")
+    try:
+        payload = json.loads(result.stdout)
+        fields = payload["fields"]
+        names = {str(field["name"]) for field in fields}
+        total = payload.get("totalCount")
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return unread("unexpected response shape")
+    if not names:
+        return unread("empty field list")
+    if total is not None and total != len(fields):
+        return unread(f"{len(fields)} of {total} fields returned")
+    if len(fields) >= FILING_FIELD_LIST_LIMIT:
+        return unread(f"{len(fields)} fields, the read limit")
+    errors: list[str] = []
+    for flag, name in FILING_REQUIRED_FIELDS:
+        value = values.get(flag)
+        if name not in names:
+            # Not required here, but a value given for it cannot be written
+            # after creation either (preclose pass 1), so it refuses now.
+            if value is not None:
+                errors.append(f"--{flag}: board {board} defines no {name!r} field; "
+                              f"drop --{flag}")
+            continue
+        if value is None:
+            field = next(f for f in fields if str(f.get("name")) == name)
+            options = sorted(str(o.get("name", "")) for o in (field.get("options") or []))
+            errors.append(f"--{flag} is required: board {board} defines {name}, and l1_post.py "
+                          f"refuses a handoff without it. Valid options: "
+                          f"{', '.join(options) or '(none)'}")
+            continue
+        problem = board_option_error(fields, name, value)
+        if problem:
+            errors.append(f"--{flag}: {problem}")
+    return errors
 
 
 def _set_single_select(item_id: str, project_id: str, fields: list[dict],
@@ -1268,19 +1348,21 @@ def main() -> int:
     parser.add_argument(
         "--tier", choices=("fast", "standard", "deep"), default=None,
         help="Complexity tier for the board's Tier field (harmonic-forge#257) — "
-             "the model-routing signal, not a forecast. no-op without a board.",
+             "the model-routing signal, not a forecast. REQUIRED wherever the "
+             "board defines Tier, as --theme and --venture are (harmonic-forge#1748).",
     )
     parser.add_argument(
         "--theme", default=None,
         help="Board Theme field (hrse#966) — what capability this issue is "
-             "about. No fixed choice list here: options differ per board "
-             "(harmonic-forge#300) and are read live; an unmatched value "
-             "errors with the real option list from the board.",
+             "about. REQUIRED wherever the board defines Theme (harmonic-forge#1748). "
+             "No fixed choice list here: options differ per board "
+             "(harmonic-forge#300) and are read live before the issue is "
+             "created; an unmatched value refuses with the board's option list.",
     )
     parser.add_argument(
         "--venture", default=None,
         help="Board Venture field (hrse#966) — whose work this is. Same "
-             "live-validated shape as --theme, not hardcoded here.",
+             "required, live-validated shape as --theme, not hardcoded here.",
     )
     parser.add_argument(
         "--handoff-exception", default=None, choices=handoff_owed.EXCEPTIONS,
@@ -1308,8 +1390,7 @@ def main() -> int:
         help="Milestone title, e.g. '2.7' — release membership (harmonic-forge#283). "
              "REQUIRED for a repo that uses milestones; ignored where none exist. "
              "Use 'Later' for real work not yet placed in a numbered release. "
-             "Stricter than --tier, which is optional: an unset milestone reads "
-             "identically to a deliberate 'in no release'.",
+             "An unset milestone reads identically to a deliberate 'in no release'.",
     )
     parser.add_argument(
         "--deferral-trigger", default=None, metavar="TEXT",
@@ -1541,6 +1622,25 @@ def main() -> int:
             "--labels tooling-exception (plus whatever else you already "
             "passed); that label is what arms the pre-close merge gate."
         )
+
+    # harmonic-forge#1748: the handoff that must follow this filing (R-0039) is
+    # refused without board Tier/Theme/Venture wherever the board defines them,
+    # so a missing or invalid one refuses here, before the issue exists. The
+    # board resolves as the post-create block resolves it; an unresolved board
+    # is not gated here (that block still reports it, as before).
+    if args.project_owner and args.project_number:
+        gate_board: tuple[str, str] | None = (args.project_owner, args.project_number)
+    else:
+        try:
+            gate_board = resolve_board_for_repo(args.repo)
+        except (SystemExit, Exception):  # noqa: BLE001
+            gate_board = None
+    if gate_board and gate_board[0] and gate_board[1]:
+        field_errors = filing_board_field_errors(
+            gate_board[0], str(gate_board[1]),
+            {"tier": tier, "theme": args.theme, "venture": args.venture})
+        if field_errors:
+            parser.error("\n".join(field_errors))
 
     # harmonic-forge#1032 (R-0397): before filing, look for an existing owner.
     # Last pre-create check, so a refusal leaves nothing filed.

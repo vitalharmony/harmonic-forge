@@ -302,9 +302,9 @@ python3 tools/transaction-log/transaction_log.py --project-root . --boundary ver
 """
 
 [tasks.gh-new-issue]
-description = "Create a GitHub issue and add it to the harmonic-forge Backlog board (tools/gh/gh_issue.py). Prefer --body-file over --body; set --tier at filing time. The script owns the flag surface (harmonic-forge#1117): `mise run gh-new-issue -- --help` lists it."
+description = "Create a GitHub issue and add it to the harmonic-forge Backlog board (tools/gh/gh_issue.py). Prefer --body-file over --body; --tier, --theme and --venture are required wherever the board defines them (harmonic-forge#1748). The script owns the flag surface (harmonic-forge#1117): `mise run gh-new-issue -- --help` lists it."
 usage = '''
-arg "[args]" var=#true help="tools/gh/gh_issue.py arguments verbatim, e.g. --title T --body-file body.md --tier fast; --repo is fixed to $GH_REPO"
+arg "[args]" var=#true help="tools/gh/gh_issue.py arguments verbatim, e.g. --title T --body-file body.md --tier fast --theme T --venture V; --repo is fixed to $GH_REPO"
 '''
 run = """
 # harmonic-forge#1117: the per-flag block that lived here drifted from the

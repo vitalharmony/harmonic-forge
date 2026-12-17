@@ -86,7 +86,10 @@ class AC4BoardWriteFailure(_TempStore):
         """
         source = GH_ISSUE.read_text(encoding="utf-8")
         record_at = source.index("handoff_owed.record,")  # via _contained (harmonic-forge#1578)
-        board_at = source.index("resolve_board_for_repo(args.repo)")
+        # harmonic-forge#1748: the pre-create board gate resolves the board
+        # too; the ordering that matters is against the post-create resolution.
+        board_at = source.index("resolve_board_for_repo(args.repo)",
+                                source.index("issue_url = create_issue("))
         self.assertLess(
             record_at, board_at,
             "the obligation must be recorded before board resolution — "
