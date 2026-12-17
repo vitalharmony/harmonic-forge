@@ -920,7 +920,11 @@ class TestPostCreateFailureTable(unittest.TestCase):
         "_route_at_filing",            # fail-open; appends its own unfinished checkpoint entry (#1578)
         "_record_escape",              # fail-open by contract (harmonic-forge#1248)
         "resolve_board_for_repo",      # a lookup; an unmapped repo is a reported unfinished step
-        "_post_create_exit",           # the single exit
+        # The single exit. harmonic-forge#1751: it writes and posts a
+        # --handoff-file filing's handoff last, each miss one unfinished entry
+        # (test_gh_issue_handoff_file.py's OwedOnFailure rows).
+        "_handoff_then_exit",
+        "_filled_path", "_handoff_route",  # the filled path and its owed route (#1751)
         "_contained", "_discharge_repair", "_repair",  # the AC3 wrapper; repair text (#1578)
         "_deferral_retry", "_requested", "_not_attempted",  # repair and summary text (#1578 P2/P3)
         "handoff_owed.discharge_command",  # the parked route's repair text (harmonic-forge#1749)

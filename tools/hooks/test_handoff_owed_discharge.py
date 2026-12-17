@@ -90,5 +90,26 @@ class ParkedHandoffDischargeCommand(unittest.TestCase):
         self.assertNotIn("--milestone-ack", handoff_owed.discharge_command("o/r", 7, None))
 
 
+class HandoffFileDischargeCommand(unittest.TestCase):
+    """harmonic-forge#1751 AC8: a --handoff-file filing's route renders the exact
+    l1-post command with its filled file, never `<handoff.md>`."""
+
+    ROUTE = {"kind": "handoff", "file": "/tmp/my handoff.42.md", "plan_first": "true",
+             "flags": ["--mutates-live", "--milestone-ack", "it's ok"]}
+
+    def test_the_route_names_the_filled_file_and_every_flag(self):
+        command = handoff_owed.discharge_command("o/r", 42, self.ROUTE)
+        self.assertEqual(
+            command,
+            "mise run l1-post -- --repo o/r --issue 42 --kind handoff "
+            "--file '/tmp/my handoff.42.md' --sha origin/main --branch main --plan-first true "
+            "--mutates-live --milestone-ack 'it'\"'\"'s ok'")
+        self.assertNotIn("<handoff.md>", command)
+
+    def test_a_route_without_a_file_keeps_the_generic_command(self):
+        command = handoff_owed.discharge_command("o/r", 42, {"kind": "handoff"})
+        self.assertIn("--file <handoff.md>", command)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2057,6 +2057,13 @@ def issue_is_open(repo: str, issue: int) -> None:
 _TOOLING_EXCEPTION_MENTION = re.compile(r"\btooling[\s,-]+exception\b", re.IGNORECASE)
 
 
+def declares_tooling_exception(body: str) -> bool:
+    """Whether the handoff's Next lead line declares Tooling Exception
+    (shared with its pre-issue form, harmonic-forge#1751)."""
+    match = re.search(LEAD_LABEL.format(label="Next"), lead_region(body))
+    return bool(_TOOLING_EXCEPTION_MENTION.search(match.group("text") if match else ""))
+
+
 def validate_tooling_exception_labelled(body: str, repo: str, issue: int, labels=None) -> None:
     """harmonic-forge#778 AC1, second half: `gh_issue.py` catches this at
     FILING time; this catches the case gh_issue#769/#772/#774 actually were
@@ -2065,9 +2072,7 @@ def validate_tooling_exception_labelled(body: str, repo: str, issue: int, labels
     picked up the label. `block_missing_preclose_inspection.py`'s merge-time
     gate is the backstop of last resort; this is the earliest point a lane
     can catch the same gap, before any implementation work starts."""
-    match = re.search(LEAD_LABEL.format(label="Next"), lead_region(body))
-    next_field = match.group("text") if match else ""
-    if not _TOOLING_EXCEPTION_MENTION.search(next_field):
+    if not declares_tooling_exception(body):
         return
     if "tooling-exception" not in (issue_labels(repo, issue) if labels is None else labels):
         fail(
@@ -2126,6 +2131,24 @@ _UI_NONE = re.compile(r"^`?none`?\.?$", re.IGNORECASE)
 _UI_PLAN_TO_SETTLE: set[str] = set()
 
 
+def ui_change_declared(body: str, repo: str, issue) -> str | None:
+    """The handoff's filled `**UI change:**` value, or None for a repo that owes
+    no such line; refuses an absent or unfilled one (harmonic-forge#1274, #1596).
+    Shared with `validate_ui_brand`'s pre-issue form (harmonic-forge#1751)."""
+    if not ui_grant.imc_waiver.is_home_repo(repo):
+        if (why := manifest_scope.manifest_error()) is not None:
+            fail(f"projects.toml could not be read ({why}), so whether {repo} owes a "
+                 "`**UI change:**` line is unknown (harmonic-forge#1596)")
+        return None
+    match = ui_grant.UI_CHANGE_RE.search(lead_region(body))
+    value = match.group("text").strip().strip("*").strip() if match else ""
+    if not value or not is_substantive(value) or re.fullmatch(r"<[^<>]*>", value):
+        fail(f"handoff on {repo}#{issue} has no filled `**UI change:**` lead line "
+             "(harmonic-forge#1274): write `**UI change:** none`, or say in plain words what is "
+             "replaced and what goes away")
+    return value
+
+
 def validate_ui_brand(body: str, repo: str, issue: int, globs=None, comments=None) -> None:
     """harmonic-forge#1274 AC6/AC7, reforged (comment 6699562919, step 6): a
     declaration that fails closed, not a recognizer that fails open.
@@ -2139,20 +2162,10 @@ def validate_ui_brand(body: str, repo: str, issue: int, globs=None, comments=Non
     the operator's plan grant recorded on the issue (`## UI plan grant — <KEY>`,
     `ui_grant.find_record`). The required `ui-approval` status is the hard stop at merge.
     `globs` (unused, kept for callers) and `comments` (tests) replace the reads."""
-    if not ui_grant.imc_waiver.is_home_repo(repo):
-        if (why := manifest_scope.manifest_error()) is not None:
-            fail(f"projects.toml could not be read ({why}), so whether {repo} owes a "
-                 "`**UI change:**` line is unknown (harmonic-forge#1596)")
+    value = ui_change_declared(body, repo, issue)
+    if value is None or _UI_NONE.match(value):
         return
     key = ui_grant.imc_waiver.issue_key(repo, issue) or f"{repo}#{issue}"
-    match = ui_grant.UI_CHANGE_RE.search(lead_region(body))
-    value = match.group("text").strip().strip("*").strip() if match else ""
-    if not value or not is_substantive(value) or re.fullmatch(r"<[^<>]*>", value):
-        fail(f"handoff on {repo}#{issue} has no filled `**UI change:**` lead line "
-             "(harmonic-forge#1274): write `**UI change:** none`, or say in plain words what is "
-             "replaced and what goes away")
-    if _UI_NONE.match(value):
-        return
     try:
         thread = comments if comments is not None else ui_grant.issue_comments(repo, issue)
     except ui_grant.RecordRefused as exc:
@@ -2266,13 +2279,19 @@ def _affected_table_rows(section: str) -> list[str]:
     return rows
 
 
+def not_a_build_creates_a_file(body: str) -> bool:
+    """R-0238 trigger 6's condition: `Not a build:` while Affected Files create a
+    file (harmonic-forge#1718; shared with its pre-issue form, #1751)."""
+    if not _external_field.is_not_a_build(section_content(body, "External Equivalents")):
+        return False
+    return any(_adds_a_file(line)
+               for line in _affected_table_rows(section_content(body, "Affected Files")))
+
+
 def validate_not_a_build_pitch(body: str, repo: str, issue: int) -> None:
     """harmonic-forge#1718: R-0238 trigger 6, whatever the labels. A `Not a build:`
     claim while Affected Files create a file is read by pitch-inspection first."""
-    if not _external_field.is_not_a_build(section_content(body, "External Equivalents")):
-        return
-    if not any(_adds_a_file(line)
-               for line in _affected_table_rows(section_content(body, "Affected Files"))):
+    if not not_a_build_creates_a_file(body):
         return
     reason = pitch_receipt.verdict_refusal(
         repo, issue, "R-0238 trigger 6: this handoff claims `Not a build` while Affected Files "
@@ -2393,8 +2412,8 @@ def sibling_overlaps(
     return conflicts
 
 
-def active_worktree_branches() -> set[str]:
-    result = run("git", "worktree", "list", "--porcelain")
+def active_worktree_branches(cwd: Path | None = None) -> set[str]:
+    result = run("git", "worktree", "list", "--porcelain", cwd=cwd)
     if result.returncode:
         fail("cannot inspect sibling worktrees")
     return {
@@ -2436,19 +2455,34 @@ def world_checks(
     of the record on the thread, not just a CLI argument that leaves no trace).
     """
     issue_is_open(repo, issue)
-    remote = run("git", "ls-remote", "--heads", "origin", branch)
+    return branch_world_checks(repo, sha, branch, ack_overlap=ack_overlap,
+                               acknowledged_out=acknowledged_out)
+
+
+def branch_world_checks(
+    repo: str, sha: str, branch: str, *, ack_overlap: str | None = None,
+    acknowledged_out: list[tuple[str, list[str]]] | None = None, cwd: Path | None = None,
+) -> tuple[list[str], list[str]]:
+    """`world_checks` after `issue_is_open`: the branch, SHA and sibling-overlap
+    checks, which need no issue (harmonic-forge#1751). `gh_issue.py
+    --handoff-file` runs it before the issue exists, in the caller's checkout
+    (`cwd`); `world_checks` runs it in the process cwd, as before."""
+    # The cwd keyword only when one is given, so the world_checks path makes
+    # exactly the calls it made before the split.
+    at = {"cwd": cwd} if cwd is not None else {}
+    remote = run("git", "ls-remote", "--heads", "origin", branch, **at)
     if remote.returncode or not remote.stdout.split():
         fail(f"origin does not have branch {branch!r}")
     if remote.stdout.split()[0] != sha:
         fail(f"origin/{branch} no longer matches the attested SHA")
-    target_base = run("git", "merge-base", "origin/main", sha)
+    target_base = run("git", "merge-base", "origin/main", sha, **at)
     if target_base.returncode:
         fail("cannot calculate target merge-base")
-    target_files = changed_files(target_base.stdout.strip(), sha)
+    target_files = changed_files(target_base.stdout.strip(), sha, **at)
     warnings: list[str] = []
     rulings = load_overlap_rulings(repo)
     for sibling, overlap in sibling_overlaps(
-        target_files, active_worktree_branches() - {branch, "main"}
+        target_files, active_worktree_branches(**at) - {branch, "main"}, **at
     ):
         message = f"active sibling branch {sibling!r} overlaps target files: {', '.join(sorted(overlap))}"
         if ack_overlap is not None:
@@ -4151,6 +4185,347 @@ def _dry_run_clean(kind: str, repo: str, issue: int, sha: str) -> None:
     _preflight.record("tools/gh/l1_post.py", sys.argv[1:])
 
 
+# --- harmonic-forge#1751: the handoff step table and its pre-issue forms -----
+
+class HandoffStep:
+    """One named handoff validator: a zero-argument callable, as `_collect`
+    runs it, carrying the validator's name for the `PRE_ISSUE` table."""
+
+    __slots__ = ("name", "fn")
+
+    def __init__(self, name: str, fn) -> None:
+        self.name, self.fn = name, fn
+
+    def __call__(self):
+        return self.fn()
+
+
+class PreIssue:
+    """What a filing will set, read before the issue exists (harmonic-forge#1751):
+    the labels, board Tier/Theme/Venture, milestone and repo, plus the board
+    it resolves to, the repo's open milestone titles, the origin/main SHA the
+    handoff will attest and the caller's checkout the world checks run in."""
+
+    def __init__(self, *, repo: str, labels, tier: str | None, theme: str | None,
+                 venture: str | None, milestone: str | None, milestone_titles,
+                 board: tuple[str, str] | None, sha: str, cwd: Path | None,
+                 board_check=None) -> None:
+        self.repo, self.labels = repo, frozenset(labels)
+        self.tier, self.theme, self.venture = tier, theme, venture
+        self.milestone, self.milestone_titles = milestone, tuple(milestone_titles)
+        self.board, self.sha, self.cwd = board, sha, cwd
+        #: `gh_issue.filing_board_field_errors` (harmonic-forge#1748), passed by
+        #: the filing so the one check is reused, never written twice.
+        self.board_check = board_check
+
+
+#: How each handoff validator runs before the issue exists (AC1):
+#: `same` runs unchanged on the body; `substitute` runs its pre-issue form
+#: against the values the filing will set (`PRE_ISSUE_FORMS`); `post-create`
+#: needs the issue itself and is left to the post-create `l1_post.py` run.
+#: Every name `handoff_step_names()` yields has a row; a test fails otherwise.
+PRE_ISSUE = {
+    "reject_reserved_marker": "same",
+    "reject_unfilled_issue_placeholder": "substitute",
+    "validate_handoff": "same",
+    "validate_plan_first_declared": "same",
+    "validate_plan_first_spec": "same",
+    "validate_board_fields_set": "substitute",
+    "validate_milestone_set": "substitute",
+    "validate_milestone_current": "substitute",
+    "validate_tooling_exception_labelled": "substitute",
+    "validate_pitch_inspected": "substitute",
+    "validate_not_a_build_pitch": "substitute",
+    "validate_te_lead_fields": "substitute",
+    "validate_ui_brand": "substitute",
+    "validate_sticky_wicket": "post-create",
+    "validate_lead": "same",
+    "issue_is_open": "post-create",
+    "branch_world_checks": "substitute",
+}
+PRE_ISSUE_DISPOSITIONS = ("same", "substitute", "post-create")
+#: The steps `main` runs for every kind around the handoff block (before it,
+#: after it, and the dry run's world step), named here for the table.
+HANDOFF_HEAD = ("reject_reserved_marker", "reject_unfilled_issue_placeholder")
+HANDOFF_TAIL = ("validate_sticky_wicket", "validate_lead")
+HANDOFF_WORLD = ("issue_is_open", "branch_world_checks")
+#: The issue number a pre-issue refusal names, and the sentinel the
+#: placeholder check fills in: the issue does not exist yet.
+PRE_ISSUE_NUMBER = "{ISSUE}"
+_PRE_ISSUE_SENTINEL = 999999999
+#: The issue-number placeholders a `--handoff-file` fills in (AC2): the forms
+#: `reject_unfilled_issue_placeholder` refuses, less `ISSUE_<WORD>`, which is
+#: never filled and so always refuses.
+FILLABLE_PLACEHOLDER = re.compile(r"\{ISSUE\}|#ISSUE\b")
+
+
+def handoff_steps(body: str, repo: str, args, labels_once,
+                  pre_issue: PreIssue | None = None) -> list[HandoffStep]:
+    """The `--kind handoff` validators, in `main`'s order (harmonic-forge#1751).
+
+    `args` carries `issue`, `kind`, `plan_first`, `mutates_live`, `cross_repo`
+    and `milestone_ack`: `main`'s namespace, or `pre_issue_steps`' own.
+    `pre_issue=None` is `main`'s list, unchanged. With a `PreIssue`, each step
+    runs as `PRE_ISSUE` says: unchanged, as its pre-issue form, or not at all
+    (post-create). A step with no `PRE_ISSUE` row refuses in that mode."""
+    steps = [
+        HandoffStep("validate_handoff",
+                    lambda: validate_handoff(body, args.mutates_live or args.cross_repo)),
+        # Order matters: `validate_plan_first_declared` refuses a handoff with
+        # no declaration at all, so the cross-field rule below can treat
+        # `args.plan_first` as a real answer rather than a tri-state.
+        HandoffStep("validate_plan_first_declared",
+                    lambda: validate_plan_first_declared(args.plan_first)),
+        HandoffStep("validate_plan_first_spec",
+                    lambda: validate_plan_first_spec(body, args.plan_first == "true")),
+        HandoffStep("validate_board_fields_set",
+                    lambda: validate_board_fields_set(repo, args.issue)),
+        HandoffStep("validate_milestone_set", lambda: validate_milestone_set(repo, args.issue)),
+        HandoffStep("validate_milestone_current",
+                    lambda: validate_milestone_current(repo, args.issue, args.kind, args.milestone_ack)),
+        # harmonic-forge#1192 AC7: one label read per post, shared.
+        HandoffStep("validate_tooling_exception_labelled",
+                    lambda: validate_tooling_exception_labelled(body, repo, args.issue, labels_once())),
+        HandoffStep("validate_pitch_inspected",
+                    lambda: validate_pitch_inspected(repo, args.issue, labels_once())),
+        HandoffStep("validate_not_a_build_pitch",  # harmonic-forge#1718
+                    lambda: validate_not_a_build_pitch(body, repo, args.issue)),
+        HandoffStep("validate_te_lead_fields",
+                    lambda: validate_te_lead_fields(body, LeadCtx(repo, args.issue, labels_once()))),
+        HandoffStep("validate_ui_brand", lambda: validate_ui_brand(body, repo, args.issue)),
+    ]
+    if pre_issue is None:
+        return steps
+    return [step for step in (_pre_issue_step(step.name, body, pre_issue,
+                                              milestone_ack=args.milestone_ack, fallback=step)
+                              for step in steps) if step is not None]
+
+
+def _handoff_args(*, issue, plan_first: str | None, mutates_live: bool, cross_repo: bool,
+                  milestone_ack: str | None) -> argparse.Namespace:
+    """The namespace `handoff_steps` reads, outside `main`."""
+    return argparse.Namespace(issue=issue, kind="handoff", plan_first=plan_first,
+                              mutates_live=mutates_live, cross_repo=cross_repo,
+                              milestone_ack=milestone_ack)
+
+
+def handoff_step_names() -> list[str]:
+    """Every validator name a handoff run can emit, in order: `main`'s
+    common head, `handoff_steps`, the common tail and the world step."""
+    listed = [step.name for step in handoff_steps(
+        "", "o/r", _handoff_args(issue=0, plan_first=None, mutates_live=False, cross_repo=False,
+                                 milestone_ack=None), lambda: set())]
+    return [*HANDOFF_HEAD, *listed, *HANDOFF_TAIL, *HANDOFF_WORLD]
+
+
+def pre_issue_table_problems() -> list[str]:
+    """AC1: each handoff validator without a `PRE_ISSUE` row, each row naming
+    no validator, and each unknown disposition."""
+    names = handoff_step_names()
+    problems = [f"handoff validator {name!r} has no PRE_ISSUE row" for name in names
+                if name not in PRE_ISSUE]
+    problems += [f"PRE_ISSUE row {name!r} names no handoff validator" for name in PRE_ISSUE
+                 if name not in names]
+    problems += [f"PRE_ISSUE row {name!r} has unknown disposition {value!r}"
+                 for name, value in PRE_ISSUE.items() if value not in PRE_ISSUE_DISPOSITIONS]
+    return problems
+
+
+def _pre_issue_step(name: str, body: str, pre: PreIssue, *, milestone_ack: str | None,
+                    fallback) -> HandoffStep | None:
+    disposition = PRE_ISSUE.get(name)
+    if disposition is None:
+        return HandoffStep(name, lambda: fail(
+            f"handoff validator {name} has no pre-issue form in PRE_ISSUE, so a "
+            "--handoff-file filing cannot check it before creation (harmonic-forge#1751)"))
+    if disposition == "post-create":
+        return None
+    if disposition == "same":
+        return fallback
+    form = PRE_ISSUE_FORMS.get(name)
+    if form is None:
+        return HandoffStep(name, lambda: fail(
+            f"handoff validator {name} is `substitute` in PRE_ISSUE but has no pre-issue form "
+            "(harmonic-forge#1751)"))
+    return HandoffStep(name, lambda: form(body, pre, milestone_ack))
+
+
+def fill_issue_placeholders(body: str, number: int) -> str:
+    """AC2: every `{ISSUE}` / `#ISSUE` outside fenced blocks, filled with
+    `number`. Fenced blocks are the ones `reject_unfilled_issue_placeholder`
+    skips (`_standing_grant._FENCE`), so a quoted placeholder stays quoted."""
+    import _standing_grant  # noqa: PLC0415
+
+    def fill(text: str) -> str:
+        return FILLABLE_PLACEHOLDER.sub(
+            lambda m: str(number) if m.group(0) == "{ISSUE}" else f"#{number}", text)
+
+    out, at = [], 0
+    for fence in _standing_grant._FENCE.finditer(body):
+        out += [fill(body[at:fence.start()]), fence.group(0)]
+        at = fence.end()
+    out.append(fill(body[at:]))
+    return "".join(out)
+
+
+def issue_placeholder_problems(body: str, repo: str) -> list[str]:
+    """AC2: why a `--handoff-file` body cannot be filled in after creation:
+    no fillable placeholder outside fenced blocks, or an Issue section whose
+    GitHub URL does not carry `{ISSUE}`."""
+    import _standing_grant  # noqa: PLC0415
+    problems = []
+    if not FILLABLE_PLACEHOLDER.search(_standing_grant._unquoted(body)):
+        problems.append("the handoff file carries no `{ISSUE}` or `#ISSUE` placeholder outside "
+                        "fenced blocks, so the new issue's number cannot be filled in")
+    url = re.compile(rf"https://github\.com/{re.escape(repo)}/issues/\{{ISSUE\}}", re.IGNORECASE)
+    if not url.search(_standing_grant._unquoted(section_content(body, "Issue"))):
+        problems.append(f"the handoff's `### Issue` section has no GitHub URL "
+                        f"`https://github.com/{repo}/issues/{{ISSUE}}` outside fenced blocks")
+    return problems
+
+
+def _pre_placeholder(body: str, pre: PreIssue, ack) -> None:
+    # The fillable forms are filled after creation, so only what is left
+    # (`ISSUE_<WORD>`) can still reach the post.
+    reject_unfilled_issue_placeholder(fill_issue_placeholders(body, _PRE_ISSUE_SENTINEL))
+
+
+def _pre_board_fields(body: str, pre: PreIssue, ack) -> None:
+    """#1748's pre-create check, reused (AC3): each field the board defines is
+    required and checked against its live options."""
+    if not pre.board:
+        fail(f"no project board resolves for {pre.repo}, so its Tier/Theme/Venture cannot be "
+             "checked before filing (harmonic-forge#1751)")
+    check = pre.board_check
+    if check is None:
+        from gh_issue import filing_board_field_errors as check  # noqa: PLC0415
+    errors = check(pre.board[0], str(pre.board[1]),
+                   {"tier": pre.tier, "theme": pre.theme, "venture": pre.venture})
+    if errors:
+        fail("\n".join(errors))
+
+
+def _pre_milestone_set(body: str, pre: PreIssue, ack) -> None:
+    if pre.milestone_titles and pre.milestone is None:
+        fail(f"--milestone is required: {pre.repo} uses milestones (harmonic-forge#283). Open "
+             f"milestones: {', '.join(pre.milestone_titles)}")
+
+
+def _pre_milestone_current(body: str, pre: PreIssue, ack) -> None:
+    """AC5: a parking milestone refuses whatever the ack: the handoff posts at
+    once, and the parked routes are separate filings."""
+    titles = list(pre.milestone_titles)
+    if not titles or pre.milestone is None:
+        return
+    if pre.milestone in EXEMPT_MILESTONES.get(pre.repo.lower(), frozenset()):
+        return
+    current = current_release_milestone(titles)
+    if pre.milestone == current:
+        return
+    fail(f"--milestone {pre.milestone!r} is a parking milestone on {pre.repo}, not the current "
+         f"release ({current or 'none version-shaped'}); a --handoff-file filing posts its "
+         "handoff at once, and R-0404 posts one only for current-release work (harmonic-forge"
+         "#1751 AC5). File it without --handoff-file: with --deferral-trigger and "
+         "--deferral-owner (the R-0352 deferral filing, which owes no handoff), or with "
+         "--parked-with-handoff \"<reason>\" (harmonic-forge#1749), which keeps the handoff owed "
+         "for l1-post --milestone-ack.")
+
+
+def _pre_te_labelled(body: str, pre: PreIssue, ack) -> None:
+    if declares_tooling_exception(body) and "tooling-exception" not in pre.labels:
+        fail("this handoff's Next line declares Tooling Exception but --labels lacks "
+             "tooling-exception (harmonic-forge#778): add it to --labels")
+
+
+def _pitch_refusal(trigger: str) -> None:
+    fail(f"{trigger}, so pitch-inspection must record a verdict on the issue before its handoff "
+         "posts, and no verdict can be recorded for an issue that does not exist yet "
+         "(harmonic-forge#1751 AC4). Use the two-step path: file it without --handoff-file, "
+         "record the verdict (pitch_receipt.py record --issue <N>), then post the handoff with "
+         "l1-post")
+
+
+def _pre_pitch_inspected(body: str, pre: PreIssue, ack) -> None:
+    if pitch_receipt.LABEL in pre.labels:
+        _pitch_refusal(f"--labels carries {pitch_receipt.LABEL} (R-0238 trigger 4)")
+
+
+def _pre_not_a_build(body: str, pre: PreIssue, ack) -> None:
+    if not_a_build_creates_a_file(body):
+        _pitch_refusal("this handoff claims `Not a build` while Affected Files create a file "
+                       "(R-0238 trigger 6)")
+
+
+class _PreLeadCtx(LeadCtx):
+    """`LeadCtx` before the issue exists: the labels and Tier the filing sets."""
+
+    def __init__(self, pre: PreIssue) -> None:
+        super().__init__(pre.repo, PRE_ISSUE_NUMBER, pre.labels)
+        self._tier = [pre.tier]
+
+
+def _pre_te_lead(body: str, pre: PreIssue, ack) -> None:
+    validate_te_lead_fields(body, _PreLeadCtx(pre))
+
+
+def _pre_ui_brand(body: str, pre: PreIssue, ack) -> None:
+    """AC5: the UI plan grant is recorded on an existing issue only."""
+    value = ui_change_declared(body, pre.repo, PRE_ISSUE_NUMBER)
+    if value is None or _UI_NONE.match(value):
+        return
+    fail(f"this handoff declares a UI change ({value}); its UI plan grant can be recorded "
+         "only on an existing issue, so it cannot post in the same pass (harmonic-forge#1751 "
+         "AC5). File it without --handoff-file, with --handoff-exception awaiting-ui-grant "
+         f"--handoff-exception-reason {shlex.quote('**UI change:** ' + value)}, and post the "
+         "handoff once the operator's UI line is recorded")
+
+
+def _pre_world(body: str, pre: PreIssue, ack) -> None:
+    branch_world_checks(pre.repo, pre.sha, "main", cwd=pre.cwd)
+
+
+PRE_ISSUE_FORMS = {
+    "reject_unfilled_issue_placeholder": _pre_placeholder,
+    "validate_board_fields_set": _pre_board_fields,
+    "validate_milestone_set": _pre_milestone_set,
+    "validate_milestone_current": _pre_milestone_current,
+    "validate_tooling_exception_labelled": _pre_te_labelled,
+    "validate_pitch_inspected": _pre_pitch_inspected,
+    "validate_not_a_build_pitch": _pre_not_a_build,
+    "validate_te_lead_fields": _pre_te_lead,
+    "validate_ui_brand": _pre_ui_brand,
+    "branch_world_checks": _pre_world,
+}
+
+
+def pre_issue_steps(body: str, pre: PreIssue, *, plan_first: str | None, mutates_live: bool,
+                    cross_repo: bool, milestone_ack: str | None) -> list[HandoffStep]:
+    """Every handoff check `l1_post.py --kind handoff --dry-run` would run, in
+    its order, as it runs before the issue exists (harmonic-forge#1751 AC1).
+    `_collect` them so one refusal names every problem."""
+    common = {
+        "reject_reserved_marker": lambda: reject_reserved_marker(body),
+        # `substitute` in PRE_ISSUE: `_pre_placeholder` runs, never this form.
+        "reject_unfilled_issue_placeholder": lambda: _pre_placeholder(body, pre, milestone_ack),
+        "validate_sticky_wicket": lambda: fail("validate_sticky_wicket needs the issue"),
+        "validate_lead": lambda: validate_lead("handoff", body),
+        "issue_is_open": lambda: fail("issue_is_open needs the issue"),
+        "branch_world_checks": lambda: fail("branch_world_checks has a pre-issue form only"),
+    }
+
+    def run_common(names) -> list[HandoffStep]:
+        steps = (_pre_issue_step(name, body, pre, milestone_ack=milestone_ack,
+                                 fallback=HandoffStep(name, common[name])) for name in names)
+        return [step for step in steps if step is not None]
+
+    return [*run_common(HANDOFF_HEAD),
+            *handoff_steps(body, pre.repo, _handoff_args(
+                issue=PRE_ISSUE_NUMBER, plan_first=plan_first, mutates_live=mutates_live,
+                cross_repo=cross_repo, milestone_ack=milestone_ack), lambda: pre.labels,
+                pre_issue=pre),
+            *run_common(HANDOFF_TAIL), *run_common(HANDOFF_WORLD)]
+
+
 def main() -> None:
     # harmonic-forge#1453: the pending plan keys are per run; a run that stopped
     # before its post must not hand its keys to the next run in this process.
@@ -4422,23 +4797,9 @@ def main() -> None:
              lambda: reject_unfilled_issue_placeholder(body)]  # harmonic-forge#1504
     labels_once = _once(lambda: issue_labels(repo, args.issue))
     if args.kind == "handoff":
-        steps += [
-            lambda: validate_handoff(body, args.mutates_live or args.cross_repo),
-            # Order matters: `validate_plan_first_declared` refuses a handoff with
-            # no declaration at all, so the cross-field rule below can treat
-            # `args.plan_first` as a real answer rather than a tri-state.
-            lambda: validate_plan_first_declared(args.plan_first),
-            lambda: validate_plan_first_spec(body, args.plan_first == "true"),
-            lambda: validate_board_fields_set(repo, args.issue),
-            lambda: validate_milestone_set(repo, args.issue),
-            lambda: validate_milestone_current(repo, args.issue, args.kind, args.milestone_ack),
-            # harmonic-forge#1192 AC7: one label read per post, shared.
-            lambda: validate_tooling_exception_labelled(body, repo, args.issue, labels_once()),
-            lambda: validate_pitch_inspected(repo, args.issue, labels_once()),
-            lambda: validate_not_a_build_pitch(body, repo, args.issue),  # harmonic-forge#1718
-            lambda: validate_te_lead_fields(body, LeadCtx(repo, args.issue, labels_once())),
-            lambda: validate_ui_brand(body, repo, args.issue),
-        ]
+        # harmonic-forge#1751: the one handoff step list, shared with the
+        # pre-issue run of `gh_issue.py --handoff-file`.
+        steps += handoff_steps(body, repo, args, labels_once)
     if args.kind == "rework":
         steps.append(lambda: validate_milestone_current(repo, args.issue, args.kind, args.milestone_ack))
         if args.rework_kind == "correction":

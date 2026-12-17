@@ -1,0 +1,420 @@
+"""harmonic-forge#1751: `gh_issue.py --handoff-file` checks the handoff before
+filing, then files and posts it in one pass.
+
+Every test sets HARMONIC_FORGE_TESTING and redirects the owed store, the pitch
+receipts and the precheck gate store to a temp directory (precondition 2). No
+test makes a live gh or git call: the board read, the milestone read, the
+prior-owner search, creation, the board write, origin/main's resolution, the
+world checks and the child `mise run l1-post` are all stubbed.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ["HARMONIC_FORGE_TESTING"] = "1"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _caller_path  # noqa: E402
+import gh_issue  # noqa: E402
+import l1_post  # noqa: E402
+import pitch_receipt  # noqa: E402
+
+FORGE = "vitalharmony/harmonic-forge"
+HRSE = "vitalharmony/hrse"
+NUMBER = 4242
+SCRIPT = str(Path(gh_issue.__file__).resolve())
+SHA_PRE, SHA_POST = "a" * 40, "b" * 40
+FIELDS = json.dumps({"totalCount": 4, "fields": [
+    {"name": "Title"},
+    {"name": "Tier", "options": [{"name": "fast"}, {"name": "standard"}, {"name": "deep"}]},
+    {"name": "Theme", "options": [{"name": "Tooling"}, {"name": "Product"}]},
+    {"name": "Venture", "options": [{"name": "Platform"}, {"name": "Other"}]},
+]})
+FILLER = "A documented value, per `git grep -n value` (l1_post.py:94), verified-live."
+SECTIONS = {
+    "Consumers and Equivalents": "No index entry applies: none of these readers is indexed.\n"
+                                 "Search: `git grep -n value`",
+    "External Equivalents": "Not a build: fixture.",
+}
+
+
+def handoff(repo: str = FORGE, *, ui: str = "none", issue_url: str | None = None,
+            extra: str = "", affected: str | None = None) -> str:
+    url = issue_url if issue_url is not None else f"https://github.com/{repo}/issues/{{ISSUE}}"
+    sections = {**SECTIONS, "Issue": f"- GitHub: {url}\n- Labels: tooling"}
+    if affected is not None:
+        sections["Affected Files"] = affected
+    body = "\n\n".join(f"### {h}\n{sections.get(h, FILLER)}" for h in l1_post.HANDOFF_HEADINGS)
+    return ("## Handoff: [Issue #ISSUE — a fixture]\n\n**Scope:** a fixture scope.\n"
+            "**Next:** Lane 2 implements.\n**Threat model:** good-faith\n"
+            f"**UI change:** {ui}\n{extra}\n{body}\n")
+
+
+def _completed(stdout: str = "", returncode: int = 0):
+    class R:
+        pass
+    r = R()
+    r.stdout, r.stderr, r.returncode = stdout, "", returncode
+    return r
+
+
+class Harness(unittest.TestCase):
+    """Drives `gh_issue.main()` with every external edge stubbed."""
+
+    REPO = FORGE
+    MILESTONES = {"0.3": 1, "Later": 2}
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.handoff_path = self.tmp / "handoff.md"
+        self.handoff_path.write_text(handoff(self.REPO), encoding="utf-8")
+        self.body_path = self.tmp / "body.md"
+        self.body_path.write_text("An issue body.\n", encoding="utf-8")
+        self.l1_calls: list[tuple[list[str], Path]] = []
+        self.l1_codes = {"dry": 0, "real": 0}
+        self.discharge_on_post = True
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        # Precondition 2: every store this mode writes is a temp directory.
+        stack.enter_context(patch.dict(os.environ, {
+            "HARMONIC_FORGE_TESTING": "1", "CLAUDE_CODE_SESSION_ID": "sess-1751",
+            "PRECHECK_GATE_DIR": str(self.tmp / "gate")}))
+        stack.enter_context(patch.object(gh_issue.handoff_owed, "OWED_DIR", self.tmp / "owed"))
+        stack.enter_context(patch.object(pitch_receipt, "receipt_dir", lambda: self.tmp / "pitch"))
+        stack.enter_context(patch.object(_caller_path, "CONSUMED", None))
+        self.mocks = {}
+        targets = {
+            "refuse_overlay_only_board": {},
+            "apply_project_identity": {},
+            "fetch_milestones": {"return_value": dict(self.MILESTONES)},
+            "find_prior_owners": {"return_value": []},
+            "find_open_followups": {"return_value": []},
+            "resolve_board_for_repo": {"return_value": ("o", "1")},
+            "_run_board": {"return_value": _completed(FIELDS)},
+            "create_issue": {"return_value": f"https://github.com/{self.REPO}/issues/{NUMBER}"},
+            "_route_at_filing": {"return_value": None},
+            "add_to_board": {"return_value": True},
+            "_origin_main_sha": {"side_effect": [(SHA_PRE, ""), (SHA_POST, "")] * 4},
+            "_run_l1_post": {"side_effect": self._fake_l1_post},
+        }
+        for name, kw in targets.items():
+            self.mocks[name] = stack.enter_context(patch.object(gh_issue, name, **kw))
+        self.mocks["world"] = stack.enter_context(patch.object(l1_post, "branch_world_checks"))
+        self.mocks["home"] = stack.enter_context(
+            patch.object(l1_post.ui_grant.imc_waiver, "is_home_repo", return_value=False))
+        self._stack = stack
+
+    def _fake_l1_post(self, l1_args: list[str], cwd: Path) -> int:
+        """The child `mise run l1-post`: a clean real post discharges the
+        obligation, as `l1_post._discharge_handoff_owed` does."""
+        self.l1_calls.append((list(l1_args), cwd))
+        if "--dry-run" in l1_args:
+            return self.l1_codes["dry"]
+        code = self.l1_codes["real"]
+        if code == 0 and self.discharge_on_post:
+            gh_issue.handoff_owed.discharge(self.REPO, NUMBER)
+        return code
+
+    def argv(self, *extra: str, drop: tuple[str, ...] = ()) -> list[str]:
+        pairs = [("--repo", self.REPO), ("--title", "One pass filing fixture title"),
+                 ("--body-file", str(self.body_path)), ("--labels", "tooling"),
+                 ("--milestone", "0.3"), ("--tier", "fast"), ("--theme", "Tooling"),
+                 ("--venture", "Platform"), ("--handoff-file", str(self.handoff_path)),
+                 ("--plan-first", "false")]
+        out: list[str] = []
+        for flag, value in pairs:
+            if flag not in drop:
+                out += [flag, value]
+        return out + list(extra)
+
+    def run_main(self, argv: list[str], *, receipt: bool = False) -> tuple[int, str, str]:
+        """One `main()` run. `receipt=False` passes the precheck backstop (its
+        own tests use the real one); True runs it for real."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(sys, "argv", [SCRIPT, *argv]))
+            if not receipt:
+                stack.enter_context(patch.object(gh_issue._preflight, "require", return_value=None))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            try:
+                code = gh_issue.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def owed(self) -> list[dict]:
+        return gh_issue.handoff_owed.outstanding("sess-1751")
+
+    @property
+    def filled(self) -> Path:
+        return self.tmp / f"handoff.{NUMBER}.md"
+
+    def assert_refused_before_creation(self, code, err: str, *needles: str) -> None:
+        self.assertEqual(code, 2, err)
+        self.mocks["create_issue"].assert_not_called()
+        self.assertEqual(self.l1_calls, [])
+        self.assertEqual(self.owed(), [])
+        for needle in needles:
+            self.assertIn(needle, err)
+
+
+class BoardFieldsBeforeCreation(Harness):
+    def test_tc1_missing_theme_refuses_listing_the_live_options(self):
+        """TC1 / AC3: no --theme exits 2, creates nothing, lists the options."""
+        code, _, err = self.run_main(self.argv(drop=("--theme",)))
+        self.assert_refused_before_creation(code, err, "--theme is required",
+                                            "Valid options: Product, Tooling")
+
+    def test_ac3_an_invalid_option_refuses_listing_the_live_options(self):
+        code, _, err = self.run_main(self.argv("--theme", "Bogus"))
+        self.assert_refused_before_creation(code, err, "Theme has no option 'Bogus'",
+                                            "Valid options: Product, Tooling")
+
+
+class PlaceholderBeforeCreation(Harness):
+    def test_tc2_no_placeholder_refuses_before_any_read(self):
+        self.handoff_path.write_text(
+            handoff(issue_url=f"https://github.com/{FORGE}/issues/1").replace("#ISSUE", "#1"),
+            encoding="utf-8")
+        code, _, err = self.run_main(self.argv())
+        self.assert_refused_before_creation(code, err, "no `{ISSUE}` or `#ISSUE` placeholder")
+        self.mocks["fetch_milestones"].assert_not_called()
+
+    def test_the_issue_url_must_carry_the_placeholder(self):
+        self.handoff_path.write_text(handoff(issue_url=f"https://github.com/{FORGE}/issues/1"),
+                                     encoding="utf-8")
+        code, _, err = self.run_main(self.argv())
+        self.assert_refused_before_creation(code, err, "`### Issue` section has no GitHub URL")
+
+    def test_an_issue_underscore_placeholder_outside_a_fence_refuses(self):
+        """Pitch-inspection change 7: `ISSUE_<WORD>` is never filled, so it refuses."""
+        self.handoff_path.write_text(handoff(extra="See ISSUE_NUMBER for the follow-up.\n"),
+                                     encoding="utf-8")
+        code, _, err = self.run_main(self.argv())
+        self.assert_refused_before_creation(code, err, "`ISSUE_NUMBER`")
+
+    def test_fill_leaves_fenced_placeholders_and_fills_the_rest(self):
+        body = "Issue #ISSUE at /issues/{ISSUE}\n```\nquoted {ISSUE} and #ISSUE\n```\n"
+        self.assertEqual(l1_post.fill_issue_placeholders(body, 7),
+                         "Issue #7 at /issues/7\n```\nquoted {ISSUE} and #ISSUE\n```\n")
+
+
+class PitchVerdictBeforeCreation(Harness):
+    def test_ac4_a_tooling_exception_label_refuses_naming_the_two_step_path(self):
+        code, _, err = self.run_main(self.argv("--labels", "tooling-exception"))
+        self.assert_refused_before_creation(code, err, "R-0238 trigger 4", "two-step path",
+                                            "pitch_receipt.py record")
+
+    def test_ac4_not_a_build_creating_a_file_refuses(self):
+        self.handoff_path.write_text(handoff(affected=(
+            "| File | Lines | Change type |\n|---|---|---|\n| tools/x.py | new | Create |")),
+            encoding="utf-8")
+        code, _, err = self.run_main(self.argv())
+        self.assert_refused_before_creation(code, err, "R-0238 trigger 6", "two-step path")
+
+
+class MilestoneAndUiBeforeCreation(Harness):
+    MILESTONES = {"0.3": 1, "0.4": 2, "Later": 3}
+
+    def test_ac5_a_parking_milestone_refuses_naming_both_routes(self):
+        code, _, err = self.run_main(self.argv("--milestone", "0.4"))
+        self.assert_refused_before_creation(code, err, "parking milestone",
+                                            "--deferral-trigger", "--parked-with-handoff")
+
+    def test_ac5_a_ui_change_refuses_naming_awaiting_ui_grant(self):
+        self.mocks["home"].return_value = True
+        self.handoff_path.write_text(handoff(ui="replaces the queue panel"), encoding="utf-8")
+        code, _, err = self.run_main(self.argv())
+        self.assert_refused_before_creation(code, err, "--handoff-exception awaiting-ui-grant")
+
+
+class BoardMustResolve(Harness):
+    def test_a_repo_with_no_board_refuses_before_creation(self):
+        self.mocks["resolve_board_for_repo"].return_value = ("", "")
+        code, _, err = self.run_main(self.argv())
+        self.assert_refused_before_creation(code, err, "no project board is configured")
+
+    def test_an_unresolved_board_refuses_before_creation(self):
+        self.mocks["resolve_board_for_repo"].side_effect = SystemExit("[GH] No project board mapped")
+        code, _, err = self.run_main(self.argv())
+        self.assert_refused_before_creation(code, err, "does not resolve")
+
+
+class FlagShape(Harness):
+    def test_handoff_flags_without_handoff_file_refuse(self):
+        for extra in (["--dry-run"], ["--plan-first", "true"], ["--mutates-live"]):
+            code, _, err = self.run_main(self.argv(*extra, drop=("--handoff-file", "--plan-first")))
+            self.assert_refused_before_creation(code, err, "valid only with --handoff-file")
+
+    def test_plan_first_is_required(self):
+        code, _, err = self.run_main(self.argv(drop=("--plan-first",)))
+        self.assert_refused_before_creation(code, err, "requires --plan-first")
+
+    def test_the_other_discharge_routes_refuse(self):
+        for extra in (["--handoff-exception", "parent-epic", "--handoff-exception-reason", "r"],
+                      ["--deferral-trigger", "t", "--deferral-owner", "o"],
+                      ["--parked-with-handoff", "later"]):
+            code, _, err = self.run_main(self.argv(*extra))
+            self.assert_refused_before_creation(code, err, "Pass one")
+
+
+class OnePass(Harness):
+    def test_tc6_dry_run_then_the_real_run_files_and_posts(self):
+        """TC6 / AC6 / AC7, with the real precheck receipt."""
+        code, out, err = self.run_main(self.argv("--dry-run"), receipt=True)
+        self.assertEqual(code, 0, err)
+        self.assertIn("dry run clean", out)
+        self.mocks["create_issue"].assert_not_called()
+        code, _, err = self.run_main(self.argv(), receipt=True)
+        self.assertEqual(code, 0, err)
+        self.mocks["create_issue"].assert_called_once()
+        self.mocks["add_to_board"].assert_called_once()
+        filled = self.filled.read_text(encoding="utf-8")
+        self.assertNotRegex(filled, r"\{ISSUE\}|#ISSUE\b")
+        self.assertIn(f"https://github.com/{FORGE}/issues/{NUMBER}", filled)
+        self.assertIn(f"[Issue #{NUMBER} —", filled)
+        # Dry run first, then the identical post without it.
+        self.assertEqual(len(self.l1_calls), 2, self.l1_calls)
+        (dry, _), (real, _) = self.l1_calls
+        self.assertEqual(dry, [*real, "--dry-run"])
+        self.assertNotIn("--dry-run", real)
+        self.assertEqual(real[real.index("--file") + 1], str(self.filled))
+        self.assertEqual(real[real.index("--branch") + 1], "main")
+        self.assertEqual(self.owed(), [])
+
+    def test_the_sha_is_re_resolved_immediately_before_the_child_dry_run(self):
+        """Pitch-inspection change 3: the child attests the post-create origin/main."""
+        code, _, err = self.run_main(self.argv())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.mocks["_origin_main_sha"].call_count, 2)
+        self.assertEqual(self.mocks["world"].call_args.args[1], SHA_PRE)
+        for l1_args, _ in self.l1_calls:
+            self.assertEqual(l1_args[l1_args.index("--sha") + 1], SHA_POST)
+
+
+class OwedOnFailure(Harness):
+    def _assert_owed_on_filled(self, err: str) -> None:
+        owed = self.owed()
+        self.assertEqual([e["issue"] for e in owed], [NUMBER], err)
+        route = owed[0]["route"]
+        self.assertEqual(route["file"], str(self.filled))
+        command = gh_issue.handoff_owed.discharge_command(FORGE, NUMBER, route)
+        self.assertIn(f"--file {self.filled}", command)
+        self.assertNotIn("<handoff.md>", command)
+        self.assertIn("Do not re-run this filing command", err)
+
+    def test_tc7_a_failed_board_write_posts_nothing_and_stays_owed(self):
+        self.mocks["add_to_board"].return_value = False
+        code, _, err = self.run_main(self.argv())
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.l1_calls, [])
+        self.assertTrue(self.filled.is_file())
+        self._assert_owed_on_filled(err)
+
+    def test_tc8_a_refused_child_dry_run_posts_nothing_and_stays_owed(self):
+        self.l1_codes["dry"] = 1
+        code, _, err = self.run_main(self.argv())
+        self.assertEqual(code, 1, err)
+        self.assertEqual(len(self.l1_calls), 1)
+        self.assertIn("--dry-run", self.l1_calls[0][0])
+        self.assertIn("handoff dry run", err)
+        self._assert_owed_on_filled(err)
+
+    def test_a_failed_post_says_check_the_thread_and_names_the_stale_clear(self):
+        self.l1_codes["real"] = 1
+        code, _, err = self.run_main(self.argv())
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"check https://github.com/{FORGE}/issues/{NUMBER} first", err)
+        self.assertIn(f"clear --key {FORGE}#{NUMBER} --reason stale", err)
+        self._assert_owed_on_filled(err)
+
+    def test_a_post_that_leaves_the_obligation_is_unconfirmed(self):
+        self.discharge_on_post = False
+        code, _, err = self.run_main(self.argv())
+        self.assertEqual(code, 1, err)
+        self.assertIn("unconfirmed", err)
+        self._assert_owed_on_filled(err)
+
+
+class PrecheckReceipt(Harness):
+    def test_tc9_the_real_run_without_a_dry_run_receipt_refuses(self):
+        code, _, err = self.run_main(self.argv(), receipt=True)
+        self.assert_refused_before_creation(code, err, "no live precheck receipt")
+
+    def test_a_receipt_binds_the_handoff_content(self):
+        code, _, err = self.run_main(self.argv("--dry-run"), receipt=True)
+        self.assertEqual(code, 0, err)
+        self.handoff_path.write_text(handoff(extra="An edit after the dry run.\n"),
+                                     encoding="utf-8")
+        code, _, err = self.run_main(self.argv(), receipt=True)
+        self.assert_refused_before_creation(code, err, "no live precheck receipt")
+
+
+class CallerCheckout(Harness):
+    REPO = HRSE
+    MILESTONES = {"3.4": 1, "Later": 2}
+
+    def test_an_hrse_filing_runs_every_git_step_and_l1_post_from_the_caller_dir(self):
+        """Pitch-inspection change 1: an HRSE2-shaped cwd, as `mise run gh-new-issue`
+        passes it in HF_CALLER_CWD."""
+        hrse2 = self.tmp / "HRSE2"
+        hrse2.mkdir()
+        with patch.dict(os.environ, {"HF_CALLER_CWD": str(hrse2)}):
+            code, _, err = self.run_main(self.argv("--milestone", "3.4"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual([c.args[0] for c in self.mocks["_origin_main_sha"].call_args_list],
+                         [hrse2, hrse2])
+        self.assertEqual(self.mocks["world"].call_args.kwargs["cwd"], hrse2)
+        self.assertEqual([cwd for _, cwd in self.l1_calls], [hrse2, hrse2])
+        self.assertEqual(self.l1_calls[1][0][:2], ["--repo", HRSE])
+
+
+class PreIssueTable(unittest.TestCase):
+    def test_tc10_every_handoff_validator_has_a_pre_issue_row(self):
+        self.assertEqual(l1_post.pre_issue_table_problems(), [])
+
+    def test_tc10_a_validator_added_without_a_row_is_reported(self):
+        real = l1_post.handoff_steps
+
+        def with_dummy(*args, **kwargs):
+            return [*real(*args, **kwargs), l1_post.HandoffStep("validate_dummy", lambda: None)]
+        with patch.object(l1_post, "handoff_steps", with_dummy):
+            problems = l1_post.pre_issue_table_problems()
+        self.assertEqual(problems, ["handoff validator 'validate_dummy' has no PRE_ISSUE row"])
+
+    def test_main_runs_the_handoff_validators_in_their_old_order(self):
+        """TC11's shape: `main`'s list is the one it ran before the table."""
+        self.assertEqual(
+            [s.name for s in l1_post.handoff_steps(
+                "", "o/r", l1_post._handoff_args(issue=1, plan_first="false", mutates_live=False,
+                                                 cross_repo=False, milestone_ack=None),
+                lambda: set())],
+            ["validate_handoff", "validate_plan_first_declared", "validate_plan_first_spec",
+             "validate_board_fields_set", "validate_milestone_set", "validate_milestone_current",
+             "validate_tooling_exception_labelled", "validate_pitch_inspected",
+             "validate_not_a_build_pitch", "validate_te_lead_fields", "validate_ui_brand"])
+
+    def test_a_post_create_validator_never_runs_before_creation(self):
+        pre = l1_post.PreIssue(repo=FORGE, labels=set(), tier="fast", theme="T", venture="V",
+                               milestone="0.3", milestone_titles=["0.3"], board=("o", "1"),
+                               sha=SHA_PRE, cwd=None, board_check=lambda *a: [])
+        names = [s.name for s in l1_post.pre_issue_steps(
+            handoff(), pre, plan_first="false", mutates_live=False, cross_repo=False,
+            milestone_ack=None)]
+        self.assertNotIn("validate_sticky_wicket", names)
+        self.assertNotIn("issue_is_open", names)
+        self.assertIn("branch_world_checks", names)
+
+
+if __name__ == "__main__":
+    unittest.main()
