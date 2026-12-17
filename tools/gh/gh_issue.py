@@ -1377,8 +1377,7 @@ def _handoff_file_flag_errors(parser, args) -> bool:
     if args.handoff_file is None:
         used = [flag for flag, given in (
             ("--plan-first", args.plan_first is not None), ("--mutates-live", args.mutates_live),
-            ("--cross-repo", args.cross_repo), ("--milestone-ack", args.milestone_ack is not None),
-            ("--dry-run", args.dry_run)) if given]
+            ("--cross-repo", args.cross_repo), ("--dry-run", args.dry_run)) if given]
         if used:
             parser.error(f"{', '.join(used)}: valid only with --handoff-file (harmonic-forge#1751).")
         return False
@@ -1414,12 +1413,6 @@ def _handoff_file_flag_errors(parser, args) -> bool:
     if args.body_file == "-":
         parser.error("--handoff-file needs --body-file to name a file, not stdin: the dry-run "
                      "receipt binds its content (harmonic-forge#1751).")
-    if args.milestone_ack is not None:
-        from l1_post import RESERVED_MARKER  # noqa: PLC0415
-        if not args.milestone_ack.strip():
-            parser.error("--milestone-ack requires a non-empty reason.")
-        if RESERVED_MARKER in args.milestone_ack:
-            parser.error("--milestone-ack may not carry the reserved l1-post marker.")
     return True
 
 
@@ -1499,7 +1492,7 @@ def _handoff_pre_issue(parser, args, body: str, labels: list[str], board, milest
     try:
         l1_post._collect(l1_post.pre_issue_steps(
             body, pre, plan_first=args.plan_first, mutates_live=args.mutates_live,
-            cross_repo=args.cross_repo, milestone_ack=args.milestone_ack))
+            cross_repo=args.cross_repo, milestone_ack=None))
     except SystemExit as exc:
         parser.error(f"the handoff would be refused, so nothing was filed "
                      f"(harmonic-forge#1751):\n{exc}")
@@ -1525,9 +1518,10 @@ def _write_filled(path: Path, body: str, issue: int) -> bool:
 
 
 def _handoff_flags(args) -> list[str]:
-    return [*(["--mutates-live"] if args.mutates_live else []),
-            *(["--cross-repo"] if args.cross_repo else []),
-            *(["--milestone-ack", args.milestone_ack] if args.milestone_ack is not None else [])]
+    # --cross-repo is the one flag left to forward: --mutates-live is refused in
+    # this mode (F1751 preclose pass 1) and --milestone-ack was deleted (F1751
+    # sticky-wicket PATCH), so no forwarded flag carries a value to re-split.
+    return ["--cross-repo"] if args.cross_repo else []
 
 
 def _handoff_route(args, filled: Path | None) -> dict:
@@ -1743,9 +1737,6 @@ def main() -> int:
                         help="--handoff-file only: l1-post's --mutates-live.")
     parser.add_argument("--cross-repo", action="store_true",
                         help="--handoff-file only: l1-post's --cross-repo.")
-    parser.add_argument("--milestone-ack", default=None, metavar="REASON",
-                        help="--handoff-file only: l1-post's --milestone-ack (a parking "
-                             "milestone still refuses before creation).")
     parser.add_argument("--dry-run", action="store_true",
                         help="--handoff-file only: run every pre-create check, file nothing, "
                              "and record the receipt the real run requires (harmonic-forge#1751).")
@@ -1848,7 +1839,12 @@ def main() -> int:
     # anything else, and the real run needs this exact call's clean --dry-run.
     handoff_body = _read_handoff_file(parser, args) if handoff_mode else None
     if handoff_mode and not args.dry_run:
-        refusal = _preflight.require(TOOL_PATH, gate_argv(), extra=args.repo)
+        # F1751 sticky-wicket PATCH: under mise the repair is the mise command,
+        # since gate_argv() dropped the wrapper's --repo (post_comment.py's shape).
+        rest = [a for a in gate_argv() if a != "--dry-run"] + ["--dry-run"]
+        repair = (f"mise run {MISE_TASK} -- {shlex.join(rest)}"
+                  if os.environ.get("MISE_TASK_NAME") == MISE_TASK else None)
+        refusal = _preflight.require(TOOL_PATH, gate_argv(), repair, extra=args.repo)
         if refusal:
             parser.error(f"{refusal}\nNothing was filed (harmonic-forge#1751).")
 

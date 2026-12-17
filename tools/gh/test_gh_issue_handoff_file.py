@@ -211,6 +211,18 @@ class PlaceholderBeforeCreation(Harness):
         code, _, err = self.run_main(self.argv())
         self.assert_refused_before_creation(code, err, "`### Issue` section has no GitHub URL")
 
+    def test_a_suffixed_issue_url_placeholder_refuses(self):
+        """F1751 sticky-wicket PATCH: `{ISSUE}suffix` would fill to a URL that is
+        not the new issue's, so it is not the Issue URL's placeholder."""
+        for suffix in ("suffix", "-x", "_x", "0"):
+            with self.subTest(suffix=suffix):
+                self.handoff_path.write_text(handoff(
+                    issue_url=f"https://github.com/{FORGE}/issues/{{ISSUE}}{suffix}"),
+                    encoding="utf-8")
+                code, _, err = self.run_main(self.argv())
+                self.assert_refused_before_creation(code, err,
+                                                    "`### Issue` section has no GitHub URL")
+
     def test_the_pre_issue_checks_read_the_filled_handoff(self):
         """F1751 preclose pass 1: every pre-issue check reads the handoff with
         its placeholders filled, as the child l1-post will."""
@@ -288,6 +300,15 @@ class FlagShape(Harness):
             code, _, err = self.run_main(self.argv(*extra))
             self.assert_refused_before_creation(code, err, "--project-owner/--project-number "
                                                            "are refused with it")
+
+    def test_milestone_ack_is_not_an_option(self):
+        """F1751 sticky-wicket PATCH: --milestone-ack is deleted (R-0381). A
+        parking milestone refuses before creation whatever an ack says, so its
+        one effect was skipping the child's milestone check."""
+        for extra in (["--milestone-ack", "r"], ["--milestone-ack=-late"]):
+            with self.subTest(extra=extra):
+                code, _, err = self.run_main(self.argv(*extra))
+                self.assert_refused_before_creation(code, err, "unrecognized arguments")
 
     def test_mutates_live_refuses_naming_the_two_step_path(self):
         """F1751 preclose pass 1 / AC4: an R-0109 trigger the handoff declares."""
@@ -416,6 +437,28 @@ class PrecheckReceipt(Harness):
         self.assertEqual(code, 0, err)
         self.mocks["create_issue"].assert_called_once()
 
+    def test_main_keys_the_receipt_on_the_typed_args_under_mise(self):
+        """F1751 sticky-wicket PATCH: the receipt the gate's typed `mise run
+        gh-new-issue -- <args> --dry-run` call records (no --repo) unlocks
+        `main()` run with the wrapper's --repo in front, so `main` must key on
+        gate_argv(), not raw sys.argv."""
+        typed = self.argv(drop=("--repo",))
+        with patch.dict(os.environ, {"MISE_TASK_NAME": "gh-new-issue"}):
+            code, _, err = self.run_main(self.argv("--dry-run"), receipt=True)
+        self.assertEqual(code, 0, err)
+        # The receipt main() recorded is the one the typed call (no --repo) consumes.
+        self.assertIsNone(gh_issue._preflight.require(
+            gh_issue.TOOL_PATH, typed, extra=self.REPO))
+
+    def test_a_mise_refusal_names_the_mise_dry_run(self):
+        """F1751 sticky-wicket PATCH: under mise the refusal's repair is the mise
+        command, which supplies --repo; the bare script without it exits 2."""
+        with patch.dict(os.environ, {"MISE_TASK_NAME": "gh-new-issue"}):
+            code, _, err = self.run_main(self.argv(), receipt=True)
+        self.assert_refused_before_creation(code, err, "no live precheck receipt",
+                                            "mise run gh-new-issue -- --title")
+        self.assertNotIn("gh_issue.py --title", err)
+
     def test_the_receipt_binds_the_repo_through_extra(self):
         # One handoff whose Issue section serves both repos, so only the repo
         # differs between the dry run and the real run.
@@ -499,27 +542,33 @@ class PreIssueTable(unittest.TestCase):
         """F1751 preclose pass 1: the names `handoff_step_names` reads are
         checked against the step list `main` actually collects for a handoff
         dry run, so a validator added to `main` (head, tail or block) without a
-        name fails here. HANDOFF_WORLD's two names are `main`'s one world step."""
+        name fails here. HANDOFF_WORLD's two names are `main`'s one world step.
+        F1751 sticky-wicket PATCH: every flag combination a --handoff-file
+        filing can forward (--plan-first true/false, --cross-repo on/off) is
+        read, so a validator `main` adds only under one flag fails here too."""
         class Collected(Exception):
             pass
-        seen: list = []
-
-        def capture(steps):
-            seen.extend(steps)
-            raise Collected
-        argv = ["l1_post.py", "--repo", "o/r", "--issue", "1", "--kind", "handoff",
-                "--file", "h.md", "--sha", "a" * 40, "--branch", "main",
-                "--plan-first", "false", "--dry-run"]
-        with patch.object(sys, "argv", argv), \
-             patch.object(l1_post, "resolve_repo", side_effect=lambda r: r), \
-             patch.object(l1_post, "apply_project_identity"), \
-             patch.object(l1_post, "resolve_sha", side_effect=lambda s: s), \
-             patch.object(l1_post, "regular_body", return_value=""), \
-             patch.object(l1_post, "_collect", side_effect=capture):
-            with self.assertRaises(Collected):
-                l1_post.main()
         names = l1_post.handoff_step_names()
-        self.assertEqual(len(seen), len(names) - len(l1_post.HANDOFF_WORLD) + 1)
+        for plan_first in ("true", "false"):
+            for cross in ([], ["--cross-repo"]):
+                with self.subTest(plan_first=plan_first, cross_repo=bool(cross)):
+                    seen: list = []
+
+                    def capture(steps, seen=seen):
+                        seen.extend(steps)
+                        raise Collected
+                    argv = ["l1_post.py", "--repo", "o/r", "--issue", "1", "--kind", "handoff",
+                            "--file", "h.md", "--sha", "a" * 40, "--branch", "main",
+                            "--plan-first", plan_first, *cross, "--dry-run"]
+                    with patch.object(sys, "argv", argv), \
+                         patch.object(l1_post, "resolve_repo", side_effect=lambda r: r), \
+                         patch.object(l1_post, "apply_project_identity"), \
+                         patch.object(l1_post, "resolve_sha", side_effect=lambda s: s), \
+                         patch.object(l1_post, "regular_body", return_value=""), \
+                         patch.object(l1_post, "_collect", side_effect=capture):
+                        with self.assertRaises(Collected):
+                            l1_post.main()
+                    self.assertEqual(len(seen), len(names) - len(l1_post.HANDOFF_WORLD) + 1)
 
     def test_main_runs_the_handoff_validators_in_their_old_order(self):
         """TC11's shape: `main`'s list is the one it ran before the table."""

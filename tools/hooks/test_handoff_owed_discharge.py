@@ -95,7 +95,7 @@ class HandoffFileDischargeCommand(unittest.TestCase):
     l1-post command with its filled file, never `<handoff.md>`."""
 
     ROUTE = {"kind": "handoff", "file": "/tmp/my handoff.42.md", "plan_first": "true",
-             "flags": ["--mutates-live", "--milestone-ack", "it's ok"]}
+             "flags": ["--cross-repo"]}
 
     def test_the_route_names_the_filled_file_and_every_flag(self):
         command = handoff_owed.discharge_command("o/r", 42, self.ROUTE)
@@ -103,12 +103,18 @@ class HandoffFileDischargeCommand(unittest.TestCase):
             command,
             "mise run l1-post -- --repo o/r --issue 42 --kind handoff "
             "--file '/tmp/my handoff.42.md' --sha origin/main --branch main --plan-first true "
-            "--mutates-live --milestone-ack 'it'\"'\"'s ok'")
+            "--cross-repo")
         self.assertNotIn("<handoff.md>", command)
 
-    def test_a_route_without_a_file_keeps_the_generic_command(self):
-        command = handoff_owed.discharge_command("o/r", 42, {"kind": "handoff"})
-        self.assertIn("--file <handoff.md>", command)
+    def test_a_route_without_a_file_keeps_plan_first_and_the_flags(self):
+        """F1751 sticky-wicket PATCH: a failed filled write leaves no file, and the
+        repair still carries the route's --plan-first and flags."""
+        route = {k: v for k, v in self.ROUTE.items() if k != "file"}
+        command = handoff_owed.discharge_command("o/r", 42, route)
+        self.assertEqual(
+            command,
+            "mise run l1-post -- --repo o/r --issue 42 --kind handoff "
+            "--file <handoff.md> --sha origin/main --branch main --plan-first true --cross-repo")
 
 
 if __name__ == "__main__":

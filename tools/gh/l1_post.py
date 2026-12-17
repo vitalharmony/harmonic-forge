@@ -4378,8 +4378,9 @@ def issue_placeholder_problems(body: str, repo: str) -> list[str]:
         problems.append("the handoff file carries no `{ISSUE}` or `#ISSUE` placeholder outside "
                         "fenced blocks, so the new issue's number cannot be filled in")
     # The repo matches in any case; the placeholder only as the filler fills it,
-    # so a lowercase `{issue}` is not taken for one (F1751 preclose pass 1).
-    url = re.compile(rf"(?i:https://github\.com/{re.escape(repo)}/issues/)\{{ISSUE\}}")
+    # so a lowercase `{issue}` is not taken for one (F1751 preclose pass 1), and
+    # ends there, so `{ISSUE}suffix` never fills to another URL (F1751 sticky-wicket).
+    url = re.compile(rf"(?i:https://github\.com/{re.escape(repo)}/issues/)\{{ISSUE\}}(?![\w-])")
     if not url.search(_standing_grant._unquoted(section_content(body, "Issue"))):
         problems.append(f"the handoff's `### Issue` section has no GitHub URL "
                         f"`https://github.com/{repo}/issues/{{ISSUE}}` outside fenced blocks")
