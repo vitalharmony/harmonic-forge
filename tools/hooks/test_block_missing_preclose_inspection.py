@@ -187,11 +187,6 @@ class DecisionTests(unittest.TestCase):
             f"gh pr merge 1486 -R {REPO} --squash",
             labels={hook.TOOLING_EXCEPTION_LABEL})))
 
-    def test_pr_merge_with_unresolvable_branch_fails_open(self):
-        self.assertFalse(self._denied(self._decide(
-            f"gh pr merge 1486 -R {REPO} --squash",
-            labels={hook.TOOLING_EXCEPTION_LABEL}, closed_issues=[])))
-
     def test_deny_names_the_issue_the_label_and_hrse_1487(self):
         payload = self._decide(self.CMD, labels={hook.TOOLING_EXCEPTION_LABEL})
         reason = payload["hookSpecificOutput"]["permissionDecisionReason"]
@@ -226,6 +221,121 @@ class DecisionTests(unittest.TestCase):
 
 
 FORGE = "vitalharmony/harmonic-forge"
+
+
+class UnresolvedMergeTests(unittest.TestCase):
+    """harmonic-forge#1436: a merge whose branch names no issue is resolved
+    from the PR title, else denied unless a bot opened the PR. Only
+    `issues_closed_by_pr`, the second `_gh` read and `labels_for` are stubbed."""
+
+    MERGE = f"gh pr merge 1500 --repo {FORGE} --squash"
+
+    def _decide(self, command: str, *, branch: list[str] | None, view: dict | None,
+                labels: set[str] | None = None) -> tuple[dict, list]:
+        reads: list = []
+
+        def fake_gh(*args, **_kwargs):
+            reads.append(args)
+            return None if view is None else json.dumps(view)
+
+        def fake_labels(_repo, issue):
+            reads.append(("labels", issue))
+            return {hook.TOOLING_EXCEPTION_LABEL} if labels is None else labels
+
+        with mock.patch.object(hook, "resolve_repo", return_value=FORGE), \
+             mock.patch.object(hook, "issues_closed_by_pr", return_value=branch), \
+             mock.patch.object(hook, "_gh", side_effect=fake_gh), \
+             mock.patch.object(hook, "labels_for", side_effect=fake_labels), \
+             mock.patch("sys.stdin", mock.MagicMock()), \
+             mock.patch("json.load", return_value=bash(command)), \
+             mock.patch("builtins.print") as printed:
+            hook.main()
+        return json.loads(printed.call_args[0][0]), reads
+
+    @staticmethod
+    def _reason(payload: dict) -> str:
+        return (payload.get("hookSpecificOutput") or {}).get("permissionDecisionReason", "")
+
+    def _denied(self, payload: dict) -> bool:
+        return (payload.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
+
+    @staticmethod
+    def _view(title: str, is_bot: bool | None = False) -> dict:
+        author = None if is_bot is None else {"login": "someone", "is_bot": is_bot}
+        return {"title": title, "author": author}
+
+    def test_ac1_title_resolves_an_off_convention_branch(self) -> None:
+        payload, reads = self._decide(
+            self.MERGE, branch=[], view=self._view("Fix the thing (harmonic-forge#1433)"))
+        self.assertIn(("labels", "1433"), reads)
+        self.assertTrue(self._denied(payload))
+        self.assertIn("1433", self._reason(payload))
+        self.assertIn(hook.PRECLOSE_LABEL, self._reason(payload))
+
+    def test_ac1_title_resolved_ordinary_issue_is_not_gated(self) -> None:
+        payload, _ = self._decide(self.MERGE, branch=[], labels={"bug"},
+                                  view=self._view("Fix (harmonic-forge#1433)"))
+        self.assertFalse(self._denied(payload))
+
+    def test_ac2_unresolved_non_bot_pr_denies_naming_the_conventions(self) -> None:
+        payload, reads = self._decide(self.MERGE, branch=[], view=self._view("Fix the thing"))
+        self.assertTrue(self._denied(payload))
+        reason = self._reason(payload)
+        for needle in ("harmonic-forge#1436", "fix/1500-", "(harmonic-forge#<N>)",
+                       hook.PRECLOSE_LABEL, hook.TOOLING_EXCEPTION_LABEL):
+            self.assertIn(needle, reason)
+        self.assertFalse([r for r in reads if r[0] == "labels"])
+
+    def test_ac3_bot_pr_merges_as_today(self) -> None:
+        payload, reads = self._decide(self.MERGE, branch=[],
+                                      view=self._view("Bump x from 1 to 2", is_bot=True))
+        self.assertFalse(self._denied(payload))
+        self.assertFalse([r for r in reads if r[0] == "labels"])
+
+    def test_ac4_conventional_branch_makes_no_second_read(self) -> None:
+        payload, reads = self._decide(self.MERGE, branch=["1476"],
+                                      view=self._view("anything (harmonic-forge#9)"))
+        self.assertEqual([r for r in reads if r[0] != "labels"], [])
+        self.assertIn(("labels", "1476"), reads)
+        self.assertTrue(self._denied(payload))
+        self.assertIn("1476", self._reason(payload))
+
+    def test_title_naming_another_repo_does_not_resolve(self) -> None:
+        payload, reads = self._decide(self.MERGE, branch=[], view=self._view("Fix (hrse#1433)"))
+        self.assertIn("harmonic-forge#1436", self._reason(payload))
+        self.assertFalse([r for r in reads if r[0] == "labels"])
+
+    def test_text_after_the_suffix_does_not_resolve(self) -> None:
+        payload, _ = self._decide(self.MERGE, branch=[],
+                                  view=self._view("Fix (harmonic-forge#1433) and more"))
+        self.assertIn("harmonic-forge#1436", self._reason(payload))
+
+    def test_null_author_denies(self) -> None:
+        payload, _ = self._decide(self.MERGE, branch=[], view=self._view("Fix", is_bot=None))
+        self.assertIn("harmonic-forge#1436", self._reason(payload))
+
+    def test_bot_flag_must_be_true_not_truthy(self) -> None:
+        view = {"title": "Fix", "author": {"login": "dependabot[bot]", "is_bot": "yes"}}
+        payload, _ = self._decide(self.MERGE, branch=[], view=view)
+        self.assertIn("harmonic-forge#1436", self._reason(payload))
+
+    def test_rest_merge_of_an_unresolved_pr_denies(self) -> None:
+        payload, _ = self._decide(f"gh api -X PUT repos/{FORGE}/pulls/1500/merge",
+                                  branch=[], view=self._view("Fix the thing"))
+        self.assertIn("harmonic-forge#1436", self._reason(payload))
+
+    def test_unreadable_branch_fails_open(self) -> None:
+        payload, reads = self._decide(self.MERGE, branch=None, view=self._view("Fix"))
+        self.assertFalse(self._denied(payload))
+        self.assertEqual(reads, [])
+
+    def test_unreadable_title_and_author_fail_open(self) -> None:
+        payload, _ = self._decide(self.MERGE, branch=[], view=None)
+        self.assertFalse(self._denied(payload))
+
+    def test_route_hook_reads_the_same_title_pattern(self) -> None:
+        import block_route_tightened_merge as route  # noqa: PLC0415
+        self.assertIs(route.TITLE_ISSUE, hook.TITLE_ISSUE)
 
 
 class NotPlannedCloseTests(unittest.TestCase):

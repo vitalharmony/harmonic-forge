@@ -85,7 +85,7 @@ RUNNER_WARNING = ("runner (path 3) merge exempt from the route recheck until chi
 #: (operator ruling 2026-11-02, "1 A"). The slug is a repo under the PR's owner.
 #: The only command a route grant releases (harmonic-forge#1244).
 BOUND_MERGE = re.compile(r"gh pr merge \d+ --repo [\w.-]+/[\w.-]+ --squash --match-head-commit [0-9a-f]{40}")
-TITLE_ISSUE = re.compile(r"\((?P<slug>[A-Za-z0-9_.-]+)#(?P<number>\d+)\)\s*$")
+TITLE_ISSUE = pre.TITLE_ISSUE
 
 
 class Refused(Exception):
