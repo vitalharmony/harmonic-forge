@@ -2744,7 +2744,7 @@ hooks = []
 id = "R-0404"
 file = "rules/universal-lane1.md"
 anchor = "lane-1-handoff-artifact"
-statement = "A handoff or rework is posted only for an issue in the current release milestone (a repo with no milestones is exempt), unless the issue was filed into a future numbered release with gh_issue.py --parked-with-handoff in a repo that sets active_milestones; that handoff carries the same reason as its --milestone-ack. The belt holds a candidate outside active_milestones, so a parked handoff queues no lane until its milestone is active. A Later issue never appears as a next action or as \"waiting on\"."
+statement = "A handoff or rework is posted only for an issue in the current release milestone (a repo with no milestones is exempt) or filed with gh_issue.py --parked-with-handoff. A Later issue never appears as a next action or as \"waiting on\"."
 text_sha = "266bb53e3bc9a3d7"
 hooks = []
 
