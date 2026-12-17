@@ -923,6 +923,7 @@ class TestPostCreateFailureTable(unittest.TestCase):
         "_post_create_exit",           # the single exit
         "_contained", "_discharge_repair", "_repair",  # the AC3 wrapper; repair text (#1578)
         "_deferral_retry", "_requested", "_not_attempted",  # repair and summary text (#1578 P2/P3)
+        "handoff_owed.discharge_command",  # the parked route's repair text (harmonic-forge#1749)
     }
 
     def _drive(self, argv, fail, run_error=None, resolve_error=None):
@@ -2811,3 +2812,142 @@ class TestFilingBoardFields(unittest.TestCase):
         self.assertFalse(hasattr(board_fields, "_option_error"))
         src = Path(board_fields.__file__).read_text()
         self.assertIn("gh_issue.board_option_error(", src)
+
+
+PARKING_MILESTONES = {"0.3": 1, "0.5": 3, "Later": 2}
+
+
+class TestParkedWithHandoff(unittest.TestCase):
+    """harmonic-forge#1749: a future-release filing that keeps its handoff owed."""
+
+    def _main(self, argv, milestones=PARKING_MILESTONES, repo=FORGE, filters=True):
+        posts: list[list[str]] = []
+
+        def run(cmd, check=False):
+            posts.append(cmd)
+            return _completed("")
+
+        with patch.object(sys, "argv", ["gh_issue.py", "--repo", repo] + argv), \
+             patch("gh_issue.fetch_milestones", return_value=milestones), \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue.repo_filters_milestones", return_value=filters), \
+             patch("gh_issue.create_issue",
+                   return_value="https://github.com/o/r/issues/42") as created, \
+             patch("gh_issue._route_at_filing", return_value=None), \
+             patch("gh_issue.resolve_board_for_repo", return_value=(None, None)), \
+             patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue.handoff_owed.record") as record, \
+             patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge, \
+             contextlib.redirect_stdout(io.StringIO()) as out, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                code = gh_issue.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, created, record, discharge, posts, out.getvalue() + err.getvalue()
+
+    PARK = ["--title", "t", "--milestone", "0.5", "--parked-with-handoff", "r"]
+
+    def test_a_files_with_no_comment_and_keeps_the_obligation(self):
+        code, created, record, discharge, posts, out = self._main(self.PARK)
+        self.assertEqual(code, 0)
+        created.assert_called_once()
+        self.assertFalse([c for c in posts if "comments" in " ".join(c)])
+        discharge.assert_not_called()
+        self.assertEqual(record.call_args.kwargs["route"],
+                         {"kind": "parked-handoff", "milestone": "0.5", "reason": "r"})
+        self.assertIn("--milestone-ack=r", out)
+
+    def test_b_body_ends_with_the_parked_line(self):
+        _, created, *_ = self._main(self.PARK)
+        body = created.call_args.args[2]
+        self.assertTrue(body.rstrip().endswith("Parked-with-handoff: 0.5 — r"), body)
+
+    def _refused(self, argv, **kw):
+        code, created, _, _, _, out = self._main(argv, **kw)
+        self.assertEqual(code, 2, out)
+        created.assert_not_called()
+        return out
+
+    def test_c_the_current_release_is_refused(self):
+        out = self._refused(["--title", "t", "--milestone", "0.3", "--parked-with-handoff", "r"])
+        self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
+
+    def test_c_an_exempt_milestone_is_refused(self):
+        out = self._refused(["--title", "t", "--milestone", "Platform",
+                             "--parked-with-handoff", "r"],
+                            milestones=HRSE_MILESTONES, repo=HRSE)
+        self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
+
+    def test_c_later_is_refused(self):
+        out = self._refused(["--title", "t", "--milestone", "Later", "--parked-with-handoff", "r"])
+        self.assertIn("refuses 'Later': it is not a numbered release", out)
+
+    def test_c_a_non_release_title_is_refused(self):
+        # F1749 preclose pass 1: the property, not the one title `Later`.
+        out = self._refused(["--title", "t", "--milestone", "Icebox",
+                             "--parked-with-handoff", "r"],
+                            milestones={**PARKING_MILESTONES, "Icebox": 99})
+        self.assertIn("refuses 'Icebox': it is not a numbered release", out)
+
+    def test_c_a_repo_with_no_milestones_is_refused(self):
+        # F1749 preclose pass 1: AC4's no-milestones refusal had no test.
+        out = self._refused(self.PARK, milestones={})
+        self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
+
+    def test_c_a_repo_whose_belt_does_not_filter_milestones_is_refused(self):
+        out = self._refused(self.PARK, filters=False)
+        self.assertIn("active_milestones", out)
+
+    def test_c_repo_filters_milestones_reads_the_manifest(self):
+        # F1749 sticky-wicket PATCH: _main mocks repo_filters_milestones, so
+        # exercise the real lookup here with only manifest.load patched.
+        import manifest
+        projects = [
+            manifest.Project(name="hrse", prefix="H", repo="vitalharmony/hrse",
+                             active_milestones=("@current-release", "Platform")),
+            manifest.Project(name="infra", prefix="I", repo="vitalharmony/cymagraph-infra",
+                             active_milestones=()),
+        ]
+        with patch("manifest.load", return_value=projects):
+            self.assertTrue(gh_issue.repo_filters_milestones(" VitalHarmony/HRSE "))
+            self.assertFalse(gh_issue.repo_filters_milestones("vitalharmony/cymagraph-infra"))
+            self.assertFalse(gh_issue.repo_filters_milestones("vitalharmony/absent"))
+        with patch("manifest.load", side_effect=OSError("unreadable")):
+            self.assertFalse(gh_issue.repo_filters_milestones("vitalharmony/hrse"))
+
+    def test_c_with_the_deferral_pair_is_refused(self):
+        out = self._refused(self.PARK + DEFER)
+        self.assertIn("are two parking routes; pass one", out)
+
+    def test_c_with_a_handoff_exception_is_refused(self):
+        out = self._refused(self.PARK + ["--handoff-exception", "awaiting-ui-grant",
+                                         "--handoff-exception-reason", "**UI change:** x"])
+        # The usage line always names --parked-with-handoff, and the parking
+        # refusal also rejects this pair, so assert on this refusal's own text.
+        self.assertIn("it cannot be filed with --handoff-exception", out)
+
+    def test_c_blank_multiline_and_marker_reasons_are_refused(self):
+        for reason, why in (("   ", "needs a non-empty reason"),
+                            ("a\nb", "takes a one-line reason"),
+                            ("x <!-- l1-post y", "may not carry the reserved l1-post marker")):
+            with self.subTest(reason=reason):
+                out = self._refused(["--title", "t", "--milestone", "0.5",
+                                     "--parked-with-handoff", reason])
+                self.assertIn(f"--parked-with-handoff {why}", out)
+
+    def test_c_with_defer_existing_is_refused(self):
+        out = self._refused(["--defer-existing", "7", "--parked-with-handoff", "r"] + DEFER)
+        self.assertIn("--parked-with-handoff files a new issue; --defer-existing", out)
+
+    def test_d_neither_route_names_both(self):
+        out = self._refused(["--title", "t", "--milestone", "0.5"])
+        self.assertIn("--parked-with-handoff \"<reason>\", which keeps it owed", out)
+        self.assertIn("--deferral-trigger and --deferral-owner (R-0352)", out)
+
+    def test_d_the_deferral_route_is_unchanged(self):
+        code, created, record, discharge, posts, _ = self._main(
+            ["--title", "t", "--milestone", "0.5"] + DEFER)
+        self.assertEqual(code, 0)
+        discharge.assert_called_once()
+        self.assertEqual(record.call_args.kwargs["route"]["kind"], "deferral")

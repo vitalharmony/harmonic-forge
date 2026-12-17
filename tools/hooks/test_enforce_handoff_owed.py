@@ -685,5 +685,22 @@ def _stdin(payload: dict):
     return io.StringIO(json.dumps(payload))
 
 
+
+class ParkedHandoffRouteText(_TempStore):
+    """harmonic-forge#1749 AC2: a parked-with-handoff entry names the handoff
+    post with the filing's reason already filled in as --milestone-ack."""
+
+    def test_a_parked_entry_names_the_handoff_with_its_ack(self) -> None:
+        handoff_owed.record(REPO, 79, "u", key="s-park",
+                            route={"kind": "parked-handoff", "milestone": "3.4",
+                                   "reason": "it's 3.4 work"})
+        reason = self.block_reason("s-park")
+        self.assertIn("--kind handoff", reason)
+        self.assertIn("--milestone-ack='it'\"'\"'s 3.4 work'", reason)
+        self.assertIn("parked-with-handoff", reason)
+        self.assertNotIn("--defer-existing 79", reason)
+        self.assertIn("Route 2 below does not apply", reason)
+
+
 if __name__ == "__main__":
     unittest.main()

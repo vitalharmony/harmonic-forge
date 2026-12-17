@@ -1061,13 +1061,13 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "tools/docs/check_doc_refs.py"
-text = "SCOPE = (\"README.md\", \"CONTRIBUTING.md\", \"harmonic-forge.md\", \"docs/agent-foundation.md\","
+text = "HOME = \"~/harmonic-forge/\""
 count = 1
 
 [[finding]]
 rule = "project-name"
 path = "tools/docs/check_doc_refs.py"
-text = "HOME = \"~/harmonic-forge/\""
+text = "SCOPE = (\"README.md\", \"CONTRIBUTING.md\", \"harmonic-forge.md\", \"docs/agent-foundation.md\","
 count = 1
 
 [[finding]]
@@ -1818,12 +1818,6 @@ count = 1
 rule = "project-name"
 path = "tools/rules/registry.toml"
 text = "statement = \"A Lane 3 Tier P production run in HRSE2 goes only through the root-owned /usr/local/libexec/hrse-gate-run and spends one operator-minted grant held by the hrse-gate account (one live grant per issue and action, spent before the run); it guards against accidental, wrong or repeated runs, not a deliberately misbehaving agent, which already holds the production credential. The runner checks LANE=3, root-owned manifest digests (gate script, migration blob, interpreter, broker, drift-detected), the host sudo rule set, and runs sudo/git by absolute path with a scrubbed PATH. The AE, posted with l1-post --prod-run at the checked-out SHA, is the record, its prod-run footer inside a domain-separated verified body-sha256. The lane3 launcher passes the root-owned claude-lane3.json (matching the manifest digest) via --settings at Lane 3 only and refuses a caller --settings at every Claude lane (harmonic-forge#878).\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "statement = \"A handoff or rework is posted only for an issue in the current release milestone (a repo with no milestones, such as openclaw-projects, is exempt), because the belt ignores milestones. A Later issue never appears as a next action or as \\\"waiting on\\\".\""
 count = 1
 
 [[finding]]
