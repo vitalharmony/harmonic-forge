@@ -203,6 +203,30 @@ class PlaceholderBeforeCreation(Harness):
         code, _, err = self.run_main(self.argv())
         self.assert_refused_before_creation(code, err, "`ISSUE_NUMBER`")
 
+    def test_a_lowercase_issue_url_placeholder_refuses(self):
+        """F1751 preclose pass 1: the filler fills `{ISSUE}` only, so a lowercase
+        `{issue}` in the Issue URL is not a placeholder and refuses."""
+        self.handoff_path.write_text(
+            handoff(issue_url=f"https://github.com/{FORGE}/issues/{{issue}}"), encoding="utf-8")
+        code, _, err = self.run_main(self.argv())
+        self.assert_refused_before_creation(code, err, "`### Issue` section has no GitHub URL")
+
+    def test_the_pre_issue_checks_read_the_filled_handoff(self):
+        """F1751 preclose pass 1: every pre-issue check reads the handoff with
+        its placeholders filled, as the child l1-post will."""
+        seen: list[str] = []
+        real = l1_post.validate_handoff
+
+        def capture(body, *a, **kw):
+            seen.append(body)
+            return real(body, *a, **kw)
+        with patch.object(l1_post, "validate_handoff", side_effect=capture):
+            code, _, err = self.run_main(self.argv("--dry-run"))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(seen), 1)
+        self.assertNotRegex(seen[0], r"\{ISSUE\}|#ISSUE\b")
+        self.assertIn(f"/issues/{l1_post._PRE_ISSUE_SENTINEL}", seen[0])
+
     def test_fill_leaves_fenced_placeholders_and_fills_the_rest(self):
         body = "Issue #ISSUE at /issues/{ISSUE}\n```\nquoted {ISSUE} and #ISSUE\n```\n"
         self.assertEqual(l1_post.fill_issue_placeholders(body, 7),
@@ -255,6 +279,20 @@ class FlagShape(Harness):
         for extra in (["--dry-run"], ["--plan-first", "true"], ["--mutates-live"]):
             code, _, err = self.run_main(self.argv(*extra, drop=("--handoff-file", "--plan-first")))
             self.assert_refused_before_creation(code, err, "valid only with --handoff-file")
+
+    def test_a_board_override_refuses(self):
+        """F1751 preclose pass 1: l1-post checks the projects.toml board, so an
+        override board would pass here and refuse after creation."""
+        for extra in (["--project-owner", "o2", "--project-number", "9"],
+                      ["--project-owner", "o2"], ["--project-number", "9"]):
+            code, _, err = self.run_main(self.argv(*extra))
+            self.assert_refused_before_creation(code, err, "--project-owner/--project-number "
+                                                           "are refused with it")
+
+    def test_mutates_live_refuses_naming_the_two_step_path(self):
+        """F1751 preclose pass 1 / AC4: an R-0109 trigger the handoff declares."""
+        code, _, err = self.run_main(self.argv("--mutates-live"))
+        self.assert_refused_before_creation(code, err, "R-0109", "pitch_receipt.py record")
 
     def test_plan_first_is_required(self):
         code, _, err = self.run_main(self.argv(drop=("--plan-first",)))
@@ -338,6 +376,23 @@ class OwedOnFailure(Harness):
         self.assertIn(f"clear --key {FORGE}#{NUMBER} --reason stale", err)
         self._assert_owed_on_filled(err)
 
+    def test_an_existing_filled_file_is_never_named_by_the_route(self):
+        """F1751 preclose pass 1: a file already at the filled path (another
+        repo's issue N) is left alone, nothing posts, and the owed route names
+        no file, so its repair command cannot post that file."""
+        self.filled.write_text("another issue's handoff\n", encoding="utf-8")
+        code, _, err = self.run_main(self.argv())
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.l1_calls, [])
+        self.assertEqual(self.filled.read_text(encoding="utf-8"), "another issue's handoff\n")
+        owed = self.owed()
+        self.assertEqual([e["issue"] for e in owed], [NUMBER], err)
+        self.assertNotIn("file", owed[0]["route"])
+        command = gh_issue.handoff_owed.discharge_command(FORGE, NUMBER, owed[0]["route"])
+        self.assertIn("--file <handoff.md>", command)
+        self.assertNotIn(str(self.filled), command)
+        self.assertIn("filled handoff", err)
+
     def test_a_post_that_leaves_the_obligation_is_unconfirmed(self):
         self.discharge_on_post = False
         code, _, err = self.run_main(self.argv())
@@ -350,6 +405,54 @@ class PrecheckReceipt(Harness):
     def test_tc9_the_real_run_without_a_dry_run_receipt_refuses(self):
         code, _, err = self.run_main(self.argv(), receipt=True)
         self.assert_refused_before_creation(code, err, "no live precheck receipt")
+
+    def test_a_mise_run_dry_run_unlocks_the_mise_real_run(self):
+        """F1751 preclose pass 1: under `mise run gh-new-issue` the wrapper's
+        `--repo` is dropped from the receipt and bound through `extra`."""
+        with patch.dict(os.environ, {"MISE_TASK_NAME": "gh-new-issue"}):
+            code, _, err = self.run_main(self.argv("--dry-run"), receipt=True)
+            self.assertEqual(code, 0, err)
+            code, _, err = self.run_main(self.argv(), receipt=True)
+        self.assertEqual(code, 0, err)
+        self.mocks["create_issue"].assert_called_once()
+
+    def test_the_receipt_binds_the_repo_through_extra(self):
+        # One handoff whose Issue section serves both repos, so only the repo
+        # differs between the dry run and the real run.
+        self.handoff_path.write_text(handoff(issue_url=(
+            f"https://github.com/{FORGE}/issues/{{ISSUE}} "
+            "https://github.com/vitalharmony/other/issues/{ISSUE}")), encoding="utf-8")
+        with patch.dict(os.environ, {"MISE_TASK_NAME": "gh-new-issue"}):
+            code, _, err = self.run_main(self.argv("--dry-run"), receipt=True)
+            self.assertEqual(code, 0, err)
+            other = self.argv()
+            other[other.index("--repo") + 1] = "vitalharmony/other"
+            code, _, err = self.run_main(other, receipt=True)
+        self.assert_refused_before_creation(code, err, "precheck receipt")
+
+    def test_the_gate_fingerprint_matches_the_receipt_under_mise(self):
+        """F1751 preclose pass 1: the PreToolUse gate fingerprints the typed
+        `mise run gh-new-issue -- <args>` with no `--repo`; the tool's dry-run
+        receipt, after `gate_argv`, carries the same fingerprint."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "precheck"))
+        import gate  # noqa: PLC0415
+        user = self.argv(drop=("--repo",))
+        call = gate._mise_call(["mise", "run", "gh-new-issue", "--", *user])
+        mode, real = gate.receipts.classify(call.tool, call.argv)
+        self.assertTrue(real)
+        with patch.dict(os.environ, {"MISE_TASK_NAME": "gh-new-issue"}):
+            tool_argv = gh_issue.gate_argv(["--repo", self.REPO, *user, "--dry-run"])
+        dry_mode, dry_real = gate.receipts.classify(call.tool, tool_argv)
+        self.assertFalse(dry_real)
+        self.assertEqual(gate.receipts.fingerprint(call.tool, dry_mode, tool_argv, self.tmp),
+                         gate.receipts.fingerprint(call.tool, mode, call.argv, self.tmp))
+
+    def test_gate_argv_drops_only_the_wrapper_repo(self):
+        argv = ["--repo", "o/r", "--title", "t"]
+        with patch.dict(os.environ, {"MISE_TASK_NAME": "gh-new-issue"}):
+            self.assertEqual(gh_issue.gate_argv(argv), ["--title", "t"])
+        with patch.dict(os.environ, {"MISE_TASK_NAME": "post-comment"}):
+            self.assertEqual(gh_issue.gate_argv(argv), argv)
 
     def test_a_receipt_binds_the_handoff_content(self):
         code, _, err = self.run_main(self.argv("--dry-run"), receipt=True)
@@ -391,6 +494,32 @@ class PreIssueTable(unittest.TestCase):
         with patch.object(l1_post, "handoff_steps", with_dummy):
             problems = l1_post.pre_issue_table_problems()
         self.assertEqual(problems, ["handoff validator 'validate_dummy' has no PRE_ISSUE row"])
+
+    def test_tc10_main_collects_exactly_the_named_steps(self):
+        """F1751 preclose pass 1: the names `handoff_step_names` reads are
+        checked against the step list `main` actually collects for a handoff
+        dry run, so a validator added to `main` (head, tail or block) without a
+        name fails here. HANDOFF_WORLD's two names are `main`'s one world step."""
+        class Collected(Exception):
+            pass
+        seen: list = []
+
+        def capture(steps):
+            seen.extend(steps)
+            raise Collected
+        argv = ["l1_post.py", "--repo", "o/r", "--issue", "1", "--kind", "handoff",
+                "--file", "h.md", "--sha", "a" * 40, "--branch", "main",
+                "--plan-first", "false", "--dry-run"]
+        with patch.object(sys, "argv", argv), \
+             patch.object(l1_post, "resolve_repo", side_effect=lambda r: r), \
+             patch.object(l1_post, "apply_project_identity"), \
+             patch.object(l1_post, "resolve_sha", side_effect=lambda s: s), \
+             patch.object(l1_post, "regular_body", return_value=""), \
+             patch.object(l1_post, "_collect", side_effect=capture):
+            with self.assertRaises(Collected):
+                l1_post.main()
+        names = l1_post.handoff_step_names()
+        self.assertEqual(len(seen), len(names) - len(l1_post.HANDOFF_WORLD) + 1)
 
     def test_main_runs_the_handoff_validators_in_their_old_order(self):
         """TC11's shape: `main`'s list is the one it ran before the table."""

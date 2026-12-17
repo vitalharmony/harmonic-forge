@@ -4377,7 +4377,9 @@ def issue_placeholder_problems(body: str, repo: str) -> list[str]:
     if not FILLABLE_PLACEHOLDER.search(_standing_grant._unquoted(body)):
         problems.append("the handoff file carries no `{ISSUE}` or `#ISSUE` placeholder outside "
                         "fenced blocks, so the new issue's number cannot be filled in")
-    url = re.compile(rf"https://github\.com/{re.escape(repo)}/issues/\{{ISSUE\}}", re.IGNORECASE)
+    # The repo matches in any case; the placeholder only as the filler fills it,
+    # so a lowercase `{issue}` is not taken for one (F1751 preclose pass 1).
+    url = re.compile(rf"(?i:https://github\.com/{re.escape(repo)}/issues/)\{{ISSUE\}}")
     if not url.search(_standing_grant._unquoted(section_content(body, "Issue"))):
         problems.append(f"the handoff's `### Issue` section has no GitHub URL "
                         f"`https://github.com/{repo}/issues/{{ISSUE}}` outside fenced blocks")
@@ -4503,6 +4505,10 @@ def pre_issue_steps(body: str, pre: PreIssue, *, plan_first: str | None, mutates
     """Every handoff check `l1_post.py --kind handoff --dry-run` would run, in
     its order, as it runs before the issue exists (harmonic-forge#1751 AC1).
     `_collect` them so one refusal names every problem."""
+    # F1751 preclose pass 1: every check reads the handoff as the child l1-post
+    # will, with its placeholders filled, so substitution cannot introduce a
+    # refusal (a line starting `{ISSUE}.` becomes a numbered step) after creation.
+    body = fill_issue_placeholders(body, _PRE_ISSUE_SENTINEL)
     common = {
         "reject_reserved_marker": lambda: reject_reserved_marker(body),
         # `substitute` in PRE_ISSUE: `_pre_placeholder` runs, never this form.

@@ -925,6 +925,10 @@ class TestPostCreateFailureTable(unittest.TestCase):
         # (test_gh_issue_handoff_file.py's OwedOnFailure rows).
         "_handoff_then_exit",
         "_filled_path", "_handoff_route",  # the filled path and its owed route (#1751)
+        # F1751 preclose pass 1: the filled handoff is written before the route
+        # is recorded; a miss is one unfinished entry and a route naming no file
+        # (OwedOnFailure.test_an_existing_filled_file_is_never_named_by_the_route).
+        "_write_filled",
         "_contained", "_discharge_repair", "_repair",  # the AC3 wrapper; repair text (#1578)
         "_deferral_retry", "_requested", "_not_attempted",  # repair and summary text (#1578 P2/P3)
         "handoff_owed.discharge_command",  # the parked route's repair text (harmonic-forge#1749)

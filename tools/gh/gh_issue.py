@@ -1356,6 +1356,19 @@ def _field_repair(fields: list[dict], name: str, value: str) -> str:
 
 #: The registry path `_preflight` keys this tool's precheck receipt by.
 TOOL_PATH = "tools/gh/gh_issue.py"
+MISE_TASK = "gh-new-issue"
+
+
+def gate_argv(argv: list[str] | None = None) -> list[str]:
+    """The argv the PreToolUse gate fingerprints (F1751 preclose pass 1, the
+    harmonic-forge#1905 shape of `post_comment.gate_argv`). Under `mise run
+    gh-new-issue` the wrapper writes `--repo "$GH_REPO"` first, which the caller
+    never typed, so it is dropped here; the repo is bound through the receipt's
+    `extra` instead."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if os.environ.get("MISE_TASK_NAME") == MISE_TASK and len(argv) >= 2 and argv[0] == "--repo":
+        return argv[2:]
+    return argv
 
 
 def _handoff_file_flag_errors(parser, args) -> bool:
@@ -1384,6 +1397,20 @@ def _handoff_file_flag_errors(parser, args) -> bool:
     if args.parked_with_handoff is not None:
         parser.error("--handoff-file posts the handoff now; --parked-with-handoff keeps it owed "
                      "for a later post. Pass one (harmonic-forge#1751).")
+    # F1751 preclose pass 1: l1-post checks the handoff's board fields on the
+    # board projects.toml names, so an override board would pass here and refuse
+    # after the issue exists. The override is refused in this mode.
+    if args.project_owner or args.project_number:
+        parser.error("--handoff-file uses the board projects.toml maps for the repo, the one "
+                     "l1-post checks; --project-owner/--project-number are refused with it. "
+                     "Nothing was filed (harmonic-forge#1751).")
+    # An R-0109 trigger the handoff declares needs a pitch verdict, which can be
+    # recorded only on an existing issue (AC4): file, record it, then post.
+    if args.mutates_live:
+        parser.error("--mutates-live declares an R-0109 pitch-inspection trigger, and its "
+                     "verdict can be recorded only once the issue exists. File without "
+                     "--handoff-file, record the verdict (tools/gh/pitch_receipt.py record), "
+                     "then post the handoff with l1-post. Nothing was filed (harmonic-forge#1751 AC4).")
     if args.body_file == "-":
         parser.error("--handoff-file needs --body-file to name a file, not stdin: the dry-run "
                      "receipt binds its content (harmonic-forge#1751).")
@@ -1503,10 +1530,14 @@ def _handoff_flags(args) -> list[str]:
             *(["--milestone-ack", args.milestone_ack] if args.milestone_ack is not None else [])]
 
 
-def _handoff_route(args, filled: Path) -> dict:
-    """AC8: the owed route names the filled file and every l1-post flag."""
-    return {"kind": "handoff", "file": str(filled), "plan_first": args.plan_first,
-            "flags": _handoff_flags(args)}
+def _handoff_route(args, filled: Path | None) -> dict:
+    """AC8: the owed route names the filled file and every l1-post flag. A file
+    this run did not write is never named (F1751 preclose pass 1): the route
+    then renders the generic `--file <handoff.md>` command."""
+    route = {"kind": "handoff", "plan_first": args.plan_first, "flags": _handoff_flags(args)}
+    if filled is not None:
+        route["file"] = str(filled)
+    return route
 
 
 def _run_l1_post(l1_args: list[str], cwd: Path) -> int:
@@ -1563,14 +1594,11 @@ def _handoff_then_exit(args, issue_url: str, unfinished: list[str],
     nothing, keeps the obligation and says not to re-run the filing (AC8).
     Without --handoff-file this is `_post_create_exit`, unchanged (AC9)."""
     if filed is not None:
-        issue, filled, body = filed
+        issue, filled, _body = filed
         repair = handoff_owed.discharge_command(args.repo, issue, _handoff_route(args, filled))
-        if _contained(unfinished, "filled handoff", repair, _write_filled,
-                      filled, body, issue) is False:
-            unfinished.append(f"filled handoff: {filled} was not written (it exists already, or "
-                              f"its directory is not writable); write it as the handoff file with "
-                              f"{{ISSUE}} filled in as {issue}, then {repair}")
-        if not unfinished:
+        # The filled handoff was written at creation, before the route was
+        # recorded (F1751 preclose pass 1); a failed write is already unfinished.
+        if not unfinished and filled is not None:
             _contained(unfinished, "handoff post", repair,
                        _post_handoff, args, issue_url, issue, filled, unfinished)
     code = _post_create_exit(issue_url, unfinished)
@@ -1820,7 +1848,7 @@ def main() -> int:
     # anything else, and the real run needs this exact call's clean --dry-run.
     handoff_body = _read_handoff_file(parser, args) if handoff_mode else None
     if handoff_mode and not args.dry_run:
-        refusal = _preflight.require(TOOL_PATH, sys.argv[1:])
+        refusal = _preflight.require(TOOL_PATH, gate_argv(), extra=args.repo)
         if refusal:
             parser.error(f"{refusal}\nNothing was filed (harmonic-forge#1751).")
 
@@ -2042,7 +2070,7 @@ def main() -> int:
         if args.dry_run:
             print(f"[GH] dry run clean: every pre-create check passed for {args.repo}; nothing "
                   "was filed. Run the same command without --dry-run to file and hand off.")
-            _preflight.record(TOOL_PATH, sys.argv[1:])
+            _preflight.record(TOOL_PATH, gate_argv(), extra=args.repo)
             return 0
 
     print(f"[GH] Creating issue in {args.repo}")
@@ -2083,6 +2111,18 @@ def main() -> int:
         # harmonic-forge#1751 AC8: a --handoff-file filing's route names the
         # filled-in file, so every repair is the exact l1-post command.
         filled = _filled_path(args.handoff_file, issue_number) if handoff_mode else None
+        # F1751 preclose pass 1: the filled handoff is written before the route is
+        # recorded, so the route names a file only when this run wrote it; a file
+        # already at that path (another repo's issue N) is never named.
+        if handoff_mode and not _contained(
+                unfinished, "filled handoff",
+                f"write {filled} as the handoff with {{ISSUE}} filled in as {issue_number}",
+                _write_filled, filled, handoff_body, issue_number):
+            unfinished.append(f"filled handoff: {filled} was not written (it exists already, or "
+                              f"its directory is not writable); write the handoff with {{ISSUE}} "
+                              f"filled in as {issue_number} to a new file, then post it with "
+                              f"the command the obligation names, giving that file as --file")
+            filled = None
         filed = (issue_number, filled, handoff_body) if handoff_mode else None
         owed_route = (_handoff_route(args, filled) if handoff_mode else
                       {"kind": "parked-handoff", "milestone": args.milestone,
