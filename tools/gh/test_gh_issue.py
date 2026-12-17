@@ -2871,13 +2871,13 @@ class TestParkedWithHandoff(unittest.TestCase):
 
     def test_c_the_current_release_is_refused(self):
         out = self._refused(["--title", "t", "--milestone", "0.3", "--parked-with-handoff", "r"])
-        self.assertIn("--parked-with-handoff", out)
+        self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
 
     def test_c_an_exempt_milestone_is_refused(self):
         out = self._refused(["--title", "t", "--milestone", "Platform",
                              "--parked-with-handoff", "r"],
                             milestones=HRSE_MILESTONES, repo=HRSE)
-        self.assertIn("--parked-with-handoff", out)
+        self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
 
     def test_c_later_is_refused(self):
         out = self._refused(["--title", "t", "--milestone", "Later", "--parked-with-handoff", "r"])
@@ -2889,28 +2889,32 @@ class TestParkedWithHandoff(unittest.TestCase):
 
     def test_c_with_the_deferral_pair_is_refused(self):
         out = self._refused(self.PARK + DEFER)
-        self.assertIn("--parked-with-handoff", out)
+        self.assertIn("are two parking routes; pass one", out)
 
     def test_c_with_a_handoff_exception_is_refused(self):
         out = self._refused(self.PARK + ["--handoff-exception", "awaiting-ui-grant",
                                          "--handoff-exception-reason", "**UI change:** x"])
-        self.assertIn("--parked-with-handoff", out)
+        # The usage line always names --parked-with-handoff, and the parking
+        # refusal also rejects this pair, so assert on this refusal's own text.
+        self.assertIn("it cannot be filed with --handoff-exception", out)
 
     def test_c_blank_multiline_and_marker_reasons_are_refused(self):
-        for reason in ("   ", "a\nb", "x <!-- l1-post y"):
+        for reason, why in (("   ", "needs a non-empty reason"),
+                            ("a\nb", "takes a one-line reason"),
+                            ("x <!-- l1-post y", "may not carry the reserved l1-post marker")):
             with self.subTest(reason=reason):
                 out = self._refused(["--title", "t", "--milestone", "0.5",
                                      "--parked-with-handoff", reason])
-                self.assertIn("--parked-with-handoff", out)
+                self.assertIn(f"--parked-with-handoff {why}", out)
 
     def test_c_with_defer_existing_is_refused(self):
         out = self._refused(["--defer-existing", "7", "--parked-with-handoff", "r"] + DEFER)
-        self.assertIn("--parked-with-handoff", out)
+        self.assertIn("--parked-with-handoff files a new issue; --defer-existing", out)
 
     def test_d_neither_route_names_both(self):
         out = self._refused(["--title", "t", "--milestone", "0.5"])
-        self.assertIn("--parked-with-handoff", out)
-        self.assertIn("--deferral-trigger", out)
+        self.assertIn("--parked-with-handoff \"<reason>\", which keeps it owed", out)
+        self.assertIn("--deferral-trigger and --deferral-owner (R-0352)", out)
 
     def test_d_the_deferral_route_is_unchanged(self):
         code, created, record, discharge, posts, _ = self._main(
