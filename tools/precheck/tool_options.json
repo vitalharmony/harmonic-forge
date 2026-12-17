@@ -26,7 +26,6 @@
     "--help",
     "--labels",
     "--milestone",
-    "--milestone-ack",
     "--mutates-live",
     "--no-prior-owner",
     "--parked-with-",

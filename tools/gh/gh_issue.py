@@ -1685,7 +1685,7 @@ def main() -> int:
         "--parked-with-handoff", default=None, metavar="TEXT",
         help="harmonic-forge#1749: file into a future numbered release (a parking "
              "milestone, never 'Later') with its Lane 1 handoff still owed. The "
-             "handoff follows, carrying this reason as its --milestone-ack. Posts "
+             "handoff follows, carrying this reason as l1-post's milestone ack. Posts "
              "no R-0352 deferral. Refused with the deferral pair, "
              "--handoff-exception or --defer-existing, and for a repo whose "
              "projects.toml entry has no active_milestones.",
