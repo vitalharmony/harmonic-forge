@@ -80,9 +80,17 @@ unchanged. Nothing is inferred about whether a diff exists: branch names and
 commit subjects are author-controlled (pass 1 of this issue's preclose).
 
 Residual: a not-planned close lands no code, so it opens no merge path. A
-diff that already landed unreviewed got past the merge gate first, which
-fails open on a branch outside `BRANCH_ISSUE` (`issues_closed_by_pr` returns
-`[]`). That is pre-existing, filed separately, and not widened here.
+diff that already landed unreviewed got past the merge gate first.
+
+The merge gate ties a PR to its issue by the branch name, else the PR
+title's `(<repo-name>#<N>)` suffix, and denies a non-bot PR that names
+neither (harmonic-forge#1436); a title naming the PR's own number names
+no issue. A bot-authored PR (`author.is_bot` with a login) and an
+unreadable PR merge ungated, as before. The release PR names its tracking
+issue in its title (skills/release/SKILL.md step 10), the one issue-less PR
+kind the repo's own workflows open (sticky-wicket PATCH, operator ruling). Residual: an author can title an
+off-convention PR after a non-Tooling-Exception issue, the same trust the
+branch name already carries; `is_bot` trusts GitHub's account type.
 
 **It does not and cannot prevent the merge or close.** Its reads fail open,
 as every sibling hook's do, but a literal gh call it reads and cannot name or
@@ -586,6 +594,66 @@ def issues_closed_by_pr(repo: str, pr: str) -> list[str] | None:
     return [match.group(1)] if match else []
 
 
+#: `... (harmonic-forge#1242)` -- the issue a PR is for, named in its title
+#: (the Tooling Exception PR title convention). `block_route_tightened_merge`
+#: reads this same pattern.
+TITLE_ISSUE = re.compile(r"\((?P<slug>[A-Za-z0-9_.-]+)#(?P<number>\d+)\)\s*$")
+
+#: The merge gate could not tie a non-bot PR to an issue (harmonic-forge#1436).
+UNRESOLVED = "unresolved"
+
+
+def merge_issues(repo: str, pr: str) -> list[str] | str | None:
+    """The issues a `gh pr merge` of `pr` is gated on (harmonic-forge#1436).
+
+    The branch name first (`issues_closed_by_pr`, unchanged), else the PR
+    title's `(<repo-name>#<N>)` suffix, read only when the slug is this PR's
+    own repo (compared case-insensitively, as GitHub names repos). Neither:
+    `[]` for a bot-authored PR, which merges ungated as before; `UNRESOLVED`
+    for any other PR. A bot is `author.is_bot` true with a login: gh derives
+    `is_bot` from a missing User id and prints a missing author as `is_bot:
+    true`, login `app/` (cli/cli `Author.MarshalJSON`), so that author is
+    not a bot. `None` when a read fails or its output is unparseable: the
+    merge fails open, as every unreadable PR did before (a gh outage must not
+    block every merge), and under the gh shim's strict mode the read refuses
+    (`close_gate.unread`, harmonic-forge#1447)."""
+    issues = issues_closed_by_pr(repo, pr)
+    if issues is None or issues:
+        return issues
+    out = _gh("pr", "view", pr, "--repo", repo, "--json", "title,author", repo=repo)
+    if out is None:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        import close_gate  # noqa: PLC0415
+        return close_gate.unread(("pr", "view", pr), "unparseable title,author")
+    match = TITLE_ISSUE.search(str(data.get("title") or ""))
+    if (match and match.group("slug").lower() == repo.split("/")[-1].lower()
+            and match.group("number").lstrip("0") != str(pr).lstrip("0")):
+        # The PR's own number is not its issue: read through the issues API it
+        # is the PR itself, which never carries the label (sticky-wicket PATCH).
+        return [match.group("number")]
+    author = data.get("author")
+    login = author.get("login") if isinstance(author, dict) else None
+    if (isinstance(author, dict) and author.get("is_bot") is True and isinstance(login, str)
+            and login.removeprefix("app/").strip()):
+        return []
+    return UNRESOLVED
+
+
+def _unresolved_message(repo: str, pr: str) -> str:
+    return (f"Blocked: PR #{pr} in {repo} names no issue, so this hook cannot check "
+            f"its {TOOLING_EXCEPTION_LABEL!r} / {PRECLOSE_LABEL!r} labels "
+            f"(harmonic-forge#1436). Name the issue in either place:\n"
+            f"  - the branch: <type>/<N>-<slug>, where <N> is the issue number, "
+            f"never the PR's own (#{pr})\n"
+            f"  - the PR title, ending `({repo.split('/')[-1]}#<N>)`\n"
+            f"Only a bot-authored PR (e.g. dependabot) merges without one.")
+
+
 def _deny_message(repo: str, issue: str, via_pr: str | None) -> str:
     what = (f"PR #{via_pr}, which is for {repo}#{issue}," if via_pr
             else f"{repo}#{issue}")
@@ -998,8 +1066,10 @@ def decide_targets(targets, cwd: str | None, heads_for, *, strict_repo: bool = F
             continue
 
         if kind == "pr":
-            issues = issues_closed_by_pr(repo, number)
-            if not issues:  # unlinked PR, or unreadable -- fail open
+            issues = merge_issues(repo, number)
+            if issues == UNRESOLVED:  # harmonic-forge#1436
+                return _unresolved_message(repo, number), None
+            if not issues:  # a bot PR, or unreadable -- fail open
                 continue
             pairs = [(issue, number) for issue in issues]
         else:
