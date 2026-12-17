@@ -4424,8 +4424,8 @@ def _pre_milestone_current(body: str, pre: PreIssue, ack) -> None:
         return
     fail(f"--milestone {pre.milestone!r} is a parking milestone on {pre.repo}, not the current "
          f"release ({current or 'none version-shaped'}); a --handoff-file filing posts its "
-         "handoff at once, and R-0404 posts one only for current-release work (harmonic-forge"
-         "#1751 AC5). File it without --handoff-file: with --deferral-trigger and "
+         "handoff at once, and R-0404 posts one only for current-release work "
+         "(harmonic-forge#1751 AC5). File it without --handoff-file: with --deferral-trigger and "
          "--deferral-owner (the R-0352 deferral filing, which owes no handoff), or with "
          "--parked-with-handoff \"<reason>\" (harmonic-forge#1749), which keeps the handoff owed "
          "for l1-post --milestone-ack.")
