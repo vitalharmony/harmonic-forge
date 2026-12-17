@@ -347,7 +347,8 @@ def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
     """The literal command that discharges this obligation: the deferral retry
     for a deferred parking filing (harmonic-forge#1382 C2), else the handoff
     post, carrying the filing's reason as --milestone-ack for a
-    parked-with-handoff filing (harmonic-forge#1749)."""
+    parked-with-handoff filing (harmonic-forge#1749), and naming the filled
+    handoff file of a --handoff-file filing (harmonic-forge#1751)."""
     if isinstance(route, dict) and route.get("kind") == "deferral":
         import shlex  # noqa: PLC0415
         # The forge script directly: mise's gh-new-issue pins --repo to its
@@ -356,6 +357,19 @@ def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
                 f"--repo {repo} --defer-existing {issue} "
                 f"--deferral-trigger {shlex.quote(str(route.get('trigger') or '<trigger>'))} "
                 f"--deferral-owner {shlex.quote(str(route.get('owner') or '<owner>'))}")
+    if isinstance(route, dict) and route.get("kind") == "handoff":
+        import shlex  # noqa: PLC0415
+        # harmonic-forge#1751 AC8: a --handoff-file filing names its filled
+        # handoff and every flag, run from the directory it was filed from;
+        # `origin/main` resolves there, as the filing's own post did. A route
+        # with no file (the filled write failed, F1751 preclose pass 1) still
+        # carries --plan-first and the flags (F1751 sticky-wicket PATCH).
+        flags = [str(f) for f in route.get("flags") or []]
+        file = shlex.quote(str(route["file"])) if route.get("file") else "<handoff.md>"
+        return (f"mise run l1-post -- --repo {repo} --issue {issue} --kind handoff "
+                f"--file {file} --sha origin/main --branch main "
+                f"--plan-first {shlex.quote(str(route.get('plan_first') or '<true|false>'))}"
+                + (f" {shlex.join(flags)}" if flags else ""))
     command = (f"mise run l1-post -- --repo {repo} --issue {issue} "
                f"--kind handoff --file <handoff.md> --sha <sha> --branch main")
     if isinstance(route, dict) and route.get("kind") == "parked-handoff":

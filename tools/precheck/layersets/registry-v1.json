@@ -21,6 +21,7 @@
     {
       "name": "registry",
       "claims": [
+        "gh-new-issue|receipt",
         "gh-pr-merge|receipt",
         "git-push|receipt",
         "kill_check|freshness",
