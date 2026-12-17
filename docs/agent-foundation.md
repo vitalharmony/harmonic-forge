@@ -51,7 +51,9 @@ SemVer `0.y` milestones plus `Later`, independent of CymaGraph's series
 `--milestone` is required on every new issue, as in `hrse`. Filing into
 `Later` (any open milestone that is not the current release) owes no handoff
 and requires `--deferral-trigger` and `--deferral-owner`, posted as the R-0352
-deferral comment. Release theses: [`docs/ROADMAP.md`](ROADMAP.md).
+deferral comment. A filing into a future numbered release may instead keep
+its handoff owed with `--parked-with-handoff "<reason>"`, which that handoff
+carries as its `--milestone-ack` (harmonic-forge#1749). Release theses: [`docs/ROADMAP.md`](ROADMAP.md).
 
 **Board:** Projects v2 board #3, "ai-platform Backlog", owner `vitalharmony`.
 `tools/gh/gh_issue.py` needs `--project-owner`/`--project-number` passed

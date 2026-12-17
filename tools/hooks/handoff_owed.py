@@ -345,7 +345,9 @@ def discharge(repo: str, issue: int) -> int:
 
 def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
     """The literal command that discharges this obligation: the deferral retry
-    for a parking filing (harmonic-forge#1382 C2), else the handoff post."""
+    for a deferred parking filing (harmonic-forge#1382 C2), else the handoff
+    post, carrying the filing's reason as --milestone-ack for a
+    parked-with-handoff filing (harmonic-forge#1749)."""
     if isinstance(route, dict) and route.get("kind") == "deferral":
         import shlex  # noqa: PLC0415
         # The forge script directly: mise's gh-new-issue pins --repo to its
@@ -354,8 +356,13 @@ def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
                 f"--repo {repo} --defer-existing {issue} "
                 f"--deferral-trigger {shlex.quote(str(route.get('trigger') or '<trigger>'))} "
                 f"--deferral-owner {shlex.quote(str(route.get('owner') or '<owner>'))}")
-    return (f"mise run l1-post -- --repo {repo} --issue {issue} "
-            f"--kind handoff --file <handoff.md> --sha <sha> --branch main")
+    command = (f"mise run l1-post -- --repo {repo} --issue {issue} "
+               f"--kind handoff --file <handoff.md> --sha <sha> --branch main")
+    if isinstance(route, dict) and route.get("kind") == "parked-handoff":
+        import shlex  # noqa: PLC0415
+        # harmonic-forge#1749: the filing's one reason is the handoff's R-0404 ack.
+        command += f" --milestone-ack {shlex.quote(str(route.get('reason') or '<reason>'))}"
+    return command
 
 
 # --- harmonic-forge#1691: staleness, the sanctioned clear, and its log --------

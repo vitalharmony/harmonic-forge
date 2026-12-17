@@ -117,14 +117,22 @@ def decide(payload: dict) -> tuple[str, str]:
     listing = "\n".join(_describe(e) for e in owed)
     # harmonic-forge#1382 C2: a parking filing's obligation is discharged by
     # its deferral, never by a handoff (R-0404 refuses one) or an exception.
-    deferral = any(isinstance(e.get("route"), dict)
-                   and e["route"].get("kind") == "deferral" for e in owed)
-    deferral_note = (
-        "\n\nFor a parking-milestone issue the command shown is the R-0352 "
-        "deferral retry (gh_issue.py --defer-existing): it posts the deferral "
-        "comment, or finds one already posted, and clears the obligation. "
-        "Route 2 below does not apply to a parking issue."
-        if deferral else "")
+    kinds = {e["route"].get("kind") for e in owed if isinstance(e.get("route"), dict)}
+    deferral_note = ""
+    if "deferral" in kinds:
+        deferral_note += (
+            "\n\nFor a deferred parking-milestone issue the command shown is the R-0352 "
+            "deferral retry (gh_issue.py --defer-existing): it posts the deferral "
+            "comment, or finds one already posted, and clears the obligation.")
+    # harmonic-forge#1749: a parked-with-handoff filing owes its handoff, with
+    # the filing's reason already in the command as its R-0404 --milestone-ack.
+    if "parked-handoff" in kinds:
+        deferral_note += (
+            "\n\nFor a parked-with-handoff issue (a future release, "
+            "harmonic-forge#1749) the command shown is the handoff post with the "
+            "filing's reason already filled in as --milestone-ack.")
+    if kinds & {"deferral", "parked-handoff"}:
+        deferral_note += " Route 2 below does not apply to a parking issue."
     return "block", (
         f"You filed {len(owed)} {plural} this turn and have not posted a "
         f"handoff for {'it' if len(owed) == 1 else 'them'}.\n\n"
@@ -134,8 +142,8 @@ def decide(payload: dict) -> tuple[str, str]:
         f"mode the rule names.\n\n"
         f"Owed:\n{listing}{deferral_note}\n\n"
         f"Three ways to discharge this, and only these:\n"
-        f"  1. Run the command shown above (the handoff, or for a parking issue "
-        f"the deferral retry).\n"
+        f"  1. Run the command shown above (the handoff, with its --milestone-ack "
+        f"for a parked issue, or for a deferred parking issue the deferral retry).\n"
         f"  2. If R-0039's filing bar genuinely exempts it, re-run with "
         f"`--handoff-exception <{'|'.join(EXCEPTIONS)}> "
         f"--handoff-exception-reason \"<why>\"`, "

@@ -646,6 +646,35 @@ def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | No
     return True
 
 
+def repo_filters_milestones(repo: str) -> bool:
+    """harmonic-forge#1749: True when the belt filters `repo`'s candidates by
+    milestone, i.e. its projects.toml entry carries a non-empty
+    `active_milestones` (`watch_lane_posts._active_milestones`). Without it a
+    posted handoff is queued at once, so a parked handoff is refused. An
+    unreadable manifest is False: refuse rather than assume a filter."""
+    from manifest import load  # noqa: PLC0415
+    try:
+        projects = load()
+    except Exception:  # noqa: BLE001
+        return False
+    return any(p.repo and p.repo.lower() == repo.strip().lower() and p.active_milestones
+               for p in projects)
+
+
+def parked_reason_refusal(reason: str) -> str | None:
+    """Why `--parked-with-handoff REASON` cannot become the handoff's
+    `--milestone-ack`, or None (harmonic-forge#1749): blank, a newline, or the
+    reserved l1-post marker `l1_post.py` refuses in a milestone ack."""
+    from l1_post import RESERVED_MARKER  # noqa: PLC0415
+    if not reason.strip():
+        return "--parked-with-handoff needs a non-empty reason"
+    if "\n" in reason or "\r" in reason:
+        return "--parked-with-handoff takes a one-line reason"
+    if RESERVED_MARKER in reason:
+        return "--parked-with-handoff may not carry the reserved l1-post marker"
+    return None
+
+
 def is_parking_milestone(repo: str, milestone: str, titles) -> bool:
     """harmonic-forge#1382: a parking milestone is an open one that is neither
     the current release nor exempt for `repo` -- R-0404 refuses a handoff for
@@ -1401,6 +1430,15 @@ def main() -> int:
              "replaces the handoff obligation. Refused with --handoff-exception.",
     )
     parser.add_argument(
+        "--parked-with-handoff", default=None, metavar="TEXT",
+        help="harmonic-forge#1749: file into a future numbered release (a parking "
+             "milestone, never 'Later') with its Lane 1 handoff still owed. The "
+             "handoff follows, carrying this reason as its --milestone-ack. Posts "
+             "no R-0352 deferral. Refused with the deferral pair, "
+             "--handoff-exception or --defer-existing, and for a repo whose "
+             "projects.toml entry has no active_milestones.",
+    )
+    parser.add_argument(
         "--defer-existing", type=int, default=None, metavar="N",
         help="Retry the R-0352 deferral for existing issue N in a parking "
              "milestone (no new filing); clears its handoff obligation "
@@ -1431,6 +1469,9 @@ def main() -> int:
     args = parser.parse_args()
     # harmonic-forge#1382 C2: the deferral retry for an existing issue.
     if args.defer_existing is not None:
+        if args.parked_with_handoff is not None:
+            parser.error("--parked-with-handoff files a new issue; --defer-existing "
+                         "files nothing. Pass one (harmonic-forge#1749).")
         # harmonic-forge#1680: awaiting-ui-grant is the one exception claimable
         # after filing; it takes a reason and no deferral pair.
         if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT:
@@ -1508,6 +1549,17 @@ def main() -> int:
     if any(deferral_given) and args.handoff_exception:
         parser.error("--deferral-trigger/--deferral-owner and "
                      "--handoff-exception are two discharge routes; pass one.")
+    # harmonic-forge#1749: the parked-with-handoff route is a third, exclusive one.
+    parked = args.parked_with_handoff is not None
+    if parked:
+        if (why := parked_reason_refusal(args.parked_with_handoff)) is not None:
+            parser.error(f"{why} (harmonic-forge#1749).")
+        if any(deferral_given):
+            parser.error("--parked-with-handoff and --deferral-trigger/--deferral-owner "
+                         "are two parking routes; pass one (harmonic-forge#1749).")
+        if args.handoff_exception:
+            parser.error("--parked-with-handoff keeps the handoff owed; it cannot be "
+                         "filed with --handoff-exception (harmonic-forge#1749).")
 
     # harmonic-forge#266: --body-file is the safe path for prose. --body still
     # works for short bodies, but anything with backticks, apostrophes or
@@ -1527,6 +1579,9 @@ def main() -> int:
             parser.error(f"cannot read --body-file {args.body_file}: {exc}")
     if args.escape_of is not None:
         body = f"{body or ''}\n\nEscape-of: {args.escape_of}\n"
+    if parked:
+        body = (f"{body or ''}\n\nParked-with-handoff: {args.milestone} — "
+                f"{args.parked_with_handoff.strip()}\n")
 
     tier = args.tier
 
@@ -1567,18 +1622,35 @@ def main() -> int:
                 f"--milestone {args.milestone!r} is a parking milestone on "
                 f"{args.repo}: file it with --deferral-trigger and "
                 f"--deferral-owner, not --handoff-exception.")
-        if parking and not all(deferral_given):
+        if parking and not all(deferral_given) and not parked:
             parser.error(
                 f"--milestone {args.milestone!r} is a parking milestone on "
-                f"{args.repo} (not the current release): --deferral-trigger "
-                f"and --deferral-owner are required (R-0352), and replace the "
-                f"handoff obligation (harmonic-forge#1382).")
+                f"{args.repo} (not the current release). Pick one route: "
+                f"--deferral-trigger and --deferral-owner (R-0352), which replace "
+                f"the handoff obligation (harmonic-forge#1382), or "
+                f"--parked-with-handoff \"<reason>\", which keeps it owed "
+                f"(harmonic-forge#1749).")
     elif args.milestone is not None:
         print(f"[GH] {args.repo} has no milestones — ignoring --milestone "
               f"{args.milestone!r}.", file=sys.stderr)
     if any(deferral_given) and not parking:
         parser.error("--deferral-trigger/--deferral-owner apply only to a "
                      "filing into a parking milestone (harmonic-forge#1382).")
+    # harmonic-forge#1749: only a future numbered release in a repo whose belt
+    # filters milestones. The current release, an exempt milestone and a repo
+    # with no milestones are not parking; `Later` owes no handoff (R-0404).
+    if parked and not parking:
+        parser.error(f"--parked-with-handoff applies only to a parking milestone "
+                     f"(a future release); {args.milestone or '(none)'!r} is not one "
+                     f"on {args.repo} (harmonic-forge#1749).")
+    if parked and args.milestone == "Later":
+        parser.error("--parked-with-handoff refuses 'Later': a handoff leaves a "
+                     "waiting-on entry, which a Later issue never has (R-0404). "
+                     "Use the deferral pair (harmonic-forge#1749).")
+    if parked and not repo_filters_milestones(args.repo):
+        parser.error(f"--parked-with-handoff: {args.repo}'s projects.toml entry has no "
+                     "active_milestones, so the belt would queue the handoff at once "
+                     "(harmonic-forge#1749). Use the deferral pair.")
 
     # harmonic-forge#329: a half-override is a mistake, not a partial
     # instruction -- and unlike an unmapped repo (below, deliberately still
@@ -1709,6 +1781,7 @@ def main() -> int:
     if issue_number is None:
         # harmonic-forge#1578 P4: an unparseable creation URL skips every numbered step.
         skipped = [step for step in (
+            "parked-with-handoff route" if parked else
             "R-0352 deferral" if parking else
             "R-0039 exception record" if args.handoff_exception else "",
             "R-0397 override comment" if args.no_prior_owner is not None else "") if step]
@@ -1719,12 +1792,17 @@ def main() -> int:
             f"{steps} were not "
             "attempted; read the number from the URL and do them on that issue by hand")
     else:
-        owed_route = ({"kind": "deferral", "milestone": args.milestone,
+        # harmonic-forge#1749: a parked-with-handoff filing keeps the obligation,
+        # with the reason its handoff's --milestone-ack carries.
+        owed_route = ({"kind": "parked-handoff", "milestone": args.milestone,
+                       "reason": args.parked_with_handoff.strip()} if parked else
+                      {"kind": "deferral", "milestone": args.milestone,
                        "trigger": (args.deferral_trigger or "").strip(),
                        "owner": (args.deferral_owner or "").strip()} if parking else None)
         # P2: the Stop hook cannot name an obligation that was never stored, so
         # a failed write prints its discharge now: the deferral retry, else in words.
-        repair = (_repair(lambda: _deferral_retry(args, issue_number)) if parking else
+        repair = (handoff_owed.discharge_command(args.repo, issue_number, owed_route) if parked else
+                  _repair(lambda: _deferral_retry(args, issue_number)) if parking else
                   f"post the Lane 1 handoff, or the claimed R-0039 exception comment, on {issue_url} by hand")
         if _contained(unfinished, "obligation record", repair, handoff_owed.record,
                       args.repo, issue_number, issue_url, route=owed_route) is False:
@@ -1756,7 +1834,9 @@ def main() -> int:
                 print(f"[GH] ERROR: the R-0397 override comment could not be posted to "
                       f"{issue_url}:\n{getattr(posted, 'stderr', '')}", file=sys.stderr)
                 unfinished.append(f"R-0397 override comment: not posted; {by_hand}")
-        if parking:
+        if parked:
+            print(f"[GH] parked in {args.milestone} with its handoff owed; post it with:\n  {repair}")
+        elif parking:
             if _contained(unfinished, "R-0352 deferral", repair, _post_deferral,
                           args, issue_number, issue_url) is False:
                 unfinished.append(f"R-0352 deferral: not posted or not cleared, so the obligation "

@@ -426,7 +426,7 @@ what you verified.
 Before composing any lane artifact (handoff, review, ready-for-l3, sweep, AE), list the issue's comments and derive the state from them (`lane_state.py`), never from the triggering message.
 <!-- /R-0400 -->
 <!-- R-0404 -->
-A handoff or rework is posted only for an issue in the current release milestone (a repo that carries no milestones, such as openclaw-projects, is exempt), because the belt ignores milestones. A Later issue never appears as a next action or as "waiting on".
+A handoff or rework is posted only for an issue in the current release milestone (a repo that carries no milestones, such as openclaw-projects, is exempt), unless the issue was filed into a future numbered release with `gh_issue.py --parked-with-handoff "<reason>"` in a repo whose projects.toml entry sets `active_milestones`; that handoff carries the same reason as its `--milestone-ack`. The belt holds a candidate outside the repo's `active_milestones`, so a parked handoff queues no lane until its milestone is active. A Later issue never appears as a next action or as "waiting on".
 <!-- /R-0404 -->
 <!-- R-0099 -->
 Use `templates/lane1-handoff.md`. Read it in full when writing a

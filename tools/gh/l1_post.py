@@ -2009,8 +2009,10 @@ def current_release_milestone(titles: list[str]) -> str | None:
 
 def validate_milestone_current(repo: str, issue: int, kind: str, ack: str | None) -> None:
     """harmonic-forge#1033 / R-0404: a handoff or rework posts only for an issue
-    in the current release milestone, because the belt ignores milestones and
-    a posted handoff queues a lane whatever release the issue is in.
+    in the current release milestone. The belt queues a lane for a posted
+    handoff whatever its milestone wherever a repo sets no `active_milestones`,
+    and holds one outside them where it does; a parked filing
+    (`gh_issue.py --parked-with-handoff`, harmonic-forge#1749) carries the ack.
 
     A repo with no open milestones is exempt, as is an `EXEMPT_MILESTONES`
     title. `--milestone-ack` overrides; `_post_kind` writes the reason into
@@ -2033,9 +2035,10 @@ def validate_milestone_current(repo: str, issue: int, kind: str, ack: str | None
     (fail_remote if milestone is None else fail)(
         f"{repo}#{issue} is in milestone {milestone or '(none)'}, not the current "
         f"release ({current or 'none version-shaped'}) -- R-0404: a {kind} posts "
-        f"only for current-release work, because the belt queues a lane whatever "
-        f"the milestone. Move the issue, or override with "
-        f"--milestone-ack \"<reason>\"."
+        f"only for current-release work; the belt holds an out-of-release candidate "
+        f"only where projects.toml sets active_milestones. Move the issue, or "
+        f"override with --milestone-ack \"<reason>\" (a parked-with-handoff "
+        f"filing's reason, harmonic-forge#1749)."
     )
 
 
