@@ -132,8 +132,9 @@ class DecisionTests(unittest.TestCase):
     def _decide(self, command: str, labels: set[str] | None,
                 repo: str | None = REPO,
                 closed_issues: list[str] | None = None) -> dict:
-        # `is None`, not `or` -- an explicitly-empty list is the
-        # unresolvable-PR case and must NOT fall back to the default.
+        # `is None`, not `or`. An empty list would send merge_issues on to its
+        # title read (harmonic-forge#1436), which this harness does not stub:
+        # UnresolvedMergeTests covers that path.
         if closed_issues is None:
             closed_issues = ["1476"]
         with mock.patch.object(hook, "resolve_repo", return_value=repo), \
@@ -326,6 +327,37 @@ class UnresolvedMergeTests(unittest.TestCase):
         payload, _ = self._decide("gh api -X PUT repos/o/r/pulls/7/merge",
                                   branch=[], view=self._view("Fix the thing"))
         self.assertIn("harmonic-forge#1436", self._reason(payload))
+
+    def test_a_title_naming_the_prs_own_number_is_unresolved(self) -> None:
+        """Pass-2 survivor 5: read through the issues API the PR's own number is
+        the PR itself, which never carries the label; it names no issue."""
+        for title in ("Fix the thing (harmonic-forge#1440)", "Fix (harmonic-forge#01440)"):
+            with self.subTest(title=title):
+                payload, reads = self._decide(self.MERGE, branch=[], labels=set(),
+                                              view=self._view(title))
+                self.assertTrue(self._denied(payload))
+                self.assertIn("harmonic-forge#1436", self._reason(payload))
+                self.assertNotIn(("labels", "1440"), reads)
+
+    def test_strict_shim_path_refuses_unresolved_and_passes_a_bot(self) -> None:
+        """The gh shim calls decide_targets under close_gate.strict
+        (close_gate.shim_verdict): it refuses an unresolved non-bot merge and
+        lets a bot one through (amendment pitch-inspection)."""
+        import close_gate  # noqa: PLC0415
+        cases = ((self._view("Fix the thing"), True),
+                 ({"title": "Bump x", "author": {"is_bot": True, "login": "app/dependabot"}}, False))
+        for view, refused in cases:
+            with self.subTest(refused=refused), \
+                 mock.patch.object(hook, "issues_closed_by_pr", return_value=[]), \
+                 mock.patch.object(hook, "_gh", return_value=json.dumps(view)), \
+                 mock.patch.object(hook, "resolve_repo", return_value=FORGE), \
+                 close_gate.strict("/bin/true"):
+                decided = hook.decide_targets([(FORGE, "1440", "pr", False)], ".",
+                                              lambda _n: [], strict_repo=True)
+            if refused:
+                self.assertIn("harmonic-forge#1436", decided[0])
+            else:
+                self.assertFalse(decided)
 
     def test_gh_serialized_missing_author_is_not_a_bot(self) -> None:
         """gh prints a missing author as is_bot true, login `app/` (cli/cli

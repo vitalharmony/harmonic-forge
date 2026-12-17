@@ -84,7 +84,8 @@ diff that already landed unreviewed got past the merge gate first.
 
 The merge gate ties a PR to its issue by the branch name, else the PR
 title's `(<repo-name>#<N>)` suffix, and denies a non-bot PR that names
-neither (harmonic-forge#1436). A bot-authored PR (`author.is_bot`) and an
+neither (harmonic-forge#1436); a title naming the PR's own number names
+no issue. A bot-authored PR (`author.is_bot` with a login) and an
 unreadable PR merge ungated, as before. Residual: an author can title an
 off-convention PR after a non-Tooling-Exception issue, the same trust the
 branch name already carries; `is_bot` trusts GitHub's account type.
@@ -628,7 +629,10 @@ def merge_issues(repo: str, pr: str) -> list[str] | str | None:
         import close_gate  # noqa: PLC0415
         return close_gate.unread(("pr", "view", pr), "unparseable title,author")
     match = TITLE_ISSUE.search(str(data.get("title") or ""))
-    if match and match.group("slug").lower() == repo.split("/")[-1].lower():
+    if (match and match.group("slug").lower() == repo.split("/")[-1].lower()
+            and match.group("number").lstrip("0") != str(pr).lstrip("0")):
+        # The PR's own number is not its issue: read through the issues API it
+        # is the PR itself, which never carries the label (sticky-wicket PATCH).
         return [match.group("number")]
     author = data.get("author")
     login = author.get("login") if isinstance(author, dict) else None
