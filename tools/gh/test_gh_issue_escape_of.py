@@ -24,6 +24,18 @@ FORGE = "vitalharmony/harmonic-forge"
 URL = f"https://github.com/{FORGE}/issues/77"
 BODY = "edits `tools/hooks/x.py`"
 
+#: harmonic-forge#1748: no main()-level test here reaches the live pre-create
+#: board-field read; test_gh_issue.py tests the check itself.
+_BOARD_FIELDS_PATCHER = patch("gh_issue.filing_board_field_errors", return_value=[])
+
+
+def setUpModule():
+    _BOARD_FIELDS_PATCHER.start()
+
+
+def tearDownModule():
+    _BOARD_FIELDS_PATCHER.stop()
+
 
 class EscapeOf(unittest.TestCase):
     def setUp(self):

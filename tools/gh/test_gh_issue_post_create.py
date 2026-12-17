@@ -33,6 +33,18 @@ LABELS = {"handoff_owed.record": "obligation record", "_post_deferral": "R-0352 
           "_discharge_exception": "R-0039 exception record",
           "_post_comment": "R-0397 override comment", "add_to_board": "board add"}
 
+#: harmonic-forge#1748: no main()-level test here reaches the live pre-create
+#: board-field read; test_gh_issue.py tests the check itself.
+_BOARD_FIELDS_PATCHER = patch("gh_issue.filing_board_field_errors", return_value=[])
+
+
+def setUpModule():
+    _BOARD_FIELDS_PATCHER.start()
+
+
+def tearDownModule():
+    _BOARD_FIELDS_PATCHER.stop()
+
 
 def _drive(argv, post_stdout="", **over):
     """`main()` with every external edge patched; `over` replaces a patch

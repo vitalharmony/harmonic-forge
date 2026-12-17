@@ -28,6 +28,18 @@ FORGE = "vitalharmony/harmonic-forge"
 HRSE = "vitalharmony/hrse"
 URL = f"https://github.com/{FORGE}/issues/77"
 
+#: harmonic-forge#1748: no main()-level test here reaches the live pre-create
+#: board-field read; test_gh_issue.py tests the check itself.
+_BOARD_FIELDS_PATCHER = patch("gh_issue.filing_board_field_errors", return_value=[])
+
+
+def setUpModule():
+    _BOARD_FIELDS_PATCHER.start()
+
+
+def tearDownModule():
+    _BOARD_FIELDS_PATCHER.stop()
+
 
 class TempStore(unittest.TestCase):
     """Route events go to a temp store, never the live telemetry store."""
