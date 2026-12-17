@@ -2899,6 +2899,23 @@ class TestParkedWithHandoff(unittest.TestCase):
         out = self._refused(self.PARK, filters=False)
         self.assertIn("active_milestones", out)
 
+    def test_c_repo_filters_milestones_reads_the_manifest(self):
+        # F1749 sticky-wicket PATCH: _main mocks repo_filters_milestones, so
+        # exercise the real lookup here with only manifest.load patched.
+        import manifest
+        projects = [
+            manifest.Project(name="hrse", prefix="H", repo="vitalharmony/hrse",
+                             active_milestones=("@current-release", "Platform")),
+            manifest.Project(name="infra", prefix="I", repo="vitalharmony/cymagraph-infra",
+                             active_milestones=()),
+        ]
+        with patch("manifest.load", return_value=projects):
+            self.assertTrue(gh_issue.repo_filters_milestones(" VitalHarmony/HRSE "))
+            self.assertFalse(gh_issue.repo_filters_milestones("vitalharmony/cymagraph-infra"))
+            self.assertFalse(gh_issue.repo_filters_milestones("vitalharmony/absent"))
+        with patch("manifest.load", side_effect=OSError("unreadable")):
+            self.assertFalse(gh_issue.repo_filters_milestones("vitalharmony/hrse"))
+
     def test_c_with_the_deferral_pair_is_refused(self):
         out = self._refused(self.PARK + DEFER)
         self.assertIn("are two parking routes; pass one", out)
