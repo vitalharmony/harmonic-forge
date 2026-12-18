@@ -365,7 +365,7 @@ class Endpoint:
     segments: tuple[str, ...]
     query_keys: tuple[str, ...]
     has_query: bool
-    placeholder: bool  # an unresolved {owner}/{repo} remained
+    placeholder: bool  # a placeholder gh would fill from the checkout remained
 
     @property
     def graphql(self) -> bool:
@@ -386,10 +386,24 @@ def normalize_endpoint(endpoint: str, env: dict) -> Endpoint:
                 slug = _repo_arg(env_repo)[1]
             except ArgvError:
                 slug = None
-        if slug:
-            owner, repo = slug.split("/")
-            endpoint = _REPO_PLACEHOLDER.sub(lambda _m: repo, _OWNER_PLACEHOLDER.sub(lambda _m: owner, endpoint))
-        placeholder = bool(_PLACEHOLDER.search(endpoint))
+        owner, repo = slug.split("/") if slug else (None, None)
+        unfilled = False
+
+        # One pass over the raw string, as gh's placeholderRE.ReplaceAllStringFunc
+        # does (harmonic-forge#1982): a filled value is never re-scanned, so
+        # `:branch{repo}` stays unfilled. Owner/repo come from GH_REPO only;
+        # every other match (branch, an unknown {name}) is left as written.
+        def fill(match: re.Match) -> str:
+            nonlocal unfilled
+            if owner and _OWNER_PLACEHOLDER.fullmatch(match.group(0)):
+                return owner
+            if repo and _REPO_PLACEHOLDER.fullmatch(match.group(0)):
+                return repo
+            unfilled = True
+            return match.group(0)
+
+        endpoint = _PLACEHOLDER.sub(fill, endpoint)
+        placeholder = unfilled
     host = None
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", endpoint):
         parts = urllib.parse.urlsplit(endpoint)
@@ -660,45 +674,6 @@ def _graphql_verdict(parsed: Parsed, ep: Endpoint, fields: list[ApiField]) -> Ve
 API_HEADER_ALLOWLIST = frozenset({"accept", "x-github-api-version", "if-none-match"})
 
 
-def _positional_placeholder(endpoint: str) -> bool:
-    """Does the raw endpoint hold a placeholder that can decide its class
-    (harmonic-forge#1982 AC1)? gh fills the whole string, scheme and host
-    included, from the checkout (`{branch}`) or GH_REPO. Only a whole-segment
-    owner placeholder at segment 1, or repo placeholder at segment 2, of a
-    `repos/` path cannot change which endpoint the call reaches; every other
-    placeholder, a dot or empty segment anywhere, or one in a query or
-    fragment, is positional."""
-    if not _PLACEHOLDER.search(endpoint):
-        return False
-    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", endpoint):
-        parts = urllib.parse.urlsplit(endpoint)
-        if _PLACEHOLDER.search(f"{parts.scheme}://{parts.netloc}"):
-            return True
-        path, tail = parts.path, f"{parts.query}#{parts.fragment}"
-    else:
-        path, _, query = endpoint.partition("?")
-        path, _, fragment = path.partition("#")
-        tail = f"{query}#{fragment}"
-    if _PLACEHOLDER.search(tail):
-        return True
-    tokens = path.lstrip("/").split("/")
-    if tokens and tokens[-1] == "":
-        tokens.pop()
-    if any(t in ("", ".", "..") for t in tokens):
-        return True
-    if [t.lower() for t in tokens[:2]] == ["api", "v3"]:
-        tokens = tokens[2:]
-    in_repos = bool(tokens) and tokens[0].lower() == "repos"
-    for index, token in enumerate(tokens):
-        if not _PLACEHOLDER.search(token):
-            continue
-        if in_repos and ((index == 1 and _OWNER_PLACEHOLDER.fullmatch(token))
-                         or (index == 2 and _REPO_PLACEHOLDER.fullmatch(token))):
-            continue
-        return True
-    return False
-
-
 def _api_verdict(parsed: Parsed, env: dict) -> Verdict:
     if len(parsed.positionals) != 1:
         return refuse(f"`gh api` needs exactly one endpoint; got {len(parsed.positionals)}")
@@ -714,9 +689,12 @@ def _api_verdict(parsed: Parsed, env: dict) -> Verdict:
     if method in ("GET", "HEAD"):
         return allow("read")
     ep = normalize_endpoint(parsed.positionals[0], env)
-    if ep.placeholder and _positional_placeholder(parsed.positionals[0]):
+    # harmonic-forge#1982 AC1/AC2 (amended): gh fills an unfilled placeholder
+    # from the checkout (owner/repo from its git remote, branch from its branch
+    # name), which the author controls, so no position is safe to leave open.
+    if ep.placeholder:
         return refuse(f"`{method} {parsed.positionals[0]}` has a placeholder gh fills at run time "
-                      "in a position that decides the endpoint; the gate cannot bind it")
+                      "from the checkout; the gate cannot bind it (set GH_REPO or name the repository)")
     fields = _api_fields(parsed)
     if ep.graphql:
         return _graphql_verdict(parsed, ep, fields)
@@ -732,9 +710,6 @@ def _api_verdict(parsed: Parsed, env: dict) -> Verdict:
     if cls.by_id:
         return refuse(f"`{shape}` addresses a repository by id; binding it to a repository "
                       "needs another read")
-    if ep.placeholder:
-        return refuse(f"`{shape}` has a {{owner}}/{{repo}} placeholder the gate cannot bind "
-                      "(set GH_REPO or name the repository)")
     host = ep.host or parsed.last("--hostname") or (env.get("GH_HOST") or "").strip() or None
     if not _host_ok(host):
         return refuse(f"`{shape}` goes to {host}; the gate checks github.com only")

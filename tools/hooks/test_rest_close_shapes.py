@@ -158,27 +158,30 @@ class PlaceholderShapeTests(unittest.TestCase):
                 self.assertTrue(_denied(_run(mig, command, _mig_labels)))
 
 
-#: harmonic-forge#1982 AC1: a placeholder gh fills from the checkout's branch (or
-#: one outside a whole owner/repo segment) decides the endpoint, so it refuses
-#: before classification, wherever it sits, scheme and host included.
+#: harmonic-forge#1982 AC1/AC2 (amended): gh fills an unfilled placeholder from
+#: the checkout (owner/repo from its remote, branch from its name), so a
+#: mutating call holding one refuses before classification, wherever it sits.
 BRANCH_SHAPES = ("gh api -X PATCH 'repos/o/r/issues/{branch}' -f state=closed",
                  "gh api -X PATCH 'repos/o/r/issues/:branch' -f state=closed",
                  "gh api -X PUT 'repos/{owner}/{repo}/{branch}'",
                  "gh api -X PATCH 'repos/{branch}' -f state=closed",
                  "gh api -X PATCH 'repos/o/r/{owner}/5' -f state=closed",
                  "gh api -X PATCH 'https://{branch}' -f state=closed",
-                 "gh api -X PATCH 'https://{branch}/x' -f state=closed")
+                 "gh api -X PATCH 'https://{branch}/x' -f state=closed",
+                 "gh api -X POST 'repos/{owner}/{repo}/labels' -f name=x",
+                 "gh api -X POST 'repos/{owner}/{repo}//labels' -f name=x",
+                 "gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f state=closed")
 
 
 class BranchPlaceholderTests(unittest.TestCase):
-    """AC1: every positional placeholder refuses in gh_argv, both hooks and the shim."""
+    """AC1/AC2: every unfilled placeholder refuses in gh_argv, both hooks and the shim."""
 
     def test_branch_placeholder_refuses_in_the_grammar(self) -> None:
         for command in BRANCH_SHAPES:
             with self.subTest(command=command):
                 verdict = gh_argv.decide(shlex.split(command)[1:], {})
                 self.assertEqual(verdict.action, "refuse")
-                self.assertIn("decides the endpoint", verdict.reason)
+                self.assertIn("fills at run time", verdict.reason)
 
     def test_branch_placeholder_is_denied_by_both_hooks_with_no_read(self) -> None:
         for command in BRANCH_SHAPES:
@@ -199,14 +202,22 @@ class BranchPlaceholderTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {}, clear=False):
             refusal = close_gate.shim_verdict(argv, cwd=".", real_gh="/nonexistent/gh")
         self.assertIsNotNone(refusal)
-        self.assertIn("decides the endpoint", refusal)
+        self.assertIn("fills at run time", refusal)
 
-    def test_whole_segment_owner_repo_keeps_todays_verdict(self) -> None:
-        """AC2 control: owner/repo placeholders alone are not positional."""
+    def test_gh_repo_filled_owner_repo_is_classified_normally(self) -> None:
+        """AC2 control: with GH_REPO set, owner/repo fill as gh fills them."""
         labels = ["api", "-X", "POST", "repos/{owner}/{repo}/labels", "-f", "name=x"]
-        self.assertEqual(gh_argv.decide(labels, {}).action, "allow")
+        self.assertEqual(gh_argv.decide(labels, {"GH_REPO": "o/r"}).action, "allow")
         close = ["api", "-X", "PATCH", "repos/{owner}/{repo}/issues/5", "-f", "state=closed"]
-        self.assertIn("{owner}/{repo} placeholder", gh_argv.decide(close, {}).reason)
+        self.assertEqual(gh_argv.decide(close, {"GH_REPO": "o/r"}).target.repo, REPO)
+
+    def test_fill_is_one_pass_like_gh(self) -> None:
+        """A filled value is never re-scanned: `:branch{repo}` keeps `:branch` unfilled.
+        A sequential fill would leave `:branchr`, which no longer matches."""
+        argv = ["api", "-X", "PATCH", "repos/o/r/issues/:branch{repo}", "-f", "state=closed"]
+        verdict = gh_argv.decide(argv, {"GH_REPO": "o/r"})
+        self.assertEqual(verdict.action, "refuse")
+        self.assertIn("fills at run time", verdict.reason)
 
 
 class RepoValueTests(unittest.TestCase):
