@@ -3283,8 +3283,8 @@ hooks = []
 id = "R-0477"
 file = "3-lane-protocol.md"
 anchor = "Long waits run in the background"
-statement = "A gating CI run queued with 0 jobs for 15+ minutes while GitHub Actions reports operational is stranded: when the operator has authorized re-runs for the issue, or the run blocks an AE the operator already gave, Lane 1 retriggers it in the same tick (close and reopen the PR), or as soon as an R-0376 wait on another item ends, and never reports it as still settling (harmonic-forge#1986)."
-text_sha = "49a3425344919168"
+statement = "A gating CI run queued with 0 jobs for 15+ minutes while GitHub Actions reports operational is stranded: when the operator has authorized re-runs for the issue, or the run blocks an AE the operator already gave, Lane 1 retriggers it in the same tick (close and reopen the PR), or, when an R-0376 wait on another item holds Lane 1, at that task's finish line, and never reports it as still settling (harmonic-forge#1986)."
+text_sha = "7f782792bc9c6758"
 hooks = []
 
 [[rule]]
