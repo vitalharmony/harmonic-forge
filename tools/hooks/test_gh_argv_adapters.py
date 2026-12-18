@@ -170,6 +170,10 @@ class LeadingRepoFlagReads(unittest.TestCase):
         ["gh", "-R", "a/b", "issue", "-h", "view", "x"],
         ["gh", "-R=a/b", "issue", "view", "5"],
     )
+    #: A dangling flag after the read path stays unparseable, as its trailing
+    #: form is on main; the moved flag must never supply its value.
+    DANGLING = (["gh", "-R", "o/r", "issue", "view", "--repo"],
+                ["gh", "--repo=o/r", "pr", "checks", "5", "-R"])
 
     def test_every_spelling_before_every_read_path_is_allowed(self):
         self.assertEqual(len(A.READ_PATHS), len(self.READS))
@@ -180,6 +184,12 @@ class LeadingRepoFlagReads(unittest.TestCase):
                     self.assertEqual(A.classify(argv, {}).outcome, A.ALLOWED)
                     self.assertIsNone(A.close_target(argv, {}))
                     self.assertIsNone(A.merge_target(argv, {}))
+
+    def test_a_dangling_flag_after_the_read_path_is_never_allowed(self):
+        for argv in self.DANGLING:
+            with self.subTest(argv=argv):
+                self.assertNotEqual(A.classify(argv, {}).outcome, A.ALLOWED)
+                self.assertIsNotNone(A.close_target(argv, {}))
 
     def test_every_other_leading_flag_form_stays_unprovable(self):
         for argv in self.UNPROVABLE:

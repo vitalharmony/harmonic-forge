@@ -109,7 +109,8 @@ READ_PATHS = frozenset({
 
 def _leading_repo_read(argv: list[str], env: dict) -> Result | None:
     """`gh -R X issue view 5` and its `-RX`, `--repo X`, `--repo=X` spellings: the
-    flag is moved once after the rest (no recursion) and the call re-classified.
+    flag is moved once to just after the two-word path (no recursion) and the
+    call re-classified.
     Returned only when the result is ALLOWED and the parsed path is the literal
     read path the argv names; None otherwise, which leaves today's UNPROVABLE."""
     head = argv[0]
@@ -126,7 +127,9 @@ def _leading_repo_read(argv: list[str], env: dict) -> Result | None:
     if not value or len(rest) < 2 or rest[0] not in ("issue", "pr") \
             or (rest[0], rest[1]) not in READ_PATHS:
         return None
-    moved = rest + ["--repo", value]
+    # Right after the two-word path, never at the end: a trailing dangling
+    # flag must stay dangling, not take the moved flag as its value.
+    moved = rest[:2] + ["--repo", value] + rest[2:]
     result = _classify_builtin(moved, env)
     if result.outcome != ALLOWED:
         return None
