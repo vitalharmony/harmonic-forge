@@ -16,6 +16,7 @@ fixtures are covered only by the PATCH-only allowlist rule (`gh_argv.py`,
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 import tempfile
 import unittest
@@ -26,6 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import block_data_migration_close as mig  # noqa: E402
 import block_missing_preclose_inspection as pre  # noqa: E402
+import close_gate  # noqa: E402
+import gh_argv  # noqa: E402
 
 REPO = "o/r"
 PATCH = "gh api -X PATCH repos/o/r/issues/5"
@@ -153,6 +156,96 @@ class PlaceholderShapeTests(unittest.TestCase):
                 self.assertEqual(mig.find_close_targets(command), BOUND_MIG)
                 self.assertTrue(_denied(_run(pre, command, _no_read)))
                 self.assertTrue(_denied(_run(mig, command, _mig_labels)))
+
+
+#: harmonic-forge#1982 AC1: a placeholder gh fills from the checkout's branch (or
+#: one outside a whole owner/repo segment) decides the endpoint, so it refuses
+#: before classification, wherever it sits, scheme and host included.
+BRANCH_SHAPES = ("gh api -X PATCH 'repos/o/r/issues/{branch}' -f state=closed",
+                 "gh api -X PATCH 'repos/o/r/issues/:branch' -f state=closed",
+                 "gh api -X PUT 'repos/{owner}/{repo}/{branch}'",
+                 "gh api -X PATCH 'repos/{branch}' -f state=closed",
+                 "gh api -X PATCH 'repos/o/r/{owner}/5' -f state=closed",
+                 "gh api -X PATCH 'https://{branch}' -f state=closed",
+                 "gh api -X PATCH 'https://{branch}/x' -f state=closed")
+
+
+class BranchPlaceholderTests(unittest.TestCase):
+    """AC1: every positional placeholder refuses in gh_argv, both hooks and the shim."""
+
+    def test_branch_placeholder_refuses_in_the_grammar(self) -> None:
+        for command in BRANCH_SHAPES:
+            with self.subTest(command=command):
+                verdict = gh_argv.decide(shlex.split(command)[1:], {})
+                self.assertEqual(verdict.action, "refuse")
+                self.assertIn("decides the endpoint", verdict.reason)
+
+    def test_branch_placeholder_is_denied_by_both_hooks_with_no_read(self) -> None:
+        for command in BRANCH_SHAPES:
+            with self.subTest(command=command):
+                self.assertTrue(_denied(_run(pre, command, _no_read)))
+                self.assertTrue(_denied(_run(mig, command, _no_read)))
+
+    def test_branch_placeholder_with_gh_repo_still_refuses(self) -> None:
+        """gh errors on {branch} under GH_REPO; the gate refuses whether or not it fills owner/repo."""
+        argv = ["api", "-X", "PATCH", "repos/{owner}/{repo}/issues/{branch}", "-f", "state=closed"]
+        self.assertEqual(gh_argv.decide(argv, {"GH_REPO": "o/r"}).action, "refuse")
+        command = "GH_REPO=o/r gh api -X PATCH 'repos/{owner}/{repo}/issues/{branch}' -f state=closed"
+        self.assertTrue(_denied(_run(pre, command, _no_read)))
+        self.assertTrue(_denied(_run(mig, command, _no_read)))
+
+    def test_branch_placeholder_is_refused_through_the_shim(self) -> None:
+        argv = ["api", "-X", "PATCH", "repos/o/r/issues/{branch}", "-f", "state=closed"]
+        with mock.patch.dict("os.environ", {}, clear=False):
+            refusal = close_gate.shim_verdict(argv, cwd=".", real_gh="/nonexistent/gh")
+        self.assertIsNotNone(refusal)
+        self.assertIn("decides the endpoint", refusal)
+
+    def test_whole_segment_owner_repo_keeps_todays_verdict(self) -> None:
+        """AC2 control: owner/repo placeholders alone are not positional."""
+        labels = ["api", "-X", "POST", "repos/{owner}/{repo}/labels", "-f", "name=x"]
+        self.assertEqual(gh_argv.decide(labels, {}).action, "allow")
+        close = ["api", "-X", "PATCH", "repos/{owner}/{repo}/issues/5", "-f", "state=closed"]
+        self.assertIn("{owner}/{repo} placeholder", gh_argv.decide(close, {}).reason)
+
+
+class RepoValueTests(unittest.TestCase):
+    """AC3, AC5, AC6: a URL or scp-form repository binds as gh binds it, or refuses."""
+
+    def _target_repo(self, argv: list[str], env: dict) -> str:
+        verdict = gh_argv.decide(argv, env)
+        self.assertEqual(verdict.action, "gate", verdict.reason)
+        return verdict.target.repo
+
+    def test_dotgit_url_flag_binds_the_repo(self) -> None:
+        self.assertEqual(self._target_repo(["issue", "close", "5", "-R", "https://github.com/o/r.git"], {}), REPO)
+        self.assertEqual(mig.find_close_targets("gh issue close 5 -R https://github.com/o/r.git"), BOUND_MIG)
+
+    def test_dotgit_url_gh_repo_binds_the_repo(self) -> None:
+        argv = ["api", "-X", "PATCH", "repos/{owner}/{repo}/issues/5", "-f", "state=closed"]
+        self.assertEqual(self._target_repo(argv, {"GH_REPO": "https://github.com/o/r.git"}), REPO)
+        self.assertEqual(self._target_repo(["issue", "close", "5"], {"GH_REPO": "https://github.com/o/r.git"}), REPO)
+
+    def test_dotgit_url_percent_refuses(self) -> None:
+        for argv, env in ((["issue", "close", "5", "-R", "https://github.com/o/%72"], {}),
+                          (["issue", "close", "5"], {"GH_REPO": "https://github.com/o/%72"})):
+            with self.subTest(argv=argv, env=env):
+                self.assertEqual(gh_argv.decide(argv, env).action, "refuse")
+
+    def test_scp_dotgit_flag_binds_the_repo(self) -> None:
+        self.assertEqual(self._target_repo(["issue", "close", "5", "-R", "git@github.com:o/r.git"], {}), REPO)
+
+    def test_scp_dotgit_gh_repo_binds_the_repo(self) -> None:
+        self.assertEqual(self._target_repo(["issue", "close", "5"], {"GH_REPO": "git@github.com:o/r.git"}), REPO)
+
+    def test_scp_unreadable_values_refuse(self) -> None:
+        for value in ("git@github.com:o/r?x", "git@github.com:o/r#x", "git@github.com:o/%72",
+                      "git@github.com:o/.git", "git@example.com:o/r.git"):
+            with self.subTest(value=value):
+                self.assertEqual(gh_argv.decide(["issue", "close", "5", "-R", value], {}).action, "refuse")
+
+    def test_scp_control_without_git_prefix_binds_literally(self) -> None:
+        self.assertEqual(self._target_repo(["issue", "close", "5", "-R", "github.com:o/r"], {}), "github.com:o/r")
 
 
 class ControlTests(unittest.TestCase):

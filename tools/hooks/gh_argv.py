@@ -230,9 +230,23 @@ def _repo_arg(value: str) -> tuple[str | None, str]:
     if "://" in value:
         parts = urllib.parse.urlsplit(value)
         host, path = parts.hostname, parts.path.strip("/").split("/")
+        if len(path) == 2:
+            # gh's ghrepo.FromURL strips one trailing `.git` (harmonic-forge#1982 AC3).
+            path[1] = path[1].removesuffix(".git")
         if len(path) != 2 or not all(path):
             raise ArgvError(f"unreadable repository {value!r}")
+        # gh percent-decodes the URL path; the gate never binds an encoded slug (AC6).
+        if any("%" in p for p in path):
+            raise ArgvError(f"unreadable repository {value!r}")
         return host, "/".join(path)
+    if value.startswith("git@"):
+        # gh reads a literal `git@` prefix as an scp-style URL (go-gh IsURL) and binds
+        # host:owner/repo with one `.git` stripped; anything else refuses (AC5).
+        match = re.fullmatch(r"git@([^:/\s]+):([^/?#%\s]+)/([^/?#%\s]+)", value)
+        repo = match.group(3).removesuffix(".git") if match else ""
+        if not repo:
+            raise ArgvError(f"unreadable repository {value!r}")
+        return match.group(1), f"{match.group(2)}/{repo}"
     path = value.split("/")
     if len(path) == 2 and all(path):
         return None, value
@@ -646,6 +660,45 @@ def _graphql_verdict(parsed: Parsed, ep: Endpoint, fields: list[ApiField]) -> Ve
 API_HEADER_ALLOWLIST = frozenset({"accept", "x-github-api-version", "if-none-match"})
 
 
+def _positional_placeholder(endpoint: str) -> bool:
+    """Does the raw endpoint hold a placeholder that can decide its class
+    (harmonic-forge#1982 AC1)? gh fills the whole string, scheme and host
+    included, from the checkout (`{branch}`) or GH_REPO. Only a whole-segment
+    owner placeholder at segment 1, or repo placeholder at segment 2, of a
+    `repos/` path cannot change which endpoint the call reaches; every other
+    placeholder, a dot or empty segment anywhere, or one in a query or
+    fragment, is positional."""
+    if not _PLACEHOLDER.search(endpoint):
+        return False
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", endpoint):
+        parts = urllib.parse.urlsplit(endpoint)
+        if _PLACEHOLDER.search(f"{parts.scheme}://{parts.netloc}"):
+            return True
+        path, tail = parts.path, f"{parts.query}#{parts.fragment}"
+    else:
+        path, _, query = endpoint.partition("?")
+        path, _, fragment = path.partition("#")
+        tail = f"{query}#{fragment}"
+    if _PLACEHOLDER.search(tail):
+        return True
+    tokens = path.lstrip("/").split("/")
+    if tokens and tokens[-1] == "":
+        tokens.pop()
+    if any(t in ("", ".", "..") for t in tokens):
+        return True
+    if [t.lower() for t in tokens[:2]] == ["api", "v3"]:
+        tokens = tokens[2:]
+    in_repos = bool(tokens) and tokens[0].lower() == "repos"
+    for index, token in enumerate(tokens):
+        if not _PLACEHOLDER.search(token):
+            continue
+        if in_repos and ((index == 1 and _OWNER_PLACEHOLDER.fullmatch(token))
+                         or (index == 2 and _REPO_PLACEHOLDER.fullmatch(token))):
+            continue
+        return True
+    return False
+
+
 def _api_verdict(parsed: Parsed, env: dict) -> Verdict:
     if len(parsed.positionals) != 1:
         return refuse(f"`gh api` needs exactly one endpoint; got {len(parsed.positionals)}")
@@ -661,6 +714,9 @@ def _api_verdict(parsed: Parsed, env: dict) -> Verdict:
     if method in ("GET", "HEAD"):
         return allow("read")
     ep = normalize_endpoint(parsed.positionals[0], env)
+    if ep.placeholder and _positional_placeholder(parsed.positionals[0]):
+        return refuse(f"`{method} {parsed.positionals[0]}` has a placeholder gh fills at run time "
+                      "in a position that decides the endpoint; the gate cannot bind it")
     fields = _api_fields(parsed)
     if ep.graphql:
         return _graphql_verdict(parsed, ep, fields)
