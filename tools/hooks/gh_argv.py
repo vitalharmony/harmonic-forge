@@ -227,6 +227,16 @@ def refuse(reason: str) -> Verdict:
 
 def _repo_arg(value: str) -> tuple[str | None, str]:
     """`[HOST/]OWNER/REPO` or a URL -> (host or None, owner/repo)."""
+    if value.startswith("git@"):
+        # gh reads a literal `git@` prefix as an scp-style URL (go-gh IsURL) and binds
+        # host:owner/repo with one `.git` stripped; anything else refuses (AC5).
+        # Checked before `://`, as gh does, so `git@h:o/r?x=://` never reaches
+        # the URL branch (sticky-wicket PATCH, issuecomment-7848128257).
+        match = re.fullmatch(r"git@([^:/\s]+):([^/?#%\s]+)/([^/?#%\s]+)", value)
+        repo = match.group(3).removesuffix(".git") if match else ""
+        if not repo:
+            raise ArgvError(f"unreadable repository {value!r}")
+        return match.group(1), f"{match.group(2)}/{repo}"
     if "://" in value:
         parts = urllib.parse.urlsplit(value)
         host, path = parts.hostname, parts.path.strip("/").split("/")
@@ -239,14 +249,6 @@ def _repo_arg(value: str) -> tuple[str | None, str]:
         if any("%" in p for p in path):
             raise ArgvError(f"unreadable repository {value!r}")
         return host, "/".join(path)
-    if value.startswith("git@"):
-        # gh reads a literal `git@` prefix as an scp-style URL (go-gh IsURL) and binds
-        # host:owner/repo with one `.git` stripped; anything else refuses (AC5).
-        match = re.fullmatch(r"git@([^:/\s]+):([^/?#%\s]+)/([^/?#%\s]+)", value)
-        repo = match.group(3).removesuffix(".git") if match else ""
-        if not repo:
-            raise ArgvError(f"unreadable repository {value!r}")
-        return match.group(1), f"{match.group(2)}/{repo}"
     path = value.split("/")
     if len(path) == 2 and all(path):
         return None, value

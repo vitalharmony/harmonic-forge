@@ -274,9 +274,20 @@ class RepoValueTests(unittest.TestCase):
     def test_scp_unreadable_values_refuse(self) -> None:
         for value in ("git@github.com:o/r?x", "git@github.com:o/r#x", "git@github.com:o/%72",
                       "git@github.com:o/.git", "git@example.com:o/r.git", "git@github.com:o/r x",
-                      "git@github.com:o x/r"):
+                      "git@github.com:o x/r",
+                      # A git@ value holding `://` is still scp to gh (sticky-wicket PATCH).
+                      "git@github.com:o/r?x=://", "git@github.com:o/r://"):
             with self.subTest(value=value):
                 self.assertEqual(gh_argv.decide(["issue", "close", "5", "-R", value], {}).action, "refuse")
+
+    def test_scp_value_holding_url_marker_is_denied_by_both_hooks(self) -> None:
+        """`git@h:o/r?x=://` must not take the URL branch and bind a slug gh never uses."""
+        for command in ("gh issue close 5 -R 'git@github.com:o/r?x=://'",
+                        "GH_REPO='git@github.com:o/r?x=://' gh api -X PATCH "
+                        "'repos/{owner}/{repo}/issues/5' -f state=closed"):
+            with self.subTest(command=command):
+                self.assertTrue(_denied(_run(pre, command, _no_read)))
+                self.assertTrue(_denied(_run(mig, command, _no_read)))
 
     def test_scp_control_without_git_prefix_binds_literally(self) -> None:
         self.assertEqual(self._target_repo(["issue", "close", "5", "-R", "github.com:o/r"], {}), "github.com:o/r")
