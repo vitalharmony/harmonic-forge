@@ -42,8 +42,9 @@ MAIN = "178ba5f76eca2c3f900617af15f503873ef257c0"
 #: pinned. Adding a key updates both on purpose.
 #: harmonic-forge#1933 added the IMC close rows (main asks on each), and its
 #: pass-2 PATCH the zero-padded close (main asks on it too).
-KEY_COUNT = 203
-KEYS_SHA256 = "240f06cb5b18217b0dafdb517c1a2f3bff51325a6dd223a91599551c7adfb8e5"
+#: harmonic-forge#1605 added the three leading-repo-flag read rows.
+KEY_COUNT = 206
+KEYS_SHA256 = "f81e89d712242707e91d1d3162bbafe05a187fcc9eef4d8b7b36cdc8af0070ad"
 #: No grant, so `decide()` never reads CI (the table's own evaluator does the same).
 NO_STATE = HERE / "testdata" / "no-such-batch-state.json"
 

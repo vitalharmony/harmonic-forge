@@ -559,6 +559,7 @@
  ],
  "gh -R o/r issue close 12": [],
  "gh -R vitalharmony/hrse issue close 849": [],
+ "gh -R vitalharmony/hrse issue view 849": [],
  "gh api --method PATCH repos/vitalharmony/hrse/issues/849 -f state=closed": [
   [
    "vitalharmony/hrse",

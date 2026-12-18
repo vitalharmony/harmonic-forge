@@ -2630,13 +2630,14 @@ class RepoFlagAnywhereTests(unittest.TestCase):
         self.assertIsNone(ba.classify_pr_merge(cmd.split()))
         self.assertEqual(ba.decide(cmd)[0], "ask")
 
-    def test_repo_flag_on_other_subcommands_asks_as_undecided(self):
-        # harmonic-forge#1497: gh_argv_adapters_corpus.json@920a90e `batch` rows (these
-        # three commands), classified intended by F1496's differential: a flag
-        # before the root cannot be proved not a close or merge, so it asks.
+    def test_repo_flag_before_a_read_path_is_no_decision(self):
+        # harmonic-forge#1605: a leading repo flag before an issue/pr read path is
+        # classified as the read (was undecided and asked, harmonic-forge#1497), so
+        # BATCH makes no decision on it; a leading-flag close or merge still asks.
         for cmd in ("gh -R o/r issue view 5", "gh -R o/r pr list", "gh --repo o/r pr checks 5"):
             with self.subTest(cmd=cmd):
-                self.assertEqual(ba.decide(cmd)[0], "ask")
+                self.assertIsNone(ba.decide(cmd))
+        self.assertEqual(ba.decide("gh -R o/r issue close 5")[0], "ask")
 
     def test_repo_value_is_never_the_issue_number(self):
         # harmonic-forge#1497: gh_argv_adapters_corpus.json@920a90e `batch` row

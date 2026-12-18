@@ -151,6 +151,44 @@ class OutcomeTable(unittest.TestCase):
         self.assertEqual((result.outcome, result.repo, result.number), (A.BOUND, "o/r", "12"))
 
 
+class LeadingRepoFlagReads(unittest.TestCase):
+    """harmonic-forge#1605: a leading repo flag before one of the eight issue/pr read
+    paths classifies as a read; every other leading-flag form stays unprovable."""
+
+    SPELLINGS = (["-R", "o/r"], ["-Ro/r"], ["--repo", "o/r"], ["--repo=o/r"])
+    READS = (["issue", "view", "5"], ["issue", "list"], ["issue", "status"], ["pr", "view", "5"],
+             ["pr", "list"], ["pr", "status"], ["pr", "checks", "5"], ["pr", "diff", "5"])
+    UNPROVABLE = (
+        ["gh", "-R", "o/r", "issue", "close", "5"],
+        ["gh", "-R", "o/r", "pr", "merge", "5"],
+        ["gh", "-R", "a/b", "-R", "c/d", "issue", "view", "5"],
+        ["gh", "-R", "issue", "close", "5"],
+        ["gh", "-R", "o/r", "api", "repos/o/r/issues/5", "-X", "PATCH", "-f", "state=closed"],
+        ["gh", "-R", "o/r", "issue", "edit", "5"],
+        ["gh", "-R", "o/r"],
+        ["gh", "-R", "view", "issue", "--repo"],
+        ["gh", "-R", "a/b", "issue", "-h", "view", "x"],
+        ["gh", "-R=a/b", "issue", "view", "5"],
+    )
+
+    def test_every_spelling_before_every_read_path_is_allowed(self):
+        self.assertEqual(len(A.READ_PATHS), len(self.READS))
+        for flag in self.SPELLINGS:
+            for read in self.READS:
+                argv = ["gh"] + flag + read
+                with self.subTest(argv=argv):
+                    self.assertEqual(A.classify(argv, {}).outcome, A.ALLOWED)
+                    self.assertIsNone(A.close_target(argv, {}))
+                    self.assertIsNone(A.merge_target(argv, {}))
+
+    def test_every_other_leading_flag_form_stays_unprovable(self):
+        for argv in self.UNPROVABLE:
+            with self.subTest(argv=argv):
+                self.assertEqual(A.classify(argv, {}).outcome, A.UNPROVABLE)
+                self.assertIsNotNone(A.close_target(argv, {}))
+                self.assertIsNotNone(A.merge_target(argv, {}))
+
+
 class UnmodeledPrefixes(unittest.TestCase):
     """The default is the safe answer: gh behind any prefix this module does not
     model is never not-a-close and never bound to a repo the prefix may change."""

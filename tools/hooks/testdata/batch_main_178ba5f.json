@@ -142,6 +142,11 @@
   ],
   "pr": null
  },
+ "gh --repo o/r pr checks 5": {
+  "decide": null,
+  "issue": null,
+  "pr": null
+ },
  "gh --repo o/r pr merge 5": {
   "decide": "ask",
   "issue": null,
@@ -180,6 +185,16 @@
    "o/r",
    "5"
   ],
+  "pr": null
+ },
+ "gh -R o/r issue view 5": {
+  "decide": null,
+  "issue": null,
+  "pr": null
+ },
+ "gh -R o/r pr list": {
+  "decide": null,
+  "issue": null,
   "pr": null
  },
  "gh -R o/r pr merge 5": {

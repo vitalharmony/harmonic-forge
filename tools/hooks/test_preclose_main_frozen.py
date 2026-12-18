@@ -40,8 +40,9 @@ MAIN = "178ba5f76eca2c3f900617af15f503873ef257c0"
 #: so the key set itself is pinned. Adding a key updates both on purpose.
 #: harmonic-forge#1712 added `gh api repos/o/r/issues/5 --jq .body > /tmp/x.md`
 #: and its redirect-stripped form `gh api repos/o/r/issues/5 --jq .body`.
-KEY_COUNT = 845
-KEYS_SHA256 = "fce35afd927fccc88c3a0d598f9ae5aedb782c759c4539ca186e9aee86e18fa4"
+#: harmonic-forge#1605 added `gh -R o/r issue view 5` and `gh --repo=o/r pr checks 5`.
+KEY_COUNT = 847
+KEYS_SHA256 = "dcbe3e2437ea75001670a6cc73cf146e39b5b6a289ed81b1e798ec341ec2fdce"
 UNDECIDED = (None, "", "issue", False)
 
 

@@ -99,13 +99,62 @@ def _raw_method_flags(tokens: list[str]) -> int:
     return count
 
 
+#: The read paths a leading repo flag may precede (harmonic-forge#1605). Only these
+#: are classified through a moved flag; any other leading-flag call stays unprovable.
+READ_PATHS = frozenset({
+    ("issue", "view"), ("issue", "list"), ("issue", "status"),
+    ("pr", "view"), ("pr", "list"), ("pr", "status"), ("pr", "checks"), ("pr", "diff"),
+})
+
+
+def _leading_repo_read(argv: list[str], env: dict) -> Result | None:
+    """`gh -R X issue view 5` and its `-RX`, `--repo X`, `--repo=X` spellings: the
+    flag is moved once after the rest (no recursion) and the call re-classified.
+    Returned only when the result is ALLOWED and the parsed path is the literal
+    read path the argv names; None otherwise, which leaves today's UNPROVABLE."""
+    head = argv[0]
+    if head in ("-R", "--repo"):
+        if len(argv) < 2:
+            return None
+        value, rest = argv[1], argv[2:]
+    elif head.startswith("--repo="):
+        value, rest = head[len("--repo="):], argv[1:]
+    elif head.startswith("-R") and len(head) > 2 and not head.startswith("-R="):
+        value, rest = head[2:], argv[1:]
+    else:
+        return None
+    if not value or len(rest) < 2 or rest[0] not in ("issue", "pr") \
+            or (rest[0], rest[1]) not in READ_PATHS:
+        return None
+    moved = rest + ["--repo", value]
+    result = _classify_builtin(moved, env)
+    if result.outcome != ALLOWED:
+        return None
+    try:
+        path = tuple(gh_argv.parse(moved).path)
+    except gh_argv.ArgvError:
+        return None
+    return result if path in READ_PATHS and path == (rest[0], rest[1]) else None
+
+
 def classify_argv(argv: list[str], env: dict) -> Result:
     """Classify one gh argv (the words after `gh`) against the pinned grammar."""
     if not argv:
         return Result(NOT_GATED, reason="bare gh")
     if argv[0] not in gh_argv.load_table()["builtins"]:
+        # A leading repo flag before a read path is a read (harmonic-forge#1605).
+        read = _leading_repo_read(argv, env)
+        if read is not None:
+            return read
         # An alias or extension the gate does not expand, or a flag before the
         # command (cobra resolves `gh -R o/r issue close 5` to issue close).
+        return Result(UNPROVABLE, reason=f"`gh {argv[0]}` is not a builtin command; cannot prove it is not a close")
+    return _classify_builtin(argv, env)
+
+
+def _classify_builtin(argv: list[str], env: dict) -> Result:
+    """Classify a gh argv whose first word is a builtin; never hoists a flag."""
+    if argv[0] not in gh_argv.load_table()["builtins"]:
         return Result(UNPROVABLE, reason=f"`gh {argv[0]}` is not a builtin command; cannot prove it is not a close")
     if argv[0] not in gh_argv.GATED_ROOTS:
         return Result(NOT_GATED, reason="a gh builtin root outside the gated roots")

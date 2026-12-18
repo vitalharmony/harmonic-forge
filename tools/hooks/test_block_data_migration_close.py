@@ -328,6 +328,14 @@ class AdapterAdoptionTests(unittest.TestCase):
                 self.assertEqual(reason["permissionDecision"], "deny")
                 self.assertIn("harmonic-forge#1498", reason["permissionDecisionReason"])
 
+    def test_a_leading_repo_flag_before_a_read_is_allowed(self) -> None:
+        """harmonic-forge#1605: through the real hook process, a leading-flag read
+        is allowed and a leading-flag close is still denied."""
+        self.assertEqual(hook.find_close_targets(f"gh -R {REPO} issue view 849"), [])
+        self.assertEqual(run_hook(bash(f"gh -R {REPO} issue view 849")), {})
+        denied = run_hook(bash(f"gh -R {REPO} issue close 849"))["hookSpecificOutput"]
+        self.assertEqual(denied["permissionDecision"], "deny")
+
     def test_the_deny_names_the_adapter_reason(self) -> None:
         reasons: list[str] = []
         hook.find_close_targets("gh issue close 849 --bogus", reasons)
