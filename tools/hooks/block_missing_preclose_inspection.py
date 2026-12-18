@@ -325,7 +325,8 @@ def find_gated_targets(command: str) -> list[tuple[str | None, str, str]] | None
     return None if found is None else [t[:3] for t in found]
 
 
-def find_gated_targets_exempt(command: str) -> list[tuple[str | None, str, str, bool]] | None:
+def find_gated_targets_exempt(command: str,
+                              raw: str | None = None) -> list[tuple[str | None, str, str, bool]] | None:
     """`find_gated_targets`, each target carrying its own exempt bit: True
     only for an issue close in an exact not-planned / duplicate shape
     (`_canonical_not_planned_close`). harmonic-forge#1433: never one bit per command.
@@ -336,7 +337,12 @@ def find_gated_targets_exempt(command: str) -> list[tuple[str | None, str, str, 
     unprovable) is a target with an empty number, which `decide_targets` denies.
     One undecided segment is exactly one `(None, "", "issue", False)` target, and
     so is a target whose argv names no repo in a command that mentions
-    GH_REPO/GH_HOST anywhere (`_mentions_gh_env`)."""
+    GH_REPO/GH_HOST anywhere (`_mentions_gh_env`).
+
+    `raw` is the hook's whole command text, which a `bash -c` payload's
+    recursion carries down unchanged: the leading-repo-flag read is decided on
+    the whole command, never on the payload alone (harmonic-forge#1605)."""
+    whole = command if raw is None else raw
     try:
         segments = command_segments(command)
     except ValueError:
@@ -346,12 +352,12 @@ def find_gated_targets_exempt(command: str) -> list[tuple[str | None, str, str, 
     for raw_tokens in segments:
         payload = _shell_payload(raw_tokens)
         if payload is not None:
-            nested_targets = find_gated_targets_exempt(payload)
+            nested_targets = find_gated_targets_exempt(payload, raw=whole)
             if nested_targets is None:
                 return None
             targets.extend(nested_targets)
             continue
-        reading = _gh_reading(raw_tokens, raw=command)
+        reading = _gh_reading(raw_tokens, raw=whole)
         if reading is None:
             continue
         tokens, result = reading

@@ -214,6 +214,24 @@ class LeadingRepoFlagReads(unittest.TestCase):
                 self.assertTrue(block_data_migration_close.find_close_targets(command))
                 self.assertTrue(block_missing_preclose_inspection.find_gated_targets_exempt(command))
                 self.assertIsNotNone(batch_auth.decide(command))
+
+    #: A shell payload that is plain on its own, beside an outer substitution
+    #: (epoch-2 pass 1 survivor): the preclose hook recurses into the payload,
+    #: and the read is decided on the hook's whole command, not the payload.
+    WRAPPED_COMMANDS = (
+        "bash -c 'gh -R o/r issue view 5' \"$(gh issue close 6)\"",
+        "X=\"$(gh issue close 6)\" bash -c 'gh -R o/r issue view 5'",
+        "bash -c 'gh -R o/r issue view 5' x#$(gh issue close 6)",
+        "sh -c \"gh -R o/r pr checks 5\" x `gh pr merge 6`",
+    )
+
+    def test_a_wrapped_leading_flag_read_is_decided_on_the_whole_command(self):
+        import block_missing_preclose_inspection
+        for command in self.WRAPPED_COMMANDS:
+            with self.subTest(command=command):
+                self.assertTrue(block_missing_preclose_inspection.find_gated_targets_exempt(command))
+        self.assertEqual(block_missing_preclose_inspection.find_gated_targets_exempt(
+            "bash -c 'gh -R o/r issue view 5'"), [block_missing_preclose_inspection._UNDECIDED])
     #: A dangling flag after the read path stays unparseable, as its trailing
     #: form is on main; the moved flag must never supply its value.
     DANGLING = (["gh", "-R", "o/r", "issue", "view", "--repo"],
