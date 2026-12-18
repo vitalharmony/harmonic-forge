@@ -227,10 +227,26 @@ def refuse(reason: str) -> Verdict:
 
 def _repo_arg(value: str) -> tuple[str | None, str]:
     """`[HOST/]OWNER/REPO` or a URL -> (host or None, owner/repo)."""
+    if value.startswith("git@"):
+        # gh reads a literal `git@` prefix as an scp-style URL (go-gh IsURL) and binds
+        # host:owner/repo with one `.git` stripped; anything else refuses (AC5).
+        # Checked before `://`, as gh does, so `git@h:o/r?x=://` never reaches
+        # the URL branch (sticky-wicket PATCH, issuecomment-7848128257).
+        match = re.fullmatch(r"git@([^:/\s]+):([^/?#%\s]+)/([^/?#%\s]+)", value)
+        repo = match.group(3).removesuffix(".git") if match else ""
+        if not repo:
+            raise ArgvError(f"unreadable repository {value!r}")
+        return match.group(1), f"{match.group(2)}/{repo}"
     if "://" in value:
         parts = urllib.parse.urlsplit(value)
         host, path = parts.hostname, parts.path.strip("/").split("/")
+        if len(path) == 2:
+            # gh's ghrepo.FromURL strips one trailing `.git` (harmonic-forge#1982 AC3).
+            path[1] = path[1].removesuffix(".git")
         if len(path) != 2 or not all(path):
+            raise ArgvError(f"unreadable repository {value!r}")
+        # gh percent-decodes the URL path; the gate never binds an encoded slug (AC6).
+        if any("%" in p for p in path):
             raise ArgvError(f"unreadable repository {value!r}")
         return host, "/".join(path)
     path = value.split("/")
@@ -351,7 +367,7 @@ class Endpoint:
     segments: tuple[str, ...]
     query_keys: tuple[str, ...]
     has_query: bool
-    placeholder: bool  # an unresolved {owner}/{repo} remained
+    placeholder: bool  # a placeholder gh would fill from the checkout remained
 
     @property
     def graphql(self) -> bool:
@@ -372,10 +388,24 @@ def normalize_endpoint(endpoint: str, env: dict) -> Endpoint:
                 slug = _repo_arg(env_repo)[1]
             except ArgvError:
                 slug = None
-        if slug:
-            owner, repo = slug.split("/")
-            endpoint = _REPO_PLACEHOLDER.sub(lambda _m: repo, _OWNER_PLACEHOLDER.sub(lambda _m: owner, endpoint))
-        placeholder = bool(_PLACEHOLDER.search(endpoint))
+        owner, repo = slug.split("/") if slug else (None, None)
+        unfilled = False
+
+        # One pass over the raw string, as gh's placeholderRE.ReplaceAllStringFunc
+        # does (harmonic-forge#1982): a filled value is never re-scanned, so
+        # `:branch{repo}` stays unfilled. Owner/repo come from GH_REPO only;
+        # every other match (branch, an unknown {name}) is left as written.
+        def fill(match: re.Match) -> str:
+            nonlocal unfilled
+            if owner and _OWNER_PLACEHOLDER.fullmatch(match.group(0)):
+                return owner
+            if repo and _REPO_PLACEHOLDER.fullmatch(match.group(0)):
+                return repo
+            unfilled = True
+            return match.group(0)
+
+        endpoint = _PLACEHOLDER.sub(fill, endpoint)
+        placeholder = unfilled
     host = None
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", endpoint):
         parts = urllib.parse.urlsplit(endpoint)
@@ -661,7 +691,19 @@ def _api_verdict(parsed: Parsed, env: dict) -> Verdict:
     if method in ("GET", "HEAD"):
         return allow("read")
     ep = normalize_endpoint(parsed.positionals[0], env)
+    # harmonic-forge#1982 AC1/AC2 (amended): gh fills an unfilled placeholder
+    # from the checkout (owner/repo from its git remote, branch from its branch
+    # name), which the author controls, so no position is safe to leave open.
+    if ep.placeholder:
+        return refuse(f"`{method} {parsed.positionals[0]}` has a placeholder gh fills at run time "
+                      "from the checkout; the gate cannot bind it (set GH_REPO or name the repository)")
     fields = _api_fields(parsed)
+    # gh fills the same placeholders in typed -F values (not -f), so a filled
+    # GraphQL query or field is text the gate never read (F1982 reforge pass 1).
+    if any(f.typed and _PLACEHOLDER.search(f.value) for f in fields):
+        return refuse(f"`{method} {parsed.positionals[0]}` has a -F value holding a placeholder gh "
+                      "fills at run time; the gate cannot read the filled value (use -f, or write "
+                      "the value out)")
     if ep.graphql:
         return _graphql_verdict(parsed, ep, fields)
     cls = classify_endpoint(ep)
@@ -676,9 +718,6 @@ def _api_verdict(parsed: Parsed, env: dict) -> Verdict:
     if cls.by_id:
         return refuse(f"`{shape}` addresses a repository by id; binding it to a repository "
                       "needs another read")
-    if ep.placeholder:
-        return refuse(f"`{shape}` has a {{owner}}/{{repo}} placeholder the gate cannot bind "
-                      "(set GH_REPO or name the repository)")
     host = ep.host or parsed.last("--hostname") or (env.get("GH_HOST") or "").strip() or None
     if not _host_ok(host):
         return refuse(f"`{shape}` goes to {host}; the gate checks github.com only")
