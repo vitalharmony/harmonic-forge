@@ -46,7 +46,13 @@ _NUMBER = re.compile(r"^#?(\d+)$")
 _ISSUE_URL = re.compile(r"^/([^/]+)/([^/]+)/(?:issues|pull)/(\d+)/?$")
 _PR_URL = re.compile(r"^/([^/]+)/([^/]+)/pull/(\d+)(?:/[^/]*)?/?$")
 _LEADING_NUMBER = re.compile(r"^0*(\d+)")
-_PLACEHOLDER = re.compile(r"\{(owner|repo|branch)\}")
+#: gh's own api placeholder grammar (cli/cli pkg/cmd/api/api.go `placeholderRE`):
+#: `:owner`/`:repo`/`:branch` and any `{name}`. Go's regexp `\b` is ASCII, so
+#: re.ASCII (harmonic-forge#1442 pass 1: the brace-only form bound `:owner/:repo`
+#: as a literal repo).
+_PLACEHOLDER = re.compile(r":(?:owner|repo|branch)\b|\{[a-z]+\}", re.ASCII)
+_OWNER_PLACEHOLDER = re.compile(r":owner\b|\{owner\}", re.ASCII)
+_REPO_PLACEHOLDER = re.compile(r":repo\b|\{repo\}", re.ASCII)
 _STATE_KEYS = frozenset({"state", "state_reason"})
 _REST_EXEMPT_REASONS = ("not_planned", "duplicate")
 _CLI_EXEMPT_REASONS = ("not planned", "duplicate")
@@ -368,7 +374,7 @@ def normalize_endpoint(endpoint: str, env: dict) -> Endpoint:
                 slug = None
         if slug:
             owner, repo = slug.split("/")
-            endpoint = endpoint.replace("{owner}", owner).replace("{repo}", repo)
+            endpoint = _REPO_PLACEHOLDER.sub(lambda _m: repo, _OWNER_PLACEHOLDER.sub(lambda _m: owner, endpoint))
         placeholder = bool(_PLACEHOLDER.search(endpoint))
     host = None
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", endpoint):
