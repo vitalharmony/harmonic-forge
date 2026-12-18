@@ -40,6 +40,7 @@ from dataclasses import dataclass
 
 import gh_argv
 import gh_segment
+from shell_parse import PLAIN
 
 BOUND = "bound"
 UNBOUND = "unbound"
@@ -127,10 +128,11 @@ def _leading_repo_read(argv: list[str], env: dict) -> Result | None:
     if not value or len(rest) < 2 or rest[0] not in ("issue", "pr") \
             or (rest[0], rest[1]) not in READ_PATHS:
         return None
-    if any("$(" in word or "`" in word for word in argv):
-        # A substitution in a word can run a close the read hides
-        # (`gh -R o/r issue view 5 "$(gh issue close 6)"`): stay unprovable,
-        # as main did (harmonic-forge#1605 reforge pass 1).
+    if any(not set(word) <= PLAIN for word in argv):
+        # A word outside the plain allowlist can be an expansion, substitution or
+        # heredoc that runs or rewrites the call after this read (`"$(gh issue
+        # close 6)"`, `"${X@P}"`, an unquoted `$X` value): stay unprovable, as
+        # main did (harmonic-forge#1605 sticky-wicket PATCH).
         return None
     # Right after the two-word path, never at the end: a trailing dangling
     # flag must stay dangling, not take the moved flag as its value.

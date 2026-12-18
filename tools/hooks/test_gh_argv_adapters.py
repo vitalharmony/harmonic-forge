@@ -178,11 +178,22 @@ class LeadingRepoFlagReads(unittest.TestCase):
         ["--repo=o/r", "issue", "view", "$(gh -R o/r issue close 6)"],
         ["-R", "o/r", "pr", "view", "5", "`gh", "pr", "merge", "6`"],
         ["-Ro/r", "pr", "diff", "x`gh pr merge 6`"],
+        # Any non-plain word, not only `$(`/backtick (sticky-wicket PATCH, pass 2).
+        ["-R", "o/r", "issue", "view", "5", "${X@P}"],
+        ["-R", "o/r", "issue", "view", "5", "${a[Y]}"],
+        ["-R", "o/r", "pr", "view", "$[z]"],
+        ["-R", "$X", "pr", "view"],
+        ["-R$X", "pr", "view"],
+        ["--repo=$X", "pr", "view"],
+        ["-R", "${X}", "pr", "view"],
     )
     SUBSTITUTED_COMMANDS = (
         'gh -R o/r issue view 5 "$(gh -R o/r issue close 6)"',
         'gh -R o/r issue view 5 "$(gh issue close 6)"',
         'gh -R o/r pr view 5 `gh pr merge 6`',
+        "X='$(gh issue close 6)'; gh -R o/r issue view 5 \"${X@P}\"",
+        "X='o/r pr merge --squash -t'; gh -R $X pr view",
+        "gh -R o/r issue view 5 <<EOF\n$(gh issue close 6)\nEOF",
     )
 
     def test_a_substitution_in_a_leading_flag_read_stays_unprovable(self):
