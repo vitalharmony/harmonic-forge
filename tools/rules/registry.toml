@@ -3267,8 +3267,8 @@ hooks = []
 id = "R-0475"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and L3B is posted only on that refusal (harmonic-forge#1986)."
-text_sha = "af323053ce70de0d"
+statement = "A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and L3B for a missing grant is posted only on that refusal (harmonic-forge#1986)."
+text_sha = "80916af88f15e4eb"
 hooks = []
 
 [[rule]]

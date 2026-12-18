@@ -1223,7 +1223,7 @@ the runner installed is reported BLOCKED with that reason, and Lane 3 never
 improvises a production read in its place.
 <!-- /R-0377 -->
 <!-- R-0475 -->
-A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and `L3B` is posted only on that refusal.
+A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and `L3B` for a missing grant is posted only on that refusal.
 <!-- /R-0475 -->
 <!-- R-0430 -->
 A test case that says to relaunch or log in to a lane is reproduced by Lane 1
