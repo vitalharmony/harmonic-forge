@@ -907,6 +907,9 @@ a backgrounded preclose panel, `kill-check` or CI run on an issue whose newest
 marker is a PASS or Lane 1's own post is never re-announced. There the task
 entry is the only record. This rule adds no shared state.
 <!-- /R-0376 -->
+<!-- R-0477 -->
+A gating CI run queued with 0 jobs for 15+ minutes while GitHub Actions reports operational is stranded: on a re-run-authorized issue the lane retriggers it in the same tick (close and reopen the PR), and never reports it as still settling.
+<!-- /R-0477 -->
 <!-- R-0431 -->
 On a belt or suspenders tick, a Lane 1 or Lane 2 session whose post waits on another lane or the operator takes the next queued item its own lane owns that does not need the machine (Lane 1: a review, a rebase, a Tooling Exception implementation; Lane 2: a queued handoff or rework); a Lane 3 session takes only its own owed spec or gate, and never fixes application code (R-0173); while a lane's own background wait holds the checkout it does only the read-only work R-0376 allows; it parks on `ScheduleWakeup` only when every item waits on someone else.
 <!-- /R-0431 -->
@@ -1219,6 +1222,9 @@ before #878, which is the residual that file states. A gate worktree without
 the runner installed is reported BLOCKED with that reason, and Lane 3 never
 improvises a production read in its place.
 <!-- /R-0377 -->
+<!-- R-0475 -->
+A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and `L3B` is posted only on that refusal.
+<!-- /R-0475 -->
 <!-- R-0430 -->
 A test case that says to relaunch or log in to a lane is reproduced by Lane 1
 with the launcher's own flags (e.g. `codex exec` with `_agent_registry.sh`'s

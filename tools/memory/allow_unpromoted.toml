@@ -188,3 +188,5 @@
 "feedback_resume_note_carries_operator_owed.md" = "operator-memory practice for resume notes, which are store files, not forge artifacts; the task-list half is R-0413"
 "feedback_reaped_job_is_not_a_block.md" = "Lane 2 harness fact (operator Q2, harmonic-forge#1957): a check the harness killed for memory is rerun before L2D, never parked on the operator; R-0436 covers only Lane 1's task list"
 "feedback_read_red_ci_before_ready_for_l3.md" = "refiled into harmonic-forge#1962: the red-CI ready-for-l3 rule ships with the classifier fixes it depends on (jobless runs, publication read, required-check scope); harmonic-forge#1957 sticky-wicket deletion route"
+# --- harmonic-forge#1986 ---
+"feedback_rob_emails_only_new_asks.md" = "Engagement-specific email etiquette for one LeasePAL reviewer; no protocol predicate expresses it."
