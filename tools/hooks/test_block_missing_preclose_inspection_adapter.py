@@ -123,6 +123,13 @@ class VerdictColumnTests(unittest.TestCase):
         self.assertEqual(hook.find_gated_targets_exempt("gh -R o/r issue close 5"), UNDECIDED)
         self.assertTrue(_denied(_main("gh -R o/r issue close 5")))
 
+    def test_a_flag_before_a_read_path_is_allowed_without_a_read(self) -> None:
+        """harmonic-forge#1605: a leading repo flag before a read is not a target."""
+        for command in ("gh -R o/r issue view 5", "gh --repo=o/r pr checks 5"):
+            with self.subTest(command=command):
+                self.assertEqual(hook.find_gated_targets_exempt(command), [])
+                self.assertEqual(_main(command), {})
+
     def test_one_undecided_segment_is_one_target(self) -> None:
         self.assertEqual(hook.find_gated_targets_exempt("gh api graphql --input body.json -X POST"),
                          UNDECIDED)
@@ -258,7 +265,7 @@ class ParityGridTests(unittest.TestCase):
         self.assertIn('os.path.basename(tokens[0]) != "gh"', tree["_gh_reading"])
         for reader in ("find_gated_targets_exempt", "_segment_heads"):
             with self.subTest(reader=reader):
-                self.assertIn("_gh_reading(raw_tokens)", tree[reader])
+                self.assertIn("_gh_reading(raw_tokens", tree[reader])
 
 
 if __name__ == "__main__":

@@ -3737,8 +3737,10 @@
    false
   ]
  ],
+ "gh --repo=o/r pr checks 5": [],
  "gh -R o/r issue close 12": [],
  "gh -R o/r issue close 5": [],
+ "gh -R o/r issue view 5": [],
  "gh api --method PATCH repos/vitalharmony/hrse/issues/1476 -f state=closed": [
   [
    "vitalharmony/hrse",

@@ -151,6 +151,135 @@ class OutcomeTable(unittest.TestCase):
         self.assertEqual((result.outcome, result.repo, result.number), (A.BOUND, "o/r", "12"))
 
 
+class LeadingRepoFlagReads(unittest.TestCase):
+    """harmonic-forge#1605: a leading repo flag before one of the eight issue/pr read
+    paths classifies as a read; every other leading-flag form stays unprovable."""
+
+    SPELLINGS = (["-R", "o/r"], ["-Ro/r"], ["--repo", "o/r"], ["--repo=o/r"])
+    READS = (["issue", "view", "5"], ["issue", "list"], ["issue", "status"], ["pr", "view", "5"],
+             ["pr", "list"], ["pr", "status"], ["pr", "checks", "5"], ["pr", "diff", "5"])
+    UNPROVABLE = (
+        ["gh", "-R", "o/r", "issue", "close", "5"],
+        ["gh", "-R", "o/r", "pr", "merge", "5"],
+        ["gh", "-R", "a/b", "-R", "c/d", "issue", "view", "5"],
+        ["gh", "-R", "issue", "close", "5"],
+        ["gh", "-R", "o/r", "api", "repos/o/r/issues/5", "-X", "PATCH", "-f", "state=closed"],
+        ["gh", "-R", "o/r", "issue", "edit", "5"],
+        ["gh", "-R", "o/r"],
+        ["gh", "-R", "view", "issue", "--repo"],
+        ["gh", "-R", "a/b", "issue", "-h", "view", "x"],
+        ["gh", "-R=a/b", "issue", "view", "5"],
+    )
+    #: A substitution in a word can run a close the read hides (reforge pass 1).
+    #: The three hooks call `classify_argv` directly, past `classify`'s
+    #: containment check, so these are tested there and as hook commands.
+    SUBSTITUTED = (
+        ["-R", "o/r", "issue", "view", "5", "$(gh issue close 6)"],
+        ["--repo=o/r", "issue", "view", "$(gh -R o/r issue close 6)"],
+        ["-R", "o/r", "pr", "view", "5", "`gh", "pr", "merge", "6`"],
+        ["-Ro/r", "pr", "diff", "x`gh pr merge 6`"],
+        # Any non-plain word, not only `$(`/backtick (sticky-wicket PATCH, pass 2).
+        ["-R", "o/r", "issue", "view", "5", "${X@P}"],
+        ["-R", "o/r", "issue", "view", "5", "${a[Y]}"],
+        ["-R", "o/r", "pr", "view", "$[z]"],
+        ["-R", "$X", "pr", "view"],
+        ["-R$X", "pr", "view"],
+        ["--repo=$X", "pr", "view"],
+        ["-R", "${X}", "pr", "view"],
+    )
+    SUBSTITUTED_COMMANDS = (
+        'gh -R o/r issue view 5 "$(gh -R o/r issue close 6)"',
+        'gh -R o/r issue view 5 "$(gh issue close 6)"',
+        'gh -R o/r pr view 5 `gh pr merge 6`',
+        "X='$(gh issue close 6)'; gh -R o/r issue view 5 \"${X@P}\"",
+        "X='o/r pr merge --squash -t'; gh -R $X pr view",
+        "gh -R o/r issue view 5 <<EOF\n$(gh issue close 6)\nEOF",
+        # A substitution the tokenized argv never shows (reforge epoch 2): a
+        # stripped assignment prefix, and a word shlex cuts at `#`.
+        'X="$(gh issue close 6)" gh -R o/r issue view 5',
+        "gh -R o/r issue view 5 x#$(gh issue close 6)",
+    )
+
+    def test_a_substitution_in_a_leading_flag_read_stays_unprovable(self):
+        for argv in self.SUBSTITUTED:
+            with self.subTest(argv=argv):
+                self.assertEqual(A.classify_argv(argv, {}).outcome, A.UNPROVABLE)
+
+    def test_a_substitution_in_a_leading_flag_read_is_still_held_by_the_hooks(self):
+        import batch_auth
+        import block_data_migration_close
+        import block_missing_preclose_inspection
+        for command in self.SUBSTITUTED_COMMANDS:
+            with self.subTest(command=command):
+                self.assertTrue(block_data_migration_close.find_close_targets(command))
+                self.assertTrue(block_missing_preclose_inspection.find_gated_targets_exempt(command))
+                self.assertIsNotNone(batch_auth.decide(command))
+
+    #: A shell payload that is plain on its own, beside an outer substitution
+    #: (epoch-2 pass 1 survivor): the preclose hook recurses into the payload,
+    #: and the read is decided on the hook's whole command, not the payload.
+    WRAPPED_COMMANDS = (
+        "bash -c 'gh -R o/r issue view 5' \"$(gh issue close 6)\"",
+        "X=\"$(gh issue close 6)\" bash -c 'gh -R o/r issue view 5'",
+        "bash -c 'gh -R o/r issue view 5' x#$(gh issue close 6)",
+        "sh -c \"gh -R o/r pr checks 5\" x `gh pr merge 6`",
+    )
+
+    def test_a_wrapped_leading_flag_read_is_decided_on_the_whole_command(self):
+        import block_missing_preclose_inspection
+        for command in self.WRAPPED_COMMANDS:
+            with self.subTest(command=command):
+                self.assertTrue(block_missing_preclose_inspection.find_gated_targets_exempt(command))
+        self.assertEqual(block_missing_preclose_inspection.find_gated_targets_exempt(
+            "bash -c 'gh -R o/r issue view 5'"), [block_missing_preclose_inspection._UNDECIDED])
+    #: A dangling flag after the read path stays unparseable, as its trailing
+    #: form is on main; the moved flag must never supply its value.
+    DANGLING = (["gh", "-R", "o/r", "issue", "view", "--repo"],
+                ["gh", "--repo=o/r", "pr", "checks", "5", "-R"])
+
+    def test_every_spelling_before_every_read_path_is_allowed(self):
+        import batch_auth
+        import block_data_migration_close
+        import block_missing_preclose_inspection
+        self.assertEqual(len(A.READ_PATHS), len(self.READS))
+        for flag in self.SPELLINGS:
+            for read in self.READS:
+                argv = ["gh"] + flag + read
+                command = " ".join(argv)
+                with self.subTest(argv=argv):
+                    self.assertEqual(A.classify_argv(argv[1:], {}, command).outcome, A.ALLOWED)
+                    self.assertEqual(block_data_migration_close.find_close_targets(command), [])
+                    self.assertEqual(block_missing_preclose_inspection.find_gated_targets_exempt(command), [])
+                    self.assertIsNone(batch_auth.decide(command))
+
+    #: Without the hook's plain raw command the leading-flag read is never
+    #: minted, so any caller that cannot show it stays on main's UNPROVABLE
+    #: (harmonic-forge#1605 reforge epoch 2).
+    def test_a_leading_flag_read_needs_the_plain_raw_command(self):
+        argv = ["-R", "o/r", "issue", "view", "5"]
+        self.assertEqual(A.classify_argv(argv, {}).outcome, A.UNPROVABLE)
+        self.assertEqual(A.classify(["gh"] + argv, {}).outcome, A.UNPROVABLE)
+        for raw in ('X="$(gh issue close 6)" gh -R o/r issue view 5',
+                    "gh -R o/r issue view 5 x#$(gh issue close 6)",
+                    "gh -R o/r issue view 5\tx", "", "gh  -R o/r issue view 5;"):
+            with self.subTest(raw=raw):
+                self.assertEqual(A.classify_argv(argv, {}, raw).outcome, A.UNPROVABLE)
+
+    def test_a_dangling_flag_after_the_read_path_is_never_allowed(self):
+        for argv in self.DANGLING:
+            with self.subTest(argv=argv):
+                self.assertNotEqual(A.classify_argv(argv[1:], {}, " ".join(argv)).outcome, A.ALLOWED)
+                self.assertIsNotNone(A.close_target(argv, {}))
+
+    def test_every_other_leading_flag_form_stays_unprovable(self):
+        for argv in self.UNPROVABLE:
+            with self.subTest(argv=argv):
+                # The hooks' plain raw command, so the read path is reached.
+                self.assertEqual(A.classify_argv(argv[1:], {}, " ".join(argv)).outcome, A.UNPROVABLE)
+                self.assertIsNotNone(A.close_target(argv, {}))
+                self.assertIsNotNone(A.merge_target(argv, {}))
+
+
 class UnmodeledPrefixes(unittest.TestCase):
     """The default is the safe answer: gh behind any prefix this module does not
     model is never not-a-close and never bound to a repo the prefix may change."""

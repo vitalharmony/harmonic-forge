@@ -459,6 +459,19 @@ class CloseGateUnits(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertIsNone(close_gate.shim_verdict(argv, cwd=".", real_gh="/nonexistent/gh"))
 
+    def test_a_leading_repo_flag_read_runs_and_a_leading_repo_flag_close_does_not(self):
+        """harmonic-forge#1605 (operator ruling Q10 a): AC1's reads run through
+        the shim; a leading repo flag before any other path is still refused."""
+        for argv in (["-R", "o/r", "issue", "view", "5"], ["--repo", "o/r", "pr", "checks", "5"],
+                     ["-Ro/r", "issue", "view", "5"], ["--repo=o/r", "pr", "view", "5"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(close_gate.shim_verdict(argv, cwd=".", real_gh="/nonexistent/gh"))
+        for argv in (["-R", "o/r", "issue", "close", "5"], ["--repo", "o/r", "pr", "merge", "5"],
+                     ["-R", "o/r", "api", "-X", "PATCH", "repos/o/r/issues/5"],
+                     ["-R", "o/r", "issue", "view", "--repo"], ["--help", "issue", "view", "5"]):
+            with self.subTest(argv=argv):
+                self.assertIsNotNone(close_gate.shim_verdict(argv, cwd=".", real_gh="/nonexistent/gh"))
+
     def test_the_shim_sends_a_root_flag_with_words_to_the_gate(self):
         import importlib.machinery
         import importlib.util
