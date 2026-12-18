@@ -74,6 +74,13 @@ class ImcFixture(unittest.TestCase):
 
 
 class Ac1RecordTests(ImcFixture):
+    def test_imc_only_line_grants_batch_and_waiver(self) -> None:
+        """harmonic-forge#1981: `BATCH IMC <key>` (each key once) is a complete line."""
+        context = self.run_main("BATCH IMC F892")
+        self.assertEqual(self.records(), ["F892.json"])
+        self.assertIn("F892", ba._load(self.batch), "the IMC-only line must grant BATCH too")
+        self.assertNotIn("IMC REFUSED", context)
+
     def test_batch_imc_writes_record_with_every_field_and_batch_grant_unchanged(self) -> None:
         context = self.run_main("BATCH F892 IMC F892")
         record = json.loads((self.state / "F892.json").read_text())
@@ -123,10 +130,17 @@ class Ac2RefusalTests(ImcFixture):
 
     def test_imc_without_batch_first(self) -> None:
         self.assertRefusedWithGrant("BATCH F892\nIMC F892", "IMC needs BATCH first")
+        context = self.run_main("BATCH F892\nIMC F892")
+        # harmonic-forge#1981: the refusal names the IMC-only form, never the
+        # keys-before-IMC template sessions copied into doubled lines.
+        self.assertIn("BATCH [<keys>] IMC <keys>", context)
+        self.assertNotIn("BATCH <keys> IMC <keys>", context)
 
     def test_imc_mid_line_not_starting_with_batch(self) -> None:
         context = self.run_main("please IMC F892 now")
         self.assertIn("IMC needs BATCH first", context)
+        self.assertIn("BATCH [<keys>] IMC <keys>", context)
+        self.assertNotIn("BATCH <keys> IMC <keys>", context)
         self.assertEqual(self.records(), [])
 
     def test_imc_in_fence(self) -> None:

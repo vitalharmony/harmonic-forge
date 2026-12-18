@@ -255,8 +255,10 @@ Mechanism: `rules/lane-tooling-reference.md` § `BATCH`, returned when you type 
 ## `IMC` — per-issue waiver of the Tooling Exception review
 
 Grammar: **`IMC` + issue keys, on a line starting with `BATCH`**, e.g.
-`BATCH F874 IMC F892, F893`. Keys after `IMC` are IMC keys; every key on the
-line is still a BATCH key.
+`BATCH IMC F892, F893`, or `BATCH F874 IMC F892, F893` for a mixed line. Keys
+after `IMC` are IMC keys; every key on the line is still a BATCH key. Write each
+key once: every key on the line is already a BATCH key, so repeating an IMC key
+before `IMC` adds nothing.
 
 Direction: operator → Lane 1, on a `BATCH` line in a genuine chat message.
 

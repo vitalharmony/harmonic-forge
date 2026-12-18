@@ -88,6 +88,8 @@ class RecordTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as refused:
             self.record()
         self.assertIn("no IMC hook record", str(refused.exception))
+        self.assertIn("`BATCH IMC F892`", str(refused.exception))
+        self.assertNotIn("BATCH ...", str(refused.exception))
         self.assertFalse(self.receipt_exists())
 
     def test_refuses_with_an_expired_hook_record(self) -> None:

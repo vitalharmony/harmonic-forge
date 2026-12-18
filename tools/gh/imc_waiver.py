@@ -309,7 +309,7 @@ def record(key: str, *, branch: str | None = None, now: datetime | None = None,
     record_data = read_json(hook_record_path(key))
     if record_data is None:
         raise SystemExit(f"imc-waiver: no IMC hook record for {key}. Only an operator-typed "
-                         f"`BATCH ... IMC {key}` line creates one.")
+                         f"`BATCH IMC {key}` line creates one.")
     if live_hook_record(key, moment) is None:
         raise SystemExit(f"imc-waiver: the IMC hook record for {key} has expired (granted "
                          f"{local_time(record_data.get('granted_at'))}, {TTL_HOURS:g}h TTL). The operator "
