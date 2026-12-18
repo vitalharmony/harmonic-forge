@@ -265,7 +265,7 @@ class ParityGridTests(unittest.TestCase):
         self.assertIn('os.path.basename(tokens[0]) != "gh"', tree["_gh_reading"])
         for reader in ("find_gated_targets_exempt", "_segment_heads"):
             with self.subTest(reader=reader):
-                self.assertIn("_gh_reading(raw_tokens)", tree[reader])
+                self.assertIn("_gh_reading(raw_tokens", tree[reader])
 
 
 if __name__ == "__main__":

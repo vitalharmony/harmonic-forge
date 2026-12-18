@@ -128,12 +128,6 @@ def _leading_repo_read(argv: list[str], env: dict) -> Result | None:
     if not value or len(rest) < 2 or rest[0] not in ("issue", "pr") \
             or (rest[0], rest[1]) not in READ_PATHS:
         return None
-    if any(not set(word) <= PLAIN for word in argv):
-        # A word outside the plain allowlist can be an expansion, substitution or
-        # heredoc that runs or rewrites the call after this read (`"$(gh issue
-        # close 6)"`, `"${X@P}"`, an unquoted `$X` value): stay unprovable, as
-        # main did (harmonic-forge#1605 sticky-wicket PATCH).
-        return None
     # Right after the two-word path, never at the end: a trailing dangling
     # flag must stay dangling, not take the moved flag as its value.
     moved = rest[:2] + ["--repo", value] + rest[2:]
@@ -147,13 +141,26 @@ def _leading_repo_read(argv: list[str], env: dict) -> Result | None:
     return result if path in READ_PATHS and path == (rest[0], rest[1]) else None
 
 
-def classify_argv(argv: list[str], env: dict) -> Result:
-    """Classify one gh argv (the words after `gh`) against the pinned grammar."""
+def _plain_command(raw: str | None) -> bool:
+    """The whole command as typed is plain words and single spaces, so bash can
+    neither run nor rewrite anything the tokenized argv hides (a substitution in
+    a stripped `X="$(…)"` prefix, a word shlex cut at `#`, a heredoc, a second
+    segment). harmonic-forge#1605 reforge epoch 2."""
+    return bool(raw) and set(raw) <= _PLAIN_COMMAND
+
+
+_PLAIN_COMMAND = PLAIN | {" "}
+
+
+def classify_argv(argv: list[str], env: dict, raw: str | None = None) -> Result:
+    """Classify one gh argv (the words after `gh`) against the pinned grammar.
+    `raw` is the hook's whole command text; a leading repo flag before a read
+    path is a read only when it is given and plain (`_plain_command`)."""
     if not argv:
         return Result(NOT_GATED, reason="bare gh")
     if argv[0] not in gh_argv.load_table()["builtins"]:
         # A leading repo flag before a read path is a read (harmonic-forge#1605).
-        read = _leading_repo_read(argv, env)
+        read = _leading_repo_read(argv, env) if _plain_command(raw) else None
         if read is not None:
             return read
         # An alias or extension the gate does not expand, or a flag before the

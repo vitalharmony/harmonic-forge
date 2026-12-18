@@ -194,6 +194,10 @@ class LeadingRepoFlagReads(unittest.TestCase):
         "X='$(gh issue close 6)'; gh -R o/r issue view 5 \"${X@P}\"",
         "X='o/r pr merge --squash -t'; gh -R $X pr view",
         "gh -R o/r issue view 5 <<EOF\n$(gh issue close 6)\nEOF",
+        # A substitution the tokenized argv never shows (reforge epoch 2): a
+        # stripped assignment prefix, and a word shlex cuts at `#`.
+        'X="$(gh issue close 6)" gh -R o/r issue view 5',
+        "gh -R o/r issue view 5 x#$(gh issue close 6)",
     )
 
     def test_a_substitution_in_a_leading_flag_read_stays_unprovable(self):
@@ -216,14 +220,32 @@ class LeadingRepoFlagReads(unittest.TestCase):
                 ["gh", "--repo=o/r", "pr", "checks", "5", "-R"])
 
     def test_every_spelling_before_every_read_path_is_allowed(self):
+        import batch_auth
+        import block_data_migration_close
+        import block_missing_preclose_inspection
         self.assertEqual(len(A.READ_PATHS), len(self.READS))
         for flag in self.SPELLINGS:
             for read in self.READS:
                 argv = ["gh"] + flag + read
+                command = " ".join(argv)
                 with self.subTest(argv=argv):
-                    self.assertEqual(A.classify(argv, {}).outcome, A.ALLOWED)
-                    self.assertIsNone(A.close_target(argv, {}))
-                    self.assertIsNone(A.merge_target(argv, {}))
+                    self.assertEqual(A.classify_argv(argv[1:], {}, command).outcome, A.ALLOWED)
+                    self.assertEqual(block_data_migration_close.find_close_targets(command), [])
+                    self.assertEqual(block_missing_preclose_inspection.find_gated_targets_exempt(command), [])
+                    self.assertIsNone(batch_auth.decide(command))
+
+    #: Without the hook's plain raw command the leading-flag read is never
+    #: minted, so any caller that cannot show it stays on main's UNPROVABLE
+    #: (harmonic-forge#1605 reforge epoch 2).
+    def test_a_leading_flag_read_needs_the_plain_raw_command(self):
+        argv = ["-R", "o/r", "issue", "view", "5"]
+        self.assertEqual(A.classify_argv(argv, {}).outcome, A.UNPROVABLE)
+        self.assertEqual(A.classify(["gh"] + argv, {}).outcome, A.UNPROVABLE)
+        for raw in ('X="$(gh issue close 6)" gh -R o/r issue view 5',
+                    "gh -R o/r issue view 5 x#$(gh issue close 6)",
+                    "gh -R o/r issue view 5\tx", "", "gh  -R o/r issue view 5;"):
+            with self.subTest(raw=raw):
+                self.assertEqual(A.classify_argv(argv, {}, raw).outcome, A.UNPROVABLE)
 
     def test_a_dangling_flag_after_the_read_path_is_never_allowed(self):
         for argv in self.DANGLING:

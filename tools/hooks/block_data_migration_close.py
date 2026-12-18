@@ -147,7 +147,7 @@ def _strip_invocation_prefix(tokens: list[str]) -> list[str]:
     return tokens[index:]
 
 
-def _close_result(raw_tokens: list[str]) -> A.Result | None:
+def _close_result(raw_tokens: list[str], raw: str | None = None) -> A.Result | None:
     """The adapter's result for one segment that is a literal gh call and is,
     or cannot be proved not to be, an issue close; None otherwise.
 
@@ -171,7 +171,7 @@ def _close_result(raw_tokens: list[str]) -> A.Result | None:
         argv, env = list(segment.argv), dict(segment.env)
     if any(c in env.get(name, "") for name in _GH_ENV for c in "$`"):
         return A.Result(A.UNPROVABLE, reason="an inline GH_REPO/GH_HOST value is an expansion")
-    result = A.classify_argv(argv, env)
+    result = A.classify_argv(argv, env, raw)
     if (result.gated and result.kind == "issue") or result.outcome in (A.UNPARSEABLE, A.UNPROVABLE):
         return result
     return None
@@ -196,7 +196,7 @@ def find_close_targets(command: str, reasons: list[str] | None = None,
     targets: list[tuple[str | None, str]] = []
     for raw_tokens in segments:
         try:  # a parse error on a recognized gh call is undecided, never a pass
-            result = _close_result(raw_tokens)
+            result = _close_result(raw_tokens, command)
         except Exception as exc:  # noqa: BLE001 - any parser fault denies, never passes
             result = A.Result(A.UNPARSEABLE, reason=f"unparseable gh call: {type(exc).__name__}")
         if result is None:

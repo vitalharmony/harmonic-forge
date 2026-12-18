@@ -953,7 +953,7 @@ def _protected_graphql(tokens: list[str]) -> bool:
     return query is None or query.startswith("@") or "$" in query or bool(PROTECTED_GRAPHQL_MUTATIONS.search(query))
 
 
-def _gh_reading(tokens: list[str]) -> tuple[list[str], "A.Result"] | None:
+def _gh_reading(tokens: list[str], raw: str | None = None) -> tuple[list[str], "A.Result"] | None:
     """One segment's literal gh call and the adapter's reading of it, or None
     when the segment is not a literal gh call (harmonic-forge#1497).
 
@@ -965,7 +965,7 @@ def _gh_reading(tokens: list[str]) -> tuple[list[str], "A.Result"] | None:
     if not tokens or Path(tokens[0]).name != "gh":
         return None
     try:
-        return tokens, A.classify_argv(tokens[1:], {})
+        return tokens, A.classify_argv(tokens[1:], {}, raw)
     except Exception as exc:  # noqa: BLE001 - any parser fault is undecided
         return tokens, A.Result(A.UNPARSEABLE, reason=f"unparseable gh call: {type(exc).__name__}")
 
@@ -996,11 +996,11 @@ def _adapter_target(tokens: list[str], kind: str, verb: tuple[str, str]) -> tupl
     return _bound_repo(rest, verb), result.number
 
 
-def undecided(tokens: list[str]) -> str | None:
+def undecided(tokens: list[str], raw: str | None = None) -> str | None:
     """The adapter's reason when this literal gh segment cannot be proved not to
     be a close or merge (unparseable or unprovable), else None; a segment that
     is not a literal gh call is never undecided (harmonic-forge#1497)."""
-    reading = _gh_reading(tokens)
+    reading = _gh_reading(tokens, raw)
     if reading is None:
         return None
     return reading[1].reason if reading[1].outcome in (A.UNPARSEABLE, A.UNPROVABLE) else None
@@ -1674,7 +1674,7 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
         for tokens in segments:
             if _protected_graphql(tokens):
                 return "ask", "GraphQL mutation is protected; use the reviewed CLI or REST authorization path."
-            reason = undecided(tokens)
+            reason = undecided(tokens, command)
             if reason:  # never told it is an issue close
                 return "ask", ("[BATCH] Cannot prove this is not an issue close or a PR merge "
                                f"({reason}); a merge binds only as `{CANONICAL_MERGE}`.")

@@ -279,7 +279,8 @@ def _mentions_gh_env(segments: list[list[str]], depth: int = 0) -> bool:
     return False
 
 
-def _gh_reading(raw_tokens: list[str], strict: bool = False) -> tuple[list[str], A.Result] | None:
+def _gh_reading(raw_tokens: list[str], strict: bool = False,
+                raw: str | None = None) -> tuple[list[str], A.Result] | None:
     """One segment's literal gh call and the adapter's reading of it; None when
     the segment is not a literal gh call (harmonic-forge#1499).
 
@@ -298,7 +299,7 @@ def _gh_reading(raw_tokens: list[str], strict: bool = False) -> tuple[list[str],
     if not tokens or os.path.basename(tokens[0]) != "gh":
         return None
     try:
-        result = A.classify_argv(tokens[1:], {})
+        result = A.classify_argv(tokens[1:], {}, raw)
         if result.gated and tokens[1] == "api" and _PLACEHOLDER.search(A.gh_argv.parse(tokens[1:]).positionals[0]):
             return tokens, A.Result(A.UNPROVABLE, reason="a gh placeholder in the api path names no repo")
         return tokens, result
@@ -350,7 +351,7 @@ def find_gated_targets_exempt(command: str) -> list[tuple[str | None, str, str, 
                 return None
             targets.extend(nested_targets)
             continue
-        reading = _gh_reading(raw_tokens)
+        reading = _gh_reading(raw_tokens, raw=command)
         if reading is None:
             continue
         tokens, result = reading
