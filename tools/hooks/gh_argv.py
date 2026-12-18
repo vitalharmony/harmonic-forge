@@ -696,6 +696,12 @@ def _api_verdict(parsed: Parsed, env: dict) -> Verdict:
         return refuse(f"`{method} {parsed.positionals[0]}` has a placeholder gh fills at run time "
                       "from the checkout; the gate cannot bind it (set GH_REPO or name the repository)")
     fields = _api_fields(parsed)
+    # gh fills the same placeholders in typed -F values (not -f), so a filled
+    # GraphQL query or field is text the gate never read (F1982 reforge pass 1).
+    if any(f.typed and _PLACEHOLDER.search(f.value) for f in fields):
+        return refuse(f"`{method} {parsed.positionals[0]}` has a -F value holding a placeholder gh "
+                      "fills at run time; the gate cannot read the filled value (use -f, or write "
+                      "the value out)")
     if ep.graphql:
         return _graphql_verdict(parsed, ep, fields)
     cls = classify_endpoint(ep)

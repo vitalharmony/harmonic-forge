@@ -170,7 +170,13 @@ BRANCH_SHAPES = ("gh api -X PATCH 'repos/o/r/issues/{branch}' -f state=closed",
                  "gh api -X PATCH 'https://{branch}/x' -f state=closed",
                  "gh api -X POST 'repos/{owner}/{repo}/labels' -f name=x",
                  "gh api -X POST 'repos/{owner}/{repo}//labels' -f name=x",
-                 "gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f state=closed")
+                 "gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f state=closed",
+                 # The refusal runs before the GraphQL branch (reforge pass 1, finding 2).
+                 "gh api -X PATCH '{branch}/graphql' -f 'query=query{viewer{login}}' -f state=closed",
+                 # gh fills -F values too (reforge pass 1, finding 1).
+                 "gh api graphql -F 'query={owner}'",
+                 "gh api graphql -F 'query=mutation{addComment(input:{subjectId:\"X\",body:\":repo\"}){clientMutationId}}'",
+                 "gh api -X PATCH repos/o/r/issues/5 -F 'title={branch}'")
 
 
 class BranchPlaceholderTests(unittest.TestCase):
@@ -210,6 +216,22 @@ class BranchPlaceholderTests(unittest.TestCase):
         self.assertEqual(gh_argv.decide(labels, {"GH_REPO": "o/r"}).action, "allow")
         close = ["api", "-X", "PATCH", "repos/{owner}/{repo}/issues/5", "-f", "state=closed"]
         self.assertEqual(gh_argv.decide(close, {"GH_REPO": "o/r"}).target.repo, REPO)
+
+    def test_typed_field_placeholder_refuses_with_gh_repo(self) -> None:
+        """GH_REPO fills -F values too, from text the author controls."""
+        verdict = gh_argv.decide(["api", "graphql", "-F", "query={owner}"], {"GH_REPO": "o/r"})
+        self.assertEqual(verdict.action, "refuse")
+        self.assertIn("-F value", verdict.reason)
+
+    def test_raw_field_is_not_filled_control(self) -> None:
+        """-f values are sent as written, so brace text in a raw query stays a read."""
+        self.assertEqual(gh_argv.decide(["api", "graphql", "-f", "query=query{viewer{login}}"], {}).action,
+                         "allow")
+
+    def test_fill_does_not_rescan_filled_values(self) -> None:
+        """gh posts GH_REPO=o/{branch} to repos/o/{branch}/labels as written; a re-scan would refuse."""
+        labels = ["api", "-X", "POST", "repos/{owner}/{repo}/labels", "-f", "name=x"]
+        self.assertEqual(gh_argv.decide(labels, {"GH_REPO": "o/{branch}"}).action, "allow")
 
     def test_fill_is_one_pass_like_gh(self) -> None:
         """A filled value is never re-scanned: `:branch{repo}` keeps `:branch` unfilled.
@@ -251,12 +273,15 @@ class RepoValueTests(unittest.TestCase):
 
     def test_scp_unreadable_values_refuse(self) -> None:
         for value in ("git@github.com:o/r?x", "git@github.com:o/r#x", "git@github.com:o/%72",
-                      "git@github.com:o/.git", "git@example.com:o/r.git"):
+                      "git@github.com:o/.git", "git@example.com:o/r.git", "git@github.com:o/r x",
+                      "git@github.com:o x/r"):
             with self.subTest(value=value):
                 self.assertEqual(gh_argv.decide(["issue", "close", "5", "-R", value], {}).action, "refuse")
 
     def test_scp_control_without_git_prefix_binds_literally(self) -> None:
         self.assertEqual(self._target_repo(["issue", "close", "5", "-R", "github.com:o/r"], {}), "github.com:o/r")
+        self.assertEqual(self._target_repo(["issue", "close", "5", "-R", "alice@github.com:o/r"], {}),
+                         "alice@github.com:o/r")
 
 
 class ControlTests(unittest.TestCase):
