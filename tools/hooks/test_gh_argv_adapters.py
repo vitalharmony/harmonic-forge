@@ -250,13 +250,14 @@ class LeadingRepoFlagReads(unittest.TestCase):
     def test_a_dangling_flag_after_the_read_path_is_never_allowed(self):
         for argv in self.DANGLING:
             with self.subTest(argv=argv):
-                self.assertNotEqual(A.classify(argv, {}).outcome, A.ALLOWED)
+                self.assertNotEqual(A.classify_argv(argv[1:], {}, " ".join(argv)).outcome, A.ALLOWED)
                 self.assertIsNotNone(A.close_target(argv, {}))
 
     def test_every_other_leading_flag_form_stays_unprovable(self):
         for argv in self.UNPROVABLE:
             with self.subTest(argv=argv):
-                self.assertEqual(A.classify(argv, {}).outcome, A.UNPROVABLE)
+                # The hooks' plain raw command, so the read path is reached.
+                self.assertEqual(A.classify_argv(argv[1:], {}, " ".join(argv)).outcome, A.UNPROVABLE)
                 self.assertIsNotNone(A.close_target(argv, {}))
                 self.assertIsNotNone(A.merge_target(argv, {}))
 
