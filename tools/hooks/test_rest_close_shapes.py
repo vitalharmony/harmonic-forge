@@ -48,16 +48,21 @@ FILES = _input_files()
 #: Shapes 1 and 4: the state key, glued, spaced, or beside a query (kill 1).
 STATE_KEY_SHAPES = (f"{PATCH} --field=state=closed", f"{PATCH} --raw-field=state=closed",
                     f"{PATCH} -fstate=closed", f"{PATCH} -Fstate=closed", f"{PATCH} -f state=closed",
+                    f"{PATCH} -F state=closed", f"{PATCH} --field state=closed",
+                    f"{PATCH} --raw-field state=closed",
                     "gh api -X PATCH 'repos/o/r/issues/5?x=1' -f state=closed")
 #: Shape 2: any `--input`, whatever the file holds or whether it exists (kill 2).
 INPUT_SHAPES = tuple(f"{PATCH} --input {FILES[k]}" for k in ("valid", "invalid", "missing"))
 #: Shape 4: the state carried in the query string alone (kill 3).
 QUERY_SHAPES = ("gh api -X PATCH 'repos/o/r/issues/5?state=closed'",)
-#: Shape 3: a gh placeholder path. Bare: undecided in both hooks. With an inline
-#: GH_REPO: undecided in the preclose hook (its own placeholder guard), bound in
-#: the migration hook, which reads the segment's inline environment (kill 4).
-PLACEHOLDER = "gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f state=closed"
-PLACEHOLDER_ENV = "GH_REPO=o/r " + PLACEHOLDER
+#: Shape 3: a gh placeholder path, in each of gh's spellings (cli/cli api.go
+#: `placeholderRE`: `{owner}`/`{repo}` and `:owner`/`:repo`; pass 1 survivor:
+#: the colon spelling was bound as a literal repo). Bare: undecided in both
+#: hooks. With an inline GH_REPO: undecided in the preclose hook, which reads no
+#: environment, and bound to o/r in the migration hook, which reads the
+#: segment's inline environment (kill 4).
+PLACEHOLDERS = tuple(f"gh api -X PATCH 'repos/{path}/issues/5' -f state=closed"
+                     for path in ("{owner}/{repo}", ":owner/:repo", "o/:repo", ":owner/r", "o/{repo}"))
 #: Covered only by the PATCH-only allowlist rule; no kill check.
 NON_PATCH_SHAPES = ("gh api repos/o/r/issues/5 -f state=closed",
                     f"gh api repos/o/r/issues/5 --input {FILES['valid']}",
@@ -134,16 +139,20 @@ class PlaceholderShapeTests(unittest.TestCase):
     """Shape 3: a placeholder path never passes as not-a-close."""
 
     def test_bare_placeholder_is_undecided_and_denied_with_no_read(self) -> None:
-        self.assertEqual(pre.find_gated_targets_exempt(PLACEHOLDER), UNDECIDED_PRE)
-        self.assertEqual(mig.find_close_targets(PLACEHOLDER), UNDECIDED_MIG)
-        self.assertTrue(_denied(_run(pre, PLACEHOLDER, _no_read)))
-        self.assertTrue(_denied(_run(mig, PLACEHOLDER, _no_read)))
+        for command in PLACEHOLDERS:
+            with self.subTest(command=command):
+                self.assertEqual(pre.find_gated_targets_exempt(command), UNDECIDED_PRE)
+                self.assertEqual(mig.find_close_targets(command), UNDECIDED_MIG)
+                self.assertTrue(_denied(_run(pre, command, _no_read)))
+                self.assertTrue(_denied(_run(mig, command, _no_read)))
 
     def test_inline_gh_repo_placeholder_is_denied_in_both_hooks(self) -> None:
-        self.assertEqual(pre.find_gated_targets_exempt(PLACEHOLDER_ENV), UNDECIDED_PRE)
-        self.assertEqual(mig.find_close_targets(PLACEHOLDER_ENV), BOUND_MIG)
-        self.assertTrue(_denied(_run(pre, PLACEHOLDER_ENV, _no_read)))
-        self.assertTrue(_denied(_run(mig, PLACEHOLDER_ENV, _mig_labels)))
+        for command in ("GH_REPO=o/r " + placeholder for placeholder in PLACEHOLDERS):
+            with self.subTest(command=command):
+                self.assertEqual(pre.find_gated_targets_exempt(command), UNDECIDED_PRE)
+                self.assertEqual(mig.find_close_targets(command), BOUND_MIG)
+                self.assertTrue(_denied(_run(pre, command, _no_read)))
+                self.assertTrue(_denied(_run(mig, command, _mig_labels)))
 
 
 class ControlTests(unittest.TestCase):
