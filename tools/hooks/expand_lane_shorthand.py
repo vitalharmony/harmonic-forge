@@ -810,8 +810,8 @@ def _authorize_imc(prompt, session_id, lane, label_reader, now, dry_run=False):
             notes.append("IMC REFUSED: an IMC line inside a fenced block or blockquote is "
                          "quotation, not an instruction. No waiver recorded.")
         elif _IMC_RE.search(line):
-            notes.append("IMC REFUSED: IMC needs BATCH first on the same line (`BATCH <keys> "
-                         "IMC <keys>`). No waiver recorded.")
+            notes.append("IMC REFUSED: IMC needs BATCH first on the same line (`BATCH [<keys>] "
+                         "IMC <keys>`; write each key once). No waiver recorded.")
     if batch_index is None:
         return " ".join(dict.fromkeys(notes))
     line = lines[batch_index]
