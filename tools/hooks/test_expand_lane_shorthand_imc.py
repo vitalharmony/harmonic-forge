@@ -78,7 +78,10 @@ class Ac1RecordTests(ImcFixture):
         """harmonic-forge#1981: `BATCH IMC <key>` (each key once) is a complete line."""
         context = self.run_main("BATCH IMC F892")
         self.assertEqual(self.records(), ["F892.json"])
-        self.assertIn("F892", ba._load(self.batch), "the IMC-only line must grant BATCH too")
+        state = ba._load(self.batch)
+        self.assertEqual([t["action"] for t in state["F892"]["targets"]],
+                         ["gh pr merge", "gh pr merge"], "the IMC-only line must grant BATCH too")
+        self.assertIn("BATCH: authorized F892", context)
         self.assertNotIn("IMC REFUSED", context)
 
     def test_batch_imc_writes_record_with_every_field_and_batch_grant_unchanged(self) -> None:
