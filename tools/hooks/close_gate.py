@@ -78,6 +78,12 @@ def shim_verdict(argv: list[str], *, cwd: str, real_gh: str) -> str | None:
     if not argv:
         return None
     if argv[0].startswith("-") and len(argv) > 1:
+        # harmonic-forge#1605 (operator ruling Q10 a): the shim's argv is the
+        # real one, after bash expanded it, so a leading repo flag before a
+        # read path is the hooks' same allowed read and runs.
+        import gh_argv_adapters  # noqa: PLC0415
+        if gh_argv_adapters._leading_repo_read(argv, dict(os.environ)) is not None:
+            return None
         # gh dispatches the words after a root flag, so `gh --help issue close 5
         # --help=false` runs the close: a root flag is allowed only alone
         # (harmonic-forge#1447 post-verdict).
