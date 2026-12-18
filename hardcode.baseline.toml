@@ -2119,9 +2119,3 @@ rule = "project-name"
 path = "tools/rules/registry.toml"
 text = "statement = \"A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and L3B for a missing grant is posted only on that refusal (harmonic-forge#1986).\""
 count = 1
-
-[[finding]]
-rule = "timezone"
-path = "tools/rules/registry.toml"
-text = "statement = \"Every clock time in a message to the operator is given in the operator's timezone (America/Los_Angeles), converted from the stored UTC value, never as a raw Z time (harmonic-forge#1986).\""
-count = 1

@@ -622,7 +622,7 @@ anywhere in the message, a directive's reason text included, is answered under
 this rule.
 <!-- /R-0440 -->
 <!-- R-0474 -->
-When the operator asks for analysis and an opinion, the deliverable is the analysis and the advice: every sub-question researched, what could not be confirmed said plainly, and no decisions, actions or edits added that were not asked for.
+When the operator asks for analysis and an opinion, the deliverable is the analysis and the advice: every sub-question researched, what could not be confirmed said plainly, and no decisions, actions or edits added that were not asked for; a needed action is named in one line inside the analysis, a decision is raised only when it blocks the asked-for work, and R-0432's capture of a protocol failure still applies.
 <!-- /R-0474 -->
 
 <!-- R-0372 -->
@@ -896,7 +896,7 @@ A message to the operator that says work is done, committed or posted carries, i
 A research or review deliverable never ships with an unread-sources list: access to every named source is prechecked first, and one that cannot be opened is raised with the operator before delivery.
 <!-- /R-0457 -->
 <!-- R-0478 -->
-Every clock time in a message to the operator is given in the operator's timezone (America/Los_Angeles), converted from the stored UTC value, never as a raw `Z` time.
+Every clock time in a message to the operator is given in the operator's configured timezone (read through `tools/settings/instance.py` `timezone()`), converted from the stored UTC value, never as a raw `Z` time.
 <!-- /R-0478 -->
 
 ## SURGICAL CHANGES (KARPATHY PRINCIPLE)
