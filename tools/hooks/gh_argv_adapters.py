@@ -127,6 +127,11 @@ def _leading_repo_read(argv: list[str], env: dict) -> Result | None:
     if not value or len(rest) < 2 or rest[0] not in ("issue", "pr") \
             or (rest[0], rest[1]) not in READ_PATHS:
         return None
+    if any("$(" in word or "`" in word for word in argv):
+        # A substitution in a word can run a close the read hides
+        # (`gh -R o/r issue view 5 "$(gh issue close 6)"`): stay unprovable,
+        # as main did (harmonic-forge#1605 reforge pass 1).
+        return None
     # Right after the two-word path, never at the end: a trailing dangling
     # flag must stay dangling, not take the moved flag as its value.
     moved = rest[:2] + ["--repo", value] + rest[2:]

@@ -170,6 +170,35 @@ class LeadingRepoFlagReads(unittest.TestCase):
         ["gh", "-R", "a/b", "issue", "-h", "view", "x"],
         ["gh", "-R=a/b", "issue", "view", "5"],
     )
+    #: A substitution in a word can run a close the read hides (reforge pass 1).
+    #: The three hooks call `classify_argv` directly, past `classify`'s
+    #: containment check, so these are tested there and as hook commands.
+    SUBSTITUTED = (
+        ["-R", "o/r", "issue", "view", "5", "$(gh issue close 6)"],
+        ["--repo=o/r", "issue", "view", "$(gh -R o/r issue close 6)"],
+        ["-R", "o/r", "pr", "view", "5", "`gh", "pr", "merge", "6`"],
+        ["-Ro/r", "pr", "diff", "x`gh pr merge 6`"],
+    )
+    SUBSTITUTED_COMMANDS = (
+        'gh -R o/r issue view 5 "$(gh -R o/r issue close 6)"',
+        'gh -R o/r issue view 5 "$(gh issue close 6)"',
+        'gh -R o/r pr view 5 `gh pr merge 6`',
+    )
+
+    def test_a_substitution_in_a_leading_flag_read_stays_unprovable(self):
+        for argv in self.SUBSTITUTED:
+            with self.subTest(argv=argv):
+                self.assertEqual(A.classify_argv(argv, {}).outcome, A.UNPROVABLE)
+
+    def test_a_substitution_in_a_leading_flag_read_is_still_held_by_the_hooks(self):
+        import batch_auth
+        import block_data_migration_close
+        import block_missing_preclose_inspection
+        for command in self.SUBSTITUTED_COMMANDS:
+            with self.subTest(command=command):
+                self.assertTrue(block_data_migration_close.find_close_targets(command))
+                self.assertTrue(block_missing_preclose_inspection.find_gated_targets_exempt(command))
+                self.assertIsNotNone(batch_auth.decide(command))
     #: A dangling flag after the read path stays unparseable, as its trailing
     #: form is on main; the moved flag must never supply its value.
     DANGLING = (["gh", "-R", "o/r", "issue", "view", "--repo"],
