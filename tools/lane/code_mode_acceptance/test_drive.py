@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -188,6 +189,30 @@ class Screens(unittest.TestCase):
         self.assertIsNone(screen.classify_screen("❯ \n? for shortcuts", "code"))
 
 
+
+class PaneTarget(unittest.TestCase):
+    """A pane command needs `=name:`; `=name` alone is a session target and
+    `capture-pane` refuses it, which once read as an empty, quiet screen."""
+
+    def test_pane_commands_target_the_session_pane(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake(argv: list[str], **_: object) -> subprocess.CompletedProcess:
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "screen", "")
+
+        with unittest.mock.patch.object(screen.proc, "run", fake):
+            screen.capture_pane("s1")
+            screen.send_keys("s1", "Enter")
+        self.assertEqual([argv[argv.index("-t") + 1] for argv in calls], ["=s1:", "=s1:"])
+
+    def test_a_failed_capture_raises(self) -> None:
+        def fake(argv: list[str], **_: object) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess(argv, 1, "", "can't find pane: =s1")
+
+        with unittest.mock.patch.object(screen.proc, "run", fake):
+            with self.assertRaises(builders.Blocked):
+                screen.capture_pane("s1")
 
 
 if __name__ == "__main__":

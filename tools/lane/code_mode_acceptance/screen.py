@@ -12,7 +12,7 @@ import time
 from typing import Callable
 
 import proc
-from builders import Session
+from builders import Blocked, Session
 
 POLL_SECONDS = 2.0
 
@@ -64,12 +64,23 @@ def tmux_exists(name: str) -> bool:
     return proc.run(["tmux", "has-session", "-t", "=" + name]).returncode == 0
 
 
+def pane_target(name: str) -> str:
+    """An exact-match pane target: tmux reads `=name` as a session target
+    only, and `capture-pane`/`send-keys` refuse it ("can't find pane")."""
+    return "=" + name + ":"
+
+
 def capture_pane(name: str) -> str:
-    return proc.run(["tmux", "capture-pane", "-p", "-t", "=" + name], timeout=30).stdout
+    """The pane's text; a failed read raises, so it never reads as a quiet screen."""
+    done = proc.run(["tmux", "capture-pane", "-p", "-t", pane_target(name)], timeout=30)
+    if done.returncode != 0:
+        raise Blocked(f"tmux capture-pane {name}: {done.stderr.strip()}")
+    return done.stdout
 
 
 def send_keys(name: str, *keys: str, literal: bool = False) -> None:
-    proc.run(["tmux", "send-keys", "-t", "=" + name, *(["-l"] if literal else []), *keys], timeout=30)
+    proc.run(["tmux", "send-keys", "-t", pane_target(name), *(["-l"] if literal else []), *keys],
+             timeout=30)
 
 
 def answer_dialogs(session: Session, row: str | None, screen: str, log: AnswerLog) -> bool:
