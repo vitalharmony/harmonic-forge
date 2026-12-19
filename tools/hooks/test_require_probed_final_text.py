@@ -90,8 +90,9 @@ class ReStop(unittest.TestCase):
         # An unprobed commands block alone would block a first stop (#1151); a
         # re-stop never re-runs that check.
         text = ("## YOUR NEXT ACTIONS\n" + FENCE + "operator-commands\nls\n" + FENCE + "\n")
-        with mock.patch.object(hook, "decide", side_effect=AssertionError("full decide ran")):
+        with mock.patch.object(hook, "decide", return_value=("block", "probe")) as full:
             out = self.run_main({"stop_hook_active": True, "last_assistant_message": text})
+        full.assert_not_called()
         self.assertEqual(out, "")
 
 
