@@ -159,7 +159,7 @@ def issue_in_later(key: str) -> bool:
     RuntimeError when that cannot be established; the caller allows (AC3)."""
     prefix, number = key[0], key[1:]
     if prefix in OTHER_ACCOUNT:
-        raise RuntimeError(f"{key} is on the harmonicarchitect account; its milestone is "
+        raise RuntimeError(f"{key} is on another account; its milestone is "
                            "not read under the ambient credentials")
     repo = _repo_for(prefix)
     if not repo:
