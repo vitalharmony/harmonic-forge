@@ -1135,18 +1135,13 @@ def _base_text(repo: str, issue: str, via_pr: str, head_sha: str, why: str | Non
                else "is not on the remote; main as fetched is")
             + f" ({main[:12]}) (harmonic-forge#1757). The pre-close pass was recorded "
             f"against a main the remote does not have, so it covers no change on the real "
-            f"main. Fetch origin/main so the local ref matches the remote, then ")
-    if kind == BASE_NOT_ON_MAIN:
-        # The head matched the reviewed change before the base was checked, so
-        # --plan reports it covered and no session command re-records it.
-        return lead + (f"stop and ask the operator: no session command re-records head "
-                       f"{head_sha[:12]} (--plan reports it covered, and a clean rebase is "
-                       f"not a pass).")
-    # The base fetch failed before the change was compared, so this head may
-    # carry new work a pass can cover.
-    return lead + (f"run the pre-close plan at head {head_sha[:12]} "
-                   f"(preclose_check.py --repo {repo} --issue {issue} --plan); if it reports "
-                   f"the head covered, stop and ask the operator.")
+            f"main. Fetch origin/main so the local ref matches the remote, then stop and "
+            f"ask the operator how head {head_sha[:12]} is re-recorded.")
+    # Post-verdict PATCH: no promise about what --plan does here. Whether it
+    # covers the head depends on the pass cap, a rebase verdict and whether the
+    # change was ever compared, so the one instruction that is always true is
+    # the operator stop (any cap or cluster route already leads, above).
+    return lead
 
 
 def _close_block(repo: str, issue: str) -> str | None:

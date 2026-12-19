@@ -3191,7 +3191,7 @@ class HookMergeBaseTests(ScratchRepo):
         self.assertIn(f"merge base {self.foreign[:12]}", message)
         self.assertIn("ask the operator", message)
         self.assertNotIn("run the pre-close pass again", message)
-        self.assertNotIn("--issue", message)
+        self.assertNotIn("--plan", message)
 
     def test_at_the_pass_cap_the_route_leads_and_the_base_follows(self) -> None:
         """Pass-2 PATCH: a foreign base never replaces the cap or cluster route
@@ -3252,10 +3252,9 @@ class HookMergeBaseTests(ScratchRepo):
         self.assertIn(f"merge base {unpushed[:12]} is not on the remote; main as fetched is "
                       f"({main[:12]})", message)
         self.assertNotIn("prime it and retry", message)
-        # Post-verdict PATCH: the change was never compared, so the plan may
-        # cover new work; the operator stop is only for a head it reports covered.
-        self.assertIn(f"--issue {ISSUE} --plan); if it reports the head covered, stop and "
-                      "ask the operator", message)
+        # Post-verdict PATCH: no promise about --plan; the operator stop only.
+        self.assertIn("stop and ask the operator", message)
+        self.assertNotIn("--plan", message)
 
     def test_a_failed_fetch_refuses_with_the_priming_command(self) -> None:
         """AC3."""
