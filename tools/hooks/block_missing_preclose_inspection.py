@@ -846,7 +846,8 @@ def _base_on_main(path: str, deadline: float, base: str) -> str | None:
 
 
 def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | None = None,
-                         pr_repo: str | None = None) -> bool:
+                         pr_repo: str | None = None,
+                         why_out: list | None = None) -> bool:
     """harmonic-forge#778 AC3. `True` only when the last completed pass on
     `repo`#`issue`'s receipt accepts `head_sha` by change identity
     (harmonic-forge#1077): (a) it is the reviewed head, or (b) a clean
@@ -867,7 +868,9 @@ def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | Non
     harmonic-forge#1757: `pr_repo` is the repository `via_pr` lives in, when
     it is not `repo` (a cross-repo half). The receipt is still read under
     `repo`; the cache clone fetched, and the main the recorded merge base is
-    checked against, are `pr_repo`'s.
+    checked against, are `pr_repo`'s. When `why_out` is a list, the refusal
+    reason this decision reached is appended to it, so the deny text reuses it
+    rather than fetching a second time (harmonic-forge#1757 pass-2 PATCH).
     """
     # harmonic-forge#834 preclose: read the last COMPLETED pass from the
     # receipt's history, not the receipt's own status -- an abandoned `--plan`
@@ -886,7 +889,10 @@ def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | Non
         # tagged good-faith refuses the head it covers.
         if preclose_passes.close_refusal(receipt) is not None:
             return False
-        return _accepts_last(repo, head_sha, via_pr, last, pr_repo)[0]
+        ok, why = _accepts_last(repo, head_sha, via_pr, last, pr_repo)
+        if why_out is not None:
+            why_out.append(why)
+        return ok
     except Exception:  # noqa: BLE001 -- fail closed, see above
         return False
 
@@ -1047,16 +1053,19 @@ def _match_head_message(repo: str, issue: str, pr: str, head_sha: str) -> str:
             f"(The REST merge form is not accepted for a gated PR.)")
 
 
-def _stale_receipt_message(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
-    """Why the receipt does not cover this head (harmonic-forge#1330: one composer)."""
-    return _deny_text(repo, issue, via_pr, head_sha)
+def _stale_receipt_message(repo: str, issue: str, via_pr: str, head_sha: str,
+                           why_out: list | None = None) -> str:
+    """Why the receipt does not cover this head (harmonic-forge#1330: one composer).
+    `why_out` is the list `_preclose_receipt_ok` filled for this decision."""
+    return _deny_text(repo, issue, via_pr, head_sha, why_out)
 
 
 def _stale_receipt_reason(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
     return _deny_text(repo, issue, via_pr, head_sha)
 
 
-def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
+def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str,
+               why_out: list | None = None) -> str:
     """harmonic-forge#1330 sticky-wicket PATCH: the one place the merge deny's
     precedence lives. The receipt is read once. The hostile block stands alone
     only when it applies, the head is the one the blocked pass covers, and no
@@ -1076,9 +1085,14 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
                                                        verify_base=False)[0]:
             return blocked
         identity = preclose_passes.entry_identity(last)
-        why = _accepts_last(repo, head_sha, via_pr, last)[1] if identity is not None else None
+        # harmonic-forge#1757 pass-2 PATCH: the decision's own reason, never a
+        # second fetch -- that one could outrun the hook's timeout or disagree.
+        if why_out is not None:
+            why = why_out[0] if why_out else None
+        else:
+            why = _accepts_last(repo, head_sha, via_pr, last)[1] if identity is not None else None
         base_lead = _base_text(repo, issue, via_pr, head_sha, why)
-        if base_lead:
+        if base_lead and route is None:
             lead = base_lead
         elif route is None:
             lead = _run_pass_text(repo, issue, via_pr, head_sha)
@@ -1091,6 +1105,8 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
                     f"pre-close receipt covering its current head {head_sha[:12]} "
                     f"(harmonic-forge#778 AC3).\n\n{route}")
         parts = [lead]
+        if base_lead and route is not None:
+            parts.append(base_lead)
         if blocked:
             parts.append(blocked)
         legacy = preclose_passes.legacy_message(last, head_sha)
@@ -1119,8 +1135,10 @@ def _base_text(repo: str, issue: str, via_pr: str, head_sha: str, why: str | Non
     return (f"Blocked: PR #{via_pr} for {repo}#{issue}: its reviewed merge base {base[:12]} "
             f"{where} ({main[:12]}) (harmonic-forge#1757). The pre-close pass was recorded "
             f"against a main the remote does not have, so it covers no change on the real "
-            f"main. Fetch origin/main, then run the pre-close pass again at head "
-            f"{head_sha[:12]} (preclose_check.py --repo {repo} --issue {issue} --plan).")
+            f"main. No session command re-records head {head_sha[:12]}: --plan reports it "
+            f"covered, and a clean rebase is not a pass. Fetch origin/main so the local ref "
+            f"matches the remote, then stop and ask the operator, whose FORCE line decides "
+            f"a forced --complete at the head.")
 
 
 def _close_block(repo: str, issue: str) -> str | None:
@@ -1249,8 +1267,10 @@ def decide_targets(targets, cwd: str | None, heads_for, *, strict_repo: bool = F
                         f"required once an issue is labelled -- cannot verify and not "
                         f"reviewed are the same fact here. Re-run this once GitHub is "
                         f"reachable."), _acting
-                if not _preclose_receipt_ok(repo, issue, head_sha, via_pr):
-                    return (_stale_receipt_message(repo, issue, via_pr, head_sha)), _acting
+                why_out: list = []
+                if not _preclose_receipt_ok(repo, issue, head_sha, via_pr, why_out=why_out):
+                    return (_stale_receipt_message(repo, issue, via_pr, head_sha,
+                                                   why_out)), _acting
                 # harmonic-forge#1077 AC5: bind the merge to the accepted
                 # head, so a head that moves after this check fails at GitHub.
                 given = heads_for(number)

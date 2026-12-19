@@ -3141,6 +3141,71 @@ class HookMergeBaseTests(ScratchRepo):
         self.assertEqual(plain.returncode, 0, "the fixture must fool plain git")
         self.assertFalse(self.ok(self.reviewed))
 
+    def test_the_base_check_refuses_when_its_deadline_is_spent(self) -> None:
+        """Pass-2 PATCH (AC3, timed out): no budget left for the ancestry read."""
+        self.assertTrue(self.ok(self.reviewed))  # the clone now exists
+        why = hook._base_on_main(str(self.clone()), time.monotonic() - 1, self.real_base)
+        self.assertEqual(why, hook.FETCH_FAILED)
+
+    def test_the_base_check_refuses_when_the_ancestry_read_times_out(self) -> None:
+        """Pass-2 PATCH (AC3, timed out): a TimeoutExpired from merge-base refuses."""
+        self.assertTrue(self.ok(self.reviewed))
+        real = preclose_passes.run_git
+
+        def slow(path, *args, **kwargs):
+            if args[:1] == ("merge-base",):
+                raise subprocess.TimeoutExpired(["git", *args], 1)
+            return real(path, *args, **kwargs)
+        with patch.object(preclose_passes, "run_git", side_effect=slow):
+            self.assertFalse(self.ok(self.reviewed))
+            why = hook._base_on_main(str(self.clone()), time.monotonic() + 30, self.real_base)
+        self.assertEqual(why, hook.FETCH_FAILED)
+
+    def test_the_base_check_refuses_on_any_other_error(self) -> None:
+        """Pass-2 PATCH: an error reading the clone refuses, naming the base."""
+        self.assertTrue(self.ok(self.reviewed))
+        real = preclose_passes.run_git
+
+        def broken(path, *args, **kwargs):
+            if args[:1] == ("merge-base",):
+                raise OSError("unreadable clone")
+            return real(path, *args, **kwargs)
+        with patch.object(preclose_passes, "run_git", side_effect=broken):
+            self.assertFalse(self.ok(self.reviewed))
+            why = hook._base_on_main(str(self.clone()), time.monotonic() + 30, self.real_base)
+        self.assertTrue(why.startswith(f"{hook.BASE_NOT_ON_MAIN}:{self.real_base}:"), why)
+
+    def test_the_deny_reuses_the_decision_and_never_fetches_again(self) -> None:
+        """Pass-2 PATCH: the deny text is built from the decision's own reason,
+        so a slow remote costs one fetch budget, not two, and the message
+        cannot disagree with the decision."""
+        self.set_base(self.foreign)
+        why_out: list = []
+        self.assertFalse(hook._preclose_receipt_ok(REPO, str(ISSUE), self.reviewed, self.PR,
+                                                   why_out=why_out))
+        with patch.object(hook, "_cache_checkout",
+                          side_effect=AssertionError("second fetch")) as fetch:
+            message = hook._stale_receipt_message(REPO, str(ISSUE), self.PR, self.reviewed,
+                                                  why_out)
+        fetch.assert_not_called()
+        self.assertIn(f"merge base {self.foreign[:12]}", message)
+        self.assertIn("ask the operator", message)
+        self.assertNotIn("run the pre-close pass again", message)
+        self.assertNotIn("--issue", message)
+
+    def test_at_the_pass_cap_the_route_leads_and_the_base_follows(self) -> None:
+        """Pass-2 PATCH: a foreign base never replaces the cap or cluster route
+        (harmonic-forge#834 AC4: at the cap, never tell the session to run a pass)."""
+        self.set_base(self.foreign)
+        why_out: list = []
+        self.assertFalse(hook._preclose_receipt_ok(REPO, str(ISSUE), self.reviewed, self.PR,
+                                                   why_out=why_out))
+        with patch.object(preclose_passes, "route_text", return_value="CAP ROUTE"):
+            message = hook._stale_receipt_message(REPO, str(ISSUE), self.PR, self.reviewed,
+                                                  why_out)
+        self.assertIn("CAP ROUTE", message)
+        self.assertLess(message.index("CAP ROUTE"), message.index("merge base"))
+
     def test_a_stale_clone_whose_old_main_had_the_base_is_refused(self) -> None:
         """Kill check 3: skipping the fetch on an exact head fails this."""
         self.publish(main=self.foreign)
