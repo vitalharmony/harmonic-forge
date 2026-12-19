@@ -3252,8 +3252,10 @@ class HookMergeBaseTests(ScratchRepo):
         self.assertIn(f"merge base {unpushed[:12]} is not on the remote; main as fetched is "
                       f"({main[:12]})", message)
         self.assertNotIn("prime it and retry", message)
-        # Post-verdict PATCH: no promise about --plan; the operator stop only.
-        self.assertIn("stop and ask the operator", message)
+        # Post-verdict PATCH: no promise about --plan or which main to fetch;
+        # the operator stop only.
+        self.assertIn("Stop and ask the operator", message)
+        self.assertNotIn("origin/main", message)
         self.assertNotIn("--plan", message)
 
     def test_a_failed_fetch_refuses_with_the_priming_command(self) -> None:

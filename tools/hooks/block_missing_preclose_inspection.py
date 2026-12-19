@@ -1135,8 +1135,7 @@ def _base_text(repo: str, issue: str, via_pr: str, head_sha: str, why: str | Non
                else "is not on the remote; main as fetched is")
             + f" ({main[:12]}) (harmonic-forge#1757). The pre-close pass was recorded "
             f"against a main the remote does not have, so it covers no change on the real "
-            f"main. Fetch origin/main so the local ref matches the remote, then stop and "
-            f"ask the operator how head {head_sha[:12]} is re-recorded.")
+            f"main. Stop and ask the operator how head {head_sha[:12]} is re-recorded.")
     # Post-verdict PATCH: no promise about what --plan does here. Whether it
     # covers the head depends on the pass cap, a rebase verdict and whether the
     # change was ever compared, so the one instruction that is always true is
