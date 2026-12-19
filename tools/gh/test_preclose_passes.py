@@ -3331,13 +3331,15 @@ class HookMergeBaseTests(ScratchRepo):
             started = time.monotonic()
             why = hook._cache_checkout(REPO, self.PR, self.reviewed, recorded)
             elapsed = time.monotonic() - started
+            # Asserted before the lock is taken again: a wait with no budget
+            # would block on it for good.
+            self.assertEqual(why, hook.FETCH_FAILED)
+            self.assertLess(elapsed, 1.5)
             freer.join(5)
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertFalse(self.ok(self.reviewed))
             message = self.deny(self.reviewed)
             fcntl.flock(held, fcntl.LOCK_UN)
-        self.assertEqual(why, hook.FETCH_FAILED)
-        self.assertLess(elapsed, 1.5)
         self.assertIn("prime it and retry", message)
         self.assertTrue(self.ok(self.reviewed), "a freed clone fetches again")
 
