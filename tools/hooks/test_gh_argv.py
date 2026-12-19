@@ -64,6 +64,46 @@ class HelpLastValueWins(unittest.TestCase):
         self.assertEqual(gh_argv.decide(argv, dict(BASE_ENV)).action, "allow")
 
 
+class ShortHelpIsGhs(unittest.TestCase):
+    """harmonic-forge#1979: gh 2.103.3 registers its own --help with no
+    shorthand, so cobra adds no -h. An unknown -h swallows the next word while
+    cobra resolves the command (unprovable here); on a resolved leaf pflag
+    answers it with help and parses no further."""
+
+    def test_a_leading_h_before_the_subcommand_is_unprovable(self) -> None:
+        argv = ["issue", "-h", "view", "x", "--repo", "a/b"]
+        with self.assertRaises(gh_argv.ArgvError):
+            gh_argv.parse(argv)
+        self.assertEqual(gh_argv.decide(argv, dict(BASE_ENV)).action, "refuse")
+        for argv in (["pr", "-h", "merge", "7", "--repo", "a/b"], ["issue", "-h"], ["pr", "-vh", "merge", "7"]):
+            with self.subTest(argv=argv):
+                self.assertNotEqual(gh_argv.decide(argv, dict(BASE_ENV)).action, "allow")
+
+    def test_h_on_a_leaf_is_help(self) -> None:
+        for argv in (["issue", "view", "-h"], ["issue", "view", "5", "-h"], ["api", "-h"],
+                     ["issue", "close", "5", "--repo", "o/r", "-h"], ["issue", "view", "-ch"]):
+            with self.subTest(argv=argv):
+                verdict = gh_argv.decide(argv, dict(BASE_ENV))
+                self.assertEqual((verdict.action, verdict.reason), ("allow", "help"))
+
+    def test_a_later_false_help_cannot_clear_a_short_h(self) -> None:
+        argv = ["issue", "view", "-h", "--help=false"]
+        self.assertTrue(gh_argv.parse(argv).help)
+        self.assertEqual(gh_argv.decide(argv, dict(BASE_ENV)).reason, "help")
+
+    def test_ordinary_reads_and_long_help_are_unchanged(self) -> None:
+        self.assertEqual(gh_argv.decide(["issue", "view", "5", "--repo", "a/b"], dict(BASE_ENV)).action, "allow")
+        self.assertNotEqual(gh_argv.decide(["issue", "view", "5", "--repo", "a/b"], dict(BASE_ENV)).reason, "help")
+        self.assertEqual(gh_argv.decide(["issue", "view", "--help"], dict(BASE_ENV)).reason, "help")
+
+    def test_the_table_records_no_h_shorthand_for_help(self) -> None:
+        table = gh_argv.load_table()
+        with_h = [path for path, spec in table["commands"].items()
+                  if spec["flags"].get("--help", {}).get("short") is not None]
+        self.assertEqual(with_h, [])
+        self.assertEqual({spec["flags"]["--help"]["value"] for spec in table["commands"].values()}, {False})
+
+
 class Corpus(unittest.TestCase):
     """Required test 1 (and 7: the pass-1 fixes are rows)."""
 

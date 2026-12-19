@@ -280,6 +280,23 @@ class LeadingRepoFlagReads(unittest.TestCase):
                 self.assertIsNotNone(A.merge_target(argv, {}))
 
 
+class ShortHelpBeforeTheSubcommand(unittest.TestCase):
+    """harmonic-forge#1979 AC1/AC3 through the adapter every hook calls: an
+    -h before the subcommand is unprovable (cobra lets it swallow `view`);
+    one after the leaf is still a help call."""
+
+    def test_a_leading_h_is_unprovable_never_an_allowed_read(self):
+        argv = ["gh", "issue", "-h", "view", "x", "--repo", "a/b"]
+        # Unparseable and unprovable are one class: every consumer asks or refuses.
+        self.assertIn(A.classify_argv(argv[1:], {}, " ".join(argv)).outcome, (A.UNPARSEABLE, A.UNPROVABLE))
+        self.assertIsNotNone(A.close_target(argv, {}))
+        self.assertIsNotNone(A.merge_target(argv, {}))
+
+    def test_h_after_the_leaf_is_still_allowed_help(self):
+        argv = ["gh", "issue", "view", "-h"]
+        self.assertEqual(A.classify_argv(argv[1:], {}, " ".join(argv)).outcome, A.ALLOWED)
+
+
 class UnmodeledPrefixes(unittest.TestCase):
     """The default is the safe answer: gh behind any prefix this module does not
     model is never not-a-close and never bound to a repo the prefix may change."""

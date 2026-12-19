@@ -136,8 +136,10 @@ def build(gh: str) -> dict:
     def walk(path: list[str]) -> None:
         sections = _sections(_help(gh, path))
         flags = {**_flags(sections.get("INHERITED FLAGS", [])), **_flags(sections.get("FLAGS", []))}
-        flags.setdefault("--help", {"short": "h", "value": False})
-        flags["--help"]["short"] = "h"  # cobra adds -h to every command's --help
+        # gh registers its own --help with no shorthand, so cobra adds no -h
+        # (harmonic-forge#1979): a shorthand is recorded only where gh's help
+        # lists one.
+        flags.setdefault("--help", {"short": None, "value": False})
         children = _commands(sections)
         commands[" ".join(path)] = {"flags": dict(sorted(flags.items())), "aliases": sorted(_aliases(sections)),
                                     "children": sorted(children)}
