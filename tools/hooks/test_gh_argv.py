@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -257,6 +258,26 @@ class FlagTableFreshness(unittest.TestCase):
         gh = _real_gh()
         if gh is not None:
             self.assertEqual(gen_gh_flag_table.leaked_aliases(builtins, gen_gh_flag_table.config_aliases(gh)), [])
+
+    def test_the_generator_records_a_help_shorthand_only_where_gh_lists_one(self) -> None:
+        """harmonic-forge#1979 pass 1: runs with no pinned gh, so a generator
+        that forces -h back onto --help fails here, not only where the
+        version-gated freshness test can run."""
+        root = "CORE COMMANDS\n  api:    a\n  issue:  i\n  pr:     p\n"
+
+        def table(help_line: str) -> dict:
+            leaf = f"FLAGS\n  -R, --repo string   r\n\nINHERITED FLAGS\n{help_line}\n"
+            with mock.patch.object(gen_gh_flag_table, "_help",
+                                   side_effect=lambda _gh, path: root if not path else leaf), \
+                 mock.patch.object(gen_gh_flag_table, "config_aliases", return_value=set()), \
+                 mock.patch.object(gen_gh_flag_table, "gh_version", return_value="0.0.0"):
+                return gen_gh_flag_table.build("gh-not-run")
+
+        no_short = table("      --help   Show help for command")
+        self.assertEqual({spec["flags"]["--help"]["short"] for spec in no_short["commands"].values()}, {None})
+        self.assertEqual(no_short["commands"]["issue"]["flags"]["--repo"]["short"], "R")
+        listed = table("  -h, --help   Show help for command")
+        self.assertEqual({spec["flags"]["--help"]["short"] for spec in listed["commands"].values()}, {"h"})
 
     def test_the_generator_drops_and_flags_a_leaked_alias(self) -> None:
         self.assertEqual(gen_gh_flag_table.leaked_aliases(["co", "pr"], {"co"}), ["co"])
