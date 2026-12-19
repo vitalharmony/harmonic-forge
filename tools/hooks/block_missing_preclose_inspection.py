@@ -1111,9 +1111,8 @@ def _base_text(repo: str, issue: str, via_pr: str, head_sha: str, why: str | Non
     return (f"Blocked: PR #{via_pr} for {repo}#{issue}: its reviewed merge base {base[:12]} "
             f"{where} ({main[:12]}) (harmonic-forge#1757). The pre-close pass was recorded "
             f"against a main the remote does not have, so it covers no change on the real "
-            f"main. Fetch origin/main, then run the pre-close pass again:\n"
-            f"  python3 ~/harmonic-forge/tools/gh/preclose_check.py "
-            f"--repo {repo} --issue {issue} --head {head_sha} --plan ...")
+            f"main. Fetch origin/main, then run the pre-close pass again at head "
+            f"{head_sha[:12]} (preclose_check.py --repo {repo} --issue {issue} --plan).")
 
 
 def _close_block(repo: str, issue: str) -> str | None:
