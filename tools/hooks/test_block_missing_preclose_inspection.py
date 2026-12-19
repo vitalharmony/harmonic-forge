@@ -1523,8 +1523,14 @@ class RebaseVerdictAcceptanceTests(unittest.TestCase):
                                                        "merge_base_sha": "c" * 40}}}
 
     def ok(self, receipt: dict, head: str) -> bool:
-        with mock.patch.object(hook, "_receipt", return_value=receipt):
-            return hook._preclose_receipt_ok(REPO, "1756", head, None)
+        """harmonic-forge#1757: the fetch and the merge-base check are stubbed
+        (a clone that does not exist, a base check that passes), so only an
+        exact head is accepted; `HookMergeBaseTests` runs the real ones."""
+        with mock.patch.object(hook, "_receipt", return_value=receipt), \
+                mock.patch.object(hook, "_cache_checkout",
+                                  return_value=("/nonexistent/clone.git", 1e12)), \
+                mock.patch.object(hook, "_base_on_main", return_value=None):
+            return hook._preclose_receipt_ok(REPO, "1756", head, "9")
 
     def test_tc1_the_resolved_head_is_accepted_through_the_verdict(self) -> None:
         self.assertTrue(self.ok(self.receipt(), self.H2))
