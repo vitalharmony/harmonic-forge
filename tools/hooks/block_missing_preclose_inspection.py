@@ -913,6 +913,11 @@ def _accepts_last(repo: str, head_sha: str, via_pr: str | None, last: dict | Non
         import preclose_passes  # noqa: PLC0415
         recorded = preclose_passes.entry_identity(last)
         clone = clone_repo or repo
+        # A change identity that is present but malformed (no head_sha) is
+        # never read as a legacy pass: that would skip the fetch and the base
+        # check (sticky-wicket PATCH item C, issuecomment-7858708404).
+        if recorded is None and (last or {}).get("change_identity") is not None:
+            return False, None
         if recorded is None or not verify_base:
             def checkout() -> str | None:
                 if not via_pr or recorded is None:

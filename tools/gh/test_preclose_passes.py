@@ -3196,6 +3196,20 @@ class HookMergeBaseTests(ScratchRepo):
         self.assertIn(hook._priming_command(REPO, self.PR), message)
         self.assertNotIn("harmonic-forge#1757", message)
 
+    def test_a_malformed_identity_is_never_read_as_legacy(self) -> None:
+        """Sticky-wicket PATCH item C: a change_identity with no head_sha, on
+        a pass whose sha is the PR head, is refused, not accepted as a legacy
+        exact-SHA pass with no fetch and no base check."""
+        def change(receipt: dict) -> None:
+            entry = receipt["pass_history"][-1]
+            entry["change_identity"] = {"merge_base_sha": self.foreign}
+            entry["sha"] = self.reviewed
+        self.set_receipt(change)
+        self.assertFalse(self.ok(self.reviewed))
+        legacy = {"sha": self.reviewed}
+        self.assertTrue(hook._accepts_last(REPO, self.reviewed, self.PR, legacy)[0],
+                        "the control: a real legacy pass is still exact-SHA accepted")
+
     def test_no_pr_to_fetch_refuses_an_identity_bearing_pass(self) -> None:
         self.assertFalse(hook._preclose_receipt_ok(REPO, str(ISSUE), self.reviewed, None))
 
