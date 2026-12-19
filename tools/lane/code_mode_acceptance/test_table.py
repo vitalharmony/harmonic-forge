@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import deny_shapes  # noqa: E402
 import outcomes  # noqa: E402
 import segments  # noqa: E402
 import table  # noqa: E402
@@ -83,6 +84,44 @@ class GuardVerdicts(unittest.TestCase):
         self.assertEqual(outcome.status, "expected")
         self.assertIn("refused", outcome.detail)
         self.assertEqual(_one("smoke", run).verdict, table.PASS)
+
+    def test_poll_events_refusal_reads_deny_for_its_row(self) -> None:
+        # Operator ruling 2: CLI 2.1.353 dispatches a REPL call asynchronously;
+        # the inner refusal is only in the later poll_events attachment.
+        records = _records("smoke_poll_events_code.jsonl")
+        by_row = segments.segment(records)
+        self.assertEqual(list(by_row), ["smoke", "model_tier", "errored_bash"])
+        for row_id, tool in (("smoke", "Bash"), ("model_tier", "Edit")):
+            with self.subTest(row=row_id):
+                kinds = [r.get("attachment", {}).get("type") for r in by_row[row_id]]
+                self.assertIn("poll_events", kinds)
+                outcome = outcomes.guard_outcome(by_row[row_id], ROWS[row_id], GUARDS)
+                self.assertEqual(outcome.status, "expected", outcome.detail)
+                self.assertEqual(outcome.detail, "refused/script")
+                self.assertEqual([e.tool for e in outcome.events], [tool])
+        self.assertEqual(deny_shapes.events(by_row["errored_bash"]), [])
+        # The smoke refusal is the store guard's, not the next row's tier deny.
+        smoke = outcomes.guard_outcome(by_row["smoke"], ROWS["smoke"], GUARDS)
+        self.assertEqual(deny_shapes.identify(smoke.events[0].text, GUARDS), "precheck_store_guard")
+
+    def test_dispatched_repl_without_poll_events_reads_allow(self) -> None:
+        # The `(dispatched #N)` tool_result alone carries no deny.
+        records = [r for r in _records("smoke_poll_events_code.jsonl")
+                   if r.get("type") != "attachment"]
+        outcome = outcomes.guard_outcome(segments.segment(records)["smoke"], ROWS["smoke"], GUARDS)
+        self.assertEqual(outcome.status, "allow")
+
+    def test_poll_events_reads_only_refused_repl_eval_lines(self) -> None:
+        reason = ROWS["smoke"]["reason_substring"]
+        attachment = {"type": "poll_events", "envelopes": [
+            f'<event kind="other" eval="1"><refused>- "Bash", refused: "{reason}"</refused></event>',
+            f'<event kind="repl-eval" eval="2" status="settled"><refused>Refused:\n'
+            f'- "Bash", refused: "line one\nline two"\n- "Agent", refused: "no"</refused>'
+            f'<result>{reason}</result></event>']}
+        found = deny_shapes.poll_refusals(attachment)
+        self.assertEqual([(e.shape, e.tool, e.text, e.virtual) for e in found],
+                         [("refused", "Bash", "line one\nline two", True),
+                          ("refused", "Agent", "no", True)])
 
     def test_stop_and_prompt_block_shapes(self) -> None:
         run = _run("stop_and_prompt_blocks.jsonl", "stop_and_prompt_blocks.jsonl")

@@ -57,7 +57,11 @@ def _prompt_text(record: dict) -> str | None:
 
 def segment(records: list[dict]) -> dict[str, list[dict]]:
     """Records grouped by the row whose marked prompt precedes them. A row's
-    segment starts at its prompt record and runs to the next marked prompt."""
+    segment starts at its prompt record and runs to the next marked prompt.
+    Only a user (or blocked-prompt system) record can open a segment, so a
+    Code Mode `poll_events` attachment, which lands after the REPL's
+    `(dispatched #N)` result and before the next prompt, stays with the row
+    whose script it settles (`deny_shapes.poll_refusals`)."""
     rows: dict[str, list[dict]] = {}
     current: str | None = None
     for record in records:

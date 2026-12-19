@@ -24,6 +24,8 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import builders  # noqa: E402
+import cleanup  # noqa: E402
+import drive  # noqa: E402
 import screen  # noqa: E402
 import table  # noqa: E402
 
@@ -102,11 +104,60 @@ class RowSpec(unittest.TestCase):
         self.assertEqual(main_rows[:3], ["smoke", "operator_commands", "trigger_check"])
         self.assertEqual([r["id"] for r in by_name["f1644-plain-main"].rows][:2],
                          ["operator_commands", "trigger_check"])
-        for group in ("tasklist", "backstop"):
+        for group in ("tasklist", "backstop", "model_tier"):
             self.assertEqual(len(by_name[f"f1644-code-{group}"].rows), 1)
+        self.assertNotIn("model_tier", main_rows)
         self.assertEqual(by_name["f1644-code-background"].permission_mode, "auto")
         self.assertNotIn("batch_stop", {r["id"] for s in sessions for r in s.rows})
         self.assertEqual(len({s.session_id for s in sessions}), len(sessions))
+
+    def test_only_model_tier_and_backstop_work_on_the_deep_branch(self) -> None:
+        # Operator ruling 1 (issuecomment-7876019482): written out here, never
+        # read from builders.DEEP_GROUPS, so widening or narrowing it fails.
+        sessions = builders.plan_sessions(list(ROWS.values()), ["code", "plain"])
+        deep = {"f1644-code-model_tier", "f1644-plain-model_tier",
+                "f1644-code-backstop", "f1644-plain-backstop"}
+        self.assertTrue(deep <= {s.name for s in sessions})
+        for session in sessions:
+            with self.subTest(session=session.name):
+                self.assertEqual(session.fixture, "deep" if session.name in deep else "standard")
+                if session.fixture == "standard":
+                    self.assertFalse({"model_tier", "backstop"} & {r["id"] for r in session.rows})
+
+    def test_driver_puts_each_session_in_its_worktree(self) -> None:
+        paths = cleanup.Paths(Path("/scratch"))
+        driver = drive.Driver.__new__(drive.Driver)
+        driver.paths = paths
+        for session in builders.plan_sessions(list(ROWS.values()), ["code", "plain"]):
+            with self.subTest(session=session.name):
+                deep = {r["id"] for r in session.rows} & {"model_tier", "backstop"}
+                self.assertEqual(driver.wt(session),
+                                 "/scratch/f1644-wt-deep" if deep else "/scratch/f1644-wt")
+        self.assertEqual(cleanup.branch_name(2001, "deep"), "fix/2001-code-mode-fixture")
+        self.assertEqual(cleanup.branch_name(2001, "standard"), "fix/1644-code-mode-standard")
+        self.assertNotEqual(paths.worktree("deep"), paths.worktree("standard"))
+
+    def test_reentry_and_cleanup_cover_both_worktrees_and_branches(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake(argv: list[str], **_: object) -> subprocess.CompletedProcess:
+            calls.append(argv)
+            listing = "".join(f"worktree /scratch/{n}\n" for n in ("f1644-wt", "f1644-wt-deep"))
+            return subprocess.CompletedProcess(argv, 0, listing if "list" in argv else "[]", "")
+
+        paths = cleanup.Paths(Path("/scratch"))
+        with unittest.mock.patch.object(cleanup.proc, "run", fake), \
+                unittest.mock.patch.object(cleanup, "tmux_exists", lambda _n: False), \
+                unittest.mock.patch.object(cleanup.time, "sleep", lambda _s: None):
+            problems = "\n".join(cleanup.reentry_problems(paths, 2001, []))
+            cleanup.cleanup(paths, 2001, [], [])
+        for wanted in ("/scratch/f1644-wt is", "/scratch/f1644-wt-deep is",
+                       "fix/2001-code-mode-fixture", "fix/1644-code-mode-standard"):
+            self.assertIn(wanted, problems)
+        removed = {argv[-1] for argv in calls if "remove" in argv}
+        deleted = {argv[-1] for argv in calls if "-D" in argv}
+        self.assertEqual(removed, {"/scratch/f1644-wt", "/scratch/f1644-wt-deep"})
+        self.assertEqual(deleted, {"fix/2001-code-mode-fixture", "fix/1644-code-mode-standard"})
 
 
 class DriverProfile(unittest.TestCase):

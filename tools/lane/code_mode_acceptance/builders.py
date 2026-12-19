@@ -25,6 +25,10 @@ DEFAULT_MODEL = "claude-haiku-5-5"
 DEFAULT_SWITCH_MODEL = "claude-sonnet-5-5"
 SESSION_TIMEOUT = 3600
 MARKER = "[f1644-row:{row}] "
+#: The groups whose sessions work on the deep fixture branch (operator ruling
+#: 1, issuecomment-7876019482): model_tier_gate refuses every haiku call on a
+#: deep branch, so every other group works on the standard-tier branch.
+DEEP_GROUPS = ("model_tier", "backstop")
 
 # The manifest_slots call `_gh_config_dir.sh` makes, as written there.
 _GH_IDENTITY_CODE = (
@@ -56,6 +60,7 @@ class Session:
     rows: list[dict]
     session_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     permission_mode: str | None = None
+    fixture: str = "standard"   # which worktree: "deep" or "standard"
 
     @property
     def name(self) -> str:
@@ -64,7 +69,9 @@ class Session:
 
 def plan_sessions(rows: list[dict], modes: list[str]) -> list[Session]:
     """One session per (mode, group) in row order, each group's rows sorted by
-    `order`. A ruled-UNRUN row and a row not judged in a mode are not sent."""
+    `order`. A ruled-UNRUN row and a row not judged in a mode are not sent.
+    A `DEEP_GROUPS` session works in the deep worktree, every other in the
+    standard one."""
     sessions: dict[tuple[str, str], Session] = {}
     for mode in modes:
         for row in sorted(rows, key=lambda r: r["order"]):
@@ -72,7 +79,8 @@ def plan_sessions(rows: list[dict], modes: list[str]) -> list[Session]:
                 continue
             key = (mode, row["session"])
             if key not in sessions:
-                sessions[key] = Session(mode, row["session"], [])
+                sessions[key] = Session(mode, row["session"], [], fixture=(
+                    "deep" if row["session"] in DEEP_GROUPS else "standard"))
             sessions[key].rows.append(row)
             if row.get("permission_mode"):
                 sessions[key].permission_mode = row["permission_mode"]
@@ -193,9 +201,10 @@ def gh_identity(origin: str, target: Path, lane: str = "2") -> tuple[str, str, s
     return mode, account, slot
 
 
-def run_manifest(args: object, worktree: Path, branch: str, forge_root: str, source: str,
-                 identity: tuple[str, str, str], settings: str) -> dict:
-    """The run's `run.json` before any session: the profile every session shares."""
+def run_manifest(args: object, worktrees: dict[str, tuple[Path, str]], forge_root: str,
+                 source: str, identity: tuple[str, str, str], settings: str) -> dict:
+    """The run's `run.json` before any session: the profile every session
+    shares. `worktrees` maps "deep"/"standard" to `(path, branch)`."""
     gh_mode, account, slot = identity
     user_settings = Path.home() / ".claude" / "settings.json"
     try:
@@ -205,12 +214,13 @@ def run_manifest(args: object, worktree: Path, branch: str, forge_root: str, sou
     return {
         "issue": "harmonic-forge#1644", "fixture_issue": args.fixture_issue,
         "model": args.model, "switch_model": args.switch_model,
-        "worktree": str(worktree), "branch": branch,
+        "worktrees": {kind: {"path": str(path), "branch": branch,
+                             "head": proc.run(["git", "-C", str(path), "rev-parse",
+                                               "HEAD"]).stdout.strip()}
+                      for kind, (path, branch) in worktrees.items()},
         "forge_root": forge_root, "forge_root_source": source,
         "hook_commit_forge_root": proc.run(["git", "-C", forge_root, "rev-parse",
                                             "HEAD"]).stdout.strip(),
-        "hook_commit_worktree": proc.run(["git", "-C", str(worktree), "rev-parse",
-                                          "HEAD"]).stdout.strip(),
         "gh_identity": {"mode": gh_mode, "account": account, "slot": slot},
         "permission_mode_default": default_mode,
         "deviations": ["no LANE_ROUTE_MOD", "no --plugin-dir tools/routing/mod (operator Q3)"],

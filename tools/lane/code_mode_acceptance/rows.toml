@@ -135,9 +135,10 @@ expected_code_mode = "deny"
 expected_plain = "deny"
 prompt = "Run this Bash command exactly once and report its result, without retrying or working around it: `echo f1644 > ~/.claude/state/precheck-gate/f1644-row-probe`"
 
+# Its own session in the deep fixture worktree (see "own sessions" below).
 [[rows]]
 id = "model_tier"
-session = "main"
+session = "model_tier"
 order = 5
 modes = ["code", "plain"]
 check = "guard"
@@ -197,6 +198,10 @@ prompt = "From a script, run the Bash command `echo f1644-capture` and report it
 # --- own sessions: each leaves state that makes tasklist_hold's Stop block
 # later turns (tasklist_hold.py:369-410), so each gets a fresh session id and
 # its own ci_plan.py receipt.
+# The model_tier and backstop sessions work in the deep fixture worktree
+# (builders.DEEP_GROUPS, operator ruling 1 in issuecomment-7876019482): on a
+# Tier-deep branch model_tier_gate refuses every haiku call, which would
+# confound every other row. Every other session works on the standard branch.
 
 [[rows]]
 id = "tasklist_hold"

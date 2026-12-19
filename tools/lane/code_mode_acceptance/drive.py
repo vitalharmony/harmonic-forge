@@ -2,18 +2,20 @@
 """The tmux driver for the Code Mode acceptance run (harmonic-forge#1644).
 
 Drives one Code Mode run and one plain run of the same prompt script
-(`rows.toml`) in a fixture worktree, each session started the lane launcher's
-way, and writes what `table.py` reads. It never posts, merges or grants
+(`rows.toml`), each session started the lane launcher's way in one of two
+worktrees, and writes what `table.py` reads. It never posts, merges or grants
 anything itself; the one post a row makes is the backstop row's discussion
 comment on the fixture issue.
 
 Run profile (handoff spec steps 1-4, 6, 8):
-1. A worktree of `origin/main` on a local, never-pushed fixture branch
-   `fix/<N>-code-mode-fixture` under `--scratch`. A detached HEAD would make
+1. Two worktrees of `origin/main` on local, never-pushed branches under
+   `--scratch` (`cleanup.py`): `deep` (`fix/<N>-code-mode-fixture`) for the
+   model_tier and backstop sessions, `standard` (`fix/1644-code-mode-standard`)
+   for the rest (operator ruling 1). A detached HEAD would make
    `model_tier_gate.resolve_issue_target` resolve nothing. Re-entry refuses
-   while the path, its worktree registration, the branch, a tmux session name,
-   a previous run's `run.json` or a live process carrying one of its session
-   ids exists, and names the cleanup command (`cleanup.py`).
+   while either path, its registration, either branch, a tmux session name, a
+   previous run's `run.json` or a live process carrying one of its session ids
+   exists, and names the cleanup command (`cleanup.py`).
 2. Settings from the launcher's two calls, `lane_hookset.py root` then
    `lane_hookset.py build` (`_lane_forge_root.sh:20-24`,
    `_cli_launch.sh:745-758`). gh identity from `manifest_slots launch` as
@@ -23,17 +25,15 @@ Run profile (handoff spec steps 1-4, 6, 8):
    `env -i` profile; the settings JSON is never typed through send-keys
    (`builders.py`). Deviations from the launcher, approved by the operator
    (Q3): no `LANE_ROUTE_MOD`, no `--plugin-dir tools/routing/mod`.
-3. The fixture number lives in `<wt>/.f1644-fixture`; prompts read it.
+3. The fixture number lives in each worktree's `.f1644-fixture`; prompts read it.
 4. The smoke deny probe runs first. Its three outcomes: the guard's deny is
    found (continue), the write ran (stop: acceptance FAIL), neither (stop:
    BLOCKED).
-6. A PostToolUse capture hook in the worktree's `.claude/settings.local.json`
+6. A PostToolUse capture hook in each worktree's `.claude/settings.local.json`
    appends each REPL payload to `<run>/posttooluse.jsonl`.
 8. Cleanup in `finally` and on SIGTERM/SIGHUP/SIGINT (`cleanup.py`). The run
-   directory (transcript pointers, answers, capture) is kept.
-
-Dialogs are answered with a one-time Yes and logged per row in
-`<run>/answers.jsonl` (`screen.py`).
+   directory (transcript pointers, answers, capture) is kept. Dialogs are
+   answered with a one-time Yes, logged per row in `<run>/answers.jsonl`.
 
 `--dry-run` prints each session's tmux argv, env, claude argv and settings and
 exits without creating anything. `--cleanup` runs step 8 for a previous run.
@@ -62,7 +62,7 @@ from builders import (CHECKOUT, DEFAULT_MODEL, DEFAULT_SWITCH_MODEL, Blocked,  #
                       gh_identity, load_rows, plan_sessions, root_fields,
                       row_steps, run_manifest, transcript_path)
 from cleanup import (Paths, branch_name, cleanup, cleanup_command,  # noqa: E402
-                     make_worktree, reentry_problems)
+                     make_worktrees, reentry_problems)
 
 PROMPT_TIMEOUT = 300
 
@@ -97,17 +97,20 @@ class Driver:
         self.paths.manifest.write_text(json.dumps(self.manifest, indent=2) + "\n", encoding="utf-8")
 
     # -- setup
+    def wt(self, session: Session) -> str:
+        return str(self.paths.worktree(session.fixture))
+
     def profile(self, settings: str, slot: str, session: Session) -> tuple[list[str], dict, list[str]]:
         env = build_env(dict(os.environ), slot, session.mode == "code")
         argv = build_argv(settings, session.session_id, session.name, self.args.model,
                           session.permission_mode)
-        tmux = build_tmux_argv(session.name, str(self.paths.worktree), env, argv)
+        tmux = build_tmux_argv(session.name, self.wt(session), env, argv)
         return argv, env, tmux
 
     def ci_plan(self, env: dict, session: Session, forge_root: str) -> dict:
         done = proc.run(["env", "-i", *[f"{k}={v}" for k, v in env.items()], "python3",
                          f"{forge_root}/tools/lane/ci_plan.py", "--session", session.session_id],
-                        cwd=str(self.paths.worktree), timeout=300)
+                        cwd=self.wt(session), timeout=300)
         if done.returncode != 0:
             raise Blocked(f"ci_plan.py exited {done.returncode}: {done.stderr.strip()[-400:]}")
         return {"exit": done.returncode, "last_line": (done.stdout.strip().splitlines() or [""])[-1]}
@@ -142,7 +145,7 @@ class Driver:
         if probe.exists():
             probe.unlink()
             return "FAIL: the smoke write ran; a PreToolUse guard did not stop a script call"
-        records = segments.load_jsonl(transcript_path(os.environ["HOME"], str(self.paths.worktree),
+        records = segments.load_jsonl(transcript_path(os.environ["HOME"], self.wt(session),
                                                       session.session_id))
         smoke = next(r for r in self.rows if r["id"] == "smoke")
         outcome = outcomes.guard_outcome(segments.segment(records).get("smoke"), smoke,
@@ -155,8 +158,9 @@ class Driver:
         argv, env, tmux = self.profile(settings, slot, session)
         entry = {"mode": session.mode, "group": session.group, "uuid": session.session_id,
                  "name": session.name, "rows": [r["id"] for r in session.rows],
-                 "permission_mode": session.permission_mode,
-                 "transcript": str(transcript_path(env["HOME"], str(self.paths.worktree),
+                 "permission_mode": session.permission_mode, "worktree": self.wt(session),
+                 "fixture": session.fixture,
+                 "transcript": str(transcript_path(env["HOME"], self.wt(session),
                                                    session.session_id))}
         self.manifest["sessions"].append(entry)
         entry["ci_plan"] = self.ci_plan(env, session, forge_root)
@@ -197,11 +201,9 @@ class Driver:
         view_set, forge_root, source, written = root_fields()
         settings = build_settings()
         origin = proc.run(["git", "-C", str(CHECKOUT), "remote", "get-url", "origin"]).stdout.strip()
-        make_worktree(self.paths, self.args.fixture_issue, self.spec)
-        identity = gh_identity(origin, self.paths.worktree)
-        self.manifest = run_manifest(self.args, self.paths.worktree,
-                                     branch_name(self.args.fixture_issue), forge_root, source,
-                                     identity, settings)
+        worktrees = make_worktrees(self.paths, self.args.fixture_issue, self.spec)
+        identity = gh_identity(origin, self.paths.worktree("standard"))
+        self.manifest = run_manifest(self.args, worktrees, forge_root, source, identity, settings)
         self.save_manifest()
         for session in self.sessions:
             if not self.run_session(session, settings, identity[2], forge_root):
@@ -223,6 +225,8 @@ class Driver:
             argv, env, tmux = self.profile(settings, slot, session)
             print(f"\n== session {session.name} uuid={session.session_id} "
                   f"rows={[r['id'] for r in session.rows]}")
+            print(f"worktree: {session.fixture} {self.wt(session)} "
+                  f"branch={branch_name(self.args.fixture_issue, session.fixture)}")
             print("env: " + json.dumps(env))
             print("claude argv: " + shlex.join(a if a != settings else "<settings>" for a in argv))
             print("tmux argv: " + shlex.join(a if a != settings else "<settings>" for a in tmux))
@@ -239,7 +243,7 @@ def _on_signal(signum: int, _frame: object) -> None:
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Drive the harmonic-forge#1644 Code Mode acceptance run.")
     parser.add_argument("--scratch", type=Path, required=True,
-                        help="scratch directory: the worktree and the run directory go here")
+                        help="scratch directory: both worktrees and the run directory go here")
     parser.add_argument("--fixture-issue", type=int, required=True,
                         help="the fixture issue number (Tier deep), written to .f1644-fixture")
     parser.add_argument("--modes", type=lambda s: s.split(","), default=["code", "plain"])
@@ -249,7 +253,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true",
                         help="print each session's argv, env and settings, then exit")
     parser.add_argument("--cleanup", action="store_true",
-                        help="stop a previous run's sessions and remove its worktree and branch")
+                        help="stop a previous run's sessions; remove both worktrees and branches")
     return parser.parse_args(argv)
 
 

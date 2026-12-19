@@ -8,6 +8,12 @@ Deny shapes read (Scenario Trace hop 6, and the live transcripts of CLI
   the same shape.
 - REPL `refusedCalls`: the REPL `toolUseResult.refusedCalls` list (Code Mode
   docs, "Redact code output"); every string inside an entry is its text.
+- REPL async dispatch (CLI 2.1.353): the REPL `tool_result` is only
+  `(dispatched #N)` (`toolUseResult.asyncDispatched`), and the inner calls'
+  refusals arrive later in an `attachment` of type `poll_events`, as a
+  `<event kind="repl-eval" eval="N" status="settled">` envelope whose
+  `<refused>` block lists `- "<Tool>", refused: "<text>"` lines (operator
+  ruling 2, issuecomment-7876019482). Each is read as `refusedCalls` is.
 - Stop block: an `attachment` of type `hook_blocking_error` (and the
   `stop_hook_summary` system record's `hookErrors`).
 - UserPromptSubmit block: a `system` record whose
@@ -19,7 +25,12 @@ anything.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+
+_EVENT_RE = re.compile(r"<event\b([^>]*)>(.*?)</event>", re.S)
+_REFUSED_RE = re.compile(r"<refused>(.*?)</refused>", re.S)
+_REFUSED_LINE_RE = re.compile(r'^- "([^"\n]+)", refused: "(.*?)"\s*(?=^- "|\Z)', re.S | re.M)
 
 
 @dataclass
@@ -59,6 +70,21 @@ def _tool_names(records: list[dict]) -> dict[str, str]:
     return names
 
 
+def poll_refusals(attachment: dict) -> list[Event]:
+    """One `refused` Event per refused call in a `poll_events` attachment's
+    `repl-eval` envelopes. The envelope's `<result>` is script output and is
+    never read."""
+    found: list[Event] = []
+    for envelope in attachment.get("envelopes") or []:
+        for attrs, body in _EVENT_RE.findall(envelope if isinstance(envelope, str) else ""):
+            if 'kind="repl-eval"' not in attrs:
+                continue
+            for block in _REFUSED_RE.findall(body):
+                for tool, text in _REFUSED_LINE_RE.findall(block):
+                    found.append(Event("refused", text, True, tool))
+    return found
+
+
 def events(records: list[dict]) -> list[Event]:
     """Every hook outcome and errored tool result in `records`."""
     names = _tool_names(records)
@@ -93,6 +119,8 @@ def events(records: list[dict]) -> list[Event]:
                 found.append(Event("block", "\n".join(_strings(attachment.get("blockingError")))))
             elif attachment.get("type") == "hook_system_message":
                 found.append(Event("message", str(attachment.get("content") or "")))
+            elif attachment.get("type") == "poll_events":
+                found += poll_refusals(attachment)
         elif kind == "system":
             ending = (record.get("promptSubmitEnding") or {}).get("ending") or {}
             if isinstance(ending, dict) and ending.get("kind") == "blocked_by_hook":
