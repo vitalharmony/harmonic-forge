@@ -86,6 +86,27 @@ class ReStop(unittest.TestCase):
                              "last_assistant_message": "Use `BATCH IMC F1`."})
         self.assertEqual(out, "")
 
+    def test_a_restop_after_a_correction_allows(self) -> None:
+        # The refused text and the Stop feedback (isMeta, no new turn) stay in
+        # the turn; only the corrected final text decides the re-stop.
+        with tempfile.TemporaryDirectory() as folder:
+            doubled = ("````operator-directive\nBATCH F1 IMC F1\n````\n")
+            entries = [
+                {"type": "user", "message": {"content": "go"}},
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": doubled}]}},
+                {"type": "user", "isMeta": True,
+                 "message": {"content": "Stop hook feedback: repeated key"}},
+            ]
+            fixed = "Use `BATCH IMC F1`."
+            entries.append({"type": "assistant",
+                            "message": {"content": [{"type": "text", "text": fixed}]}})
+            path = Path(folder) / "t.jsonl"
+            path.write_text("\n".join(json.dumps(e) for e in entries) + "\n")
+            self.assertEqual(len(hook.turn_texts(str(path))), 2)  # the turn holds both
+            out = self.run_main({"stop_hook_active": True, "transcript_path": str(path),
+                                 "last_assistant_message": fixed})
+        self.assertEqual(out, "")
+
     def test_a_restop_runs_only_the_repeat_check(self) -> None:
         # An unprobed commands block alone would block a first stop (#1151); a
         # re-stop never re-runs that check.

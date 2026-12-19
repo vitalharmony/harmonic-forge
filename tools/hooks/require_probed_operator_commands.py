@@ -114,7 +114,10 @@ text record (an equal one is not appended twice), and reads it with no
 
 The hook nudges at most once per turn, except for a repeated BATCH key: a
 `stop_hook_active` stop (one that follows any Stop hook's block) runs only
-`repeat_problems` on the turn's texts and blocks on a repeat. Claude Code
+`repeat_problems` on the final text and blocks on a repeat. Stop feedback is
+an `isMeta` user record that starts no new turn, so an earlier refused text is
+still in the turn; reading it would refuse every corrected text. With no
+`transcript_path`, a FORCE line is refused as unprobed (no probe can be seen). Claude Code
 overrides a ninth consecutive Stop block, so a doubled key is refused for up to
 eight continuations, after which the turn ends with it. A turn that ends at a
 genuine question (shared `turn_question`) or a truncated transcript scan
@@ -743,11 +746,9 @@ def decide(payload: dict,
                                     os.environ.get("LANE"))
     # harmonic-forge#1974: a FORCE line handed over needs its --force-probe, in
     # either block kind, in any of the turn's texts, a question turn included.
-    force_probes = _ForceProbes(transcript, probes)
-    if not transcript and probes is None:
-        force_probes._calls, force_probes._truncated = [], True  # no file: no view
     directives += force_probe_problems(
-        texts, payload.get("session_id"), os.environ.get("LANE"), force_probes)
+        texts, payload.get("session_id"), os.environ.get("LANE"),
+        _ForceProbes(transcript, probes))
     # harmonic-forge#1904: before the early returns, so prose is checked too.
     # Only this turn's main-thread final text: a textless turn is not scanned.
     repeats = repeat_problems(texts)
@@ -851,7 +852,9 @@ def main() -> int:
             return 0
         if payload.get("stop_hook_active"):
             # harmonic-forge#1983 AC2: a re-stop still refuses a repeated key.
-            repeats = repeat_problems(turn_texts_with_final(payload))
+            # Only the final text: Stop feedback starts no new turn, so the
+            # turn still holds the refused text the model has since corrected.
+            repeats = repeat_problems(turn_texts_with_final(payload)[-1:])
             verdict, reason = ("block", _repeats_reason(repeats)) if repeats else ("allow", "")
         else:
             verdict, reason = decide(payload)
