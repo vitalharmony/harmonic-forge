@@ -1137,8 +1137,7 @@ def _base_text(repo: str, issue: str, via_pr: str, head_sha: str, why: str | Non
             f"against a main the remote does not have, so it covers no change on the real "
             f"main. No session command re-records head {head_sha[:12]}: --plan reports it "
             f"covered, and a clean rebase is not a pass. Fetch origin/main so the local ref "
-            f"matches the remote, then stop and ask the operator, whose FORCE line decides "
-            f"a forced --complete at the head.")
+            f"matches the remote, then stop and ask the operator.")
 
 
 def _close_block(repo: str, issue: str) -> str | None:
