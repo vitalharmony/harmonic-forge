@@ -57,6 +57,10 @@ is this lane's own.
 5. The belt watch is never listed.
 6. Only operator-owned items carry a `YOU:` prefix.
 7. The list is updated inside the action that changes it.
+8. A task entry is never created for an open issue in `Later` (R-0404,
+   harmonic-forge#2000): TaskCreate, or a TaskUpdate that newly names the key,
+   is refused, and that key's owed marker is cleared. A failed milestone read
+   allows.
 
 Rules 3 and 5-7, and rule 4's "at most one", are not enforced by these
 hooks; they live here so the rule has one home.
@@ -66,7 +70,9 @@ hooks; they live here so the rule has one home.
 Claude Code lane sessions only: a session with no `LANE` is not subject to
 either hook. Codex lanes keep R-0376's record. In PreToolUse an unreadable
 task file, a failed GitHub read, or a sibling lock or pending-removal record
-that cannot be used denies, with the reason (reforge epoch 3). A TaskUpdate
+that cannot be used denies, with the reason (reforge epoch 3). The one
+exception is `issue_in_later` (rule 8): its failed read allows, because the
+hold above still covers the active case. A TaskUpdate
 that rewrites a subject to the same text still clears its marker: PostToolUse
 sees only the call, not the subject it replaced (epoch 4 residual). A K/Y/D key (the
 harmonicarchitect account) is never read under the ambient credentials: an
@@ -103,6 +109,12 @@ OTHER_ACCOUNT = {"K", "Y", "D"}
 # kills prints nothing, which would let the update through; a timeout here
 # raises and the caller denies.
 GH_TIMEOUT = 6
+# harmonic-forge#2000: the Later read's own timeout. A rename can make both
+# reads in one call (this one, then `issue_closed`), and LATER_TIMEOUT +
+# GH_TIMEOUT stays under the hooks' 10 s registration timeout.
+LATER_TIMEOUT = 2
+#: harmonic-forge#2000 (R-0404): the one milestone whose issues get no task entry.
+LATER_MILESTONE = "Later"
 
 
 def _closed_subject(key: str, subject: str) -> bool:
@@ -141,6 +153,54 @@ def issue_closed(key: str) -> bool:
     return state == "closed"
 
 
+def issue_in_later(key: str) -> bool:
+    """harmonic-forge#2000: True when `key`'s issue is open and in the `Later`
+    milestone. One read returns state and milestone together. Raises
+    RuntimeError when that cannot be established; the caller allows (AC3)."""
+    prefix, number = key[0], key[1:]
+    if prefix in OTHER_ACCOUNT:
+        raise RuntimeError(f"{key} is on the harmonicarchitect account; its milestone is "
+                           "not read under the ambient credentials")
+    repo = _repo_for(prefix)
+    if not repo:
+        raise RuntimeError(f"no repo maps to prefix {prefix}")
+    try:
+        done = subprocess.run(["gh", "api", f"repos/{repo}/issues/{number}", "--jq",
+                               '.state + "\\t" + (.milestone.title // "")'],
+                              capture_output=True, text=True, timeout=LATER_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"reading {repo}#{number}: {exc}") from exc
+    line = done.stdout.rstrip("\n")
+    state, sep, title = line.partition("\t")
+    if done.returncode or not sep or state not in ("open", "closed"):
+        raise RuntimeError(f"reading {repo}#{number}: exit {done.returncode} "
+                           f"{(done.stderr or line).strip()[:200]}")
+    return state == "open" and title == LATER_MILESTONE
+
+
+def _later_decide(session: str, key: str | None) -> tuple[str, str]:
+    """harmonic-forge#2000 (R-0404): refuse an entry that names an open `Later`
+    issue. A failed read allows (AC3: the existing hold covers the active case).
+    The refusal clears that key's owed marker, or Stop would ask for the entry
+    this refusal forbids."""
+    if not key:
+        return "allow", ""
+    try:
+        later = issue_in_later(key)
+    except RuntimeError as exc:
+        _note(f"{key}'s milestone could not be read ({exc}); allowing (fail open)")
+        return "allow", ""
+    if not later:
+        return "allow", ""
+    try:
+        owed.clear(session, key)
+    except OSError:
+        pass
+    return "deny", (f"{key} is an open issue in Later: a Later issue never appears as a next "
+                    "action or as \"waiting on\" (R-0404), so it gets no task-list entry. "
+                    "Report its filing link in chat instead (tools/hooks/tasklist_hold.py).")
+
+
 def _note(text: str) -> None:
     print(f"tasklist_hold: {text}", file=sys.stderr)
 
@@ -170,7 +230,12 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
         _note(f"{why}; not enforced")
         return "allow", ""
     if payload.get("tool_name") == "TaskCreate":
-        return _owner_decide(dict(tool_input))
+        verdict = _owner_decide(dict(tool_input))
+        if verdict[0] == "deny":
+            return verdict
+        if (tool_input.get("status") or "pending") in owed.OPEN_STATUSES:
+            return _later_decide(session, owed.entry_key(dict(tool_input)))
+        return "allow", ""
     if store is None or not task_id:
         return "allow", ""
     try:
@@ -186,6 +251,17 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
     if target is None:
         _note(f"task {task_id} not readable, allowing")
         return "allow", ""
+    # harmonic-forge#2000: here, before the early returns below, so a reopened
+    # completed entry and a keyless entry renamed to a key are both read. An open
+    # entry that keeps its key is never re-read.
+    later_applied = _applied(target, tool_input)
+    new_key = owed.entry_key(later_applied)
+    if (later_applied.get("status") in owed.OPEN_STATUSES and new_key is not None
+            and (target.get("status") not in owed.OPEN_STATUSES
+                 or owed.entry_key(target) != new_key)):
+        verdict = _later_decide(session, new_key)
+        if verdict[0] == "deny":
+            return verdict
     if target.get("status") not in owed.OPEN_STATUSES:
         return "allow", ""
     key = owed.entry_key(target)
