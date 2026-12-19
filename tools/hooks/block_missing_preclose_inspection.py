@@ -743,6 +743,12 @@ def _cache_path(repo: str) -> Path | None:
     return _cache_root() / owner / name
 
 
+def _cache_lock_path(path: Path) -> Path:
+    """harmonic-forge#1993: the clone's lock file, a sibling whose `@` keeps it
+    out of the clone directories' namespace."""
+    return path.with_name(path.name + "@lock")
+
+
 def _priming_command(repo: str, pr: str) -> str:
     path = _cache_path(repo)
     return (f"git -C {path} fetch --no-tags origin +refs/pull/{pr}/head:refs/remotes/origin/pr/{pr} "
@@ -785,8 +791,10 @@ def _cache_checkout(repo: str, pr: str, head_sha: str,
         # covered head. An exclusive lock on a sibling file (per clone, so
         # another repo never waits) serializes everything below; the wait
         # spends from the same budget, so a held clone still denies in time.
+        # The name carries `@`, which REPO_SLUG never admits, so no clone
+        # directory can share it (pass 1: `foo.lock` is a valid repo name).
         path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(path.with_name(path.name + ".lock"), "a")  # noqa: SIM115 -- closed in finally
+        handle = open(_cache_lock_path(path), "a")  # noqa: SIM115 -- closed in finally
         while True:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -3322,7 +3322,7 @@ class HookMergeBaseTests(ScratchRepo):
         and then fetches, so the call does not refuse."""
         self.assertTrue(self.ok(self.reviewed))
         recorded = self.identity()
-        lock_path = self.clone().with_name(self.clone().name + ".lock")
+        lock_path = hook._cache_lock_path(self.clone())
         with open(lock_path, "a") as held, patch.object(hook, "FETCH_BUDGET_SECONDS", 1):
             fcntl.flock(held, fcntl.LOCK_EX)
             freer = threading.Timer(2, fcntl.flock, args=(held, fcntl.LOCK_UN))
@@ -3342,6 +3342,17 @@ class HookMergeBaseTests(ScratchRepo):
             fcntl.flock(held, fcntl.LOCK_UN)
         self.assertIn("prime it and retry", message)
         self.assertTrue(self.ok(self.reviewed), "a freed clone fetches again")
+
+    def test_a_repo_named_like_a_lock_file_shares_nothing(self) -> None:
+        """harmonic-forge#1993 pass 1: `owner/name.lock` is a valid repo, and its
+        clone directory never sits where `owner/name`'s lock file goes, in
+        either order."""
+        dotted = REPO + ".lock"
+        self.urls[dotted] = str(self.remote)
+        recorded = self.identity()
+        self.assertIsInstance(hook._cache_checkout(dotted, self.PR, self.reviewed, recorded), tuple)
+        self.assertIsInstance(hook._cache_checkout(REPO, self.PR, self.reviewed, recorded), tuple)
+        self.assertNotEqual(hook._cache_lock_path(self.clone()), self.clone(dotted))
 
     def test_another_repos_clone_does_not_wait(self) -> None:
         """harmonic-forge#1993 AC3. Kill check 3: one lock shared by every clone
