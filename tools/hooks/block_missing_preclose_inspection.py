@@ -107,6 +107,7 @@ Its audience is the honest-but-careless agent.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -774,10 +775,24 @@ def _cache_checkout(repo: str, pr: str, head_sha: str,
             raise TimeoutError("cache fetch budget exhausted")
         return remaining
 
+    handle = None
     try:
         path = _cache_path(repo)
         if path is None or not re.fullmatch(r"\d+", str(pr)):
             return FETCH_FAILED
+        # harmonic-forge#1993: the two merge hooks run in parallel and fetch
+        # this one clone, so a concurrent fetch lost the ref lock and denied a
+        # covered head. An exclusive lock on a sibling file (per clone, so
+        # another repo never waits) serializes everything below; the wait
+        # spends from the same budget, so a held clone still denies in time.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path.with_name(path.name + ".lock"), "a")  # noqa: SIM115 -- closed in finally
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(min(0.05, left()))
         env = {**os.environ, **(_slot_env(repo) or {})}
         fetch = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
                  "fetch", "--no-tags", "--quiet", "origin")
@@ -809,6 +824,13 @@ def _cache_checkout(repo: str, pr: str, head_sha: str,
         return str(path), deadline
     except Exception:  # noqa: BLE001 -- a fetch that cannot finish denies
         return FETCH_FAILED
+    finally:
+        if handle is not None:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+            except OSError:
+                pass  # closing the handle below releases it anyway
+            handle.close()
 
 
 def _base_on_main(path: str, deadline: float, base: str) -> str | None:

@@ -11,6 +11,7 @@ receipt shape rather than each against its own mock.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -3265,6 +3266,87 @@ class HookMergeBaseTests(ScratchRepo):
         message = self.deny(self.reviewed)
         self.assertIn(hook._priming_command(REPO, self.PR), message)
         self.assertNotIn("harmonic-forge#1757", message)
+
+    def _hold_in_fetch(self, recorded: dict):
+        """harmonic-forge#1993: start a `_cache_checkout` of REPO on a thread
+        that stops inside its first fetch, holding the clone's lock. Returns
+        `(fetches, release, results, run, thread)`; `fetches` lists each
+        thread's name as its fetch starts. The `_cache_git` patch is undone by
+        cleanup, after the thread is released."""
+        real = hook._cache_git
+        first_in, release = threading.Event(), threading.Event()
+        fetches: list[str] = []
+        guard = threading.Lock()
+
+        def gated(path, *args, **kwargs):
+            if "fetch" in args:
+                with guard:
+                    fetches.append(threading.current_thread().name)
+                    first = len(fetches) == 1
+                if first:
+                    first_in.set()
+                    release.wait(10)
+            return real(path, *args, **kwargs)
+        patcher = patch.object(hook, "_cache_git", side_effect=gated)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(release.set)
+        results: dict = {}
+
+        def run(name: str, repo: str) -> None:
+            results[name] = hook._cache_checkout(repo, self.PR, self.reviewed, recorded)
+        thread = threading.Thread(target=run, args=("one", REPO), name="one")
+        thread.start()
+        self.assertTrue(first_in.wait(10), "thread one never reached its fetch")
+        return fetches, release, results, run, thread
+
+    def test_two_fetches_of_one_clone_are_serialized(self) -> None:
+        """harmonic-forge#1993 AC1. Kill check 1: without the flock, thread two
+        fetches while thread one holds the clone."""
+        self.assertTrue(self.ok(self.reviewed))  # the clone exists: no init race
+        fetches, release, results, run, one = self._hold_in_fetch(self.identity())
+        two = threading.Thread(target=run, args=("two", REPO), name="two")
+        two.start()
+        time.sleep(0.5)
+        self.assertEqual(fetches, ["one"], "thread two fetched while thread one held the clone")
+        release.set()
+        one.join(15)
+        two.join(15)
+        for name in ("one", "two"):
+            self.assertIsInstance(results.get(name), tuple, f"thread {name}: {results.get(name)!r}")
+        self.assertEqual(fetches[:2], ["one", "two"])
+
+    def test_a_held_clone_refuses_within_the_fetch_budget(self) -> None:
+        """harmonic-forge#1993 AC2. Kill check 2: proceeding without the lock once
+        the budget runs out fetches, so the call does not refuse."""
+        self.assertTrue(self.ok(self.reviewed))
+        recorded = self.identity()
+        lock_path = self.clone().with_name(self.clone().name + ".lock")
+        with open(lock_path, "a") as held, patch.object(hook, "FETCH_BUDGET_SECONDS", 1):
+            fcntl.flock(held, fcntl.LOCK_EX)
+            started = time.monotonic()
+            why = hook._cache_checkout(REPO, self.PR, self.reviewed, recorded)
+            elapsed = time.monotonic() - started
+            self.assertFalse(self.ok(self.reviewed))
+            message = self.deny(self.reviewed)
+        self.assertEqual(why, hook.FETCH_FAILED)
+        self.assertLess(elapsed, 1.5)
+        self.assertIn("prime it and retry", message)
+        self.assertTrue(self.ok(self.reviewed), "a freed clone fetches again")
+
+    def test_another_repos_clone_does_not_wait(self) -> None:
+        """harmonic-forge#1993 AC3. Kill check 3: one lock shared by every clone
+        makes the other repo wait out its budget and refuse."""
+        self.assertTrue(self.ok(self.reviewed))
+        self.urls[self.OTHER] = str(self.remote)
+        recorded = self.identity()
+        with patch.object(hook, "FETCH_BUDGET_SECONDS", 3):
+            fetches, release, results, run, one = self._hold_in_fetch(recorded)
+            other = hook._cache_checkout(self.OTHER, self.PR, self.reviewed, recorded)
+            release.set()
+            one.join(15)
+        self.assertIsInstance(other, tuple, f"the other repo's clone: {other!r}")
+        self.assertIsInstance(results.get("one"), tuple)
 
     def test_a_malformed_identity_is_never_read_as_legacy(self) -> None:
         """Sticky-wicket PATCH item C: a change_identity with no head_sha, on
