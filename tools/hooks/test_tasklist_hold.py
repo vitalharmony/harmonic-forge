@@ -45,6 +45,10 @@ class Base(unittest.TestCase):
         self.addCleanup(env.stop)
         self.tasks = self.tmp / "tasks" / SESSION
         self.tasks.mkdir(parents=True)
+        # harmonic-forge#2000: no existing test reads a milestone from GitHub.
+        later = mock.patch.object(hold, "issue_in_later", return_value=False)
+        self.later = later.start()
+        self.addCleanup(later.stop)
 
     def entry(self, task_id, subject, status="in_progress", mtime=None, owner="lane1"):
         path = self.tasks / f"{task_id}.json"
@@ -1189,6 +1193,136 @@ class OwnerField(Base):
         verdict, _reason = hold.pretooluse_decide(self.update(5, subject="F5 — closed",
                                                               metadata={"owner": "lane1"}))
         self.assertEqual(verdict, "allow")
+
+
+class LaterRefusal(Base):
+    """harmonic-forge#2000 (R-0404): no task entry for an open `Later` issue."""
+
+    OWNER = {"owner": "lane1"}
+
+    @staticmethod
+    def create(subject, status=None, metadata=None):
+        tool_input = {"subject": subject, "description": "d",
+                      "metadata": metadata if metadata is not None else {"owner": "lane1"}}
+        if status is not None:
+            tool_input["status"] = status
+        return {"hook_event_name": "PreToolUse", "tool_name": "TaskCreate",
+                "session_id": SESSION, "tool_input": tool_input}
+
+    @staticmethod
+    def edit(task_id, **tool_input):
+        tool_input["taskId"] = str(task_id)
+        return {"hook_event_name": "PreToolUse", "tool_name": "TaskUpdate",
+                "session_id": SESSION, "tool_input": tool_input}
+
+    def later_keys(self, *keys):
+        self.later.side_effect = lambda key: key in keys
+
+    def test_a_task_create_naming_a_later_key_is_denied_and_its_marker_cleared(self):
+        self.later_keys("F1999")
+        self.assertTrue(owed.record("F1999", "discussion", session=SESSION))
+        self.assertTrue(any(m.get("key") == "F1999" for m in owed.markers(SESSION)))
+        verdict, reason = hold.pretooluse_decide(self.create("F1999 — filed · waiting on operator"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("R-0404", reason)
+        self.assertFalse(any(m.get("key") == "F1999" for m in owed.markers(SESSION)))
+
+    def test_a_refusal_keeps_the_marker_an_existing_open_entry_owes(self):
+        """Pass 1, survivor 1: an open entry for the key still owes its update."""
+        self.later_keys("F2")
+        self.entry(1, "F2 — handoff posted · waiting on operator", status="pending")
+        self.assertTrue(owed.record("F2", "discussion", session=SESSION))
+        verdict, _ = hold.pretooluse_decide(self.create("F2 — duplicate"))
+        self.assertEqual(verdict, "deny")
+        self.assertTrue(any(m.get("key") == "F2" for m in owed.markers(SESSION)))
+
+    def test_a_task_create_naming_an_active_key_is_allowed(self):
+        verdict, _ = hold.pretooluse_decide(self.create("F2000 — handoff posted · waiting on nothing"))
+        self.assertEqual(verdict, "allow")
+        self.later.assert_called_once_with("F2000")
+
+    def test_a_failed_milestone_read_allows(self):
+        self.later.side_effect = RuntimeError("gh timed out")
+        verdict, _ = hold.pretooluse_decide(self.create("F1999 — filed · waiting on operator"))
+        self.assertEqual(verdict, "allow")
+
+    def test_a_rename_to_a_later_key_is_denied_and_a_kept_key_is_never_read(self):
+        self.later_keys("F2")
+        self.entry(1, "F1 — read thread", status="pending")
+        self.entry(2, "F1 — review", status="pending")
+        verdict, reason = hold.pretooluse_decide(self.edit(1, subject="F2 — read thread"))
+        self.assertEqual(verdict, "deny")
+        self.assertIn("R-0404", reason)
+        self.later.reset_mock()
+        verdict, _ = hold.pretooluse_decide(self.edit(2, subject="F1 — review the L2D"))
+        self.assertEqual(verdict, "allow")
+        self.later.assert_not_called()
+
+    def test_a_keyless_entry_renamed_to_a_later_key_is_denied(self):
+        self.later_keys("F2")
+        self.entry(1, "memory fold", status="pending")
+        verdict, _ = hold.pretooluse_decide(self.edit(1, subject="F2 — filed"))
+        self.assertEqual(verdict, "deny")
+
+    def test_reopening_a_completed_later_entry_is_denied(self):
+        self.later_keys("F2")
+        self.entry(1, "F2 — closed", status="completed")
+        verdict, _ = hold.pretooluse_decide(self.edit(1, status="pending"))
+        self.assertEqual(verdict, "deny")
+
+    def test_a_keyless_or_completed_task_create_never_reads(self):
+        self.assertEqual(hold.pretooluse_decide(self.create("memory fold"))[0], "allow")
+        self.assertEqual(hold.pretooluse_decide(
+            self.create("F1999 — closed", status="completed"))[0], "allow")
+        self.later.assert_not_called()
+
+
+class LaterRead(unittest.TestCase):
+    """harmonic-forge#2000: the real `issue_in_later`, with only `subprocess.run` patched."""
+
+    def run_with(self, stdout="", returncode=0, raises=None):
+        done = subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr="")
+        effect = raises if raises is not None else None
+        with mock.patch.object(hold.subprocess, "run", return_value=done,
+                               side_effect=effect) as run:
+            try:
+                return hold.issue_in_later("F1999"), run
+            finally:
+                self.last_run = run
+
+    def test_open_later_is_true(self):
+        result, run = self.run_with("open\tLater\n")
+        self.assertTrue(result)
+        self.assertEqual(run.call_args.kwargs["timeout"], hold.LATER_TIMEOUT)
+
+    def test_an_active_or_closed_issue_is_false(self):
+        self.assertFalse(self.run_with("open\t0.4\n")[0])
+        self.assertFalse(self.run_with("closed\tLater\n")[0])
+        self.assertFalse(self.run_with("open\t\n")[0])
+
+    def test_unreadable_output_raises(self):
+        with self.assertRaises(RuntimeError):
+            self.run_with("garbage\n")
+        with self.assertRaises(RuntimeError):
+            self.run_with("open\tLater\n", returncode=1)
+        with self.assertRaises(RuntimeError):
+            self.run_with(raises=subprocess.TimeoutExpired("gh", hold.LATER_TIMEOUT))
+
+    def test_undecodable_output_fails_open(self):
+        """Pass 1, survivor 2: bytes that are not UTF-8 raise RuntimeError, never
+        UnicodeDecodeError, so the caller allows (AC3)."""
+        real = subprocess.run
+
+        def bad_bytes(argv, **kw):
+            return real([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff\\n')"],
+                        **kw)
+
+        with mock.patch.object(hold.subprocess, "run", side_effect=bad_bytes):
+            with self.assertRaises(RuntimeError):
+                hold.issue_in_later("F1999")
+
+    def test_both_reads_fit_under_the_hook_timeout(self):
+        self.assertLess(hold.LATER_TIMEOUT + hold.GH_TIMEOUT, 10)
 
 
 if __name__ == "__main__":
