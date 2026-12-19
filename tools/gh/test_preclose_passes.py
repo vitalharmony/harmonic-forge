@@ -3317,18 +3317,25 @@ class HookMergeBaseTests(ScratchRepo):
         self.assertEqual(fetches[:2], ["one", "two"])
 
     def test_a_held_clone_refuses_within_the_fetch_budget(self) -> None:
-        """harmonic-forge#1993 AC2. Kill check 2: proceeding without the lock once
-        the budget runs out fetches, so the call does not refuse."""
+        """harmonic-forge#1993 AC2. The clone is held for 2 s against a 1 s budget.
+        Kill check 2: a wait that does not spend the budget outlasts the holder
+        and then fetches, so the call does not refuse."""
         self.assertTrue(self.ok(self.reviewed))
         recorded = self.identity()
         lock_path = self.clone().with_name(self.clone().name + ".lock")
         with open(lock_path, "a") as held, patch.object(hook, "FETCH_BUDGET_SECONDS", 1):
             fcntl.flock(held, fcntl.LOCK_EX)
+            freer = threading.Timer(2, fcntl.flock, args=(held, fcntl.LOCK_UN))
+            freer.start()
+            self.addCleanup(freer.cancel)
             started = time.monotonic()
             why = hook._cache_checkout(REPO, self.PR, self.reviewed, recorded)
             elapsed = time.monotonic() - started
+            freer.join(5)
+            fcntl.flock(held, fcntl.LOCK_EX)
             self.assertFalse(self.ok(self.reviewed))
             message = self.deny(self.reviewed)
+            fcntl.flock(held, fcntl.LOCK_UN)
         self.assertEqual(why, hook.FETCH_FAILED)
         self.assertLess(elapsed, 1.5)
         self.assertIn("prime it and retry", message)
