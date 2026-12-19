@@ -81,6 +81,9 @@ class Parsed:
     path: tuple[str, ...]
     flags: list[tuple[str, str]] = field(default_factory=list)
     positionals: list[str] = field(default_factory=list)
+    #: An unknown `-h` on a leaf command: pflag answers it with help and stops
+    #: parsing, so no later `--help=false` can clear it (harmonic-forge#1979).
+    short_help: bool = False
 
     def values(self, name: str) -> list[str]:
         return [value for flag, value in self.flags if flag == name]
@@ -97,6 +100,8 @@ class Parsed:
         # pflag semantics: the last --help value wins, so `--help --help=false`
         # runs the command and is never a help call (harmonic-forge#1447
         # post-verdict survivor).
+        if self.short_help:
+            return True
         values = [_BOOL_VALUES[value] for flag, value in self.flags if flag == "--help"]
         return bool(values) and values[-1]
 
@@ -107,9 +112,11 @@ def _bool(flag: str, value: str) -> str:
     return "true" if _BOOL_VALUES[value] else "false"
 
 
-def _consume(argv: list[str], i: int, spec: dict, parsed: Parsed) -> tuple[int, bool]:
+def _consume(argv: list[str], i: int, spec: dict, parsed: Parsed,
+             leaf: bool = False) -> tuple[int, bool]:
     """Consume the flag token at `argv[i]` the way pflag does. Returns the
-    next index and whether flags ended (`--`)."""
+    next index and whether flags ended (`--`). `leaf` is True once the
+    command path is resolved to a command with no subcommands."""
     token = argv[i]
     flags = spec["flags"]
     if token == "--":
@@ -136,6 +143,14 @@ def _consume(argv: list[str], i: int, spec: dict, parsed: Parsed) -> tuple[int, 
     while shorts:
         char = shorts[0]
         if char not in by_short:
+            if char == "h" and leaf:
+                # pflag answers an unknown -h with help and parses no further.
+                parsed.short_help = True
+                return len(argv), False
+            if char == "h":
+                # cobra's stripFlags lets an unknown -h swallow the next word
+                # while it resolves the command (harmonic-forge#1979).
+                raise ArgvError(f"unknown -h during command resolution in {token}")
             raise ArgvError(f"unknown shorthand flag: {char!r} in {token}")
         long = by_short[char]
         if len(shorts) > 2 and shorts[1] == "=":
@@ -192,7 +207,7 @@ def parse(argv: list[str], table: dict | None = None) -> Parsed:
             parsed.positionals.append(token)
             i += 1
             continue
-        i, ended = _consume(argv, i, spec, parsed)
+        i, ended = _consume(argv, i, spec, parsed, leaf=True)
     return parsed
 
 

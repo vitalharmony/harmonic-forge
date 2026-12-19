@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -62,6 +63,46 @@ class HelpLastValueWins(unittest.TestCase):
     def test_a_final_true_help_is_still_help(self) -> None:
         argv = ["issue", "close", "5", "--repo", "o/r", "--help=false", "--help"]
         self.assertEqual(gh_argv.decide(argv, dict(BASE_ENV)).action, "allow")
+
+
+class ShortHelpIsGhs(unittest.TestCase):
+    """harmonic-forge#1979: gh 2.103.3 registers its own --help with no
+    shorthand, so cobra adds no -h. An unknown -h swallows the next word while
+    cobra resolves the command (unprovable here); on a resolved leaf pflag
+    answers it with help and parses no further."""
+
+    def test_a_leading_h_before_the_subcommand_is_unprovable(self) -> None:
+        argv = ["issue", "-h", "view", "x", "--repo", "a/b"]
+        with self.assertRaises(gh_argv.ArgvError):
+            gh_argv.parse(argv)
+        self.assertEqual(gh_argv.decide(argv, dict(BASE_ENV)).action, "refuse")
+        for argv in (["pr", "-h", "merge", "7", "--repo", "a/b"], ["issue", "-h"], ["pr", "-vh", "merge", "7"]):
+            with self.subTest(argv=argv):
+                self.assertNotEqual(gh_argv.decide(argv, dict(BASE_ENV)).action, "allow")
+
+    def test_h_on_a_leaf_is_help(self) -> None:
+        for argv in (["issue", "view", "-h"], ["issue", "view", "5", "-h"], ["api", "-h"],
+                     ["issue", "close", "5", "--repo", "o/r", "-h"], ["issue", "view", "-ch"]):
+            with self.subTest(argv=argv):
+                verdict = gh_argv.decide(argv, dict(BASE_ENV))
+                self.assertEqual((verdict.action, verdict.reason), ("allow", "help"))
+
+    def test_a_later_false_help_cannot_clear_a_short_h(self) -> None:
+        argv = ["issue", "view", "-h", "--help=false"]
+        self.assertTrue(gh_argv.parse(argv).help)
+        self.assertEqual(gh_argv.decide(argv, dict(BASE_ENV)).reason, "help")
+
+    def test_ordinary_reads_and_long_help_are_unchanged(self) -> None:
+        self.assertEqual(gh_argv.decide(["issue", "view", "5", "--repo", "a/b"], dict(BASE_ENV)).action, "allow")
+        self.assertNotEqual(gh_argv.decide(["issue", "view", "5", "--repo", "a/b"], dict(BASE_ENV)).reason, "help")
+        self.assertEqual(gh_argv.decide(["issue", "view", "--help"], dict(BASE_ENV)).reason, "help")
+
+    def test_the_table_records_no_h_shorthand_for_help(self) -> None:
+        table = gh_argv.load_table()
+        with_h = [path for path, spec in table["commands"].items()
+                  if spec["flags"].get("--help", {}).get("short") is not None]
+        self.assertEqual(with_h, [])
+        self.assertEqual({spec["flags"]["--help"]["value"] for spec in table["commands"].values()}, {False})
 
 
 class Corpus(unittest.TestCase):
@@ -217,6 +258,26 @@ class FlagTableFreshness(unittest.TestCase):
         gh = _real_gh()
         if gh is not None:
             self.assertEqual(gen_gh_flag_table.leaked_aliases(builtins, gen_gh_flag_table.config_aliases(gh)), [])
+
+    def test_the_generator_records_a_help_shorthand_only_where_gh_lists_one(self) -> None:
+        """harmonic-forge#1979 pass 1: runs with no pinned gh, so a generator
+        that forces -h back onto --help fails here, not only where the
+        version-gated freshness test can run."""
+        root = "CORE COMMANDS\n  api:    a\n  issue:  i\n  pr:     p\n"
+
+        def table(help_line: str) -> dict:
+            leaf = f"FLAGS\n  -R, --repo string   r\n\nINHERITED FLAGS\n{help_line}\n"
+            with mock.patch.object(gen_gh_flag_table, "_help",
+                                   side_effect=lambda _gh, path: root if not path else leaf), \
+                 mock.patch.object(gen_gh_flag_table, "config_aliases", return_value=set()), \
+                 mock.patch.object(gen_gh_flag_table, "gh_version", return_value="0.0.0"):
+                return gen_gh_flag_table.build("gh-not-run")
+
+        no_short = table("      --help   Show help for command")
+        self.assertEqual({spec["flags"]["--help"]["short"] for spec in no_short["commands"].values()}, {None})
+        self.assertEqual(no_short["commands"]["issue"]["flags"]["--repo"]["short"], "R")
+        listed = table("  -h, --help   Show help for command")
+        self.assertEqual({spec["flags"]["--help"]["short"] for spec in listed["commands"].values()}, {"h"})
 
     def test_the_generator_drops_and_flags_a_leaked_alias(self) -> None:
         self.assertEqual(gen_gh_flag_table.leaked_aliases(["co", "pr"], {"co"}), ["co"])

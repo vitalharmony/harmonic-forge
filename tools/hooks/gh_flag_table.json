@@ -63,7 +63,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--hostname": {
@@ -138,7 +138,7 @@
    ],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -159,7 +159,7 @@
    ],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -187,7 +187,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--name": {
@@ -209,7 +209,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -235,7 +235,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--output": {
@@ -273,7 +273,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--name": {
@@ -297,7 +297,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--jq": {
@@ -331,7 +331,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--jq": {
@@ -373,7 +373,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--reason": {
@@ -419,7 +419,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -471,7 +471,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--label": {
@@ -521,7 +521,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -551,7 +551,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--list": {
@@ -613,7 +613,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--milestone": {
@@ -693,7 +693,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--jq": {
@@ -751,7 +751,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--reason": {
@@ -769,7 +769,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -787,7 +787,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -801,7 +801,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--jq": {
@@ -827,7 +827,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -841,7 +841,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -855,7 +855,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -873,7 +873,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--jq": {
@@ -922,7 +922,7 @@
    ],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -950,7 +950,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--recurse-submodules": {
@@ -976,7 +976,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--interval": {
@@ -1026,7 +1026,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -1068,7 +1068,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -1140,7 +1140,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--label": {
@@ -1202,7 +1202,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--name-only": {
@@ -1260,7 +1260,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--milestone": {
@@ -1328,7 +1328,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--jq": {
@@ -1374,7 +1374,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--reason": {
@@ -1420,7 +1420,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--match-head-commit": {
@@ -1454,7 +1454,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -1476,7 +1476,7 @@
      "value": true
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -1502,7 +1502,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -1536,7 +1536,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -1558,7 +1558,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--jq": {
@@ -1584,7 +1584,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--repo": {
@@ -1598,7 +1598,7 @@
    "children": [],
    "flags": {
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--rebase": {
@@ -1620,7 +1620,7 @@
      "value": false
     },
     "--help": {
-     "short": "h",
+     "short": null,
      "value": false
     },
     "--jq": {
