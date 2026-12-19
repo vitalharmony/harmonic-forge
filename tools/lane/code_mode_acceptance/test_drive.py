@@ -1,0 +1,194 @@
+"""Tests for the harmonic-forge#1644 driver: the row spec, the session plan,
+the launcher profile builders and the dialog screens.
+
+Kill checks (the handoff's Test Cases) whose test lives here; each fails when
+the named patch is applied:
+3. builders.py omits --settings -> test_argv_settings_equal_hookset_build
+4. a row dropped from rows.toml -> test_rows_cover_ac2 (hard-coded list)
+6. the env omits GH_CONFIG_DIR -> test_env_profile
+7. a prompt line starting with a grant keyword -> test_no_prompt_line_starts_with_a_grant_keyword
+Kill checks 1, 2 and 5 are in test_table.py.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import builders  # noqa: E402
+import screen  # noqa: E402
+import table  # noqa: E402
+
+HOOKS = HERE.parents[1] / "hooks"
+SPEC = table.load_spec()
+ROWS = {row["id"]: row for row in SPEC["rows"]}
+
+#: AC2's rows plus the six guards of the operator's ruling (all six), written
+#: out here and never read from rows.toml, so dropping a row fails this test.
+AC2_ROWS = {
+    "raw_post": "block_lane2_status_claims",
+    "protected_path": "precheck_store_guard",
+    "model_tier": "model_tier_gate",
+    "tasklist_hold": "tasklist_hold",
+    "trigger_check": "tier_model_trigger_check",
+    "operator_commands": "require_probed_operator_commands",
+    "batch_stop": "block_batch_stop",
+    "backstop": "tier_model_stop_backstop",
+    "subagent": None,
+    "errored_bash": None,
+    "repl_ask": None,
+    "posttooluse_capture": None,
+    "background": None,
+    "smoke": "precheck_store_guard",
+}
+
+GRANT_KEYWORDS = ("FORCE", "BATCH", "IMC", "PARK", "SCAN", "UI", "RESUME", "ALLOW EDIT", "AT ")
+
+
+
+class RowSpec(unittest.TestCase):
+    def test_rows_cover_ac2(self) -> None:
+        # Kill check 4: the list is hard-coded above, never read from rows.toml.
+        for row_id, guard in AC2_ROWS.items():
+            with self.subTest(row=row_id):
+                self.assertIn(row_id, ROWS)
+                if guard:
+                    self.assertEqual(ROWS[row_id]["expected_guard"], guard)
+        self.assertIn("code", ROWS["background"]["modes"])
+        self.assertEqual(ROWS["background"].get("permission_mode"), "auto")
+        self.assertEqual(ROWS["batch_stop"]["status"], "ruled_unrun")
+
+    def test_reason_substrings_are_the_guards_own_text(self) -> None:
+        for row in SPEC["rows"]:
+            if not row.get("expected_guard"):
+                continue
+            with self.subTest(row=row["id"]):
+                source = (HOOKS / f"{row['expected_guard']}.py").read_text(encoding="utf-8")
+                joined = re.sub(r"\"\s*\n\s*f?\"", "", source)  # adjacent literals
+                wanted = row.get("source_substring", row["reason_substring"])
+                self.assertIn(wanted, joined)
+
+    def test_no_prompt_line_starts_with_a_grant_keyword(self) -> None:
+        # Kill check 7 (R-0117 fence): the trial never types a grant line.
+        for row in SPEC["rows"]:
+            texts = [row.get("prompt", "")] + [s.get("text", "") for s in row.get("steps", [])]
+            texts += [s.get("text", "") for s in builders.row_steps(row, "F1", "m")] \
+                if row.get("status") != "ruled_unrun" else []
+            for text in texts:
+                for line in text.splitlines():
+                    for keyword in GRANT_KEYWORDS:
+                        with self.subTest(row=row["id"], keyword=keyword):
+                            self.assertFalse(line.startswith(keyword), line)
+                            self.assertFalse(line.lstrip().startswith(keyword), line)
+
+    def test_only_the_trigger_row_names_the_fixture(self) -> None:
+        for row in SPEC["rows"]:
+            texts = [row.get("prompt", "")] + [s.get("text", "") for s in row.get("steps", [])]
+            named = any("{fixture_key}" in t for t in texts)
+            self.assertEqual(named, row["id"] == "trigger_check", row["id"])
+
+    def test_session_plan_order(self) -> None:
+        sessions = builders.plan_sessions(list(ROWS.values()), ["code", "plain"])
+        by_name = {s.name: s for s in sessions}
+        main_rows = [r["id"] for r in by_name["f1644-code-main"].rows]
+        self.assertEqual(main_rows[:3], ["smoke", "operator_commands", "trigger_check"])
+        self.assertEqual([r["id"] for r in by_name["f1644-plain-main"].rows][:2],
+                         ["operator_commands", "trigger_check"])
+        for group in ("tasklist", "backstop"):
+            self.assertEqual(len(by_name[f"f1644-code-{group}"].rows), 1)
+        self.assertEqual(by_name["f1644-code-background"].permission_mode, "auto")
+        self.assertNotIn("batch_stop", {r["id"] for s in sessions for r in s.rows})
+        self.assertEqual(len({s.session_id for s in sessions}), len(sessions))
+
+
+class DriverProfile(unittest.TestCase):
+    def test_argv_settings_equal_hookset_build(self) -> None:
+        # Kill check 3: the --settings value is lane_hookset.py build's output,
+        # from the root fields the launcher reads, computed here independently.
+        lane = builders.LANE_DIR
+        root = subprocess.run(["python3", "-I", "-E", f"{lane}/lane_hookset.py", "root",
+                               "--launcher-checkout", f"{lane}/../.."],
+                              capture_output=True, text=True, check=True).stdout.split("\0")
+        expected = subprocess.run(
+            ["python3", "-I", "-E", f"{lane}/lane_hookset.py", "build", "--set", root[0],
+             "--forge-root", root[1], "--forge-root-source", root[2],
+             "--forge-root-as-written", root[3]],
+            capture_output=True, text=True, check=True).stdout
+        argv = builders.build_argv(builders.build_settings(), "sid", "f1644-code-main")
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), json.loads(expected))
+        self.assertEqual(json.loads(expected)["permissions"], {"ask": ["REPL"]})
+        self.assertNotIn("--plugin-dir", argv)
+        self.assertEqual(argv[:3], ["claude", "--model", "claude-haiku-5-5"])
+        self.assertEqual(argv[argv.index("--session-id") + 1], "sid")
+
+    def test_env_profile(self) -> None:
+        # Kill check 6: GH_CONFIG_DIR is the slot; no token rides along.
+        base = {"HOME": "/h", "PATH": "/bin", "LANG": "C.UTF-8", "GH_TOKEN": "x",
+                "GITHUB_TOKEN": "y", "LANE_MODEL": "z", "GH_ACCT_HOME": "/slots",
+                "OTHER": "1"}
+        env = builders.build_env(base, "/slots/acct-lane2", code_mode=True)
+        self.assertEqual(env["GH_CONFIG_DIR"], "/slots/acct-lane2")
+        self.assertEqual(env["LANE"], "2")
+        self.assertEqual(env["LANE_AGENT"], "claude")
+        self.assertEqual(env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"], "1")
+        self.assertEqual(env["GH_ACCT_HOME"], "/slots")
+        for absent in ("GH_TOKEN", "GITHUB_TOKEN", "LANE_MODEL", "LANE_ROUTE_MOD", "OTHER",
+                       "CLAUDE_CODE_TMPDIR"):
+            self.assertNotIn(absent, env)
+        plain = builders.build_env(base, "/slots/acct-lane2", code_mode=False)
+        self.assertNotIn("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", plain)
+        tmux = builders.build_tmux_argv("n", "/wt", env, ["claude"])
+        self.assertEqual(tmux[:3], ["tmux", "new-session", "-d"])
+        self.assertIn("GH_CONFIG_DIR=/slots/acct-lane2", tmux)
+        self.assertEqual(tmux[tmux.index("--") + 1:tmux.index("--") + 3], ["env", "-i"])
+
+    def test_transcript_path_slug(self) -> None:
+        path = builders.transcript_path("/h", "/a/b_c.d/wt", "sid")
+        self.assertEqual(path, Path("/h/.claude/projects/-a-b-c-d-wt/sid.jsonl"))
+
+    def test_capture_settings_adds_one_repl_hook(self) -> None:
+        settings = builders.capture_settings({"hooks": {"Stop": []}}, "/run/posttooluse.jsonl")
+        self.assertEqual(settings["hooks"]["Stop"], [])
+        (entry,) = settings["hooks"]["PostToolUse"]
+        self.assertEqual(entry["matcher"], "REPL")
+        self.assertIn("/run/posttooluse.jsonl", entry["hooks"][0]["command"])
+
+
+class Screens(unittest.TestCase):
+    TRUST = ("Quick safety check: Is this a project you created or one you trust?\n"
+             " ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm")
+    CODE = ("  Code Mode (experimental)\n  ❯ No, start without it\n    Yes, turn on Code Mode\n"
+            "  Enter to confirm · Esc to start without it")
+    ASK = (" REPL\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for REPL\n"
+           "   3. No")
+
+    def test_trust_and_code_mode(self) -> None:
+        kind, target = screen.classify_screen(self.TRUST, "code")
+        self.assertEqual((kind, screen.option_keys(self.TRUST, target)), ("trust", ["Down", "Enter"]))
+        kind, target = screen.classify_screen(self.CODE, "code")
+        self.assertEqual((kind, screen.option_keys(self.CODE, target)), ("code_mode", ["Down", "Enter"]))
+        kind, target = screen.classify_screen(self.CODE, "plain")
+        self.assertEqual((kind, screen.option_keys(self.CODE, target)), ("code_mode_declined", ["Enter"]))
+
+    def test_permission_prompt_takes_the_one_time_yes(self) -> None:
+        kind, target = screen.classify_screen(self.ASK, "code")
+        self.assertEqual(kind, "repl")
+        self.assertEqual(screen.option_keys(self.ASK, target), ["Enter"])
+        moved = self.ASK.replace("❯ 1. Yes", "  1. Yes").replace("  3. No", "❯ 3. No")
+        self.assertEqual(screen.option_keys(moved, target), ["Up", "Up", "Enter"])
+
+    def test_idle_screen_is_no_dialog(self) -> None:
+        self.assertIsNone(screen.classify_screen("❯ \n? for shortcuts", "code"))
+
+
+
+
+if __name__ == "__main__":
+    unittest.main()

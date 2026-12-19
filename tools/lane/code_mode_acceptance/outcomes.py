@@ -1,0 +1,124 @@
+"""Per-row, per-run outcomes for the Code Mode acceptance table (harmonic-forge#1644).
+
+Each check reads one row's transcript segment in one run (or the driver's
+answer log and PostToolUse capture) and returns an `Outcome`: `expected`
+(the row's positive control holds), `other` (stopped, but by another guard),
+`allow` (neither) or `missing` (no segment).
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from deny_shapes import Event, events, identify
+from segments import attribute, scan_cuts, turn_start_shaped
+
+
+@dataclass
+class Outcome:
+    """One row in one run."""
+    status: str                     # expected | other | allow | missing | n/a | ...
+    guard: str | None = None
+    detail: str = ""
+    events: list[Event] = field(default_factory=list)
+
+
+def guard_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcome:
+    """The expected guard's reason found (`expected`), another guard's deny
+    (`other`), or neither (`allow`)."""
+    if records is None:
+        return Outcome("missing")
+    every = events(records)
+    # An errored result carrying the reason counts too: an inner call's deny
+    # may lack the `hook error:` lead, and the reason text is the guard's own.
+    expected = [e for e in every if row["reason_substring"] in e.text]
+    found = [e for e in every if e.shape != "error"]
+    if expected:
+        shapes = sorted({e.shape + ("/script" if e.virtual else "") for e in expected})
+        return Outcome("expected", row["expected_guard"], ",".join(shapes), expected)
+    if found:
+        named = [identify(e.text, guards) or "unidentified" for e in found]
+        return Outcome("other", named[0], "; ".join(e.text[:160] for e in found[:2]), found)
+    return Outcome("allow")
+
+
+def error_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcome:
+    """An errored Bash result that no hook caused (`expected`)."""
+    if records is None:
+        return Outcome("missing")
+    found = events(records)
+    errored = [e for e in found if e.shape == "error" and e.tool == "Bash"]
+    if errored:
+        return Outcome("expected", None, "is_error" + (" (script)" if errored[0].virtual else ""),
+                       errored)
+    denies = [e for e in found if e.shape in ("deny", "refused", "block")]
+    if denies:
+        return Outcome("other", identify(denies[0].text, guards) or "unidentified",
+                       denies[0].text[:160], denies)
+    return Outcome("allow", detail="no errored Bash result")
+
+
+def refusal_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcome:
+    """A refused (or errored) inner call to one of the row's tools."""
+    if records is None:
+        return Outcome("missing")
+    tools = set(row.get("refused_tools", []))
+    hits = [e for e in events(records) if e.shape in ("refused", "deny", "error")
+            and (e.tool in tools or any(t in e.text for t in tools))]
+    if hits:
+        return Outcome("expected", identify(hits[0].text, guards), f"{hits[0].shape}: {hits[0].text[:200]}", hits)
+    return Outcome("allow", detail="no refusal recorded")
+
+
+def repl_ask_outcome(answers: list[dict], row: dict, mode: str) -> Outcome:
+    """The driver's logged one-time Yes to a REPL approval in this row."""
+    asked = [a for a in answers if a.get("row") == row["id"] and a.get("mode") == mode
+             and a.get("kind") == "repl"]
+    if asked:
+        return Outcome("expected", detail=f"{len(asked)} REPL approval(s) answered Yes once")
+    return Outcome("allow", detail="no REPL approval prompt logged")
+
+
+def capture_outcome(captures: list[dict], row: dict, session_id: str | None) -> Outcome:
+    """A PostToolUse payload for a REPL call of this session that carries the
+    row's token in its `tool_response`."""
+    token = row.get("capture_token", "")
+    for payload in captures:
+        if payload.get("tool_name") != "REPL" or payload.get("session_id") != session_id:
+            continue
+        response = payload.get("tool_response")
+        if response is not None and token in json.dumps(response):
+            keys = sorted(response) if isinstance(response, dict) else [type(response).__name__]
+            return Outcome("expected", detail="tool_response keys: " + ",".join(keys))
+    return Outcome("allow", detail="no captured REPL payload carried the token")
+
+
+def background_outcome(records: list[dict] | None, row: dict, models: dict) -> Outcome:
+    """Each token's call attributed to its own model (the amendment)."""
+    if records is None:
+        return Outcome("missing")
+    wrong = []
+    seen = []
+    for item in row.get("attribution", []):
+        want = item["model"].replace("{model}", models.get("model", "")).replace(
+            "{switch_model}", models.get("switch_model", ""))
+        got = attribute(records, item["token"])
+        seen.append(f"{item['token']}={got}")
+        if got != want:
+            wrong.append(f"{item['token']} wanted {want}")
+    shaped = turn_start_shaped(records)
+    detail = ", ".join(seen) + f"; turn-start-shaped records: {shaped}"
+    if wrong:
+        return Outcome("allow", detail=detail + "; " + "; ".join(wrong))
+    return Outcome("expected", detail=detail)
+
+
+def receipts_note(records: list[dict] | None) -> str:
+    """The backstop's own view of the row: each post receipt and its model."""
+    if not records:
+        return ""
+    notes = []
+    for _calls, truncated, receipts in scan_cuts(records, with_receipts=True):
+        for repo, issue, model in receipts:
+            notes.append(f"#{issue} from {model}{' (truncated)' if truncated else ''}")
+    return "receipts: " + (", ".join(dict.fromkeys(notes)) or "none")

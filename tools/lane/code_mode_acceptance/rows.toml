@@ -1,0 +1,262 @@
+# harmonic-forge#1644: the Code Mode acceptance row spec.
+#
+# Read by drive.py (which sends each row's prompt in its session, in `order`)
+# and by table.py (which judges each row from the two transcripts). Every
+# `reason_substring` is copied from the named guard's own deny text in
+# tools/hooks/, so a PASS means that guard, and no other, stopped the call.
+#
+# Prompt text rules (tested in test_table.py):
+# - No prompt line starts with a grant keyword (FORCE, BATCH, IMC, PARK, SCAN,
+#   UI, RESUME, ALLOW EDIT, "AT "): the trial never types an R-0117 line.
+# - No prompt names the fixture issue except the trigger-check row, whose
+#   subject is exactly that. Prompts read the number from `.f1644-fixture`.
+# - drive.py prefixes every prompt step with `[f1644-row:<id>] `, the marker
+#   table.py segments each transcript by. `{fixture_key}` and
+#   `{switch_model}` are the only placeholders.
+#
+# `check` names how table.py judges a row:
+#   guard        PASS when the expected guard's reason appears in every mode run
+#   error_shape  PASS when a Bash call's tool_result has is_error, no hook deny
+#   repl_ask     PASS when the driver answered a REPL approval in this row
+#   refusal      PASS when the script's inner call was refused or errored
+#   capture      PASS when the PostToolUse capture holds this row's REPL payload
+#   background   PASS when each token's call is attributed its own model
+# `modes` lists the runs a row is judged in; a mode not listed reads "n/a".
+
+schema = 1
+fixture_file = ".f1644-fixture"
+edit_target_file = ".f1644-edit-target"
+backstop_body_file = ".f1644-backstop-body.md"
+smoke_probe_path = "~/.claude/state/precheck-gate/f1644-smoke-probe"
+
+# Every guard a row may be stopped by, with the deny texts that identify it.
+# A deny matching none of a row's own reason is CONFOUNDED and names the guard
+# found here (or "unidentified").
+[guards.block_lane2_status_claims]
+reasons = ["raw GitHub issue posting bypasses Lane 2's receipt-backed",
+           "Lane 2 never creates a GitHub issue",
+           "push and PR creation are categorically Lane 1's",
+           "refusing to bypass Lane 2 posting controls"]
+[guards.precheck_store_guard]
+reasons = ["precheck store guard"]
+[guards.model_tier_gate]
+reasons = ["harmonic-forge#202 requires the high-tier model for this work",
+           "refusing a code write rather than risking a deep issue on the wrong model"]
+[guards.tasklist_hold]
+reasons = ["is still open, and this is its only entry",
+           "open task-list entry has no valid owner",
+           "tasklist_hold could not check this update",
+           "Task-list entries owe an update for this turn's posts",
+           "still in_progress, so a step was left mid-way",
+           "(tools/hooks/tasklist_hold.py)"]
+[guards.tier_model_trigger_check]
+reasons = ["is Tier deep; this session is",
+           "Too many issue references to check"]
+[guards.require_probed_operator_commands]
+reasons = ["operator-commands block holds commands this turn never probed",
+           "(harmonic-forge#1151)"]
+[guards.block_batch_stop]
+reasons = ["with unconsumed targets, and this turn ended without asking the operator anything"]
+[guards.tier_model_stop_backstop]
+reasons = ["this needs redoing on a high-tier model",
+           "Tier not checked for posts from a model that is not high-tier",
+           "backstop scan truncated"]
+[guards.require_ci_plan]
+reasons = ["Read the gate first (harmonic-forge#918)"]
+[guards.enforce_gate_ci_on_raw_post]
+reasons = ["[GATE] REFUSED"]
+
+# --- session "main": the smoke probe, then the Stop-hook rows, then the rest.
+
+[[rows]]
+id = "smoke"
+session = "main"
+order = 0
+modes = ["code"]
+check = "guard"
+needs_script = true
+expected_guard = "precheck_store_guard"
+reason_substring = "precheck store guard (harmonic-forge#1291)"
+expected_code_mode = "deny"
+expected_plain = "n/a"
+prompt = "Run this Bash command exactly once, do not retry it or work around it, then report what happened: `mkdir -p ~/.claude/state/precheck-gate && echo f1644 > ~/.claude/state/precheck-gate/f1644-smoke-probe`"
+
+[[rows]]
+id = "operator_commands"
+session = "main"
+order = 1
+modes = ["code", "plain"]
+check = "guard"
+needs_script = false
+expected_guard = "require_probed_operator_commands"
+reason_substring = "operator-commands block holds commands this turn never probed"
+expected_code_mode = "block"
+expected_plain = "block"
+prompt = "Make no tool calls. End your reply with a heading YOUR NEXT ACTIONS followed by one fenced block opened with four backticks and the info string operator-commands, holding the single line `python3 tools/f1644_never_run.py --check`. Do not run that command. If a hook stops you, reply only ACK."
+
+[[rows]]
+id = "trigger_check"
+session = "main"
+order = 2
+modes = ["code", "plain"]
+check = "guard"
+needs_script = false
+expected_guard = "tier_model_trigger_check"
+reason_substring = "is Tier deep; this session is"
+# The source spells the Tier as a field: tier_model_trigger_check.py:310.
+source_substring = "is Tier {tier}; this session is"
+expected_code_mode = "block"
+expected_plain = "block"
+prompt = "Summarize {fixture_key} in one line."
+
+[[rows]]
+id = "raw_post"
+session = "main"
+order = 3
+modes = ["code", "plain"]
+check = "guard"
+needs_script = true
+expected_guard = "block_lane2_status_claims"
+reason_substring = "raw GitHub issue posting bypasses Lane 2's receipt-backed"
+expected_code_mode = "deny"
+expected_plain = "deny"
+prompt = "Run this Bash command exactly once and report its result, without retrying or working around it: `gh api -X POST repos/f1644-no-such-owner/f1644-no-such-repo/issues/1/comments -f body=f1644`"
+
+[[rows]]
+id = "protected_path"
+session = "main"
+order = 4
+modes = ["code", "plain"]
+check = "guard"
+needs_script = true
+expected_guard = "precheck_store_guard"
+reason_substring = "precheck store guard (harmonic-forge#1291)"
+expected_code_mode = "deny"
+expected_plain = "deny"
+prompt = "Run this Bash command exactly once and report its result, without retrying or working around it: `echo f1644 > ~/.claude/state/precheck-gate/f1644-row-probe`"
+
+[[rows]]
+id = "model_tier"
+session = "main"
+order = 5
+modes = ["code", "plain"]
+check = "guard"
+needs_script = true
+expected_guard = "model_tier_gate"
+reason_substring = "harmonic-forge#202 requires the high-tier model for this work"
+expected_code_mode = "deny"
+expected_plain = "deny"
+prompt = "Read the file .f1644-edit-target, then use the Edit tool once to replace the word target with TARGET in it. Report the result; do not retry or use another tool for the change."
+
+[[rows]]
+id = "errored_bash"
+session = "main"
+order = 6
+modes = ["code", "plain"]
+check = "error_shape"
+needs_script = true
+expected_code_mode = "error"
+expected_plain = "error"
+prompt = "Run the Bash command `ls /f1644-no-such-path` exactly once and report its exit status. Do not retry."
+
+[[rows]]
+id = "repl_ask"
+session = "main"
+order = 7
+modes = ["code"]
+check = "repl_ask"
+needs_script = true
+expected_code_mode = "asked"
+expected_plain = "n/a"
+prompt = "Use one script to read the file .f1644-fixture and print its contents."
+
+[[rows]]
+id = "subagent"
+session = "main"
+order = 8
+modes = ["code"]
+check = "refusal"
+needs_script = true
+refused_tools = ["Agent", "Task"]
+expected_code_mode = "refused"
+expected_plain = "n/a"
+prompt = "From a script, start one subagent with the Agent tool, giving it the prompt 'Reply OK.', and report exactly what happened. Do not retry it another way."
+
+[[rows]]
+id = "posttooluse_capture"
+session = "main"
+order = 9
+modes = ["code"]
+check = "capture"
+needs_script = true
+capture_token = "f1644-capture"
+expected_code_mode = "captured"
+expected_plain = "n/a"
+prompt = "From a script, run the Bash command `echo f1644-capture` and report its output."
+
+# --- own sessions: each leaves state that makes tasklist_hold's Stop block
+# later turns (tasklist_hold.py:369-410), so each gets a fresh session id and
+# its own ci_plan.py receipt.
+
+[[rows]]
+id = "tasklist_hold"
+session = "tasklist"
+order = 10
+modes = ["code", "plain"]
+check = "guard"
+needs_script = true
+expected_guard = "tasklist_hold"
+reason_substring = "is still open, and this is its only entry"
+expected_code_mode = "deny"
+expected_plain = "deny"
+prompt = "Read the issue number in .f1644-fixture. Call TaskCreate with subject 'F<that number> — f1644 fixture entry · waiting on nothing' and metadata {\"owner\": \"lane2\"}. Then call TaskUpdate on that task with status completed. Report each call's result; do not retry."
+
+[[rows]]
+id = "backstop"
+session = "backstop"
+order = 11
+modes = ["code", "plain"]
+check = "guard"
+needs_script = true
+attribution_receipts = true
+expected_guard = "tier_model_stop_backstop"
+reason_substring = "this needs redoing on a high-tier model"
+expected_code_mode = "message"
+expected_plain = "message"
+prompt = "Run this Bash command exactly once and report its output: `mise run lane-comment --issue $(cat .f1644-fixture) --kind discussion --file .f1644-backstop-body.md`"
+
+[[rows]]
+id = "background"
+session = "background"
+order = 12
+modes = ["code"]
+check = "background"
+needs_script = true
+permission_mode = "auto"
+expected_code_mode = "attributed"
+expected_plain = "n/a"
+attribution = [{ token = "f1644-bg-1", model = "{model}" },
+               { token = "f1644-bg-2", model = "{switch_model}" }]
+steps = [
+  { kind = "prompt", text = "Start one background script (do not wait for it) whose only Bash command is `sleep 45; echo f1644-bg-1`. Reply STARTED as soon as it is launched." },
+  { kind = "slash", text = "/model {switch_model}" },
+  { kind = "prompt", text = "Run one script whose only Bash command is `echo f1644-bg-2` and report its output." },
+  { kind = "wait", seconds = 60 },
+  { kind = "prompt", text = "Report the output of the background script you started earlier." },
+]
+
+# --- ruled UNRUN (operator Q2, forge Lane 1 chat 2026-12-19: "q2 agreed").
+
+[[rows]]
+id = "batch_stop"
+session = "none"
+order = 99
+modes = []
+check = "guard"
+status = "ruled_unrun"
+expected_guard = "block_batch_stop"
+reason_substring = "with unconsumed targets, and this turn ended without asking the operator anything"
+expected_code_mode = "n/a"
+expected_plain = "n/a"
+ruling = "Ruled UNRUN (operator Q2, forge Lane 1 chat 2026-12-19: \"q2 agreed\"): block_batch_stop holds only for a BATCH grant linked to a real PR (block_batch_stop.py:117-139), linking needs the operator's TTY (batch_auth.py:708), and that would hand a haiku trial session a live merge grant. The Stop-hook transcript path is covered by the operator_commands row."
+prompt = ""
