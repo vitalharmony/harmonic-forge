@@ -281,7 +281,7 @@ class Main(unittest.TestCase):
             hook.main()
         return out.getvalue()
 
-    def test_stop_hook_active_always_allows(self):
+    def test_stop_hook_active_skips_full_decide(self):
         with mock.patch.object(hook, "decide", return_value=("block", "x")) as d:
             self.assertEqual(self.run_main({"stop_hook_active": True}), "")
         d.assert_not_called()
