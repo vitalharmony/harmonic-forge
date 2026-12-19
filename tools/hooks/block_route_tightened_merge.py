@@ -232,10 +232,10 @@ def clearers(deadline: Deadline, repo: str, issue: str, pr_repo: str, pr: str, h
         if pre.PRECLOSE_LABEL not in labels:
             return False, missing
         deadline.need(pre.FETCH_BUDGET_SECONDS, "checking the pre-close receipt")
-        # The receipt lives under the issue's repo, but the change-identity
-        # replay fetches the PR from that same repo. For a PR in another repo
-        # pass no PR, so only an exact reviewed-head match is accepted.
-        if pre._preclose_receipt_ok(repo, issue, head, pr if pr_repo == repo else None):
+        # The receipt lives under the issue's repo; the PR, and the main its
+        # recorded merge base must be on, are the PR repo's (harmonic-forge#1757,
+        # operator ruling Q1), so a cross-repo half is checked in its own clone.
+        if pre._preclose_receipt_ok(repo, issue, head, pr, pr_repo=pr_repo):
             return True, "a pre-close receipt covers the head"
         return False, missing
     return False, f"a clearer for path {diff.path} (none is defined)"

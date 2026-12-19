@@ -197,15 +197,19 @@ def _stale_preclose_receipt(repo: str, issue: str) -> str | None:
     # so an error here is a halt too -- an exception must never read as
     # "the merge will go through" when the hook would deny it.
     merge_hook = _merge_hook
+    why_out: list = []
     try:
         if merge_hook is None:
             import block_missing_preclose_inspection as merge_hook  # noqa: PLC0415
-        if merge_hook._preclose_receipt_ok(repo, str(issue), head_sha, str(pr_number)):
+        if merge_hook._preclose_receipt_ok(repo, str(issue), head_sha, str(pr_number),
+                                           why_out=why_out):
             return None
     except Exception:
         pass
     try:
-        message = merge_hook._stale_receipt_message(repo, str(issue), str(pr_number), head_sha)
+        # harmonic-forge#1757 pass-2 PATCH: reuse this decision's reason.
+        message = merge_hook._stale_receipt_message(repo, str(issue), str(pr_number), head_sha,
+                                                    why_out)
     except Exception:
         message = (f"No completed pre-close receipt could be confirmed to cover PR "
                    f"#{pr_number}'s head {str(head_sha)[:12]} (harmonic-forge#1077).")

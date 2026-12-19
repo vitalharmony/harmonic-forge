@@ -38,7 +38,7 @@
           {
             "type": "command",
             "command": "python3 \"${PWD}/tools/hooks/block_missing_preclose_inspection.py\"",
-            "timeout": 10,
+            "timeout": 25,
             "statusMessage": "Checking pre-close inspection (harmonic-forge#778)"
           },
           {

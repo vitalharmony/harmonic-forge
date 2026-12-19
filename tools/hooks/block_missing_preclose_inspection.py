@@ -748,11 +748,24 @@ def _priming_command(repo: str, pr: str) -> str:
             f"+refs/heads/main:{CACHE_MAIN_REF}")
 
 
-def _cache_checkout(repo: str, pr: str, head_sha: str, recorded: dict) -> str | None:
+#: harmonic-forge#1757: why `_cache_checkout` has no clone to offer. A reason
+#: is returned, never stored, so two hooks in one process cannot mix them up.
+#: `BASE_NOT_ON_REMOTE` is followed by `:<base>:<fetched main>`.
+FETCH_FAILED = "fetch"
+BASE_NOT_ON_REMOTE = "base-not-on-remote"
+#: `_base_on_main`'s refusal, followed by `:<base>:<fetched main>`.
+BASE_NOT_ON_MAIN = "base"
+
+
+def _cache_checkout(repo: str, pr: str, head_sha: str,
+                    recorded: dict) -> tuple[str, float] | str:
     """harmonic-forge#1077: the per-repo cache clone, freshly fetched, holding
     the PR's head (which must still be `head_sha`), main, and the recorded
-    commits (b) replays. None on any failure or on the budget running out --
-    which denies, never accepts."""
+    commits (b) replays: `(path, deadline)`, the deadline being the one this
+    fetch spent from. Any failure, or the budget running out, returns a reason
+    instead (harmonic-forge#1757), which denies, never accepts:
+    `BASE_NOT_ON_REMOTE:<base>:<main>` when main fetched but the recorded
+    merge base cannot be fetched by SHA, else `FETCH_FAILED`."""
     deadline = time.monotonic() + FETCH_BUDGET_SECONDS
 
     def left() -> float:
@@ -764,36 +777,77 @@ def _cache_checkout(repo: str, pr: str, head_sha: str, recorded: dict) -> str | 
     try:
         path = _cache_path(repo)
         if path is None or not re.fullmatch(r"\d+", str(pr)):
-            return None
+            return FETCH_FAILED
         env = {**os.environ, **(_slot_env(repo) or {})}
         fetch = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
                  "fetch", "--no-tags", "--quiet", "origin")
         if not (path / "HEAD").exists():
             path.mkdir(parents=True, exist_ok=True)
             if _cache_git(path, "init", "--bare", "-q", timeout=left()).returncode:
-                return None
+                return FETCH_FAILED
         url = _cache_remote_url(repo)
         if _cache_git(path, "remote", "set-url", "origin", url, timeout=left()).returncode:
             if _cache_git(path, "remote", "add", "origin", url, timeout=left()).returncode:
-                return None
+                return FETCH_FAILED
         if _cache_git(path, *fetch, f"+refs/pull/{pr}/head:refs/remotes/origin/pr/{pr}",
                       f"+refs/heads/main:{CACHE_MAIN_REF}", timeout=left(), env=env).returncode:
-            return None
+            return FETCH_FAILED
         fetched = _cache_git(path, "rev-parse", f"refs/remotes/origin/pr/{pr}", timeout=left())
         if fetched.returncode or fetched.stdout.strip() != head_sha:
-            return None  # the PR moved between the head read and the fetch
-        for sha in (recorded.get("head_sha"), recorded.get("merge_base_sha")):
+            return FETCH_FAILED  # the PR moved between the head read and the fetch
+        for key in ("head_sha", "merge_base_sha"):
+            sha = recorded.get(key)
             if not sha:
-                return None
+                return FETCH_FAILED
             if _cache_git(path, "cat-file", "-e", f"{sha}^{{commit}}", timeout=left()).returncode:
                 if _cache_git(path, *fetch, sha, timeout=left(), env=env).returncode:
-                    return None
-        return str(path)
+                    if key != "merge_base_sha":
+                        return FETCH_FAILED
+                    main = _cache_git(path, "rev-parse", CACHE_MAIN_REF, timeout=left())
+                    return (f"{BASE_NOT_ON_REMOTE}:{sha}:"
+                            f"{main.stdout.strip() if not main.returncode else 'unread'}")
+        return str(path), deadline
     except Exception:  # noqa: BLE001 -- a fetch that cannot finish denies
-        return None
+        return FETCH_FAILED
 
 
-def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | None = None) -> bool:
+def _base_on_main(path: str, deadline: float, base: str) -> str | None:
+    """harmonic-forge#1757 AC1: None when the recorded merge base `base` is an
+    ancestor of main as just fetched into the cache clone at `path`, else
+    `BASE_NOT_ON_MAIN:<base>:<fetched main>` (AC2), or `FETCH_FAILED` when the
+    checkout's deadline has run out. Run through the preclose gate's isolated
+    git (`core.useReplaceRefs=false` among its pins, and the clone's config
+    and ancestry refused first), never `_cache_git`: a `git replace` in the
+    clone would otherwise make a foreign base read as an ancestor."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+    import preclose_passes  # noqa: PLC0415
+    main = "unread"
+    try:
+        with preclose_passes.isolated_git(path):
+            read = preclose_passes.run_git(path, "rev-parse", "--verify",
+                                           f"{CACHE_MAIN_REF}^{{commit}}")
+            if not read.returncode and read.stdout.strip():
+                main = read.stdout.strip()
+            # The ancestry is checked against the SHA read once here, never the
+            # ref again: a ref that moves between the two reads is not checked.
+            if (main == "unread" or preclose_passes._config_refusal(path)
+                    or preclose_passes._ancestry_refusal(path)):
+                return f"{BASE_NOT_ON_MAIN}:{base}:{main}"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return FETCH_FAILED
+            done = preclose_passes.run_git(path, "merge-base", "--is-ancestor", base,
+                                           main, timeout=remaining)
+            return None if done.returncode == 0 else f"{BASE_NOT_ON_MAIN}:{base}:{main}"
+    except subprocess.TimeoutExpired:
+        return FETCH_FAILED
+    except Exception:  # noqa: BLE001 -- an unreadable clone refuses
+        return f"{BASE_NOT_ON_MAIN}:{base}:{main}"
+
+
+def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | None = None,
+                         pr_repo: str | None = None,
+                         why_out: list | None = None) -> bool:
     """harmonic-forge#778 AC3. `True` only when the last completed pass on
     `repo`#`issue`'s receipt accepts `head_sha` by change identity
     (harmonic-forge#1077): (a) it is the reviewed head, or (b) a clean
@@ -810,6 +864,13 @@ def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | Non
     fact, and that fact is exactly what AC3 exists to deny on -- fail-open
     here would let the label alone (already known stale-able, per the
     issue's Cause 3) stand in for a receipt that binds to nothing.
+
+    harmonic-forge#1757: `pr_repo` is the repository `via_pr` lives in, when
+    it is not `repo` (a cross-repo half). The receipt is still read under
+    `repo`; the cache clone fetched, and the main the recorded merge base is
+    checked against, are `pr_repo`'s. When `why_out` is a list, the refusal
+    reason this decision reached is appended to it, so the deny text reuses it
+    rather than fetching a second time (harmonic-forge#1757 pass-2 PATCH).
     """
     # harmonic-forge#834 preclose: read the last COMPLETED pass from the
     # receipt's history, not the receipt's own status -- an abandoned `--plan`
@@ -828,28 +889,61 @@ def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | Non
         # tagged good-faith refuses the head it covers.
         if preclose_passes.close_refusal(receipt) is not None:
             return False
-        return _accepts_last(repo, head_sha, via_pr, last)
+        ok, why = _accepts_last(repo, head_sha, via_pr, last, pr_repo)
+        if why_out is not None:
+            why_out.append(why)
+        return ok
     except Exception:  # noqa: BLE001 -- fail closed, see above
         return False
 
 
-def _accepts_last(repo: str, head_sha: str, via_pr: str | None, last: dict | None) -> bool:
-    """Does the completed pass `last` cover `head_sha` by change identity
-    (harmonic-forge#1077)? The cache clone is fetched only when the head is
-    not the recorded one. Any failure is False."""
+def _accepts_last(repo: str, head_sha: str, via_pr: str | None, last: dict | None,
+                  clone_repo: str | None = None, *,
+                  verify_base: bool = True) -> tuple[bool, str | None]:
+    """Does the completed pass `last` (the accepting entry: the last pass, or
+    a bound harmonic-forge#1756 rebase verdict) cover `head_sha` by change
+    identity (harmonic-forge#1077)? Returns `(ok, reason)`; any failure is
+    `(False, ...)`.
+
+    harmonic-forge#1757: for an entry with a change identity, the cache clone
+    of `clone_repo` (default `repo`) is fetched first, always, and after
+    acceptance by any mode (exact head, clean replay, version-only conflict,
+    rebase verdict) the entry's recorded merge base must be an ancestor of
+    main as fetched. With no PR to fetch, that cannot be shown, so it
+    refuses. `reason` is `_cache_checkout`'s or `_base_on_main`'s, else None.
+    A legacy entry stays exact-SHA only. `verify_base=False` is the deny
+    text's precedence read: today's lazy checkout, no base check, no fetch on
+    an exact head."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
         import preclose_passes  # noqa: PLC0415
         recorded = preclose_passes.entry_identity(last)
+        clone = clone_repo or repo
+        # A change identity that is present but malformed (no head_sha) is
+        # never read as a legacy pass: that would skip the fetch and the base
+        # check (sticky-wicket PATCH item C, issuecomment-7858708404).
+        if recorded is None and (last or {}).get("change_identity") is not None:
+            return False, None
+        if recorded is None or not verify_base:
+            def checkout() -> str | None:
+                if not via_pr or recorded is None:
+                    return None
+                got = _cache_checkout(clone, via_pr, head_sha, recorded)
+                return got[0] if isinstance(got, tuple) else None
 
-        def checkout() -> str | None:
-            if not via_pr or recorded is None:
-                return None
-            return _cache_checkout(repo, via_pr, head_sha, recorded)
-
-        return preclose_passes.accepts_entry(last, head_sha, checkout, CACHE_MAIN_REF)
+            return preclose_passes.accepts_entry(last, head_sha, checkout, CACHE_MAIN_REF), None
+        if not via_pr:
+            return False, FETCH_FAILED
+        got = _cache_checkout(clone, via_pr, head_sha, recorded)
+        if not isinstance(got, tuple):
+            return False, got
+        path, deadline = got
+        if not preclose_passes.accepts_entry(last, head_sha, path, CACHE_MAIN_REF):
+            return False, None
+        why = _base_on_main(path, deadline, recorded["merge_base_sha"])
+        return why is None, why
     except Exception:  # noqa: BLE001
-        return False
+        return False, None
 
 
 #: harmonic-forge#1077 preclose pass 1: the flags of `gh pr merge` and of
@@ -959,16 +1053,19 @@ def _match_head_message(repo: str, issue: str, pr: str, head_sha: str) -> str:
             f"(The REST merge form is not accepted for a gated PR.)")
 
 
-def _stale_receipt_message(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
-    """Why the receipt does not cover this head (harmonic-forge#1330: one composer)."""
-    return _deny_text(repo, issue, via_pr, head_sha)
+def _stale_receipt_message(repo: str, issue: str, via_pr: str, head_sha: str,
+                           why_out: list | None = None) -> str:
+    """Why the receipt does not cover this head (harmonic-forge#1330: one composer).
+    `why_out` is the list `_preclose_receipt_ok` filled for this decision."""
+    return _deny_text(repo, issue, via_pr, head_sha, why_out)
 
 
 def _stale_receipt_reason(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
     return _deny_text(repo, issue, via_pr, head_sha)
 
 
-def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
+def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str,
+               why_out: list | None = None) -> str:
     """harmonic-forge#1330 sticky-wicket PATCH: the one place the merge deny's
     precedence lives. The receipt is read once. The hostile block stands alone
     only when it applies, the head is the one the blocked pass covers, and no
@@ -984,9 +1081,20 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
         # harmonic-forge#1756: a rebase verdict bound to that pass accepts its
         # hand-resolved head; close_refusal still reads the last pass.
         last = preclose_passes.accepting_entry(receipt)
-        if blocked and route is None and _accepts_last(repo, head_sha, via_pr, last):
+        if blocked and route is None and _accepts_last(repo, head_sha, via_pr, last,
+                                                       verify_base=False)[0]:
             return blocked
-        if route is None:
+        identity = preclose_passes.entry_identity(last)
+        # harmonic-forge#1757 pass-2 PATCH: the decision's own reason, never a
+        # second fetch -- that one could outrun the hook's timeout or disagree.
+        if why_out is not None:
+            why = why_out[0] if why_out else None
+        else:
+            why = _accepts_last(repo, head_sha, via_pr, last)[1] if identity is not None else None
+        base_lead = _base_text(repo, issue, via_pr, head_sha, why)
+        if base_lead and route is None:
+            lead = base_lead
+        elif route is None:
             lead = _run_pass_text(repo, issue, via_pr, head_sha)
         elif route == preclose_passes.cluster_message(receipt, repo, issue):
             lead = route
@@ -997,12 +1105,14 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
                     f"pre-close receipt covering its current head {head_sha[:12]} "
                     f"(harmonic-forge#778 AC3).\n\n{route}")
         parts = [lead]
+        if base_lead and route is not None:
+            parts.append(base_lead)
         if blocked:
             parts.append(blocked)
         legacy = preclose_passes.legacy_message(last, head_sha)
         if legacy:
             parts.append(legacy)
-        elif preclose_passes.entry_identity(last) is not None:
+        elif identity is not None and not base_lead:
             parts.append(f"Acceptance replays the reviewed commit in the cache clone "
                          f"({_cache_path(repo)}); a failed or timed-out fetch also lands here. "
                          f"To rule that out, prime it and retry:\n  "
@@ -1010,6 +1120,27 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str) -> str:
         return "\n\n".join(parts)
     except Exception:  # noqa: BLE001
         return _run_pass_text(repo, issue, via_pr, head_sha)
+
+
+def _base_text(repo: str, issue: str, via_pr: str, head_sha: str, why: str | None) -> str | None:
+    """harmonic-forge#1757 AC2: the deny lead when the reviewed merge base is
+    the reason, naming the base and the fetched main; None for any other
+    reason (a failed fetch keeps the cache-priming note, AC3)."""
+    kind, _, rest = (why or "").partition(":")
+    base, _, main = rest.partition(":")
+    if kind not in (BASE_NOT_ON_MAIN, BASE_NOT_ON_REMOTE) or not base:
+        return None
+    lead = (f"Blocked: PR #{via_pr} for {repo}#{issue}: its reviewed merge base {base[:12]} "
+            + ("is not an ancestor of main as fetched" if kind == BASE_NOT_ON_MAIN
+               else "is not on the remote; main as fetched is")
+            + f" ({main[:12]}) (harmonic-forge#1757). The pre-close pass was recorded "
+            f"against a main the remote does not have, so it covers no change on the real "
+            f"main. Stop and ask the operator how head {head_sha[:12]} is re-recorded.")
+    # Post-verdict PATCH: no promise about what --plan does here. Whether it
+    # covers the head depends on the pass cap, a rebase verdict and whether the
+    # change was ever compared, so the one instruction that is always true is
+    # the operator stop (any cap or cluster route already leads, above).
+    return lead
 
 
 def _close_block(repo: str, issue: str) -> str | None:
@@ -1138,8 +1269,10 @@ def decide_targets(targets, cwd: str | None, heads_for, *, strict_repo: bool = F
                         f"required once an issue is labelled -- cannot verify and not "
                         f"reviewed are the same fact here. Re-run this once GitHub is "
                         f"reachable."), _acting
-                if not _preclose_receipt_ok(repo, issue, head_sha, via_pr):
-                    return (_stale_receipt_message(repo, issue, via_pr, head_sha)), _acting
+                why_out: list = []
+                if not _preclose_receipt_ok(repo, issue, head_sha, via_pr, why_out=why_out):
+                    return (_stale_receipt_message(repo, issue, via_pr, head_sha,
+                                                   why_out)), _acting
                 # harmonic-forge#1077 AC5: bind the merge to the accepted
                 # head, so a head that moves after this check fails at GitHub.
                 given = heads_for(number)

@@ -234,17 +234,23 @@ class PrecloseCoversHead(_Case):
     def test_receipt_at_head_clears(self):
         self.assertFalse(self.denied(self.run_hook(self.gh, receipt_ok=True)))
         self.assertEqual(self.receipt_calls[0].args, (FORGE, "2600", HEAD, "9"))
+        self.assertEqual(self.receipt_calls[0].kwargs, {"pr_repo": FORGE})
 
     def test_receipt_at_other_head_is_refused(self):
         result = self.run_hook(self.gh, receipt_ok=False)
         self.assertTrue(self.denied(result))
         self.assertIn("lane-machinery", result["systemMessage"])
 
-    def test_pr_in_another_repo_gets_no_replay(self):
+    def test_pr_in_another_repo_is_checked_in_its_own_repo(self):
+        """harmonic-forge#1757 (operator ruling Q1): a cross-repo half passes
+        its PR and the PR's repo, so its merge base is checked against that
+        repo's main. Kill check 7: restoring `pr if pr_repo == repo else None`
+        fails this."""
         gh = FakeGitHub(HRSE, title="Wire it (harmonic-forge#2600)", files=["tools/hooks/x.py"],
                         labels=["tooling-exception", pre.PRECLOSE_LABEL])
         self.run_hook(gh, receipt_ok=True)
-        self.assertEqual(self.receipt_calls[0].args, (FORGE, "2600", HEAD, None))
+        self.assertEqual(self.receipt_calls[0].args, (FORGE, "2600", HEAD, "9"))
+        self.assertEqual(self.receipt_calls[0].kwargs, {"pr_repo": HRSE})
 
     def test_label_missing_is_refused(self):
         self.gh.labels = ["tooling-exception"]
