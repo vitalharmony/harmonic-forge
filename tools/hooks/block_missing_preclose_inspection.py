@@ -828,13 +828,16 @@ def _base_on_main(path: str, deadline: float, base: str) -> str | None:
                                            f"{CACHE_MAIN_REF}^{{commit}}")
             if not read.returncode and read.stdout.strip():
                 main = read.stdout.strip()
-            if preclose_passes._config_refusal(path) or preclose_passes._ancestry_refusal(path):
+            # The ancestry is checked against the SHA read once here, never the
+            # ref again: a ref that moves between the two reads is not checked.
+            if (main == "unread" or preclose_passes._config_refusal(path)
+                    or preclose_passes._ancestry_refusal(path)):
                 return f"{BASE_NOT_ON_MAIN}:{base}:{main}"
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return FETCH_FAILED
             done = preclose_passes.run_git(path, "merge-base", "--is-ancestor", base,
-                                           CACHE_MAIN_REF, timeout=remaining)
+                                           main, timeout=remaining)
             return None if done.returncode == 0 else f"{BASE_NOT_ON_MAIN}:{base}:{main}"
     except subprocess.TimeoutExpired:
         return FETCH_FAILED
