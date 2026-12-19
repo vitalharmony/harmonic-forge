@@ -1130,14 +1130,23 @@ def _base_text(repo: str, issue: str, via_pr: str, head_sha: str, why: str | Non
     base, _, main = rest.partition(":")
     if kind not in (BASE_NOT_ON_MAIN, BASE_NOT_ON_REMOTE) or not base:
         return None
-    where = ("is not an ancestor of main as fetched" if kind == BASE_NOT_ON_MAIN
-             else "is not on the remote; main as fetched is")
-    return (f"Blocked: PR #{via_pr} for {repo}#{issue}: its reviewed merge base {base[:12]} "
-            f"{where} ({main[:12]}) (harmonic-forge#1757). The pre-close pass was recorded "
+    lead = (f"Blocked: PR #{via_pr} for {repo}#{issue}: its reviewed merge base {base[:12]} "
+            + ("is not an ancestor of main as fetched" if kind == BASE_NOT_ON_MAIN
+               else "is not on the remote; main as fetched is")
+            + f" ({main[:12]}) (harmonic-forge#1757). The pre-close pass was recorded "
             f"against a main the remote does not have, so it covers no change on the real "
-            f"main. No session command re-records head {head_sha[:12]}: --plan reports it "
-            f"covered, and a clean rebase is not a pass. Fetch origin/main so the local ref "
-            f"matches the remote, then stop and ask the operator.")
+            f"main. Fetch origin/main so the local ref matches the remote, then ")
+    if kind == BASE_NOT_ON_MAIN:
+        # The head matched the reviewed change before the base was checked, so
+        # --plan reports it covered and no session command re-records it.
+        return lead + (f"stop and ask the operator: no session command re-records head "
+                       f"{head_sha[:12]} (--plan reports it covered, and a clean rebase is "
+                       f"not a pass).")
+    # The base fetch failed before the change was compared, so this head may
+    # carry new work a pass can cover.
+    return lead + (f"run the pre-close plan at head {head_sha[:12]} "
+                   f"(preclose_check.py --repo {repo} --issue {issue} --plan); if it reports "
+                   f"the head covered, stop and ask the operator.")
 
 
 def _close_block(repo: str, issue: str) -> str | None:
