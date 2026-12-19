@@ -117,8 +117,8 @@ The hook nudges at most once per turn, except for a repeated BATCH key: a
 `repeat_problems` on the final text and blocks on a repeat. Stop feedback is
 an `isMeta` user record that starts no new turn, so an earlier refused text is
 still in the turn; reading it would refuse every corrected text. With no
-`transcript_path`, a FORCE line is refused as unprobed (no probe can be seen). Claude Code
-overrides a ninth consecutive Stop block, so a doubled key is refused for up to
+readable transcript the "never probed" finding is withheld, but a FORCE line is
+refused as unprobed (no probe can be seen). Claude Code overrides a ninth consecutive Stop block, so a doubled key is refused for up to
 eight continuations, after which the turn ends with it. A turn that ends at a
 genuine question (shared `turn_question`) or a truncated transcript scan
 withholds only the "never probed" finding; every other check still runs.
@@ -772,8 +772,8 @@ def decide(payload: dict,
                                  repeats)
         return _with_repeats("block", shape, repeats)
     complete = not question
-    if probes is None and not transcript:
-        complete = False  # harmonic-forge#1983: no file, so no view of the probes
+    if probes is None and not (transcript and os.path.isfile(transcript)):
+        complete = False  # harmonic-forge#1983: no readable file, so no view of the probes
     if probes is None and complete:
         calls, truncated = scan_turn(transcript, drop_background=True, require_result=True)[:2]
         complete = not truncated  # a partial view is not absence

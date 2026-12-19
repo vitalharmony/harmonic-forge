@@ -54,6 +54,12 @@ class FinalText(unittest.TestCase):
         text = ("## YOUR NEXT ACTIONS\n" + FENCE + "operator-commands\nls\n" + FENCE + "\n")
         self.assertEqual(hook.decide({"last_assistant_message": text}), ("allow", ""))
 
+    def test_a_missing_transcript_file_never_claims_a_missing_probe(self) -> None:
+        text = ("## YOUR NEXT ACTIONS\n" + FENCE + "operator-commands\nls\n" + FENCE + "\n")
+        missing = str(self.tmp / "not-written-yet.jsonl")
+        self.assertEqual(hook.decide({"transcript_path": missing,
+                                      "last_assistant_message": text}), ("allow", ""))
+
     def test_an_equal_last_record_is_not_appended_twice(self) -> None:
         path = write_transcript(self.tmp, "first", DOUBLED)
         texts = hook.turn_texts_with_final({"transcript_path": path,
