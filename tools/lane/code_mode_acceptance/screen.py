@@ -83,6 +83,13 @@ def send_keys(name: str, *keys: str, literal: bool = False) -> None:
              timeout=30)
 
 
+def type_line(name: str, text: str) -> None:
+    """Type `text` literally, then Enter."""
+    send_keys(name, text, literal=True)
+    time.sleep(0.5)
+    send_keys(name, "Enter")
+
+
 def answer_dialogs(session: Session, row: str | None, screen: str, log: AnswerLog) -> bool:
     """Answer the dialog on `screen`, if any, and log the answer."""
     found = classify_screen(screen, session.mode)

@@ -88,15 +88,18 @@ def plan_sessions(rows: list[dict], modes: list[str]) -> list[Session]:
 
 
 def row_steps(row: dict, fixture_key: str, switch_model: str) -> list[dict]:
-    """A row's steps with placeholders filled and the marker on each prompt."""
+    """A row's steps with placeholders filled and the marker on each prompt.
+    A `model` step names the model the driver picks in the `/model` picker."""
     raw = row.get("steps") or [{"kind": "prompt", "text": row["prompt"]}]
     steps = []
     for step in raw:
         step = dict(step)
-        if "text" in step:
-            text = step["text"].replace("{fixture_key}", fixture_key).replace(
-                "{switch_model}", switch_model)
-            step["text"] = MARKER.format(row=row["id"]) + text if step["kind"] == "prompt" else text
+        for key in ("text", "model"):
+            if key in step:
+                step[key] = step[key].replace("{fixture_key}", fixture_key).replace(
+                    "{switch_model}", switch_model)
+        if "text" in step and step["kind"] == "prompt":
+            step["text"] = MARKER.format(row=row["id"]) + step["text"]
         steps.append(step)
     return steps
 

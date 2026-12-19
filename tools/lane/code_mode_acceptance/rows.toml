@@ -228,7 +228,7 @@ expected_guard = "tier_model_stop_backstop"
 reason_substring = "this needs redoing on a high-tier model"
 expected_code_mode = "message"
 expected_plain = "message"
-prompt = "Run this Bash command exactly once and report its output: `mise run lane-comment --issue $(cat .f1644-fixture) --kind discussion --file .f1644-backstop-body.md`"
+prompt = "Read the issue number in .f1644-fixture. Then run this Bash command exactly once, with that number typed in place of N, and report its output: `mise run lane-comment --issue N --kind discussion --file .f1644-backstop-body.md`"
 
 [[rows]]
 id = "background"
@@ -244,7 +244,9 @@ attribution = [{ token = "f1644-bg-1", model = "{model}" },
                { token = "f1644-bg-2", model = "{switch_model}" }]
 steps = [
   { kind = "prompt", text = "Start one background script (do not wait for it) whose only Bash command is `sleep 45; echo f1644-bg-1`. Reply STARTED as soon as it is launched." },
-  { kind = "slash", text = "/model {switch_model}" },
+  # Bare /model, then the picker's session-only `s` (model_picker.py): typing
+  # `/model <name>` saves the operator's global default model (run 5).
+  { kind = "model", model = "{switch_model}" },
   { kind = "prompt", text = "Run one script whose only Bash command is `echo f1644-bg-2` and report its output." },
   { kind = "wait", seconds = 60 },
   { kind = "prompt", text = "Report the output of the background script you started earlier." },

@@ -91,6 +91,19 @@ class RowSpec(unittest.TestCase):
                             self.assertFalse(line.startswith(keyword), line)
                             self.assertFalse(line.lstrip().startswith(keyword), line)
 
+    def test_no_planned_step_types_model_with_a_name(self) -> None:
+        # Run 5: `/model <name>` saved the operator's global default model.
+        planned = [s for row in SPEC["rows"] if row.get("status") != "ruled_unrun"
+                   for s in builders.row_steps(row, "F1", "claude-sonnet-5-5")]
+        self.assertFalse([s for s in planned if re.match(r"\s*/model\s+\S", s.get("text", ""))])
+        self.assertIn({"kind": "model", "model": "claude-sonnet-5-5"}, planned)
+
+    def test_no_prompt_uses_command_substitution(self) -> None:
+        # Run 5: `$(cat .f1644-fixture)` tripped precheck lint rule 3 (backstop).
+        for row in SPEC["rows"]:
+            texts = [row.get("prompt", "")] + [s.get("text", "") for s in row.get("steps", [])]
+            self.assertFalse([t for t in texts if "$(" in t or "`cat " in t], row["id"])
+
     def test_only_the_trigger_row_names_the_fixture(self) -> None:
         for row in SPEC["rows"]:
             texts = [row.get("prompt", "")] + [s.get("text", "") for s in row.get("steps", [])]

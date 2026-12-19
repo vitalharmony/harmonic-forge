@@ -34,6 +34,8 @@ Run profile (handoff spec steps 1-4, 6, 8):
 8. Cleanup in `finally` and on SIGTERM/SIGHUP/SIGINT (`cleanup.py`). The run
    directory (transcript pointers, answers, capture) is kept. Dialogs are
    answered with a one-time Yes, logged per row in `<run>/answers.jsonl`.
+Each step's checks (empty input line, the row's prompt record, `/exit`, the
+`~/.claude/settings.json` hash) are in `steps.py`; the model switch in `model_picker.py`.
 
 `--dry-run` prints each session's tmux argv, env, claude argv and settings and
 exits without creating anything. `--cleanup` runs step 8 for a previous run.
@@ -56,6 +58,7 @@ import outcomes  # noqa: E402
 import proc  # noqa: E402
 import screen  # noqa: E402
 import segments  # noqa: E402
+import steps  # noqa: E402
 import table  # noqa: E402
 from builders import (CHECKOUT, DEFAULT_MODEL, DEFAULT_SWITCH_MODEL, Blocked,  # noqa: E402
                       Session, build_argv, build_env, build_settings, build_tmux_argv,
@@ -63,9 +66,6 @@ from builders import (CHECKOUT, DEFAULT_MODEL, DEFAULT_SWITCH_MODEL, Blocked,  #
                       row_steps, run_manifest, transcript_path)
 from cleanup import (Paths, branch_name, cleanup, cleanup_command,  # noqa: E402
                      make_worktrees, reentry_problems)
-
-PROMPT_TIMEOUT = 300
-
 
 class Interrupted(Exception):
     """A signal arrived; cleanup runs in `finally`."""
@@ -83,6 +83,7 @@ class Driver:
         self.manifest: dict = {}
         self.started: list[Session] = []
         self.owns_state = False  # set once the re-entry check passed
+        self.settings_guard = steps.SettingsGuard()  # ~/.claude/settings.json at start
 
     # -- records
     def log_answer(self, session: Session, row: str | None, kind: str, keys: list[str],
@@ -127,17 +128,10 @@ class Driver:
         if session.mode == "code" and "Code Mode (experimental) is on" not in text:
             raise Blocked(f"{session.name}: Code Mode is not on after the opt-in dialog")
 
-    def send_step(self, session: Session, row: dict, step: dict) -> str:
-        if step["kind"] == "wait":
-            time.sleep(float(step["seconds"]))
-            return "waited"
-        screen.send_keys(session.name, step["text"], literal=True)
-        time.sleep(0.5)
-        screen.send_keys(session.name, "Enter")
-        if screen.wait_idle(session, row["id"], PROMPT_TIMEOUT, self.log_answer):
-            return "done"
-        screen.send_keys(session.name, "Escape")
-        return "timeout"
+    def send_step(self, session: Session, row: dict, step: dict, transcript: Path) -> str:
+        """`steps.send_step`: clear and check the input line, type, wait, and
+        confirm the row's prompt record (the run-5 fixes)."""
+        return steps.send_step(session, row, step, self.log_answer, transcript)
 
     def smoke_verdict(self, session: Session) -> str:
         """Spec step 4: deny found, write ran (FAIL), or neither (BLOCKED)."""
@@ -167,8 +161,9 @@ class Driver:
         self.save_manifest()
         self.start(session, tmux)
         fixture_key = f"F{self.args.fixture_issue}"
+        transcript = Path(entry["transcript"])
         for row in session.rows:
-            results = [self.send_step(session, row, step)
+            results = [self.send_step(session, row, step, transcript)
                        for step in row_steps(row, fixture_key, self.args.switch_model)]
             entry.setdefault("row_steps", {})[row["id"]] = results
             self.save_manifest()
@@ -181,11 +176,7 @@ class Driver:
                 if not verdict.startswith("deny"):
                     print(f"f1644: smoke probe: {verdict}; the run stops here", file=sys.stderr)
                     return False
-        screen.send_keys(session.name, "/exit", literal=True)
-        screen.send_keys(session.name, "Enter")
-        deadline = time.time() + 15
-        while time.time() < deadline and proc.session_pids([session.session_id]):
-            time.sleep(0.5)
+        steps.exit_session(session)  # alive after /exit: BLOCKED
         return True
 
     def run(self) -> int:
@@ -208,6 +199,7 @@ class Driver:
         for session in self.sessions:
             if not self.run_session(session, settings, identity[2], forge_root):
                 return 1
+        self.settings_guard.check()
         print(f"f1644: run complete; read it with:  python3 {HERE / 'table.py'} "
               f"--run-dir {self.paths.run_dir}")
         return 0
@@ -232,7 +224,8 @@ class Driver:
             print("tmux argv: " + shlex.join(a if a != settings else "<settings>" for a in tmux))
             for row in session.rows:
                 for step in row_steps(row, f"F{self.args.fixture_issue}", self.args.switch_model):
-                    print(f"  {row['id']}: {step['kind']}: {step.get('text', step.get('seconds'))}")
+                    detail = step.get("text") or step.get("model") or step.get("seconds")
+                    print(f"  {row['id']}: {step['kind']}: {detail}")
         return 0
 
 
@@ -292,6 +285,11 @@ def main(argv: list[str] | None = None) -> int:
             if left:
                 print("f1644: cleanup left: " + "; ".join(left), file=sys.stderr)
                 code = code or 1
+            try:
+                driver.settings_guard.check()
+            except Blocked as exc:
+                print(f"f1644: BLOCKED: {exc}", file=sys.stderr)
+                code = 3
     return code
 
 
