@@ -1227,6 +1227,15 @@ class LaterRefusal(Base):
         self.assertIn("R-0404", reason)
         self.assertFalse(any(m.get("key") == "F1999" for m in owed.markers(SESSION)))
 
+    def test_a_refusal_keeps_the_marker_an_existing_open_entry_owes(self):
+        """Pass 1, survivor 1: an open entry for the key still owes its update."""
+        self.later_keys("F2")
+        self.entry(1, "F2 — handoff posted · waiting on operator", status="pending")
+        self.assertTrue(owed.record("F2", "discussion", session=SESSION))
+        verdict, _ = hold.pretooluse_decide(self.create("F2 — duplicate"))
+        self.assertEqual(verdict, "deny")
+        self.assertTrue(any(m.get("key") == "F2" for m in owed.markers(SESSION)))
+
     def test_a_task_create_naming_an_active_key_is_allowed(self):
         verdict, _ = hold.pretooluse_decide(self.create("F2000 — handoff posted · waiting on nothing"))
         self.assertEqual(verdict, "allow")
@@ -1298,6 +1307,19 @@ class LaterRead(unittest.TestCase):
             self.run_with("open\tLater\n", returncode=1)
         with self.assertRaises(RuntimeError):
             self.run_with(raises=subprocess.TimeoutExpired("gh", hold.LATER_TIMEOUT))
+
+    def test_undecodable_output_fails_open(self):
+        """Pass 1, survivor 2: bytes that are not UTF-8 raise RuntimeError, never
+        UnicodeDecodeError, so the caller allows (AC3)."""
+        real = subprocess.run
+
+        def bad_bytes(argv, **kw):
+            return real([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff\\n')"],
+                        **kw)
+
+        with mock.patch.object(hold.subprocess, "run", side_effect=bad_bytes):
+            with self.assertRaises(RuntimeError):
+                hold.issue_in_later("F1999")
 
     def test_both_reads_fit_under_the_hook_timeout(self):
         self.assertLess(hold.LATER_TIMEOUT + hold.GH_TIMEOUT, 10)

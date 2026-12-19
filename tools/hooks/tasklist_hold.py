@@ -167,7 +167,8 @@ def issue_in_later(key: str) -> bool:
     try:
         done = subprocess.run(["gh", "api", f"repos/{repo}/issues/{number}", "--jq",
                                '.state + "\\t" + (.milestone.title // "")'],
-                              capture_output=True, text=True, timeout=LATER_TIMEOUT)
+                              capture_output=True, text=True, errors="replace",
+                              timeout=LATER_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"reading {repo}#{number}: {exc}") from exc
     line = done.stdout.rstrip("\n")
@@ -182,7 +183,9 @@ def _later_decide(session: str, key: str | None) -> tuple[str, str]:
     """harmonic-forge#2000 (R-0404): refuse an entry that names an open `Later`
     issue. A failed read allows (AC3: the existing hold covers the active case).
     The refusal clears that key's owed marker, or Stop would ask for the entry
-    this refusal forbids."""
+    this refusal forbids, but only when the session holds no open entry for the
+    key: an existing entry still owes its update (pass 1, survivor 1). An
+    unreadable task file keeps the marker."""
     if not key:
         return "allow", ""
     try:
@@ -193,7 +196,8 @@ def _later_decide(session: str, key: str | None) -> tuple[str, str]:
     if not later:
         return "allow", ""
     try:
-        owed.clear(session, key)
+        if not owed.open_entries(owed.read_entries(session), key):
+            owed.clear(session, key)
     except OSError:
         pass
     return "deny", (f"{key} is an open issue in Later: a Later issue never appears as a next "
