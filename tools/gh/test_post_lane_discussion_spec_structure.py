@@ -21,7 +21,7 @@ NONE = {"none": "every case reads the posted artifacts"}
 
 
 def case(n: int, run: str = "python3 -m pytest -q tests/x.py") -> dict:
-    return {"id": f"TC{n}", "run": run}
+    return {"id": f"TC{n}", "run": run, "helpers": []}
 
 
 def block(obj) -> str:
@@ -67,7 +67,7 @@ class AC1Block(Base):
 
     def test_an_indented_or_commented_opener_is_not_a_block(self) -> None:
         body = ("Write tier: R\n<!-- ```lane3-spec -->\n  ```lane3-spec\n"
-                "{\"cases\": [{\"id\": \"TC1\", \"run\": \"x\"}]}\n  ```\n")
+                "{\"cases\": [{\"id\": \"TC1\", \"run\": \"x\", \"helpers\": []}]}\n  ```\n")
         self.refused(body, "no ```lane3-spec")
 
 
@@ -75,13 +75,13 @@ class StrictJson(Base):
     """Final epoch pass 1 (sticky-wicket PATCH): the block's JSON is parsed strictly."""
 
     def test_duplicate_keys_are_refused(self) -> None:
-        self.refused(spec("R", '{"cases": [], "cases": [{"id": "TC1", "run": "x"}]}'), "duplicate key")
-        self.refused(spec("R", '{"cases": [{"id": "TC1", "id": "TC2", "run": "x"}]}'), "duplicate key")
+        self.refused(spec("R", '{"cases": [], "cases": [{"id": "TC1", "run": "x", "helpers": []}]}'), "duplicate key")
+        self.refused(spec("R", '{"cases": [{"id": "TC1", "id": "TC2", "run": "x", "helpers": []}]}'), "duplicate key")
 
     def test_nan_and_infinity_are_refused(self) -> None:
         for const in ("NaN", "Infinity", "-Infinity"):
             with self.subTest(const=const):
-                self.refused(spec("R", '{"cases": [{"id": "TC1", "run": "x"}], "graph": ' + const + '}'),
+                self.refused(spec("R", '{"cases": [{"id": "TC1", "run": "x", "helpers": []}], "graph": ' + const + '}'),
                              "not allowed")
 
     def test_deep_nesting_is_refused_not_a_crash(self) -> None:
@@ -107,12 +107,12 @@ class AC2Cases(Base):
     def test_a_bad_id_is_refused(self) -> None:
         for bad in ("Case 1", "TC1ab", "TC1\n"):
             with self.subTest(bad=bad):
-                self.refused(spec("R", {"cases": [{"id": bad, "run": "x"}]}), "TC<n>")
+                self.refused(spec("R", {"cases": [{"id": bad, "run": "x", "helpers": []}]}), "TC<n>")
 
     def test_a_non_string_id_or_run_is_refused_not_a_crash(self) -> None:
-        for case_ in ({"id": 1, "run": "x"}, {"id": None, "run": "x"}, {"id": "TC1", "run": 2}):
+        for case_ in ({"id": 1, "run": "x", "helpers": []}, {"id": None, "run": "x", "helpers": []}, {"id": "TC1", "run": 2}):
             with self.subTest(case=case_):
-                self.refused(spec("R", {"cases": [case_]}), "both strings")
+                self.refused(spec("R", {"cases": [case_]}), "id and run strings")
 
     def test_an_extra_case_key_is_refused(self) -> None:
         self.refused(spec("R", {"cases": [{"id": "TC1", "run": "x", "note": "y"}]}), "TC1")
@@ -157,7 +157,7 @@ class ExplicitNullGraph(Base):
 
 class LetteredCases(Base):
     def test_a_lettered_case_heading_and_id_post(self) -> None:
-        self.ok(spec("R", {"cases": [case(6), {"id": "TC6a", "run": "x"}]}, prose="### TC6 — a\n### TC6a — b\n"))
+        self.ok(spec("R", {"cases": [case(6), {"id": "TC6a", "run": "x", "helpers": []}]}, prose="### TC6 — a\n### TC6a — b\n"))
 
 
 class AC5TierR(Base):

@@ -1561,12 +1561,12 @@ def footer_live_case_ids(spec_body: str) -> set[str]:
 
 
 def validate_sweep_script_reads(sweep_body: str, spec_body: str) -> None:
-    """harmonic-forge#2007: each testplan file a case's `run` names is read by a
-    `Ran:` line in that case's sweep block (`sweep_script_reads`)."""
+    """harmonic-forge#2007: each helper a case declares in the spec is read by
+    a `Ran:` line in that case's sweep block (`sweep_script_reads`)."""
     import sweep_script_reads  # noqa: PLC0415
-    problems = sweep_script_reads.unread_testplan_files(sweep_body, spec_body, spec_is_tier_p(spec_body))
+    problems = sweep_script_reads.unread_helpers(sweep_body, spec_body, spec_is_tier_p(spec_body))
     if problems:
-        fail("the sweep vouches for a case without reading the Lane 3 file it runs "
+        fail("the sweep vouches for a case without reading the Lane 3 helper it declares "
              "(harmonic-forge#2007):\n  " + "\n  ".join(problems))
 
 

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""A sweep case vouches for the Lane 3 helper files it runs only by reading
-them (harmonic-forge#2007).
+"""A sweep case vouches for the Lane 3 helper files it declares only by
+reading them (harmonic-forge#2007, reforged to Option A).
 
 hrse#3078's sweep approved TC4 with a `Ran:` line that named the case's helper
 script only in an `ls`, and the gate then failed TC4 on a defect the script
-itself carried. So: every token of a case's `run` (in the spec's `lane3-spec`
-block) that names an existing regular file under the testplan root, Lane 3's
-only write root (`block_lane1_status_claims.TESTPLAN_ROOT`), needs a `Ran:`
-line in that case's sweep block whose command gives that exact path, as `run`
-writes it, to a file reader.
+itself carried. Lane 3 declares each case's helper files in the spec's
+`lane3-spec` block (`helpers`, checked at spec post by
+`post_lane_discussion._helper_problems`), and each declared helper needs a
+`Ran:` line in that case's sweep block giving that exact path to a reader.
 
-Every case is checked, live or not: the incident's TC4 was an `ac` case.
-Repo files a case runs (tests, sources) are not covered (operator ruling,
-2026-12-20).
+The helpers are declared, never inferred from `run`: shell-text inference
+could not be made complete (preclose pass 1, sticky-wicket REFORGE,
+issuecomment-7879861975). A spec posted before the field existed carries no
+`helpers` key; its cases need nothing.
 
-Stated limit: this proves the sweep names a reader command for the file, not
-that the command ran (R-0405's call matching records and never refuses) or that
-the file was understood. Good-faith threat model.
+Stated limits: an undeclared helper is not checked; a reader `Ran:` line proves
+a reader was named, not that it ran (R-0405 records, never refuses).
+Good-faith threat model.
 """
 from __future__ import annotations
 
@@ -28,24 +28,16 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
-sys.path.insert(0, str(_HERE.parent / "settings"))
 sys.path.insert(0, str(_HERE.parent / "precheck"))
-
-import roots  # noqa: E402
 
 #: The commands whose run proves a file was read.
 READERS = frozenset({"cat", "sed", "grep", "head", "tail", "nl", "awk"})
 _SEPARATORS = frozenset({"&&", "||", ";", "|"})
 
 
-def testplan_root() -> Path | None:
-    """Lane 3's write root, derived as `block_lane1_status_claims` derives it."""
-    return roots.under_projects("testplan", resolved=True)
-
-
 def _commands(text: str) -> list[list[str]]:
-    """The simple commands of a shell text, split at `&&`, `||`, `;` and `|`.
-    A quoting error raises ValueError."""
+    """The simple commands of a `Ran:` text, split at `&&`, `||`, `;` and
+    `|`. A quoting error raises ValueError."""
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     commands: list[list[str]] = [[]]
@@ -57,42 +49,9 @@ def _commands(text: str) -> list[list[str]]:
     return [c for c in commands if c]
 
 
-def _candidates(token: str) -> list[str]:
-    """The token itself and, for a `NAME=value` token, its value."""
-    out = [token]
-    name, eq, value = token.partition("=")
-    if eq and name and name.replace("_", "a").isalnum() and value:
-        out.append(value)
-    return out
-
-
-def _under(path: str, root: Path) -> bool:
-    try:
-        resolved = Path(os.path.expanduser(path)).resolve()
-    except (OSError, RuntimeError, ValueError):
-        return False
-    try:
-        resolved.relative_to(root)
-    except ValueError:
-        return False
-    return resolved.is_file()
-
-
-def testplan_files(run: str, root: Path) -> list[str]:
-    """Each `run` token (or `NAME=value` value) naming an existing regular file
-    under `root`, as written, in order, once."""
-    found: list[str] = []
-    for command in _commands(run):
-        for token in command:
-            for candidate in _candidates(token):
-                if candidate not in found and _under(candidate, root):
-                    found.append(candidate)
-    return found
-
-
 def reads(command: str, path: str) -> bool:
     """True when a simple command of `command` runs a reader with `path`,
-    exactly as written, as an argument."""
+    exactly as declared, as one of its arguments."""
     try:
         commands = _commands(command)
     except ValueError:
@@ -113,31 +72,22 @@ def _cases(spec_body: str) -> list[dict]:
     return [c for c in cases if isinstance(c, dict)] if isinstance(cases, list) else []
 
 
-def unread_testplan_files(sweep_body: str, spec_body: str, tier_p: bool,
-                          root: Path | None = None) -> list[str]:
-    """One problem line per case and testplan file with no reader `Ran:` line.
-    A spec with no parseable `lane3-spec` block yields none: its structure is
-    refused at spec-post time."""
+def unread_helpers(sweep_body: str, spec_body: str, tier_p: bool) -> list[str]:
+    """One problem line per case and declared helper with no reader `Ran:`
+    line in that case's sweep block. A case with no `helpers` key (a spec
+    posted before harmonic-forge#2007) or no parseable block yields none."""
     from l1_post import _canonical_case_id, sweep_case_blocks  # noqa: PLC0415
     from provenance import RAN  # noqa: PLC0415
-    root = testplan_root() if root is None else root
-    if root is None:
-        return []
     blocks = {_canonical_case_id(case): block
               for case, block in sweep_case_blocks(sweep_body, tier_p).items()}
     problems: list[str] = []
     for case in _cases(spec_body):
-        case_id, run = str(case.get("id", "")), case.get("run")
-        if not isinstance(run, str):
-            continue
-        try:
-            files = testplan_files(run, root)
-        except ValueError:
-            problems.append(f"{case_id}: its run cannot be parsed, so its testplan files cannot be checked")
+        case_id, helpers = str(case.get("id", "")), case.get("helpers", [])
+        if not isinstance(helpers, list):
             continue
         ran = RAN.findall(blocks.get(_canonical_case_id(case_id), ""))
-        for path in files:
+        for path in (h for h in helpers if isinstance(h, str)):
             if not any(reads(command, path) for command in ran):
-                problems.append(f"{case_id}: no Ran: line reads {path} (cat, sed, grep, head, tail, nl "
-                                "or awk with that exact path)")
+                problems.append(f"{case_id}: no Ran: line reads its declared helper {path} (cat, sed, "
+                                "grep, head, tail, nl or awk with that exact path)")
     return problems

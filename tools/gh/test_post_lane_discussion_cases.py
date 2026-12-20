@@ -26,10 +26,10 @@ import verification_report as VR  # noqa: E402
 
 SPEC_TC = ("## Lane 3 Test Spec — H1\n\n**Cases:** 2.\nWrite tier: W\n**Next:** submit for HITL approval.\n"
            "\n### TC1 — a thing.\n\n### TC2 — another.\n"
-           "```lane3-spec\n{\"graph\": {\"none\": \"the fixture reads no graph\"}, \"cases\": [{\"id\": \"TC1\", \"run\": \"true\"}, {\"id\": \"TC2\", \"run\": \"true\"}]}\n```\n")
+           "```lane3-spec\n{\"graph\": {\"none\": \"the fixture reads no graph\"}, \"cases\": [{\"id\": \"TC1\", \"run\": \"true\", \"helpers\": []}, {\"id\": \"TC2\", \"run\": \"true\", \"helpers\": []}]}\n```\n")
 SPEC_NUMBERED = ("## Lane 3 Test Spec — H1\n\n**Cases:** 2.\nWrite tier: W\n**Next:** submit for HITL approval.\n"
            "\n### TC1 — a thing.\n\n### TC2 — another.\n"
-                 "```lane3-spec\n{\"graph\": {\"none\": \"the fixture reads no graph\"}, \"cases\": [{\"id\": \"TC1\", \"run\": \"true\"}, {\"id\": \"TC2\", \"run\": \"true\"}]}\n```\n")
+                 "```lane3-spec\n{\"graph\": {\"none\": \"the fixture reads no graph\"}, \"cases\": [{\"id\": \"TC1\", \"run\": \"true\", \"helpers\": []}, {\"id\": \"TC2\", \"run\": \"true\", \"helpers\": []}]}\n```\n")
 _P_GRAPH = '\"graph\": {\"provision\": \"python3 scripts/graph_fixture.py up\", \"uri\": \"bolt://localhost:7699\"}'
 
 

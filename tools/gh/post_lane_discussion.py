@@ -65,7 +65,43 @@ _EXACT_TC_HEAD = re.compile(r"(?m)^###[ \t]+(TC\d+[a-z]?)\b")
 #: (2026-11-13 ruling).
 _GRAPH_URI = re.compile(r"(?i)\b(?:bolt|neo4j)(?:\+ssc|\+s)?://\S+")
 _TOP_KEYS = {"graph", "cases"}
-_CASE_KEYS = {"id", "run"}
+_CASE_KEYS = {"id", "run", "helpers"}
+
+
+def _testplan_root() -> Path | None:
+    """Lane 3's write root, derived as `block_lane1_status_claims` derives it."""
+    settings = str(_FORGE_ROOT / "tools" / "settings")
+    if settings not in sys.path:
+        sys.path.insert(0, settings)
+    import roots  # noqa: PLC0415
+    return roots.under_projects("testplan", resolved=True)
+
+
+def _helper_problems(label: str, helpers: object) -> list[str]:
+    """harmonic-forge#2007: each declared helper is an absolute path naming an
+    existing regular file under the testplan root, so the sweep can be held to
+    reading it. The root is looked up only when a helper is declared."""
+    if not isinstance(helpers, list) or not all(isinstance(h, str) for h in helpers):
+        return [f"{label}: `helpers` must be a list of path strings"]
+    if not helpers:
+        return []
+    root = _testplan_root()
+    if root is None:
+        return [f"{label}: the testplan root cannot be resolved, so its helpers cannot be checked"]
+    problems = []
+    for helper in helpers:
+        if not os.path.isabs(helper):
+            problems.append(f"{label}: helper {helper!r} is not an absolute path")
+            continue
+        try:
+            resolved = Path(helper).resolve()
+            resolved.relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            problems.append(f"{label}: helper {helper} is not under {root}")
+            continue
+        if not resolved.is_file():
+            problems.append(f"{label}: helper {helper} is not an existing regular file")
+    return problems
 
 
 def _spec_block(body: str) -> tuple[str | None, str | None]:
@@ -127,15 +163,19 @@ def spec_structure_problems(body: str) -> list[str]:
     cases = spec.get("cases")
     ids: list[str] = []
     if not isinstance(cases, list) or not cases:
-        problems.append("`cases` must be a non-empty list of {\"id\": \"TC<n>\", \"run\": \"<command>\"}")
+        problems.append("`cases` must be a non-empty list of {\"id\": \"TC<n>\", \"run\": \"<command>\", "
+                        "\"helpers\": [<absolute testplan paths>]}")
         cases = []
     for index, case in enumerate(cases, 1):
         label = case.get("id") if isinstance(case, dict) and isinstance(case.get("id"), str) \
             else f"case {index}"
         if not isinstance(case, dict) or set(case) != _CASE_KEYS \
                 or not isinstance(case["id"], str) or not isinstance(case["run"], str):
-            problems.append(f"{label}: a case is exactly {{\"id\": \"TC<n>\", \"run\": \"<command>\"}}, both strings")
+            problems.append(f"{label}: a case is exactly {{\"id\": \"TC<n>\", \"run\": \"<command>\", "
+                            "\"helpers\": [<absolute testplan paths>]}, id and run strings; add "
+                            "\"helpers\": [] when the case runs no testplan file (harmonic-forge#2007)")
             continue
+        problems.extend(_helper_problems(label, case["helpers"]))
         if not _CASE_ID.fullmatch(case["id"]):
             problems.append(f"{label}: the id must read TC<n>")
         if not _nonblank(case["run"]):

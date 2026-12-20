@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""harmonic-forge#2007: a sweep case reads the Lane 3 testplan files its run names."""
+"""harmonic-forge#2007 (Option A): Lane 3 declares each case's helper files in
+the spec, the spec post checks them, and the sweep must read each one."""
 import json
 import os
 import sys
@@ -11,18 +12,26 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import l1_post  # noqa: E402
+import post_lane_discussion as P  # noqa: E402
 import sweep_script_reads as ssr  # noqa: E402
 
 
-def spec(*cases):
-    block = json.dumps({"cases": [{"id": i, "run": r} for i, r in cases]})
-    return f"## Lane 3 Test Spec\n\n```lane3-spec\n{block}\n```\n"
+def spec(*cases, footer=""):
+    block = json.dumps({"cases": [dict(c) for c in cases]})
+    return f"## Lane 3 Test Spec\n\n```lane3-spec\n{block}\n```\n{footer}"
+
+
+def case(cid, helpers=None, run="true"):
+    out = {"id": cid, "run": run}
+    if helpers is not None:
+        out["helpers"] = helpers
+    return out
 
 
 def sweep(*entries):
     lines = ["## Gate-Readiness Sweep — F1", ""]
-    for n, (case, ran) in enumerate(entries, 1):
-        lines.append(f"{n}. {case} — ready: x.")
+    for n, (cid, ran) in enumerate(entries, 1):
+        lines.append(f"{n}. {cid} — ready: x.")
         lines.append(f"   Ran: `{ran}`")
     return "\n".join(lines) + "\n"
 
@@ -30,117 +39,143 @@ def sweep(*entries):
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name).resolve()
-        (self.root / "h1").mkdir()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve() / "testplan"
+        (self.root / "h1").mkdir(parents=True)
         self.script = self.root / "h1" / "check.py"
         self.script.write_text("print(1)\n")
         self.js = self.root / "h1" / "render.js"
         self.js.write_text("1\n")
-        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(P, "_testplan_root", return_value=self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def problems(self, spec_body, sweep_body):
-        return ssr.unread_testplan_files(sweep_body, spec_body, False, root=self.root)
+    def helper_problems(self, helpers):
+        return P._helper_problems("TC1", helpers)
+
+    def sweep_problems(self, spec_body, sweep_body):
+        return ssr.unread_helpers(sweep_body, spec_body, False)
 
 
-class IncidentTests(Base):
+class SpecSideTests(Base):
+    def test_case_without_helpers_is_refused(self):
+        body = spec(case("TC1"))
+        problems = P.spec_structure_problems(body)
+        self.assertTrue(any('"helpers": []' in p for p in problems), problems)
+
+    def test_empty_helpers_is_accepted(self):
+        self.assertEqual(self.helper_problems([]), [])
+
+    def test_empty_helpers_needs_no_root(self):
+        with mock.patch.object(P, "_testplan_root", return_value=None):
+            self.assertEqual(self.helper_problems([]), [])
+            self.assertEqual(len(self.helper_problems([str(self.script)])), 1)
+
+    def test_helpers_must_be_a_list_of_strings(self):
+        for bad in ("x", [1], None, {"a": 1}):
+            with self.subTest(bad=bad):
+                self.assertIn("list of path strings", self.helper_problems(bad)[0])
+
+    def test_existing_helper_is_accepted(self):
+        self.assertEqual(self.helper_problems([str(self.script), str(self.js)]), [])
+
+    def test_relative_helper_is_refused(self):
+        self.assertIn("not an absolute path", self.helper_problems(["h1/check.py"])[0])
+        self.assertIn("not an absolute path", self.helper_problems(["~/x/check.py"])[0])
+
+    def test_missing_or_directory_helper_is_refused(self):
+        for path in (self.root / "h1" / "gone.py", self.root / "h1"):
+            with self.subTest(path=path):
+                self.assertIn("not an existing regular file", self.helper_problems([str(path)])[0])
+
+    def test_helper_outside_root_is_refused(self):
+        outside = Path(self.tmp.name).resolve() / "outside.py"
+        outside.write_text("x\n")
+        link = self.root / "h1" / "link.py"
+        link.symlink_to(outside)
+        for path in (str(outside), f"{self.root}/h1/../../outside.py", str(link)):
+            with self.subTest(path=path):
+                self.assertIn("is not under", self.helper_problems([path])[0])
+
+    def test_problems_name_the_case(self):
+        body = spec(case("TC4", ["h1/check.py"]))
+        self.assertTrue(any(p.startswith("TC4:") for p in P.spec_structure_problems(body)))
+
+
+class SweepSideTests(Base):
     def test_incident_ls_is_refused(self):
         p = str(self.script)
-        out = self.problems(spec(("TC4", f"python3 {p}")), sweep(("TC4", f"cd /x && ls {p} y.json")))
+        out = self.sweep_problems(spec(case("TC4", [p], f"python3 {p}")),
+                                  sweep(("TC4", f"cd /x && ls {p} y.json")))
         self.assertEqual(len(out), 1)
         self.assertIn("TC4", out[0])
         self.assertIn(p, out[0])
+
+    def test_run_shape_does_not_matter(self):
+        run = f"PLAYWRIGHT_BROWSERS_PATH=/opt/b node {self.js}"
+        out = self.sweep_problems(spec(case("TC7", [str(self.js)], run)), sweep(("TC7", "true")))
+        self.assertEqual(len(out), 1)
+        out = self.sweep_problems(spec(case("TC7", [str(self.js)], "cd /x && bash -c 'node r.js'")),
+                                  sweep(("TC7", "true")))
+        self.assertEqual(len(out), 1)
 
     def test_ls_of_the_path_is_not_a_read(self):
         self.assertFalse(ssr.reads(f"ls {self.script}", str(self.script)))
         self.assertTrue(ssr.reads(f"cat {self.script}", str(self.script)))
 
-    def test_env_prefixed_node_script_is_refused(self):
-        run = f"PLAYWRIGHT_BROWSERS_PATH=/opt/b node {self.js} /out"
-        out = self.problems(spec(("TC7", run)), sweep(("TC7", "ls /out")))
-        self.assertEqual(len(out), 1)
-        self.assertIn(str(self.js), out[0])
+    def test_orig_suffix_is_not_a_read(self):
+        p = str(self.script)
+        self.assertFalse(ssr.reads(f"cat {p}.orig", p))
+        self.assertEqual(len(self.sweep_problems(spec(case("TC1", [p])), sweep(("TC1", f"cat {p}.orig")))), 1)
 
-    def test_env_value_naming_a_testplan_file_is_found(self):
-        self.assertEqual(ssr.testplan_files(f"CFG={self.script} make x", self.root), [str(self.script)])
-
-
-class ReadTests(Base):
     def test_each_reader_form_is_accepted(self):
         p = str(self.script)
         for ran in (f"cat {p}", f"sed -n 1,80p {p}", f"grep -n x {p}", f"cd /y && nl {p}",
                     f"head -50 {p}", f"awk 1 {p}", f"/usr/bin/tail {p}"):
             with self.subTest(ran=ran):
-                self.assertEqual(self.problems(spec(("TC1", f"python3 {p}")), sweep(("TC1", ran))), [])
-
-    def test_relative_path_is_refused(self):
-        p = str(self.script)
-        out = self.problems(spec(("TC1", f"python3 {p}")), sweep(("TC1", "cd /x && cat h1/check.py")))
-        self.assertEqual(len(out), 1)
-
-    def test_tilde_path_is_matched_as_written(self):
-        home = str(self.root.parent)
-        with mock.patch.dict(os.environ, {"HOME": home}):
-            tilde = "~/" + str(self.script.relative_to(home))
-            self.assertEqual(self.problems(spec(("TC1", f"bash {tilde}")), sweep(("TC1", f"cat {tilde}"))), [])
-            self.assertEqual(len(self.problems(spec(("TC1", f"bash {tilde}")),
-                                               sweep(("TC1", f"cat {self.script}")))), 1)
+                self.assertEqual(self.sweep_problems(spec(case("TC1", [p])), sweep(("TC1", ran))), [])
 
     def test_a_read_in_another_case_does_not_count(self):
         p = str(self.script)
-        out = self.problems(spec(("TC1", f"python3 {p}"), ("TC2", "true")),
-                            sweep(("TC1", "true"), ("TC2", f"cat {p}")))
+        out = self.sweep_problems(spec(case("TC1", [p]), case("TC2", [])),
+                                  sweep(("TC1", "true"), ("TC2", f"cat {p}")))
         self.assertEqual(len(out), 1)
         self.assertIn("TC1", out[0])
+
+    def test_every_declared_helper_needs_its_own_read(self):
+        p, j = str(self.script), str(self.js)
+        out = self.sweep_problems(spec(case("TC1", [p, j])), sweep(("TC1", f"cat {p}")))
+        self.assertEqual(len(out), 1)
+        self.assertIn(j, out[0])
+
+    def test_empty_helpers_needs_nothing(self):
+        self.assertEqual(self.sweep_problems(spec(case("TC1", [])), sweep(("TC1", "true"))), [])
+
+    def test_old_spec_without_helpers_needs_nothing(self):
+        self.assertEqual(self.sweep_problems(spec(case("TC1", run=f"python3 {self.script}")),
+                                             sweep(("TC1", "true"))), [])
 
     def test_carried_forward_case_is_refused(self):
         p = str(self.script)
         body = ("## Gate-Readiness Sweep — F1\n\n1. TC1 — ready: carried forward, not re-run: "
                 "issuecomment-1234567\n")
-        self.assertEqual(len(self.problems(spec(("TC1", f"python3 {p}")), body)), 1)
-
-
-class ScopeTests(Base):
-    def test_repo_file_needs_nothing(self):
-        outside = tempfile.NamedTemporaryFile(suffix=".py", delete=False)
-        self.addCleanup(os.unlink, outside.name)
-        run = f"python3 -m pytest {outside.name}"
-        self.assertEqual(self.problems(spec(("TC1", run)), sweep(("TC1", "true"))), [])
-
-    def test_missing_file_under_root_needs_nothing(self):
-        run = f"python3 {self.root}/h1/gone.py"
-        self.assertEqual(self.problems(spec(("TC1", run)), sweep(("TC1", "true"))), [])
-
-    def test_directory_under_root_needs_nothing(self):
-        self.assertEqual(ssr.testplan_files(f"ls {self.root}/h1", self.root), [])
-
-    def test_unparseable_run_is_refused(self):
-        out = self.problems(spec(("TC1", "python3 'unclosed")), sweep(("TC1", "true")))
-        self.assertEqual(len(out), 1)
-        self.assertIn("cannot be parsed", out[0])
+        self.assertEqual(len(self.sweep_problems(spec(case("TC1", [p])), body)), 1)
 
     def test_no_block_yields_nothing(self):
-        self.assertEqual(self.problems("## Lane 3 Test Spec\n\nno block\n", sweep(("TC1", "true"))), [])
-
-    def test_every_case_is_checked_whatever_its_class(self):
-        # The incident's TC4 was an `ac` case, so a class filter would miss it.
-        p = str(self.script)
-        body = spec(("TC4", f"python3 {p}")) + "\n<!-- l1-post v1; kind=spec; classes=4:ac -->\n"
-        self.assertEqual(len(self.problems(body, sweep(("TC4", f"ls {p}")))), 1)
+        self.assertEqual(self.sweep_problems("## Lane 3 Test Spec\n\nno block\n", sweep(("TC1", "true"))), [])
 
 
 class CallSiteTests(Base):
     def test_validator_fails_naming_the_case(self):
         p = str(self.script)
-        with mock.patch.object(ssr, "testplan_root", return_value=self.root):
-            with self.assertRaises(SystemExit) as caught:
-                l1_post.validate_sweep_script_reads(sweep(("TC4", f"ls {p}")), spec(("TC4", f"python3 {p}")))
+        with self.assertRaises(SystemExit) as caught:
+            l1_post.validate_sweep_script_reads(sweep(("TC4", f"ls {p}")), spec(case("TC4", [p])))
         self.assertIn("TC4", str(caught.exception))
         self.assertIn("harmonic-forge#2007", str(caught.exception))
 
     def test_validator_passes_a_read(self):
         p = str(self.script)
-        with mock.patch.object(ssr, "testplan_root", return_value=self.root):
-            l1_post.validate_sweep_script_reads(sweep(("TC4", f"cat {p}")), spec(("TC4", f"python3 {p}")))
+        l1_post.validate_sweep_script_reads(sweep(("TC4", f"cat {p}")), spec(case("TC4", [p])))
 
 
 if __name__ == "__main__":
