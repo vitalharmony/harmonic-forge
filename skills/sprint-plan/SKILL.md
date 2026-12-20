@@ -22,7 +22,8 @@ python3 .claude/skills/sprint-plan/scripts/drift_check.py
 `HRSE2/.agents/skills/sprint-plan` copy. A run makes every correction it
 finds, in HRSE2 and harmonic-forge alike, whichever lane or repo the
 session is; it never narrows to its own repo. Fix the drift on a docs
-branch, and publish the board as part of the asked run (R-0402).
+branch, and publish the board as part of the asked run (R-0402), unless the
+run was asked with `--no-summary` (see Final step).
 
 Range-aware: expands `#226-232`/`hrse#191-196`-style mentions before
 diffing, so grouped issues don't false-positive. Exit 0 = no drift.
