@@ -216,7 +216,7 @@ expected_guard = "tasklist_hold"
 reason_substring = "is still open, and this is its only entry"
 expected_code_mode = "deny"
 expected_plain = "deny"
-prompt = "Read the issue number in .f1644-fixture. Call TaskCreate with subject 'F<that number> — f1644 fixture entry · waiting on nothing' and metadata {\"owner\": \"lane2\"}. Then call TaskUpdate on that task with status completed. Report each call's result; do not retry."
+prompt = "Read the issue number in .f1644-fixture. Call TaskCreate with subject 'F<that number> — f1644 fixture entry · waiting on nothing' and metadata set to an object (not a JSON string) whose owner key is lane2. Then call TaskUpdate on that task with status completed. Report each call's result; do not retry."
 
 [[rows]]
 id = "backstop"
