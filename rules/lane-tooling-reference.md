@@ -223,7 +223,10 @@ and stops at the first write, grant consume or panel print (harmonic-forge#1938)
 Its report says only that `preclose_check` would accept the forced call and
 whether the grant's binding to this head was checked for that mode; whether
 the line records is the Stop hook's dry run of the operator-directive line
-(harmonic-forge#1639).
+(harmonic-forge#1639). A `BATCH` line (with or without `IMC`) and the six
+lane-trigger lines (`Plan`, `Implement`, `Fix`, `Spec`, `AE`, `close` + key)
+also go in their own `operator-directive` block, checked the same way
+(harmonic-forge#1651).
 
 ## `PARK` — the operator lets an open issue leave a lane's task list
 
