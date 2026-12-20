@@ -304,6 +304,10 @@ class Screens(unittest.TestCase):
         self.assertEqual(screen.classify_screen(self.BASH, "code")[0], "permission")
         self.assertEqual(screen.classify_screen(self.COUNTDOWN, "code")[0], "countdown")
         self.assertEqual(screen.classify_screen(self.ASK, "code")[0], "repl")
+        # An answered REPL dialog still in the scrollback never labels the
+        # Bash dialog below it.
+        self.assertEqual(screen.classify_screen(self.ASK + "\n" + self.BASH, "code")[0],
+                         "permission")
 
     def test_idle_screen_is_no_dialog(self) -> None:
         self.assertIsNone(screen.classify_screen("❯ \n? for shortcuts", "code"))
