@@ -534,7 +534,7 @@ count = 1
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "file = \"rules/universal-lane1.md\""
-count = 52
+count = 53
 
 [[finding]]
 rule = "gh-slot"
@@ -546,6 +546,12 @@ count = 1
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "statement = \"Each repo has a dedicated git worktree per lane; Lane 2 always operates in <repo>-lane2/, Lane 3 in <repo>-lane3/, Lane 1 and the operator in the main checkout. A lane whose worktree does not exist stops and asks rather than falling back.\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/rules/registry.toml"
+text = "statement = \"A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical sprint-plan drift_check through HRSE2's .claude/skills link, never the vendored .agents copy, fixes the drift on a docs branch, and publishes the board as the skill's final step directs (R-0402), unless the operator asked for --no-summary.\""
 count = 1
 
 [[finding]]
