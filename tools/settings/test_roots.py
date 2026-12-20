@@ -390,6 +390,10 @@ CONSUMERS = (
               (_REGISTRY, "# registry_add_dirs <agent:lane> -- harmonic-forge#1529: the slot's "
                           "add-dirs as"),
               (_REGISTRY, "registry_add_dirs() {"))),
+    Consumer("post_lane_discussion testplan helper root (harmonic-forge#2007)",
+             "post_lane_discussion._testplan_root", "test_row_post_lane_testplan_root",
+             (("tools/gh/post_lane_discussion.py",
+               'return roots.under_projects("testplan", resolved=True)'),)),
     Consumer("queue_resume_args.sh", "queue_resume_args.sh", "test_queue_resume_args_expands_and_refuses",
              (("tools/lane/queue_resume_args.sh",
                "mapfile -d '' -t add_dirs < <(rc=0; registry_add_dirs \"codex:$lane\" || rc=$?; "
@@ -407,6 +411,7 @@ ROW_PROBES = {
     "test_row_lane1_rebase": "lane1_rebase",
     "test_row_launcher_codex3": "capture_cell(LANE",
     "test_queue_resume_args_expands_and_refuses": "queue_resume_args.sh",
+    "test_row_post_lane_testplan_root": "_testplan_root",
 }
 CALL_SITE_RE = r"roots\.(under_projects|projects_root_or_none)|registry_add_dirs"
 
@@ -505,6 +510,16 @@ class TC8ConsumerTable(RootsCase):
             proc = self.py(f"import worktree_issue as w; print(w.is_impl_worktree({path!r}))")
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(proc.stdout.strip(), "True" if state == "set" else "False")
+
+    def test_row_post_lane_testplan_root(self) -> None:
+        code = (f"import sys; sys.path.insert(0, {str(TOOLS / 'gh')!r})\n"
+                "import post_lane_discussion as p\n"
+                "print(p._testplan_root())\n")
+        for state in self.states():
+            proc = self.py(code)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            want = str((self.root / "testplan").resolve()) if state == "set" else "None"
+            self.assertEqual(proc.stdout.strip(), want, proc.stderr)
 
     def test_row_stale_worktrees_default_root(self) -> None:
         code = ("import stale_worktrees as s\n"
