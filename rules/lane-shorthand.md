@@ -336,6 +336,9 @@ scan is answered by asking the operator for a SCAN line; the
 `gh_scan_override` touch file stays the emergency fallback.
 
 Mechanism: `rules/lane-tooling-reference.md` § `SCAN`, returned when you type the line.
+
+Ask with the exact SCAN line, one per repo, each in its own block, then
+finish the lookup under the grant; a local workaround never replaces it.
 <!-- /R-0479 -->
 
 ## `UI` — the operator's approval of a rendered-UI change

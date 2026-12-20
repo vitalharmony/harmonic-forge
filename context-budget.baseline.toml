@@ -362,9 +362,11 @@ The operator types RESUME as the first prompt after /clear, before any file is c
 [[increase]]
 date = "2026-12-20"
 files = [".claude/rules/lane-shorthand.md"]
-bytes = 1117
+bytes = 1263
 why = """
-Cumulative since the last baseline: 1084 (entry above) plus harmonic-forge#2008 (33): the two
+Cumulative since the last baseline: 1084 (entry above) plus harmonic-forge#2008 (179): the two
 `<!-- R-0479 -->` marker lines around the existing SCAN Meaning paragraph, wording unchanged, so the
-memory fold's pointer has a rule to name. Markers are the drift check's grammar and sit on their own lines.
+memory fold's pointer has a rule to name, and one how-to-apply sentence inside that block (the
+preclose PATCH: the exact SCAN line, one per repo, then finish the lookup under the grant). Markers
+are the drift check's grammar and sit on their own lines.
 """

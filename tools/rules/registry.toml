@@ -3299,14 +3299,14 @@ hooks = []
 id = "R-0479"
 file = "rules/lane-shorthand.md"
 anchor = "scan-the-operator-allows-one-bounded-gh-scan"
-statement = "A SCAN line lets tools/gh/bounded_scan.py, the only sanctioned scan route, scan that repo and scope for two hours; a refused gh scan is answered by asking the operator for a SCAN line, and the gh_scan_override touch file stays the emergency fallback."
-text_sha = "92a4dd796b675fb5"
+statement = "A SCAN line lets tools/gh/bounded_scan.py, the only sanctioned scan route, scan that repo and scope for two hours; a refused gh scan is answered by asking the operator for a SCAN line, and the gh_scan_override touch file stays the emergency fallback; the session asks with the exact SCAN line, one per repo in its own block, then finishes the lookup under the grant, never replacing it with a local workaround."
+text_sha = "71906bc11e4ca551"
 hooks = []
 
 [[rule]]
 id = "R-0480"
 file = "rules/universal-lane1.md"
 anchor = "post-merge-deploy"
-statement = "A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo."
-text_sha = "ed5112ff875c1d5c"
+statement = "A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical sprint-plan drift_check through HRSE2's .claude/skills link, never the vendored .agents copy, and fixes the drift on a docs branch and publishes the board as part of that asked run (R-0402)."
+text_sha = "267f24f140b154f2"
 hooks = []

@@ -295,7 +295,7 @@ After a clean Lane 1 review of an `L2D`, Lane 1 rebases if needed (a conflict-fr
 `/sprint-plan`, `milestone_summary`, `drift_check` and `publish` run only when the operator asks in that message. No protocol step requires them.
 <!-- /R-0402 -->
 <!-- R-0480 -->
-A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo.
+A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical `skills/sprint-plan/scripts/drift_check.py` (HRSE2's `.claude/skills/sprint-plan` link), never the vendored `HRSE2/.agents/skills/sprint-plan` copy, and fixes the drift on a docs branch and publishes the board as part of that asked run (R-0402).
 <!-- /R-0480 -->
 
 Lane 1 never opens a worktree by hand to post from: HRSE2's posting tasks
