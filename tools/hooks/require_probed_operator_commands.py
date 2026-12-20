@@ -175,10 +175,12 @@ _DIRECTIVE_WORDS = ("force", "park", "scan", "ui", "batch", "imc",
                     *(w.lower() for w in TRIGGER_WORDS))
 #: harmonic-forge#1651 epoch-2 sticky-wicket: a directive word as the leading
 #: word in any case, punctuation after it included (`BATCH: F1639`), but not a
-#: word continued by anything but whitespace, a colon or the end of the line
-#: (`fix-perms.sh` and `BATCH=F1639 printf hi` are shell lines, post-verdict).
+#: word followed by whitespace or the end of the line, never by punctuation:
+#: `BATCH=F1639 printf hi` and `BATCH:tools/report F1639` are shell lines
+#: (post-verdict checks 1 and 2; R-0381 deleted the colon allowance). A
+#: punctuated directive in the commands block fails closed, as a shell line.
 _DIRECTIVE_WORD_RE = re.compile(
-    rf"\s*(?:{'|'.join(_DIRECTIVE_WORDS)})(?=[\s:]|$)", re.IGNORECASE)
+    rf"\s*(?:{'|'.join(_DIRECTIVE_WORDS)})(?=\s|$)", re.IGNORECASE)
 _DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/BATCH/IMC or lane-trigger line needs no probe here "
                    "only when the prompt hook accepts it as written, otherwise it goes in its "
                    "own `operator-directive` block")

@@ -797,6 +797,8 @@ class BatchAndTriggerDirectives(DirectiveStores):
         self.assertNotIn("written", answer.receipt)
         self.assertEqual(len(answer.refused), 1)
         self.assertIn(answer.refused[0], answer.receipt)
+        # The Stop hook relays that note verbatim, never a rewrite of it.
+        self.assertIn(answer.refused[0], reason)
         self.refused("BATCH F1639 imc F1651", "`imc` must be uppercase IMC")
 
     def test_a_force_reason_mentioning_imc_draws_no_imc_answer(self):
@@ -852,15 +854,12 @@ class BatchAndTriggerDirectives(DirectiveStores):
             with self.subTest(line=line):
                 self.refused(line, "IMC needs BATCH first on the same line")
 
-    def test_a_punctuated_keyword_in_operator_commands_keeps_its_exemption(self):
-        """Epoch-2 pass 2 survivor 4: `BATCH: F1639` reads as the dispatch reads
-        it; `fix-perms.sh` stays a shell line."""
-        self.assertEqual(self.decide(with_actions(commands="BATCH: F1639")), ("allow", ""))
-        verdict, reason = self.decide(with_actions(commands="IMC: F1639"))
-        self.assertEqual(verdict, "block")
-        self.assertIn("IMC needs BATCH first", reason)
-        self.assertIn("own `operator-directive` block", reason)
-        for shell in ("fix-perms.sh", "BATCH=F1639 printf hello", "imc.py F1639", "close_all"):
+    def test_a_punctuated_keyword_in_operator_commands_is_a_shell_line(self):
+        """Post-verdict checks 1 and 2 (R-0381 deletion): only whitespace or the
+        line end after a directive word exempts a commands-block line, so every
+        punctuated spelling fails closed as an unprobed shell line."""
+        for shell in ("BATCH: F1639", "IMC: F1639", "BATCH:tools/report F1639",
+                      "fix-perms.sh", "BATCH=F1639 printf hello", "imc.py F1639", "close_all"):
             with self.subTest(shell=shell):
                 self.assertIs(hook._DIRECTIVE_WORD_RE.match(shell), None)
                 verdict, reason = self.decide(with_actions(commands=shell))
