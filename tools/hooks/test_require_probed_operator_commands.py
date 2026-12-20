@@ -756,20 +756,53 @@ class BatchAndTriggerDirectives(DirectiveStores):
             self.assertEqual(self.decide(with_actions(directive("BATCH F1639"))),
                              ("allow", ""))
 
-    def test_a_line_batch_keys_reads_as_empty_is_refused(self):
-        """AC2 (kill check 3)."""
-        for line in ("BATCH Z1", "batch F1639", "Batch F1639", "BATCH IMC", "BATCH"):
+    def test_a_line_no_batch_or_imc_authorizer_answers_gets_the_generic_refusal(self):
+        """Reforge: the prompt hook gives these no receipt, so the dispatch's own
+        refusal naming every kind is the answer."""
+        for line in ("BATCH Z1", "batch F1639", "Batch F1639", "BATCH"):
             with self.subTest(line=line):
-                self.refused(line, "not a BATCH line the prompt hook would read")
+                self.refused(line, hook.DIRECTIVE_KINDS)
 
     def test_imc_without_batch_is_imcs_own_refusal(self):
-        """AC2 (kill check 4)."""
-        self.refused("IMC F1639", "IMC needs BATCH first")
+        """AC2 (reforge kill check 3; pass-1 survivor S2)."""
+        for line in ("IMC F1639", "BATCH IMC Z1", "BATCH IMC"):
+            with self.subTest(line=line):
+                self.refused(line, "IMC needs BATCH first")
+
+    def test_a_provenance_refusal_is_batchs_own_receipt(self):
+        """AC2 (reforge kill check 2; pass-1 survivor S1)."""
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}):
+            verdict, reason = self.decide(with_actions(directive("BATCH F1639")))
+        self.assertEqual(verdict, "block")
+        self.assertIn("BATCH REFUSED for F1639", reason)
+        self.assertIn("CLAUDE_CODE_ENTRYPOINT", reason)
+
+    def test_an_unreadable_projects_toml_is_batchs_own_receipt(self):
+        """AC2 (reforge kill check 5b)."""
+        with mock.patch.object(batch_auth, "REPO_PREFIXES", {}):
+            self.refused("BATCH F1639", "projects.toml could not be read")
 
     def test_every_imc_key_must_be_recordable(self):
-        """AC3 (kill check 5): the dry run says ok when any key would record."""
-        self.refused("BATCH IMC F1639 K5", "IMC would not record K5")
+        """AC2/AC3 (reforge kill checks 5, 5a): IMC's own per-key receipt, verbatim."""
+        with mock.patch.dict(os.environ, {"LANE": "1"}):
+            verdict, reason = self.decide(with_actions(directive("BATCH IMC F1639 K5")))
+        self.assertEqual(verdict, "block")
+        self.assertIn("IMC REFUSED for K5", reason)
+        self.assertIn("cross-account", reason)
         self.refused("BATCH F1639 imc F1651", "`imc` must be uppercase IMC")
+
+    def test_a_force_reason_mentioning_imc_draws_no_imc_answer(self):
+        """Reforge kill check 4: the `batch`/`imc` first-word guard."""
+        self.assertEqual(self.decide(with_actions(directive("FORCE F1166: IMC stop ruled"))),
+                         ("allow", ""))
+
+    def test_authorize_batch_dry_run_writes_nothing(self):
+        """AC1 (reforge kill check 1): the dry run stops before `top_up`."""
+        answer = shorthand.authorize_batch("BATCH F1639", session_id=SESSION, dry_run=True)
+        self.assertIs(answer.ok, True)
+        self.assertIn("would authorize F1639", answer.receipt)
+        self.assertIsNone(shorthand.authorize_batch("no batch here", dry_run=True))
+        self.assertEqual(self.files(), [])
 
     def test_trigger_lines_are_the_whole_line_only(self):
         """AC3 (kill checks 6, 7, 8)."""

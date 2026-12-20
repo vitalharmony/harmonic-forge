@@ -641,7 +641,8 @@ def batch_keys(prompt: str) -> list[str]:
 
 
 def authorize_batch(prompt: str, state_path: Path | None = None,
-                    session_id: str | None = None) -> str:
+                    session_id: str | None = None,
+                    dry_run: bool = False) -> "str | DryRun | None":
     """Create the authorization a BATCH message asks for (harmonic-forge#502).
 
     **This is the half that never existed.** Typing `BATCH F495,F497` had no
@@ -672,7 +673,17 @@ def authorize_batch(prompt: str, state_path: Path | None = None,
     in this path anyone reads. A refusal that says which keys it declined and
     why is also what makes the next occurrence a report rather than a
     discovery.
+
+    `dry_run=True` (harmonic-forge#1651, as #1775 for IMC) runs the scan and
+    provenance checks, then stops before `top_up`; it returns a `DryRun`, or
+    None when the prompt carries no BATCH line.
     """
+    result = _authorize_batch(prompt, state_path, session_id, dry_run)
+    return _dry(result) if dry_run else result
+
+
+def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | None,
+                     dry_run: bool) -> "str | DryRun":
     scan = _scan_batch(prompt)
     if scan is None:
         if _valid_prefixes() or not any(_BATCH_RE.match(text) for _, text in directive_lines(prompt)):
@@ -686,6 +697,8 @@ def authorize_batch(prompt: str, state_path: Path | None = None,
         return (f"BATCH REFUSED for {', '.join(keys)}: {refusal}. Nothing was "
                 "authorized and every merge and close still prompts. If you "
                 "meant to authorize these, send BATCH in your own message.")
+    if dry_run:  # stop before the write and its lock
+        return DryRun(True, f"BATCH: would authorize {', '.join(keys)} (2 merge slots each)")
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from batch_auth import DEFAULT_TTL_HOURS, top_up  # noqa: PLC0415
@@ -870,7 +883,12 @@ def _authorize_imc(prompt, session_id, lane, label_reader, now, dry_run=False):
         })
         recorded.append(key)
     if dry_run and recorded:
-        return DryRun(True, f"IMC: would check labels and record {', '.join(recorded)}")
+        # harmonic-forge#1651: a partial line carries its per-key refusals, built
+        # exactly as the real run builds them below, so a caller can relay them.
+        partial = tuple(f"IMC REFUSED for {item}. No waiver recorded; the BATCH grant "
+                        "is unaffected." for item in refused)
+        return DryRun(True, " ".join((f"IMC: would check labels and record "
+                                      f"{', '.join(recorded)}",) + partial), partial)
     if recorded:
         notes.append(f"IMC: waiver hook record written for {', '.join(recorded)} "
                      f"({imc.TTL_HOURS:g}h to start the run; R-0384). Next: "
@@ -979,9 +997,12 @@ class DryRun(NamedTuple):
     when every check passed and the write function, run with `dry_run=True`,
     returned the grant it would have written. `receipt` is the refusal as the
     prompt hook would print it, or a "would grant" line. Callers read `ok`,
-    never the text."""
+    never the text. `refused` (harmonic-forge#1651) holds the per-key refusal
+    notes of an answer that is ok for some keys and refused for others (IMC's
+    partial line), each as the prompt hook would print it."""
     ok: bool
     receipt: str
+    refused: tuple[str, ...] = ()
 
 
 def _dry(result) -> "DryRun | None":

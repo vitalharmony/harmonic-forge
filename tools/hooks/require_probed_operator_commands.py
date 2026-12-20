@@ -73,8 +73,8 @@ blocks may appear, one directive each. Every line that declares the block
 must open a well-formed one, or the stop is blocked. The body is validated by
 running the prompt hook's own authorizers (`expand_lane_shorthand.authorize_
 force/park/scan/ui`) with `dry_run=True`, plus the BATCH-line entry
-(`_batch_line`: `batch_keys` and `authorize_imc(dry_run=True)`, every IMC key
-recordable), the body as the prompt, the Stop payload's `session_id` and this
+(`_batch_line`: `authorize_batch` and `authorize_imc` with `dry_run=True`,
+their own receipts relayed, every IMC key recordable), the body as the prompt, the Stop payload's `session_id` and this
 process's `LANE`: exactly one of them must answer, and its answer must be a
 would-grant. The authorizers are called directly, never the prompt hook's
 `main()`, so nothing is fetched, posted or recorded; the IMC dry run stops
@@ -178,10 +178,6 @@ _DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/BATCH/IMC or lane-trigger line needs 
                    "own `operator-directive` block")
 #: harmonic-forge#1904: commands a `!` line cannot run, since it has no TTY.
 PROMPTERS = ("sudo", "passwd", "su", "read")
-BATCH_REFUSAL = ("not a BATCH line the prompt hook would read: uppercase `BATCH` first, then "
-                 "issue keys with a real repo prefix (`BATCH F1651`, or `BATCH IMC F1651`; "
-                 "write each key once)")
-_IMC_WOULD_RE = re.compile(r"^IMC: would check labels and record (?P<keys>\S.*)$")
 
 
 def blocks(text: str) -> list[str]:
@@ -353,39 +349,34 @@ def directive_blocks(text: str) -> tuple[list[str], list[str]]:
 
 
 def _batch_line(body: str, session_id: str | None, lane: str | None) -> "DryRun | None":
-    """harmonic-forge#1651: the BATCH line (with or without IMC) as the prompt
-    hook reads it, read-only. None for a body whose first word is not `batch` or
-    `imc` (any case), so every refusal is this entry's own. The BATCH half is
-    `batch_keys` (the provenance-gated parse `authorize_batch` runs); the IMC
-    half is `authorize_imc(dry_run=True)`, which stops before the label read and
-    the write. That dry run answers ok when any key would be recorded, so every
-    key `imc_keys` reads must appear in its would-record list."""
+    """harmonic-forge#1651 (reforge, issuecomment-7892492957): the BATCH line
+    (with or without IMC) as the prompt hook reads it, read-only. It runs the
+    prompt hook's own two dry runs, `authorize_batch(dry_run=True)` (stops
+    before `top_up`) and `authorize_imc(dry_run=True)` (stops before the label
+    read and the write), and relays their receipts, never text of its own.
+
+    The IMC answer counts only when the BATCH dry run answered or the body's
+    first word is `batch`/`imc` in any case, so a FORCE reason mentioning IMC
+    never draws one. No answer is None (the dispatch's generic refusal). A
+    refusal from either is relayed, BATCH first. IMC's `ok` means "any key
+    would record"; its `refused` holds the per-key refusals of a partial line,
+    relayed verbatim, since every IMC key must record."""
     from expand_lane_shorthand import (  # noqa: PLC0415
-        DryRun, authorize_imc, batch_keys, imc_keys)
+        DryRun, authorize_batch, authorize_imc)
+    batch = authorize_batch(body, session_id=session_id, dry_run=True)
     words = body.split(None, 1)
-    first = words[0] if words else ""
-    if first.lower() not in ("batch", "imc"):
+    first = words[0].lower() if words else ""
+    imc = authorize_imc(body, session_id, lane, dry_run=True) \
+        if batch is not None or first in ("batch", "imc") else None
+    answers = [a for a in (batch, imc) if a is not None]
+    if not answers:
         return None
-    if first != "BATCH":
-        # `IMC F1` gets authorize_imc's own "needs BATCH first" refusal.
-        answer = authorize_imc(body, session_id, lane, dry_run=True)
-        return answer if answer is not None and answer.ok is not True \
-            else DryRun(False, BATCH_REFUSAL)
-    keys = batch_keys(body)
-    if not keys:
-        return DryRun(False, BATCH_REFUSAL)
-    imc = authorize_imc(body, session_id, lane, dry_run=True)
-    if imc is None:
-        return DryRun(True, f"BATCH: would authorize {', '.join(keys)}")
-    if imc.ok is not True:
-        return imc
-    would = _IMC_WOULD_RE.match(imc.receipt or "")
-    recorded = set(would.group("keys").split(", ")) if would else set()
-    missing = [k for k in imc_keys(body) or [] if k not in recorded]
-    if missing or not would:
-        return DryRun(False, f"IMC would not record {', '.join(missing) or 'its keys'} "
-                             f"({imc.receipt}); every IMC key must be recordable")
-    return imc
+    refusals = [a.receipt for a in answers if a.ok is not True]
+    if refusals:
+        return DryRun(False, " ".join(refusals))
+    if imc is not None and imc.refused:
+        return DryRun(False, " ".join(imc.refused))
+    return DryRun(True, " ".join(a.receipt for a in answers))
 
 
 def _authorizers():
