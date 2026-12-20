@@ -5,9 +5,11 @@ session-only choice (harmonic-forge#1644, run-5 fix).
 sessions in `~/.claude/settings.json`; run 5's switch rewrote the operator's
 global default. The driver therefore sends bare `/model`, waits for the
 picker ("Select model" with "s to use this session only"), moves the cursor
-to the target's display name and presses `s`. The picker screen and the
-screen after the switch go to `answers.jsonl`; a missing picker, option or
-confirmation is BLOCKED.
+to the target's display name and presses `s`. A mid-conversation switch
+then asks "Switch model?" with "1. Yes, switch to <name>" under the cursor
+(run 6); the driver answers it with Enter, logged like any dialog. The
+picker screen, the confirmation and the screen after the switch go to
+`answers.jsonl`; a missing picker, option or confirmation is BLOCKED.
 """
 from __future__ import annotations
 
@@ -67,11 +69,17 @@ def picker_keys(screen_text: str, display: str) -> list[str]:
     return ["Down" if moves > 0 else "Up"] * abs(moves) + ["s"]
 
 
+def confirm_open(screen_text: str, display: str) -> bool:
+    """The "Switch model?" dialog with its Yes line for `display` under the cursor."""
+    yes = re.compile(r"^\s*❯\s*1\.\s*Yes, switch to " + re.escape(display) + r"\s*$", re.MULTILINE)
+    return "Switch model?" in screen_text and bool(yes.search(screen_text))
+
+
 def switch_confirmed(screen_text: str, new_records: list[dict], model_id: str,
                      display: str) -> bool:
     """The picker closed and the session reports the new model: the screen
     below the `/model` echo, or a transcript record written since, names it."""
-    if "Select model" in screen_text:
+    if "Select model" in screen_text or "Switch model?" in screen_text:
         return False
     lines = screen_text.splitlines()
     echo = max((i for i, line in enumerate(lines) if _ECHO_RE.match(line)), default=-1)
@@ -104,9 +112,15 @@ def switch(session: Session, row_id: str, model_id: str, log: screen.AnswerLog,
         screen.send_keys(session.name, key)
         time.sleep(0.3)
     deadline = time.time() + SWITCH_WAIT
+    answered = False
     while True:
         time.sleep(1.0)
         text = screen.capture_pane(session.name)
+        if not answered and confirm_open(text, display):
+            log(session, row_id, "model_switch_confirm", ["Enter"], text)
+            screen.send_keys(session.name, "Enter")
+            answered = True
+            continue
         if switch_confirmed(text, segments.load_jsonl(transcript)[before:], model_id, display):
             log(session, row_id, "model_switched", [], text)
             return "switched"

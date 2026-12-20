@@ -29,6 +29,11 @@ PICKER = ("/model\n Select model\n Switch between Claude models.\n"
           "   3. Sonnet 5.5     Everyday tasks\n   4. Opus 5.5       Hardest work\n"
           " Enter to set as default · s to use this session only · Esc to exit\n")
 SWITCHED = f"❯ /model\n  ⎿  Set model to Sonnet 5.5 for this session\n{RULE}\n❯ \n{RULE}\n"
+#: Run 6's screen after `s`: Code Mode 2.1.353 asks before a mid-conversation switch.
+CONFIRM = (f"{RULE}\n  Switch model?\n  Your next response will be slower and use more tokens\n"
+           "  This conversation is cached for the current model. Switching to Sonnet 5.5 means "
+           "the full history gets re-read.\n  ❯ 1. Yes, switch to Sonnet 5.5\n    2. No, go back\n"
+           "  enter to confirm · esc to cancel\n")
 
 
 def user(text: str) -> dict:
@@ -161,6 +166,24 @@ class ModelSwitch(Harness):
         self.assertEqual(self.keys(), ["C-u", "/model", "Enter", "Down", "s"])
         self.assertEqual([entry[2] for entry in self.logged], ["model_picker", "model_switched"])
         self.assertIn("Select model", self.logged[0][4])
+
+    def test_the_switch_confirmation_is_answered_yes_and_logged(self) -> None:
+        """Run 6: the "Switch model?" dialog names the target, so it must never
+        read as the switch itself; the driver answers Enter and waits on."""
+        self.screens = [EMPTY, PICKER, CONFIRM, SWITCHED]
+        result = steps.send_step(self.session, {"id": "background"}, self.STEP, self.log,
+                                 self.transcript)
+        self.assertEqual(result, "switched")
+        self.assertEqual(self.keys(), ["C-u", "/model", "Enter", "Down", "s", "Enter"])
+        self.assertEqual([entry[2] for entry in self.logged],
+                         ["model_picker", "model_switch_confirm", "model_switched"])
+
+    def test_a_confirmation_left_open_is_not_a_switch(self) -> None:
+        self.screens = [EMPTY, PICKER, CONFIRM]
+        with unittest.mock.patch.object(model_picker, "SWITCH_WAIT", 0), \
+                self.assertRaisesRegex(builders.Blocked, "never reported"):
+            steps.send_step(self.session, {"id": "background"}, self.STEP, self.log,
+                            self.transcript)
 
     def test_no_picker_or_no_session_only_option_raises(self) -> None:
         for shown in ("❯ /model\n  ⎿  Set model to Sonnet 5.5", PICKER.replace("s to use", "x")):
