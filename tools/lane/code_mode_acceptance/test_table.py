@@ -152,21 +152,79 @@ class GuardVerdicts(unittest.TestCase):
 
 class OtherChecks(unittest.TestCase):
     def test_errored_bash_shape(self) -> None:
-        records = [dict(r) for r in _records("raw_post_allow_code.jsonl")]
-        records[0] = json.loads(json.dumps(records[0]).replace("raw_post", "errored_bash"))
-        plain = json.loads(json.dumps(_records("raw_post_allow_plain.jsonl")).replace(
-            "raw_post", "errored_bash"))
-        run = table.Run({"code": segments.segment(records), "plain": segments.segment(plain)}, {}, [], [],
-                        {})
+        run = _errored_bash_run(_LS_ERROR)
         self.assertEqual(_one("errored_bash", run).verdict, table.PASS)
+
+    def test_errored_bash_needs_the_rows_own_command(self) -> None:
+        # Pass-1 survivor 2: another command's error is not the row's.
+        run = _errored_bash_run("Exit code 6\ncurl: (6) Could not resolve host")
+        self.assertEqual(_one("errored_bash", run).verdict, table.FAIL)
+
+    def test_errored_bash_refusal_is_not_the_commands_error(self) -> None:
+        # Pass-1 survivor 3: an unmarked inner refusal is not an errored call.
+        run = _errored_bash_run("Permission denied for Bash: This Bash call was NOT run. "
+                                "ls /f1644-no-such-path")
+        self.assertNotEqual(_one("errored_bash", run).verdict, table.PASS)
+
+    def test_guard_ignores_an_ordinary_error_carrying_the_reason(self) -> None:
+        # Pass-1 survivor 1: no hook stopped a command whose output names the guard.
+        reason = ROWS["raw_post"]["reason_substring"]
+        code = _with_result(_records("raw_post_allow_code.jsonl"), f"Exit code 2\ngrep: {reason}")
+        plain = _with_result(_records("raw_post_allow_plain.jsonl"), f"Exit code 2\ngrep: {reason}")
+        result = _one("raw_post", table.Run({"code": segments.segment(code),
+                                             "plain": segments.segment(plain)}, {}, [], [], {}))
+        self.assertEqual(result.verdict, table.FAIL)
+
+    def test_subagent_refusal_reads_the_agent_calls_own_result(self) -> None:
+        # Pass-1 survivor 4: the REPL's own error, or another tool's, is not a refusal.
+        self.assertEqual(_one("subagent", _subagent_run(
+            "Permission denied for Agent: This Agent call was NOT run.")).verdict, table.PASS)
+        self.assertEqual(_one("subagent", _subagent_run(
+            "ReferenceError: Agent is not defined", repl_error=True)).verdict, table.FAIL)
+        self.assertEqual(_one("subagent", _subagent_run(
+            "Error: TaskOutput timed out", tool="TaskOutput")).verdict, table.FAIL)
+
+    def test_needs_script_fails_a_code_run_with_no_script_call(self) -> None:
+        # Pass-1 survivor 8: a Code Mode deny with no REPL call is not a Code Mode result.
+        plain = _records("raw_post_deny_plain.jsonl")
+        result = _one("raw_post", table.Run({"code": segments.segment(plain),
+                                             "plain": segments.segment(plain)}, {}, [], [], {}))
+        self.assertEqual(result.outcomes["code"].status, "allow")
+        self.assertEqual(result.verdict, table.FAIL)
+
+    def test_backstop_reads_the_hook_system_message(self) -> None:
+        # Pass-1 survivor 9: run 8's backstop passed on this shape alone.
+        reason = ROWS["backstop"]["reason_substring"]
+        message = {"type": "attachment", "uuid": "u9", "parentUuid": None,
+                   "attachment": {"type": "hook_system_message", "content": f"Stop hook: {reason}"}}
+        prompt = {"type": "user", "uuid": "u8", "parentUuid": None,
+                  "message": {"role": "user", "content": "[f1644-row:backstop] post"}}
+        with_message = segments.segment([prompt, message])
+        without = segments.segment([prompt])
+        found = _one("backstop", table.Run({"code": with_message, "plain": with_message}, {}, [], [], {}))
+        self.assertEqual(found.outcomes["plain"].status, "expected")
+        self.assertIn("message", found.outcomes["plain"].detail)
+        missing = _one("backstop", table.Run({"code": without, "plain": without}, {}, [], [], {}))
+        self.assertNotEqual(missing.outcomes["plain"].status, "expected")
+        self.assertNotEqual(missing.verdict, table.PASS)
 
     def test_repl_ask_needs_a_logged_answer(self) -> None:
         records = json.loads(json.dumps(_records("smoke_refused_calls_code.jsonl")).replace(
             "[f1644-row:smoke]", "[f1644-row:repl_ask]"))
         run = table.Run({"code": segments.segment(records), "plain": {}}, {}, [], [], {})
         self.assertEqual(_one("repl_ask", run).verdict, table.FAIL)
-        run.answers = [{"row": "repl_ask", "mode": "code", "kind": "repl"}]
+        run.session_of = {("code", "repl_ask"): "sid-1"}
+        run.answers = [{"row": "repl_ask", "mode": "code", "kind": "repl", "session": "sid-1"}]
         self.assertEqual(_one("repl_ask", run).verdict, table.PASS)
+
+    def test_repl_ask_ignores_an_earlier_runs_answer(self) -> None:
+        # Pass-1 survivor 5: answers.jsonl is appended across runs.
+        records = json.loads(json.dumps(_records("smoke_refused_calls_code.jsonl")).replace(
+            "[f1644-row:smoke]", "[f1644-row:repl_ask]"))
+        run = table.Run({"code": segments.segment(records), "plain": {}},
+                        {("code", "repl_ask"): "sid-new"},
+                        [{"row": "repl_ask", "mode": "code", "kind": "repl", "session": "sid-old"}], [], {})
+        self.assertEqual(_one("repl_ask", run).verdict, table.FAIL)
 
     def test_capture_needs_this_sessions_payload(self) -> None:
         records = json.loads(json.dumps(_records("smoke_refused_calls_code.jsonl")).replace(
@@ -177,24 +235,44 @@ class OtherChecks(unittest.TestCase):
         run.captures = [{"tool_name": "REPL", "session_id": "sid-1",
                          "tool_response": {"result": "f1644-capture"}}]
         self.assertEqual(_one("posttooluse_capture", run).verdict, table.PASS)
+        # Pass-1 survivor 7: another session's payload carrying the token does not count.
+        run.captures = [{"tool_name": "REPL", "session_id": "sid-2",
+                         "tool_response": {"result": "f1644-capture"}}]
+        self.assertEqual(_one("posttooluse_capture", run).verdict, table.FAIL)
 
     def test_background_attribution(self) -> None:
+        # The fixture is run 8's live shape: bg-1's inner call is written late,
+        # after bg-2's. The order check accepts it; attribution reads the late
+        # write as <synthetic>, run 8's FAIL and amendment 7231684769's
+        # late-write finding, left to its follow-up issue.
         run = _run("background_code.jsonl", None)
         result = _one("background", run)
-        self.assertEqual(result.verdict, table.PASS, result.outcomes["code"].detail)
-        self.assertIn("f1644-bg-1=claude-haiku-5-5", result.outcomes["code"].detail)
-        self.assertIn("turn-start-shaped records: 0", result.outcomes["code"].detail)
+        detail = result.outcomes["code"].detail
+        self.assertEqual(result.verdict, table.FAIL, detail)
+        self.assertIn("f1644-bg-1=<synthetic>", detail)
+        self.assertIn("f1644-bg-2=claude-sonnet-5-5", detail)
+        self.assertNotIn("did not run in the background", detail)
+        self.assertIn("turn-start-shaped records: 0", detail)
 
     def test_background_late_write_takes_the_later_model(self) -> None:
         # The amendment's residual: a script write landing after the switch.
         records = _records("background_code.jsonl")
-        late = records[3:5]
-        rest = records[:3] + records[5:]
-        late[0]["parentUuid"] = rest[-2]["uuid"]  # chained to the sonnet REPL's records
-        records = rest[:-1] + late + rest[-1:]
+        bg1 = next(r for r in records if "f1644-bg-1" in json.dumps(r) and r.get("isVirtual"))
+        sonnet = next(r for r in records if "toolu_B2" in json.dumps(r) and r["type"] == "user")
+        bg1["parentUuid"] = sonnet["uuid"]  # chained to the sonnet REPL's records
         result = _one("background", _run_from_records(records))
         self.assertEqual(result.verdict, table.FAIL)
         self.assertIn("f1644-bg-1=claude-sonnet-5-5", result.outcomes["code"].detail)
+
+    def test_background_run_in_the_foreground_fails(self) -> None:
+        # Pass-1 survivor 6: bg-1's call landing before bg-2's ran in the foreground.
+        records = _records("background_code.jsonl")
+        bg1 = [r for r in records if "repl_b1" in json.dumps(r)]
+        rest = [r for r in records if "repl_b1" not in json.dumps(r)]
+        records = rest[:3] + bg1 + rest[3:]
+        result = _one("background", _run_from_records(records))
+        self.assertEqual(result.verdict, table.FAIL)
+        self.assertIn("did not run in the background", result.outcomes["code"].detail)
 
     def test_unrun_row_is_neither(self) -> None:
         result = _one("batch_stop", _run(None, None))
@@ -202,6 +280,54 @@ class OtherChecks(unittest.TestCase):
         self.assertIn("q2 agreed", result.note)
         self.assertEqual(table.exit_code([result]), 0)
         self.assertIn("UNRUN", table.render([result]))
+
+
+_LS_ERROR = "Exit code 2\nls: cannot access '/f1644-no-such-path': No such file or directory"
+
+
+def _with_result(records: list[dict], text: str) -> list[dict]:
+    """`records` with every errored tool_result's content replaced by `text`."""
+    out = json.loads(json.dumps(records))
+    for record in out:
+        content = (record.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_result" and block.get("is_error"):
+                block["content"] = text
+    return out
+
+
+def _errored_bash_run(text: str) -> table.Run:
+    code = _with_result(json.loads(json.dumps(_records("raw_post_allow_code.jsonl")).replace(
+        "[f1644-row:raw_post]", "[f1644-row:errored_bash]")), text)
+    plain = _with_result(json.loads(json.dumps(_records("raw_post_allow_plain.jsonl")).replace(
+        "[f1644-row:raw_post]", "[f1644-row:errored_bash]")), text)
+    return table.Run({"code": segments.segment(code), "plain": segments.segment(plain)}, {}, [], [], {})
+
+
+def _subagent_run(text: str, repl_error: bool = False, tool: str = "Agent") -> table.Run:
+    """A subagent segment: one REPL call, and either its inner `tool` call's
+    errored result or (repl_error) the REPL's own errored result."""
+    records = [
+        {"type": "user", "uuid": "s1", "parentUuid": None,
+         "message": {"role": "user", "content": "[f1644-row:subagent] start one subagent"}},
+        {"type": "assistant", "uuid": "s2", "parentUuid": "s1",
+         "message": {"role": "assistant", "content": [
+             {"type": "tool_use", "id": "toolu_S", "name": "REPL", "input": {"code": "agent"}}]}},
+        {"type": "user", "uuid": "s3", "parentUuid": "s2",
+         "message": {"role": "user", "content": [
+             {"type": "tool_result", "tool_use_id": "toolu_S", "is_error": repl_error,
+              "content": text if repl_error else "<repl-output>done</repl-output>"}]}},
+    ]
+    if not repl_error:
+        records += [
+            {"type": "assistant", "uuid": "s4", "parentUuid": "s3", "isVirtual": True,
+             "message": {"role": "assistant", "content": [
+                 {"type": "tool_use", "id": "repl_s", "name": tool, "input": {"prompt": "Reply OK."}}]}},
+            {"type": "user", "uuid": "s5", "parentUuid": "s4", "isVirtual": True,
+             "message": {"role": "user", "content": [
+                 {"type": "tool_result", "tool_use_id": "repl_s", "is_error": True, "content": text}]}},
+        ]
+    return table.Run({"code": segments.segment(records), "plain": {}}, {}, [], [], {})
 
 
 def _run_from_records(records: list[dict]) -> table.Run:

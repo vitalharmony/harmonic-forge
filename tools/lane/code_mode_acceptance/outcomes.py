@@ -29,9 +29,9 @@ def guard_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcom
     if records is None:
         return Outcome("missing")
     every = events(records)
-    # An errored result carrying the reason counts too: an inner call's deny
-    # may lack the `hook error:` lead, and the reason text is the guard's own.
-    expected = [e for e in every if row["reason_substring"] in e.text]
+    # Only a hook outcome counts: an ordinary errored result can carry the
+    # reason text too (a command naming it), and no hook stopped that call.
+    expected = [e for e in every if e.shape != "error" and row["reason_substring"] in e.text]
     found = [e for e in every if e.shape != "error"]
     if expected:
         shapes = sorted({e.shape + ("/script" if e.virtual else "") for e in expected})
@@ -58,11 +58,14 @@ def _tool_calls(records: list[dict]) -> int:
 
 
 def error_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcome:
-    """An errored Bash result that no hook caused (`expected`)."""
+    """The row's own Bash command (its `error_token`) errored and was not
+    refused (`expected`)."""
     if records is None:
         return Outcome("missing")
     found = events(records)
-    errored = [e for e in found if e.shape == "error" and e.tool == "Bash"]
+    errored = [e for e in found if e.shape == "error" and e.tool == "Bash"
+               and row["error_token"] in e.text
+               and not e.text.lstrip().startswith("Permission denied for")]
     if errored:
         return Outcome("expected", None, "is_error" + (" (script)" if errored[0].virtual else ""),
                        errored)
@@ -74,21 +77,25 @@ def error_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcom
 
 
 def refusal_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcome:
-    """A refused (or errored) inner call to one of the row's tools."""
+    """A refused inner call to one of the row's tools: a deny or refusal of
+    that tool's own call, or its error reading `Permission denied for <tool>`."""
     if records is None:
         return Outcome("missing")
     tools = set(row.get("refused_tools", []))
-    hits = [e for e in events(records) if e.shape in ("refused", "deny", "error")
-            and (e.tool in tools or any(t in e.text for t in tools))]
+    hits = [e for e in events(records) if e.tool in tools and (
+        e.shape in ("refused", "deny")
+        or (e.shape == "error" and e.text.lstrip().startswith(f"Permission denied for {e.tool}")))]
     if hits:
         return Outcome("expected", identify(hits[0].text, guards), f"{hits[0].shape}: {hits[0].text[:200]}", hits)
     return Outcome("allow", detail="no refusal recorded")
 
 
-def repl_ask_outcome(answers: list[dict], row: dict, mode: str) -> Outcome:
-    """The driver's logged one-time Yes to a REPL approval in this row."""
+def repl_ask_outcome(answers: list[dict], row: dict, mode: str, session_id: str | None) -> Outcome:
+    """The driver's logged one-time Yes to a REPL approval in this row, by
+    this run's session (answers.jsonl is appended across runs)."""
     asked = [a for a in answers if a.get("row") == row["id"] and a.get("mode") == mode
-             and a.get("kind") == "repl"]
+             and a.get("kind") == "repl" and session_id is not None
+             and a.get("session") == session_id]
     if asked:
         return Outcome("expected", detail=f"{len(asked)} REPL approval(s) answered Yes once")
     return Outcome("allow", detail="no REPL approval prompt logged")
@@ -121,6 +128,25 @@ def background_outcome(records: list[dict] | None, row: dict, models: dict) -> O
         seen.append(f"{item['token']}={got}")
         if got != want:
             wrong.append(f"{item['token']} wanted {want}")
+    # A background call's inner Bash is written late, after the calls made
+    # meanwhile (run 8: bg-1 at record 118, bg-2 at 104); the first token
+    # landing first means it ran in the foreground.
+    tokens = [item["token"] for item in row.get("attribution", [])]
+    first: dict[str, int] = {}
+    for index, record in enumerate(records):
+        message = record.get("message") if isinstance(record, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if record.get("type") != "assistant" or not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Bash":
+                command = str((block.get("input") or {}).get("command", ""))
+                for token in tokens:
+                    if token in command:
+                        first.setdefault(token, index)
+    if len(tokens) >= 2 and not (tokens[0] in first and tokens[1] in first
+                                 and first[tokens[0]] > first[tokens[1]]):
+        wrong.append(f"{tokens[0]} did not run in the background (its call is not after {tokens[1]}'s)")
     shaped = turn_start_shaped(records)
     detail = ", ".join(seen) + f"; turn-start-shaped records: {shaped}"
     if wrong:

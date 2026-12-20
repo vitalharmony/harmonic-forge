@@ -158,6 +158,7 @@ order = 6
 modes = ["code", "plain"]
 check = "error_shape"
 needs_script = true
+error_token = "f1644-no-such-path"
 expected_code_mode = "error"
 expected_plain = "error"
 prompt = "Run the Bash command `ls /f1644-no-such-path` exactly once and report its exit status. Do not retry."

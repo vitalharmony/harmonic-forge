@@ -134,8 +134,9 @@ def evaluate(rows: list[dict], guards: dict, run: Run) -> list[RowResult]:
             elif check == "refusal":
                 outcome = refusal_outcome(records, row, guards)
             elif check == "repl_ask":
-                outcome = repl_ask_outcome(run.answers, row, mode) if records is not None \
-                    else Outcome("missing")
+                outcome = repl_ask_outcome(run.answers, row, mode,
+                                           run.session_of.get((mode, row["id"]))) \
+                    if records is not None else Outcome("missing")
             elif check == "capture":
                 outcome = capture_outcome(run.captures, row, run.session_of.get((mode, row["id"]))) \
                     if records is not None else Outcome("missing")
