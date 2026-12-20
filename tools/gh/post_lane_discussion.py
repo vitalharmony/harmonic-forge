@@ -77,6 +77,11 @@ def _testplan_root() -> Path | None:
     return roots.under_projects("testplan", resolved=True)
 
 
+#: harmonic-forge#2007: a helper path the sweep's unquoted ``Ran: `cat <path>` ``
+#: line can run as written (`#` is safe mid-word).
+_SHELL_SAFE_PATH = re.compile(r"[A-Za-z0-9_./#@%+=:,-]+")
+
+
 def _helper_problems(label: str, helpers: object) -> list[str]:
     """harmonic-forge#2007: each declared helper is an absolute path naming an
     existing regular file under the testplan root, so the sweep can be held to
@@ -93,8 +98,15 @@ def _helper_problems(label: str, helpers: object) -> list[str]:
         if not os.path.isabs(helper):
             problems.append(f"{label}: helper {helper!r} is not an absolute path")
             continue
-        if helper.endswith(os.sep):  # pathlib drops a trailing slash; a file path has none
-            problems.append(f"{label}: helper {helper} is not an existing regular file")
+        if os.path.normpath(helper) != helper:
+            # pathlib normalizes a trailing `/`, `/.`, `..` and `//` away; the sweep's
+            # `cat` line uses the path as declared, so it must already be normal.
+            problems.append(f"{label}: helper {helper} is not a normalized path "
+                            f"(write it as {os.path.normpath(helper)})")
+            continue
+        if not _SHELL_SAFE_PATH.fullmatch(helper):
+            problems.append(f"{label}: helper {helper!r} needs shell quoting; the sweep's "
+                            "unquoted `cat` line could not run it")
             continue
         try:
             resolved = Path(helper).resolve(strict=True)

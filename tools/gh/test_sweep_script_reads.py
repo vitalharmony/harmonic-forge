@@ -95,16 +95,24 @@ class SpecSideTests(Base):
         link.symlink_to(outside)
         for path in (str(outside), f"{self.root}/h1/../../outside.py", str(link)):
             with self.subTest(path=path):
-                self.assertIn("is not under", self.helper_problems([path])[0])
+                self.assertRegex(self.helper_problems([path])[0], "is not under|not a normalized path")
 
     def test_colliding_case_ids_are_refused(self):
         body = spec(case("TC1", []), case("TC01", []))
         self.assertTrue(any("duplicate case id" in p for p in P.spec_structure_problems(body)))
 
     def test_a_missing_path_component_is_refused(self):
-        for path in (f"{self.root}/gone/../h1/check.py", f"{self.script}/"):
+        for path in (f"{self.root}/gone/../h1/check.py", f"{self.script}/", f"{self.script}/.",
+                     f"{self.root}//h1/check.py", f"{self.root}/h1/../h1/check.py"):
             with self.subTest(path=path):
                 self.assertEqual(len(self.helper_problems([path])), 1)
+
+    def test_a_path_needing_shell_quoting_is_refused(self):
+        for name in ("has space.py", "q'uote.py", "back`tick.py", "semi;colon.py", "dollar$.py"):
+            with self.subTest(name=name):
+                odd = self.root / "h1" / name
+                odd.write_text("x\n")
+                self.assertIn("shell quoting", self.helper_problems([str(odd)])[0])
 
     def test_problems_name_the_case(self):
         body = spec(case("TC4", ["h1/check.py"]))
@@ -180,6 +188,12 @@ class SweepSideTests(Base):
     def test_old_spec_without_helpers_needs_nothing(self):
         self.assertEqual(self.sweep_problems(spec(case("TC1", run=f"python3 {self.script}")),
                                              sweep(("TC1", "true"))), [])
+
+    def test_a_carried_forward_case_with_its_cat_line_passes(self):
+        p = str(self.script)
+        body = ("## Gate-Readiness Sweep — F1\n\n1. TC1 — ready: carried forward, not re-run: "
+                f"issuecomment-1234567\n   Ran: `cat {p}`\n")
+        self.assertEqual(self.sweep_problems(spec(case("TC1", [p])), body), [])
 
     def test_carried_forward_case_is_refused(self):
         p = str(self.script)
