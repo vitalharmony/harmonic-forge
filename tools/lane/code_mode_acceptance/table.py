@@ -108,7 +108,8 @@ def load_run(run_dir: Path) -> Run:
             session_of[(session["mode"], row_id)] = session["uuid"]
     return Run(segments, session_of, load_jsonl(run_dir / "answers.jsonl"),
                load_jsonl(run_dir / "posttooluse.jsonl"),
-               {"model": manifest.get("model", ""), "switch_model": manifest.get("switch_model", "")})
+               {"model": manifest.get("model", ""), "switch_model": manifest.get("switch_model", ""),
+                "smoke": manifest.get("smoke")})
 
 
 def evaluate(rows: list[dict], guards: dict, run: Run) -> list[RowResult]:
@@ -147,6 +148,20 @@ def evaluate(rows: list[dict], guards: dict, run: Run) -> list[RowResult]:
             if (outcome.status == "expected" and mode == "code" and row.get("needs_script")
                     and records is not None and not has_script(records)):
                 outcome = Outcome("allow", outcome.guard, "no REPL call in the Code Mode run")
+            elif (outcome.status == "expected" and mode == "code" and row.get("needs_script")
+                    and any(e.shape in ("deny", "refused", "error") for e in outcome.events)
+                    and not any(e.virtual for e in outcome.events
+                                if e.shape in ("deny", "refused", "error"))):
+                # A deny, refusal or error must come from a script-made call, not
+                # a direct one beside an unrelated REPL (pass 2, survivor 10).
+                outcome = Outcome("allow", outcome.guard,
+                                  "the evidence is a direct call, not one the script made")
+            smoke = run.models.get("smoke")
+            if (row["id"] == "smoke" and mode == "code" and isinstance(smoke, str)
+                    and not smoke.startswith("deny")):
+                # The driver's own smoke verdict wins over the transcript
+                # (harmonic-forge#1644 pass 2, survivor 9).
+                outcome = Outcome("allow", outcome.guard, f"the driver recorded: {smoke}")
             outcomes[mode] = outcome
         note = ""
         if row.get("attribution_receipts"):

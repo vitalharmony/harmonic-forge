@@ -182,6 +182,11 @@ class Driver:
     def run(self) -> int:
         problems = reentry_problems(self.paths, self.args.fixture_issue,
                                     [s.name for s in self.sessions])
+        probe = Path(os.path.expanduser(self.spec["smoke_probe_path"]))
+        if probe.exists():
+            # An earlier run's probe would read as this run's write
+            # (harmonic-forge#1644 pass 2, survivors 3-4); --cleanup removes it.
+            problems.append(f"an earlier run's smoke probe {probe} exists")
         if problems:
             print("f1644: refusing to start:\n  - " + "\n  - ".join(problems)
                   + f"\nClean up with:  {cleanup_command(self.paths.scratch, self.args.fixture_issue)}",
@@ -263,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
         left = cleanup(driver.paths, args.fixture_issue,
                        [s["name"] for s in old] + [s.name for s in driver.sessions],
                        [s["uuid"] for s in old])
+        Path(os.path.expanduser(driver.spec["smoke_probe_path"])).unlink(missing_ok=True)
         print("f1644: cleanup " + ("left: " + "; ".join(left) if left else "complete"))
         return 1 if left else 0
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
@@ -282,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
                 signal.signal(signum, signal.SIG_IGN)
             left = cleanup(driver.paths, args.fixture_issue, [s.name for s in driver.sessions],
                            [s.session_id for s in driver.sessions])
+            Path(os.path.expanduser(driver.spec["smoke_probe_path"])).unlink(missing_ok=True)
             if left:
                 print("f1644: cleanup left: " + "; ".join(left), file=sys.stderr)
                 code = code or 1

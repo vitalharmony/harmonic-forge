@@ -39,9 +39,11 @@ def guard_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcom
     if found:
         named = [identify(e.text, guards) or "unidentified" for e in found]
         return Outcome("other", named[0], "; ".join(e.text[:160] for e in found[:2]), found)
-    if not _tool_calls(records):
+    if row.get("needs_script") and not _tool_calls(records):
         # Run 7: the session declined the row's command after an earlier row met
-        # the same guard; no call ran, so the guard was never tested.
+        # the same guard; no call ran, so the guard was never tested. A row whose
+        # prompt makes no tool call by design reads allow here, never declined
+        # (harmonic-forge#1644 pass 2, survivor 5).
         return Outcome("declined", detail="the session made no tool call for this row")
     return Outcome("allow")
 
@@ -92,10 +94,14 @@ def refusal_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outc
 
 def repl_ask_outcome(answers: list[dict], row: dict, mode: str, session_id: str | None) -> Outcome:
     """The driver's logged one-time Yes to a REPL approval in this row, by
-    this run's session (answers.jsonl is appended across runs)."""
+    this run's session (answers.jsonl is appended across runs). The logged
+    screen is classified again, so the driver's label alone never counts
+    (harmonic-forge#1644 pass 2, survivors 1-2)."""
+    import screen  # noqa: PLC0415
     asked = [a for a in answers if a.get("row") == row["id"] and a.get("mode") == mode
              and a.get("kind") == "repl" and session_id is not None
-             and a.get("session") == session_id]
+             and a.get("session") == session_id
+             and (screen.classify_screen(a.get("screen") or "", mode) or ("",))[0] == "repl"]
     if asked:
         return Outcome("expected", detail=f"{len(asked)} REPL approval(s) answered Yes once")
     return Outcome("allow", detail="no REPL approval prompt logged")

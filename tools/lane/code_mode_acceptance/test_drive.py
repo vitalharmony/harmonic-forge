@@ -11,6 +11,7 @@ Kill checks 1, 2 and 5 are in test_table.py.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -175,6 +176,33 @@ class RowSpec(unittest.TestCase):
         self.assertEqual(deleted, {"fix/2001-code-mode-fixture", "fix/1644-code-mode-standard"})
 
 
+class SmokeProbeReentry(unittest.TestCase):
+    def test_an_earlier_runs_probe_refuses_the_start(self) -> None:
+        # Pass-2 survivors 3-4: a probe an interrupted run left would read as
+        # this run's write, so the run refuses to start and --cleanup removes it.
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = Path(tmp) / "probe"
+            rows = Path(tmp) / "rows.toml"
+            text = (Path(drive.__file__).parent / "rows.toml").read_text(encoding="utf-8")
+            rows.write_text(re.sub(r'(?m)^smoke_probe_path = ".*"$',
+                                   f'smoke_probe_path = "{probe}"', text), encoding="utf-8")
+            probe.write_text("left by an earlier run")
+            args = drive.parse_args(["--scratch", tmp, "--fixture-issue", "2001",
+                                     "--rows", str(rows)])
+            driver = drive.Driver(args)
+            err = io.StringIO()
+            with unittest.mock.patch.object(drive, "reentry_problems", return_value=[]), \
+                    unittest.mock.patch("sys.stderr", err):
+                self.assertEqual(driver.run(), 2)
+            self.assertIn(f"an earlier run's smoke probe {probe} exists", err.getvalue())
+            self.assertFalse(driver.owns_state)
+            with unittest.mock.patch.object(drive, "cleanup", return_value=[]), \
+                    unittest.mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(drive.main(["--scratch", tmp, "--fixture-issue", "2001",
+                                             "--rows", str(rows), "--cleanup"]), 0)
+            self.assertFalse(probe.exists())
+
+
 class DriverProfile(unittest.TestCase):
     def test_argv_settings_equal_hookset_build(self) -> None:
         # Kill check 3: the --settings value is lane_hookset.py build's output,
@@ -242,8 +270,18 @@ class Screens(unittest.TestCase):
              " ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm")
     CODE = ("  Code Mode (experimental)\n  ❯ No, start without it\n    Yes, turn on Code Mode\n"
             "  Enter to confirm · Esc to start without it")
-    ASK = (" REPL\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for REPL\n"
-           "   3. No")
+    # Run 8's live shapes: the dialog sits below the last full-width rule.
+    ASK = ("\u2500" * 40 + "\n Tool use\n \u2502 Read .f1644-fixture\n Code\n"
+           " Rule REPL from shared project settings overrides auto mode.\n"
+           " Yes runs Claude's code. The line at the top is Claude's own summary of it.\n"
+           " Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for REPL\n"
+           "   3. No\n" + "\u2500" * 40 + " f1644-code-main \u2500")
+    BASH = ("> [f1644-row:repl_ask] Use one script to read the file .f1644-fixture\n"
+            "  REPL(read the fixture)\n" + "\u2500" * 40 + "\n Bash command\n cat .f1644-fixture\n"
+            " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n" + "\u2500" * 40 + " f1644-code-main \u2500")
+    COUNTDOWN = ("> [f1644-row:repl_ask] Use one script\n" + "\u2500" * 40 + "\n Bash command\n"
+                 " \u26a0 Claude Code will automatically block this request in 2:00\n"
+                 " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n")
 
     def test_trust_and_code_mode(self) -> None:
         kind, target = screen.classify_screen(self.TRUST, "code")
@@ -259,6 +297,13 @@ class Screens(unittest.TestCase):
         self.assertEqual(screen.option_keys(self.ASK, target), ["Enter"])
         moved = self.ASK.replace("❯ 1. Yes", "  1. Yes").replace("  3. No", "❯ 3. No")
         self.assertEqual(screen.option_keys(moved, target), ["Up", "Up", "Enter"])
+
+    def test_dialog_kind_reads_only_the_dialog_block(self) -> None:
+        # Pass-2 survivors 1-2: the row prompt's "script" and the REPL(...)
+        # header above the dialog never make a Bash dialog a REPL approval.
+        self.assertEqual(screen.classify_screen(self.BASH, "code")[0], "permission")
+        self.assertEqual(screen.classify_screen(self.COUNTDOWN, "code")[0], "countdown")
+        self.assertEqual(screen.classify_screen(self.ASK, "code")[0], "repl")
 
     def test_idle_screen_is_no_dialog(self) -> None:
         self.assertIsNone(screen.classify_screen("❯ \n? for shortcuts", "code"))

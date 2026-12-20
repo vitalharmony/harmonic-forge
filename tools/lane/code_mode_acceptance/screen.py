@@ -35,9 +35,17 @@ def classify_screen(screen: str, mode: str) -> tuple[str, re.Pattern] | None:
     if _PERMISSION_RE.search(screen) or any(_YES_RE.match(line) for line in screen.splitlines()):
         if not any(_YES_RE.match(line) for line in screen.splitlines()):
             return None
-        if re.search(r"\bREPL\b|JavaScript|script", screen):
+        # The dialog's own block: below the last full-width rule that is not
+        # the pane's bottom border (which ends with the session name). The
+        # row prompt and the tool header above it never decide the kind
+        # (harmonic-forge#1644 pass 2, survivors 1-2).
+        lines = screen.splitlines()
+        rules = [i for i, line in enumerate(lines)
+                 if line.strip().startswith("\u2500" * 8) and not re.search(r"\w", line)]
+        block = "\n".join(lines[rules[-1] + 1:]) if rules else screen
+        if "Yes runs Claude's code" in block:
             kind = "repl"
-        elif re.search(r"\b\d+\s?s\b", screen) and re.search(r"auto", screen, re.IGNORECASE):
+        elif "will automatically block this request" in block:
             kind = "countdown"
         else:
             kind = "permission"

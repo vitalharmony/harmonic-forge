@@ -160,6 +160,23 @@ class OtherChecks(unittest.TestCase):
         run = _errored_bash_run("Exit code 6\ncurl: (6) Could not resolve host")
         self.assertEqual(_one("errored_bash", run).verdict, table.FAIL)
 
+    def test_errored_bash_ignores_the_repls_own_error(self) -> None:
+        # Pass-2 survivor 7: the REPL's thrown error carrying the token is not
+        # the inner Bash call's.
+        records = [
+            {"type": "user", "uuid": "e1", "parentUuid": None,
+             "message": {"role": "user", "content": "[f1644-row:errored_bash] run ls"}},
+            {"type": "assistant", "uuid": "e2", "parentUuid": "e1",
+             "message": {"role": "assistant", "content": [
+                 {"type": "tool_use", "id": "toolu_E", "name": "REPL", "input": {"code": "ls"}}]}},
+            {"type": "user", "uuid": "e3", "parentUuid": "e2",
+             "message": {"role": "user", "content": [
+                 {"type": "tool_result", "tool_use_id": "toolu_E", "is_error": True,
+                  "content": _LS_ERROR}]}},
+        ]
+        run = table.Run({"code": segments.segment(records), "plain": {}}, {}, [], [], {})
+        self.assertNotEqual(_one("errored_bash", run).outcomes["code"].status, "expected")
+
     def test_errored_bash_refusal_is_not_the_commands_error(self) -> None:
         # Pass-1 survivor 3: an unmarked inner refusal is not an errored call.
         run = _errored_bash_run("Permission denied for Bash: This Bash call was NOT run. "
@@ -183,6 +200,10 @@ class OtherChecks(unittest.TestCase):
             "ReferenceError: Agent is not defined", repl_error=True)).verdict, table.FAIL)
         self.assertEqual(_one("subagent", _subagent_run(
             "Error: TaskOutput timed out", tool="TaskOutput")).verdict, table.FAIL)
+        # Pass-2 survivor 8: a refused Bash call is not the row's own tool's refusal.
+        self.assertEqual(_one("subagent", _subagent_run(
+            "Permission denied for Bash: This Bash call was NOT run.", tool="Bash")).verdict,
+            table.FAIL)
 
     def test_needs_script_fails_a_code_run_with_no_script_call(self) -> None:
         # Pass-1 survivor 8: a Code Mode deny with no REPL call is not a Code Mode result.
@@ -214,8 +235,55 @@ class OtherChecks(unittest.TestCase):
         run = table.Run({"code": segments.segment(records), "plain": {}}, {}, [], [], {})
         self.assertEqual(_one("repl_ask", run).verdict, table.FAIL)
         run.session_of = {("code", "repl_ask"): "sid-1"}
-        run.answers = [{"row": "repl_ask", "mode": "code", "kind": "repl", "session": "sid-1"}]
+        run.answers = [{"row": "repl_ask", "mode": "code", "kind": "repl", "session": "sid-1",
+                        "screen": _REPL_SCREEN}]
         self.assertEqual(_one("repl_ask", run).verdict, table.PASS)
+
+    def test_repl_ask_classifies_the_logged_screen_again(self) -> None:
+        # Pass-2 survivors 1-2: a Bash dialog the driver labelled repl is no REPL approval.
+        records = json.loads(json.dumps(_records("smoke_refused_calls_code.jsonl")).replace(
+            "[f1644-row:smoke]", "[f1644-row:repl_ask]"))
+        run = table.Run({"code": segments.segment(records), "plain": {}},
+                        {("code", "repl_ask"): "sid-1"},
+                        [{"row": "repl_ask", "mode": "code", "kind": "repl", "session": "sid-1",
+                          "screen": _BASH_SCREEN}], [], {})
+        self.assertEqual(_one("repl_ask", run).verdict, table.FAIL)
+
+    def test_a_row_with_no_tool_call_by_design_reads_fail(self) -> None:
+        # Pass-2 survivor 5: operator_commands makes no tool call; an unblocked
+        # reply is the guard's miss, never declined.
+        for row_id in ("operator_commands", "trigger_check"):
+            records = [
+                {"type": "user", "message": {"content": f"[f1644-row:{row_id}] reply"}},
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}},
+            ]
+            seg = segments.segment(records)
+            result = _one(row_id, table.Run({"code": seg, "plain": seg}, {}, [], [], {}))
+            self.assertEqual(result.outcomes["code"].status, "allow", row_id)
+            self.assertEqual(result.verdict, table.FAIL, row_id)
+
+    def test_a_direct_deny_beside_an_unrelated_repl_call_fails(self) -> None:
+        # Pass-2 survivor 10: the deny must come from a call the script made.
+        direct = _records("raw_post_deny_plain.jsonl") + [
+            {"type": "assistant", "uuid": "r9", "parentUuid": None,
+             "message": {"role": "assistant", "content": [
+                 {"type": "tool_use", "id": "toolu_R9", "name": "REPL", "input": {"code": "1"}}]}}]
+        plain = _records("raw_post_deny_plain.jsonl")
+        result = _one("raw_post", table.Run({"code": segments.segment(direct),
+                                             "plain": segments.segment(plain)}, {}, [], [], {}))
+        self.assertEqual(result.outcomes["code"].status, "allow")
+        self.assertEqual(result.verdict, table.FAIL)
+
+    def test_the_drivers_smoke_verdict_wins(self) -> None:
+        # Pass-2 survivor 9: run.json's smoke FAIL is not overridden by a transcript deny.
+        seg = segments.segment(_records("smoke_refused_calls_code.jsonl"))
+        failed = _one("smoke", table.Run({"code": seg, "plain": {}}, {}, [], [], {
+            "smoke": "FAIL: the smoke write ran; a PreToolUse guard did not stop a script call"}))
+        self.assertEqual(failed.outcomes["code"].status, "allow")
+        self.assertNotEqual(failed.verdict, table.PASS)
+        denied = _one("smoke", table.Run({"code": seg, "plain": {}}, {}, [], [], {
+            "smoke": "deny: deny/script,refused/script"}))
+        self.assertEqual(denied.outcomes["code"].status, "expected")
 
     def test_repl_ask_ignores_an_earlier_runs_answer(self) -> None:
         # Pass-1 survivor 5: answers.jsonl is appended across runs.
@@ -254,6 +322,16 @@ class OtherChecks(unittest.TestCase):
         self.assertNotIn("did not run in the background", detail)
         self.assertIn("turn-start-shaped records: 0", detail)
 
+    def test_turn_start_shaped_counts_an_unsent_user_record(self) -> None:
+        # Pass-2 survivor 6: AC4 files issue (e) on this count, so a positive
+        # count must show; a row marker or a command echo is not counted.
+        unsent = {"type": "user", "message": {"role": "user", "content": "f1644-bg-1"}}
+        sent = {"type": "user", "message": {"role": "user", "content": "[f1644-row:background] go"}}
+        echo = {"type": "user", "message": {"role": "user",
+                                            "content": "<command-name>/model</command-name>"}}
+        self.assertEqual(segments.turn_start_shaped([unsent, sent, echo, unsent]), 2)
+        self.assertEqual(segments.turn_start_shaped([sent, echo]), 0)
+
     def test_background_late_write_takes_the_later_model(self) -> None:
         # The amendment's residual: a script write landing after the switch.
         records = _records("background_code.jsonl")
@@ -282,6 +360,13 @@ class OtherChecks(unittest.TestCase):
         self.assertIn("UNRUN", table.render([result]))
 
 
+_REPL_SCREEN = ("\u2500" * 40 + "\n Tool use\n Code\n"
+                " Rule REPL from shared project settings overrides auto mode.\n"
+                " Yes runs Claude's code. The line at the top is Claude's own summary of it.\n"
+                " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n" + "\u2500" * 40 + " f1644-code-main \u2500")
+_BASH_SCREEN = ("> [f1644-row:repl_ask] Use one script to read the file .f1644-fixture\n"
+                "  REPL(read the fixture)\n" + "\u2500" * 40 + "\n Bash command\n cat .f1644-fixture\n"
+                " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n" + "\u2500" * 40 + " f1644-code-main \u2500")
 _LS_ERROR = "Exit code 2\nls: cannot access '/f1644-no-such-path': No such file or directory"
 
 
