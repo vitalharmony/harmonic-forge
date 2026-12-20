@@ -88,14 +88,15 @@ for the UI-only variant.
      tier: R|W|P` line): auto-AE reads the tier from the spec, and
      `post_lane_discussion.py` refuses a spec without one
      (harmonic-forge#947). The spec also carries one fenced `lane3-spec` JSON
-     block listing each case's `id` and `run` command, and for a W or P spec a
+     block listing each case's `id`, `run` command and `helpers` (the absolute
+     paths of the testplan files the case runs, `[]` when none), and for a W or P spec a
      `graph` key with the provisioning command and a bolt/neo4j URI (W only:
      `{"none": "<reason>"}` when no case touches a graph); the same poster
      refuses one without (harmonic-forge#1342), for example (copy as is; the
      opener must sit at column 0):
 
 ```lane3-spec
-{"cases": [{"id": "TC1", "run": "python3 -m pytest -q tests/x.py"}]}
+{"cases": [{"id": "TC1", "run": "python3 -m pytest -q tests/x.py", "helpers": []}]}
 ```
 
      `check_lane3_ready.py` validates the `l1-post` footer, never the
@@ -105,6 +106,7 @@ for the UI-only variant.
 <!-- R-0405 -->
 A sweep, AE or ready-for-l3 is composed from this file and `l1_post.py`'s `LEAD_FIELDS`, with per-case evidence. It is never copied from a prior post or scratch file.
 Each case's evidence names the command it ran, on its own line in the item: ``Ran: `<command>` ``, matching a Bash call earlier in the session that exited 0, or the `carried forward, not re-run: <link>` form, whose link is a URL or comment id. A backgrounded call is not evidence (harmonic-forge#1293). Nor is a call whose exit 0 does not prove the command ran: only `&&` and redirections may join its commands, so a piped, `;`-joined, `||` or `&` test run, or one using a reserved word, a command substitution or a builtin other than `cd`, reads as unbacked.
+Each helper a case declares in the spec's `helpers` also gets its own line in that case that is exactly ``Ran: `cat <declared path>` ``, compared as a whole line, so a carried-forward case reads its helpers again; `l1_post.py` refuses the sweep otherwise (harmonic-forge#2007).
 <!-- /R-0405 -->
 <!-- R-0335 -->
    - **The sweep leads with its own summary block, above any evidence

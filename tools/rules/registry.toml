@@ -1103,7 +1103,7 @@ id = "R-0128"
 file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "The sweep comment must use the mechanically required heading format, which exists because the rule failed twice as prose."
-text_sha = "5a9e59198410ca56"
+text_sha = "196289630b28fd06"
 hooks = []
 
 [[rule]]
@@ -2753,7 +2753,7 @@ id = "R-0405"
 file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "A sweep, AE or ready-for-l3 is composed from this file and `l1_post.py`'s `LEAD_FIELDS`, with per-case evidence. It is never copied from a prior post or scratch file."
-text_sha = "dc56e332faf34bcd"
+text_sha = "14a572c427659e05"
 hooks = []
 
 [[rule]]

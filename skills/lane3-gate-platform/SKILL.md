@@ -48,7 +48,9 @@ Read this list once, up front, instead:
 - The spec heading is exactly `## Lane 3 Test Spec — H<N>` (or the repo's own
   prefix) — the mechanical heading check refuses anything looser.
 - The spec carries exactly one fenced `lane3-spec` JSON block (opener at column
-  0): every case's `id` and exact `run` command, and, under Write tier W or P,
+  0): every case's `id`, exact `run` command and `helpers` (the absolute paths
+  of the testplan files the case runs, each an existing file, `[]` when none;
+  Lane 1's sweep reads each one with a ``Ran: `cat <path>` `` line, harmonic-forge#2007), and, under Write tier W or P,
   a `graph` key naming the provisioning command and a bolt/neo4j URI
   (`bolt://`, `neo4j://`, or a `+s`/`+ssc` form). Tier W may instead give
   `{"none": "<reason>"}` when no `run` names a graph URI; Tier P never may.
@@ -62,7 +64,7 @@ Read this list once, up front, instead:
 Write tier: W
 ```lane3-spec
 {"graph": {"none": "every case reads the posted artifacts, no graph"},
- "cases": [{"id": "TC1", "run": "python3 -m pytest -q tests/test_summary.py"}]}
+ "cases": [{"id": "TC1", "run": "python3 -m pytest -q tests/test_summary.py", "helpers": []}]}
 ```
 ````
 

@@ -65,7 +65,62 @@ _EXACT_TC_HEAD = re.compile(r"(?m)^###[ \t]+(TC\d+[a-z]?)\b")
 #: (2026-11-13 ruling).
 _GRAPH_URI = re.compile(r"(?i)\b(?:bolt|neo4j)(?:\+ssc|\+s)?://\S+")
 _TOP_KEYS = {"graph", "cases"}
-_CASE_KEYS = {"id", "run"}
+_CASE_KEYS = {"id", "run", "helpers"}
+
+
+def _testplan_root() -> Path | None:
+    """Lane 3's write root, derived as `block_lane1_status_claims` derives it."""
+    settings = str(_FORGE_ROOT / "tools" / "settings")
+    if settings not in sys.path:
+        sys.path.insert(0, settings)
+    import roots  # noqa: PLC0415
+    return roots.under_projects("testplan", resolved=True)
+
+
+#: harmonic-forge#2007: a helper path the sweep's unquoted ``Ran: `cat <path>` ``
+#: line can run as written (`#` is safe mid-word).
+_SHELL_SAFE_PATH = re.compile(r"[A-Za-z0-9_./#@%+=:,-]+")
+
+
+def _helper_problems(label: str, helpers: object) -> list[str]:
+    """harmonic-forge#2007: each declared helper is an absolute path naming an
+    existing regular file under the testplan root, so the sweep can be held to
+    reading it. The root is looked up only when a helper is declared."""
+    if not isinstance(helpers, list) or not all(isinstance(h, str) for h in helpers):
+        return [f"{label}: `helpers` must be a list of path strings"]
+    if not helpers:
+        return []
+    root = _testplan_root()
+    if root is None:
+        return [f"{label}: the testplan root cannot be resolved, so its helpers cannot be checked"]
+    problems = []
+    for helper in helpers:
+        if not os.path.isabs(helper):
+            problems.append(f"{label}: helper {helper!r} is not an absolute path")
+            continue
+        if os.path.normpath(helper) != helper:
+            # pathlib normalizes a trailing `/`, `/.`, `..` and `//` away; the sweep's
+            # `cat` line uses the path as declared, so it must already be normal.
+            problems.append(f"{label}: helper {helper} is not a normalized path "
+                            f"(write it as {os.path.normpath(helper)})")
+            continue
+        if not _SHELL_SAFE_PATH.fullmatch(helper):
+            problems.append(f"{label}: helper {helper!r} needs shell quoting; the sweep's "
+                            "unquoted `cat` line could not run it")
+            continue
+        try:
+            resolved = Path(helper).resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            problems.append(f"{label}: helper {helper} is not an existing regular file")
+            continue
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            problems.append(f"{label}: helper {helper} is not under {root}")
+            continue
+        if not resolved.is_file():
+            problems.append(f"{label}: helper {helper} is not an existing regular file")
+    return problems
 
 
 def _spec_block(body: str) -> tuple[str | None, str | None]:
@@ -125,24 +180,33 @@ def spec_structure_problems(body: str) -> list[str]:
     if unknown:
         problems.append(f"the ```lane3-spec block has unknown keys: {', '.join(unknown)}")
     cases = spec.get("cases")
+    import ae_by_name  # noqa: PLC0415
     ids: list[str] = []
+    canonical_ids: set[str] = set()
     if not isinstance(cases, list) or not cases:
-        problems.append("`cases` must be a non-empty list of {\"id\": \"TC<n>\", \"run\": \"<command>\"}")
+        problems.append("`cases` must be a non-empty list of {\"id\": \"TC<n>\", \"run\": \"<command>\", "
+                        "\"helpers\": [<absolute testplan paths>]}")
         cases = []
     for index, case in enumerate(cases, 1):
         label = case.get("id") if isinstance(case, dict) and isinstance(case.get("id"), str) \
             else f"case {index}"
         if not isinstance(case, dict) or set(case) != _CASE_KEYS \
                 or not isinstance(case["id"], str) or not isinstance(case["run"], str):
-            problems.append(f"{label}: a case is exactly {{\"id\": \"TC<n>\", \"run\": \"<command>\"}}, both strings")
+            problems.append(f"{label}: a case is exactly {{\"id\": \"TC<n>\", \"run\": \"<command>\", "
+                            "\"helpers\": [<absolute testplan paths>]}, id and run strings; add "
+                            "\"helpers\": [] when the case runs no testplan file (harmonic-forge#2007)")
             continue
+        problems.extend(_helper_problems(label, case["helpers"]))
         if not _CASE_ID.fullmatch(case["id"]):
             problems.append(f"{label}: the id must read TC<n>")
         if not _nonblank(case["run"]):
             problems.append(f"{label}: `run` must be a non-blank command")
-        if case["id"] in ids:
+        canonical = ae_by_name.canonical_id(case["id"])
+        if case["id"] in ids or canonical in canonical_ids:
+            # harmonic-forge#2007: TC1 and TC01 are one case to the sweep.
             problems.append(f"{label}: duplicate case id")
         ids.append(case["id"])
+        canonical_ids.add(canonical)
     for head in _EXACT_TC_HEAD.finditer(body):
         if head.group(1) not in ids:
             problems.append(f"the prose heading `### {head.group(1)}` has no case in the "

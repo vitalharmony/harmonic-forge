@@ -1259,6 +1259,8 @@ path = "tools/gh/retired_artifacts.py"
 [[library]]
 path = "tools/gh/staleness_ff.py"
 [[library]]
+path = "tools/gh/sweep_script_reads.py"
+[[library]]
 path = "tools/gh/l1_tools_env.sh"
 sourced_by = "tools/gh/l1_tools_env.sh:21"
 [[library]]

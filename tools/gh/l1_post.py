@@ -1560,6 +1560,16 @@ def footer_live_case_ids(spec_body: str) -> set[str]:
     return {case for case, cls in classes.items() if cls == "live"}
 
 
+def validate_sweep_script_reads(sweep_body: str, spec_body: str) -> None:
+    """harmonic-forge#2007: each helper a case declares in the spec is read by
+    a `Ran:` line in that case's sweep block (`sweep_script_reads`)."""
+    import sweep_script_reads  # noqa: PLC0415
+    problems = sweep_script_reads.unread_helpers(sweep_body, spec_body, spec_is_tier_p(spec_body))
+    if problems:
+        fail("the sweep vouches for a case without reading the Lane 3 helper it declares "
+             "(harmonic-forge#2007):\n  " + "\n  ".join(problems))
+
+
 #: Only a LEADING outcome word, bold stripped: readiness text may say a check
 #: "will fail closed" or that "pass/fail assertions" exist (post-verdict check).
 _OUTCOME_WORD = re.compile(r"^\W*(pass|passed|fail|failed)\b", re.I)
@@ -4726,6 +4736,7 @@ def main() -> None:
             lambda: validate_lead("ae", ae_body),
             lambda: validate_lead("sweep", sweep_body),
             lambda: validate_sweep(sweep_body, spec_once(), repo, args.issue),
+            lambda: validate_sweep_script_reads(sweep_body, spec_once()),  # harmonic-forge#2007
             # harmonic-forge#1640: a production run's sweep is Tier P, refused before either posts.
             *([lambda: validate_prod_run_sweep_tier(sweep_body)] if prod_run else []),
             lambda: validate_lane3_env(sweep_body, spec_once(), repo, sha),  # harmonic-forge#1218/#1380
@@ -4822,6 +4833,7 @@ def main() -> None:
     if args.kind == "sweep":
         spec_once = _once(lambda: _spec_body(repo, args.spec_comment, args.issue))
         steps.append(lambda: validate_sweep(body, spec_once(), repo, args.issue))
+        steps.append(lambda: validate_sweep_script_reads(body, spec_once()))  # harmonic-forge#2007
         steps.append(lambda: validate_lane3_env(body, spec_once(), repo, sha))  # harmonic-forge#1218/#1380
         # harmonic-forge#1115 AC9: its live cases' calls equal the newest AE's field on this SHA.
         steps.append(lambda: validate_sweep_against_posted_ae(
