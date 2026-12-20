@@ -864,16 +864,17 @@ path = "tools/lane/code_mode_acceptance/drive.py"
   name = "run"
   match = []
   class = "shared-state"
-  gap = "no precheck; creates two never-pushed local branches and worktrees of origin/main under --scratch, starts tmux trial sessions, and removes them again (--cleanup or at exit); --dry-run prints argv only (harmonic-forge#1644)"
-  cite = ["tools/lane/code_mode_acceptance/drive.py:253-293", "tools/lane/code_mode_acceptance/cleanup.py:98", "tools/lane/code_mode_acceptance/drive.py:108"]
+  gap = "no precheck; creates two never-pushed local branches and worktrees of origin/main under --scratch, starts tmux trial sessions, and removes them again (--cleanup or at exit); the trial sessions are live model sessions under the lane gh identity, and the backstop row's session posts one discussion comment on the fixture issue through `mise run lane-comment` (its own external-publish entry); --dry-run prints argv only (harmonic-forge#1644)"
+  cite = ["tools/lane/code_mode_acceptance/drive.py:253-293", "tools/lane/code_mode_acceptance/cleanup.py:98", "tools/lane/code_mode_acceptance/drive.py:108", "tools/lane/code_mode_acceptance/rows.toml:234"]
 
 [[tool]]
 path = "tools/lane/code_mode_acceptance/table.py"
   [[tool.mode]]
   name = "table"
   match = []
-  class = "read"
-  cite = ["tools/lane/code_mode_acceptance/table.py:190-200"]
+  class = "local-write"
+  note = "reads a run directory; writes only self-removing temp files (segments.scan_cuts)"
+  cite = ["tools/lane/code_mode_acceptance/table.py:190-200", "tools/lane/code_mode_acceptance/segments.py:88-91"]
 
 [[tool]]
 path = "tools/lane/cross_family_call.sh"
