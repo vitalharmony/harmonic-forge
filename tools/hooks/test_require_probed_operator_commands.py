@@ -791,6 +791,12 @@ class BatchAndTriggerDirectives(DirectiveStores):
         self.assertIn("cross-account", reason)
         self.assertNotIn("written", reason)  # a dry run never claims a write
         self.assertEqual(self.files(), [])
+        answer = shorthand.authorize_imc("BATCH IMC F1639 K5", SESSION, "1", dry_run=True)
+        self.assertTrue(answer.receipt.startswith(
+            "IMC: would check labels and record F1639"), answer.receipt)
+        self.assertNotIn("written", answer.receipt)
+        self.assertEqual(len(answer.refused), 1)
+        self.assertIn(answer.refused[0], answer.receipt)
         self.refused("BATCH F1639 imc F1651", "`imc` must be uppercase IMC")
 
     def test_a_force_reason_mentioning_imc_draws_no_imc_answer(self):
@@ -842,9 +848,9 @@ class BatchAndTriggerDirectives(DirectiveStores):
 
     def test_a_mixed_case_batch_keyword_still_draws_imcs_receipt(self):
         """Epoch-2 pass 2 survivor 2: the keyword guard folds case."""
-        for line in ("batch F1639 IMC F1651", "Batch IMC F1651"):
+        for line in ("batch F1639 IMC F1651", "Batch IMC F1651", "IMC-F1639"):
             with self.subTest(line=line):
-                self.refused(line, "IMC needs BATCH first")
+                self.refused(line, "IMC needs BATCH first on the same line")
 
     def test_a_punctuated_keyword_in_operator_commands_keeps_its_exemption(self):
         """Epoch-2 pass 2 survivor 4: `BATCH: F1639` reads as the dispatch reads
@@ -854,7 +860,11 @@ class BatchAndTriggerDirectives(DirectiveStores):
         self.assertEqual(verdict, "block")
         self.assertIn("IMC needs BATCH first", reason)
         self.assertIn("own `operator-directive` block", reason)
-        self.assertIs(hook._DIRECTIVE_WORD_RE.match("fix-perms.sh"), None)
+        for shell in ("fix-perms.sh", "BATCH=F1639 printf hello", "imc.py F1639", "close_all"):
+            with self.subTest(shell=shell):
+                self.assertIs(hook._DIRECTIVE_WORD_RE.match(shell), None)
+                verdict, reason = self.decide(with_actions(commands=shell))
+                self.assertEqual(verdict, "block")
 
     def test_the_imc_label_read_is_skipped_by_design(self):
         """Pins the residual pass 2 named: the dry run stops before the label read,

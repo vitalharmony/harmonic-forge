@@ -175,9 +175,10 @@ _DIRECTIVE_WORDS = ("force", "park", "scan", "ui", "batch", "imc",
                     *(w.lower() for w in TRIGGER_WORDS))
 #: harmonic-forge#1651 epoch-2 sticky-wicket: a directive word as the leading
 #: word in any case, punctuation after it included (`BATCH: F1639`), but not a
-#: word continued by a path or name character (`fix-perms.sh` is a shell line).
+#: word continued by anything but whitespace, a colon or the end of the line
+#: (`fix-perms.sh` and `BATCH=F1639 printf hi` are shell lines, post-verdict).
 _DIRECTIVE_WORD_RE = re.compile(
-    rf"\s*(?:{'|'.join(_DIRECTIVE_WORDS)})(?![\w./-])", re.IGNORECASE)
+    rf"\s*(?:{'|'.join(_DIRECTIVE_WORDS)})(?=[\s:]|$)", re.IGNORECASE)
 _DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/BATCH/IMC or lane-trigger line needs no probe here "
                    "only when the prompt hook accepts it as written, otherwise it goes in its "
                    "own `operator-directive` block")
@@ -185,7 +186,9 @@ _DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/BATCH/IMC or lane-trigger line needs 
 PROMPTERS = ("sudo", "passwd", "su", "read")
 #: harmonic-forge#1651 pass 1: `batch`/`imc` as the leading word in any case,
 #: punctuation after it included (`IMC: F1639` is still IMC's to refuse).
-_BATCH_OR_IMC_RE = re.compile(r"\s*(?:batch|imc)(?![\w./-])", re.IGNORECASE)
+#: Inside an operator-directive block only, so it stays wide (`IMC-F1639` still
+#: draws IMC's own refusal); it never exempts a commands-block line.
+_BATCH_OR_IMC_RE = re.compile(r"\s*(?:batch|imc)\b", re.IGNORECASE)
 
 
 def blocks(text: str) -> list[str]:
