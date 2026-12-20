@@ -174,8 +174,9 @@ class OtherChecks(unittest.TestCase):
                  {"type": "tool_result", "tool_use_id": "toolu_E", "is_error": True,
                   "content": _LS_ERROR}]}},
         ]
-        run = table.Run({"code": segments.segment(records), "plain": {}}, {}, [], [], {})
-        self.assertNotEqual(_one("errored_bash", run).outcomes["code"].status, "expected")
+        segment = segments.segment(records)["errored_bash"]
+        self.assertEqual(outcomes.error_outcome(segment, ROWS["errored_bash"], GUARDS).status,
+                         "allow")
 
     def test_errored_bash_refusal_is_not_the_commands_error(self) -> None:
         # Pass-1 survivor 3: an unmarked inner refusal is not an errored call.
