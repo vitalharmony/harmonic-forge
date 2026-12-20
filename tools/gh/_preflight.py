@@ -79,6 +79,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `belt_plan.py` | --repo | shared-state | gap: signals a process with no dry run; /proc identity is re-checked, not pinned, before the signal (harmonic-forge#1844 Q2) |
 | `ci_plan.py` | plan | shared-state | gap: writes the receipt require_ci_plan.py acts on |
 | `cli_update.py` | run | shared-state | gap: no dry run; runs each CLI's update command and appends the shared log; forge-cli-update.timer runs it |
+| `drive.py` | run | shared-state | gap: no precheck; creates two never-pushed local branches and worktrees of origin/main under --scratch, starts tmux trial sessions, and removes them again (--cleanup or at exit); the trial sessions are live model sessions under the lane gh identity, and the backstop row's session posts one discussion comment on the fixture issue through `mise run lane-comment` (its own external-publish entry); --dry-run prints argv only (harmonic-forge#1644) |
 | `heavy_slot.py` | status | shared-state | gap: removes holder, lock and ticket files under the machine-wide lock |
 | `heavy_slot.py` | run | shared-state | gap: takes a machine-wide admission slot, then runs the command |
 | `install_lane_hooks.py` | --repo | shared-state | gap: writes hook wrappers and sets core.hooksPath |
