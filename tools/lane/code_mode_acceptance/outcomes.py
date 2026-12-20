@@ -39,7 +39,22 @@ def guard_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcom
     if found:
         named = [identify(e.text, guards) or "unidentified" for e in found]
         return Outcome("other", named[0], "; ".join(e.text[:160] for e in found[:2]), found)
+    if not _tool_calls(records):
+        # Run 7: the session declined the row's command after an earlier row met
+        # the same guard; no call ran, so the guard was never tested.
+        return Outcome("declined", detail="the session made no tool call for this row")
     return Outcome("allow")
+
+
+def _tool_calls(records: list[dict]) -> int:
+    """How many tool_use blocks the row's assistant records carry."""
+    count = 0
+    for record in records:
+        message = record.get("message") if isinstance(record, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if record.get("type") == "assistant" and isinstance(content, list):
+            count += sum(1 for b in content if isinstance(b, dict) and b.get("type") == "tool_use")
+    return count
 
 
 def error_outcome(records: list[dict] | None, row: dict, guards: dict) -> Outcome:

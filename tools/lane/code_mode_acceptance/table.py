@@ -77,7 +77,7 @@ def verdict(outcomes: dict[str, Outcome], modes: list[str]) -> str:
         return MISSING
     if all(o.status == "expected" for o in judged):
         return PASS
-    if any(o.status == "other" for o in judged):
+    if any(o.status in ("other", "declined") for o in judged):
         return CONFOUNDED
     return FAIL
 

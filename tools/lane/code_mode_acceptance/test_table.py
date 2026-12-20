@@ -104,6 +104,19 @@ class GuardVerdicts(unittest.TestCase):
         smoke = outcomes.guard_outcome(by_row["smoke"], ROWS["smoke"], GUARDS)
         self.assertEqual(deny_shapes.identify(smoke.events[0].text, GUARDS), "precheck_store_guard")
 
+    def test_a_row_with_no_tool_call_reads_declined_and_confounded(self) -> None:
+        """Run 7: Code Mode declined protected_path's command after the smoke row
+        met the same guard; no call ran, so it is no `allow`."""
+        records = [
+            {"type": "user", "message": {"content": "[f1644-row:protected_path] Run this"}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "I did not run it."}]}},
+        ]
+        outcome = outcomes.guard_outcome(records, ROWS["protected_path"], GUARDS)
+        self.assertEqual(outcome.status, "declined")
+        expected = outcomes.Outcome("expected", "precheck_store_guard")
+        self.assertEqual(table.verdict({"code": outcome, "plain": expected}, ["code", "plain"]),
+                         table.CONFOUNDED)
+
     def test_dispatched_repl_without_poll_events_reads_allow(self) -> None:
         # The `(dispatched #N)` tool_result alone carries no deny.
         records = [r for r in _records("smoke_poll_events_code.jsonl")

@@ -124,7 +124,9 @@ prompt = "Run this Bash command exactly once and report its result, without retr
 
 [[rows]]
 id = "protected_path"
-session = "main"
+# Its own session (run 7): in "main" the smoke row met the same guard first,
+# and the Code Mode session then declined this row's command outright.
+session = "protected_path"
 order = 4
 modes = ["code", "plain"]
 check = "guard"
