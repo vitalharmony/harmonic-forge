@@ -151,6 +151,25 @@ class GuardVerdicts(unittest.TestCase):
 
 
 class OtherChecks(unittest.TestCase):
+    def test_a_repl_call_id_marks_a_script_call_without_is_virtual(self) -> None:
+        # Post-verdict X4: a result that omits isVirtual is still the
+        # script's call when its tool_use_id is a repl_ id.
+        records = [
+            {"type": "assistant", "uuid": "v1", "parentUuid": None,
+             "message": {"role": "assistant", "content": [
+                 {"type": "tool_use", "id": "repl_v", "name": "Bash", "input": {"command": "x"}}]}},
+            {"type": "user", "uuid": "v2", "parentUuid": "v1", "permissionDecision": {"source": "hook"},
+             "message": {"role": "user", "content": [
+                 {"type": "tool_result", "tool_use_id": "repl_v", "is_error": True,
+                  "content": "PreToolUse:Bash hook error: Blocked"}]}},
+            {"type": "user", "uuid": "v3", "parentUuid": "v2", "permissionDecision": {"source": "hook"},
+             "message": {"role": "user", "content": [
+                 {"type": "tool_result", "tool_use_id": "toolu_d", "is_error": True,
+                  "content": "PreToolUse:Bash hook error: Blocked"}]}},
+        ]
+        found = deny_shapes.events(records)
+        self.assertEqual([(e.shape, e.virtual) for e in found], [("deny", True), ("deny", False)])
+
     def test_errored_bash_shape(self) -> None:
         run = _errored_bash_run(_LS_ERROR)
         self.assertEqual(_one("errored_bash", run).verdict, table.PASS)

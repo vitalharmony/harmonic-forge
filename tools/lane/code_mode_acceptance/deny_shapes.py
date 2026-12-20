@@ -104,7 +104,8 @@ def events(records: list[dict]) -> list[Event]:
                         continue
                     text = _block_text(block)
                     shape = "deny" if (hook_denied or "hook error:" in text) else "error"
-                    found.append(Event(shape, text, virtual, tool))
+                    script = virtual or str(block.get("tool_use_id")).startswith("repl_")
+                    found.append(Event(shape, text, script, tool))
             tool_result = record.get("toolUseResult")
             if isinstance(tool_result, dict) and isinstance(tool_result.get("refusedCalls"), list):
                 for entry in tool_result["refusedCalls"]:
