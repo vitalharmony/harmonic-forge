@@ -48,6 +48,7 @@ data = [
   "tools/gh/fixtures/spec_structure/hrse_spec_6807970485.md",
   "tools/lane/baseline_launch_tuples.json",
   "tools/lane/cli_update.toml",
+  "tools/lane/code_mode_acceptance/rows.toml",
   "tools/lane/heavy_slot.toml",
   "tools/lane/lane3_safety_additions.txt",
   "tools/lane/lane_hooks.json",
@@ -858,6 +859,23 @@ path = "tools/lane/cli_update.py"
   cite = ["tools/lane/cli_update.py:190", "tools/lane/cli_update.py:234"]
 
 [[tool]]
+path = "tools/lane/code_mode_acceptance/drive.py"
+  [[tool.mode]]
+  name = "run"
+  match = []
+  class = "shared-state"
+  gap = "no precheck; creates two never-pushed local branches and worktrees of origin/main under --scratch, starts tmux trial sessions, and removes them again (--cleanup or at exit); --dry-run prints argv only (harmonic-forge#1644)"
+  cite = ["tools/lane/code_mode_acceptance/drive.py:253-293", "tools/lane/code_mode_acceptance/cleanup.py:98", "tools/lane/code_mode_acceptance/drive.py:108"]
+
+[[tool]]
+path = "tools/lane/code_mode_acceptance/table.py"
+  [[tool.mode]]
+  name = "table"
+  match = []
+  class = "read"
+  cite = ["tools/lane/code_mode_acceptance/table.py:190-200"]
+
+[[tool]]
 path = "tools/lane/cross_family_call.sh"
   [[tool.mode]]
   name = "any --posture"
@@ -1272,6 +1290,26 @@ path = "tools/lane/_lane_refresh.sh"
 sourced_by = "tools/lane/lane1:45"
 [[library]]
 path = "tools/lane/ci_plan_constraints.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/__init__.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/builders.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/cleanup.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/deny_shapes.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/model_picker.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/outcomes.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/proc.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/screen.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/segments.py"
+[[library]]
+path = "tools/lane/code_mode_acceptance/steps.py"
 [[library]]
 path = "tools/lane/fixture_forge_root.py"
 [[library]]
