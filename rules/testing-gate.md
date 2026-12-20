@@ -106,7 +106,7 @@ for the UI-only variant.
 <!-- R-0405 -->
 A sweep, AE or ready-for-l3 is composed from this file and `l1_post.py`'s `LEAD_FIELDS`, with per-case evidence. It is never copied from a prior post or scratch file.
 Each case's evidence names the command it ran, on its own line in the item: ``Ran: `<command>` ``, matching a Bash call earlier in the session that exited 0, or the `carried forward, not re-run: <link>` form, whose link is a URL or comment id. A backgrounded call is not evidence (harmonic-forge#1293). Nor is a call whose exit 0 does not prove the command ran: only `&&` and redirections may join its commands, so a piped, `;`-joined, `||` or `&` test run, or one using a reserved word, a command substitution or a builtin other than `cd`, reads as unbacked.
-Each helper a case declares in the spec's `helpers` also gets a `Ran:` line in that case that reads it (`cat`, `sed`, `grep`, `head`, `tail`, `nl` or `awk` with the exact declared path); `l1_post.py` refuses the sweep otherwise (harmonic-forge#2007).
+Each helper a case declares in the spec's `helpers` also gets its own line in that case that is exactly ``Ran: `cat <declared path>` ``, compared as a whole line, so a carried-forward case reads its helpers again; `l1_post.py` refuses the sweep otherwise (harmonic-forge#2007).
 <!-- /R-0405 -->
 <!-- R-0335 -->
    - **The sweep leads with its own summary block, above any evidence

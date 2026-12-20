@@ -93,10 +93,17 @@ def _helper_problems(label: str, helpers: object) -> list[str]:
         if not os.path.isabs(helper):
             problems.append(f"{label}: helper {helper!r} is not an absolute path")
             continue
+        if helper.endswith(os.sep):  # pathlib drops a trailing slash; a file path has none
+            problems.append(f"{label}: helper {helper} is not an existing regular file")
+            continue
         try:
-            resolved = Path(helper).resolve()
-            resolved.relative_to(root)
+            resolved = Path(helper).resolve(strict=True)
         except (OSError, RuntimeError, ValueError):
+            problems.append(f"{label}: helper {helper} is not an existing regular file")
+            continue
+        try:
+            resolved.relative_to(root)
+        except ValueError:
             problems.append(f"{label}: helper {helper} is not under {root}")
             continue
         if not resolved.is_file():
@@ -161,7 +168,9 @@ def spec_structure_problems(body: str) -> list[str]:
     if unknown:
         problems.append(f"the ```lane3-spec block has unknown keys: {', '.join(unknown)}")
     cases = spec.get("cases")
+    import ae_by_name  # noqa: PLC0415
     ids: list[str] = []
+    canonical_ids: set[str] = set()
     if not isinstance(cases, list) or not cases:
         problems.append("`cases` must be a non-empty list of {\"id\": \"TC<n>\", \"run\": \"<command>\", "
                         "\"helpers\": [<absolute testplan paths>]}")
@@ -180,9 +189,12 @@ def spec_structure_problems(body: str) -> list[str]:
             problems.append(f"{label}: the id must read TC<n>")
         if not _nonblank(case["run"]):
             problems.append(f"{label}: `run` must be a non-blank command")
-        if case["id"] in ids:
+        canonical = ae_by_name.canonical_id(case["id"])
+        if case["id"] in ids or canonical in canonical_ids:
+            # harmonic-forge#2007: TC1 and TC01 are one case to the sweep.
             problems.append(f"{label}: duplicate case id")
         ids.append(case["id"])
+        canonical_ids.add(canonical)
     for head in _EXACT_TC_HEAD.finditer(body):
         if head.group(1) not in ids:
             problems.append(f"the prose heading `### {head.group(1)}` has no case in the "

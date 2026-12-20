@@ -6,57 +6,41 @@ hrse#3078's sweep approved TC4 with a `Ran:` line that named the case's helper
 script only in an `ls`, and the gate then failed TC4 on a defect the script
 itself carried. Lane 3 declares each case's helper files in the spec's
 `lane3-spec` block (`helpers`, checked at spec post by
-`post_lane_discussion._helper_problems`), and each declared helper needs a
-`Ran:` line in that case's sweep block giving that exact path to a reader.
+`post_lane_discussion._helper_problems`), and each declared helper needs its
+own line in that case's sweep block reading exactly ``Ran: `cat <path>` ``,
+the path as declared.
 
 The helpers are declared, never inferred from `run`: shell-text inference
 could not be made complete (preclose pass 1, sticky-wicket REFORGE,
-issuecomment-7879861975). A spec posted before the field existed carries no
-`helpers` key; its cases need nothing.
+issuecomment-7879861975). The read is one fixed line, compared as a whole
+string, never parsed as shell: a reader list parsed from shell text drew five
+survivors in the reforge's own pass 1 (operator ruling Q1 (a)). A spec posted
+before the field existed carries no `helpers` key; its cases need nothing.
 
-Stated limits: an undeclared helper is not checked; a reader `Ran:` line proves
-a reader was named, not that it ran (R-0405 records, never refuses).
-Good-faith threat model.
+Stated limits: an undeclared helper is not checked; the line proves `cat` was
+named, not that it ran (R-0405 records, never refuses); a case carried forward
+(`carried forward, not re-run`) has no `Ran:` line and is refused, so a retest
+sweep reads its helpers again. Good-faith threat model.
 """
 from __future__ import annotations
 
 import json
-import os
-import shlex
 import sys
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
-sys.path.insert(0, str(_HERE.parent / "precheck"))
-
-#: The commands whose run proves a file was read.
-READERS = frozenset({"cat", "sed", "grep", "head", "tail", "nl", "awk"})
-_SEPARATORS = frozenset({"&&", "||", ";", "|"})
 
 
-def _commands(text: str) -> list[list[str]]:
-    """The simple commands of a `Ran:` text, split at `&&`, `||`, `;` and
-    `|`. A quoting error raises ValueError."""
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    commands: list[list[str]] = [[]]
-    for token in lexer:
-        if token in _SEPARATORS:
-            commands.append([])
-        else:
-            commands[-1].append(token)
-    return [c for c in commands if c]
+def read_line(path: str) -> str:
+    """The one line that vouches for reading `path`."""
+    return f"Ran: `cat {path}`"
 
 
-def reads(command: str, path: str) -> bool:
-    """True when a simple command of `command` runs a reader with `path`,
-    exactly as declared, as one of its arguments."""
-    try:
-        commands = _commands(command)
-    except ValueError:
-        return False
-    return any(os.path.basename(c[0]) in READERS and path in c[1:] for c in commands)
+def reads(block: str, path: str) -> bool:
+    """True when a line of `block`, stripped, is exactly `read_line(path)`."""
+    want = read_line(path)
+    return any(line.strip() == want for line in block.splitlines())
 
 
 def _cases(spec_body: str) -> list[dict]:
@@ -73,11 +57,10 @@ def _cases(spec_body: str) -> list[dict]:
 
 
 def unread_helpers(sweep_body: str, spec_body: str, tier_p: bool) -> list[str]:
-    """One problem line per case and declared helper with no reader `Ran:`
-    line in that case's sweep block. A case with no `helpers` key (a spec
-    posted before harmonic-forge#2007) or no parseable block yields none."""
+    """One problem line per case and declared helper whose sweep block has no
+    `read_line`. A case with no `helpers` key (a spec posted before
+    harmonic-forge#2007) or no parseable block yields none."""
     from l1_post import _canonical_case_id, sweep_case_blocks  # noqa: PLC0415
-    from provenance import RAN  # noqa: PLC0415
     blocks = {_canonical_case_id(case): block
               for case, block in sweep_case_blocks(sweep_body, tier_p).items()}
     problems: list[str] = []
@@ -85,9 +68,9 @@ def unread_helpers(sweep_body: str, spec_body: str, tier_p: bool) -> list[str]:
         case_id, helpers = str(case.get("id", "")), case.get("helpers", [])
         if not isinstance(helpers, list):
             continue
-        ran = RAN.findall(blocks.get(_canonical_case_id(case_id), ""))
+        block = blocks.get(_canonical_case_id(case_id), "")
         for path in (h for h in helpers if isinstance(h, str)):
-            if not any(reads(command, path) for command in ran):
-                problems.append(f"{case_id}: no Ran: line reads its declared helper {path} (cat, sed, "
-                                "grep, head, tail, nl or awk with that exact path)")
+            if not reads(block, path):
+                problems.append(f"{case_id}: no line reads its declared helper; add a line "
+                                f"that is exactly {read_line(path)}")
     return problems

@@ -97,6 +97,15 @@ class SpecSideTests(Base):
             with self.subTest(path=path):
                 self.assertIn("is not under", self.helper_problems([path])[0])
 
+    def test_colliding_case_ids_are_refused(self):
+        body = spec(case("TC1", []), case("TC01", []))
+        self.assertTrue(any("duplicate case id" in p for p in P.spec_structure_problems(body)))
+
+    def test_a_missing_path_component_is_refused(self):
+        for path in (f"{self.root}/gone/../h1/check.py", f"{self.script}/"):
+            with self.subTest(path=path):
+                self.assertEqual(len(self.helper_problems([path])), 1)
+
     def test_problems_name_the_case(self):
         body = spec(case("TC4", ["h1/check.py"]))
         self.assertTrue(any(p.startswith("TC4:") for p in P.spec_structure_problems(body)))
@@ -120,20 +129,37 @@ class SweepSideTests(Base):
         self.assertEqual(len(out), 1)
 
     def test_ls_of_the_path_is_not_a_read(self):
-        self.assertFalse(ssr.reads(f"ls {self.script}", str(self.script)))
-        self.assertTrue(ssr.reads(f"cat {self.script}", str(self.script)))
+        p = str(self.script)
+        self.assertFalse(ssr.reads(f"   Ran: `ls {p}`", p))
+        self.assertTrue(ssr.reads(f"   Ran: `cat {p}`", p))
 
     def test_orig_suffix_is_not_a_read(self):
         p = str(self.script)
-        self.assertFalse(ssr.reads(f"cat {p}.orig", p))
+        self.assertFalse(ssr.reads(f"Ran: `cat {p}.orig`", p))
         self.assertEqual(len(self.sweep_problems(spec(case("TC1", [p])), sweep(("TC1", f"cat {p}.orig")))), 1)
 
-    def test_each_reader_form_is_accepted(self):
+    def test_only_the_exact_cat_line_is_a_read(self):
+        """Operator ruling Q1 (a): one fixed line, never parsed as shell."""
         p = str(self.script)
-        for ran in (f"cat {p}", f"sed -n 1,80p {p}", f"grep -n x {p}", f"cd /y && nl {p}",
-                    f"head -50 {p}", f"awk 1 {p}", f"/usr/bin/tail {p}"):
+        for ran in (f"sed -n 1,80p {p}", f"grep -n x {p}", f"cd /y && cat {p}", f"LC_ALL=C cat {p}",
+                    f"grep -c {p} /tmp/notes.md", f"printf '%s\\n' '&&' cat {p}", f"cat {p} /tmp/x",
+                    f"cat  {p}"):
             with self.subTest(ran=ran):
-                self.assertEqual(self.sweep_problems(spec(case("TC1", [p])), sweep(("TC1", ran))), [])
+                self.assertEqual(len(self.sweep_problems(spec(case("TC1", [p])), sweep(("TC1", ran)))), 1)
+        self.assertEqual(self.sweep_problems(spec(case("TC1", [p])), sweep(("TC1", f"cat {p}"))), [])
+
+    def test_a_hash_in_the_path_is_read_whole(self):
+        odd = self.root / "h1" / "check#2.py"
+        odd.write_text("x\n")
+        self.assertEqual(self.sweep_problems(spec(case("TC1", [str(odd)])), sweep(("TC1", f"cat {odd}"))), [])
+
+    def test_an_inline_or_split_mention_is_not_a_read(self):
+        p = str(self.script)
+        for line in (f"1. TC1 — ready: the command is Ran: `cat {p}` here.\n",
+                     f"1. TC1 — ready: x.\n   Ran:\n   `cat {p}`\n"):
+            with self.subTest(line=line):
+                body = "## Gate-Readiness Sweep — F1\n\n" + line
+                self.assertEqual(len(self.sweep_problems(spec(case("TC1", [p])), body)), 1)
 
     def test_a_read_in_another_case_does_not_count(self):
         p = str(self.script)

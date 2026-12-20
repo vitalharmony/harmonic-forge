@@ -50,7 +50,7 @@ Read this list once, up front, instead:
 - The spec carries exactly one fenced `lane3-spec` JSON block (opener at column
   0): every case's `id`, exact `run` command and `helpers` (the absolute paths
   of the testplan files the case runs, each an existing file, `[]` when none;
-  Lane 1's sweep must read each one, harmonic-forge#2007), and, under Write tier W or P,
+  Lane 1's sweep reads each one with a ``Ran: `cat <path>` `` line, harmonic-forge#2007), and, under Write tier W or P,
   a `graph` key naming the provisioning command and a bolt/neo4j URI
   (`bolt://`, `neo4j://`, or a `+s`/`+ssc` form). Tier W may instead give
   `{"none": "<reason>"}` when no `run` names a graph URI; Tier P never may.
