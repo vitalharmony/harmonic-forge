@@ -328,6 +328,7 @@ cross-account letter is refused.
 
 Direction: operator → any session, LANE set or not.
 
+<!-- R-0479 -->
 Meaning: `tools/gh/bounded_scan.py`, the only sanctioned scan route, may
 scan that repo and scope in this session for two hours. The hook writes the
 grant only for an operator-typed first line passing R-0117. A refused gh
@@ -335,6 +336,7 @@ scan is answered by asking the operator for a SCAN line; the
 `gh_scan_override` touch file stays the emergency fallback.
 
 Mechanism: `rules/lane-tooling-reference.md` § `SCAN`, returned when you type the line.
+<!-- /R-0479 -->
 
 ## `UI` — the operator's approval of a rendered-UI change
 

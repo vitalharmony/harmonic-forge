@@ -358,3 +358,13 @@ section, grammar and a one-line Meaning only, as every grant keyword keeps here 
 its steps live in lane-tooling-reference.md and grant_reference returns them when the line is typed.
 The operator types RESUME as the first prompt after /clear, before any file is consulted.
 """
+
+[[increase]]
+date = "2026-12-20"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 1117
+why = """
+Cumulative since the last baseline: 1084 (entry above) plus harmonic-forge#2008 (33): the two
+`<!-- R-0479 -->` marker lines around the existing SCAN Meaning paragraph, wording unchanged, so the
+memory fold's pointer has a rule to name. Markers are the drift check's grammar and sit on their own lines.
+"""
