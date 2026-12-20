@@ -70,6 +70,7 @@ Tests excluded.
 | [`run_lane1_transport_tests.py`](../../tools/gh/run_lane1_transport_tests.py) | Run the platform-owned Lane 1 transport tests without touching live belt state. |
 | [`staleness_ff.py`](../../tools/gh/staleness_ff.py) | harmonic-forge#1075: fast-forward a clean, strictly-behind main checkout. |
 | [`sticky_receipt.py`](../../tools/gh/sticky_receipt.py) | Sticky-wicket receipts for repeat reworks (harmonic-forge#997). |
+| [`sweep_script_reads.py`](../../tools/gh/sweep_script_reads.py) | A sweep case vouches for the Lane 3 helper files it declares only by reading them (harmonic-forge#2007, reforged to Option A). |
 | [`ui_grant.py`](../../tools/gh/ui_grant.py) | The UI grant: the operator's typed approval of a change to a project's rendered UI, its versioned brand asset (harmonic-forge#1274). |
 | [`verification_report.py`](../../tools/gh/verification_report.py) | Lane 3 verification report: what each gate ran and what caught defects (harmonic-forge#893). |
 | [`watch_lane_posts.py`](../../tools/gh/watch_lane_posts.py) | Poll GitHub issue comments for a lane-post signal, one event per line (harmonic-forge#442). |
