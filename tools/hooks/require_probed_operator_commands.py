@@ -104,15 +104,32 @@ and so is a FORCE line handed over before its preclose receipt exists. State
 that changes after the hand-off (a new head pushed) is refused by the
 authorizer at prompt time, which writes nothing.
 
-The hook nudges at most once per turn: `stop_hook_active` is honoured before
-anything else. A turn that ends at a genuine question (shared
-`turn_question`) or a truncated transcript scan withholds only the "never
-probed" finding; every other check still runs.
+**The final text comes from the Stop payload (harmonic-forge#1983).** The
+transcript file is written asynchronously and can lag the Stop event: on
+2026-12-17 the final record was not yet on disk, `turn_texts` returned an
+earlier text, and a doubled key passed. `turn_texts_with_final` appends the
+payload's `last_assistant_message` when it differs from the transcript's last
+text record (an equal one is not appended twice), and reads it with no
+`transcript_path` too.
 
-Documented limits: a stop that follows a sibling Stop hook's block carries
-`stop_hook_active` and is not re-read; an unexpected error allows the stop;
-and a relative path whose meaning changed through an earlier `cd` is out of
-scope.
+The hook nudges at most once per turn, except for a repeated BATCH key: a
+`stop_hook_active` stop (one that follows any Stop hook's block) runs only
+`repeat_problems` on the final text and blocks on a repeat. Stop feedback is
+an `isMeta` user record that starts no new turn, so an earlier refused text is
+still in the turn; reading it would refuse every corrected text. When no
+transcript file exists at `transcript_path` (or none is given), the "never
+probed" finding is withheld, but a FORCE line is refused as unprobed (no probe
+can be seen). A file that exists but cannot be read is scanned as empty. Claude Code overrides a ninth consecutive Stop block, so a doubled key is refused for up to
+eight continuations, after which the turn ends with it. A turn that ends at a
+genuine question (shared `turn_question`) or a truncated transcript scan
+withholds only the "never probed" finding; every other check still runs.
+
+An unexpected error still allows the stop, and is logged with its traceback to
+`~/.claude/state/hook-errors/require_probed_operator_commands.log`
+(`HOOK_ERROR_LOG_DIR` overrides the directory) through stdlib `logging`.
+
+Documented limit: a relative path whose meaning changed through an earlier `cd`
+is out of scope.
 """
 from __future__ import annotations
 
@@ -590,7 +607,9 @@ def bang_prompter(line: str) -> str | None:
 def _repeats_reason(problems: list[str]) -> str:
     return ("A BATCH line names an issue key more than once (harmonic-forge#1904):\n"
             + "\n".join(problems) + "\n\nEvery IMC key is already a BATCH key: list each "
-            "key once, with the IMC keys only after `IMC`.")
+            "key once, with the IMC keys only after `IMC`. Write only the corrected "
+            "line; never quote the doubled form back, since a quoted one is flagged "
+            "again (harmonic-forge#1983).")
 
 
 def _with_repeats(verdict: str, reason: str, repeats: list[str]) -> tuple[str, str]:
@@ -651,6 +670,28 @@ def turn_texts(transcript: str) -> list[str]:
     return texts[::-1]
 
 
+def turn_texts_with_final(payload: dict) -> list[str]:
+    """`turn_texts`, plus the Stop payload's `last_assistant_message` when the
+    transcript's last text record is not it yet (harmonic-forge#1983: the file
+    can lag the Stop event). An equal last record is not appended twice."""
+    transcript = payload.get("transcript_path") or ""
+    texts = turn_texts(transcript) if transcript else []
+    final = payload.get("last_assistant_message")
+    if isinstance(final, str) and final.strip() and (not texts or texts[-1] != final):
+        texts.append(final)
+    return texts
+
+
+def repeat_problems(texts: list[str]) -> list[str]:
+    """harmonic-forge#1904: repeated keys in the final text and in every
+    `operator-directive` body of the turn, de-duplicated."""
+    repeats = batch_repeat_problems(texts[-1] if texts else "")
+    for record in texts:
+        for body in directive_blocks(record)[0]:
+            repeats += batch_repeat_problems(body)
+    return list(dict.fromkeys(repeats))
+
+
 def raw_lines_of(body: str) -> list[tuple[str, str]]:
     """`(raw, stripped)` for each command line of a block: the raw line is what
     the operator would type, so the directive parse sees its placement."""
@@ -695,9 +736,10 @@ def decide(payload: dict,
            probes: list[tuple[str, str]] | None = None) -> tuple[str, str]:
     """`probes` is the test hook: this turn's `(command, output)` probe calls."""
     transcript = payload.get("transcript_path") or ""
-    if not transcript:
+    # harmonic-forge#1983: the final text is the payload's when the file lags.
+    texts = turn_texts_with_final(payload)
+    if not transcript and not texts:
         return "allow", ""
-    texts = turn_texts(transcript)
     # harmonic-forge#1418: the commands block is this turn's own final text,
     # as its probes are this turn's; a textless or `·` turn has none.
     text = texts[-1] if texts else ""
@@ -710,11 +752,7 @@ def decide(payload: dict,
         _ForceProbes(transcript, probes))
     # harmonic-forge#1904: before the early returns, so prose is checked too.
     # Only this turn's main-thread final text: a textless turn is not scanned.
-    repeats = batch_repeat_problems(texts[-1] if texts else "")
-    for record in texts:
-        for body in directive_blocks(record)[0]:
-            repeats += batch_repeat_problems(body)
-    repeats = list(dict.fromkeys(repeats))
+    repeats = repeat_problems(texts)
     if not text:
         return _with_repeats(*(_directive_block(directives) if directives
                                else ("allow", "")), repeats)
@@ -735,6 +773,8 @@ def decide(payload: dict,
                                  repeats)
         return _with_repeats("block", shape, repeats)
     complete = not question
+    if probes is None and not (transcript and os.path.isfile(transcript)):
+        complete = False  # harmonic-forge#1983: no transcript file, so no view of the probes
     if probes is None and complete:
         calls, truncated = scan_turn(transcript, drop_background=True, require_result=True)[:2]
         complete = not truncated  # a partial view is not absence
@@ -781,16 +821,46 @@ def _commands_reason(problems: list[str]) -> str:
             "over. A probe that errored does not count.")
 
 
+def _log_error(exc: BaseException, payload: object) -> None:
+    """harmonic-forge#1983 AC3: an allow on an unexpected error leaves a trace
+    Lane 1 can read. Logging's own failure is swallowed: it never blocks."""
+    try:
+        import logging
+        folder = Path(os.environ.get("HOOK_ERROR_LOG_DIR")
+                      or Path.home() / ".claude" / "state" / "hook-errors")
+        folder.mkdir(parents=True, exist_ok=True)
+        logger = logging.getLogger("require_probed_operator_commands")
+        logger.propagate = False
+        handler = logging.FileHandler(folder / "require_probed_operator_commands.log")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        logger.addHandler(handler)
+        try:
+            session = payload.get("session_id") if isinstance(payload, dict) else None
+            logger.error("allowed on an unexpected error (session %s)", session,
+                         exc_info=(type(exc), exc, exc.__traceback__))
+        finally:
+            logger.removeHandler(handler)
+            handler.close()
+    except Exception:  # noqa: BLE001 - the log is best-effort; the stop still allows
+        pass
+
+
 def main() -> int:
+    payload: object = None
     try:
         payload = json.load(sys.stdin)
-    except Exception:
-        return 0
-    if not isinstance(payload, dict) or payload.get("stop_hook_active"):
-        return 0
-    try:
-        verdict, reason = decide(payload)
-    except Exception:
+        if not isinstance(payload, dict):
+            return 0
+        if payload.get("stop_hook_active"):
+            # harmonic-forge#1983 AC2: a re-stop still refuses a repeated key.
+            # Only the final text: Stop feedback starts no new turn, so the
+            # turn still holds the refused text the model has since corrected.
+            repeats = repeat_problems(turn_texts_with_final(payload)[-1:])
+            verdict, reason = ("block", _repeats_reason(repeats)) if repeats else ("allow", "")
+        else:
+            verdict, reason = decide(payload)
+    except Exception as exc:  # noqa: BLE001 - allow, but leave a trace (AC3)
+        _log_error(exc, payload)
         return 0
     if verdict == "block":
         print(json.dumps({"decision": "block", "reason": reason}))
