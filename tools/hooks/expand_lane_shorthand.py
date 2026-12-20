@@ -698,7 +698,7 @@ def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | Non
                 "authorized and every merge and close still prompts. If you "
                 "meant to authorize these, send BATCH in your own message.")
     if dry_run:  # stop before the write and its lock
-        return DryRun(True, f"BATCH: would authorize {', '.join(keys)} (2 merge slots each)")
+        return DryRun(True, f"BATCH: would authorize {', '.join(keys)}")
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from batch_auth import DEFAULT_TTL_HOURS, top_up  # noqa: PLC0415

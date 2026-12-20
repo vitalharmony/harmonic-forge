@@ -178,6 +178,9 @@ _DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/BATCH/IMC or lane-trigger line needs 
                    "own `operator-directive` block")
 #: harmonic-forge#1904: commands a `!` line cannot run, since it has no TTY.
 PROMPTERS = ("sudo", "passwd", "su", "read")
+#: harmonic-forge#1651 pass 1: `batch`/`imc` as the leading word in any case,
+#: punctuation after it included (`IMC: F1639` is still IMC's to refuse).
+_BATCH_OR_IMC_RE = re.compile(r"\s*(?:batch|imc)\b", re.IGNORECASE)
 
 
 def blocks(text: str) -> list[str]:
@@ -364,10 +367,8 @@ def _batch_line(body: str, session_id: str | None, lane: str | None) -> "DryRun 
     from expand_lane_shorthand import (  # noqa: PLC0415
         DryRun, authorize_batch, authorize_imc)
     batch = authorize_batch(body, session_id=session_id, dry_run=True)
-    words = body.split(None, 1)
-    first = words[0].lower() if words else ""
     imc = authorize_imc(body, session_id, lane, dry_run=True) \
-        if batch is not None or first in ("batch", "imc") else None
+        if batch is not None or _BATCH_OR_IMC_RE.match(body) else None
     answers = [a for a in (batch, imc) if a is not None]
     if not answers:
         return None

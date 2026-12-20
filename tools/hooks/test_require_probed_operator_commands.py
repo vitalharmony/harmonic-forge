@@ -820,12 +820,23 @@ class BatchAndTriggerDirectives(DirectiveStores):
 
     def test_a_batch_line_in_operator_commands_needs_no_probe(self):
         """Kill check 10: the `_DIRECTIVE_WORDS` exemption covers the new kinds."""
-        for line in ("BATCH F1639", "BATCH IMC F1639", "Fix H2615", "AE H2615"):
+        lines = ["BATCH F1639", "BATCH IMC F1639",
+                 *(f"{word} H2615" for word in hook.TRIGGER_WORDS)]
+        self.assertEqual(len(lines), 8)  # every trigger word, never a sample
+        for line in lines:
             with self.subTest(line=line):
                 self.assertEqual(self.decide(with_actions(commands=line)), ("allow", ""))
-        verdict, reason = self.decide(with_actions(commands="BATCH Z1"))
-        self.assertEqual(verdict, "block")
-        self.assertIn("own `operator-directive` block", reason)
+        for line, fragment in (("BATCH Z1", hook.DIRECTIVE_KINDS),
+                               ("IMC F1639", "IMC needs BATCH first")):
+            with self.subTest(line=line):
+                verdict, reason = self.decide(with_actions(commands=line))
+                self.assertEqual(verdict, "block")
+                self.assertIn(fragment, reason)
+                self.assertIn("own `operator-directive` block", reason)
+
+    def test_punctuation_after_imc_is_still_imcs_refusal(self):
+        """Pass 1 survivor 4: `IMC: F1639` gets IMC's own receipt, as typed."""
+        self.refused("IMC: F1639", "IMC needs BATCH first")
 
 
 class DirectiveLinesInCommands(DirectiveStores):
