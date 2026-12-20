@@ -173,6 +173,11 @@ DIRECTIVE_KINDS = ("FORCE, PARK, SCAN, UI, BATCH (with or without IMC) or a lane
 TRIGGER_WORDS = ("Plan", "Implement", "Fix", "Spec", "AE", "close")
 _DIRECTIVE_WORDS = ("force", "park", "scan", "ui", "batch", "imc",
                     *(w.lower() for w in TRIGGER_WORDS))
+#: harmonic-forge#1651 epoch-2 sticky-wicket: a directive word as the leading
+#: word in any case, punctuation after it included (`BATCH: F1639`), but not a
+#: word continued by a path or name character (`fix-perms.sh` is a shell line).
+_DIRECTIVE_WORD_RE = re.compile(
+    rf"\s*(?:{'|'.join(_DIRECTIVE_WORDS)})(?![\w./-])", re.IGNORECASE)
 _DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/BATCH/IMC or lane-trigger line needs no probe here "
                    "only when the prompt hook accepts it as written, otherwise it goes in its "
                    "own `operator-directive` block")
@@ -180,7 +185,7 @@ _DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/BATCH/IMC or lane-trigger line needs 
 PROMPTERS = ("sudo", "passwd", "su", "read")
 #: harmonic-forge#1651 pass 1: `batch`/`imc` as the leading word in any case,
 #: punctuation after it included (`IMC: F1639` is still IMC's to refuse).
-_BATCH_OR_IMC_RE = re.compile(r"\s*(?:batch|imc)\b", re.IGNORECASE)
+_BATCH_OR_IMC_RE = re.compile(r"\s*(?:batch|imc)(?![\w./-])", re.IGNORECASE)
 
 
 def blocks(text: str) -> list[str]:
@@ -685,7 +690,7 @@ def _directive_block(problems: list[str]) -> tuple[str, str]:
 
 
 def _hint(line: str) -> str:
-    return _DIRECTIVE_HINT if line.split(None, 1)[0].lower() in _DIRECTIVE_WORDS else ""
+    return _DIRECTIVE_HINT if _DIRECTIVE_WORD_RE.match(line) else ""
 
 
 def turn_texts(transcript: str) -> list[str]:
@@ -769,8 +774,7 @@ class _Directives:
         """None when the prompt hook would honor `raw` as typed; its refusal
         text when it would not; False when `raw` is no directive candidate or
         the authorizers cannot load."""
-        words = raw.split(None, 1)
-        if not words or words[0].lower() not in _DIRECTIVE_WORDS:
+        if not _DIRECTIVE_WORD_RE.match(raw):
             return False
         if self._loaded is None:
             try:

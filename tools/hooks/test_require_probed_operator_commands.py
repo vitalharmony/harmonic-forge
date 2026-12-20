@@ -789,6 +789,8 @@ class BatchAndTriggerDirectives(DirectiveStores):
         self.assertEqual(verdict, "block")
         self.assertIn("IMC REFUSED for K5", reason)
         self.assertIn("cross-account", reason)
+        self.assertNotIn("written", reason)  # a dry run never claims a write
+        self.assertEqual(self.files(), [])
         self.refused("BATCH F1639 imc F1651", "`imc` must be uppercase IMC")
 
     def test_a_force_reason_mentioning_imc_draws_no_imc_answer(self):
@@ -837,6 +839,31 @@ class BatchAndTriggerDirectives(DirectiveStores):
     def test_punctuation_after_imc_is_still_imcs_refusal(self):
         """Pass 1 survivor 4: `IMC: F1639` gets IMC's own receipt, as typed."""
         self.refused("IMC: F1639", "IMC needs BATCH first")
+
+    def test_a_mixed_case_batch_keyword_still_draws_imcs_receipt(self):
+        """Epoch-2 pass 2 survivor 2: the keyword guard folds case."""
+        for line in ("batch F1639 IMC F1651", "Batch IMC F1651"):
+            with self.subTest(line=line):
+                self.refused(line, "IMC needs BATCH first")
+
+    def test_a_punctuated_keyword_in_operator_commands_keeps_its_exemption(self):
+        """Epoch-2 pass 2 survivor 4: `BATCH: F1639` reads as the dispatch reads
+        it; `fix-perms.sh` stays a shell line."""
+        self.assertEqual(self.decide(with_actions(commands="BATCH: F1639")), ("allow", ""))
+        verdict, reason = self.decide(with_actions(commands="IMC: F1639"))
+        self.assertEqual(verdict, "block")
+        self.assertIn("IMC needs BATCH first", reason)
+        self.assertIn("own `operator-directive` block", reason)
+        self.assertIs(hook._DIRECTIVE_WORD_RE.match("fix-perms.sh"), None)
+
+    def test_the_imc_label_read_is_skipped_by_design(self):
+        """Pins the residual pass 2 named: the dry run stops before the label read,
+        so a key whose issue lacks `tooling-exception` passes here (the prompt hook
+        still refuses it when typed)."""
+        with mock.patch.object(shorthand, "read_issue_labels",
+                               side_effect=AssertionError("label read in a dry run")):
+            self.assertEqual(self.decide(with_actions(directive("BATCH IMC F1639"))),
+                             ("allow", ""))
 
 
 class DirectiveLinesInCommands(DirectiveStores):
