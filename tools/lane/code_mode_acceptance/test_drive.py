@@ -12,9 +12,11 @@ Kill checks 1, 2 and 5 are in test_table.py.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -177,6 +179,15 @@ class DriverProfile(unittest.TestCase):
     def test_argv_settings_equal_hookset_build(self) -> None:
         # Kill check 3: the --settings value is lane_hookset.py build's output,
         # from the root fields the launcher reads, computed here independently.
+        # Both sides read one fixture instance.toml, never the machine's
+        # (run_tests points XDG_CONFIG_HOME at a config-free directory).
+        with tempfile.TemporaryDirectory() as xdg:
+            (Path(xdg) / "harmonic-forge").mkdir()
+            (Path(xdg) / "harmonic-forge" / "instance.toml").write_text('lane_hook_overlay = "none"\n')
+            with unittest.mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg}):
+                self._argv_settings_equal_hookset_build()
+
+    def _argv_settings_equal_hookset_build(self) -> None:
         lane = builders.LANE_DIR
         root = subprocess.run(["python3", "-I", "-E", f"{lane}/lane_hookset.py", "root",
                                "--launcher-checkout", f"{lane}/../.."],
