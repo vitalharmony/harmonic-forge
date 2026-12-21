@@ -679,6 +679,36 @@ class TildeQuoting(GateCase):
         bare = shell_parse.simple_commands("cd ~/w")[0]
         self.assertEqual(gate._cd_target(bare, cwd), str(Path.home() / "w"))
 
+    def test_an_unquoted_tilde_after_a_whitespace_run_is_expanded(self) -> None:
+        # AC2, pass 2: shlex consumes one delimiter, so only a run makes
+        # `_raw_start` skip whitespace.
+        expected = ["--body", os.path.expanduser("~/notes")]
+        for gap in ("  ", "   ", "\t\t", " \t "):
+            with self.subTest(gap=repr(gap)):
+                self.assertEqual(self.argv(self.BASE.rstrip(" ") + gap + "~/notes")[-2:], expected)
+
+    def test_a_tilde_after_a_dropped_or_stripped_word_is_expanded(self) -> None:
+        # AC2, pass 2: `tilde_words` indexes the raw argv, so it is applied
+        # before the descriptor drop and before the invocation-prefix strip.
+        tool = ["python3", "tools/gh/post_comment.py", "--body", os.path.expanduser("~/notes")]
+        for command in ("python3 tools/gh/post_comment.py 2>/dev/null --body ~/notes",
+                        "python3 tools/gh/post_comment.py 2>/dev/null 1>/dev/null --body ~/notes",
+                        "env FOO=1 python3 tools/gh/post_comment.py --body ~/notes",
+                        "nohup python3 tools/gh/post_comment.py --body ~/notes"):
+            with self.subTest(command=command):
+                (item,) = shell_parse.simple_commands(command)
+                self.assertEqual(gate.item_argv(item), tool)
+                self.assertEqual(self.argv(command)[-2:], tool[-2:])
+
+    def test_cd_lone_tilde_at_the_end_or_before_an_operator_binds_home(self) -> None:
+        # AC2, pass 2: `cd ~` binds $HOME, never `<cwd>/~`.
+        cwd = str(self.repo)
+        for text in ("cd ~", "cd ~;", "cd ~ && ls", "cd ~|cat", "(cd ~)"):
+            with self.subTest(text=text):
+                item = next(i for i in shell_parse.simple_commands(text) if hasattr(i, "argv"))
+                self.assertEqual(gate._cd_target(item, cwd), str(Path.home()))
+        self.assertEqual(self.argv(self.BASE + "~")[-2:], ["--body", os.path.expanduser("~")])
+
 
 class HarnessLayer(unittest.TestCase):
     def test_refuses_a_real_run_and_never_an_ordinary_command(self) -> None:

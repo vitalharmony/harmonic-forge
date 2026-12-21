@@ -195,6 +195,26 @@ class SimpleCommandsTests(unittest.TestCase):
                                      "~/ij"])
         self.assertEqual(item.tilde_words, (3, 6, 10))
 
+    def test_tilde_words_after_a_whitespace_run(self):
+        # harmonic-forge#1919 pass 2: shlex consumes one delimiter itself, so
+        # only a run of two or more makes `_raw_start` skip whitespace.
+        (item,) = simple_commands("echo  ~/a\t\t~/b \t ~/c  '~/d'")
+        self.assertEqual(item.argv, ["echo", "~/a", "~/b", "~/c", "~/d"])
+        self.assertEqual(item.tilde_words, (1, 2, 3))
+
+    def test_a_lone_tilde_at_the_end_or_before_an_operator_is_marked(self):
+        # harmonic-forge#1919 pass 2: the end-of-text and operator branches.
+        for text in ("cd ~", "cd ~;", "cd ~|cat", "(cd ~)", "cd ~ && ls"):
+            with self.subTest(text=text):
+                first = next(i for i in simple_commands(text) if hasattr(i, "argv"))
+                self.assertEqual((first.argv, first.tilde_words), (["cd", "~"], (1,)))
+
+    def test_tilde_words_index_the_raw_argv_alongside_fd_candidates(self):
+        # harmonic-forge#1919 pass 2: both are indices into the raw argv.
+        (item,) = simple_commands("python3 t.py 2>/dev/null --body ~/n")
+        self.assertEqual(item.argv, ["python3", "t.py", "2", "--body", "~/n"])
+        self.assertEqual((item.fd_candidates, item.tilde_words), ((2,), (4,)))
+
     def test_tilde_words_after_an_operator(self):
         self.assertEqual(simple_commands("a;~/x")[1].tilde_words, (0,))
         for text in ("a|'~/x'", "a|\\~/x"):
