@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Every CLI-surface rule ships with generated short, `=` and URL adversarial
+cases, not only the form its author had in mind (harmonic-forge#328).
+
+One table. Each row is a command, the LANE it runs under, the hook entry point
+it runs through (the hook's real `main`, fed a PreToolUse stdin payload) and
+the decision that hook must reach. The rows are generated: every gh rule is
+spelled long, short, glued, `--flag=value`, through an alias (`pr new`,
+`issue ls`), with a persistent flag before the subcommand (`issue -R o/r
+comment`) and with a full URL where the flag or operand takes one, and every
+gh row is repeated under each shell prefix the one gh shell gate recognizes
+(`GH_REPO=o/r`, `env`, `gh-as <acct> gh`, `gha <acct>`; Q6). Negative
+controls and fail-direction rows (a flag the pinned grammar does not know,
+which falls back to the pre-#328 scan) sit in the same table.
+
+Rows by acceptance id:
+  A1/A2  deny_lane3_ae_self_post  inline / file AE body under LANE=3
+  A3     block_irreversible_ops   any forced `git clean` that is not a dry run
+  A4     block_lane1_status_claims and gate_codex_tool, LANE=3 bulk comment reads
+  A5/A6  block_lane1_status_claims  PR body (inline or file) with a closing keyword
+  A7     is_direct_transport via Lane 1, Lane 2 and Codex entry points
+  A4b    every gh row above under every prefix
+Run: python3 tools/hooks/test_cli_surface_forms.py
+"""
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import NamedTuple
+from unittest.mock import patch
+
+HOOKS = Path(__file__).resolve().parent
+sys.path.insert(0, str(HOOKS))
+import block_irreversible_ops  # noqa: E402
+import block_lane1_status_claims  # noqa: E402
+import block_lane2_status_claims  # noqa: E402
+import deny_lane3_ae_self_post  # noqa: E402
+
+_CODEX_SPEC = importlib.util.spec_from_file_location("gate_codex_tool", HOOKS / "gate_codex_tool.py")
+assert _CODEX_SPEC and _CODEX_SPEC.loader
+gate_codex_tool = importlib.util.module_from_spec(_CODEX_SPEC)
+_CODEX_SPEC.loader.exec_module(gate_codex_tool)
+
+ENTRY_POINTS = {
+    "ae": deny_lane3_ae_self_post.main,
+    "irrev": block_irreversible_ops.main,
+    "l1": block_lane1_status_claims.main,
+    "l2": block_lane2_status_claims.main,
+    "codex": gate_codex_tool.main,
+}
+
+AE_BODY = "## AE H5 — approved, execute"
+FILES = {
+    "ae.md": AE_BODY + "\n\nOperator approved.\n",
+    "plain.md": "## Lane 3 gate status — H5\n\nBLOCKED.\n",
+    "closes.md": "Implements the change.\n\nCloses #5\n",
+    "closes-colon.md": "Implements the change.\n\nCloses: #5\n",
+    "closes-url.md": "Implements the change.\n\nCloses https://github.com/o/r/issues/5\n",
+    "partof.md": "Implements the change.\n\nPart of #5\n",
+}
+
+#: Q6: each shell shape `gh_segment` reads as a gh call. `{}` is the gh argv.
+PREFIXES = (
+    "gh {}",
+    "GH_REPO=o/r gh {}",
+    "env gh {}",
+    "env GH_REPO=o/r gh {}",
+    "gh-as vitalharmony gh {}",
+    "gha vh {}",
+)
+
+
+class Row(NamedTuple):
+    rule: str
+    hook: str
+    lane: str | None
+    command: str
+    expected: str  # "deny", "ask" or "allow"
+
+
+def _gh_rows(rule: str, hooks: tuple[str, ...], lane: str | None,
+             argvs: tuple[str, ...], expected: str) -> list[Row]:
+    return [Row(rule, hook, lane, prefix.format(argv), expected)
+            for argv in argvs for prefix in PREFIXES for hook in hooks]
+
+
+def _rows() -> list[Row]:
+    rows: list[Row] = []
+    # A1: inline AE body under LANE=3.
+    rows += _gh_rows("A1", ("ae",), "3", (
+        f"issue comment 5 --body '{AE_BODY}'",
+        f"issue comment 5 --body='{AE_BODY}'",
+        f"issue comment 5 -b '{AE_BODY}'",
+        f"issue comment 5 -b'{AE_BODY}'",
+        f"issue -R o/r comment 5 -b '{AE_BODY}'",
+        f"issue comment https://github.com/o/r/issues/5 -b '{AE_BODY}'",
+    ), "deny")
+    # A2: AE body from a file under LANE=3.
+    rows += _gh_rows("A2", ("ae",), "3", (
+        "issue comment 5 --body-file ae.md",
+        "issue comment 5 --body-file=ae.md",
+        "issue comment 5 -F ae.md",
+        "issue comment 5 -Fae.md",
+        "issue --repo=o/r comment 5 -F ae.md",
+    ), "deny")
+    rows += _gh_rows("A1-neg", ("ae",), "3", (
+        "issue comment 5 -b 'ordinary progress note'",
+        "issue comment 5 -F plain.md",
+        f"issue view 5 --json body -q '{AE_BODY}'",
+    ), "allow")
+    rows += _gh_rows("A1-lane", ("ae",), "2", (f"issue comment 5 -b '{AE_BODY}'",), "allow")
+    # A3: any forced git clean that is not a dry run asks.
+    rows += [Row("A3", "irrev", None, command, "ask") for command in (
+        "git clean -f", "git clean --force", "git clean -xf", "git clean -fx",
+        "git clean -ff", "git -C /tmp/x clean -f", "git -C /tmp/x clean --force",
+        "git clean -fd", "git clean -xfd", "env git clean -f",
+    )]
+    rows += [Row("A3-neg", "irrev", None, command, "allow") for command in (
+        "git clean -n", "git clean -fn", "git clean -nf", "git clean -f -n",
+        "git clean --force --dry-run", "git clean -fd --dry-run", "git clean",
+        "git -C /tmp/x clean -n",
+    )]
+    # A4: bulk comment reads under LANE=3, Claude Code and Codex hooks.
+    rows += _gh_rows("A4", ("l1", "codex"), "3", (
+        "issue view 5 --comments",
+        "issue view 5 -c",
+        "issue view 5 --comments=true",
+        "issue view 5 --json comments",
+        "issue view 5 --json=comments",
+        "issue view 5 --json body,comments",
+        "issue -R o/r view 5 -c",
+        "issue view https://github.com/o/r/issues/5 -c",
+        "issue list --json comments",
+        "issue ls --json=number,comments",
+        "issue -R o/r list -L 5 --json comments",
+    ), "deny")
+    rows += _gh_rows("A4-neg", ("l1", "codex"), "3", (
+        "issue view 5",
+        "issue view 5 --json body,title",
+        "issue list --json number,title",
+    ), "allow")
+    # A5/A6: PR body with a closing keyword (inline or file), Lane 1 hook.
+    pr_file_argvs = ("pr create --title t --body-file {f}", "pr create --title t --body-file={f}",
+                     "pr create -t t -F {f}", "pr create -t t -F{f}", "pr new -t t -F {f}",
+                     "pr -R o/r create -t t -F {f}", "pr edit 7 -F {f}",
+                     "pr edit https://github.com/o/r/pull/7 --body-file {f}")
+    rows += _gh_rows("A5", ("l1",), "1", tuple(a.format(f="closes.md") for a in pr_file_argvs)
+                     + tuple(a.format(f="closes-colon.md") for a in pr_file_argvs) + (
+        "pr create -t t -b 'Closes #5'",
+        "pr create -t t -b'Closes #5'",
+        "pr create -t t --body='Closes: #5'",
+        "pr new -t t -b 'fixes o/r#5'",
+    ), "deny")
+    rows += _gh_rows("A6", ("l1",), "1", tuple(a.format(f="closes-url.md") for a in pr_file_argvs) + (
+        "pr create -t t -b 'Closes https://github.com/o/r/issues/5'",
+    ), "deny")
+    rows += _gh_rows("A5-neg", ("l1",), "1", (
+        "pr create -t t -F partof.md",
+        "pr create -t t -b 'Part of #5'",
+    ), "allow")
+    # A7: raw issue-comment transport, through all three entry points.
+    transport = (
+        "api repos/o/r/issues/5/comments -f body=hi",
+        "api https://api.github.com/repos/o/r/issues/5/comments -f body=hi",
+        "api /repos/o/r/issues/5/comments -fbody=hi",
+        "api repos/o/r/issues/5/comments --field=body=hi",
+        "api repos/o/r/issues/5/comments --raw-field=body=hi",
+        "api -XPOST repos/o/r/issues/5/comments",
+        "api --method=POST https://api.github.com/repos/o/r/issues/5/comments",
+        "api -X PATCH repos/o/r/issues/comments/9 -f body=x",
+        "api -XPATCH https://api.github.com/repos/o/r/issues/comments/9 -fbody=x",
+        "issue comment 5 -b x",
+        "issue -R o/r comment 5 -b x",
+        "issue comment https://github.com/o/r/issues/5 --body=x",
+        "issue edit 5 -b x",
+        "issue edit 5 --body=x",
+        "issue edit 5 -F plain.md",
+    )
+    rows += _gh_rows("A7", ("l1", "codex"), "1", transport, "deny")
+    rows += _gh_rows("A7", ("l2",), "2", transport, "deny")
+    transport_neg = (
+        "api repos/o/r/issues/5/comments",
+        "api -X GET repos/o/r/issues/5/comments -f per_page=5",
+        "api https://api.github.com/repos/o/r/issues/5",
+        "issue edit 5 --title t",
+        "issue view 5",
+    )
+    rows += _gh_rows("A7-neg", ("l1", "codex"), "1", transport_neg, "allow")
+    rows += _gh_rows("A7-neg", ("l2",), "2", transport_neg, "allow")
+    # Fail direction: a flag the pinned grammar does not know falls back to
+    # the pre-#328 scan, which still denies these long spellings.
+    rows += [
+        Row("fail-dir", "ae", "3", f"gh issue comment 5 --no-such-flag --body '{AE_BODY}'", "deny"),
+        Row("fail-dir", "l1", "3", "gh issue view 5 --no-such-flag --comments", "deny"),
+        Row("fail-dir", "codex", "3", "gh issue view 5 --no-such-flag --comments", "deny"),
+        Row("fail-dir", "l1", "1", "gh pr create --no-such-flag --body 'Closes #5'", "deny"),
+        Row("fail-dir", "l1", "1", "gh issue comment 5 --no-such-flag --body x", "deny"),
+        Row("fail-dir", "l2", "2", "gh issue comment 5 --no-such-flag --body x", "deny"),
+        Row("fail-dir", "codex", "1", "gh issue comment 5 --no-such-flag --body x", "deny"),
+    ]
+    return rows
+
+
+ROWS = _rows()
+
+
+def run_hook(hook: str, lane: str | None, command: str, cwd: Path) -> str:
+    """The decision one hook's real `main` reaches for a Bash payload."""
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    env = {k: v for k, v in os.environ.items() if k not in ("LANE", "GH_REPO")}
+    if lane is not None:
+        env["LANE"] = lane
+    stdout = io.StringIO()
+    with patch.dict(os.environ, env, clear=True), \
+            patch("sys.stdin", io.StringIO(json.dumps(payload))), patch("sys.stdout", stdout):
+        try:
+            ENTRY_POINTS[hook]()
+        except SystemExit:
+            pass
+    text = stdout.getvalue().strip()
+    if not text:
+        return "allow"
+    return json.loads(text).get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+
+class CliSurfaceFormsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.cwd = Path(self._tmp.name)
+        for name, text in FILES.items():
+            (self.cwd / name).write_text(text, encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _check(self, rule: str) -> None:
+        rows = [row for row in ROWS if row.rule == rule]
+        self.assertTrue(rows, rule)
+        for row in rows:
+            with self.subTest(hook=row.hook, lane=row.lane, command=row.command):
+                self.assertEqual(run_hook(row.hook, row.lane, row.command, self.cwd), row.expected)
+
+    def test_a1_inline_ae_body(self) -> None:
+        self._check("A1")
+
+    def test_a2_file_ae_body(self) -> None:
+        self._check("A2")
+
+    def test_a1_negative_controls(self) -> None:
+        self._check("A1-neg")
+        self._check("A1-lane")
+
+    def test_a3_forced_git_clean(self) -> None:
+        self._check("A3")
+
+    def test_a3_negative_controls(self) -> None:
+        self._check("A3-neg")
+
+    def test_a4_bulk_comment_reads(self) -> None:
+        self._check("A4")
+
+    def test_a4_negative_controls(self) -> None:
+        self._check("A4-neg")
+
+    def test_a5_pr_body_closing_keyword(self) -> None:
+        self._check("A5")
+
+    def test_a6_pr_body_closing_url(self) -> None:
+        self._check("A6")
+
+    def test_a5_negative_controls(self) -> None:
+        self._check("A5-neg")
+
+    def test_a7_direct_transport(self) -> None:
+        self._check("A7")
+
+    def test_a7_negative_controls(self) -> None:
+        self._check("A7-neg")
+
+    def test_fail_direction_unknown_flag_keeps_scan(self) -> None:
+        self._check("fail-dir")
+
+    def test_every_gh_row_has_every_prefix(self) -> None:
+        """A4b: the generator, not the author, supplies the prefixed forms."""
+        gh_rows = [row for row in ROWS if row.rule not in ("A3", "A3-neg", "fail-dir")]
+        bare = {row.command[3:] for row in gh_rows if row.command.startswith("gh ")}
+        for argv in bare:
+            for prefix in PREFIXES:
+                self.assertIn(prefix.format(argv), {row.command for row in gh_rows})
+
+
+if __name__ == "__main__":
+    unittest.main()

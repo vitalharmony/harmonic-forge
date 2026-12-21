@@ -46,9 +46,11 @@ WHAT IT DELIBERATELY DOES NOT DO
 
 THE ASK SET -- now one thing
 -----------------------------
-`git clean -fd` / `-xfd` -- deletes UNTRACKED files. Never committed, so no
+Any forced `git clean` (`-f`, `-fd`, `-xfd`, `--force`) that is not a dry run
+(`-n`, `--dry-run`) -- deletes UNTRACKED files. Never committed, so no
 reflog, no object, nothing to recover from. The only truly destructive git
-subcommand this hook still covers.
+subcommand this hook still covers. `-f` without `-d` asks too
+(harmonic-forge#328 Q1).
 
 Parsing is per-invocation over `shell_parse.command_segments`, which masks
 heredoc bodies. Eight sibling hooks already import it; this one was the only
@@ -98,7 +100,8 @@ def _program(tokens: list[str]) -> str:
 
 
 def _check_git_clean(tokens: list[str]) -> str | None:
-    """`git clean` with both -f and -d. Deletes untracked files: no reflog."""
+    """Any forced `git clean` that is not a dry run. Deletes untracked files:
+    no reflog. `-f` without `-d` asks too (harmonic-forge#328 Q1)."""
     if _program(tokens) != "git":
         return None
     index = 1
@@ -109,23 +112,27 @@ def _check_git_clean(tokens: list[str]) -> str | None:
         index += 1
     if index >= len(tokens) or tokens[index] != "clean":
         return None
-    force = directory = False
+    force = directory = dry_run = False
     for token in tokens[index + 1:]:
         if token.startswith("--"):
             if token == "--force":
                 force = True
             elif token == "--directory":
                 directory = True
+            elif token == "--dry-run":
+                dry_run = True
         elif token.startswith("-") and len(token) > 1:
-            # Bundled short flags: -fd, -xfd, -fdx ...
+            # Bundled short flags: -fd, -xfd, -fdx, -fn ...
             letters = set(token[1:])
             force = force or "f" in letters
             directory = directory or "d" in letters
-    if force and directory:
-        return ("`git clean` with -f and -d deletes UNTRACKED files. They were "
+            dry_run = dry_run or "n" in letters
+    if force and not dry_run:
+        note = (" With -d it removes untracked directories too." if directory else "")
+        return ("A forced `git clean` deletes untracked files. They were "
                 "never committed, so there is no reflog and no object to "
                 "recover -- this is the one genuinely unrecoverable git "
-                "operation.")
+                f"operation.{note}")
     return None
 
 
