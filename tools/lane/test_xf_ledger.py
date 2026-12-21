@@ -84,6 +84,23 @@ class Ledger(unittest.TestCase):
         self.assertIsNone(xf_ledger.record(work / "env.jsonl", work / "brief.md", "F1756"))
         self.assertFalse(self.root.exists())
 
+    def test_a_missing_or_unreadable_brief_is_filed_zero_byte(self):
+        # harmonic-forge#2069 AC3: a preflight refusal for its brief is filed.
+        work = Path(self.tmp.name) / "nobrief"
+        work.mkdir()
+        envelope = work / "env.jsonl"
+        envelope.write_text(json.dumps({"status": "process-error",
+                                        "binding": {"head_sha": HEAD, "call_id": "pre-1"}}) + "\n")
+        for name, brief in (("missing", work / "absent.md"), ("directory", work), ("empty arg", Path(""))):
+            with self.subTest(brief=name):
+                path = xf_ledger.record(envelope, brief, "F1756")
+                self.assertEqual(path, self.root / "vitalharmony__harmonic-forge__1756" / "pre-1.jsonl")
+                self.assertEqual(path.with_suffix(".brief").read_bytes(), b"")
+                self.assertEqual(path.read_bytes(), envelope.read_bytes())
+                read = list(xf_ledger.entries("F1756"))
+                self.assertEqual([(p, b) for p, _r, b in read], [(path, b"")])
+                self.assertIsNone(self.blocking(issue="F1756", diff=b""))
+
     def test_a_test_process_never_writes_the_real_ledger(self):
         with patch.object(xf_ledger, "_real_root", return_value=self.root):
             with self.assertRaises(RuntimeError):

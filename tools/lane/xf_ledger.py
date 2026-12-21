@@ -15,7 +15,9 @@ by calling again and submitting only the clean envelope (preclose review 2 P3).
 
 A record that did not run (process-error, invalid-report, envelope-error) read
 nothing, so it is no finding: blocking on it would turn a transient call
-failure into a permanent refusal. Stated limit: a call whose ledger write
+failure into a permanent refusal. A call refused at preflight is filed too,
+as its process-error envelope (harmonic-forge#2069), with a zero-byte brief
+when its brief could not be read. Stated limit: a call whose ledger write
 failed (one stderr line) is not in the ledger.
 
 Root: `$XF_LEDGER_ROOT`, else `~/.claude/state/xf-ledger`. A test process
@@ -111,7 +113,12 @@ def record(envelope: Path, brief: Path, issue: str = "") -> Optional[Path]:
         return None
     folder = target / issue_dir(issue)
     folder.mkdir(parents=True, exist_ok=True)
-    brief_bytes = brief.read_bytes()
+    # harmonic-forge#2069 AC3: a call refused at preflight for a missing or
+    # unreadable brief is still filed, with a zero-byte brief `entries` reads.
+    try:
+        brief_bytes = brief.read_bytes()
+    except OSError:
+        brief_bytes = b""
     for suffix, data in ((".brief", brief_bytes), (".jsonl", text.encode("utf-8"))):
         tmp = folder / f".{call_id}{suffix}.tmp"
         tmp.write_bytes(data)

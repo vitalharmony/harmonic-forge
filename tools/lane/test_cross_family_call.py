@@ -1700,16 +1700,24 @@ class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
              "--issue", issue],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
 
-    def assert_refused(self, result: subprocess.CompletedProcess, reason: str) -> None:
+    def assert_refused(self, result: subprocess.CompletedProcess, reason: str,
+                       folder: str = "_unkeyed") -> None:
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn(reason, result.stderr)
         self.assertFalse(self.ran.exists(), "the model ran before the refusal")
-        self.assertFalse(self.ledger_called(), "the ledger was called before the refusal")
-        lines = self.out.read_bytes().decode("utf-8").splitlines()
+        out_bytes = self.out.read_bytes()
+        lines = out_bytes.decode("utf-8").splitlines()
         self.assertEqual(len(lines), 1, "the --out record is one line")
         record = json.loads(lines[0])
         self.assertEqual(record["status"], "process-error")
         self.assertIn(reason, record["error"])
+        # harmonic-forge#2069 AC6: the refusal reaches the ledger. Matched by
+        # this call's id in the folder `xf_ledger.issue_dir` gives, never by
+        # folder non-emptiness (the suite shares one XF_LEDGER_ROOT).
+        call_id = record["binding"]["call_id"]
+        entry = Path(os.environ["XF_LEDGER_ROOT"]) / folder / f"{call_id}.jsonl"
+        self.assertTrue(entry.is_file(), f"no ledger entry {entry}")
+        self.assertEqual(entry.read_bytes(), out_bytes)
 
     def test_unnormalizable_issue_refuses(self) -> None:
         for issue in ("1806", "#5", "X99"):
@@ -1766,7 +1774,10 @@ class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
 
     def test_a_failed_check_refuses(self) -> None:
         script = self.plant("raise ImportError('planted')\n")
-        self.assert_refused(self.call("F1806", script=script), "the --issue check could not run")
+        # The planted lane's xf_ledger.py is a symlink to the real one, which
+        # imports the real normalizer, so the entry is keyed.
+        self.assert_refused(self.call("F1806", script=script), "the --issue check could not run",
+                            folder="vitalharmony__harmonic-forge__1806")
 
     def test_normalizer_output_never_accepts(self) -> None:
         script = self.plant(
@@ -1777,6 +1788,127 @@ class TestIssueFormRefusedBeforeTheCall(unittest.TestCase):
             "    print('vitalharmony/harmonic-forge#1')\n"
             "    return None\n")
         self.assert_refused(self.call("X99", script=script), "is not F123 or owner/repo#N")
+
+
+class PreflightAbortLedger2069(unittest.TestCase):
+    """harmonic-forge#2069: a call refused at preflight files its process-error
+    envelope in the cross-family ledger, with or without --out, and the abort
+    itself (exit 2, reason line, --out) is unchanged. Each test has its own
+    XF_LEDGER_ROOT; every assertion matches the entry by call id."""
+
+    REPO = str(SCRIPT.parent.parent.parent)
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "ledger"
+        self.path = make_stub_path(self.tmp.name)
+        self.brief = Path(self.tmp.name) / "brief.md"
+        self.brief.write_text("a cold brief\n")
+        self.outdir = Path(self.tmp.name) / "outdir"
+        self.outdir.mkdir()
+        self.out = self.outdir / "env.json"
+
+    def run_abort(self, *, caller: str = "bogus", brief: str | None = None, issue: str = "F2064",
+                  out: bool = True, root: Path | None = None) -> subprocess.CompletedProcess:
+        argv = ["bash", str(SCRIPT), "--caller", caller, "--families", "2", "--posture", "verify",
+                "--brief", brief if brief is not None else str(self.brief),
+                "--cwd", self.REPO, "--issue", issue]
+        if out:
+            argv += ["--out", str(self.out)]
+        env = dict(os.environ, PATH=self.path, XF_LEDGER_ROOT=str(root or self.root))
+        return subprocess.run(argv, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, env=env, timeout=60)
+
+    def only_entry(self, folder: str) -> Path:
+        found = sorted((self.root / folder).glob("*.jsonl"))
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def test_ac1_the_entry_holds_the_out_envelope_byte_for_byte(self) -> None:
+        result = self.run_abort()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        out_bytes = self.out.read_bytes()
+        record = json.loads(out_bytes)
+        self.assertEqual(record["status"], "process-error")
+        entry = self.root / "vitalharmony__harmonic-forge__2064" / f"{record['binding']['call_id']}.jsonl"
+        self.assertEqual(entry.read_bytes(), out_bytes)
+        self.assertEqual(entry.with_suffix(".brief").read_bytes(), b"a cold brief\n")
+
+    def test_ac1_an_unreadable_issue_is_filed_unkeyed(self) -> None:
+        result = self.run_abort(caller="claude", issue="X99")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("is not F123 or owner/repo#N", result.stderr)
+        out_bytes = self.out.read_bytes()
+        call_id = json.loads(out_bytes)["binding"]["call_id"]
+        self.assertEqual((self.root / "_unkeyed" / f"{call_id}.jsonl").read_bytes(), out_bytes)
+
+    def test_ac2_with_no_out_the_entry_is_still_written(self) -> None:
+        before = sorted(p.name for p in Path(self.tmp.name).rglob("*") if "ledger" not in p.parts)
+        result = self.run_abort(out=False)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        record = json.loads(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes())
+        self.assertEqual(record["status"], "process-error")
+        self.assertIn("--caller must be claude or codex", record["error"])
+        self.assertFalse(self.out.exists())
+        after = sorted(p.name for p in Path(self.tmp.name).rglob("*") if "ledger" not in p.parts)
+        self.assertEqual(before, after, "nothing but the ledger was written")
+
+    def test_ac3_a_missing_brief_is_filed_with_a_zero_byte_brief(self) -> None:
+        missing = str(Path(self.tmp.name) / "no-such-brief.md")
+        for out in (True, False):
+            with self.subTest(out=out):
+                shutil.rmtree(self.root, ignore_errors=True)
+                result = self.run_abort(caller="claude", brief=missing, out=out)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("--brief PATH must name", result.stderr)
+                entry = self.only_entry("vitalharmony__harmonic-forge__2064")
+                self.assertEqual(entry.with_suffix(".brief").read_bytes(), b"")
+                if out:
+                    self.assertEqual(entry.read_bytes(), self.out.read_bytes())
+                with patch.dict(os.environ, {"XF_LEDGER_ROOT": str(self.root)}):
+                    read = list(_xf_ledger().entries("F2064"))
+                self.assertEqual([(p.name, b) for p, _r, b in read], [(entry.name, b"")])
+
+    def test_ac4_a_failed_ledger_write_leaves_the_abort_unchanged(self) -> None:
+        good = self.run_abort()
+        good_out = json.loads(self.out.read_bytes())
+        self.out.unlink()
+        blocker = Path(self.tmp.name) / "not-a-dir"
+        blocker.write_text("a file, so the ledger cannot write under it\n")
+        bad = self.run_abort(root=blocker)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("cross_family_call: --caller must be claude or codex", bad.stderr)
+        self.assertIn("ledger not written", bad.stderr)
+        extra = [line for line in bad.stderr.splitlines()
+                 if line not in good.stderr.splitlines() and "ledger not written" not in line]
+        self.assertEqual(extra, [], "a failed write adds only the ledger-not-written line")
+        bad_out = json.loads(self.out.read_bytes())
+        for key in ("status", "exit_code", "error"):
+            self.assertEqual(bad_out[key], good_out[key])
+        self.assertEqual(sorted(p.name for p in self.outdir.iterdir()), ["env.json"],
+                         "no temp file is left beside --out")
+
+    def test_ac5_a_preflight_abort_entry_is_never_a_finding(self) -> None:
+        result = self.run_abort()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        head = json.loads(self.out.read_bytes())["binding"]["head_sha"]
+        self.assertRegex(head or "", r"^[0-9a-f]{40}$", "the abort's binding carries the head")
+        with patch.dict(os.environ, {"XF_LEDGER_ROOT": str(self.root)}):
+            ledger = _xf_ledger()
+            self.assertEqual(len(list(ledger.entries("F2064"))), 1)
+            for diff in (b"", b"a cold brief", b"unrelated"):
+                with self.subTest(diff=diff):
+                    self.assertIsNone(ledger.blocking_read("F2064", head, diff, lambda r: "finding"))
+                    self.assertIsNone(ledger.blocking_read("F2064", "0" * 40, diff, lambda r: "finding"))
+
+
+def _xf_ledger():
+    """The real xf_ledger module, imported from this lane folder."""
+    if str(SCRIPT.parent) not in sys.path:
+        sys.path.insert(0, str(SCRIPT.parent))
+    import xf_ledger  # noqa: PLC0415
+    return xf_ledger
 
 
 class StdinPromptTests(unittest.TestCase):

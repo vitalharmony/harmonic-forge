@@ -133,20 +133,56 @@ now_ms() {
 # `error` (harmonic-forge#1744: "no Codex model resolvable" must be readable
 # from the envelope, not only from a stderr nobody reads). Escaped here, not
 # with `json_escape`, which is defined below this point in the script.
+process_error_line() {
+  local error=null
+  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')\""
+  printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s,"error":%s}\n' \
+    "${duration_ms:-null}" "${binding_json:-null}" "$error"
+}
+
 write_process_error() {
   [ -n "$out" ] || return 0
   mkdir -p "$(dirname "$out")" 2>/dev/null || return 0
-  local tmp error=null
-  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')\""
+  local tmp
   tmp="$(mktemp "${out}.tmp.XXXXXX")" || return 0
-  printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s,"error":%s}\n' \
-    "${duration_ms:-null}" "${binding_json:-null}" "$error" >"$tmp"
+  process_error_line "${1:-}" >"$tmp"
   mv -f "$tmp" "$out"
 }
 
+# harmonic-forge#2069: a call refused at preflight is filed in the
+# cross-family ledger too, so every ledger reader sees it (imc_waiver's
+# failed-call stop, --rebase-verdict's completeness). The envelope is written
+# once to a temp file; the ledger copies that file and `--out` then receives
+# the same file, so both hold identical bytes. The ledger write is bounded
+# like the main one below and never changes the exit code, the reason line or
+# `--out`. `script_dir` is not set yet here, so the path is resolved locally.
 abort_preflight() {
   echo "cross_family_call: $1" >&2
-  write_process_error "$1"
+  local tmp="" ledger_dir="" ledger_rc=0
+  if [ -n "$out" ]; then
+    { mkdir -p "$(dirname "$out")" && tmp="$(mktemp "${out}.tmp.XXXXXX")"; } 2>/dev/null || tmp=""
+  else
+    tmp="$(mktemp 2>/dev/null)" || tmp=""
+  fi
+  if [ -z "$tmp" ]; then
+    write_process_error "$1"
+    exit 2
+  fi
+  process_error_line "$1" >"$tmp" 2>/dev/null || :
+  ledger_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || ledger_dir=""
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -s KILL 5 python3 "$ledger_dir/xf_ledger.py" record --envelope "$tmp" \
+      --brief "$brief" --issue "$issue" >/dev/null </dev/null || ledger_rc=$?
+  else
+    python3 "$ledger_dir/xf_ledger.py" record --envelope "$tmp" \
+      --brief "$brief" --issue "$issue" >/dev/null </dev/null || ledger_rc=$?
+  fi
+  [ "$ledger_rc" -eq 0 ] || { echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2; } 2>/dev/null || :
+  if [ -n "$out" ]; then
+    mv -f "$tmp" "$out" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
   exit 2
 }
 
