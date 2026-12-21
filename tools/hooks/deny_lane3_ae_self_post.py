@@ -206,7 +206,9 @@ def _gh_body_scan(args: list[str], cwd: Path) -> str | None:
 
 def _read_file(file_arg: str, cwd: Path) -> str | None:
     """Read a --file/--body-file path, resolved against cwd if relative.
-    Returns None (fail-open — no match) if the path can't be read."""
+    Returns None (fail-open — no match) if the path can't be read; a missing
+    file fails the post too. A file that is not UTF-8 is still posted, so it
+    raises ValueError naming the file, which `decision` fails closed on."""
     try:
         path = Path(file_arg).expanduser()
     except RuntimeError:
@@ -219,6 +221,8 @@ def _read_file(file_arg: str, cwd: Path) -> str | None:
         return path.read_text(encoding="utf-8")
     except OSError:
         return None
+    except ValueError as exc:
+        raise ValueError(f"body file {path} is not valid UTF-8") from exc
 
 
 def denial(message: str) -> dict:
@@ -248,7 +252,17 @@ def decision(command: object, cwd: Path) -> dict:
             "Lane 3 AE-self-authorization guard (harmonic-forge#216)."
         )
     for segment in segments:
-        body = find_body_text(segment, cwd)
+        try:
+            body = find_body_text(segment, cwd)
+        except ValueError as exc:
+            # harmonic-forge#328 S3: an unreadable body may carry an AE
+            # heading; deny as a matching body would, naming the file.
+            return denial(
+                f"Blocked: {exc}, so this Lane 3 session cannot show it is "
+                "not an 'AE <issue>' authorization or a gate-readiness "
+                "sweep (harmonic-forge#216). Re-save the body as UTF-8, "
+                "then retry."
+            )
         if body is None:
             continue
         normalized = _normalize(body)

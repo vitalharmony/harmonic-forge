@@ -496,12 +496,21 @@ def pr_body_autoclose_text(args: list[str], cwd: Path) -> str | None:
         return _pr_body_scan(args, cwd)
     if parsed.path not in (("pr", "create"), ("pr", "edit")):
         return None
-    body = parsed.last("--body")
-    match = _closing_keyword_match(body) if body else None
-    if match is not None:
-        return match
-    body_file = parsed.last("--body-file")
-    return _closing_keyword_match(_read_body_file(body_file, cwd)) if body_file is not None else None
+    # Every occurrence, not only the last: an earlier `-b 'Closes #5'` was
+    # denied at main and still is (harmonic-forge#328 pass 2, S5).
+    for body in parsed.values("--body"):
+        match = _closing_keyword_match(body)
+        if match is not None:
+            return match
+    for body_file in parsed.values("--body-file"):
+        try:
+            match = _closing_keyword_match(_read_body_file(body_file, cwd))
+        except ValueError:
+            # Not UTF-8: gh still posts its bytes, so fail closed (S3).
+            return f"unreadable body file {body_file} (not valid UTF-8)"
+        if match is not None:
+            return match
+    return None
 
 
 def _closing_keyword_match(value: str | None) -> str | None:
@@ -513,7 +522,9 @@ def _closing_keyword_match(value: str | None) -> str | None:
 
 
 def _read_body_file(file_arg: str, cwd: Path) -> str | None:
-    """Read a --body-file path, relative to cwd; None when it cannot be read."""
+    """Read a --body-file path, relative to cwd; None when it cannot be read
+    (a missing file fails gh too). A file that is not UTF-8 raises
+    UnicodeDecodeError (a ValueError), which the caller fails closed on."""
     try:
         path = Path(file_arg).expanduser()
     except RuntimeError:
@@ -553,6 +564,8 @@ def _pr_body_scan(args: list[str], cwd: Path) -> str | None:
                 value = path.read_text(encoding="utf-8")
             except OSError:
                 continue
+            except ValueError:
+                return f"unreadable body file {path} (not valid UTF-8)"
         elif item.startswith("--body-file="):
             try:
                 path = Path(item.partition("=")[2]).expanduser()
@@ -566,6 +579,8 @@ def _pr_body_scan(args: list[str], cwd: Path) -> str | None:
                 value = path.read_text(encoding="utf-8")
             except OSError:
                 continue
+            except ValueError:
+                return f"unreadable body file {path} (not valid UTF-8)"
         match = _closing_keyword_match(value)
         if match is not None:
             return match

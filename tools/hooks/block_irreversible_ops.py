@@ -112,8 +112,15 @@ def _check_git_clean(tokens: list[str]) -> str | None:
         index += 1
     if index >= len(tokens) or tokens[index] != "clean":
         return None
-    force = directory = dry_run = False
+    force = directory = dry_run = takes_value = False
     for token in tokens[index + 1:]:
+        if takes_value:
+            # The pattern of a separate `-e X` / `--exclude X`, never a flag.
+            takes_value = False
+            continue
+        if token == "--":
+            # Everything after `--` is a path operand: `-- -n` is no dry run.
+            break
         if token.startswith("--"):
             if token == "--force":
                 force = True
@@ -121,9 +128,15 @@ def _check_git_clean(tokens: list[str]) -> str | None:
                 directory = True
             elif token == "--dry-run":
                 dry_run = True
+            elif token == "--exclude":
+                takes_value = True
         elif token.startswith("-") and len(token) > 1:
-            # Bundled short flags: -fd, -xfd, -fdx, -fn ...
-            letters = set(token[1:])
+            # Bundled short flags: -fd, -xfd, -fdx, -fn ... The scan stops at
+            # `e`, which takes a value: the rest of the token (`-e.env`,
+            # `-fen`) is its pattern, else the next token is.
+            bundle, exclude, pattern = token[1:].partition("e")
+            takes_value = bool(exclude) and not pattern
+            letters = set(bundle)
             force = force or "f" in letters
             directory = directory or "d" in letters
             dry_run = dry_run or "n" in letters

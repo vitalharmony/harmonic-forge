@@ -20,6 +20,9 @@ Rows by acceptance id:
   A5/A6  block_lane1_status_claims  PR body (inline or file) with a closing keyword
   A7     is_direct_transport via Lane 1, Lane 2 and Codex entry points
   A4b    every gh row above under every prefix
+  S1/S4  pass 2: a glued or separate `-e` pattern, and `--`, read as git does
+  S3     pass 2: a body file that is not UTF-8 fails closed, never crashes
+  S5     pass 2: every `-b`/`-F` occurrence of a PR body is read
 Run: python3 tools/hooks/test_cli_surface_forms.py
 """
 from __future__ import annotations
@@ -63,6 +66,11 @@ FILES = {
     "closes-colon.md": "Implements the change.\n\nCloses: #5\n",
     "closes-url.md": "Implements the change.\n\nCloses https://github.com/o/r/issues/5\n",
     "partof.md": "Implements the change.\n\nPart of #5\n",
+}
+#: S3: bodies that are not valid UTF-8 (one cp1252 byte, 0x92).
+BAD_FILES = {
+    "ae-bad.md": AE_BODY.encode("utf-8") + b"\n\nOperator\x92s go.\n",
+    "closes-bad.md": b"Implements the change\x92s fix.\n\nCloses #5\n",
 }
 
 #: Q6: each shell shape `gh_segment` reads as a gh call. `{}` is the gh argv.
@@ -124,7 +132,19 @@ def _rows() -> list[Row]:
     rows += [Row("A3-neg", "irrev", None, command, "allow") for command in (
         "git clean -n", "git clean -fn", "git clean -nf", "git clean -f -n",
         "git clean --force --dry-run", "git clean -fd --dry-run", "git clean",
-        "git -C /tmp/x clean -n",
+        "git -C /tmp/x clean -n", "git clean -f -e x -n", "git clean -fe x -n",
+        "git clean -fe.env --dry-run",
+    )]
+    # S1: `-e` takes a value, glued or separate; its pattern is never flags.
+    rows += [Row("A3-value", "irrev", None, command, "ask") for command in (
+        "git clean -fdx -e.env", "git clean -fd -enode_modules", "git clean -fen",
+        "git clean -fdxenode_modules", "git clean -fdxe -n", "git clean -f -e -n",
+        "git clean -f --exclude -n",
+    )]
+    # S4: after `--` every token is a path; a bundle without n still asks.
+    rows += [Row("A3-operand", "irrev", None, command, "ask") for command in (
+        "git clean -f -- -n", "git clean -fd -- -n", "git clean -f -- --dry-run",
+        "git clean -fX", "git clean -xdf",
     )]
     # A4: bulk comment reads under LANE=3, Claude Code and Codex hooks.
     rows += _gh_rows("A4", ("l1", "codex"), "3", (
@@ -163,7 +183,23 @@ def _rows() -> list[Row]:
     rows += _gh_rows("A5-neg", ("l1",), "1", (
         "pr create -t t -F partof.md",
         "pr create -t t -b 'Part of #5'",
+        "pr create -t t -F missing.md",
     ), "allow")
+    # S5: an earlier body flag is read, not only the last (main denied it).
+    rows += _gh_rows("A5-every", ("l1",), "1", (
+        "pr create -t t -b 'Closes #5' -b x",
+        "pr create -t t --body='Closes #5' -b x",
+        "pr edit 7 -F closes.md -F partof.md",
+    ), "deny")
+    # S3: a body file that is not UTF-8 is denied as a matching body would be.
+    rows += _gh_rows("S3", ("ae",), "3", (
+        "issue comment 5 -F ae-bad.md",
+        "issue comment 5 --body-file=ae-bad.md",
+    ), "deny")
+    rows += _gh_rows("S3", ("l1",), "1", (
+        "pr create -t t -F closes-bad.md",
+        "pr edit 7 --body-file closes-bad.md",
+    ), "deny")
     # A7: raw issue-comment transport, through all three entry points.
     transport = (
         "api repos/o/r/issues/5/comments -f body=hi",
@@ -203,6 +239,9 @@ def _rows() -> list[Row]:
         Row("fail-dir", "l1", "1", "gh issue comment 5 --no-such-flag --body x", "deny"),
         Row("fail-dir", "l2", "2", "gh issue comment 5 --no-such-flag --body x", "deny"),
         Row("fail-dir", "codex", "1", "gh issue comment 5 --no-such-flag --body x", "deny"),
+        Row("S3-fail-dir", "ae", "3", "gh issue comment 5 --no-such-flag --body-file ae-bad.md", "deny"),
+        Row("S3-fail-dir", "l1", "1", "gh pr create --no-such-flag --body-file closes-bad.md", "deny"),
+        Row("S3-fail-dir", "l1", "1", "gh pr create --no-such-flag --body-file=closes-bad.md", "deny"),
     ]
     return rows
 
@@ -235,6 +274,8 @@ class CliSurfaceFormsTest(unittest.TestCase):
         self.cwd = Path(self._tmp.name)
         for name, text in FILES.items():
             (self.cwd / name).write_text(text, encoding="utf-8")
+        for name, data in BAD_FILES.items():
+            (self.cwd / name).write_bytes(data)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -262,6 +303,21 @@ class CliSurfaceFormsTest(unittest.TestCase):
     def test_a3_negative_controls(self) -> None:
         self._check("A3-neg")
 
+    def test_s1_exclude_pattern_is_not_flags(self) -> None:
+        self._check("A3-value")
+
+    def test_s4_double_dash_ends_flags(self) -> None:
+        self._check("A3-operand")
+
+    def test_s5_every_pr_body_occurrence(self) -> None:
+        self._check("A5-every")
+
+    def test_s3_non_utf8_body_file_fails_closed(self) -> None:
+        self._check("S3")
+
+    def test_s3_non_utf8_body_file_fallback_scan(self) -> None:
+        self._check("S3-fail-dir")
+
     def test_a4_bulk_comment_reads(self) -> None:
         self._check("A4")
 
@@ -288,7 +344,7 @@ class CliSurfaceFormsTest(unittest.TestCase):
 
     def test_every_gh_row_has_every_prefix(self) -> None:
         """A4b: the generator, not the author, supplies the prefixed forms."""
-        gh_rows = [row for row in ROWS if row.rule not in ("A3", "A3-neg", "fail-dir")]
+        gh_rows = [row for row in ROWS if row.hook != "irrev" and not row.rule.endswith("fail-dir")]
         bare = {row.command[3:] for row in gh_rows if row.command.startswith("gh ")}
         for argv in bare:
             for prefix in PREFIXES:
