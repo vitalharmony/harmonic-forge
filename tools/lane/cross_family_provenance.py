@@ -35,7 +35,10 @@ import re
 import sys
 from pathlib import Path
 
-_CHECKED = {"confirmed", "refuted"}
+#: A tuple, not a set: membership by equality, so a non-hashable verdict (a
+#: JSON list or object) is simply not checked instead of raising TypeError
+#: (harmonic-forge#2064 preclose pass 1 finding 4).
+_CHECKED = ("confirmed", "refuted")
 
 #: Substrings that must never appear in a label except where THIS module put
 #: them. Found live by the cross-family reviewer on this file's own second

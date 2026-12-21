@@ -141,12 +141,17 @@ def entries(issue: object) -> Iterator[tuple[Path, list[dict], Optional[bytes]]]
             # be one JSON object. Split on newline only: JSON text may carry a
             # literal U+2028 inside a string, which str.splitlines() would cut.
             records = []
-            for line in path.read_text(encoding="utf-8").split("\n"):
-                if line.strip():
-                    value = json.loads(line)
-                    if not isinstance(value, dict):
-                        raise ValueError(f"ledger entry {path} holds a non-object record")
-                    records.append(value)
+            try:
+                lines = path.read_text(encoding="utf-8").split("\n")
+                values = [json.loads(line) for line in lines if line.strip()]
+            except ValueError as exc:
+                # harmonic-forge#2064 AC4: a decode error carries no path, so
+                # name the entry it came from.
+                raise ValueError(f"ledger entry {path} is unreadable: {exc}") from exc
+            for value in values:
+                if not isinstance(value, dict):
+                    raise ValueError(f"ledger entry {path} holds a non-object record")
+                records.append(value)
             if not records:
                 raise ValueError(f"ledger entry {path} holds no record")
             yield path, records, path.with_suffix(".brief").read_bytes()

@@ -814,7 +814,7 @@ class FailedCallStopTests(unittest.TestCase):
                          "planned_at": PLANNED_AT, "pass_history": []}
 
     def ledger_call(self, *, report: dict | None = UNCHECKABLE, status: str = "ok",
-                    head: str = HEAD, called_at: str = "2026-10-17T03:00:00Z",
+                    head: str | None = HEAD, called_at: str = "2026-10-17T03:00:00Z",
                     call_id: str = "call-1", folder: str = "vitalharmony__harmonic-forge__892") -> Path:
         record = {"status": status, "family": "codex", "caller_family": "claude",
                   "exit_code": 0 if status == "ok" else 1,
@@ -879,9 +879,35 @@ class FailedCallStopTests(unittest.TestCase):
         self.assertIsNone(imc_waiver.imc_stop("vitalharmony/harmonic-forge", 892, None))
 
     def test_ac3_receipt_without_a_head_is_no_stop(self) -> None:
-        self.ledger_call()
-        self.preclose = {**self.preclose, "reviewed_sha": ""}
+        """Preclose pass 1 finding 3: the ledger record's head is null too (what
+        cross_family_call.sh writes for a non-git --cwd), so only the head
+        guard, not the head comparison, keeps this from being a stop."""
+        self.ledger_call(head=None)
+        receipt = dict(self.preclose)
+        del receipt["reviewed_sha"]
+        self.preclose = receipt
         self.assertIsNone(self.stop())
+        self.preclose = {**receipt, "reviewed_sha": ""}
+        self.assertIsNone(self.stop())
+
+    def test_ac2_checked_retry_after_a_failed_call_is_no_stop(self) -> None:
+        """Preclose pass 1 finding 1: a failed call, then a retry at the same
+        planned head that checked an assumption. The pass can be completed,
+        so it is no stop, whichever entry the ledger lists first."""
+        for failed_id, checked_id in (("call-1", "call-2"), ("call-2", "call-1")):
+            with self.subTest(failed=failed_id):
+                for path in self.ledger.glob("*/*"):
+                    path.unlink()
+                self.ledger_call(call_id=failed_id, called_at="2026-10-17T03:00:00Z")
+                self.ledger_call(call_id=checked_id, report=CHECKED,
+                                 called_at="2026-10-17T03:10:00Z")
+                self.assertIsNone(self.stop())
+
+    def test_a_non_hashable_verdict_is_not_checked(self) -> None:
+        """Preclose pass 1 finding 4: a JSON-array verdict is not a check and
+        never crashes `end` with TypeError."""
+        self.ledger_call(report={"assumptions": [{"verdict": ["confirmed"]}]})
+        self.assertIn("checked nothing", self.stop() or "")
 
     def test_ac4_unreadable_ledger_entry_refuses_and_changes_nothing(self) -> None:
         bad = self.ledger / "vitalharmony__harmonic-forge__892"
@@ -895,7 +921,8 @@ class FailedCallStopTests(unittest.TestCase):
             self.end(gh)
         message = str(refused.exception)
         self.assertIn("cross-family ledger", message)
-        self.assertIn(str(bad), message)
+        # Preclose pass 1 finding 2: the bad entry itself is named.
+        self.assertIn(str(bad / "broken.jsonl"), message)
         self.assertNotIn("not at an IMC stop", message)
         self.assertEqual(live.read_bytes(), before)
         self.assertEqual(gh.calls, [])

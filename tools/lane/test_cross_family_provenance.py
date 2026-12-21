@@ -212,6 +212,11 @@ class CallFailureTests(unittest.TestCase):
         self.assertIsNone(m.call_failure(_ok([_a("uncheckable"), _a("refuted")])))
         self.assertIsNone(m.call_failure(_ok([_a("confirmed")])))
 
+    def test_a_non_hashable_verdict_is_not_checked(self):
+        """harmonic-forge#2064 preclose pass 1 finding 4: no TypeError."""
+        envelope = _ok([{"verdict": ["confirmed"]}, {"verdict": {"x": 1}}])
+        self.assertIn("ran but checked nothing", m.call_failure(envelope))
+
     def test_classify_labels_the_same_reason(self):
         for envelope in (_ok([]), _ok([_a("uncheckable")]),
                          {"status": "process-error", "exit_code": 1, "report": None}):

@@ -469,10 +469,14 @@ def _failed_call_stop(repo: str, issue: int, granted: datetime | None,
     try:
         found = list(xf_ledger.entries(issue_ref))
     except Exception as exc:  # noqa: BLE001 -- AC4: any unreadable entry refuses
-        folders = ", ".join(str(xf_ledger.root() / name) for name in
-                            dict.fromkeys((xf_ledger.issue_dir(issue_ref), xf_ledger.UNKEYED)))
-        raise SystemExit(f"imc-waiver: the cross-family ledger for {issue_ref} is unreadable "
-                         f"({folders}): {exc}. `end` changed nothing.") from exc
+        # xf_ledger names the failing entry's path in every error it raises
+        # (an OSError's own filename, or its "ledger entry <path>" text).
+        raise SystemExit(f"imc-waiver: the cross-family ledger for {issue_ref} is unreadable: "
+                         f"{exc}. `end` changed nothing.") from exc
+    # Preclose pass 1 finding 1: every qualifying call is weighed. A call at
+    # the planned head after the plan that checked anything (a retry included)
+    # means the pass can still be `--complete`d, so it is no stop (AC2).
+    failed = None
     for _path, records, _brief in found:
         bindings = [r.get("binding") if isinstance(r.get("binding"), dict) else {}
                     for r in records]
@@ -482,8 +486,11 @@ def _failed_call_stop(repo: str, issue: int, granted: datetime | None,
                    for b in bindings):
             continue
         reasons = [cross_family_provenance.call_failure(r) for r in records]
-        if all(reasons):
-            return f"failed cross-family call at planned head {head[:12]} ({reasons[0]})"
+        if not all(reasons):
+            return None
+        failed = failed or reasons[0]
+    if failed:
+        return f"failed cross-family call at planned head {head[:12]} ({failed})"
     return None
 
 
