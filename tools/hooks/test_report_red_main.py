@@ -5,10 +5,14 @@
 """
 
 import json
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import report_red_main as m  # noqa: E402
@@ -264,6 +268,189 @@ class HandleTests(unittest.TestCase):
                     self.assertNotIn("merge", strings)
                     self.assertNotIn("close", strings)
         self.assertTrue(found_any_call, "expected at least one gh argv literal")
+
+
+class SweepTests(unittest.TestCase):
+    """harmonic-forge#2039: each repo under its own slot, in parallel, inside
+    one deadline, with an atomic state save per recorded reading. Every
+    blocking fake waits on an event that tearDown sets, so no worker thread
+    outlives its test."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.state_path = Path(self.tmpdir.name) / "main-ci-status.json"
+        self.events: list[threading.Event] = []
+
+    def tearDown(self):
+        for event in self.events:
+            event.set()
+        self.tmpdir.cleanup()
+
+    def _event(self) -> threading.Event:
+        event = threading.Event()
+        self.events.append(event)
+        return event
+
+    def _blocking(self, slow_repo: str, wait_s: float, slow_answer, fast_answer):
+        """A runner where `slow_repo`'s calls wait on an event for up to
+        `wait_s` and then answer from `slow_answer`; every other repo answers
+        from `fast_answer` at once."""
+        event = self._event()
+
+        def run(cmd):
+            if f"repos/{slow_repo}/" in " ".join(cmd):
+                event.wait(wait_s)
+                return slow_answer(cmd)
+            return fast_answer(cmd)
+
+        return run, event
+
+    def test_tc1_ac1_each_repo_is_read_with_its_own_slot_env(self):
+        calls: list[tuple[list, object]] = []
+
+        def fake_run(cmd, env=None, timeout=30.0):
+            calls.append((cmd, env))
+            return red_run(cmd)
+
+        def fake_gate_run(cmd):
+            calls.append((cmd, m.gate_ci._SLOT_ENV))
+            return red_run(cmd)
+
+        repos = {"kenekted/kenekted-ai": "Y", "vitalharmony/hrse": "H"}
+        with mock.patch.object(m, "_slot_env", side_effect=lambda repo: {"SLOT": repo}), \
+                mock.patch.object(m, "_run", side_effect=fake_run), \
+                mock.patch.object(m.gate_ci, "_run", side_effect=fake_gate_run):
+            m.check_all(repos, run=None, state_path=self.state_path)
+        for repo in repos:
+            mine = [(cmd, env) for cmd, env in calls if f"repos/{repo}/" in " ".join(cmd)]
+            self.assertTrue(mine, repo)
+            for cmd, env in mine:
+                self.assertEqual(env, {"SLOT": repo}, cmd)
+            joined = [" ".join(cmd) for cmd, _ in mine]
+            self.assertTrue(any("branches/main/protection" in j for j in joined), repo)
+            self.assertTrue(any("actions/runs" in j for j in joined), repo)
+
+    def test_tc2_ac2_each_call_is_capped_at_what_is_left_of_the_deadline(self):
+        timeouts: list[float] = []
+
+        def fake_subprocess_run(cmd, **kwargs):
+            timeouts.append(kwargs.get("timeout"))
+            return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+        with mock.patch.object(m.subprocess, "run", side_effect=fake_subprocess_run):
+            m._run_for("vitalharmony/hrse", time.monotonic() + 0.5)(["gh", "api", "x"])
+            self.assertEqual(len(timeouts), 1)
+            self.assertLessEqual(timeouts[0], 0.5)
+            code, _ = m._run_for("vitalharmony/hrse", time.monotonic() - 1)(["gh", "api", "x"])
+        self.assertEqual(code, 1)
+        self.assertEqual(len(timeouts), 1, "a call past the deadline must run nothing")
+
+    def test_tc3_ac2_the_sweep_returns_at_the_deadline(self):
+        a, b = "vitalharmony/harmonic-forge", "vitalharmony/openclaw-projects"
+        run, _ = self._blocking(b, 3.0, green_run, red_run)
+        start = time.monotonic()
+        reports = m.check_all({a: "F", b: "O"}, run=run, state_path=self.state_path,
+                              deadline=time.monotonic() + 0.5)
+        elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 1.5)
+        self.assertEqual([r["repo"] for r in reports], [a])
+        self.assertNotIn(b, m._load_state(self.state_path))
+
+    def test_tc4_a_slow_repo_does_not_stop_a_later_repo_from_being_read(self):
+        slow, fast = "vitalharmony/hrse", "kenekted/kenekted-ai"
+        run, _ = self._blocking(slow, 3.0, green_run, red_run)
+        reports = m.check_all({slow: "H", fast: "Y"}, run=run, state_path=self.state_path,
+                              deadline=time.monotonic() + 0.5)
+        self.assertEqual([r["repo"] for r in reports], [fast])
+        state = m._load_state(self.state_path)
+        self.assertEqual(state.get(fast, {}).get("state"), "red")
+        self.assertNotIn(slow, state)
+
+    def test_tc5_ac3_a_reading_is_saved_as_it_arrives(self):
+        a, b = "vitalharmony/harmonic-forge", "vitalharmony/openclaw-projects"
+        run, release = self._blocking(b, 5.0, green_run, red_run)
+        helper = threading.Thread(target=m.check_all, args=({a: "F", b: "O"},),
+                                  kwargs={"run": run, "state_path": self.state_path,
+                                          "deadline": time.monotonic() + 5})
+        helper.start()
+        saved = False
+        poll_until = time.monotonic() + 2.0
+        while time.monotonic() < poll_until:
+            entry = m._load_state(self.state_path).get(a) or {}
+            if entry.get("state") == "red" and entry.get("sha", "").startswith("cafebabe"):
+                saved = True
+                break
+            time.sleep(0.02)
+        release.set()
+        helper.join(10)
+        self.assertTrue(saved, "A's red was not saved while B was still being read")
+
+    def test_tc6_ac4_a_failed_replace_keeps_the_prior_file(self):
+        self.state_path.write_text(json.dumps({"x": 1}), encoding="utf-8")
+        with mock.patch.object(m.os, "replace", side_effect=OSError("boom")):
+            m._save_state({"y": 2}, self.state_path)
+        self.assertEqual(json.loads(self.state_path.read_text(encoding="utf-8")), {"x": 1})
+        leftovers = list(Path(self.tmpdir.name).glob("main-ci-status.json.*"))
+        self.assertEqual(leftovers, [])
+
+    def test_tc7_ac4_a_normal_save_goes_through_os_replace(self):
+        real_replace = m.os.replace
+        targets: list = []
+
+        def recording_replace(src, dst):
+            targets.append(Path(dst))
+            return real_replace(src, dst)
+
+        with mock.patch.object(m.os, "replace", side_effect=recording_replace):
+            m._save_state({"y": 2}, self.state_path)
+        self.assertEqual(targets, [self.state_path])
+        self.assertEqual(json.loads(self.state_path.read_text(encoding="utf-8")), {"y": 2})
+
+    def test_tc8_state_is_written_from_the_main_thread_only(self):
+        real_save = m._save_state
+        on_main: list[bool] = []
+
+        def recording_save(state, path=None):
+            on_main.append(threading.current_thread() is threading.main_thread())
+            return real_save(state, path)
+
+        with mock.patch.object(m, "_save_state", side_effect=recording_save):
+            m.check_all({"vitalharmony/hrse": "H", "vitalharmony/harmonic-forge": "F"},
+                        run=red_run, state_path=self.state_path)
+        self.assertEqual(on_main, [True, True])
+
+    def test_tc9_ac2_a_slow_gh_is_cut_and_every_worker_exits_within_the_bound(self):
+        release = self._event()
+        lock = threading.Lock()
+        seen: list[tuple[threading.Thread, float]] = []
+
+        def slow_gh(cmd, **kwargs):
+            timeout = kwargs.get("timeout")
+            with lock:
+                seen.append((threading.current_thread(), timeout))
+            release.wait(min(timeout, 5))
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        start = time.monotonic()
+        with mock.patch.object(m, "_slot_env", return_value={}), \
+                mock.patch.object(m.subprocess, "run", side_effect=slow_gh):
+            m.check_all({"vitalharmony/hrse": "H", "vitalharmony/harmonic-forge": "F"},
+                        run=None, state_path=self.state_path,
+                        deadline=time.monotonic() + 0.5)
+            elapsed = time.monotonic() - start
+            self.assertLess(elapsed, 1.5)
+            self.assertTrue(seen)
+            for _, timeout in seen:
+                self.assertLessEqual(timeout, 0.5)
+            for thread, _ in seen:
+                thread.join(max(0.0, start + 1.5 - time.monotonic()))
+                self.assertFalse(thread.is_alive(), "a worker outlived the bound")
+
+    def test_tc10_ac2_handle_passes_the_hook_deadline(self):
+        with mock.patch.object(m, "check_all", return_value=[]) as check_all:
+            m.handle(Path(self.tmpdir.name) / "s.json")
+        self.assertEqual(check_all.call_args.kwargs["deadline"],
+                         m._HOOK_T0 + m.SWEEP_BUDGET_S)
 
 
 if __name__ == "__main__":

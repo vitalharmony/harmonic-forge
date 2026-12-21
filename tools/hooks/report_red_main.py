@@ -138,13 +138,33 @@ Named here so the tradeoff is a decision, not an unstated assumption.
 `REPO_PREFIXES` names every repo "under the platform's management" per its
 own docstring (credential isolation, not merely a shorthand table) -- reused
 here rather than a second, driftable list of the same four repos.
+
+## Parallel read under one deadline, saved per repo (harmonic-forge#2039)
+
+The repos are read in parallel (operator ruling Q39): one future per repo,
+each under that repo's own gh slot, so a cross-account repo is never read
+with the ambient login, and a slow repo cannot starve the ones after it. All
+of them share one deadline, `SWEEP_BUDGET_S` after import, inside the hook's
+20 s registration: each `gh` call is capped at what is left of it, and a repo
+unfinished at the deadline reads as `unknown` (never recorded, never
+`green`). Each red or green reading is saved as it arrives, on the main
+thread only, through a temp file and `os.replace`, so a concurrent reader
+never sees a truncated file. Accepted window: if the host kills the process
+after a new red is saved and before it is printed, that red is not shown
+until its SHA changes; the deadline exists to prevent that kill. Two sessions
+starting together can duplicate a report (the last `os.replace` wins) but
+never lose one.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from hook_identity import slot_env as _slot_env  # noqa: E402
@@ -157,24 +177,41 @@ import gate_ci  # noqa: E402
 
 STATE_PATH = Path.home() / ".claude" / "state" / "main-ci-status.json"
 
+#: The 20 s registration (`.claude/settings.json:362`) less start-up, the final save and the print.
+SWEEP_BUDGET_S = 15.0
+_HOOK_T0 = time.monotonic()
+
 #: Used whenever `gate_ci.required_checks()` returns `None` or an empty set (no branch
 #: protection configured) -- see the module docstring's "unprotected branch"
 #: section for why an unscoped scan is the wrong fallback for a reporter.
 DEFAULT_REQUIRED_CHECKS = set(gate_ci.DEFAULT_REQUIRED_CHECKS)
 
 
-def _run(cmd: list[str], env: dict[str, str] | None = None) -> tuple[int, str]:
+def _run(cmd: list[str], env: dict[str, str] | None = None,
+         timeout: float = 30.0) -> tuple[int, str]:
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=env)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
     return result.returncode, result.stdout if result.returncode == 0 else result.stderr
 
 
-def _run_for(repo: str):
-    """harmonic-forge#804: this sweep spans accounts, so each repo gets its own slot."""
+def _run_for(repo: str, deadline: float | None = None):
+    """harmonic-forge#804: this sweep spans accounts, so each repo gets its own slot.
+
+    harmonic-forge#2039: with a `deadline` (a `time.monotonic()` value), each
+    call is capped at what is left of it, and a call after it runs nothing."""
     env = _slot_env(repo)
-    return lambda cmd: _run(cmd, env=env)
+    if deadline is None:
+        return lambda cmd: _run(cmd, env=env)
+
+    def run(cmd: list[str]) -> tuple[int, str]:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return 1, "report_red_main: sweep budget spent"
+        return _run(cmd, env=env, timeout=min(30.0, left))
+
+    return run
 
 
 def _main_sha(repo: str, run=None) -> str | None:
@@ -201,9 +238,15 @@ def _save_state(state: dict, path: Path | None = None) -> None:
     path = path or STATE_PATH
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(state), encoding="utf-8")
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
     except OSError:
-        pass
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(state))
+        os.replace(tmp, path)
+    except OSError:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def check_repo(repo: str, run=None, sha=None) -> tuple[str, str] | None:
@@ -222,43 +265,64 @@ def check_repo(repo: str, run=None, sha=None) -> tuple[str, str] | None:
     return head, detail
 
 
+def _read_repo(repo: str, run) -> tuple[str, str, str] | None:
+    """One repo's three reads, `(head, state, detail)`, or None. Runs on a
+    worker thread, so it reads and writes nothing shared (harmonic-forge#2039)."""
+    try:
+        head = _main_sha(repo, run=run)
+        if head is None:
+            return None
+        required = gate_ci.required_checks(repo, run=run) or DEFAULT_REQUIRED_CHECKS
+        state, detail = gate_ci.ci_conclusion(repo, head, run=run, required=required)
+    except Exception:
+        return None
+    return head, state, detail
+
+
 def check_all(repos: dict[str, str] | None = None, run=None,
-              state_path: Path | None = None) -> list[dict]:
+              state_path: Path | None = None,
+              deadline: float | None = None) -> list[dict]:
     """Every repo whose `main` is NEWLY red (AC1/AC3), as a list of
-    `{"repo", "sha", "detail"}`. Updates the dedup state file as it goes so a
-    partial failure among repos does not re-derive already-reported ones."""
+    `{"repo", "sha", "detail"}`. Reads every repo in parallel, each under its
+    own slot, until `deadline`, and saves the dedup state file after each
+    recorded reading, so a kill mid-sweep does not re-derive the ones already
+    read. A repo unfinished at the deadline reads as `unknown`."""
     repos = repos if repos is not None else REPO_PREFIXES
     seen = _load_state(state_path)
     reports: list[dict] = []
-    changed = False
-    for repo in repos:
-        try:
-            head = _main_sha(repo, run=run)
-        except Exception:
-            continue
-        if head is None:
-            continue
-        try:
-            required = gate_ci.required_checks(repo, run=run) or DEFAULT_REQUIRED_CHECKS
-            state, detail = gate_ci.ci_conclusion(repo, head, run=run, required=required)
-        except Exception:
-            continue
-        prior = seen.get(repo) or {}
-        if state == "red":
-            if prior.get("sha") == head and prior.get("state") == "red":
-                continue  # already reported this exact (repo, sha) (AC3)
-            reports.append({"repo": repo, "sha": head, "detail": detail})
-        # Only a red or green reading is recorded. A transient "pending" /
-        # "absent" / "unknown" reading must never overwrite a stored "red" --
-        # doing so would erase the memory that this exact commit was already
-        # reported, and the next call would read the still-red commit as new
-        # (preclose-inspection finding; AC3: "a still-red main is not news
-        # twice").
-        if state in ("red", "green"):
-            seen[repo] = {"sha": head, "state": state}
-            changed = True
-    if changed:
-        _save_state(seen, state_path)
+    if not repos:
+        return reports
+    runners = {repo: run or _run_for(repo, deadline) for repo in repos}
+    pool = ThreadPoolExecutor(max_workers=len(runners))
+    futures = {pool.submit(_read_repo, repo, r): repo for repo, r in runners.items()}
+    timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+    try:
+        for future in as_completed(futures, timeout=timeout):
+            repo = futures[future]
+            reading = future.result()
+            if reading is None:
+                continue
+            head, state, detail = reading
+            prior = seen.get(repo) or {}
+            if state == "red":
+                if prior.get("sha") == head and prior.get("state") == "red":
+                    continue  # already reported this exact (repo, sha) (AC3)
+                reports.append({"repo": repo, "sha": head, "detail": detail})
+            # Only a red or green reading is recorded. A transient "pending" /
+            # "absent" / "unknown" reading must never overwrite a stored "red" --
+            # doing so would erase the memory that this exact commit was already
+            # reported, and the next call would read the still-red commit as new
+            # (preclose-inspection finding; AC3: "a still-red main is not news
+            # twice").
+            if state in ("red", "green"):
+                seen[repo] = {"sha": head, "state": state}
+                _save_state(seen, state_path)
+    except TimeoutError:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    order = {repo: i for i, repo in enumerate(repos)}
+    reports.sort(key=lambda report: order[report["repo"]])
     return reports
 
 
@@ -280,7 +344,7 @@ def _format(reports: list[dict]) -> str:
 
 def handle(state_path: Path | None = None) -> dict:
     try:
-        reports = check_all(state_path=state_path)
+        reports = check_all(state_path=state_path, deadline=_HOOK_T0 + SWEEP_BUDGET_S)
     except Exception:
         # AC5's spirit extended to the whole handler, not just ci_conclusion's
         # own unknown/red split: a SessionStart hook must never fail a
