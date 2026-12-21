@@ -113,7 +113,8 @@ NOOP_TICK_MARKER = "·"
 
 
 def last_assistant_text(transcript: Path | str | None,
-                        payload: dict | None = None) -> str:
+                        payload: dict | None = None,
+                        max_bytes: int = 4 << 20) -> str:
     """The turn's final assistant text, or "" when none is found or the
     transcript is unreadable.
 
@@ -122,9 +123,12 @@ def last_assistant_text(transcript: Path | str | None,
     other than `NOOP_TICK_MARKER`, without opening the transcript (which can
     lag it). Otherwise the text of the newest assistant record in the
     transcript's tail that has any. The tail is read through
-    `session_model._tail_lines`, at most `_TAIL_RECORDS` records and 4 MiB,
-    so a long session's transcript no longer outruns the Stop hooks' 10 s
-    timeout. Sidechain records (`isSidechain: true`) are skipped.
+    `session_model._tail_lines`, at most `_TAIL_RECORDS` records and
+    `max_bytes` (4 MiB by default), so a long session's transcript no longer
+    outruns the Stop hooks' 10 s timeout. Sidechain records
+    (`isSidechain: true`) are skipped. When the byte bound ends the read
+    first, the result is "", as for an unreadable transcript; a caller that
+    allows on "" passes a larger `max_bytes` (see `block_batch_stop.decide`).
 
     harmonic-forge#1418: a record whose text, stripped, is exactly
     `NOOP_TICK_MARKER` counts as having no text, so the lookup continues past
@@ -143,7 +147,8 @@ def last_assistant_text(transcript: Path | str | None,
     if not transcript:
         return ""
     try:
-        for count, line in enumerate(_tail_lines(str(transcript))):
+        lines = _tail_lines(str(transcript), max_bytes=max_bytes)
+        for count, line in enumerate(lines):
             if count >= _TAIL_RECORDS:
                 break
             try:

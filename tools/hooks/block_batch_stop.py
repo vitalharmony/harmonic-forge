@@ -148,8 +148,13 @@ def decide(payload: dict, state: dict, now: datetime | None = None) -> tuple[str
     # contradicting the module's own "cannot wedge" contract -- with no text,
     # the question escape hatch can never fire, so the block would stand for
     # the full TTL. Unreadable means unknown, and unknown allows.
+    # harmonic-forge#2040: no byte bound here, only the `_TAIL_RECORDS`
+    # record bound origin/main had. "" allows in this hook, so a byte bound
+    # that ended the read before the newest text would allow a Stop main
+    # blocked (pass-1 S1). The read is still at most 40 records, never more
+    # than main's whole-file read.
     transcript = payload.get("transcript_path") or ""
-    text = last_assistant_text(transcript or None, payload)
+    text = last_assistant_text(transcript or None, payload, max_bytes=sys.maxsize)
     if not text:
         return "allow", ""
     if asks_a_question(text):

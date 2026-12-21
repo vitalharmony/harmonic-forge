@@ -89,6 +89,48 @@ class BoundedRead(_Base):
         self.assertGreater(counter[0], 0)
         self.assertLessEqual(counter[0], 4 * _MIB + 64 * 1024)
 
+    def test_text_beyond_the_bound_is_not_read(self) -> None:
+        """Pass-1 S2: the newest text sits behind more than the bound, in
+        fewer than `_TAIL_RECORDS` records, so only the byte cap stops the
+        read. The bytes read stay within 4 MiB and the text is not found."""
+        filler = "x" * (2 * _MIB)
+        path = self.transcript(_assistant("OLD?"), _user(filler), _user(filler),
+                               _user(filler), _user("tail"))
+        self.assertGreater(path.stat().st_size, 6 * _MIB)
+        counter = [0]
+        real_open = builtins.open
+
+        def counting_open(*args, **kwargs):
+            return _CountingHandle(real_open(*args, **kwargs), counter)
+
+        with mock.patch("session_model.open", create=True, new=counting_open):
+            text = turn_question.last_assistant_text(path)
+        self.assertEqual(text, "")
+        self.assertGreater(counter[0], 0)
+        self.assertLessEqual(counter[0], 4 * _MIB)
+
+    def test_a_larger_max_bytes_reads_past_the_default(self) -> None:
+        """Pass-1 S1: a caller that allows on "" passes a larger bound."""
+        filler = "x" * (2 * _MIB)
+        path = self.transcript(_assistant("OLD?"), _user(filler), _user(filler),
+                               _user(filler), _user("tail"))
+        self.assertEqual(
+            turn_question.last_assistant_text(path, max_bytes=sys.maxsize), "OLD?")
+
+
+class RecordBound(_Base):
+    """`_TAIL_RECORDS`: at most 40 records are looked at, newest first."""
+
+    def test_text_in_the_fortieth_record_is_returned(self) -> None:
+        path = self.transcript(_assistant("OLD?"),
+                               *[_user(f"u{i}") for i in range(39)])
+        self.assertEqual(turn_question.last_assistant_text(path), "OLD?")
+
+    def test_text_behind_forty_later_records_is_not_returned(self) -> None:
+        path = self.transcript(_assistant("OLD?"),
+                               *[_user(f"u{i}") for i in range(40)])
+        self.assertEqual(turn_question.last_assistant_text(path), "")
+
 
 class PayloadFirst(_Base):
     """AC2: the payload's `last_assistant_message` is used without a read."""

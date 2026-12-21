@@ -450,6 +450,18 @@ class PayloadOnLagTests(unittest.TestCase):
                    "last_assistant_message": "F502 merged."}
         self.assertEqual(bbs.decide(payload, {"F502": entry()}, NOW)[0], "block")
 
+    def test_text_behind_more_than_4_mib_still_blocks(self) -> None:
+        """Pass-1 S1: the newest text sits behind over 4 MiB of tool results
+        in fewer than 40 records. origin/main read it and blocked; a 4 MiB
+        byte bound would read "" and allow."""
+        result = json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "content": "y" * (1 << 20)}]}})
+        path = _jsonl(_record({"type": "text", "text": "F502 merged."}),
+                      *[result] * 5, WAKEUP)
+        self.addCleanup(Path(path).unlink)
+        payload = {"transcript_path": path, "last_assistant_message": "·"}
+        self.assertEqual(bbs.decide(payload, {"F502": entry()}, NOW)[0], "block")
+
 
 if __name__ == "__main__":
     unittest.main()
