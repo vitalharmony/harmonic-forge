@@ -482,6 +482,67 @@ class SweepTests(unittest.TestCase):
             self.assertTrue(mine, repo)
             self.assertEqual(mine, [{"SLOT": repo}] * len(mine), repo)
 
+    def test_tc13_ac4_the_temp_file_is_created_beside_the_target(self):
+        """Preclose pass 2, S1: `os.replace` is atomic only within one
+        filesystem, so the temp file must sit in the target's own directory.
+        The system temp dir is pointed elsewhere, so a `dir=None` mkstemp
+        writes there and this fails."""
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        real_replace = m.os.replace
+        moves: list[tuple[Path, Path]] = []
+
+        def recording_replace(src, dst):
+            moves.append((Path(src), Path(dst)))
+            return real_replace(src, dst)
+
+        with mock.patch.object(tempfile, "tempdir", elsewhere.name), \
+                mock.patch.object(m.os, "replace", side_effect=recording_replace):
+            self.assertNotEqual(Path(tempfile.gettempdir()), self.state_path.parent)
+            m._save_state({"y": 2}, self.state_path)
+        self.assertEqual(len(moves), 1)
+        src, dst = moves[0]
+        self.assertEqual(dst, self.state_path)
+        self.assertEqual(src.parent, dst.parent)
+
+    def test_tc14_ac5_a_read_that_raises_still_lets_another_repos_red_be_reported(self):
+        """Preclose pass 2, S2: an exception inside one repo's read (the
+        cross-family `[1]` TypeError arises in `gate_ci.ci_conclusion`) is
+        that repo's None, never an escape that costs `a/repo`'s red."""
+        real_conclusion = m.gate_ci.ci_conclusion
+
+        def conclusion(repo, head, *args, **kwargs):
+            if repo == "b/repo":
+                raise TypeError("'NoneType' object is not subscriptable")
+            return real_conclusion(repo, head, *args, **kwargs)
+
+        with mock.patch.object(m.gate_ci, "ci_conclusion", side_effect=conclusion):
+            reports = m.check_all({"a/repo": "A", "b/repo": "B"}, run=red_run,
+                                  state_path=self.state_path)
+            self.assertEqual([r["repo"] for r in reports], ["a/repo"])
+            fresh = Path(self.tmpdir.name) / "fresh.json"
+            with mock.patch.object(m, "REPO_PREFIXES", {"a/repo": "A", "b/repo": "B"}), \
+                    mock.patch.object(m, "_HOOK_T0", time.monotonic()), \
+                    mock.patch.object(m, "_run_for",
+                                      side_effect=lambda repo, deadline=None: red_run):
+                out = m.handle(state_path=fresh)
+        self.assertIn("a/repo", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_tc15_ac2_the_sweep_budget_fits_inside_the_hook_registration(self):
+        """Preclose pass 2, S3: the budget is compared with the SessionStart
+        timeout read from where the hook is registered, leaving 5 s for
+        start-up, the final save and the print."""
+        settings = Path(m.__file__).resolve().parents[2] / ".claude" / "settings.json"
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        timeouts = [hook.get("timeout")
+                    for group in data["hooks"]["SessionStart"]
+                    for hook in group.get("hooks", [])
+                    if "report_red_main.py" in hook.get("command", "")]
+        self.assertEqual(len(timeouts), 1, "report_red_main.py must be registered once")
+        self.assertIsInstance(timeouts[0], (int, float))
+        self.assertGreaterEqual(timeouts[0], 20)
+        self.assertLessEqual(m.SWEEP_BUDGET_S, timeouts[0] - 5)
+
 
 if __name__ == "__main__":
     unittest.main()
