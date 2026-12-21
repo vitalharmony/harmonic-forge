@@ -79,8 +79,6 @@ export LANE_AGENT="$_lane_agent"
 # Code lane runs without them and its transcripts stay the usage source.
 if [ "$_lane_agent" = "claude" ]; then
   export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
-  # harmonic-forge#1610: no lane starts in Code Mode until harmonic-forge#1609's acceptance passes; that issue removes this line.
-  export CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0
   # harmonic-forge#1655: Claude Code's session temp and scratchpad go to btrfs
   # /home, not the inode-capped /tmp tmpfs. A caller-set value is kept; TMPDIR
   # is untouched.
@@ -111,13 +109,18 @@ fi
 
 ## AC9 -- minimum-version check
 #
-# Floored at the minor version deliberately; see _agent_registry.sh's header.
-# A CLI that is absent, cannot report a version, or reports one below the floor
+# Floored at the minor version, unless the floor names a patch (Claude's does,
+# harmonic-forge#1645); see _agent_registry.sh's header. A malformed floor, a
+# CLI that is absent, cannot report a version, or reports one below the floor
 # is a hard error: today the first two produce an opaque failure from inside
 # systemd-inhibit instead.
 _lane_check_version() {
   local command="$1" agent="$2" floor raw detected
   floor="$(registry_lookup AGENT_VERSION_MIN "$agent")"
+  # A malformed floor must never read as "not below": `[ -lt ]` on a
+  # non-numeric operand returns 2, which an `if` reads as false (#1645).
+  [[ "$floor" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] \
+    || _lane_launch_die "the $agent minimum version '$floor' in tools/lane/_agent_registry.sh is not major.minor or major.minor.patch -- refusing to launch rather than skip the check."
   command -v "$command" >/dev/null 2>&1 \
     || _lane_launch_die "'$command' is not on PATH -- cannot launch the $agent agent."
   if ! raw="$(timeout 30 "$command" --version 2>/dev/null)"; then
@@ -130,12 +133,16 @@ _lane_check_version() {
   detected="$(printf '%s' "$raw" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true)"
   [ -n "$detected" ] \
     || _lane_launch_die "could not parse a version out of '$command --version' (got: ${raw//$'\n'/ }) -- cannot verify the $agent minimum ($floor)."
-  # Numeric major.minor comparison. Patch is recorded, never compared.
-  local d_major d_minor f_major f_minor
-  IFS=. read -r d_major d_minor _ <<<"$detected"
-  IFS=. read -r f_major f_minor _ <<<"$floor"
+  # Numeric major.minor comparison; the patch is compared only when the floor
+  # names one (an absent detected patch reads as 0). `[ -lt ]`, never `(( ))`,
+  # which reads 08/09 as octal.
+  local d_major d_minor d_patch f_major f_minor f_patch
+  IFS=. read -r d_major d_minor d_patch <<<"$detected"
+  IFS=. read -r f_major f_minor f_patch <<<"$floor"
   if [ "$d_major" -lt "$f_major" ] \
-     || { [ "$d_major" -eq "$f_major" ] && [ "$d_minor" -lt "$f_minor" ]; }; then
+     || { [ "$d_major" -eq "$f_major" ] && [ "$d_minor" -lt "$f_minor" ]; } \
+     || { [ -n "$f_patch" ] && [ "$d_major" -eq "$f_major" ] && [ "$d_minor" -eq "$f_minor" ] \
+          && [ "${d_patch:-0}" -lt "$f_patch" ]; }; then
     _lane_launch_die "$agent $detected is below the supported minimum $floor (qualified at $(registry_lookup AGENT_VERSION_QUALIFIED "$agent")). Upgrade the CLI, or amend the floor in tools/lane/_agent_registry.sh in its own issue."
   fi
 }
