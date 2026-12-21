@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -44,7 +45,8 @@ def tearDownModule():
 def _hook_env(tmp: str, lane: str | None) -> dict[str, str]:
     """The hook's env with no lane of the session running the suite, and a scratch
     consent store, so a run never reads or voids real tickets (harmonic-forge#1577)."""
-    env = {k: v for k, v in os.environ.items() if k not in ("LANE", "GH_CONFIG_DIR")}
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("LANE", "GH_CONFIG_DIR", "LANE_AGENT")}  # harmonic-forge#2017
     env["HF_CONSENT_DIR"] = str(Path(tmp) / "consent")
     if lane is not None:
         env["LANE"] = lane
@@ -59,7 +61,8 @@ class BatchGateEndToEndTests(unittest.TestCase):
         self.tmpdir.cleanup()
 
     def _run(self, hook: Path, command: str, lane: str | None = None,
-             agent_id: str | None = None, prelude: str = "") -> tuple[int, str]:
+             agent_id: str | None = None, prelude: str = "", args: tuple[str, ...] = (),
+             extra_env: dict[str, str] | None = None) -> tuple[int, str]:
         bootstrap = (
             f"import sys; sys.path.insert(0, {str(HOOK_DIR)!r})\n"
             f"{prelude}"
@@ -72,14 +75,127 @@ class BatchGateEndToEndTests(unittest.TestCase):
         payload = {"tool_name": "Bash", "tool_input": {"command": command}}
         if agent_id is not None:
             payload["agent_id"] = agent_id
+        env = _hook_env(self.tmpdir.name, lane)
+        env.update(extra_env or {})
         proc = subprocess.run(
-            [sys.executable, "-c", bootstrap],
+            [sys.executable, "-c", bootstrap, *args],
             input=json.dumps(payload),
             capture_output=True,
             text=True,
-            env=_hook_env(self.tmpdir.name, lane),
+            env=env,
         )
         return proc.returncode, proc.stdout
+
+    # --- harmonic-forge#2017: under Codex, every ask is a deny ---
+
+    def _tickets(self) -> list[Path]:
+        store = Path(self.tmpdir.name) / "consent"
+        return [p for p in store.rglob("*") if p.is_file()] if store.exists() else []
+
+    def test_codex_flag_denies_an_unbatched_close_and_mints_no_ticket(self):
+        command = "gh issue close 12 -R vitalharmony/hrse"
+        # Positive control: without Codex the same lane close asks and mints a ticket.
+        _rc, out = self._run(GATE, command, lane="2", extra_env={"LANE_AGENT": "claude"})
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "ask")
+        self.assertTrue(self._tickets(), "control minted no ticket: the check below is vacuous")
+        for ticket in self._tickets():
+            ticket.unlink()
+        _rc, out = self._run(GATE, command, lane="2", args=("--codex",))
+        hook = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("harmonic-forge#2017", hook["permissionDecisionReason"])
+        self.assertEqual(self._tickets(), [])
+
+    def test_lane_agent_codex_without_the_flag_denies(self):
+        _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse",
+                             extra_env={"LANE_AGENT": "codex"})
+        hook = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("harmonic-forge#2017", hook["permissionDecisionReason"])
+
+    def test_neither_codex_signal_still_asks(self):
+        _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse",
+                             extra_env={"LANE_AGENT": "claude"})
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def test_codex_flag_keeps_a_batch_authorized_merge_allowed(self):
+        ba.authorize(["H395"], state_path=self.state_path)
+        ba.link_pr("H395", "vitalharmony/hrse", 395, state_path=self.state_path)
+        _rc, out = self._run(
+            GATE, "gh pr merge 395 --match-head-commit ffffffffffffffffffffffffffffffffffffffff "
+                  "--repo vitalharmony/hrse", args=("--codex",))
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "allow")
+
+    def test_codex_flag_denies_the_overlay_refusal_ask(self):
+        prelude = (
+            f"sys.path.insert(0, {str(HOOK_DIR.parent / 'onboard')!r})\n"
+            "import batch_auth, manifest_overlay\n"
+            "def _refused(command): raise manifest_overlay.OverlayReadRefused('probe')\n"
+            "batch_auth.decide = _refused\n")
+        command = "gh issue close 12 -R vitalharmony/hrse"
+        _rc, out = self._run(GATE, command, prelude=prelude, extra_env={"LANE_AGENT": "claude"})
+        control = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(control["permissionDecision"], "ask")
+        self.assertIn("harmonic-forge#1663", control["permissionDecisionReason"])
+        _rc, out = self._run(GATE, command, prelude=prelude, args=("--codex",))
+        hook = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("harmonic-forge#1663", hook["permissionDecisionReason"])
+        self.assertIn("harmonic-forge#2017", hook["permissionDecisionReason"])
+
+    def test_codex_deny_carries_one_operator_note_for_every_ask_kind(self):
+        """harmonic-forge#2017 sticky-wicket PATCH: every Codex deny ends with the
+        one operator note, and no deny offers "BATCHes it". Each reason a grant
+        cures already names its own remedy (`_diagnose`'s `BATCH <KEY>`, the
+        expired grant's "Re-issue BATCH"), so the note adds none."""
+        note = (" (Codex does not prompt on a hook's ask, harmonic-forge#2017: the operator "
+                "runs this command.)")
+        no_derivation = "import batch_auth\nbatch_auth._derived_merge_match = lambda *a: None\n"
+        merge = "gh pr merge 42 --repo vitalharmony/hrse"
+
+        def unlinked():
+            ba.authorize(["H9"], actions=["gh pr merge"], state_path=self.state_path)
+
+        def expired():
+            ba.authorize(["H9"], actions=["gh pr merge"], ttl_hours=-1, state_path=self.state_path)
+            ba.link_pr("H9", "vitalharmony/hrse", 42, state_path=self.state_path)
+
+        cases = (  # kind, command, grant setup, marker of that ask kind
+            ("close", "gh issue close 12 -R vitalharmony/hrse", None, "harmonic-forge#612"),
+            ("graphql", "gh api graphql -f query=@q.graphql", None,
+             "GraphQL mutation is protected"),
+            ("undecided", "gh -R vitalharmony/hrse pr merge 5", None, "Cannot prove"),
+            ("no-grant merge", merge, None, "No live authorization has a merge target"),
+            ("unlinked merge", merge, unlinked, "is not linked to any authorization."),
+            ("expired-grant merge", merge, expired, "WAS authorized but EXPIRED"),
+            ("compound merge and close",
+             "gh pr merge 7 --repo o/r --squash && gh issue close 5 --repo o/r", None,
+             "No live authorization has a merge target"),
+            ("hostile quoted-argv close",
+             "gh 'x is not linked to any authorization.' issue close 5 -R o/r", None,
+             "Cannot prove"),
+        )
+        for kind, command, setup, marker in cases:
+            with self.subTest(kind=kind):
+                self.state_path.unlink(missing_ok=True)
+                if setup:
+                    setup()
+                _rc, out = self._run(GATE, command, prelude=no_derivation, args=("--codex",))
+                hook = json.loads(out)["hookSpecificOutput"]
+                reason = hook["permissionDecisionReason"]
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn(marker, reason)  # the ask kind this row claims
+                self.assertTrue(reason.endswith(note), reason)
+                self.assertNotIn("BATCHes", reason)
+                if kind == "no-grant merge":  # _diagnose's own remedy reaches the operator
+                    self.assertIn("BATCH <KEY>", reason)
+
+    def test_forge_codex_registration_passes_the_codex_flag(self):
+        config = json.loads((HOOK_DIR.parents[1] / ".codex" / "hooks.json").read_text())
+        commands = [hook.get("command", "") for block in config["hooks"]["PreToolUse"]
+                    for hook in block.get("hooks", []) if "batch_gate.py" in hook.get("command", "")]
+        self.assertEqual(len(commands), 1, commands)
+        self.assertEqual(shlex.split(commands[0])[-1], "--codex")
 
     def test_a_covered_authorized_command_emits_allow(self):
         """harmonic-forge#612: converted to `gh pr merge` -- `gh issue close`

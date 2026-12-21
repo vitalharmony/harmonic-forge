@@ -51,7 +51,10 @@ def _registered_hooks(config: dict, needle: str) -> bool:
                 tokens = shlex.split(command)
             except ValueError:
                 continue
-            if len(tokens) != 2 or Path(tokens[0]).name not in {"python", "python3"}:
+            # harmonic-forge#2017: batch_gate's `--codex` is the one third token allowed.
+            if not (len(tokens) == 2 or (len(tokens) == 3 and tokens[2] == "--codex")):
+                continue
+            if Path(tokens[0]).name not in {"python", "python3"}:
                 continue
             script = Path(os.path.expandvars(tokens[1]))
             if Path(tokens[1]).name == needle and script.is_file():

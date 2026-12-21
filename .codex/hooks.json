@@ -43,7 +43,7 @@
           },
           {
             "type": "command",
-            "command": "python3 \"${PWD}/tools/hooks/batch_gate.py\"",
+            "command": "python3 \"${PWD}/tools/hooks/batch_gate.py\" --codex",
             "timeout": 10,
             "statusMessage": "Checking BATCH authorization (harmonic-forge#778)"
           },

@@ -21,6 +21,25 @@ fail-toward-ask `except Exception` does not catch; `main` catches it and emits
 `ask`, never a silent non-zero exit (that would leave the call to the session's
 permission mode). An overlay module that cannot be imported, or whose arming
 call fails, also asks on a covered command.
+
+harmonic-forge#2017 (operator Q20): in a Codex session this hook refuses where
+it would ask. Codex continues a tool call on a PreToolUse `ask` ("parsed but not
+supported yet"), so an ask there is no prompt at all; it honors `deny`. Every
+`ask` becomes a `deny` carrying the same reason plus `CODEX_NOTE`: an unbatched
+merge or close, a GraphQL mutation, and a command it cannot prove is not a close.
+A BATCH-authorized `allow` is unchanged. A session is Codex when either signal
+holds: the hook command passes `--codex` (forge's `.codex/hooks.json`), or the
+environment has `LANE_AGENT=codex` (the lane launcher's export, which covers a
+repo whose registration has no flag). `_gate` converts the ask before its mint
+block, so a refused call leaves no consent ticket to spend; `_emit` converts the
+two asks that mint nothing (the overlay refusal paths). Residuals:
+- A Codex session HRSE2 starts without the lane launcher has neither signal and
+  keeps the ask; HRSE2's own `.codex/hooks.json` is another repo.
+- A `claude` process started by hand inside a Codex lane inherits
+  `LANE_AGENT=codex` and denies where it would ask: the safe direction.
+- Text typed into an already-open Codex shell through `write_stdin` runs no
+  PreToolUse hook at all. In a lane the gh shim still refuses a close or merge
+  with no ticket; outside a lane nothing here stops it. Not fixed here.
 """
 
 from __future__ import annotations
@@ -62,7 +81,19 @@ ASK_REFUSED = ("Overlay read refused in a grant-writing hook (harmonic-forge#166
                "decide this command -- failing closed to an explicit ask.")
 
 
+CODEX_NOTE = (" (Codex does not prompt on a hook's ask, harmonic-forge#2017: the operator "
+              "runs this command.)")
+
+
+def _codex() -> bool:
+    """harmonic-forge#2017: True in a Codex session, by its registration flag or
+    the launcher's `LANE_AGENT`."""
+    return "--codex" in sys.argv[1:] or os.environ.get("LANE_AGENT") == "codex"
+
+
 def _emit(decision: str, reason: str) -> None:
+    if decision == "ask" and _codex():
+        decision, reason = "deny", reason + CODEX_NOTE
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -136,6 +167,10 @@ def _gate(unarmable: _Unarmable | None) -> None:
             detail=f"the overlay refusal could not be imported or armed ({unarmable.error})"))
         return
     decision, reason = result
+    if decision == "ask" and _codex():
+        # harmonic-forge#2017: refused before the mint block, so no ticket exists.
+        _emit("deny", reason + CODEX_NOTE)
+        return
     if decision in ("allow", "ask"):
         unmintable = _unmintable(command)
         if unmintable:

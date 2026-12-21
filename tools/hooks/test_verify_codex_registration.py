@@ -119,6 +119,39 @@ class VerifyTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(missing, ["block_missing_preclose_inspection.py"])
 
+    # --- harmonic-forge#2017: batch_gate's `--codex` is the one third token allowed ---
+
+    def _with_batch_gate_suffix(self, suffix: str) -> tuple[bool, list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for hook in vcr.REQUIRED_HOOKS:
+                (root / hook).write_text("# stub\n")
+            path = root / "hooks.json"
+            path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "^Bash$", "hooks": [
+                {"type": "command", "command": f'python3 "{root / "block_missing_preclose_inspection.py"}"'},
+                {"type": "command", "command": f'python3 "{root / "batch_gate.py"}"{suffix}'},
+                {"type": "command", "command": f'python3 "{root / "block_closing_keywords.py"}"'},
+            ]}]}}))
+            return vcr.verify(path)
+
+    def test_a_two_token_entry_is_found(self):
+        self.assertEqual(self._with_batch_gate_suffix(""), (True, []))
+
+    def test_a_three_token_codex_entry_is_found(self):
+        self.assertEqual(self._with_batch_gate_suffix(" --codex"), (True, []))
+
+    def test_a_three_token_entry_ending_in_any_other_word_is_not_found(self):
+        for word in ("--codex-x", "--other", "true", "codex"):
+            with self.subTest(word=word):
+                self.assertEqual(self._with_batch_gate_suffix(f" {word}"), (False, ["batch_gate.py"]))
+        self.assertEqual(self._with_batch_gate_suffix(" --codex --codex"), (False, ["batch_gate.py"]))
+
+    def test_the_repos_own_codex_hooks_json_verifies(self):
+        root = Path(__file__).resolve().parents[2]
+        with patch.dict("os.environ", {"PWD": str(root)}):
+            ok, missing = vcr.verify(root / ".codex" / "hooks.json")
+        self.assertEqual((ok, missing), (True, []))
+
 
 class MainTests(unittest.TestCase):
     """`main()`'s two real targets (`~/harmonic-forge/.codex/hooks.json` and
