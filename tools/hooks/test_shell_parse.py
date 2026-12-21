@@ -502,10 +502,9 @@ class StrictSegmentsTable(unittest.TestCase):
 
 
 
-import re  # noqa: E402
+from gh_argv_adapters import UNREADABLE_GH_TRIGGER as _SITE1  # noqa: E402
 
-# harmonic-forge#2016: the shared gh trigger, as the helper's callers pass it.
-_SITE1 = re.compile(r"(?:^|[\s;&|(`/])gh(?:a|-as)?(?=\s)")
+# harmonic-forge#2016 amendment 2: the shared gh trigger, as the helper's callers pass it.
 
 
 class RawTriggerAskTests(unittest.TestCase):
@@ -528,7 +527,12 @@ class RawTriggerAskTests(unittest.TestCase):
         for command in ("gh issue 'close' 5 -R o/r; echo \"x",
                         "gh api -X PATCH repos/o/r/issues/5 -f state='closed'; echo \"x",
                         'gh issue "cl""ose" 5; echo "x',
-                        'gh pr \\\n merge 7; echo "x'):
+                        'gh pr \\\n merge 7; echo "x',
+                        # Amendment 2: a split gh word bash runs as gh is seen only
+                        # in the quote-deleted text.
+                        'g"h" issue close 5 -R o/r\necho "x',
+                        "'g'h issue close 5 -R o/r\necho \"x",
+                        'g\\h issue close 5 -R o/r\necho "x'):
             with self.subTest(command=command):
                 self.assertEqual(shell_parse.raw_trigger_ask(command, _SITE1, "why"), "why")
 
