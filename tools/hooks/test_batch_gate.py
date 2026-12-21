@@ -143,6 +143,44 @@ class BatchGateEndToEndTests(unittest.TestCase):
         self.assertIn("harmonic-forge#1663", hook["permissionDecisionReason"])
         self.assertIn("harmonic-forge#2017", hook["permissionDecisionReason"])
 
+    def test_codex_deny_names_batch_only_where_a_grant_lets_the_call_through(self):
+        """harmonic-forge#2017 pass 1: BATCH never authorizes a close, a protected
+        GraphQL mutation, an unprovable command or an overlay ask, so only an
+        unbatched merge's deny offers it."""
+        onboard = f"sys.path.insert(0, {str(HOOK_DIR.parent / 'onboard')!r})\nimport manifest_overlay\n"
+        refused = onboard + (
+            "import batch_auth\n"
+            "def _refused(command): raise manifest_overlay.OverlayReadRefused('probe')\n"
+            "batch_auth.decide = _refused\n")
+        unarmable = onboard + (
+            "def _unarmable(reason): raise RuntimeError('probe')\n"
+            "manifest_overlay.refuse_reads = _unarmable\n")
+        no_derivation = "import batch_auth\nbatch_auth._derived_merge_match = lambda *a: None\n"
+        operator_only = "the operator runs this command.)"
+        cases = (  # kind, command, prelude, marker of that ask kind, expected ending
+            ("close", "gh issue close 12 -R vitalharmony/hrse", "", "harmonic-forge#612",
+             operator_only),
+            ("graphql", "gh api graphql -f query=@q.graphql", "", "GraphQL mutation is protected",
+             operator_only),
+            ("unprovable", "gh -R vitalharmony/hrse pr merge 5", "", "Cannot prove", operator_only),
+            ("overlay", "gh issue close 12 -R vitalharmony/hrse", refused, "harmonic-forge#1663",
+             operator_only),
+            ("unarmable", "gh issue close 12 -R vitalharmony/hrse", unarmable,
+             "could not be imported or armed", operator_only),
+            ("unbatched merge", "gh pr merge 395 --repo vitalharmony/hrse", no_derivation,
+             "No live authorization", "the operator runs this command, or BATCHes it.)"),
+        )
+        for kind, command, prelude, marker, ending in cases:
+            with self.subTest(kind=kind):
+                _rc, out = self._run(GATE, command, prelude=prelude, args=("--codex",))
+                hook = json.loads(out)["hookSpecificOutput"]
+                reason = hook["permissionDecisionReason"]
+                self.assertEqual(hook["permissionDecision"], "deny")
+                self.assertIn(marker, reason)  # the ask kind this row claims
+                self.assertTrue(reason.endswith(ending), reason)
+                if ending == operator_only:
+                    self.assertNotIn("BATCHes", reason)
+
     def test_forge_codex_registration_passes_the_codex_flag(self):
         config = json.loads((HOOK_DIR.parents[1] / ".codex" / "hooks.json").read_text())
         commands = [hook.get("command", "") for block in config["hooks"]["PreToolUse"]
