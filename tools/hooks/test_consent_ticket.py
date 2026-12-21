@@ -39,7 +39,8 @@ def _hermetic(case):
     env = mock.patch.dict(os.environ)
     env.start()
     case.addCleanup(env.stop)
-    for name in ("GH_REPO", "GH_HOST"):
+    # harmonic-forge#2017: an inherited LANE_AGENT=codex turns batch_gate's ask to deny.
+    for name in ("GH_REPO", "GH_HOST", "LANE_AGENT"):
         os.environ.pop(name, None)
 
 
