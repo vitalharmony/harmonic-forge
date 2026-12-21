@@ -2065,22 +2065,28 @@ class VersionFloors(unittest.TestCase):
                 self.assertTrue(cell["launched"], cell.get("stderr"))
 
     def test_codex_stays_minor_only(self):
+        """The Codex floor names no patch (preclose pass 1: a launch at the
+        floor alone cannot tell 0.157 from a patch-pinned 0.157.0)."""
+        source = (LANE_DIR / "_agent_registry.sh").read_text()
+        self.assertRegex(source, r'(?m)^\s*\[codex\]="0\.157"\s*$')
         with _FixtureTree(versions={"codex": "codex-cli 0.157.0"}) as tree:
             cell = tree.run("1", [], LANE_CLI="codex")
         self.assertTrue(cell["launched"], cell.get("stderr"))
 
     def test_a_malformed_floor_refuses_to_launch(self):
-        """harmonic-forge#1645 threat model: `[ -lt ]` on `328x` returns 2,
-        which an `if` reads as "not below"; the floor-shape check refuses."""
+        """harmonic-forge#1645 threat model: `[ -lt ]` on `328x`, or on a
+        component past Bash's integer range, returns 2, which an `if` reads
+        as "not below"; the floor-shape check refuses both (preclose pass 1)."""
         integrity = RegistryIntegrity()
+        for floor in ("2.1.328x", "2.1.9999999999999999999999", "2.1.1000000000"):
+            with self.subTest(floor=floor):
+                def malform(path: Path, floor: str = floor) -> None:
+                    text = path.read_text()
+                    path.write_text(text.replace('[claude]="2.1.328"', f'[claude]="{floor}"', 1))
 
-        def malform(path: Path) -> None:
-            text = path.read_text()
-            path.write_text(text.replace('[claude]="2.1.328"', '[claude]="2.1.328x"', 1))
-
-        cell = integrity._run_with_broken_registry(malform)
-        self.assertFalse(cell["launched"])
-        self.assertIn("is not major.minor or major.minor.patch", cell["stderr"])
+                cell = integrity._run_with_broken_registry(malform)
+                self.assertFalse(cell["launched"])
+                self.assertIn("is not major.minor or major.minor.patch", cell["stderr"])
 
     def test_an_unparseable_version_refuses_to_launch(self):
         with _FixtureTree(versions={"codex": "no version here"}) as tree:

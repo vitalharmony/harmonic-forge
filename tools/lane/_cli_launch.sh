@@ -118,9 +118,10 @@ _lane_check_version() {
   local command="$1" agent="$2" floor raw detected
   floor="$(registry_lookup AGENT_VERSION_MIN "$agent")"
   # A malformed floor must never read as "not below": `[ -lt ]` on a
-  # non-numeric operand returns 2, which an `if` reads as false (#1645).
-  [[ "$floor" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] \
-    || _lane_launch_die "the $agent minimum version '$floor' in tools/lane/_agent_registry.sh is not major.minor or major.minor.patch -- refusing to launch rather than skip the check."
+  # non-numeric or out-of-range operand returns 2, which an `if` reads as
+  # false (#1645). Each component is capped at 9 digits, inside Bash's range.
+  [[ "$floor" =~ ^[0-9]{1,9}\.[0-9]{1,9}(\.[0-9]{1,9})?$ ]] \
+    || _lane_launch_die "the $agent minimum version '$floor' in tools/lane/_agent_registry.sh is not major.minor or major.minor.patch of at most 9 digits each -- refusing to launch rather than skip the check."
   command -v "$command" >/dev/null 2>&1 \
     || _lane_launch_die "'$command' is not on PATH -- cannot launch the $agent agent."
   if ! raw="$(timeout 30 "$command" --version 2>/dev/null)"; then
