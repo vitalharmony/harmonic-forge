@@ -177,7 +177,7 @@ abort_preflight() {
     python3 "$ledger_dir/xf_ledger.py" record --envelope "$tmp" \
       --brief "$brief" --issue "$issue" >/dev/null </dev/null || ledger_rc=$?
   fi
-  [ "$ledger_rc" -eq 0 ] || { echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2; } 2>/dev/null || :
+  [ "$ledger_rc" -eq 0 ] || echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2 2>/dev/null || :
   if [ -n "$out" ]; then
     mv -f "$tmp" "$out" 2>/dev/null || rm -f "$tmp"
   else

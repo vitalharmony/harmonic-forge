@@ -1889,6 +1889,29 @@ class PreflightAbortLedger2069(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.outdir.iterdir()), ["env.json"],
                          "no temp file is left beside --out")
 
+    def test_ac4_a_ledger_process_that_fails_leaves_the_abort_unchanged(self) -> None:
+        fake_lane = Path(self.tmp.name) / "fakeforge" / "lane"
+        fake_lane.mkdir(parents=True)
+        script = fake_lane / SCRIPT.name
+        script.write_text(SCRIPT.read_text())
+        for sibling in SCRIPT.parent.iterdir():
+            if sibling.name not in (SCRIPT.name, "xf_ledger.py", "__pycache__"):
+                (fake_lane / sibling.name).symlink_to(sibling)
+        (fake_lane / "xf_ledger.py").write_text("import sys\nsys.exit(3)\n")
+        argv = ["bash", str(script), "--caller", "bogus", "--families", "2", "--posture", "verify",
+                "--brief", str(self.brief), "--cwd", self.REPO, "--issue", "F2064",
+                "--out", str(self.out)]
+        env = dict(os.environ, PATH=self.path, XF_LEDGER_ROOT=str(self.root))
+        result = subprocess.run(argv, capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, env=env, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr.splitlines(),
+                         ["cross_family_call: --caller must be claude or codex",
+                          "cross_family_call: ledger not written (exit 3)"])
+        self.assertEqual(json.loads(self.out.read_bytes())["status"], "process-error")
+        self.assertEqual(sorted(p.name for p in self.outdir.iterdir()), ["env.json"])
+        self.assertFalse(self.root.exists())
+
     def test_ac5_a_preflight_abort_entry_is_never_a_finding(self) -> None:
         result = self.run_abort()
         self.assertEqual(result.returncode, 2, result.stderr)
