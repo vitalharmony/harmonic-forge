@@ -7,6 +7,7 @@ never fire.
 from __future__ import annotations
 
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -363,6 +364,93 @@ class WordsLexerTable(unittest.TestCase):
         tokens = shell_parse.words(command)
         self.assertFalse(any(isinstance(t, shell_parse.Word) and t.substitutions for t in tokens))
         self.assertIn("__HEREDOC_BODY__", [t.text for t in tokens if isinstance(t, shell_parse.Word)])
+
+
+#: harmonic-forge#1898: (command, words_segments, strict_segments). The first
+#: seven are issuecomment-7901143421's corpus (harmonic-forge#1894 and
+#: harmonic-forge#1481 AC5); each hides a command from `command_segments`.
+_MERGE = ["gh", "pr", "merge", "6", "-R", "o/rr", "--squash"]
+STRICT_TABLE = [
+    ("echo ${x:-;#}; git push",
+     [["echo", "${x:-;#}"], ["git", "push"]],
+     [["echo", "${x:-"], ["echo", "${x:-;#}"], ["git", "push"]]),
+    ("echo $(git rev-parse HEAD)#; git push",
+     [["echo", "$(git rev-parse HEAD)#"], ["git", "push"]],
+     [["echo", "$"], ["git", "rev-parse", "HEAD"], ["echo", "$(git rev-parse HEAD)#"], ["git", "push"]]),
+    ("echo $'\\' #' ; git push",
+     [["echo", "' #"], ["git", "push"]],
+     [["echo", "$\\"], ["echo", "' #"], ["git", "push"]]),
+    ("gh issue close 1 -R o/rr --comment a#b; gh pr merge 6 -R o/rr --squash",
+     [["gh", "issue", "close", "1", "-R", "o/rr", "--comment", "a#b"], _MERGE],
+     [["gh", "issue", "close", "1", "-R", "o/rr", "--comment", "a"],
+      ["gh", "issue", "close", "1", "-R", "o/rr", "--comment", "a#b"], _MERGE]),
+    ("echo x#y; gh pr merge 6 -R o/rr --squash",
+     [["echo", "x#y"], _MERGE],
+     [["echo", "x"], ["echo", "x#y"], _MERGE]),
+    ('echo ";" foo',
+     [["echo", ";", "foo"]],
+     [["echo"], ["foo"], ["echo", ";", "foo"]]),
+    ("echo '&&' bar | cat",
+     [["echo", "&&", "bar"], ["cat"]],
+     [["echo"], ["bar"], ["cat"], ["echo", "&&", "bar"]]),
+    ("eval true ';' gh issue close 7 -R o/r",
+     [["eval", "true", ";", "gh", "issue", "close", "7", "-R", "o/r"]],
+     [["eval", "true"], ["gh", "issue", "close", "7", "-R", "o/r"],
+      ["eval", "true", ";", "gh", "issue", "close", "7", "-R", "o/r"]]),
+    ("git status && git log -1",
+     [["git", "status"], ["git", "log", "-1"]],
+     [["git", "status"], ["git", "log", "-1"]]),
+]
+
+
+class StrictSegmentsTable(unittest.TestCase):
+    """harmonic-forge#1898: the `words` reading next to main's, deduped."""
+
+    def test_words_segments(self):
+        for command, expected, _ in STRICT_TABLE:
+            with self.subTest(command=command):
+                self.assertEqual(shell_parse.words_segments(command), expected)
+
+    def test_strict_segments(self):
+        for command, _, expected in STRICT_TABLE:
+            with self.subTest(command=command):
+                self.assertEqual(shell_parse.strict_segments(command), expected)
+
+    def test_main_reading_comes_first(self):
+        for command, _, _ in STRICT_TABLE:
+            with self.subTest(command=command):
+                base = shell_parse.command_segments(command)
+                self.assertEqual(shell_parse.strict_segments(command)[:len(base)], base)
+
+    def test_hidden_merge_and_push_are_seen(self):
+        self.assertIn(_MERGE, shell_parse.strict_segments(STRICT_TABLE[3][0]))
+        self.assertIn(_MERGE, shell_parse.strict_segments(STRICT_TABLE[4][0]))
+        for command, _, _ in STRICT_TABLE[:3]:
+            with self.subTest(command=command):
+                self.assertIn(["git", "push"], shell_parse.strict_segments(command))
+
+    def test_not_ordinary_returns_main_reading(self):
+        command = 'echo $"loc"; gh pr merge 6 -R o/rr --squash'
+        with self.assertRaises(shell_parse.NotOrdinary):
+            shell_parse.words(command)
+        self.assertIsNone(shell_parse.words_segments(command))
+        self.assertEqual(shell_parse.strict_segments(command), shell_parse.command_segments(command))
+        self.assertEqual(shell_parse.strict_segments('echo $"loc"'), [["echo", "$loc"]])
+
+    def test_shlex_value_error_propagates(self):
+        with self.assertRaises(ValueError):
+            shell_parse.strict_segments("echo 'unterminated")
+
+    def test_a_redirect_stays_in_its_segment(self):
+        self.assertEqual(shell_parse.words_segments("a >b # c\nd"), [["a", ">", "b"], ["d"]])
+
+    def test_twenty_thousand_segments_under_a_second(self):
+        # Distinct segments, so a list-membership dedupe would be quadratic.
+        command = "".join(f"true {i};" for i in range(20000))
+        start = time.perf_counter()
+        result = shell_parse.strict_segments(command)
+        self.assertLess(time.perf_counter() - start, 1.0)
+        self.assertEqual(len(result), 20000)
 
 
 if __name__ == "__main__":

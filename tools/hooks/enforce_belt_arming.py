@@ -113,7 +113,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
 
 LANES = ("1", "2", "3")
 
@@ -303,7 +303,7 @@ def command_writes_arming_dir(command: str) -> bool:
     if not _mentions_arming_dir(command):
         return False
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:  # unbalanced quotes: cannot show it is read-only
         return True
     return not all(_segment_is_read_only(segment) for segment in segments)
@@ -413,7 +413,7 @@ def _wrapper_shell(command: str) -> str | None:
     searched as text, because a text search cannot tell a quoted `pgrep` pattern from a command
     and denies honest Monitors."""
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         return None
     for segment in segments:
@@ -439,7 +439,7 @@ def _wrapper_shell(command: str) -> str | None:
 
 def _monitor_runs_watcher(command: str) -> bool:
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:  # unbalanced quotes: the shell would refuse it too
         return WATCHER_NAME in command
     return (any(_executes_watcher(segment) for segment in segments)

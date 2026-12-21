@@ -75,7 +75,7 @@ from hook_identity import repo_from_checkout as _repo_from_checkout, run_gh as _
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import strict_segments, strip_invocation_prefix  # noqa: E402
 
 DETERMINATION_LABELS = ("shipped", "shipped-inert")
 GATED_LABELS = ("phase", "epic")
@@ -522,7 +522,7 @@ def main() -> None:
     payload_cwd = data.get("cwd") or None
 
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         _allow()
         return

@@ -65,9 +65,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gh"))
 
 try:
-    from shell_parse import command_segments, strip_invocation_prefix
+    from shell_parse import command_segments, strict_segments, strip_invocation_prefix
 except ImportError:  # pragma: no cover - the hook must never wedge a session
     command_segments = None
+    strict_segments = None
     strip_invocation_prefix = None
 
 try:
@@ -295,7 +296,7 @@ def main() -> None:
                 "once it runs -- this includes heredoc bodies."
             )
             return
-        for segment in command_segments(command):
+        for segment in strict_segments(command):
             reason = _check_segment(segment)
             if reason is not None:
                 _deny(reason)

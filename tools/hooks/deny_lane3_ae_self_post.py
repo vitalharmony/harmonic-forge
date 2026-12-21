@@ -85,7 +85,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from shell_parse import command_segments  # noqa: E402  (harmonic-forge#167)
+from shell_parse import strict_segments  # noqa: E402  (harmonic-forge#167)
 
 # Heading-anchored, not a bare substring search for "AE" — a substring
 # match would false-positive on ordinary prose that merely mentions or
@@ -212,7 +212,7 @@ def decision(command: object, cwd: Path) -> dict:
             "Lane 3 AE-self-authorization guard (harmonic-forge#216)."
         )
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except (AttributeError, TypeError, ValueError):
         return denial(
             "Blocked: malformed shell command; refusing to bypass the "

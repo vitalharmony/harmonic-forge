@@ -76,7 +76,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from shell_parse import command_segments  # noqa: E402  (harmonic-forge#167)
+from shell_parse import strict_segments  # noqa: E402  (harmonic-forge#167)
 
 _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -379,7 +379,7 @@ def decision(command: object) -> dict:
     if not isinstance(command, str):
         return denial("<non-string command payload>")
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except (AttributeError, TypeError, ValueError):
         return denial(command if isinstance(command, str) else "<unparseable>")
     for segment in segments:

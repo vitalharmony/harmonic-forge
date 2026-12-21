@@ -76,6 +76,66 @@ def command_segments(command: str) -> list[list[str]]:
     return [segment for segment in segments if segment]
 
 
+#: The `words` op Tokens that end a segment; every other op Token is a redirect.
+_SEGMENT_BREAKS = frozenset({";", "&", "&&", "|", "||", "|&", ";;", "(", ")", "\n"})
+
+
+def words_segments(command: str) -> list[list[str]] | None:
+    """`command`'s segments as `words` (harmonic-forge#1292) reads them, or None
+    when `words` cannot read it (`NotOrdinary`). Comments are dropped, a
+    control operator or separator ends a segment, and a redirect operator
+    stays in its segment as its own text (harmonic-forge#1898)."""
+    try:
+        items = words(command)
+    except NotOrdinary:
+        return None
+    segments: list[list[str]] = [[]]
+    for item in items:
+        if isinstance(item, Token):
+            if item.kind == "comment":
+                continue
+            if item.text in _SEGMENT_BREAKS:
+                if segments[-1]:
+                    segments.append([])
+                continue
+        segments[-1].append(item.text)
+    return [segment for segment in segments if segment]
+
+
+def strict_segments(command: str) -> list[list[str]]:
+    """Stricter-of-both segments (harmonic-forge#1898): `command_segments`'
+    shlex reading, then each `words_segments` segment not already emitted.
+
+    shlex ends a word at a mid-word `#` and splits on a quoted `;`/`&&`/`|`,
+    so a command after either is missing from `command_segments`; `words`
+    reads those as bash does, but reads `eval true ';' gh issue close 7` as
+    one command where shlex sees the close. The two together are never looser
+    than main. Only an ANY-DENY site (deny or ask when any segment matches)
+    or an ALL-ALLOW site (allow only when every segment passes) may call
+    this: a site that carries cwd or assignments across segments, walks a
+    prefix, or counts or indexes segments can get LOOSER from an added
+    segment, and keeps `command_segments`.
+
+    Main's segments come FIRST on purpose: a site that stops at its first
+    exception (`guard_gh_rest_budget.py` allows on any exception) must meet
+    main's reading before the `words` one. Duplicates are dropped through a
+    set (list membership is quadratic, and a hook that times out lets the
+    command through), so a command both readings agree on returns main's
+    list unchanged and a single-segment count still holds. Where `words`
+    cannot read the command, main's reading stands alone; a `ValueError`
+    from shlex propagates unchanged."""
+    base = command_segments(command)
+    extra = words_segments(command) or []
+    seen = {tuple(segment) for segment in base}
+    result = list(base)
+    for segment in extra:
+        key = tuple(segment)
+        if key not in seen:
+            seen.add(key)
+            result.append(segment)
+    return result
+
+
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 

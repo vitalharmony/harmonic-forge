@@ -110,6 +110,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "settings"))
 from shell_parse import (  # noqa: E402  (harmonic-forge#167)
     command_segments,
+    strict_segments,
     strip_invocation_prefix,
 )
 import roots  # noqa: E402  (harmonic-forge#1529: total, never raises)
@@ -1468,10 +1469,10 @@ def nested_shell_write_targets(script: str) -> list[str]:
     makes its writes reachable at all — without this the nested shape is not
     denied by the unresolved-cwd rule, because there is no target to deny.
     """
-    try:
-        return [target
-                for segment in command_segments(script)
-                for target in bash_write_targets(segment)]
+    try:  # order-preserving dedupe: both readings can bind one write (harmonic-forge#1898)
+        return list(dict.fromkeys(target
+                                  for segment in strict_segments(script)
+                                  for target in bash_write_targets(segment)))
     except (AttributeError, TypeError, ValueError):
         return []
 

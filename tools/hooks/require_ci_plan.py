@@ -34,7 +34,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lane"))
 from ci_plan import (_git, allow_path, has_receipt, receipt_dir, receipt_path,  # noqa: E402
                      resolve_project)
-from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 GATE_TASKS = {"check", "ci-check", "check-full"}
@@ -47,7 +47,7 @@ _VALUE_FLAGS = {"-C", "--cd", "-E", "--env", "-j", "--jobs", "-o", "--output"}
 def is_gate_command(command: str) -> bool:
     """`mise [run|r] check|ci-check|check-full`, after env assignments, `timeout`,
     `nohup`, `bash -lc` and the like are stripped (the house recognizer)."""
-    for segment in command_segments(command):
+    for segment in strict_segments(command):
         tokens = strip_invocation_prefix(segment)
         if not tokens or Path(tokens[0]).name != "mise":
             continue

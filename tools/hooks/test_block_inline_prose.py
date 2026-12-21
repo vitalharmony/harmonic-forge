@@ -67,7 +67,7 @@ class SafetyTests(unittest.TestCase):
         """This guard protects prose quality, not safety. Wedging every Bash
         call over an unparseable command would be far worse than one ugly
         commit message."""
-        with patch.object(hook, "command_segments", side_effect=ValueError("boom")):
+        with patch.object(hook, "strict_segments", side_effect=ValueError("boom")):
             self.assertFalse(denied('git commit -m "a\nb"'))
 
     def test_escape_hatch(self):

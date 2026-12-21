@@ -32,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from shell_parse import command_segments  # noqa: E402
+from shell_parse import strict_segments  # noqa: E402
 
 LOOP_WORDS = ("until", "while")
 SHELLS = ("bash", "sh", "zsh", "dash")
@@ -72,7 +72,7 @@ def _shell_payload_polls(tokens: list[str]) -> bool:
 def unbounded_poll(command: str) -> bool:
     """Whether the command holds a sleeping until/while loop with no timeout."""
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:  # unbalanced quoting: nothing to decide, allow
         return False
     loop = sleeps = False

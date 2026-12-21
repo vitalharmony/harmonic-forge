@@ -46,8 +46,9 @@ Only `plain_words` text mints (harmonic-forge#1814): the hook reads the command
 through that one closed grammar, whose words equal bash's argv because it admits
 no character whose meaning depends on an expansion or a shell option, and the
 whole command mints nothing when any other character appears. It mints only a
-target the hook's shlex reading (`command_segments`, which `batch_auth.decide`
-and `closes_and_merges` use) also binds, so the ask never describes a close or
+target the hook's shlex reading (`command_segments`, which `closes_and_merges`
+uses; `batch_auth.decide` reads `strict_segments`, that reading plus the
+`words` one, harmonic-forge#1898) also binds, so the ask never describes a close or
 merge other than the one a ticket is minted for. The shell rewrites any other
 text before gh sees it, and the shim digests what gh sees (reforge pass 2,
 survivor 2). In a lane, batch_gate denies such a close or merge outright instead
@@ -344,8 +345,10 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     command outside that grammar mints nothing. A nested shell (`bash -c '...'`)
     is not unwrapped, because its inner text would be a second re-parse. The
     key-agreement guard: a target mints only when the hook's shlex reading
-    (`command_segments`, the one `batch_auth.decide` and `closes_and_merges` use)
-    binds the same `(repo, number, kind)` (the number normalized, so `007` is
+    (`command_segments`, the one `closes_and_merges` uses; `batch_auth.decide`
+    now reads `strict_segments`, that reading plus the `words` one,
+    harmonic-forge#1898, while this guard still compares against
+    `command_segments` alone) binds the same `(repo, number, kind)` (the number normalized, so `007` is
     `7`), compared by count, so a key may mint no more times than the shlex
     reading binds it, and each target's words equal one unused shlex segment's
     words of that key, except that the final word may carry a `#…` tail the shlex

@@ -41,7 +41,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import command_segments  # noqa: E402
+from shell_parse import strict_segments  # noqa: E402
 
 # Loaded once at import, not per call. `gate_codex_tool.py` reuses THIS
 # instance rather than exec'ing a second copy, so there is exactly one
@@ -130,7 +130,7 @@ def denial_reason(command: str) -> str | None:
     all.
     """
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except (AttributeError, TypeError, ValueError):
         # NC1: fail closed. Same convention as
         # block_lane1_status_claims.py's own parse guard.

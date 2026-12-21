@@ -43,9 +43,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
-    from shell_parse import command_segments, strip_invocation_prefix
+    from shell_parse import command_segments, strict_segments, strip_invocation_prefix
 except ImportError:  # pragma: no cover - the hook must never wedge a session
     command_segments = None
+    strict_segments = None
     strip_invocation_prefix = None
 
 REASON = (
@@ -65,7 +66,7 @@ def is_raw_board_scan(command: str) -> bool:
     if not command or command_segments is None:
         return False
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         # harmonic-forge#1608: shlex refuses some valid bash (`$'..\'..'`).
         # A raw-text match runs before bash's quote removal (`gh pro""ject`

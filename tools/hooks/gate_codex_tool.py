@@ -343,7 +343,7 @@ def git_mutation_denial(command: str, cwd: Path, is_lane3: bool) -> str | None:
     if not is_lane3:
         return None
     effective_cwd = cwd
-    for segment in _canonical.command_segments(command):
+    for segment in _canonical.strict_segments(command):
         if len(segment) == 2 and segment[0] == "cd":
             try:
                 target = Path(segment[1]).expanduser()
@@ -445,7 +445,7 @@ def bulk_comment_read_denial(command: str, cwd: Path, is_lane3: bool) -> str | N
     if not is_lane3:
         return None
     effective_cwd = cwd
-    for segment in _canonical.command_segments(command):
+    for segment in _canonical.strict_segments(command):
         if len(segment) == 2 and segment[0] == "cd":
             try:
                 target = Path(segment[1]).expanduser()

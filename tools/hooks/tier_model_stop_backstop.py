@@ -65,7 +65,7 @@ HOOKS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOKS_DIR))
 import model_tier_gate  # noqa: E402
 import session_model  # noqa: E402
-from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
 
 _MAX_TIER_READS = 6
 _READ_TIMEOUT_SECONDS = 3
@@ -381,7 +381,7 @@ def _runs_named_poster(command: str) -> bool:
     Stated residual: a call that runs both tests and a named poster also reads the
     tests' fixture receipt lines; the output is not split by segment (F1941)."""
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         return False
     for raw in segments:
