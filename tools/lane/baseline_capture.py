@@ -125,7 +125,7 @@ exit 0
 # capture run is never rejected by AC9's check -- the floor itself is tested
 # separately, with deliberately-low stubs.
 STUB_VERSIONS = {
-    "claude": "2.1.250 (Claude Code)",
+    "claude": "2.1.353 (Claude Code)",
     "codex": "codex-cli 0.157.0",
 }
 
@@ -355,7 +355,9 @@ def capture_cell(
                     # capture run from one read the session's value back
                     # instead of what the launcher set.
                     "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION",
-                    # harmonic-forge#1610: a lane session exports it as 0.
+                    # harmonic-forge#1645: the launcher no longer sets it, so
+                    # a caller's shell value is kept out of the capture, which
+                    # then shows the launcher sets nothing.
                     "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE",
                     # harmonic-forge#1655: a lane session exports its temp root.
                     "CLAUDE_CODE_TMPDIR",

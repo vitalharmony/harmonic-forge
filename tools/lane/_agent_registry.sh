@@ -26,6 +26,7 @@
 # Per agent:
 #   AGENT_DISPLAY            operator-facing name -- AC7's `--why` string
 #   AGENT_VERSION_MIN        minimum supported version, floored at the MINOR
+#                            unless it names a patch (claude, harmonic-forge#1645)
 #   AGENT_VERSION_QUALIFIED  the exact patch version qualification was run at
 #   AGENT_ENV_PREFIX         env(1) words prepended to the launch command;
 #                            a token `VAR=@default@` means `VAR=${VAR:-default}`
@@ -65,6 +66,13 @@
 # alarms on every routine `npm -g` update while duplicating that mechanism. A
 # floor's job is catching a genuinely too-old CLI; the qualified patch version
 # is recorded alongside so the parity suite's claim stays precise.
+#
+# One exception, Claude (harmonic-forge#1645, operator D62): its floor names a
+# patch, 2.1.328, the first release whose Code Mode no longer runs
+# UserPromptSubmit hooks on scripts' output. Before it a script's output could
+# reach a prompt hook, so with the launcher no longer disabling Code Mode, an
+# older CLI is a safety gap, not a routine update. The launcher compares the
+# patch only when the floor names one; Codex stays minor-only.
 
 declare -A AGENT_DISPLAY=(
   [claude]="Claude Code"
@@ -77,12 +85,14 @@ declare -A AGENT_DISPLAY=(
 # loudly as an unknown argument, never launch unguarded -- the floor turns that
 # opaque clap error into a named launcher refusal.
 declare -A AGENT_VERSION_MIN=(
-  [claude]="2.1"
+  [claude]="2.1.328"
   [codex]="0.157"
 )
 
 # claude 2.1.322: the CLI the harmonic-forge#1307 `--settings` hook-merge probe
-# ran on (tools/lane/probe_hook_merge.py re-measures it after an update).
+# ran on (tools/lane/probe_hook_merge.py re-measures it after an update). It
+# sits below claude's floor deliberately: the floor is a safety minimum (D62),
+# this records where the probe ran. Requalifying is its own issue (#1645).
 declare -A AGENT_VERSION_QUALIFIED=(
   [claude]="2.1.322"
   [codex]="0.157.0"

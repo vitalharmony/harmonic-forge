@@ -2032,15 +2032,61 @@ class VersionFloors(unittest.TestCase):
                     self.assertIn("below the supported minimum", cell["stderr"])
 
     def test_a_newer_version_is_accepted(self):
-        """The floor is MINOR, not patch, precisely so a routine CLI upgrade
+        """A floor is MINOR unless it names a patch, so a routine CLI upgrade
         does not become a false alarm -- two of the three CLIs moved between
-        this issue's handoff and its implementation."""
+        AC9's handoff and its implementation."""
         newer = {"claude": "9.9.9 (Claude Code)", "codex": "codex-cli 9.9.9"}
         with _FixtureTree(versions=newer) as tree:
             for agent in ("claude", "codex"):
                 with self.subTest(agent=agent):
                     cell = tree.run("1", [], LANE_CLI=agent)
                     self.assertTrue(cell["launched"], cell.get("stderr"))
+
+    def _claude_at(self, version: str) -> dict:
+        with _FixtureTree(versions={"claude": version}) as tree:
+            return tree.run("1", [], LANE_CLI="claude")
+
+    def test_claude_below_the_patch_floor_is_refused(self):
+        """harmonic-forge#1645 AC2: claude's floor names a patch, 2.1.328; an
+        absent detected patch reads as 0."""
+        for version in ("2.1.327 (Claude Code)", "2.1 (Claude Code)"):
+            with self.subTest(version=version):
+                cell = self._claude_at(version)
+                self.assertFalse(cell["launched"])
+                self.assertIn("below the supported minimum 2.1.328", cell["stderr"])
+
+    def test_claude_at_or_above_the_patch_floor_launches(self):
+        """harmonic-forge#1645 AC2: 3.1.0 catches a patch check that ignores a
+        higher major."""
+        for version in ("2.1.328 (Claude Code)", "2.2.0 (Claude Code)",
+                        "3.1.0 (Claude Code)"):
+            with self.subTest(version=version):
+                cell = self._claude_at(version)
+                self.assertTrue(cell["launched"], cell.get("stderr"))
+
+    def test_codex_stays_minor_only(self):
+        """The Codex floor names no patch (preclose pass 1: a launch at the
+        floor alone cannot tell 0.157 from a patch-pinned 0.157.0)."""
+        source = (LANE_DIR / "_agent_registry.sh").read_text()
+        self.assertRegex(source, r'(?m)^\s*\[codex\]="0\.157"\s*$')
+        with _FixtureTree(versions={"codex": "codex-cli 0.157.0"}) as tree:
+            cell = tree.run("1", [], LANE_CLI="codex")
+        self.assertTrue(cell["launched"], cell.get("stderr"))
+
+    def test_a_malformed_floor_refuses_to_launch(self):
+        """harmonic-forge#1645 threat model: `[ -lt ]` on `328x`, or on a
+        component past Bash's integer range, returns 2, which an `if` reads
+        as "not below"; the floor-shape check refuses both (preclose pass 1)."""
+        integrity = RegistryIntegrity()
+        for floor in ("2.1.328x", "2.1.9999999999999999999999", "2.1.1000000000"):
+            with self.subTest(floor=floor):
+                def malform(path: Path, floor: str = floor) -> None:
+                    text = path.read_text()
+                    path.write_text(text.replace('[claude]="2.1.328"', f'[claude]="{floor}"', 1))
+
+                cell = integrity._run_with_broken_registry(malform)
+                self.assertFalse(cell["launched"])
+                self.assertIn("is not major.minor or major.minor.patch", cell["stderr"])
 
     def test_an_unparseable_version_refuses_to_launch(self):
         with _FixtureTree(versions={"codex": "no version here"}) as tree:

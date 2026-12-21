@@ -1577,8 +1577,8 @@ hooks = []
 id = "R-0186"
 file = "3-lane-protocol.md"
 anchor = "Per-CLI launch wiring — laneN --agent"
-statement = "Agent minimum versions are floored at the minor, not the patch."
-text_sha = "6f766203cf478a91"
+statement = "Agent minimum versions are floored at the minor, not the patch, except Claude's, which names a patch (2.1.328) as a safety minimum; the launcher compares the patch only when a floor names one."
+text_sha = "48cd51c2653a4fc8"
 hooks = []
 
 [[rule]]

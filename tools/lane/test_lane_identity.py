@@ -189,23 +189,23 @@ class LauncherTests(unittest.TestCase):
         self.assertIsNone(cell["extra_env"]["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"])
 
     @needs_trusted_lane3_policy
-    def test_claude_lane_turns_code_mode_off(self):
-        """harmonic-forge#1610 AC1: the shell's `1` is replaced, and unset becomes `0`."""
+    def test_the_launcher_sets_nothing_for_code_mode(self):
+        """harmonic-forge#1645 AC1: unset stays unset, and a caller's `1` passes through."""
         for lane in ("1", "2", "3"):
             with self.subTest(lane=lane, shell="1"):
                 cell = self.tree.run(lane, [], LANE_CLI="claude",
                                      LANE_CAPTURE_EXTRA_ENV="CLAUDE_CODE_EXPERIMENTAL_CODE_MODE",
                                      CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="1")
                 self.assertTrue(cell["launched"], cell.get("stderr"))
-                self.assertEqual(cell["extra_env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"], "0")
+                self.assertEqual(cell["extra_env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"], "1")
             with self.subTest(lane=lane, shell="unset"):
                 cell = self.tree.run(lane, [], LANE_CLI="claude",
                                      LANE_CAPTURE_EXTRA_ENV="CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")
                 self.assertTrue(cell["launched"], cell.get("stderr"))
-                self.assertEqual(cell["extra_env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"], "0")
+                self.assertIsNone(cell["extra_env"]["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"])
 
     def test_codex_lane_leaves_code_mode_unset(self):
-        """harmonic-forge#1610 AC2: the export is Claude-only."""
+        """harmonic-forge#1610 AC2, kept by #1645: no launcher sets it."""
         cell = self.tree.run("2", [], LANE_CLI="codex",
                              LANE_CAPTURE_EXTRA_ENV="CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")
         self.assertTrue(cell["launched"], cell.get("stderr"))

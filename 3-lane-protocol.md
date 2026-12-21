@@ -603,13 +603,17 @@ and no version floor.
 <!-- /R-0185 -->
 
 <!-- R-0186 -->
-**Minimum versions** (AC9) are floored at the *minor*, not the patch:
-`claude >= 2.1`, `codex >= 0.157`, recorded against the
-exact patch versions each was qualified at (`2.1.250` / `0.157.0`). The Codex floor moved from 0.150 to 0.157 in harmonic-forge#754:
+**Minimum versions** (AC9) are floored at the *minor*, not the patch, except
+Claude's, which names a patch: `claude >= 2.1.328`, `codex >= 0.157`, recorded
+against the exact patch versions each was qualified at (`2.1.322` / `0.157.0`).
+The Codex floor moved from 0.150 to 0.157 in harmonic-forge#754:
 the launcher's `--no-daemon` injection is verified only there. A patch-pinned floor would false-alarm on every routine `npm -g`
 update while duplicating the parity suite's own version bookkeeping
 (harmonic-forge#325); ADR-007 already handles version-specific qualification
-there.
+there. Claude's patch floor (harmonic-forge#1645) is a safety minimum, not a
+qualification: before 2.1.328 a Code Mode script's output could reach
+UserPromptSubmit hooks, and the launcher no longer turns Code Mode off. The
+launcher compares the patch only when a floor names one.
 <!-- /R-0186 -->
 
 <!-- R-0187 -->
