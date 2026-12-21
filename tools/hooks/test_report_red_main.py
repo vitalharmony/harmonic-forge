@@ -452,6 +452,36 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(check_all.call_args.kwargs["deadline"],
                          m._HOOK_T0 + m.SWEEP_BUDGET_S)
 
+    def test_tc11_a_non_dict_state_entry_does_not_lose_another_repos_red(self):
+        """Preclose pass 1, S1: a corrupt per-repo entry reads as empty, so
+        `a/repo`'s new red is still printed and the run does not raise."""
+        self.state_path.write_text(json.dumps({"b/repo": "red"}), encoding="utf-8")
+        with mock.patch.object(m, "REPO_PREFIXES", {"a/repo": "A", "b/repo": "B"}), \
+                mock.patch.object(m, "_HOOK_T0", time.monotonic()), \
+                mock.patch.object(m, "_run_for", side_effect=lambda repo, deadline=None: red_run):
+            out = m.handle(state_path=self.state_path)
+        self.assertIn("a/repo", out["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(m._load_state(self.state_path)["a/repo"]["state"], "red")
+
+    def test_tc12_ac1_each_repo_gets_its_own_slot_env_under_a_deadline(self):
+        """Preclose pass 1, S2: production always passes a deadline, so the
+        slot env is asserted on that branch of `_run_for` too."""
+        calls: list[tuple[list, object]] = []
+
+        def fake_run(cmd, env=None, timeout=30.0):
+            calls.append((cmd, env))
+            return red_run(cmd)
+
+        repos = {"kenekted/kenekted-ai": "Y", "vitalharmony/hrse": "H"}
+        with mock.patch.object(m, "_slot_env", side_effect=lambda repo: {"SLOT": repo}), \
+                mock.patch.object(m, "_run", side_effect=fake_run):
+            m.check_all(repos, run=None, state_path=self.state_path,
+                        deadline=time.monotonic() + 10)
+        for repo in repos:
+            mine = [env for cmd, env in calls if f"repos/{repo}/" in " ".join(cmd)]
+            self.assertTrue(mine, repo)
+            self.assertEqual(mine, [{"SLOT": repo}] * len(mine), repo)
+
 
 if __name__ == "__main__":
     unittest.main()

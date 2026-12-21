@@ -303,7 +303,8 @@ def check_all(repos: dict[str, str] | None = None, run=None,
             if reading is None:
                 continue
             head, state, detail = reading
-            prior = seen.get(repo) or {}
+            prior = seen.get(repo)
+            prior = prior if isinstance(prior, dict) else {}  # a corrupt entry reads as empty
             if state == "red":
                 if prior.get("sha") == head and prior.get("state") == "red":
                     continue  # already reported this exact (repo, sha) (AC3)
