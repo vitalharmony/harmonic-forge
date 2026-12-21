@@ -504,6 +504,9 @@ def write_of(argv: list[str]) -> Optional[str]:
 
 #: Shells whose `-c` string argument is a command line.
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
+#: Words that run a script string: a command whose program is one of these is the
+#: script's runner and is not classified again (harmonic-forge#2070).
+_SCRIPT_RUNNERS = _SHELLS | {"eval"}
 
 
 def _script_arg(argv: list[str]) -> Optional[str]:
@@ -529,7 +532,16 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
     its raw-scan budget gate is yielded where it runs: `bash <xf> --out -c y && git
     push` holds a `-c` that is the script's own argument (harmonic-forge#1797
     sticky-wicket PATCH issuecomment-7565387871, change 2). That yield is the shell
-    argv with shells NOT unwrapped, which `write_of` never reads as a write."""
+    argv with shells NOT unwrapped, which `write_of` never reads as a write.
+
+    A `-c`/`eval` word that is an argument rather than the command's program does not
+    hide the command itself (harmonic-forge#2070): `git commit -m x -m eval -m ok`
+    yields its own argv (shells not unwrapped) as well as the words read as a script.
+    The own argv is yielded AFTER its script, because the script runs where the
+    command does; reordering would change which gate precedes which write, and the
+    accepted over-deny `git commit -m x -m eval -m "mise run check"` pins the order.
+    Every later runner word's script is read too, because an option value can be
+    `eval` (`env -u eval bash -c "git push"`): `_script_arg` stops at the first one."""
     for item in shell_parse.simple_commands(command):
         if not isinstance(item, shell_parse.SimpleCommand):
             continue
@@ -546,8 +558,21 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
                     yield from _argvs(script, depth + 1)
                 except (ValueError, shell_parse.NotOrdinary):
                     pass
+                for index in range(1, len(item.argv)):
+                    if _base(item.argv[index]) not in _SCRIPT_RUNNERS:
+                        continue
+                    later = _script_arg(item.argv[index:])
+                    if later is None:
+                        continue
+                    try:
+                        yield from _argvs(later, depth + 1)
+                    except (ValueError, shell_parse.NotOrdinary):
+                        pass
+                own = shell_parse.strip_invocation_prefix(item.argv, unwrap_shells=False)
                 if _raw_budget_gate(item.argv):
-                    yield shell_parse.strip_invocation_prefix(item.argv, unwrap_shells=False)
+                    yield own
+                elif own and _base(own[0]) not in _SCRIPT_RUNNERS:
+                    yield own
                 continue
         yield shell_parse.strip_invocation_prefix(item.argv)
         # `bash --command S <xf>` has no `_script_arg`, but its unwrap still drops the

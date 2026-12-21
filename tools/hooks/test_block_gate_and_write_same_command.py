@@ -1176,6 +1176,59 @@ class RunnerMergeHeld2063(unittest.TestCase):
     def test_residual_s1_a_git_read_naming_gh_after_a_gate_is_held(self):
         """Pinned consequence of the S1 fix: git reaches merge_target too."""
         self.assertEqual(hook.find(f"{self.GATE} && git log --grep gh"), (self.GATE, "gh pr merge"))
+class ScriptWordAsArgument2070(unittest.TestCase):
+    """harmonic-forge#2070: an `eval` or shell word passed as an argument no longer
+    hides the command's own write (or gate), and every later runner word's script is
+    read, so an option value of `eval` cannot hide a real `bash -c`."""
+
+    def assert_held(self, command: str, gate: str, write: str) -> None:
+        self.assertEqual(hook.find(command), (gate, write))
+        self.assertIsNotNone(hook.decide(command))
+
+    def test_ac1_the_command_itself_is_classified(self):
+        for command, write in (
+            ("mise run check && gh pr merge 5 -R o/r -t eval -b ok", "gh pr merge"),
+            ("mise run check && git commit -m x -m eval -m ok", "git commit"),
+            ("mise run check && git push origin eval ok", "git push"),
+            ("mise run check && mise run commit eval x", "mise run commit"),
+            ("mise run check && python3 tools/gh/l1_post.py --issue 1 --note eval x",
+             "l1_post.py"),
+        ):
+            with self.subTest(command=command):
+                self.assert_held(command, "mise run check", write)
+
+    def test_ac1_a_gate_hidden_the_same_way_is_seen(self):
+        self.assert_held("pytest -k eval tests && git push", "pytest", "git push")
+        self.assert_held("mise run check -- eval x && git push", "mise run check", "git push")
+
+    def test_ac2_an_option_value_eval_does_not_hide_a_real_bash_c(self):
+        for runner in ("env -u eval", "echo a | xargs -I eval", "env -C eval", "sudo -u eval"):
+            command = f'mise run check && {runner} bash -c "git push"'
+            with self.subTest(command=command):
+                self.assert_held(command, "mise run check", "git push")
+
+    def test_ac3_a_runner_before_the_shell_still_reads_its_script(self):
+        self.assert_held('mise run check && xargs bash -c "pytest && git push"',
+                         "mise run check", "git push")
+        self.assert_held('mise run check && sudo bash -c "git push"', "mise run check", "git push")
+
+    def test_ac4_a_script_with_no_write_is_still_allowed(self):
+        for tail in ('bash -c "echo hi"', "eval echo hi", 'xargs bash -c "echo hi"',
+                     'timeout 5 bash -c "ls"', "echo eval"):
+            command = f"mise run check && {tail}"
+            with self.subTest(command=command):
+                self.assertEqual(hook.find(command), ("mise run check", None))
+                self.assertIsNone(hook.decide(command))
+
+    def test_a_runner_in_program_position_is_not_yielded_again(self):
+        for command, runner in (("bash -c 'echo hi'", "bash"), ("eval echo hi", "eval")):
+            with self.subTest(command=command):
+                heads = [argv[0] for argv in hook._argvs(command) if argv]
+                self.assertNotIn(runner, heads)
+
+    def test_ac5_accepted_over_deny_the_commit_follows_its_script(self):
+        self.assert_held('git commit -m x -m eval -m "mise run check"',
+                         "mise run check", "git commit")
 
 
 if __name__ == "__main__":
