@@ -117,7 +117,20 @@ SITE_ROWS = {
     "lane3_cloud_cli_policy.denial_reason": _HIDE + "kubectl delete pod x",
     "require_ci_plan.is_gate_command": _HIDE + "mise run check",
     "tier_model_stop_backstop._runs_named_poster": _HIDE + "python3 tools/gh/l1_post.py --issue 5",
+    # Pass-1 S2: each row fails when its own site alone reads main's segments.
+    "batch_auth.decide": _HIDE + "gh pr merge 6 -R o/rr --squash",
+    "afk_defer.defer": _HIDE + "gh pr merge 6 -R o/rr --squash",
+    "block_undetermined_phase_close.main": _HIDE + "gh issue close 8 --repo o/rr",
+    "deny_advisory_subagent_gh_writes.decision": _HIDE + "gh issue close 7 -R o/r",
 }
+#: Pass-1 S2: `merge_head_commits` (block_missing_preclose_inspection.py) on a
+#: hidden bound merge: the head is read, where main's reading finds no merge.
+HIDDEN_BOUND_MERGE = _HIDE + f"gh pr merge 6 -R o/rr --match-head-commit {HEAD}"
+#: Pass-1 S1: a `words`-only `bash -c` whose payload shlex cannot read keeps
+#: the gated close or merge before it (f1898_payload.json's shape).
+_UNREADABLE = "; echo a#b; bash -c \"echo it's\""
+S1_CLOSE = "gh issue close 1898 --repo vitalharmony/harmonic-forge" + _UNREADABLE
+S1_MERGE = "gh pr merge 6 -R o/rr --squash" + _UNREADABLE
 
 #: Amendment ruling 1 (issuecomment-7904770749): shlex and `words` split a
 #: leading `X=$(true)` differently and both bind the one command after it, so
@@ -146,7 +159,8 @@ DUPLICATE_BINDING = {
 }
 
 INPUTS = CORPUS + F1840 + WRAPPED + list(SITE_ROWS.values()) + [
-    GIT_CLEAN_HIDDEN, GIT_CLEAN_QUOTED, NO_REPO_CLOSE, IMC_CLOSE, GUARD_ORDER] + [
+    GIT_CLEAN_HIDDEN, GIT_CLEAN_QUOTED, NO_REPO_CLOSE, IMC_CLOSE, GUARD_ORDER,
+    HIDDEN_BOUND_MERGE, S1_CLOSE, S1_MERGE] + [
     command for _, command in DUPLICATE_BINDING.values()]
 #: Rows both readings split identically: the decision equals main's.
 AGREEING = ["git status && git log -1", NO_REPO_CLOSE, IMC_CLOSE, F1840[-1]]
@@ -392,6 +406,33 @@ class Differential(unittest.TestCase):
     def test_hidden_git_clean_is_strictly_tighter_at_irreversible_ops(self):
         site = self.sites()["block_irreversible_ops.find_concerns"]
         self.assertEqual(self.both(site, GIT_CLEAN_HIDDEN), (1, 0))
+
+    def test_hidden_bound_merge_head_is_read(self):
+        """S2: merge_head_commits' own strict reading, alone, binds the head."""
+        site = lambda c: preclose.merge_head_commits(c, "6")  # noqa: E731
+        self.assertEqual(self.both(site, HIDDEN_BOUND_MERGE), ([HEAD], [None]))
+
+    def test_unreadable_nested_payload_keeps_the_gated_target(self):
+        """S1: the payload after the gated call fails to parse; the close or
+        merge already read still gates, at both hooks, as on main."""
+        sites = self.sites()
+        rows = [("block_missing_preclose_inspection.main", S1_CLOSE),
+                ("block_missing_preclose_inspection.main", S1_MERGE),
+                ("block_route_tightened_merge.main", S1_MERGE)]
+        for name, command in rows:
+            with self.subTest(site=name, command=command):
+                self.assertEqual(self.both(sites[name], command), (RANK["deny"], RANK["deny"]))
+
+    def test_s1_hook_payload_denies(self):
+        """S1: the hook on f1898_payload.json's exact payload denies, never `{}`."""
+        payload = {"tool_name": "Bash", "tool_input": {"command": S1_CLOSE}, "cwd": "/tmp"}
+        out = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), \
+                contextlib.redirect_stdout(out):
+            preclose.main()
+        printed = out.getvalue().strip()
+        self.assertNotEqual(printed, "{}")
+        self.assertEqual(_rank_dict(json.loads(printed.splitlines()[-1])), RANK["deny"])
 
     def test_eval_row_keeps_mains_close(self):
         """Kill check 2: `words` alone reads `eval true ';' gh issue close 7`

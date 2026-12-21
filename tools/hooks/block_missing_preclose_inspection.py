@@ -354,8 +354,10 @@ def find_gated_targets_exempt(command: str,
         payload = _shell_payload(raw_tokens)
         if payload is not None:
             nested_targets = find_gated_targets_exempt(payload, raw=whole)
+            # An unreadable payload skips its own segment, never the targets
+            # already read: None and [] both allow (harmonic-forge#1898 S1).
             if nested_targets is None:
-                return None
+                continue
             targets.extend(nested_targets)
             continue
         reading = _gh_reading(raw_tokens, raw=whole)
