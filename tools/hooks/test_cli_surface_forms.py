@@ -15,16 +15,27 @@ which falls back to the pre-#328 scan) sit in the same table.
 
 Rows by acceptance id:
   A1/A2  deny_lane3_ae_self_post  inline / file AE body under LANE=3
-  A3     block_irreversible_ops   any forced `git clean` that is not a dry run
+  A3     block_irreversible_ops   any forced `git clean`; an unforced `-n`
+         is never asked
+  A3-forced  every dry-run, `-e`, `--`, `--no-dry-run` and abbreviated
+         long-option spelling beside a forced clean still asks (no dry-run
+         exemption: sticky-wicket REFORGE)
   A4     block_lane1_status_claims and gate_codex_tool, LANE=3 bulk comment reads
   A5/A6  block_lane1_status_claims  PR body (inline or file) with a closing keyword
   A7     is_direct_transport via Lane 1, Lane 2 and Codex entry points
   A4b    every gh row above under every prefix
-  S1/S4  pass 2: a glued or separate `-e` pattern, and `--`, read as git does
   S3     pass 2: a body file that is not UTF-8 fails closed, never crashes
   S5     pass 2: every `-b`/`-F` occurrence of a PR body is read
   S2     pass 2: a gh word in an argument value (body, title, --jq) is read
          by the parsed path (gh_segment's by_command_word opt-in)
+
+Known residual (pass-2 finding S3, operator amendment item 2): a `gh` word
+inside a backtick code span in an argument keeps the segment UNPROVABLE, so
+the status-claim readers fall back to the long-form scan for it and the
+short and glued spellings of A1/A4/A5/A7 are not read there. That is no
+looser than main, which never read `-b`/`-R`/`-F`; its fix needs a new
+mechanism and is the operator's call (R-0381), so "every spelling" in this
+table excludes that one case.
 Run: python3 tools/hooks/test_cli_surface_forms.py
 """
 from __future__ import annotations
@@ -125,28 +136,30 @@ def _rows() -> list[Row]:
         f"issue view 5 --json body -q '{AE_BODY}'",
     ), "allow")
     rows += _gh_rows("A1-lane", ("ae",), "2", (f"issue comment 5 -b '{AE_BODY}'",), "allow")
-    # A3: any forced git clean that is not a dry run asks.
+    # A3: any forced git clean asks.
     rows += [Row("A3", "irrev", None, command, "ask") for command in (
         "git clean -f", "git clean --force", "git clean -xf", "git clean -fx",
         "git clean -ff", "git -C /tmp/x clean -f", "git -C /tmp/x clean --force",
         "git clean -fd", "git clean -xfd", "env git clean -f",
     )]
-    rows += [Row("A3-neg", "irrev", None, command, "allow") for command in (
-        "git clean -n", "git clean -fn", "git clean -nf", "git clean -f -n",
-        "git clean --force --dry-run", "git clean -fd --dry-run", "git clean",
-        "git -C /tmp/x clean -n", "git clean -f -e x -n", "git clean -fe x -n",
-        "git clean -fe.env --dry-run",
-    )]
-    # S1: `-e` takes a value, glued or separate; its pattern is never flags.
-    rows += [Row("A3-value", "irrev", None, command, "ask") for command in (
+    # A3-forced: a forced clean asks whatever dry-run spelling rides with it.
+    # No dry-run exemption exists (sticky-wicket REFORGE), so every pass-1 and
+    # pass-2 spelling that once read as a dry run asks: `-e` values, `--`,
+    # `--no-dry-run` negation and abbreviated long options.
+    rows += [Row("A3-forced", "irrev", None, command, "ask") for command in (
+        "git clean -fn", "git clean -nf", "git clean -f -n",
+        "git clean --force --dry-run", "git clean -fd --dry-run",
+        "git clean -f -e x -n", "git clean -fe x -n", "git clean -fe.env --dry-run",
         "git clean -fdx -e.env", "git clean -fd -enode_modules", "git clean -fen",
         "git clean -fdxenode_modules", "git clean -fdxe -n", "git clean -f -e -n",
         "git clean -f --exclude -n",
-    )]
-    # S4: after `--` every token is a path; a bundle without n still asks.
-    rows += [Row("A3-operand", "irrev", None, command, "ask") for command in (
         "git clean -f -- -n", "git clean -fd -- -n", "git clean -f -- --dry-run",
         "git clean -fX", "git clean -xdf",
+        "git clean -fd -n --no-dry-run", "git clean -nfd --no-dry",
+        "git clean -fd --exc -n", "git clean -fd --excl -nfoo",
+    )]
+    rows += [Row("A3-neg", "irrev", None, command, "allow") for command in (
+        "git clean -n", "git clean", "git -C /tmp/x clean -n",
     )]
     # A4: bulk comment reads under LANE=3, Claude Code and Codex hooks.
     rows += _gh_rows("A4", ("l1", "codex"), "3", (
@@ -317,11 +330,8 @@ class CliSurfaceFormsTest(unittest.TestCase):
     def test_a3_negative_controls(self) -> None:
         self._check("A3-neg")
 
-    def test_s1_exclude_pattern_is_not_flags(self) -> None:
-        self._check("A3-value")
-
-    def test_s4_double_dash_ends_flags(self) -> None:
-        self._check("A3-operand")
+    def test_a3_forced_clean_asks_with_any_dry_run_spelling(self) -> None:
+        self._check("A3-forced")
 
     def test_s5_every_pr_body_occurrence(self) -> None:
         self._check("A5-every")

@@ -46,11 +46,11 @@ WHAT IT DELIBERATELY DOES NOT DO
 
 THE ASK SET -- now one thing
 -----------------------------
-Any forced `git clean` (`-f`, `-fd`, `-xfd`, `--force`) that is not a dry run
-(`-n`, `--dry-run`) -- deletes UNTRACKED files. Never committed, so no
-reflog, no object, nothing to recover from. The only truly destructive git
-subcommand this hook still covers. `-f` without `-d` asks too
-(harmonic-forge#328 Q1).
+Any forced `git clean` (`-f`, `-fd`, `-xfd`, `--force`) asks; an unforced
+`-n` needs no `-f` and is never asked. A forced clean deletes UNTRACKED
+files. Never committed, so no reflog, no object, nothing to recover from.
+The only truly destructive git subcommand this hook still covers. `-f`
+without `-d` asks too (harmonic-forge#328 Q1).
 
 Parsing is per-invocation over `shell_parse.command_segments`, which masks
 heredoc bodies. Eight sibling hooks already import it; this one was the only
@@ -100,8 +100,8 @@ def _program(tokens: list[str]) -> str:
 
 
 def _check_git_clean(tokens: list[str]) -> str | None:
-    """Any forced `git clean` that is not a dry run. Deletes untracked files:
-    no reflog. `-f` without `-d` asks too (harmonic-forge#328 Q1)."""
+    """Any forced `git clean`. Deletes untracked files: no reflog. `-f`
+    without `-d` asks too (harmonic-forge#328 Q1)."""
     if _program(tokens) != "git":
         return None
     index = 1
@@ -112,35 +112,22 @@ def _check_git_clean(tokens: list[str]) -> str | None:
         index += 1
     if index >= len(tokens) or tokens[index] != "clean":
         return None
-    force = directory = dry_run = takes_value = False
+    # Flags are only ever set, never cleared, and no token is skipped: a
+    # misread token can only add an ask, never remove one (harmonic-forge#328
+    # sticky-wicket REFORGE -- no dry-run exemption).
+    force = directory = False
     for token in tokens[index + 1:]:
-        if takes_value:
-            # The pattern of a separate `-e X` / `--exclude X`, never a flag.
-            takes_value = False
-            continue
-        if token == "--":
-            # Everything after `--` is a path operand: `-- -n` is no dry run.
-            break
         if token.startswith("--"):
             if token == "--force":
                 force = True
             elif token == "--directory":
                 directory = True
-            elif token == "--dry-run":
-                dry_run = True
-            elif token == "--exclude":
-                takes_value = True
         elif token.startswith("-") and len(token) > 1:
-            # Bundled short flags: -fd, -xfd, -fdx, -fn ... The scan stops at
-            # `e`, which takes a value: the rest of the token (`-e.env`,
-            # `-fen`) is its pattern, else the next token is.
-            bundle, exclude, pattern = token[1:].partition("e")
-            takes_value = bool(exclude) and not pattern
-            letters = set(bundle)
+            # Bundled short flags: -fd, -xfd, -fdx ...
+            letters = set(token[1:])
             force = force or "f" in letters
             directory = directory or "d" in letters
-            dry_run = dry_run or "n" in letters
-    if force and not dry_run:
+    if force:
         note = (" With -d it removes untracked directories too." if directory else "")
         return ("A forced `git clean` deletes untracked files. They were "
                 "never committed, so there is no reflog and no object to "
