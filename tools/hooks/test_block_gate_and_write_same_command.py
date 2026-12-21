@@ -1144,6 +1144,39 @@ class RunnerMergeHeld2063(unittest.TestCase):
         """Pinned accepted residual: narrowing it must fail this test."""
         self.assertIsNotNone(hook.decide(f'{self.GATE} && "$PY" x.py'))
 
+    # Preclose pass 1, survivor S1 (issuecomment-7923317778): an unlisted wrapper
+    # flag's value whose basename is git or mise must not skip merge_target.
+    S1_REPROS = (
+        f"sudo -g git {CLI}",
+        f"/usr/bin/time -o /tmp/git {CLI}",
+        f"sudo -D /tmp/mise {CLI}",
+        f"env -C mise {REST}",
+    )
+
+    def test_s1_a_flag_value_read_as_git_or_mise_still_holds_the_merge(self):
+        for tail in self.S1_REPROS:
+            with self.subTest(tail=tail):
+                cmd = f"{self.GATE} && {tail}"
+                self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+                self.assertIsNotNone(hook.decide(cmd))
+
+    def test_s1_git_and_mise_writes_keep_their_own_labels(self):
+        for tail, write in (('git commit -m "gh fix"', "git commit"),
+                            ("git push origin x", "git push"),
+                            ("mise run commit", "mise run commit"),
+                            ("mise exec -- gh pr merge 5 -R o/r", "gh pr merge")):
+            with self.subTest(tail=tail):
+                self.assertEqual(hook.find(f"{self.GATE} && {tail}"), (self.GATE, write))
+
+    def test_s1_git_and_mise_non_writes_without_gh_stay_allowed(self):
+        for tail in ("git status", "sudo -g git ls", "mise run lint", "mise exec -- ls"):
+            with self.subTest(tail=tail):
+                self.assertEqual(hook.find(f"{self.GATE} && {tail}"), (self.GATE, None))
+
+    def test_residual_s1_a_git_read_naming_gh_after_a_gate_is_held(self):
+        """Pinned consequence of the S1 fix: git reaches merge_target too."""
+        self.assertEqual(hook.find(f"{self.GATE} && git log --grep gh"), (self.GATE, "gh pr merge"))
+
 
 if __name__ == "__main__":
     unittest.main()
