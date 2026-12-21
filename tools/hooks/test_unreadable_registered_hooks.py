@@ -2,8 +2,9 @@
 """harmonic-forge#2016 AC2: the four close and irreversible-op hooks, run as
 `.claude/settings.json` registers them, on a command `shlex` cannot read.
 
-Each hook asks on unreadable text that names its gated action and gives no
-decision on `echo "unterminated` (AC2's literal input, which names none). Under
+Each hook asks on unreadable text that names its trigger (gh as a command word
+for the three gh sites, amendment 2) and gives no decision on
+`echo "unterminated` (AC2's literal input, which names none). Under
 afk each deny is paired with one queue line owned by that hook. The registered
 `batch_gate.py` is the positive control: the harness reads a decision.
 """
@@ -162,9 +163,31 @@ class RegisteredHooksCase(unittest.TestCase):
                     self.assertEqual(_decision(self.run_hook(name, command)), "ask")
 
 
+#: Amendment 2 pitch, change 2: spellings of a literal gh word that bash runs,
+#: in the shape that actually executes (gh on line 1, the unterminated quote on
+#: line 2; a single-line unreadable command is a syntax error bash never runs).
+SPELLINGS = ("gh</dev/null", "gh>/dev/stderr", "$'gh'", "gh$''", '$"gh"', "{gh,}")
+
+
+class LiteralGhSpellingTests(RegisteredHooksCase):
+    def test_every_spelling_bash_runs_asks_at_every_gh_site(self) -> None:
+        for spelling in SPELLINGS:
+            command = f'{spelling} issue close 5 -R o/r\necho "x'
+            for name in TRIGGERS:
+                with self.subTest(spelling=spelling, hook=name):
+                    self.assertEqual(_decision(self.run_hook(name, command)), "ask")
+
+    def test_a_gh_path_segment_or_gh_prefixed_word_stays_silent(self) -> None:
+        for command in ('python3 tools/gh/l1_post.py\necho "x', 'ghq get x\necho "x',
+                        'gh-foo x\necho "x', 'python3 gh_argv.py\necho "x'):
+            for name in TRIGGERS:
+                with self.subTest(command=command, hook=name):
+                    self.assertEqual(self.run_hook(name, command), {})
+
+
 class TriggerIdentityTests(unittest.TestCase):
     """TC-A1: each gh site searches with the shared `gh_argv_adapters` constant, so
-    `check_gh_recognizers` G1 stays clean with six exceptions (its TC5)."""
+    `check_gh_recognizers` G1 stays clean within its five-entry CEILING (its TC5)."""
 
     def test_each_site_uses_its_adapters_constant(self) -> None:
         sys.path.insert(0, str(Path(__file__).resolve().parent))

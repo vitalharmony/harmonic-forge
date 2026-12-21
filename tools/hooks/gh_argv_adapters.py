@@ -33,10 +33,9 @@ is provably not that kind.
 text hooks let both through as "not a close", `gh_argv` refuses both, and an
 adopter must choose per consumer rather than inherit the shim's answer.
 
-The three `UNREADABLE_*_TRIGGER` constants are raw-text triggers for a command
-`shell_parse` cannot read, not argv readers: they classify nothing, and live
-here only because `check_gh_recognizers` allows the gh close/merge vocabulary
-in this file alone (harmonic-forge#2016).
+`UNREADABLE_GH_TRIGGER` is a raw-text trigger for a command `shell_parse`
+cannot read, not an argv reader: it classifies nothing. It lives here as the
+one constant the three gh close/merge sites share (harmonic-forge#2016).
 """
 from __future__ import annotations
 
@@ -60,8 +59,12 @@ NOT_GATED = "not_gated"
 #: read, by each of the three gh close/merge hooks. A trigger only, never a
 #: classifier: it names gh (or its `gha`/`gh-as` wrappers) as a command word,
 #: not the verb, because a verb grammar over unreadable text cannot converge
-#: against a hostile author. Measured on 15,000 real lane commands: 0 asks.
-UNREADABLE_GH_TRIGGER = re.compile(r"(?:^|[\s;&|(`/])gh(?:a|-as)?(?=\s)")
+#: against a hostile author. A whole word: no word character, `.` or `-` before
+#: it, and none of those or `/` after it, so `gh</dev/null`, `$'gh'`, `gh$''`,
+#: `$"gh"` and `{gh,}` (all run gh in bash) trigger, while `tools/gh/x.py`,
+#: `gh_argv.py`, `ghq` and `gh-foo` do not (amendment 2 pitch, change 1).
+#: Measured on 15,000 real lane commands: 9 unreadable, 3 asks (0.020%).
+UNREADABLE_GH_TRIGGER = re.compile(r"(?<![\w.-])gh(?:a|-as)?(?![\w./-])")
 
 #: `gh <path>` pairs whose refusal means "the target cannot be named"; any other
 #: gated-root refusal is `gh api` (or another path) and is "cannot prove".

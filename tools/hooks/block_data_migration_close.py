@@ -24,7 +24,7 @@ close.** The hook is fail-open, and it sees nothing of `gh api graphql`
 mutations, `--input -`/heredoc bodies, the GitHub web UI, or a close
 issued from Python or curl. Its audience is the honest-but-careless
 agent; it has never constrained a dishonest one. A command it cannot
-tokenize asks when its raw text names an issue close, and is deferred under
+tokenize asks when its raw text names gh as a command word, and is deferred under
 afk (harmonic-forge#2016); an unreadable `-c` payload never reaches that
 branch (`strip_invocation_prefix` returns `[]` first), and the strict gh shim
 is its backstop.
@@ -98,8 +98,8 @@ ABANDONED_LABEL = "migration-abandoned"
 
 ENV_ASSIGNMENT = re.compile(r"^\w+=")
 
-#: harmonic-forge#2016: the issue-close shapes this hook gates, searched in the
-#: raw text of a command shell_parse cannot read (quotes and backslashes deleted).
+#: harmonic-forge#2016: asked when the raw text of a command shell_parse cannot
+#: read (quotes and backslashes deleted) names gh as a command word (Q60).
 UNREADABLE_ASK = (
     "This hook could not read this command (shell_parse raised), and the command runs "
     f"gh, so it cannot check whether it closes an issue, or the {LABEL!r} / {EXECUTED_LABEL!r} labels "
@@ -204,7 +204,7 @@ def find_close_targets(command: str, reasons: list[str] | None = None, *,
     is the shared `shell_parse.command_segments` (harmonic-forge#167).
 
     `unreadable`, when given, receives `UNREADABLE_ASK` if the command cannot
-    be tokenized and its raw text names an issue close; the return is still
+    be tokenized and its raw text names gh as a command word; the return is still
     None (harmonic-forge#2016).
     """
     try:

@@ -105,7 +105,7 @@ naming GH_REPO or GH_HOST anywhere, is undecided; setting either without naming
 it (BASH_ENV, `source`, `eval`, `cd`) behaves as on main (harmonic-forge#1577).
 Its audience is the honest-but-careless agent.
 A command it cannot tokenize asks when its raw text, quotes and backslashes
-deleted, names a close, merge, GraphQL call or `--input` body, including inside
+deleted, names gh as a command word (`gh_argv_adapters.UNREADABLE_GH_TRIGGER`), including inside
 a `bash|sh|zsh -c` payload, and is deferred under afk (harmonic-forge#2016). A
 `dash`/`ksh -c` payload, an alias or an expansion stays silent here; the strict
 gh shim is their backstop.
@@ -133,7 +133,7 @@ from gh_argv_adapters import UNREADABLE_GH_TRIGGER  # noqa: E402
 from shell_parse import command_segments, raw_trigger_ask, strict_segments, strip_invocation_prefix  # noqa: E402
 
 #: harmonic-forge#2016: an unreadable command whose raw text, quotes and
-#: backslashes deleted, names a close, merge, GraphQL call or `--input` body asks.
+#: backslashes deleted, names gh as a command word asks (amendment 2, Q60).
 UNREADABLE_ASK = (
     "This hook could not read this command (shell_parse raised), and the command runs "
     "gh, so it cannot check whether it closes or merges, or check the "
@@ -362,7 +362,7 @@ def find_gated_targets_exempt(command: str,
 
     `unreadable`, when given, receives `UNREADABLE_ASK` if the command (or a
     `bash -c` payload in it) cannot be tokenized and the whole raw text names
-    a gated action; the return is still None (harmonic-forge#2016)."""
+    gh as a command word; the return is still None (harmonic-forge#2016)."""
     whole = command if raw is None else raw
     try:
         segments = strict_segments(command)

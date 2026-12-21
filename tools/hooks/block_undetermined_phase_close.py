@@ -54,8 +54,8 @@ enforces that either -- the after-the-fact sweep
 (`repo_hygiene.audit_phase_closures`) is the backstop for both gaps, the
 same relationship `data-migration` has to `block_data_migration_close.py`
 and `repo_hygiene.audit_migrations` (hrse#867/#871).
-A command it cannot tokenize asks when its raw text names one of these four
-shapes, and is deferred under afk (harmonic-forge#2016); an unreadable `-c`
+A command it cannot tokenize asks when its raw text
+names gh as a command word (`gh_argv_adapters.UNREADABLE_GH_TRIGGER`), and is deferred under afk (harmonic-forge#2016); an unreadable `-c`
 payload never reaches that branch (`strip_invocation_prefix` returns `[]`
 first), and the strict gh shim is its backstop.
 
@@ -82,8 +82,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gh_argv_adapters import UNREADABLE_GH_TRIGGER  # noqa: E402
 from shell_parse import raw_trigger_ask, strict_segments, strip_invocation_prefix  # noqa: E402
 
-#: harmonic-forge#2016: the four shapes this hook gates, searched in the raw
-#: text of a command shell_parse cannot read (quotes and backslashes deleted).
+#: harmonic-forge#2016: asked when the raw text of a command shell_parse cannot
+#: read (quotes and backslashes deleted) names gh as a command word (Q60).
 UNREADABLE_ASK = (
     "This hook could not read this command (shell_parse raised), and the command runs "
     "gh, so it cannot check whether it closes or merges a 'phase' / 'epic' issue "
