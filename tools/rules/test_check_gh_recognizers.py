@@ -196,6 +196,13 @@ class TC4ExceptionsAreRefused(unittest.TestCase):
     def test_a_non_string_path_is_refused_by_message(self):
         self.assert_refused("non-str field 'path'", entry(HOME7, "r1").replace(f'"{HOME7}"', f'["{HOME7}"]'))
 
+    def test_one_entry_over_the_ceiling_is_refused(self):
+        """The boundary (preclose pass 1, S2): exactly CEILING + 1 entries is refused."""
+        n = check.CEILING + 1
+        self.assertLessEqual(n, 7, "HOME7 defines r1..r7 only")
+        self.assert_refused(f"{n} entries exceed CEILING = {check.CEILING}",
+                            *(entry(HOME7, f"r{i}") for i in range(1, n + 1)))
+
     def test_a_seventh_entry_over_the_ceiling_is_refused(self):
         self.assert_refused(f"7 entries exceed CEILING = {check.CEILING}",
                             *(entry(HOME7, f"r{i}") for i in range(1, 8)))

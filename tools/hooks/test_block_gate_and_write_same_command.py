@@ -1085,6 +1085,19 @@ class MergeKindThroughAdapters1622(unittest.TestCase):
         self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
         self.assertIsNotNone(hook.decide(cmd))
 
+    def test_an_unloadable_flag_table_holds_a_merge_after_a_gate(self):
+        """Fail-closed (preclose pass 1, S1): a corrupt gh_flag_table.json raises a
+        ValueError, which decide()'s parse-error catch must not turn into an allow."""
+        from unittest import mock  # noqa: PLC0415
+
+        def corrupt():
+            raise json.JSONDecodeError("conflict markers", "<<<<<<<", 0)
+
+        cmd = f"{self.GATE} && gh pr merge 5 --repo o/r"
+        with mock.patch.object(hook.gh_argv_adapters.gh_argv, "load_table", corrupt):
+            self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+            self.assertIsNotNone(hook.decide(cmd))
+
 
 if __name__ == "__main__":
     unittest.main()

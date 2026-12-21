@@ -466,7 +466,11 @@ def write_of(argv: list[str]) -> Optional[str]:
     if program == "gh":
         # harmonic-forge#1622: the merge kind comes from gh_argv_adapters, so a REST
         # `PUT …/merge`, and any call it cannot prove is not a merge, is a write.
-        return "gh pr merge" if gh_argv_adapters.merge_target(argv) is not None else None
+        try:
+            target = gh_argv_adapters.merge_target(argv)
+        except Exception:  # noqa: BLE001 - fail closed: an unloadable flag table is a write
+            return "gh pr merge"
+        return "gh pr merge" if target is not None else None
     if program == "mise":
         # As gate_of does (preclose pass 2, survivor 5): `mise exec -- <cmd>` runs <cmd>.
         rest = _after_mise_exec(argv)
