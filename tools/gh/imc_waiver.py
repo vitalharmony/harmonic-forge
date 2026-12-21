@@ -28,7 +28,9 @@ public `## IMC waiver` comment are an audit trail, not proof against a session
 that can write files.
 
 `end` (harmonic-forge#1042) is the IMC stop's exit: at a sticky-wicket stop or
-a ruled mechanism cluster it archives the receipt (never deletes it), revokes
+a ruled mechanism cluster, or at a pass planned under the waiver whose
+cross-family call failed (did not run or checked nothing, read from the
+cross-family ledger; harmonic-forge#2064), it archives the receipt (never deletes it), revokes
 the key's BATCH merge grant, archives the hook record, and posts and refetches
 `## IMC ended — <KEY>`. The issue is then a normal Tooling Exception owing
 R-0229's human pass.
@@ -65,6 +67,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "hooks"))
 sys.path.insert(0, str(HERE.parent / "onboard"))
 sys.path.insert(0, str(HERE.parent / "settings"))
+sys.path.insert(0, str(HERE.parent / "lane"))  # xf_ledger, cross_family_provenance (#2064)
 from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
 
 #: The one place the state directory is named. `None` means `~/.claude/state/imc`,
@@ -432,6 +435,62 @@ def imc_stop(repo: str, issue: int, granted_at: str | None = None) -> str | None
     if (len(passes) >= preclose_passes.MAX_PASSES
             and any(_under_waiver(p, granted) for p in passes[-preclose_passes.MAX_PASSES:])):
         return "pass cap reached with a pass under the waiver among the last two"
+    return _failed_call_stop(repo, issue, granted, receipt)
+
+
+def _failed_call_stop(repo: str, issue: int, granted: datetime | None,
+                      receipt: object) -> str | None:
+    """harmonic-forge#2064: a pass planned under the waiver whose cross-family
+    call, at that planned head and after the plan, did not run or checked
+    nothing. Under a waiver `--complete` refuses such a pass
+    (`preclose_check.py`: "a cross-family call that could not run is an IMC
+    stop, never a pass"), so it never reaches the completed-pass stops above;
+    the ledger `cross_family_call.sh` writes at call time is the evidence.
+    Every receipt test runs before any ledger read.
+
+    Residual (accepted as for harmonic-forge#1300/#1826): the author can cause
+    a failed call on purpose (an empty `--cwd`) or write a ledger record
+    itself. Ending only escalates -- BATCH is revoked and R-0229 restored --
+    and never records a pass."""
+    if granted is None or not isinstance(receipt, dict):
+        return None
+    if receipt.get("status") != "planned":
+        return None
+    planned = _parse_time(receipt.get("planned_at"))
+    if planned is None or planned < granted:
+        return None
+    import preclose_passes  # noqa: PLC0415  (the one reader of the planned head)
+    head = preclose_passes.reviewed_head(receipt)
+    if not isinstance(head, str) or not head:
+        return None
+    import cross_family_provenance  # noqa: PLC0415
+    import xf_ledger  # noqa: PLC0415
+    issue_ref = f"{repo}#{issue}"
+    try:
+        found = list(xf_ledger.entries(issue_ref))
+    except Exception as exc:  # noqa: BLE001 -- AC4: any unreadable entry refuses
+        # xf_ledger names the failing entry's path in every error it raises
+        # (an OSError's own filename, or its "ledger entry <path>" text).
+        raise SystemExit(f"imc-waiver: the cross-family ledger for {issue_ref} is unreadable: "
+                         f"{exc}. `end` changed nothing.") from exc
+    # Preclose pass 1 finding 1: every qualifying call is weighed. A call at
+    # the planned head after the plan that checked anything (a retry included)
+    # means the pass can still be `--complete`d, so it is no stop (AC2).
+    failed = None
+    for _path, records, _brief in found:
+        bindings = [r.get("binding") if isinstance(r.get("binding"), dict) else {}
+                    for r in records]
+        if not all(b.get("head_sha") == head
+                   and (called := _parse_time(b.get("called_at"))) is not None
+                   and called >= planned
+                   for b in bindings):
+            continue
+        reasons = [cross_family_provenance.call_failure(r) for r in records]
+        if not all(reasons):
+            return None
+        failed = failed or reasons[0]
+    if failed:
+        return f"failed cross-family call at planned head {head[:12]} ({failed})"
     return None
 
 
@@ -555,7 +614,9 @@ def end(key: str, *, reason: str, now: datetime | None = None,
                         "PATCH/REFORGE mechanism-cluster verdict after such a pass, nor an epoch "
                         "already at the pass cap before the waiver, nor a pass cap reached with "
                         "the last pass or the one before it under the waiver, nor a current-epoch REFORGE "
-                        "verdict whose passes all predate the waiver. `end` is the "
+                        "verdict whose passes all predate the waiver, nor a pass planned under "
+                        "the waiver whose cross-family call at the planned head, after the plan, "
+                        "did not run or checked nothing (the ledger). `end` is the "
                         "exit from that stop, never a way around the forced cross-family pass.")
                 ending = {**data, "status": "ending", "end_reason": reason.strip(),
                           "ended_at": _iso(moment), "end_stop": stop}

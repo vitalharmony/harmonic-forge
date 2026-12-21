@@ -35,7 +35,10 @@ import re
 import sys
 from pathlib import Path
 
-_CHECKED = {"confirmed", "refuted"}
+#: A tuple, not a set: membership by equality, so a non-hashable verdict (a
+#: JSON list or object) is simply not checked instead of raising TypeError
+#: (harmonic-forge#2064 preclose pass 1 finding 4).
+_CHECKED = ("confirmed", "refuted")
 
 #: Substrings that must never appear in a label except where THIS module put
 #: them. Found live by the cross-family reviewer on this file's own second
@@ -121,16 +124,12 @@ class CallerMismatch(Exception):
     PATCH item 3, harmonic-forge#848 preclose pass 2 survivor 3)."""
 
 
-def classify(envelope: dict, model: str | None, own_model: str) -> str:
-    """The provenance line for one envelope."""
-    own_family = model_family(own_model)
-    caller_family = envelope.get("caller_family")
-    if own_family and caller_family and caller_family != own_family:
-        raise CallerMismatch(
-            f"--caller {caller_family} does not match the calling session's family "
-            f"({own_family}, from --own-model {own_model}). Re-run cross_family_call.sh "
-            f"with --caller {own_family}; no provenance label was printed, so nothing "
-            f"was recorded.")
+def call_failure(envelope: dict) -> str | None:
+    """Why this call checked nothing (it did not run, returned no verdicts, or
+    every verdict is uncheckable), or None when it checked at least one
+    assumption. The one owner of those branches: `classify` labels them, and
+    `imc_waiver.imc_stop` reads them from the ledger (harmonic-forge#2064).
+    No own-model test: whether the call was cross-family is not asked here."""
     status = envelope.get("status")
     if status != "ok" or not isinstance(envelope.get("report"), dict):
         detail = _redact(f"{status or 'no envelope'}, "
@@ -143,28 +142,40 @@ def classify(envelope: dict, model: str | None, own_model: str) -> str:
         stderr = envelope.get("stderr")
         if stderr:
             detail += f" -- {_redact(stderr)[:300]}"
-        return FALLBACK.format(own_model=own_model,
-                               reason=f"cross-family call did not run: {detail}")
+        return f"cross-family call did not run: {detail}"
 
     assumptions = envelope["report"].get("assumptions")
     if not isinstance(assumptions, list) or not assumptions:
-        return FALLBACK.format(
-            own_model=own_model,
-            reason="cross-family call returned no verdicts, so it produced "
-                   "nothing to weigh",
-        )
+        return ("cross-family call returned no verdicts, so it produced "
+                "nothing to weigh")
 
     checked = [a for a in assumptions
                if isinstance(a, dict) and a.get("verdict") in _CHECKED]
     if not checked:
-        return FALLBACK.format(
-            own_model=own_model,
-            reason=f"cross-family call ran but checked nothing: all "
-                   f"{len(assumptions)} verdict(s) uncheckable. The reviewer "
-                   f"could not reach the evidence -- check that --cwd named "
-                   f"the repository the artifact lives in, not an empty "
-                   f"scratch directory",
-        )
+        return (f"cross-family call ran but checked nothing: all "
+                f"{len(assumptions)} verdict(s) uncheckable. The reviewer "
+                f"could not reach the evidence -- check that --cwd named "
+                f"the repository the artifact lives in, not an empty "
+                f"scratch directory")
+    return None
+
+
+def classify(envelope: dict, model: str | None, own_model: str) -> str:
+    """The provenance line for one envelope."""
+    own_family = model_family(own_model)
+    caller_family = envelope.get("caller_family")
+    if own_family and caller_family and caller_family != own_family:
+        raise CallerMismatch(
+            f"--caller {caller_family} does not match the calling session's family "
+            f"({own_family}, from --own-model {own_model}). Re-run cross_family_call.sh "
+            f"with --caller {own_family}; no provenance label was printed, so nothing "
+            f"was recorded.")
+    if (reason := call_failure(envelope)):
+        return FALLBACK.format(own_model=own_model, reason=reason)
+
+    assumptions = envelope["report"]["assumptions"]
+    checked = [a for a in assumptions
+               if isinstance(a, dict) and a.get("verdict") in _CHECKED]
 
     family = envelope.get("family")
     # harmonic-forge#848 AC8: a review by the calling session's own family is

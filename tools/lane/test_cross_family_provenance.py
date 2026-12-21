@@ -193,6 +193,43 @@ class ClassifyTests(unittest.TestCase):
             self.assertNotIn("cross-family (", m.classify(envelope, _MODEL, _OWN))
 
 
+class CallFailureTests(unittest.TestCase):
+    """harmonic-forge#2064: `call_failure` owns classify's did-not-check
+    branches, with no own-model test (imc_waiver reads it from the ledger)."""
+
+    def test_did_not_run(self):
+        reason = m.call_failure({"status": "process-error", "exit_code": 1, "report": None})
+        self.assertTrue(reason.startswith("cross-family call did not run: process-error, exit 1"))
+
+    def test_no_verdicts(self):
+        self.assertIn("returned no verdicts", m.call_failure(_ok([])))
+
+    def test_all_uncheckable(self):
+        self.assertIn("ran but checked nothing: all 2 verdict(s) uncheckable",
+                      m.call_failure(_ok([_a("uncheckable"), _a("uncheckable")])))
+
+    def test_one_checked_assumption_is_no_failure(self):
+        self.assertIsNone(m.call_failure(_ok([_a("uncheckable"), _a("refuted")])))
+        self.assertIsNone(m.call_failure(_ok([_a("confirmed")])))
+
+    def test_a_non_hashable_verdict_is_not_checked(self):
+        """harmonic-forge#2064 preclose pass 1 finding 4: no TypeError."""
+        envelope = _ok([{"verdict": ["confirmed"]}, {"verdict": {"x": 1}}])
+        self.assertIn("ran but checked nothing", m.call_failure(envelope))
+
+    def test_classify_labels_the_same_reason(self):
+        for envelope in (_ok([]), _ok([_a("uncheckable")]),
+                         {"status": "process-error", "exit_code": 1, "report": None}):
+            self.assertEqual(m.classify(envelope, _MODEL, _OWN),
+                             m.FALLBACK.format(own_model=_OWN, reason=m.call_failure(envelope)))
+
+    def test_needs_no_own_model(self):
+        """A checked call is no failure whatever the session's model;
+        classify alone answers the cross-family question."""
+        envelope = _ok([_a("confirmed")]) | {"family": "claude"}
+        self.assertIsNone(m.call_failure(envelope))
+
+
 class EnvelopeParsingTests(unittest.TestCase):
     def test_a_pretty_printed_envelope_parses(self):
         """`cross_family_call.sh` builds envelopes with `jq -n`, which pretty-

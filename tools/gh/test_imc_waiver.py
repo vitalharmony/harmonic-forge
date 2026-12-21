@@ -264,6 +264,11 @@ class EndTests(unittest.TestCase):
                               lambda repo, issue: self.preclose)
         finder.start()
         self.addCleanup(finder.stop)
+        # harmonic-forge#2064: the real ledger (its `_unkeyed` folder) is never read.
+        self.ledger = self.tmp / "xf-ledger"
+        ledger_env = patch.dict("os.environ", {"XF_LEDGER_ROOT": str(self.ledger)})
+        ledger_env.start()
+        self.addCleanup(ledger_env.stop)
         self.now = datetime(2026, 10, 17, 1, 2, 3, tzinfo=timezone.utc)
         self.state.mkdir(parents=True)
         (self.state / f"{KEY}.json").write_text(json.dumps(
@@ -785,6 +790,186 @@ class EndTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             self.end()
         self.assertIn("no IMC waiver receipt", str(raised.exception))
+
+
+HEAD = "a698528838af5652c987ef399986f2d36fb921e0"
+#: After the grant (EndTests.now, 2026-10-17T01:02:03Z).
+PLANNED_AT = "2026-10-17T02:00:00+00:00"
+UNCHECKABLE = {"assumptions": [{"verdict": "uncheckable"}, {"verdict": "uncheckable"}]}
+CHECKED = {"assumptions": [{"verdict": "uncheckable"}, {"verdict": "confirmed"}]}
+
+
+class FailedCallStopTests(unittest.TestCase):
+    """harmonic-forge#2064: a pass planned under the waiver whose cross-family
+    call at the planned head, after the plan, did not run or checked nothing
+    is an IMC stop, read from the ledger. Borrows EndTests' isolation (IMC
+    state, BATCH state, preclose receipt, XF_LEDGER_ROOT) without re-running
+    its tests."""
+
+    end = EndTests.end
+
+    def setUp(self) -> None:
+        EndTests.setUp(self)
+        self.preclose = {"status": "planned", "reviewed_sha": HEAD,
+                         "planned_at": PLANNED_AT, "pass_history": []}
+
+    def ledger_call(self, *, report: dict | None = UNCHECKABLE, status: str = "ok",
+                    head: str | None = HEAD, called_at: str = "2026-10-17T03:00:00Z",
+                    call_id: str = "call-1", folder: str = "vitalharmony__harmonic-forge__892") -> Path:
+        record = {"status": status, "family": "codex", "caller_family": "claude",
+                  "exit_code": 0 if status == "ok" else 1,
+                  "binding": {"head_sha": head, "called_at": called_at, "call_id": call_id,
+                              "issue": KEY}}
+        if report is not None:
+            record["report"] = report
+        where = self.ledger / folder
+        where.mkdir(parents=True, exist_ok=True)
+        (where / f"{call_id}.brief").write_text("brief")
+        path = where / f"{call_id}.jsonl"
+        path.write_text(json.dumps(record) + "\n")
+        return path
+
+    def stop(self) -> str | None:
+        return imc_waiver.imc_stop("vitalharmony/harmonic-forge", 892, imc_waiver._iso(self.now))
+
+    def test_ac1_uncheckable_call_at_the_planned_head_is_the_stop(self) -> None:
+        self.ledger_call()
+        stop = self.stop()
+        self.assertIsNotNone(stop)
+        self.assertIn(f"failed cross-family call at planned head {HEAD[:12]}", stop)
+        self.assertIn("checked nothing", stop)
+        final = self.end()
+        self.assertIn("failed cross-family call", final["end_stop"])
+        self.assertFalse((self.state / f"{KEY}.waiver.json").exists())
+
+    def test_ac1_a_call_that_did_not_run_is_the_stop(self) -> None:
+        self.ledger_call(report=None, status="process-error")
+        self.assertIn("did not run", self.stop() or "")
+
+    def test_ac2_checked_ledger_call_is_no_stop(self) -> None:
+        self.ledger_call(report=CHECKED)
+        self.assertIsNone(self.stop())
+        gh = EndGh()
+        with self.assertRaises(SystemExit) as refused:
+            self.end(gh)
+        self.assertIn("not at an IMC stop", str(refused.exception))
+        self.assertTrue((self.state / f"{KEY}.waiver.json").exists())
+        self.assertEqual(gh.calls, [])
+
+    def test_ac3_receipt_not_planned_is_no_stop(self) -> None:
+        self.ledger_call()
+        self.preclose = {**self.preclose, "status": "complete"}
+        self.assertIsNone(self.stop())
+
+    def test_ac3_plan_before_the_waiver_is_no_stop(self) -> None:
+        self.ledger_call()
+        self.preclose = {**self.preclose, "planned_at": "2026-10-17T00:00:00+00:00"}
+        self.assertIsNone(self.stop())
+
+    def test_ac3_call_at_another_head_is_no_stop(self) -> None:
+        self.ledger_call(head="b" * 40)
+        self.assertIsNone(self.stop())
+
+    def test_ac3_call_before_the_plan_is_no_stop(self) -> None:
+        self.ledger_call(called_at="2026-10-17T01:30:00Z")
+        self.assertIsNone(self.stop())
+
+    def test_ac3_no_grant_time_is_no_stop(self) -> None:
+        self.ledger_call()
+        self.assertIsNone(imc_waiver.imc_stop("vitalharmony/harmonic-forge", 892, None))
+
+    def test_ac3_receipt_without_a_head_is_no_stop(self) -> None:
+        """Preclose pass 1 finding 3: the ledger record's head is null too (what
+        cross_family_call.sh writes for a non-git --cwd), so only the head
+        guard, not the head comparison, keeps this from being a stop."""
+        self.ledger_call(head=None)
+        receipt = dict(self.preclose)
+        del receipt["reviewed_sha"]
+        self.preclose = receipt
+        self.assertIsNone(self.stop())
+        # Sticky-wicket patch 2: the record's head is "" too, so the head
+        # comparison "" == "" would match and only the `or not head` guard
+        # keeps this from being a stop.
+        for path in self.ledger.glob("*/*"):
+            path.unlink()
+        self.ledger_call(head="")
+        self.preclose = {**receipt, "reviewed_sha": ""}
+        self.assertIsNone(self.stop())
+
+    def test_ac2_checked_retry_after_a_failed_call_is_no_stop(self) -> None:
+        """Preclose pass 1 finding 1: a failed call, then a retry at the same
+        planned head that checked an assumption. The pass can be completed,
+        so it is no stop, whichever entry the ledger lists first."""
+        for failed_id, checked_id in (("call-1", "call-2"), ("call-2", "call-1")):
+            with self.subTest(failed=failed_id):
+                for path in self.ledger.glob("*/*"):
+                    path.unlink()
+                self.ledger_call(call_id=failed_id, called_at="2026-10-17T03:00:00Z")
+                self.ledger_call(call_id=checked_id, report=CHECKED,
+                                 called_at="2026-10-17T03:10:00Z")
+                self.assertIsNone(self.stop())
+
+    def test_a_non_hashable_verdict_is_not_checked(self) -> None:
+        """Preclose pass 1 finding 4: a JSON-array verdict is not a check and
+        never crashes `end` with TypeError."""
+        self.ledger_call(report={"assumptions": [{"verdict": ["confirmed"]}]})
+        self.assertIn("checked nothing", self.stop() or "")
+
+    def test_ac4_unreadable_ledger_entry_refuses_and_changes_nothing(self) -> None:
+        bad = self.ledger / "vitalharmony__harmonic-forge__892"
+        bad.mkdir(parents=True)
+        (bad / "broken.jsonl").write_text("{not json\n")
+        (bad / "broken.brief").write_text("brief")
+        live = self.state / f"{KEY}.waiver.json"
+        before = live.read_bytes()
+        gh = EndGh()
+        with self.assertRaises(SystemExit) as refused:
+            self.end(gh)
+        message = str(refused.exception)
+        self.assertIn("cross-family ledger", message)
+        # Preclose pass 1 finding 2: the bad entry itself is named.
+        self.assertIn(str(bad / "broken.jsonl"), message)
+        self.assertNotIn("not at an IMC stop", message)
+        self.assertEqual(live.read_bytes(), before)
+        self.assertEqual(gh.calls, [])
+        self.assertTrue(imc_waiver.live_merge_grant(KEY, self.batch))
+
+    def test_ac4_deeply_nested_ledger_entry_names_the_entry(self) -> None:
+        """Sticky-wicket patch 1: 10,000 nested arrays raise RecursionError,
+        not ValueError; the refusal still names the entry."""
+        bad = self.ledger / "vitalharmony__harmonic-forge__892"
+        bad.mkdir(parents=True)
+        (bad / "deep.jsonl").write_text("[" * 10_000 + "]" * 10_000 + "\n")
+        (bad / "deep.brief").write_text("brief")
+        live = self.state / f"{KEY}.waiver.json"
+        before = live.read_bytes()
+        gh = EndGh()
+        with self.assertRaises(SystemExit) as refused:
+            self.end(gh)
+        message = str(refused.exception)
+        self.assertIn(str(bad / "deep.jsonl"), message)
+        self.assertNotIn("not at an IMC stop", message)
+        self.assertEqual(live.read_bytes(), before)
+        self.assertEqual(gh.calls, [])
+
+    def test_unkeyed_failed_call_at_the_head_is_the_stop(self) -> None:
+        """`xf_ledger.entries` reads the issue's folder and `_unkeyed`."""
+        self.ledger_call(folder="_unkeyed")
+        self.assertIsNotNone(self.stop())
+
+    def test_f1481_shape_is_the_stop(self) -> None:
+        """The live case: pass 1 before the grant, a PATCH cluster, pass 2
+        planned after the grant, its call ran but checked nothing."""
+        self.preclose = {"status": "planned", "reviewed_sha": HEAD,
+                         "planned_at": PLANNED_AT,
+                         "pass_history": [{"sha": "db83083d7fac", "surviving": 2,
+                                           "completed_at": "2026-10-17T00:15:50Z",
+                                           "cross_family_ran": True}],
+                         "mechanism_cluster": {"epoch": 0, "verdict": "PATCH"}}
+        self.ledger_call(head="db83083d7fac587ef2b26cf470340986fa4f9e34", report=CHECKED,
+                         called_at="2026-10-17T00:14:02Z", call_id="call-0")
+        self.ledger_call(called_at="2026-10-17T03:34:35Z")
+        self.assertIn("failed cross-family call", self.stop() or "")
 
 
 class EndRuleTextTests(unittest.TestCase):
