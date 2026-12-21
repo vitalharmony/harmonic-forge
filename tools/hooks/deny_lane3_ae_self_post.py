@@ -172,7 +172,7 @@ def find_body_text(args: list[str], cwd: Path) -> str | None:
     # subcommand and an `env`/`NAME=v`/`gh-as`/`gha` prefix all read as gh
     # reads them. An unprovable segment, or one the grammar cannot parse,
     # keeps the long-form scan below.
-    seg = gh_segment.gh_segment(args)
+    seg = gh_segment.gh_segment(args, by_command_word=True)
     if seg.kind == gh_segment.GH:
         try:
             parsed = gh_argv.parse(list(seg.argv))

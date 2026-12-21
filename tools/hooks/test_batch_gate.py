@@ -231,6 +231,17 @@ class BatchGateEndToEndTests(unittest.TestCase):
         _rc, out = self._run(GATE, "gh issue close 12 -R vitalharmony/hrse", lane="1")
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "ask")
 
+    def test_in_a_lane_a_close_with_a_gh_word_in_its_comment_stays_denied(self):
+        """harmonic-forge#328 S2 (Q36): `gh_segment`'s by-command-word opt-in is
+        for the status-claim readers only; the consent chain reads strict, so a
+        gh word in the close comment keeps the close unmintable and denied.
+        Loosening it would be an R-0371 authorization no issue asks for."""
+        _rc, out = self._run(GATE, 'gh issue close 5 -R vitalharmony/harmonic-forge -c "fixed in the gh hook"',
+                             lane="1")
+        hook = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("literal values", hook["permissionDecisionReason"])
+
     def test_in_a_lane_a_ticket_that_cannot_be_written_denies(self):
         """Post-verdict check, survivor 1: a mint that fails leaves the shim
         nothing to spend, so a lane is denied instead of asked; outside a lane

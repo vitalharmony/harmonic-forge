@@ -23,6 +23,8 @@ Rows by acceptance id:
   S1/S4  pass 2: a glued or separate `-e` pattern, and `--`, read as git does
   S3     pass 2: a body file that is not UTF-8 fails closed, never crashes
   S5     pass 2: every `-b`/`-F` occurrence of a PR body is read
+  S2     pass 2: a gh word in an argument value (body, title, --jq) is read
+         by the parsed path (gh_segment's by_command_word opt-in)
 Run: python3 tools/hooks/test_cli_surface_forms.py
 """
 from __future__ import annotations
@@ -200,6 +202,18 @@ def _rows() -> list[Row]:
         "pr create -t t -F closes-bad.md",
         "pr edit 7 --body-file closes-bad.md",
     ), "deny")
+    # S2 (Q30): a gh word in an argument value no longer makes the segment
+    # unprovable for these readers, so the parsed path reads each one; the
+    # word scan they fell back to allowed every row.
+    rows += _gh_rows("S2", ("ae",), "3", (f"issue comment 5 -b '{AE_BODY} (posted with gh)'",), "deny")
+    rows += _gh_rows("S2", ("l1",), "1", ("pr create -t 'Route gh calls' -F closes.md",), "deny")
+    s2_transport = (
+        "issue -R o/r comment 5 -b 'run gh api'",
+        "api https://api.github.com/repos/o/r/issues/5/comments -f body='use gh'",
+    )
+    rows += _gh_rows("S2", ("l1", "codex"), "1", s2_transport, "deny")
+    rows += _gh_rows("S2", ("l2",), "2", s2_transport, "deny")
+    rows += _gh_rows("S2", ("l1", "codex"), "3", ("issue view 5 -c --jq 'gh'",), "deny")
     # A7: raw issue-comment transport, through all three entry points.
     transport = (
         "api repos/o/r/issues/5/comments -f body=hi",
@@ -311,6 +325,9 @@ class CliSurfaceFormsTest(unittest.TestCase):
 
     def test_s5_every_pr_body_occurrence(self) -> None:
         self._check("A5-every")
+
+    def test_s2_gh_word_in_an_argument_value(self) -> None:
+        self._check("S2")
 
     def test_s3_non_utf8_body_file_fails_closed(self) -> None:
         self._check("S3")

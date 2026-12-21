@@ -340,7 +340,7 @@ def is_direct_transport(
     `gh_argv.normalize_endpoint` (a full `https://api.github.com/...` URL).
     An unprovable segment, or one the grammar cannot parse, keeps the
     word scan in `_direct_transport_scan`."""
-    seg = gh_segment.gh_segment(args)
+    seg = gh_segment.gh_segment(args, by_command_word=True)
     if seg.kind == gh_segment.GH:
         try:
             return _gh_direct_transport(gh_argv.parse(list(seg.argv)), seg.env)
@@ -441,7 +441,7 @@ def bulk_comment_read_shape(segment: list[str]) -> str | None:
     prefix (Q6) are seen. An unprovable segment, or one the grammar cannot
     parse, keeps the literal scan in `_bulk_comment_read_scan`. Shared by
     gate_codex_tool.py's copy, so the two cannot drift."""
-    seg = gh_segment.gh_segment(segment)
+    seg = gh_segment.gh_segment(segment, by_command_word=True)
     if seg.kind != gh_segment.GH:
         return _bulk_comment_read_scan(segment)
     try:
@@ -487,7 +487,7 @@ def pr_body_autoclose_text(args: list[str], cwd: Path) -> str | None:
     `CLOSING_KEYWORD_URL` (so `Closes: #5` and the issue-URL form count). An
     unprovable segment, or one the grammar cannot parse, keeps the long-form
     scan in `_pr_body_scan`."""
-    seg = gh_segment.gh_segment(args)
+    seg = gh_segment.gh_segment(args, by_command_word=True)
     if seg.kind != gh_segment.GH:
         return _pr_body_scan(args, cwd)
     try:
