@@ -14,6 +14,7 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -461,6 +462,22 @@ class PayloadOnLagTests(unittest.TestCase):
         self.addCleanup(Path(path).unlink)
         payload = {"transcript_path": path, "last_assistant_message": "·"}
         self.assertEqual(bbs.decide(payload, {"F502": entry()}, NOW)[0], "block")
+
+    def test_one_large_record_still_blocks_inside_the_timeout(self) -> None:
+        """Pass 2: one 48 MiB record read with no byte bound. The reader was
+        quadratic in one line's length, so the 10 s hook timeout killed it
+        and the Stop was allowed. Linear, it blocks well inside 2 s."""
+        result = json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "content": "y" * (48 << 20)}]}})
+        path = _jsonl(_record({"type": "text", "text": "F502 merged."}),
+                      result, DOT)
+        self.addCleanup(Path(path).unlink)
+        payload = {"transcript_path": path, "last_assistant_message": "·"}
+        started = time.monotonic()
+        verdict = bbs.decide(payload, {"F502": entry()}, NOW)[0]
+        elapsed = time.monotonic() - started
+        self.assertEqual(verdict, "block")
+        self.assertLess(elapsed, 2.0)
 
 
 if __name__ == "__main__":

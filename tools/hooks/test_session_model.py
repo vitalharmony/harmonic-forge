@@ -5,9 +5,11 @@ cache. Run: python3 tools/hooks/test_session_model.py"""
 
 import json
 import os
+import random
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -335,6 +337,56 @@ class LaunchModelTests(unittest.TestCase):
         with mock.patch.object(sm, "launch_model", return_value="opus"):
             from pathlib import Path as _P
             self.assertEqual(sm.current_model("", "/nonexistent", None, record_dir=_P(home), home=_P(home)), "opus")
+
+
+class TailLines(unittest.TestCase):
+    """harmonic-forge#2040 pass 2: `_tail_lines` is linear in the bytes it
+    reads, and its output is unchanged."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def write(self, data: bytes) -> str:
+        path = self.root / "t.jsonl"
+        path.write_bytes(data)
+        return str(path)
+
+    def test_a_long_line_is_read_in_linear_time(self):
+        path = self.write(b"A\n" + b"y" * (2 << 20) + b"\nZ\n")
+        started = time.monotonic()
+        lines = list(sm._tail_lines(path, chunk_size=64, max_bytes=sys.maxsize))
+        elapsed = time.monotonic() - started
+        self.assertEqual(lines, ["Z", "y" * (2 << 20), "A"])
+        self.assertLess(elapsed, 1.0)
+
+    @staticmethod
+    def expected(data: bytes, chunk: int, max_bytes: int) -> list:
+        """A forward split of the bytes the reader scans: the last
+        ceil(max_bytes / chunk) chunks. When that window starts after the
+        file's first byte, its first piece up to a newline may be a
+        truncated line and is never returned."""
+        scanned = min(len(data), -(-max_bytes // chunk) * chunk)
+        start = len(data) - scanned
+        if start > 0:
+            newline = data.find(b"\n", start)
+            data = data[newline + 1:] if newline != -1 else b""
+        return [line.decode("utf-8", "replace")
+                for line in reversed(data.split(b"\n")) if line.strip()]
+
+    def test_output_matches_a_forward_split(self):
+        rng = random.Random(2040)
+        pieces = [b"\n", b"\n\n", b"  \n", b"\t", b" ", "é".encode(),
+                  b"a", b"bc", b"{\"k\": 1}"]
+        for case in range(500):
+            data = b"".join(rng.choice(pieces) for _ in range(rng.randint(0, 40)))
+            path = self.write(data)
+            for chunk in range(1, 18):
+                for max_bytes in (1, 5, 16, 50, sys.maxsize):
+                    with self.subTest(case=case, chunk=chunk, max_bytes=max_bytes):
+                        got = list(sm._tail_lines(path, chunk_size=chunk,
+                                                  max_bytes=max_bytes))
+                        self.assertEqual(got, self.expected(data, chunk, max_bytes))
 
 
 if __name__ == "__main__":

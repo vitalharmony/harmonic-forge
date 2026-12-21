@@ -151,8 +151,9 @@ def decide(payload: dict, state: dict, now: datetime | None = None) -> tuple[str
     # harmonic-forge#2040: no byte bound here, only the `_TAIL_RECORDS`
     # record bound origin/main had. "" allows in this hook, so a byte bound
     # that ended the read before the newest text would allow a Stop main
-    # blocked (pass-1 S1). The read is still at most 40 records, never more
-    # than main's whole-file read.
+    # blocked (pass-1 S1). The read is still at most 40 records, and
+    # `_tail_lines` is linear in the bytes it reads (pass 2), so it costs
+    # no more than main's whole-file read plus a constant.
     transcript = payload.get("transcript_path") or ""
     text = last_assistant_text(transcript or None, payload, max_bytes=sys.maxsize)
     if not text:

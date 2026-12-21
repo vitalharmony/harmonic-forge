@@ -62,24 +62,38 @@ def _tail_lines(path: str, chunk_size: int = 65536, max_bytes: int = 4 << 20):
 
     Moved here from `model_tier_gate.py` (harmonic-forge#656), which imports
     it back, so there is one bounded reader rather than two.
+
+    Linear in the bytes it reads (harmonic-forge#2040 pass 2): only each
+    new chunk is split, and a partial line's pieces are held in a list and
+    joined once, when the newline before it is found. Concatenating the
+    held bytes onto every chunk and re-splitting them made one long line
+    quadratic, which a `max_bytes=sys.maxsize` caller pays in full.
     """
     with open(path, "rb") as handle:
         handle.seek(0, os.SEEK_END)
         position = handle.tell()
-        remainder = b""
+        # The pieces of a line whose head is in a chunk we have not read
+        # yet, newest read first. Dropped, not yielded, if `max_bytes` ends
+        # the read before that head.
+        held: list[bytes] = []
         scanned = 0
         while position > 0 and scanned < max_bytes:
             read_size = min(chunk_size, position)
             position -= read_size
             scanned += read_size
             handle.seek(position)
-            block = handle.read(read_size) + remainder
-            parts = block.split(b"\n")
-            # parts[0] may be a partial line whose head is in a chunk we
-            # have not read yet -- hold it back until we have that chunk.
-            remainder = parts[0] if position > 0 else b""
-            tail = parts[1:] if position > 0 else parts
-            for line in reversed(tail):
+            chunk = handle.read(read_size)
+            if position > 0 and b"\n" not in chunk:
+                held.append(chunk)
+                continue
+            parts = chunk.split(b"\n")
+            if held:
+                parts[-1] += b"".join(reversed(held))
+                held = []
+            if position > 0:
+                held.append(parts[0])
+                parts = parts[1:]
+            for line in reversed(parts):
                 if line.strip():
                     yield line.decode("utf-8", "replace")
 
