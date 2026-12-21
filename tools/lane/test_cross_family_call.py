@@ -1896,6 +1896,47 @@ class LedgerTests(unittest.TestCase):
         self.assertIn("ledger not written", result.stderr)
         self.assertTrue((Path(self.tmp.name) / "out.jsonl").read_text().strip())
 
+    def _failing_ledger_script(self) -> Path:
+        """The script copied beside its real siblings, with an `xf_ledger.py` that
+        exits 3 and prints nothing, so only the script's own line can report it."""
+        lane = Path(self.tmp.name) / "fakeforge" / "lane"
+        lane.mkdir(parents=True)
+        script = lane / SCRIPT.name
+        script.write_text(SCRIPT.read_text())
+        for sibling in SCRIPT.parent.iterdir():
+            if sibling.name not in (SCRIPT.name, "xf_ledger.py", "__pycache__"):
+                (lane / sibling.name).symlink_to(sibling)
+        (lane / "xf_ledger.py").write_text("import sys\nsys.exit(3)\n")
+        return script
+
+    def _call_script(self, script: Path, **kwargs) -> subprocess.CompletedProcess:
+        env = dict(os.environ, PATH=f"{self.stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                   XF_LEDGER_ROOT=str(Path(self.tmp.name) / "ledger"),
+                   CROSS_FAMILY_VERIFY_MODEL="stub-model")
+        return subprocess.run(
+            ["bash", str(script), "--caller", "claude", "--families", "2", "--posture", "read-only",
+             "--brief", str(self.brief), "--cwd", str(self.cwd), "--issue", "F1756",
+             "--out", str(Path(self.tmp.name) / "out.jsonl")],
+            text=True, stdin=subprocess.DEVNULL, env=env, **kwargs)
+
+    def test_2071_a_failed_post_loop_ledger_write_is_reported_on_stderr(self):
+        """harmonic-forge#2071 AC1: the post-loop line reaches stderr, once."""
+        result = self._call_script(self._failing_ledger_script(), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.splitlines().count(
+            "cross_family_call: ledger not written (exit 3)"), 1, result.stderr)
+        out = (Path(self.tmp.name) / "out.jsonl").read_text()
+        self.assertEqual(json.loads(out.splitlines()[0])["status"], "ok")
+
+    def test_2071_with_stderr_closed_the_call_still_succeeds(self):
+        """harmonic-forge#2071 AC2: a closed stderr never fails the call. Passes on
+        the unfixed form too: it guards the change, it does not catch the bug."""
+        result = self._call_script(self._failing_ledger_script(), stdout=subprocess.PIPE,
+                                   preexec_fn=lambda: os.close(2))
+        self.assertEqual(result.returncode, 0)
+        out = (Path(self.tmp.name) / "out.jsonl").read_text()
+        self.assertEqual(json.loads(out.splitlines()[0])["status"], "ok")
+
 
 class ClaudeExtractorByTypeTests(unittest.TestCase):
     """harmonic-forge#857 sticky-wicket PATCH: Claude's report is the LAST
