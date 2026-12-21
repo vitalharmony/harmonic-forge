@@ -188,6 +188,54 @@ class SimpleCommandsTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 simple_commands(text)
 
+    def test_tilde_words_mark_only_unquoted_unescaped_tildes(self):
+        # harmonic-forge#1919: shlex strips quotes, so only the raw text proves
+        # which words bash tilde-expands.
+        (item,) = simple_commands("""echo '~/a' "~/b" ~/c \\~/d x~/e ~ ~'/f' ~"/g" ~\\/h ~/i"j\"""")
+        self.assertEqual(item.argv, ["echo", "~/a", "~/b", "~/c", "~/d", "x~/e", "~", "~/f", "~/g", "~/h",
+                                     "~/ij"])
+        self.assertEqual(item.tilde_words, (3, 6, 10))
+
+    def test_tilde_words_mark_an_unquoted_tilde_user_name(self):
+        # harmonic-forge#1919 sticky-wicket PATCH: bash expands `~name` too;
+        # `~+`, `~-` and `~N` stay unmarked, so the gate refuses them.
+        (item,) = simple_commands("""echo ~root ~root/x '~root' ~ro"o"t ~root"/x" \\~root ~+ ~- ~1""")
+        self.assertEqual(item.argv, ["echo", "~root", "~root/x", "~root", "~root", "~root/x", "~root", "~+", "~-",
+                                     "~1"])
+        self.assertEqual(item.tilde_words, (1, 2))
+
+    def test_tilde_words_after_a_whitespace_run(self):
+        # harmonic-forge#1919 pass 2: shlex consumes one delimiter itself, so
+        # only a run of two or more makes `_raw_start` skip whitespace.
+        (item,) = simple_commands("echo  ~/a\t\t~/b \t ~/c  '~/d'")
+        self.assertEqual(item.argv, ["echo", "~/a", "~/b", "~/c", "~/d"])
+        self.assertEqual(item.tilde_words, (1, 2, 3))
+
+    def test_a_lone_tilde_at_the_end_or_before_an_operator_is_marked(self):
+        # harmonic-forge#1919 pass 2: the end-of-text and operator branches.
+        for text in ("cd ~", "cd ~;", "cd ~|cat", "(cd ~)", "cd ~ && ls"):
+            with self.subTest(text=text):
+                first = next(i for i in simple_commands(text) if hasattr(i, "argv"))
+                self.assertEqual((first.argv, first.tilde_words), (["cd", "~"], (1,)))
+
+    def test_tilde_words_index_the_raw_argv_alongside_fd_candidates(self):
+        # harmonic-forge#1919 pass 2: both are indices into the raw argv.
+        (item,) = simple_commands("python3 t.py 2>/dev/null --body ~/n")
+        self.assertEqual(item.argv, ["python3", "t.py", "2", "--body", "~/n"])
+        self.assertEqual((item.fd_candidates, item.tilde_words), ((2,), (4,)))
+
+    def test_tilde_words_after_an_operator(self):
+        self.assertEqual(simple_commands("a;~/x")[1].tilde_words, (0,))
+        for text in ("a|'~/x'", "a|\\~/x"):
+            with self.subTest(text=text):
+                second = simple_commands(text)[1]
+                self.assertEqual((second.argv, second.tilde_words), (["~/x"], ()))
+
+    def test_tilde_words_count_from_after_stripped_reserved_words(self):
+        first = simple_commands("if python3 t.py --body ~/n; then :; fi")[0]
+        self.assertEqual(first.argv, ["python3", "t.py", "--body", "~/n"])
+        self.assertEqual(first.tilde_words, (3,))
+
     def test_substitution_bodies(self):
         self.assertEqual(substitution_bodies("a$(b $(c))d"), ["b $(c)"])
         self.assertEqual(substitution_bodies("`x y`z$(w)"), ["x y", "w"])

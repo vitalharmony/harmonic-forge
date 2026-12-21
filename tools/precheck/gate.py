@@ -116,10 +116,21 @@ def _mise_call(argv: list[str]) -> _Call | None:
 
 
 def _normalize(argv: list[str]) -> list[str]:
-    argv = shell_parse.strip_invocation_prefix(list(argv), unwrap_shells=False)
-    # The shell expands a leading `~` before the tool sees it; so does the gate,
-    # or the two would fingerprint different argv.
-    return [os.path.expanduser(t) if t == "~" or t.startswith("~/") else t for t in argv]
+    # Only the invocation-prefix strip. Tilde expansion needs the raw quoting,
+    # so it happens in `item_argv`, before this (harmonic-forge#1919).
+    return shell_parse.strip_invocation_prefix(list(argv), unwrap_shells=False)
+
+
+def item_argv(item: shell_parse.SimpleCommand) -> list[str]:
+    """The argv the gate reads for one simple command (harmonic-forge#1919).
+    The shell expands an unquoted leading `~` before the tool sees it, so the
+    gate expands exactly the words `shell_parse` proved unquoted
+    (`tilde_words`); a quoted `'~/x'` reaches the tool as `~/x` and stays.
+    Then descriptor words are dropped (`fd_candidates`), then `_normalize`."""
+    tilde = set(item.tilde_words)
+    drop = set(item.fd_candidates)
+    expanded = [os.path.expanduser(w) if i in tilde else w for i, w in enumerate(item.argv)]
+    return _normalize([w for i, w in enumerate(expanded) if i not in drop])
 
 
 def _direct_call(argv: list[str]) -> "_Call | None":
@@ -180,9 +191,7 @@ def _calls_in(command: str, depth: int = 0) -> tuple[list[_Call], list[list[str]
     for item in items:
         if not isinstance(item, shell_parse.SimpleCommand) or not item.argv:
             continue
-        drop = set(item.fd_candidates)
-        dropped = [w for i, w in enumerate(item.argv) if i not in drop]
-        found, rest, ok = _detect(_normalize(dropped), depth)
+        found, rest, ok = _detect(item_argv(item), depth)
         if not ok:
             return calls + found, others + rest, False
         calls += found
@@ -321,10 +330,13 @@ def _decide_call(call: _Call, sid: str, cwd: str, deadline: float, *, store: boo
     return refusal_text(call, mode, fp, rid)
 
 
-def _cd_target(argv: list[str], cwd: str) -> str | None:
+def _cd_target(item: shell_parse.SimpleCommand, cwd: str) -> str | None:
+    argv = list(item.argv)
     if argv[:1] != ["cd"] or len(argv) != 2 or "$" in argv[1]:
         return None
-    return str(Path(cwd) / Path(argv[1]).expanduser())
+    # harmonic-forge#1919: only an unquoted `~` is the home directory.
+    target = os.path.expanduser(argv[1]) if 1 in item.tilde_words else argv[1]
+    return str(Path(cwd) / target)
 
 
 def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
@@ -349,7 +361,7 @@ def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
         current = cwd
         for item in shell_parse.simple_commands(command):
             if isinstance(item, shell_parse.SimpleCommand):
-                target = _cd_target(list(item.argv), current)
+                target = _cd_target(item, current)
                 if target:
                     current = target
         where = current if len(calls) == 1 else cwd
@@ -412,7 +424,7 @@ def check_command(command: str, sid: str, cwd: str) -> list[dict]:
         return out
     for item in items:
         if isinstance(item, shell_parse.SimpleCommand):
-            target = _cd_target(list(item.argv), current)
+            target = _cd_target(item, current)
             if target:
                 current = target
     where = current if len(calls) == 1 else cwd

@@ -554,7 +554,17 @@ class CheckForm(GateCase):
                     mock.patch.object(gate, "check_command", side_effect=fault):
                 code, objects = self.check(FORCE_CMD)
                 self.assertEqual((code, objects), (2, [{"decision": "error", "reason": "fault"}]))
-        code, objects = self.check("cd ~no-such-user-1772 && " + FORCE_CMD)
+        # harmonic-forge#1919: only a marked `~/` word is expanded, so the
+        # fault comes from the expansion of a marked `cd ~/x` raising.
+        real = os.path.expanduser
+
+        def expand(path):
+            if path == "~/x":
+                raise RuntimeError("no home")
+            return real(path)
+
+        with mock.patch.object(gate.os.path, "expanduser", side_effect=expand):
+            code, objects = self.check("cd ~/x && " + FORCE_CMD)
         self.assertEqual(code, 2)
         self.assertIn({"decision": "error", "reason": "fault"}, objects)
 
@@ -628,6 +638,93 @@ class CommentDryRun(GateCase):
         done = subprocess.run([sys.executable, str(FORGE / "tools" / "registry" / "effects.py"), "validate"],
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class TildeQuoting(GateCase):
+    """harmonic-forge#1919: the gate expands only a tilde the shell expands, so
+    its fingerprint matches the argv the tool receives."""
+
+    BASE = "python3 tools/gh/post_comment.py --repo vitalharmony/harmonic-forge --issue 1 --body "
+
+    def argv(self, command: str) -> list[str]:
+        calls, _others, ok = gate._calls_in(command)
+        self.assertTrue(ok)
+        self.assertEqual(len(calls), 1)
+        return calls[0].argv
+
+    def test_a_quoted_tilde_argument_is_gated_verbatim(self) -> None:
+        # AC1
+        for word in ("'~/notes'", '"~/notes"'):
+            with self.subTest(word=word):
+                self.assertEqual(self.argv(self.BASE + word)[-2:], ["--body", "~/notes"])
+
+    def test_an_unquoted_tilde_argument_is_expanded(self) -> None:
+        # AC2
+        self.assertEqual(self.argv(self.BASE + "~/notes")[-2:], ["--body", os.path.expanduser("~/notes")])
+
+    def test_a_receipt_for_the_quoted_argv_meets_the_gate(self) -> None:
+        # AC1: the tool receives `~/notes` for the quoted form and records that.
+        import post_comment  # noqa: PLC0415
+        CommentDryRun._tool_main(self, post_comment, ["--repo", "vitalharmony/harmonic-forge", "--issue", "1",
+                                                      "--body", "~/notes", "--dry-run"], {"MISE_TASK_NAME": ""})
+        for word in ("'~/notes'", '"~/notes"'):
+            with self.subTest(word=word):
+                self.assertIsNone(self.decide(self.BASE + word))
+        self.assertIsNotNone(self.decide(self.BASE + "~/notes"))
+
+    def test_cd_binds_home_only_for_an_unquoted_tilde(self) -> None:
+        cwd = str(self.repo)
+        quoted = shell_parse.simple_commands("cd '~/w'")[0]
+        self.assertEqual(gate._cd_target(quoted, cwd), str(Path(cwd) / "~" / "w"))
+        bare = shell_parse.simple_commands("cd ~/w")[0]
+        self.assertEqual(gate._cd_target(bare, cwd), str(Path.home() / "w"))
+
+    def test_an_unquoted_tilde_after_a_whitespace_run_is_expanded(self) -> None:
+        # AC2, pass 2: shlex consumes one delimiter, so only a run makes
+        # `_raw_start` skip whitespace.
+        expected = ["--body", os.path.expanduser("~/notes")]
+        for gap in ("  ", "   ", "\t\t", " \t "):
+            with self.subTest(gap=repr(gap)):
+                self.assertEqual(self.argv(self.BASE.rstrip(" ") + gap + "~/notes")[-2:], expected)
+
+    def test_a_tilde_after_a_dropped_or_stripped_word_is_expanded(self) -> None:
+        # AC2, pass 2: `tilde_words` indexes the raw argv, so it is applied
+        # before the descriptor drop and before the invocation-prefix strip.
+        tool = ["python3", "tools/gh/post_comment.py", "--body", os.path.expanduser("~/notes")]
+        for command in ("python3 tools/gh/post_comment.py 2>/dev/null --body ~/notes",
+                        "python3 tools/gh/post_comment.py 2>/dev/null 1>/dev/null --body ~/notes",
+                        "env FOO=1 python3 tools/gh/post_comment.py --body ~/notes",
+                        "nohup python3 tools/gh/post_comment.py --body ~/notes"):
+            with self.subTest(command=command):
+                (item,) = shell_parse.simple_commands(command)
+                self.assertEqual(gate.item_argv(item), tool)
+                self.assertEqual(self.argv(command)[-2:], tool[-2:])
+
+    def test_cd_lone_tilde_at_the_end_or_before_an_operator_binds_home(self) -> None:
+        # AC2, pass 2: `cd ~` binds $HOME, never `<cwd>/~`.
+        cwd = str(self.repo)
+        for text in ("cd ~", "cd ~;", "cd ~ && ls", "cd ~|cat", "(cd ~)"):
+            with self.subTest(text=text):
+                item = next(i for i in shell_parse.simple_commands(text) if hasattr(i, "argv"))
+                self.assertEqual(gate._cd_target(item, cwd), str(Path.home()))
+        self.assertEqual(self.argv(self.BASE + "~")[-2:], ["--body", os.path.expanduser("~")])
+
+    def test_cd_tilde_user_binds_that_users_home_only_unquoted(self) -> None:
+        # Sticky-wicket PATCH: `cd ~user/w` is expanded as bash does it.
+        import getpass  # noqa: PLC0415
+        cwd = str(self.repo)
+        user = getpass.getuser()
+        bare = shell_parse.simple_commands(f"cd ~{user}/w")[0]
+        self.assertEqual(gate._cd_target(bare, cwd), os.path.expanduser(f"~{user}/w"))
+        self.assertNotEqual(gate._cd_target(bare, cwd), str(Path(cwd) / f"~{user}" / "w"))
+        quoted = shell_parse.simple_commands("cd '~root/w'")[0]
+        self.assertEqual(gate._cd_target(quoted, cwd), str(Path(cwd) / "~root" / "w"))
+
+    def test_cd_unknown_tilde_user_binds_the_cwd_path(self) -> None:
+        # bash leaves an unknown `~name` literal; expanduser does too.
+        cwd = str(self.repo)
+        item = shell_parse.simple_commands("cd ~nosuchuser1772/w")[0]
+        self.assertEqual(gate._cd_target(item, cwd), str(Path(cwd) / "~nosuchuser1772" / "w"))
 
 
 class HarnessLayer(unittest.TestCase):
