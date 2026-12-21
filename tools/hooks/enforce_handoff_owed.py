@@ -111,7 +111,7 @@ def decide(payload: dict) -> tuple[str, str]:
     # block: unlike block_batch_stop's, this obligation is clearable within
     # the turn, and stop_hook_active still guarantees the session can end.
     transcript = payload.get("transcript_path") or ""
-    if transcript and asks_a_question(last_assistant_text(Path(transcript))):
+    if asks_a_question(last_assistant_text(transcript or None, payload)):
         return "allow", ""
     plural = "issue" if len(owed) == 1 else "issues"
     listing = "\n".join(_describe(e) for e in owed)

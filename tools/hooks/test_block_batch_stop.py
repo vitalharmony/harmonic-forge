@@ -14,6 +14,7 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -439,6 +440,44 @@ class SessionScopeTests(unittest.TestCase):
             "## DECISIONS NEEDED\n1. Merge F1052 now? I recommend yes."),
             "session_id": "session-A"}
         self.assertEqual(bbs.decide(payload, state, NOW)[0], "allow")
+
+
+class PayloadOnLagTests(unittest.TestCase):
+    """harmonic-forge#2040: `decide` passes the payload, so a lagging
+    transcript's stale question (harmonic-forge#1983) does not let the turn end."""
+
+    def test_a_stale_transcript_question_does_not_allow_over_the_payload(self) -> None:
+        payload = {"transcript_path": _jsonl(QUESTION),
+                   "last_assistant_message": "F502 merged."}
+        self.assertEqual(bbs.decide(payload, {"F502": entry()}, NOW)[0], "block")
+
+    def test_text_behind_more_than_4_mib_still_blocks(self) -> None:
+        """Pass-1 S1: the newest text sits behind over 4 MiB of tool results
+        in fewer than 40 records. origin/main read it and blocked; a 4 MiB
+        byte bound would read "" and allow."""
+        result = json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "content": "y" * (1 << 20)}]}})
+        path = _jsonl(_record({"type": "text", "text": "F502 merged."}),
+                      *[result] * 5, WAKEUP)
+        self.addCleanup(Path(path).unlink)
+        payload = {"transcript_path": path, "last_assistant_message": "·"}
+        self.assertEqual(bbs.decide(payload, {"F502": entry()}, NOW)[0], "block")
+
+    def test_one_large_record_still_blocks_inside_the_timeout(self) -> None:
+        """Pass 2: one 48 MiB record read with no byte bound. The reader was
+        quadratic in one line's length, so the 10 s hook timeout killed it
+        and the Stop was allowed. Linear, it blocks well inside 2 s."""
+        result = json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "content": "y" * (48 << 20)}]}})
+        path = _jsonl(_record({"type": "text", "text": "F502 merged."}),
+                      result, DOT)
+        self.addCleanup(Path(path).unlink)
+        payload = {"transcript_path": path, "last_assistant_message": "·"}
+        started = time.monotonic()
+        verdict = bbs.decide(payload, {"F502": entry()}, NOW)[0]
+        elapsed = time.monotonic() - started
+        self.assertEqual(verdict, "block")
+        self.assertLess(elapsed, 2.0)
 
 
 if __name__ == "__main__":
