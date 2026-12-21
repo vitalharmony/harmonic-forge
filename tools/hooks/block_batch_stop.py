@@ -149,7 +149,7 @@ def decide(payload: dict, state: dict, now: datetime | None = None) -> tuple[str
     # the question escape hatch can never fire, so the block would stand for
     # the full TTL. Unreadable means unknown, and unknown allows.
     transcript = payload.get("transcript_path") or ""
-    text = last_assistant_text(Path(transcript)) if transcript else ""
+    text = last_assistant_text(transcript or None, payload)
     if not text:
         return "allow", ""
     if asks_a_question(text):

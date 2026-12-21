@@ -1325,5 +1325,19 @@ class LaterRead(unittest.TestCase):
         self.assertLess(hold.LATER_TIMEOUT + hold.GH_TIMEOUT, 10)
 
 
+class PayloadOnLag(Base):
+    """harmonic-forge#2040: `stop_decide` passes the payload, so a lagging
+    transcript's stale question (harmonic-forge#1983) does not let the turn end."""
+
+    def test_a_stale_transcript_question_does_not_allow_over_the_payload(self):
+        self.entry(1, "F2040 — implementing", status="in_progress")
+        transcript = self.tmp / "lag.jsonl"
+        transcript.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Should I merge F1418 now?"}]}}) + "\n", encoding="utf-8")
+        payload = self.stop(transcript_path=str(transcript),
+                            last_assistant_message="F502 merged.")
+        self.assertEqual(hold.stop_decide(payload)[0], "block")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -472,7 +472,7 @@ def stop_decide(payload: dict) -> tuple[str, str]:
     if not found and not active and not owed_now:
         return "allow", ""
     transcript = payload.get("transcript_path") or ""
-    if transcript and asks_a_question(last_assistant_text(Path(transcript))):
+    if asks_a_question(last_assistant_text(transcript or None, payload)):
         return "allow", ""
     # harmonic-forge#1445 pass 1 (sticky-wicket PATCH): one block names every
     # reason. A stop chain gets one block (stop_hook_active lets the next Stop

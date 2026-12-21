@@ -13,9 +13,13 @@ import json
 import re
 from pathlib import Path
 
+from session_model import _tail_lines
+
 #: How many trailing transcript records to scan for the last assistant message.
 #: The last turn's text is within a few records of the end; reading the whole
 #: file on every Stop would make the hook's cost grow with session length.
+#: harmonic-forge#2040: it caps the records read through `_tail_lines`, which
+#: itself caps the bytes read at 4 MiB.
 _TAIL_RECORDS = 40
 
 #: Question-shaped signals in the final message. Generous on purpose -- see the
@@ -108,9 +112,19 @@ def _decisions_section_has_content(text: str) -> bool:
 NOOP_TICK_MARKER = "·"
 
 
-def last_assistant_text(transcript: Path) -> str:
-    """The text of the newest assistant record in the transcript's tail that
-    has any, or "" when none does or the file is unreadable.
+def last_assistant_text(transcript: Path | str | None,
+                        payload: dict | None = None) -> str:
+    """The turn's final assistant text, or "" when none is found or the
+    transcript is unreadable.
+
+    harmonic-forge#2040, following harmonic-forge#1983: the Stop payload's
+    `last_assistant_message` is taken first, when it is a non-empty string
+    other than `NOOP_TICK_MARKER`, without opening the transcript (which can
+    lag it). Otherwise the text of the newest assistant record in the
+    transcript's tail that has any. The tail is read through
+    `session_model._tail_lines`, at most `_TAIL_RECORDS` records and 4 MiB,
+    so a long session's transcript no longer outruns the Stop hooks' 10 s
+    timeout. Sidechain records (`isSidechain: true`) are skipped.
 
     harmonic-forge#1418: a record whose text, stripped, is exactly
     `NOOP_TICK_MARKER` counts as having no text, so the lookup continues past
@@ -122,28 +136,35 @@ def last_assistant_text(transcript: Path) -> str:
     tool_result records already do. A long run of ticks can push older text
     out of the window either way.
     """
+    final = (payload or {}).get("last_assistant_message")
+    if (isinstance(final, str) and final.strip()
+            and final.strip() != NOOP_TICK_MARKER):
+        return final
+    if not transcript:
+        return ""
     try:
-        lines = transcript.read_text(encoding="utf-8", errors="replace").splitlines()
+        for count, line in enumerate(_tail_lines(str(transcript))):
+            if count >= _TAIL_RECORDS:
+                break
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if record.get("type") != "assistant" or record.get("isSidechain"):
+                continue
+            content = (record.get("message") or {}).get("content")
+            if isinstance(content, str):
+                if content.strip() == NOOP_TICK_MARKER:
+                    continue
+                return content
+            if isinstance(content, list):
+                parts = [b.get("text", "") for b in content
+                         if isinstance(b, dict) and b.get("type") == "text"]
+                text = "\n".join(parts)
+                if any(parts) and text.strip() != NOOP_TICK_MARKER:
+                    return text
     except OSError:
         return ""
-    for line in reversed(lines[-_TAIL_RECORDS:]):
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if record.get("type") != "assistant":
-            continue
-        content = (record.get("message") or {}).get("content")
-        if isinstance(content, str):
-            if content.strip() == NOOP_TICK_MARKER:
-                continue
-            return content
-        if isinstance(content, list):
-            parts = [b.get("text", "") for b in content
-                     if isinstance(b, dict) and b.get("type") == "text"]
-            text = "\n".join(parts)
-            if any(parts) and text.strip() != NOOP_TICK_MARKER:
-                return text
     return ""
 
 

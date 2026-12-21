@@ -702,5 +702,20 @@ class ParkedHandoffRouteText(_TempStore):
         self.assertIn("Route 2 below does not apply", reason)
 
 
+class F2040PayloadOnLag(_TempStore):
+    """harmonic-forge#2040: `decide` passes the payload, so a lagging
+    transcript's stale question (harmonic-forge#1983) does not let the turn end."""
+
+    def test_a_stale_transcript_question_does_not_allow_over_the_payload(self):
+        handoff_owed.record(REPO, 2040, "u", key="s-lag")
+        path = Path(self._tmp.name) / "lag.jsonl"
+        path.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Should I merge F1418 now?"}]}}) + "\n",
+            encoding="utf-8")
+        verdict, _ = hook.decide({"session_id": "s-lag", "transcript_path": str(path),
+                                  "last_assistant_message": "F502 merged."})
+        self.assertEqual(verdict, "block")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -441,5 +441,15 @@ class SessionScopeTests(unittest.TestCase):
         self.assertEqual(bbs.decide(payload, state, NOW)[0], "allow")
 
 
+class PayloadOnLagTests(unittest.TestCase):
+    """harmonic-forge#2040: `decide` passes the payload, so a lagging
+    transcript's stale question (harmonic-forge#1983) does not let the turn end."""
+
+    def test_a_stale_transcript_question_does_not_allow_over_the_payload(self) -> None:
+        payload = {"transcript_path": _jsonl(QUESTION),
+                   "last_assistant_message": "F502 merged."}
+        self.assertEqual(bbs.decide(payload, {"F502": entry()}, NOW)[0], "block")
+
+
 if __name__ == "__main__":
     unittest.main()
