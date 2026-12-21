@@ -135,7 +135,10 @@ now_ms() {
 # with `json_escape`, which is defined below this point in the script.
 process_error_line() {
   local error=null
-  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')\""
+  # harmonic-forge#2069 pass 1 finding 6: a tab, CR or newline in the reason
+  # (a brief path carries one through) is escaped too, so the line stays JSON.
+  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
+    -e 's/\t/\\t/g' -e 's/\r/\\r/g' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')\""
   printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s,"error":%s}\n' \
     "${duration_ms:-null}" "${binding_json:-null}" "$error"
 }
@@ -144,7 +147,7 @@ write_process_error() {
   [ -n "$out" ] || return 0
   mkdir -p "$(dirname "$out")" 2>/dev/null || return 0
   local tmp
-  tmp="$(mktemp "${out}.tmp.XXXXXX")" || return 0
+  tmp="$(mktemp "${out}.tmp.XXXXXX" 2>/dev/null)" || return 0
   process_error_line "${1:-}" >"$tmp"
   mv -f "$tmp" "$out"
 }
@@ -158,27 +161,43 @@ write_process_error() {
 # `--out`. `script_dir` is not set yet here, so the path is resolved locally.
 abort_preflight() {
   echo "cross_family_call: $1" >&2
-  local tmp="" ledger_dir="" ledger_rc=0
+  local tmp="" ledger_dir="" ledger_rc=0 lbrief="$brief" envelope
+  # Pass 1 finding 1: only a readable regular file is handed to the ledger as
+  # the brief; anything else (a FIFO, a device, a missing path) is filed as a
+  # zero-byte brief read from /dev/null, which never blocks.
+  { [ -f "$lbrief" ] && [ -r "$lbrief" ]; } 2>/dev/null || lbrief=/dev/null
   if [ -n "$out" ]; then
     { mkdir -p "$(dirname "$out")" && tmp="$(mktemp "${out}.tmp.XXXXXX")"; } 2>/dev/null || tmp=""
   else
     tmp="$(mktemp 2>/dev/null)" || tmp=""
   fi
-  if [ -z "$tmp" ]; then
-    write_process_error "$1"
-    exit 2
-  fi
-  process_error_line "$1" >"$tmp" 2>/dev/null || :
   ledger_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || ledger_dir=""
-  if command -v timeout >/dev/null 2>&1; then
-    timeout -s KILL 5 python3 "$ledger_dir/xf_ledger.py" record --envelope "$tmp" \
-      --brief "$brief" --issue "$issue" >/dev/null </dev/null || ledger_rc=$?
+  # Pass 1 finding 4: `--opt=value`, so a value starting with `-` is a value.
+  # Finding 2: TERM at the bound (KILL one second later), so timeout reports
+  # 124 itself and bash prints no job-status line for a killed child.
+  local -a record=(python3 "$ledger_dir/xf_ledger.py" record --envelope=ENVELOPE
+                   "--brief=$lbrief" "--issue=$issue")
+  if [ -n "$tmp" ]; then
+    process_error_line "$1" >"$tmp" 2>/dev/null || :
+    envelope="$tmp"
   else
-    python3 "$ledger_dir/xf_ledger.py" record --envelope "$tmp" \
-      --brief "$brief" --issue "$issue" >/dev/null </dev/null || ledger_rc=$?
+    # Pass 1 finding 3: no temp file could be made, so the envelope reaches
+    # the ledger on stdin instead of being skipped.
+    envelope=/dev/stdin
+  fi
+  record[3]="--envelope=$envelope"
+  if command -v timeout >/dev/null 2>&1; then
+    record=(timeout -k 1 5 "${record[@]}")
+  fi
+  if [ -n "$tmp" ]; then
+    "${record[@]}" >/dev/null </dev/null || ledger_rc=$?
+  else
+    process_error_line "$1" | "${record[@]}" >/dev/null || ledger_rc=$?
   fi
   [ "$ledger_rc" -eq 0 ] || echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2 2>/dev/null || :
-  if [ -n "$out" ]; then
+  if [ -z "$tmp" ]; then
+    write_process_error "$1"
+  elif [ -n "$out" ]; then
     mv -f "$tmp" "$out" 2>/dev/null || rm -f "$tmp"
   else
     rm -f "$tmp"
@@ -726,7 +745,7 @@ preserve_dir="${CROSS_FAMILY_PRESERVE_DIR:-${TMPDIR:-/tmp}}"
 # outlive the run. A trapped INT/TERM is forwarded to the running reviewer's
 # whole process tree (bash would otherwise defer the trap until that foreground
 # child returns, minutes on a real call), then exits through the EXIT trap.
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d 2>/dev/null)" || abort_preflight "cannot create the scratch directory"
 keep_scratch=""
 reviewer_pid=""
 kill_tree() {
@@ -741,7 +760,7 @@ on_signal() {
 trap '[ -n "$keep_scratch" ] || rm -rf "$scratch"' EXIT
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
-result_tmp="$(mktemp -p "$scratch")"
+result_tmp="$(mktemp -p "$scratch" 2>/dev/null)" || abort_preflight "cannot create the result file"
 # harmonic-forge#1756 post-verdict finding 5: every family reads, and the
 # ledger files, one snapshot of the brief taken now, so a brief changed or
 # removed while a reviewer runs cannot be filed as what it read. Rerun findings

@@ -1926,6 +1926,173 @@ class PreflightAbortLedger2069(unittest.TestCase):
                     self.assertIsNone(ledger.blocking_read("F2064", "0" * 40, diff, lambda r: "finding"))
 
 
+class PreflightAbortLedgerPass1(PreflightAbortLedger2069):
+    """harmonic-forge#2069 preclose pass 1 survivors
+    (issuecomment-7929969436): every refusal still files one entry, promptly,
+    with only the reason line and at most one ledger-not-written line."""
+
+    def fake_lane(self, ledger_src: str | None = None) -> Path:
+        """The script copied beside its real siblings, with `xf_ledger.py`
+        replaced by `ledger_src` when given."""
+        fake_lane = Path(self.tmp.name) / "fakeforge" / "lane"
+        fake_lane.mkdir(parents=True)
+        script = fake_lane / SCRIPT.name
+        script.write_text(SCRIPT.read_text())
+        for sibling in SCRIPT.parent.iterdir():
+            if sibling.name in (SCRIPT.name, "__pycache__"):
+                continue
+            if sibling.name == "xf_ledger.py" and ledger_src is not None:
+                (fake_lane / sibling.name).write_text(ledger_src)
+            else:
+                (fake_lane / sibling.name).symlink_to(sibling)
+        return script
+
+    def run_script(self, script: Path, *extra: str, env_extra: dict | None = None,
+                   path: str | None = None) -> subprocess.CompletedProcess:
+        argv = ["bash", str(script), "--caller", "bogus", "--families", "2", "--posture",
+                "verify", "--cwd", self.REPO, *extra]
+        env = dict(os.environ, PATH=path or self.path, XF_LEDGER_ROOT=str(self.root),
+                   **(env_extra or {}))
+        return subprocess.run(argv, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, env=env, timeout=60)
+
+    def test_finding1_a_fifo_brief_is_filed_at_once_with_a_zero_byte_brief(self) -> None:
+        fifo = Path(self.tmp.name) / "brief.fifo"
+        os.mkfifo(fifo)
+        start = time.monotonic()
+        result = self.run_abort(caller="claude", brief=str(fifo))
+        self.assertLess(time.monotonic() - start, 3.0, "the abort does not wait on the brief")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr.splitlines(),
+                         ["cross_family_call: --brief PATH must name an existing, readable, "
+                          "non-empty file"])
+        entry = self.only_entry("vitalharmony__harmonic-forge__2064")
+        self.assertEqual(entry.read_bytes(), self.out.read_bytes())
+        self.assertEqual(entry.with_suffix(".brief").read_bytes(), b"")
+
+    def test_finding1_a_mode_000_brief_is_filed_with_a_zero_byte_brief(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root reads a mode-000 file")
+        locked = Path(self.tmp.name) / "locked.md"
+        locked.write_text("secret\n")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o600)
+        result = self.run_abort(caller="claude", brief=str(locked))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        entry = self.only_entry("vitalharmony__harmonic-forge__2064")
+        self.assertEqual(entry.with_suffix(".brief").read_bytes(), b"")
+
+    def test_finding2_a_ledger_hung_past_its_bound_adds_one_line_and_ends(self) -> None:
+        script = self.fake_lane("import time\ntime.sleep(60)\n")
+        start = time.monotonic()
+        result = self.run_script(script, "--brief", str(self.brief), "--issue", "F2064",
+                                 "--out", str(self.out))
+        self.assertLess(time.monotonic() - start, 15.0, "the bound holds")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        lines = result.stderr.splitlines()
+        self.assertEqual(lines[0], "cross_family_call: --caller must be claude or codex")
+        self.assertEqual(len(lines), 2, lines)
+        self.assertRegex(lines[1], r"^cross_family_call: ledger not written \(exit \d+\)$")
+        self.assertEqual(json.loads(self.out.read_bytes())["status"], "process-error")
+
+    def test_finding2_with_no_timeout_on_path_the_ledger_is_still_written(self) -> None:
+        bare = Path(self.tmp.name) / "bare-bin"
+        bare.mkdir()
+        for folder in self.path.split(os.pathsep):
+            if not os.path.isdir(folder):
+                continue
+            for name in os.listdir(folder):
+                target = bare / name
+                if name != "timeout" and not os.path.lexists(target):
+                    target.symlink_to(Path(folder) / name)
+        result = self.run_abort()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.out.unlink()
+        shutil.rmtree(self.root)
+        result = self.run_script(SCRIPT, "--brief", str(self.brief), "--issue", "F2064",
+                                 "--out", str(self.out), path=str(bare))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes(),
+                         self.out.read_bytes())
+
+    def test_finding3_an_unwritable_out_still_files_the_entry(self) -> None:
+        locked = Path(self.tmp.name) / "ro"
+        locked.mkdir()
+        locked.chmod(0o555)
+        self.addCleanup(locked.chmod, 0o755)
+        result = self.run_script(SCRIPT, "--brief", str(self.brief), "--issue", "F2064",
+                                 "--out", str(locked / "env.json"))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr.splitlines(),
+                         ["cross_family_call: --caller must be claude or codex"])
+        record = json.loads(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes())
+        self.assertEqual(record["status"], "process-error")
+
+    def test_finding3_an_unusable_tmpdir_files_the_entry_and_leaks_nothing(self) -> None:
+        for caller in ("bogus", "claude"):
+            with self.subTest(caller=caller):
+                shutil.rmtree(self.root, ignore_errors=True)
+                argv = ["bash", str(SCRIPT), "--caller", caller, "--families", "2", "--posture",
+                        "verify", "--cwd", self.REPO, "--brief", str(self.brief),
+                        "--issue", "F2064"]
+                env = dict(os.environ, PATH=self.path, XF_LEDGER_ROOT=str(self.root),
+                           TMPDIR=str(Path(self.tmp.name) / "no-such-tmp"),
+                           CROSS_FAMILY_VERIFY_MODEL="stub-model")
+                result = subprocess.run(argv, capture_output=True, text=True,
+                                        stdin=subprocess.DEVNULL, env=env, timeout=60)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                self.only_entry("vitalharmony__harmonic-forge__2064")
+
+    def test_finding4_a_brief_or_issue_starting_with_a_dash_is_a_value(self) -> None:
+        dash_brief = Path(self.tmp.name) / "-b.md"
+        dash_brief.write_text("a cold brief\n")
+        result = subprocess.run(
+            ["bash", str(SCRIPT), "--caller", "bogus", "--families", "2", "--posture", "verify",
+             "--cwd", self.REPO, "--brief", "-b.md", "--issue", "F2064", "--out", str(self.out)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=self.tmp.name,
+            env=dict(os.environ, PATH=self.path, XF_LEDGER_ROOT=str(self.root)), timeout=60)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr.splitlines(),
+                         ["cross_family_call: --caller must be claude or codex"])
+        self.assertEqual(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes(),
+                         self.out.read_bytes())
+
+    def test_finding5_a_failed_write_leaves_the_whole_out_envelope_unchanged(self) -> None:
+        self.run_abort()
+        good = json.loads(self.out.read_bytes())
+        self.out.unlink()
+        script = self.fake_lane("import sys\nsys.exit(3)\n")
+        self.run_script(script, "--brief", str(self.brief), "--issue", "F2064",
+                        "--out", str(self.out))
+        bad = json.loads(self.out.read_bytes())
+        self.assertIsInstance(bad["binding"], dict)
+        self.assertEqual(sorted(bad), sorted(good))
+        self.assertEqual(sorted(bad["binding"]), sorted(good["binding"]))
+        for key in ("status", "exit_code", "error"):
+            self.assertEqual(bad[key], good[key])
+
+    def test_finding5_with_no_out_no_temp_file_is_left_in_tmpdir(self) -> None:
+        tmpdir = Path(self.tmp.name) / "own-tmp"
+        tmpdir.mkdir()
+        result = self.run_script(SCRIPT, "--brief", str(self.brief), "--issue", "F2064",
+                                 env_extra={"TMPDIR": str(tmpdir)})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(list(tmpdir.iterdir()), [])
+
+    def test_finding6_a_newline_tab_or_cr_in_the_reason_keeps_the_envelope_json(self) -> None:
+        # The reasons that carry a brief path (`cannot snapshot --brief <path>`)
+        # need a failing `cp`, so the script's own process_error_line is run.
+        reason = 'cannot snapshot --brief /x/a\nb\tc\rd "q" \\e'
+        probe = ('eval "$(sed -n \'/^process_error_line() {/,/^}/p\' "$1")"; '
+                 'binding_json=null; process_error_line "$2"')
+        result = subprocess.run(["bash", "-c", probe, "_", str(SCRIPT), reason],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        self.assertEqual(json.loads(result.stdout)["error"], reason)
+
+
 def _xf_ledger():
     """The real xf_ledger module, imported from this lane folder."""
     if str(SCRIPT.parent) not in sys.path:
