@@ -104,7 +104,15 @@ seen.
 
 Known residual (sticky-wicket PATCH, issuecomment-6841112555): wrapper value flags
 are a fixed list (`_VALUE_FLAGS`). An unlisted value-taking wrapper flag makes its
-value read as the program, so that command's gate is not seen (fails open).
+value read as the program, so that command's gate is not seen (fails open). On
+the write side it no longer lets a gh merge through: the write is held via
+`merge_target` (harmonic-forge#2063).
+
+Known residual (harmonic-forge#2063, extending harmonic-forge#1622's ruled
+residual): after a gate, a non-git/non-mise command that `gh_segment` calls
+unprovable is held and named `gh pr merge`: any bounded gh word (path basenames
+such as `tools/gh` included) and any dynamic command word (`"$PY" x.py`),
+including a second gate such as `pytest tools/gh`.
 
 The decision goes to stderr (harmonic-forge#1291's decision log is not on main).
 """
@@ -463,14 +471,18 @@ def write_of(argv: list[str]) -> Optional[str]:
     if program == "git":
         verb = _subcommand(argv, "git", _GIT_VALUE_FLAGS, 1)
         return f"git {verb[0]}" if verb and verb[0] in ("commit", "push") else None
-    if program == "gh":
+    if program not in ("git", "mise"):
         # harmonic-forge#1622: the merge kind comes from gh_argv_adapters, so a REST
         # `PUT …/merge`, and any call it cannot prove is not a merge, is a write.
+        # harmonic-forge#2063: asked of every program but git and mise, so gh behind a
+        # runner this hook does not know (`setsid`, `xargs`, `sudo -g staff`) is held;
+        # a segment with no gh word gets None and falls through.
         try:
             target = gh_argv_adapters.merge_target(argv)
         except Exception:  # noqa: BLE001 - fail closed: an unloadable flag table is a write
             return "gh pr merge"
-        return "gh pr merge" if target is not None else None
+        if target is not None:
+            return "gh pr merge"
     if program == "mise":
         # As gate_of does (preclose pass 2, survivor 5): `mise exec -- <cmd>` runs <cmd>.
         rest = _after_mise_exec(argv)

@@ -1099,5 +1099,51 @@ class MergeKindThroughAdapters1622(unittest.TestCase):
             self.assertIsNotNone(hook.decide(cmd))
 
 
+class RunnerMergeHeld2063(unittest.TestCase):
+    """harmonic-forge#2063: a gh merge behind a runner this hook does not know, or
+    behind a known runner with an unlisted value flag, is held to gate-then-write."""
+
+    GATE = "mise run check"
+    REST = "gh api -X PUT repos/o/r/pulls/5/merge"
+    CLI = "gh pr merge 5 -R o/r"
+    PROBLEM = (
+        f"setsid {REST}",
+        f"flock /tmp/l {CLI}",
+        f"sudo -g staff {CLI}",
+        f"echo 5 | xargs {REST}",
+        f"ionice -c 3 {CLI}",
+        f"watch -n 5 {REST}",
+        f"find . -maxdepth 0 -exec {CLI} ';'",
+        f"parallel {REST} ::: 1",
+        f"env -S '{CLI}'",
+        f"script -qc '{REST}' /dev/null",
+    )
+
+    def test_ac1_each_problem_command_is_held(self):
+        for tail in self.PROBLEM:
+            with self.subTest(tail=tail):
+                cmd = f"{self.GATE} && {tail}"
+                self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+                message = hook.decide(cmd)
+                self.assertIsNotNone(message)
+                self.assertIn(self.GATE, message)
+                self.assertIn("gh pr merge", message)
+
+    def test_ac1_both_cli_and_rest_forms_are_covered(self):
+        self.assertTrue(any(self.CLI in tail for tail in self.PROBLEM))
+        self.assertTrue(any(self.REST in tail for tail in self.PROBLEM))
+
+    def test_ac2_a_non_merge_behind_the_same_runners_is_allowed(self):
+        for tail in ("setsid ls", "flock /tmp/l ls", "xargs echo"):
+            with self.subTest(tail=tail):
+                cmd = f"{self.GATE} && {tail}"
+                self.assertEqual(hook.find(cmd), (self.GATE, None))
+                self.assertIsNone(hook.decide(cmd))
+
+    def test_residual_a_dynamic_command_word_after_a_gate_is_held(self):
+        """Pinned accepted residual: narrowing it must fail this test."""
+        self.assertIsNotNone(hook.decide(f'{self.GATE} && "$PY" x.py'))
+
+
 if __name__ == "__main__":
     unittest.main()
