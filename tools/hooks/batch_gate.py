@@ -83,13 +83,6 @@ ASK_REFUSED = ("Overlay read refused in a grant-writing hook (harmonic-forge#166
 
 CODEX_NOTE = (" (Codex does not prompt on a hook's ask, harmonic-forge#2017: the operator "
               "runs this command.)")
-#: harmonic-forge#2017 pass 1: BATCH is named only where a grant lets the call
-#: through, a `gh pr merge` no live grant covers (`batch_auth._diagnose`'s
-#: no-grant and unlinked states, or an expired grant). A close, a protected
-#: GraphQL mutation, an unprovable command and an overlay ask are the operator's.
-CODEX_NOTE_BATCH = CODEX_NOTE[:-2] + ", or BATCHes it.)"
-BATCH_CURES = ("[BATCH] No live authorization has a merge target at all.",
-               " is not linked to any authorization.", " WAS authorized but EXPIRED ")
 
 
 def _codex() -> bool:
@@ -176,8 +169,7 @@ def _gate(unarmable: _Unarmable | None) -> None:
     decision, reason = result
     if decision == "ask" and _codex():
         # harmonic-forge#2017: refused before the mint block, so no ticket exists.
-        _emit("deny", reason + (CODEX_NOTE_BATCH if any(cure in reason for cure in BATCH_CURES)
-                                else CODEX_NOTE))
+        _emit("deny", reason + CODEX_NOTE)
         return
     if decision in ("allow", "ask"):
         unmintable = _unmintable(command)
