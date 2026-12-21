@@ -24,11 +24,12 @@ shell at all.
   ` --dry-run` (only on a line without `&&`).
 - **Runnable (AC2).** A line whose first token, after `os.path.expanduser`,
   is a file with no execute bit is refused whatever was probed.
-- **Directive lines (harmonic-forge#1639).** A FORCE, PARK, SCAN, UI or
-  `close` line in the `operator-commands` block needs no probe when, as
+- **Directive lines (harmonic-forge#1639, #1651).** A FORCE, PARK, SCAN, UI,
+  BATCH (with or without IMC) or lane-trigger (Plan, Implement, Fix, Spec,
+  AE, close) line in the `operator-commands` block needs no probe when, as
   written (unstripped), it passes `shape_problem`, is one `&&` part, and the
   prompt hook's own parse accepts it (`directive_problem`, below: the
-  authorizers' dry runs, or the close trigger). Any other such line is a
+  authorizers' dry runs, or the trigger regex). Any other such line is a
   shell line like any other; its refusal says it goes in its own
   `operator-directive` block and quotes the prompt hook's refusal.
 - **A FORCE line needs its probe (harmonic-forge#1974).** A FORCE line the
@@ -61,8 +62,9 @@ before the early returns, so a turn without YOUR NEXT ACTIONS is checked. A
 not scanned.
 
 **Directive blocks (harmonic-forge#1639, sticky-wicket REFORGE, operator D71).**
-A FORCE, PARK, SCAN, UI or `close` line is typed into the prompt, never run
-in a shell, so it goes in its own fenced block whose info string is
+A FORCE, PARK, SCAN, UI, BATCH (with or without IMC, harmonic-forge#1651) or
+lane-trigger line is typed into the prompt, never run in a shell, so it goes
+in its own fenced block whose info string is
 `operator-directive`: opened at column 0 with four or more backticks, the
 bare info string, exactly one body line (counted with `str.splitlines()`)
 starting at column 0, and a closing fence at column 0. Any number of these
@@ -70,14 +72,19 @@ blocks may appear, one directive each. Every line that declares the block
 (`^[ \t]*`{3,}[ \t]*operator-directive`, at any indent or backtick count)
 must open a well-formed one, or the stop is blocked. The body is validated by
 running the prompt hook's own authorizers (`expand_lane_shorthand.authorize_
-force/park/scan/ui`) with `dry_run=True`, the body as the prompt, the Stop
-payload's `session_id` and this process's `LANE`: exactly one of them must
-answer, and its answer must be a would-grant. The authorizers are called
-directly, never the prompt hook's `main()`, so nothing is fetched, posted or
-recorded. A body no authorizer answers must be a `close` line as the prompt
-hook's own close trigger (`_ATTRIB_TRIGGER_RE`) parses it: `close`, the
-trigger's whitespace, a key `tasklist_owed.KEY_RE` matches, written nonzero
-with no leading zero, and nothing after it (`close_problem`). These blocks
+force/park/scan/ui`) with `dry_run=True`, plus the BATCH-line entry
+(`_batch_line`: `authorize_batch` and `authorize_imc` with `dry_run=True`,
+their own receipts relayed, every IMC key recordable), the body as the prompt, the Stop payload's `session_id` and this
+process's `LANE`: exactly one of them must answer, and its answer must be a
+would-grant. The authorizers are called directly, never the prompt hook's
+`main()`, so nothing is fetched, posted or recorded; the IMC dry run stops
+before its label read, so a key whose issue lacks `tooling-exception` passes
+here and is refused by the prompt hook when typed. A body no authorizer
+answers must be a lane trigger as the prompt hook's own trigger regex
+(`_ATTRIB_TRIGGER_RE`) parses it: one of Plan, Implement, Fix, Spec, AE or
+close (`Blueprint` refused by name), the trigger's whitespace, a key
+`tasklist_owed.KEY_RE` matches, written nonzero with no leading zero, and
+nothing after it (`trigger_problem`). These blocks
 are validated in every main-thread assistant text record of the turn
 (`turn_texts`, not only the last), with or without YOUR NEXT ACTIONS, and in
 a question turn too. An error while checking them, `SystemExit` included,
@@ -159,15 +166,31 @@ _ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _DIRECTIVE_DECLARED_RE = re.compile(r"^[ \t]*`{3,}[ \t]*operator-directive")
 #: The one well-formed opener: column 0, four or more backticks, the bare info string.
 _DIRECTIVE_OPEN_RE = re.compile(r"^(?P<fence>`{4,})operator-directive[ \t]*$")
-DIRECTIVE_KINDS = "FORCE, PARK, SCAN, UI or `close <KEY>`"
-_DIRECTIVE_WORDS = ("force", "park", "scan", "ui", "close")
-_DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/close line needs no probe here only when the "
-                   "prompt hook accepts it as written, otherwise it goes in its own "
-                   "`operator-directive` block")
+DIRECTIVE_KINDS = ("FORCE, PARK, SCAN, UI, BATCH (with or without IMC) or a lane trigger "
+                   "(`Plan`, `Implement`, `Fix`, `Spec`, `AE` or `close` + `<KEY>`)")
+#: harmonic-forge#1651: the operator->lane trigger vocabulary (rules/lane-shorthand.md
+#: "Operator -> lane triggers"), spelled as the operator types it.
+TRIGGER_WORDS = ("Plan", "Implement", "Fix", "Spec", "AE", "close")
+_DIRECTIVE_WORDS = ("force", "park", "scan", "ui", "batch", "imc",
+                    *(w.lower() for w in TRIGGER_WORDS))
+#: harmonic-forge#1651 epoch-2 sticky-wicket: a directive word as the leading
+#: word in any case, punctuation after it included (`BATCH: F1639`), but not a
+#: word followed by whitespace or the end of the line, never by punctuation:
+#: `BATCH=F1639 printf hi` and `BATCH:tools/report F1639` are shell lines
+#: (post-verdict checks 1 and 2; R-0381 deleted the colon allowance). A
+#: punctuated directive in the commands block fails closed, as a shell line.
+_DIRECTIVE_WORD_RE = re.compile(
+    rf"\s*(?:{'|'.join(_DIRECTIVE_WORDS)})(?=\s|$)", re.IGNORECASE)
+_DIRECTIVE_HINT = ("; a FORCE/PARK/SCAN/UI/BATCH/IMC or lane-trigger line needs no probe here "
+                   "only when the prompt hook accepts it as written, otherwise it goes in its "
+                   "own `operator-directive` block")
 #: harmonic-forge#1904: commands a `!` line cannot run, since it has no TTY.
 PROMPTERS = ("sudo", "passwd", "su", "read")
-CLOSE_REFUSAL = ("a close line is exactly `close <KEY>`: lowercase `close`, the key, "
-                 "nothing after it")
+#: harmonic-forge#1651 pass 1: `batch`/`imc` as the leading word in any case,
+#: punctuation after it included (`IMC: F1639` is still IMC's to refuse).
+#: Inside an operator-directive block only, so it stays wide (`IMC-F1639` still
+#: draws IMC's own refusal); it never exempts a commands-block line.
+_BATCH_OR_IMC_RE = re.compile(r"\s*(?:batch|imc)\b", re.IGNORECASE)
 
 
 def blocks(text: str) -> list[str]:
@@ -269,27 +292,37 @@ def not_runnable(line: str) -> bool:
     return False
 
 
-def close_problem(line: str) -> str | None:
-    """The `close` directive's whole-line check (harmonic-forge#1639): its only
-    home, since `close` has no prompt authorizer. The line is parsed by the
-    prompt hook's own close trigger (`_ATTRIB_TRIGGER_RE`), never a second
+def trigger_problem(line: str) -> str | None:
+    """A lane trigger's whole-line check (harmonic-forge#1639 for `close`,
+    generalized by harmonic-forge#1651 to the six trigger words): its only
+    home, since no trigger has a prompt authorizer. The line is parsed by the
+    prompt hook's own trigger regex (`_ATTRIB_TRIGGER_RE`), never a second
     grammar (post-verdict finding 2: `close  F1639` parses there). None when
-    the trigger reads `close <KEY>` and nothing follows the key, else the
-    refusal."""
+    the trigger reads `<word> <KEY>` for a word in `TRIGGER_WORDS` and nothing
+    follows the key, else the refusal. `Blueprint` matches the regex but is not
+    in rules/lane-shorthand.md's vocabulary, so it is refused by name."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tasklist_owed  # noqa: PLC0415
     from expand_lane_shorthand import _ATTRIB_TRIGGER_RE  # noqa: PLC0415
 
+    first = line.split(None, 1)[0] if line.split() else ""
+    if first.lower() == "blueprint":
+        return ("`Blueprint` is not an operator->lane trigger; the vocabulary is Plan, "
+                "Implement, Fix, Spec, AE and close (rules/lane-shorthand.md)")
+    word = {w.lower(): w for w in TRIGGER_WORDS}.get(first.lower(), first)
+    refusal = (f"a {word} line is exactly `{word} <KEY>`: `{word}` as rules/lane-shorthand.md "
+               "spells it, one key, nothing after it")
     trigger = _ATTRIB_TRIGGER_RE.match(line)
-    if trigger is None or trigger.group(1) != "close" or line[trigger.end():].strip():
-        return CLOSE_REFUSAL
+    if trigger is None or trigger.group(1) not in TRIGGER_WORDS \
+            or line[trigger.end():].strip():
+        return refusal
     # The key is one the task list writes (`KEY_RE`), nonzero with no leading
     # zero (PARK's rule; epoch pass 1, survivor 2).
     key = trigger.group(2) + trigger.group(3)
     number = trigger.group(3)
     if not tasklist_owed.KEY_RE.fullmatch(key) or number != str(int(number)) \
             or int(number) == 0:
-        return CLOSE_REFUSAL
+        return refusal
     return None
 
 
@@ -328,30 +361,63 @@ def directive_blocks(text: str) -> tuple[list[str], list[str]]:
     return bodies, problems
 
 
+def _batch_line(body: str, session_id: str | None, lane: str | None) -> "DryRun | None":
+    """harmonic-forge#1651 (reforge, issuecomment-7892492957): the BATCH line
+    (with or without IMC) as the prompt hook reads it, read-only. It runs the
+    prompt hook's own two dry runs, `authorize_batch(dry_run=True)` (stops
+    before `top_up`) and `authorize_imc(dry_run=True)` (stops before the label
+    read and the write), and relays their receipts, never text of its own.
+
+    The IMC answer counts only when the BATCH dry run answered or the body's
+    first word is `batch`/`imc` in any case, so a FORCE reason mentioning IMC
+    never draws one. No answer is None (the dispatch's generic refusal). A
+    refusal from either is relayed, BATCH first. IMC's `ok` means "any key
+    would record"; its `refused` holds the per-key refusals of a partial line,
+    relayed verbatim, since every IMC key must record."""
+    from expand_lane_shorthand import (  # noqa: PLC0415
+        DryRun, authorize_batch, authorize_imc)
+    batch = authorize_batch(body, session_id=session_id, dry_run=True)
+    imc = authorize_imc(body, session_id, lane, dry_run=True) \
+        if batch is not None or _BATCH_OR_IMC_RE.match(body) else None
+    answers = [a for a in (batch, imc) if a is not None]
+    if not answers:
+        return None
+    refusals = [a.receipt for a in answers if a.ok is not True]
+    if refusals:
+        return DryRun(False, " ".join(refusals))
+    if imc is not None and imc.refused:
+        return DryRun(False, " ".join(imc.refused))
+    return DryRun(True, " ".join(a.receipt for a in answers))
+
+
 def _authorizers():
-    """The prompt hook's four authorizers, as dry runs. Import errors raise;
-    the caller refuses every directive block (fail closed)."""
+    """The prompt hook's authorizers, as dry runs: FORCE, PARK, SCAN, UI and
+    the BATCH line (harmonic-forge#1651). Import errors raise; the caller
+    refuses every directive block (fail closed)."""
     from expand_lane_shorthand import (  # noqa: PLC0415
         authorize_force, authorize_park, authorize_scan, authorize_ui)
     return (lambda b, sid, lane: authorize_force(b, sid, lane, dry_run=True),
             lambda b, sid, lane: authorize_park(b, sid, lane, dry_run=True),
             lambda b, sid, lane: authorize_scan(b, sid, dry_run=True),
-            lambda b, sid, lane: authorize_ui(b, sid, lane, dry_run=True))
+            lambda b, sid, lane: authorize_ui(b, sid, lane, dry_run=True),
+            _batch_line)
 
 
 def directive_problem(body: str, session_id: str | None, lane: str | None,
                       authorizers) -> str | None:
     """Why the prompt hook would not honor `body`, or None. Exactly one
     authorizer may answer, and its answer must be a would-grant; a body none
-    answers must pass `close_problem`."""
+    answers whose first word is a trigger word (or `Blueprint`) must pass
+    `trigger_problem`."""
     answers = [run(body, session_id, lane) for run in authorizers]
     answers = [a for a in answers if a is not None]
     if len(answers) > 1:
         return "it reads as more than one directive; one directive per block"
     if answers:
         return None if answers[0].ok is True else answers[0].receipt
-    if body.split(None, 1)[0].lower() == "close":
-        return close_problem(body)
+    first = body.split(None, 1)[0].lower()
+    if first in {w.lower() for w in TRIGGER_WORDS} | {"blueprint"}:
+        return trigger_problem(body)
     return f"an `operator-directive` block holds only a {DIRECTIVE_KINDS} line"
 
 
@@ -622,13 +688,14 @@ def _with_repeats(verdict: str, reason: str, repeats: list[str]) -> tuple[str, s
 def _directive_block(problems: list[str]) -> tuple[str, str]:
     return "block", ("An `operator-directive` block would not be honored as typed "
                      "(harmonic-forge#1639):\n" + "\n".join(problems) + "\n\nEach FORCE, PARK, "
-                     "SCAN, UI or `close` line goes alone in its own block, opened at column 0 "
+                     "SCAN, UI, BATCH (with or without IMC) or lane-trigger (Plan, Implement, "
+                     "Fix, Spec, AE, close) line goes alone in its own block, opened at column 0 "
                      "with four backticks and `operator-directive`, and is checked by the prompt "
-                     "hook's own authorizers as a dry run.")
+                     "hook's own parsers as a dry run.")
 
 
 def _hint(line: str) -> str:
-    return _DIRECTIVE_HINT if line.split(None, 1)[0].lower() in _DIRECTIVE_WORDS else ""
+    return _DIRECTIVE_HINT if _DIRECTIVE_WORD_RE.match(line) else ""
 
 
 def turn_texts(transcript: str) -> list[str]:
@@ -712,8 +779,7 @@ class _Directives:
         """None when the prompt hook would honor `raw` as typed; its refusal
         text when it would not; False when `raw` is no directive candidate or
         the authorizers cannot load."""
-        words = raw.split(None, 1)
-        if not words or words[0].lower() not in _DIRECTIVE_WORDS:
+        if not _DIRECTIVE_WORD_RE.match(raw):
             return False
         if self._loaded is None:
             try:

@@ -295,8 +295,10 @@ class Main(unittest.TestCase):
 # harmonic-forge#1639 (sticky-wicket REFORGE, operator D71): directive blocks.
 
 sys.path.insert(0, str(HERE.parent / "gh"))
+import batch_auth  # noqa: E402
 import expand_lane_shorthand as shorthand  # noqa: E402
 import force_grant  # noqa: E402
+import imc_waiver  # noqa: E402
 import park_grant  # noqa: E402
 import scan_grant  # noqa: E402
 import ui_grant  # noqa: E402
@@ -359,10 +361,17 @@ class DirectiveStores(unittest.TestCase):
         """Fresh grant stores; returns their root."""
         root = Path(tempfile.mkdtemp(dir=self.tmp))
         for module, attr in ((force_grant, "FORCE_STATE_DIR"), (park_grant, "PARK_STATE_DIR"),
-                             (scan_grant, "SCAN_STATE_DIR"), (ui_grant, "UI_STATE_DIR")):
+                             (scan_grant, "SCAN_STATE_DIR"), (ui_grant, "UI_STATE_DIR"),
+                             (imc_waiver, "IMC_STATE_DIR")):
             patcher = mock.patch.object(module, attr, root / attr)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # harmonic-forge#1651: BATCH's store is fixed from the real HOME at import,
+        # the store tests once rewrote live grants in; it lives under `root` here.
+        patcher = mock.patch.object(batch_auth, "STATE_PATH",
+                                    root / "batch" / "batch-authorized.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.root = root
         return root
 
@@ -387,7 +396,14 @@ ALLOWED = ("FORCE F1166: both passes clean",
            "SCAN H open-issues: tune-up",
            "UI H2615: nav (the old one) goes away",
            "UI H2615 0123456789abcdef: merge it's fine",
+           "BATCH F1639",
+           "BATCH F1639,F1651",
+           "BATCH IMC F1639",
+           "BATCH F1639 IMC F1651",
+           "Plan H2615", "Implement H2615", "Fix H2615", "Spec H2615", "AE H2615",
            "close F1639")
+#: The grant-writing kinds DirectiveParity compares against a real write.
+GRANT_WORDS = ("FORCE", "PARK", "SCAN", "UI", "BATCH")
 
 
 class DirectiveBlocks(DirectiveStores):
@@ -456,7 +472,7 @@ class DirectiveBlocks(DirectiveStores):
                 self.assertEqual(self.files(), [])
 
     def test_close_is_the_whole_line_only(self):
-        """K6: `close`'s check lives in `close_problem`."""
+        """K6: `close`'s check lives in `trigger_problem`."""
         for line in ("close F1639 now", "close f1639", "Close F1639",
                      "close F1639 && rm -rf x", "close Z1", "close F0", "close F01639",
                      "close F1234567"):
@@ -471,12 +487,11 @@ class DirectiveBlocks(DirectiveStores):
         for line in ("close  F1639", "close\tF1639", "close F1639 "):
             with self.subTest(line=line):
                 self.assertIsNotNone(shorthand._ATTRIB_TRIGGER_RE.match(line))
-                self.assertIsNone(hook.close_problem(line))
+                self.assertIsNone(hook.trigger_problem(line))
                 self.assertEqual(self.decide(with_actions(directive(line))), ("allow", ""))
 
-    def test_other_lines_are_refused_naming_the_five_kinds(self):
-        for line in ("BATCH F1639", "BATCH F874 IMC F892", "Fix H2615", "AE H2615",
-                     "please merge it", "git status"):
+    def test_other_lines_are_refused_naming_the_kinds(self):
+        for line in ("please merge it", "git status", "Test H2615", "LGTM"):
             with self.subTest(line=line):
                 verdict, reason = self.decide(with_actions(directive(line)))
                 self.assertEqual(verdict, "block")
@@ -671,20 +686,35 @@ class DirectiveParity(DirectiveStores):
     real (dry_run=False) on fresh stores, writes a grant. The oracle is the
     write path, never the code under test."""
 
-    TABLE = ALLOWED[:-1] + (
+    TABLE = tuple(line for line in ALLOWED if line.split()[0] in GRANT_WORDS) + (
         "FORCE F9999: x", "FORCE F1166: \ud800", "FORCE F1166:", "FORCE F1166 rebase x: y",
         f"FORCE F1166 gate {'b' * 12}: x", "FORCE K12: x", "force F1166: x",
         "FORCE F1166 route abc: x", "PARK H1: Another Claude session sent a message: hi",
         "PARK H02621", "PARK Z5", "PARK H1 extra", "SCAN K open-issues: x",
-        "SCAN H everything: x", "UI H1 a b: x", "UI H1 zz: x", "UI P5: x", "UI H1:")
+        "SCAN H everything: x", "UI H1 a b: x", "UI H1 zz: x", "UI P5: x", "UI H1:",
+        # harmonic-forge#1651: BATCH and IMC rows.
+        "BATCH Z1", "batch F1639", "BATCH IMC", "IMC F1639", "BATCH IMC F1639 K5",
+        "BATCH F1639 imc F1651", "BATCH F1639 IMC Z1")
 
     def written(self, line: str) -> bool:
+        """Every grant the prompt hook would write for `line`. A BATCH line is
+        granted when its merge slots are written and every IMC key on it gets
+        its waiver record (the label read stubbed as `tooling-exception`)."""
         root = self.stores()
         shorthand.authorize_force(line, SESSION, "1")
         shorthand.authorize_park(line, SESSION, "1")
         shorthand.authorize_scan(line, SESSION)
         shorthand.authorize_ui(line, SESSION, "1")
-        return any(p.suffix == ".json" for p in self.files(root))
+        if any(p.suffix == ".json" for p in self.files(root)):
+            return True
+        shorthand.authorize_batch(line, session_id=SESSION)
+        if not batch_auth.STATE_PATH.exists():
+            return False
+        receipt = shorthand.authorize_imc(
+            line, SESSION, "1", label_reader=lambda repo, n: (["tooling-exception"], ""))
+        wanted = shorthand.imc_keys(line) or []
+        return "REFUSED" not in receipt and all(
+            imc_waiver.hook_record_path(k).exists() for k in wanted)
 
     def test_hook_allows_exactly_what_the_authorizer_grants(self):
         kinds_allowed = set()
@@ -697,7 +727,152 @@ class DirectiveParity(DirectiveStores):
                 self.assertEqual(allowed, granted)
                 if granted:
                     kinds_allowed.add(line.split()[0])
-        self.assertEqual(kinds_allowed, {"FORCE", "PARK", "SCAN", "UI"})
+        self.assertEqual(kinds_allowed, set(GRANT_WORDS))
+
+
+class BatchAndTriggerDirectives(DirectiveStores):
+    """harmonic-forge#1651 AC1-AC3: BATCH (with or without IMC) and the lane
+    triggers are directive lines, each checked by the prompt hook's own parse."""
+
+    def refused(self, line: str, fragment: str, lane: str = "1"):
+        with mock.patch.dict(os.environ, {"LANE": lane}):
+            verdict, reason = self.decide(with_actions(directive(line)))
+        self.assertEqual(verdict, "block", line)
+        self.assertIn(fragment, reason)
+        self.assertEqual(self.files(), [])
+
+    def test_batch_lines_are_allowed_and_write_nothing(self):
+        """AC1 (kill checks 1 and 9)."""
+        for line in ("BATCH F1639", "BATCH IMC F1639", "BATCH F1639 IMC F1651",
+                     "BATCH IMC F1639 H2615"):
+            with self.subTest(line=line):
+                self.assertEqual(self.decide(with_actions(directive(line))), ("allow", ""))
+                self.assertEqual(self.files(), [])
+
+    def test_the_imc_dry_run_binds_the_lane(self):
+        """AC2 (kill check 2): IMC records only in LANE=1; plain BATCH does not care."""
+        self.refused("BATCH IMC F1639", "LANE is '2'", lane="2")
+        with mock.patch.dict(os.environ, {"LANE": "2"}):
+            self.assertEqual(self.decide(with_actions(directive("BATCH F1639"))),
+                             ("allow", ""))
+
+    def test_a_line_no_batch_or_imc_authorizer_answers_gets_the_generic_refusal(self):
+        """Reforge: the prompt hook gives these no receipt, so the dispatch's own
+        refusal naming every kind is the answer."""
+        for line in ("BATCH Z1", "batch F1639", "Batch F1639", "BATCH"):
+            with self.subTest(line=line):
+                self.refused(line, hook.DIRECTIVE_KINDS)
+
+    def test_imc_without_batch_is_imcs_own_refusal(self):
+        """AC2 (reforge kill check 3; pass-1 survivor S2)."""
+        for line in ("IMC F1639", "BATCH IMC Z1", "BATCH IMC"):
+            with self.subTest(line=line):
+                self.refused(line, "IMC needs BATCH first")
+
+    def test_a_provenance_refusal_is_batchs_own_receipt(self):
+        """AC2 (reforge kill check 2; pass-1 survivor S1)."""
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}):
+            verdict, reason = self.decide(with_actions(directive("BATCH F1639")))
+        self.assertEqual(verdict, "block")
+        self.assertIn("BATCH REFUSED for F1639", reason)
+        self.assertIn("CLAUDE_CODE_ENTRYPOINT", reason)
+
+    def test_an_unreadable_projects_toml_is_batchs_own_receipt(self):
+        """AC2 (reforge kill check 5b)."""
+        with mock.patch.object(batch_auth, "REPO_PREFIXES", {}):
+            self.refused("BATCH F1639", "projects.toml could not be read")
+
+    def test_every_imc_key_must_be_recordable(self):
+        """AC2/AC3 (reforge kill checks 5, 5a): IMC's own per-key receipt, verbatim."""
+        with mock.patch.dict(os.environ, {"LANE": "1"}):
+            verdict, reason = self.decide(with_actions(directive("BATCH IMC F1639 K5")))
+        self.assertEqual(verdict, "block")
+        self.assertIn("IMC REFUSED for K5", reason)
+        self.assertIn("cross-account", reason)
+        self.assertNotIn("written", reason)  # a dry run never claims a write
+        self.assertEqual(self.files(), [])
+        answer = shorthand.authorize_imc("BATCH IMC F1639 K5", SESSION, "1", dry_run=True)
+        self.assertTrue(answer.receipt.startswith(
+            "IMC: would check labels and record F1639"), answer.receipt)
+        self.assertNotIn("written", answer.receipt)
+        self.assertEqual(len(answer.refused), 1)
+        self.assertIn(answer.refused[0], answer.receipt)
+        # The Stop hook relays that note verbatim, never a rewrite of it.
+        self.assertIn(answer.refused[0], reason)
+        self.refused("BATCH F1639 imc F1651", "`imc` must be uppercase IMC")
+
+    def test_a_force_reason_mentioning_imc_draws_no_imc_answer(self):
+        """Reforge kill check 4: the `batch`/`imc` first-word guard."""
+        self.assertEqual(self.decide(with_actions(directive("FORCE F1166: IMC stop ruled"))),
+                         ("allow", ""))
+
+    def test_authorize_batch_dry_run_writes_nothing(self):
+        """AC1 (reforge kill check 1): the dry run stops before `top_up`."""
+        answer = shorthand.authorize_batch("BATCH F1639", session_id=SESSION, dry_run=True)
+        self.assertIs(answer.ok, True)
+        self.assertIn("would authorize F1639", answer.receipt)
+        self.assertIsNone(shorthand.authorize_batch("no batch here", dry_run=True))
+        self.assertEqual(self.files(), [])
+
+    def test_trigger_lines_are_the_whole_line_only(self):
+        """AC3 (kill checks 6, 7, 8)."""
+        table = {
+            "Fix H1 now": "a Fix line is exactly `Fix <KEY>`",
+            "AE H1 please": "a AE line is exactly `AE <KEY>`",
+            "Fix H0": "a Fix line is exactly", "Fix H01": "a Fix line is exactly",
+            "fix H1": "a Fix line is exactly", "PLAN H1": "a Plan line is exactly",
+            "Spec Z1": "a Spec line is exactly", "Implement": "a Implement line is exactly",
+            "Blueprint F1": "`Blueprint` is not an operator->lane trigger",
+        }
+        for line, fragment in table.items():
+            with self.subTest(line=line):
+                self.refused(line, fragment)
+
+    def test_a_batch_line_in_operator_commands_needs_no_probe(self):
+        """Kill check 10: the `_DIRECTIVE_WORDS` exemption covers the new kinds."""
+        lines = ["BATCH F1639", "BATCH IMC F1639",
+                 *(f"{word} H2615" for word in hook.TRIGGER_WORDS)]
+        self.assertEqual(len(lines), 8)  # every trigger word, never a sample
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertEqual(self.decide(with_actions(commands=line)), ("allow", ""))
+        for line, fragment in (("BATCH Z1", hook.DIRECTIVE_KINDS),
+                               ("IMC F1639", "IMC needs BATCH first")):
+            with self.subTest(line=line):
+                verdict, reason = self.decide(with_actions(commands=line))
+                self.assertEqual(verdict, "block")
+                self.assertIn(fragment, reason)
+                self.assertIn("own `operator-directive` block", reason)
+
+    def test_punctuation_after_imc_is_still_imcs_refusal(self):
+        """Pass 1 survivor 4: `IMC: F1639` gets IMC's own receipt, as typed."""
+        self.refused("IMC: F1639", "IMC needs BATCH first")
+
+    def test_a_mixed_case_batch_keyword_still_draws_imcs_receipt(self):
+        """Epoch-2 pass 2 survivor 2: the keyword guard folds case."""
+        for line in ("batch F1639 IMC F1651", "Batch IMC F1651", "IMC-F1639"):
+            with self.subTest(line=line):
+                self.refused(line, "IMC needs BATCH first on the same line")
+
+    def test_a_punctuated_keyword_in_operator_commands_is_a_shell_line(self):
+        """Post-verdict checks 1 and 2 (R-0381 deletion): only whitespace or the
+        line end after a directive word exempts a commands-block line, so every
+        punctuated spelling fails closed as an unprobed shell line."""
+        for shell in ("BATCH: F1639", "IMC: F1639", "BATCH:tools/report F1639",
+                      "fix-perms.sh", "BATCH=F1639 printf hello", "imc.py F1639", "close_all"):
+            with self.subTest(shell=shell):
+                self.assertIs(hook._DIRECTIVE_WORD_RE.match(shell), None)
+                verdict, reason = self.decide(with_actions(commands=shell))
+                self.assertEqual(verdict, "block")
+
+    def test_the_imc_label_read_is_skipped_by_design(self):
+        """Pins the residual pass 2 named: the dry run stops before the label read,
+        so a key whose issue lacks `tooling-exception` passes here (the prompt hook
+        still refuses it when typed)."""
+        with mock.patch.object(shorthand, "read_issue_labels",
+                               side_effect=AssertionError("label read in a dry run")):
+            self.assertEqual(self.decide(with_actions(directive("BATCH IMC F1639"))),
+                             ("allow", ""))
 
 
 class DirectiveLinesInCommands(DirectiveStores):
