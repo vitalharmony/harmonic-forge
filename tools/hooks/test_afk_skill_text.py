@@ -35,6 +35,20 @@ class SkillText(unittest.TestCase):
         self.assertIn('"Do not invoke" above refers only to the Skill tool, which toggles nothing',
                       belt)
 
+    def test_afk_skill_names_archive_as_complete_record(self):
+        # harmonic-forge#2016, operator Q34: the drained archive is the complete-command record.
+        text = (ROOT / "skills" / "afk" / "SKILL.md").read_text(encoding="utf-8")
+        section = text.split("## What afk does while it is on", 1)[1].split("\n## ", 1)[0]
+        flat = " ".join(section.split())
+        # The statements themselves, not their words, so contradictory text fails.
+        for statement in (
+                "queued once per asking hook, up to three lines, each naming its `gate`",
+                "The approval prompt truncates a long command on the iOS app and in the "
+                "VS Code extension",
+                "the drained archive (`drained-<UTC ts>.jsonl`) holds every queued command "
+                "complete, byte for byte, and is the record to read before approving a re-run"):
+            self.assertIn(statement, flat)
+
     def test_toggle_skills_reply_with_the_state_only(self):
         # harmonic-forge#1347: the reply names the hook's state, never what the skill does not do.
         for name in ("afk", "auto-ae"):

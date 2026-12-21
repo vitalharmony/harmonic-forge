@@ -35,7 +35,8 @@ inside a longer prompt, from a tool result or from a file changes nothing.
   `additionalContext`. Any internal error writes nothing.
 
 While afk is on, `afk_defer.py` turns every `ask` from `batch_auth.decide()`
-into a deny plus one queue line.
+into a deny plus one queue line, and turns the four hooks' unreadable-command
+asks (harmonic-forge#2016) the same way.
 """
 from __future__ import annotations
 
@@ -518,6 +519,9 @@ def _read_archive(archive: Path | None) -> tuple[list[Line], str | None]:
                 text = (f"{n}. time: {entry.get('ts') or 'unknown'}; "
                         f"cwd: {json.dumps(entry.get('cwd'))}; "
                         f"command: {json.dumps(entry.get('command'))}")
+                gate = entry.get("gate")
+                if isinstance(gate, str) and gate:
+                    text += f"; gate: {gate}"
             else:
                 text = f"{n}. unparseable queue line: {json.dumps(line)}"
             entries.append(Line(text, "queue", (n, lineno)))

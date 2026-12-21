@@ -104,6 +104,11 @@ never models the shell environment: a call whose argv names no repo, in a comman
 naming GH_REPO or GH_HOST anywhere, is undecided; setting either without naming
 it (BASH_ENV, `source`, `eval`, `cd`) behaves as on main (harmonic-forge#1577).
 Its audience is the honest-but-careless agent.
+A command it cannot tokenize asks when its raw text, quotes and backslashes
+deleted, names a close, merge, GraphQL call or `--input` body, including inside
+a `bash|sh|zsh -c` payload, and is deferred under afk (harmonic-forge#2016). A
+`dash`/`ksh -c` payload, an alias or an expansion stays silent here; the strict
+gh shim is their backstop.
 """
 from __future__ import annotations
 
@@ -124,7 +129,16 @@ from hook_identity import (  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gh_argv_adapters as A  # noqa: E402
-from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
+from gh_argv_adapters import UNREADABLE_GH_TRIGGER  # noqa: E402
+from shell_parse import command_segments, raw_trigger_ask, strict_segments, strip_invocation_prefix  # noqa: E402
+
+#: harmonic-forge#2016: an unreadable command whose raw text, quotes and
+#: backslashes deleted, names a close, merge, GraphQL call or `--input` body asks.
+UNREADABLE_ASK = (
+    "This hook could not read this command (shell_parse raised), and the command runs "
+    "gh, so it cannot check whether it closes or merges, or check the "
+    "'tooling-exception' / 'preclose-inspected' labels (harmonic-forge#2016). Approve only "
+    "if no Tooling Exception issue is closed or merged by it; otherwise retype it so it parses.")
 
 #: harmonic-forge#1433 (sticky-wicket PATCH, issuecomment-7002145817): the
 #: exemption is a closed-world allowlist of exact close shapes, never a search
@@ -327,7 +341,9 @@ def find_gated_targets(command: str) -> list[tuple[str | None, str, str]] | None
 
 
 def find_gated_targets_exempt(command: str,
-                              raw: str | None = None) -> list[tuple[str | None, str, str, bool]] | None:
+                              raw: str | None = None, *,
+                              unreadable: list[str] | None = None,
+                              ) -> list[tuple[str | None, str, str, bool]] | None:
     """`find_gated_targets`, each target carrying its own exempt bit: True
     only for an issue close in an exact not-planned / duplicate shape
     (`_canonical_not_planned_close`). harmonic-forge#1433: never one bit per command.
@@ -342,18 +358,25 @@ def find_gated_targets_exempt(command: str,
 
     `raw` is the hook's whole command text, which a `bash -c` payload's
     recursion carries down unchanged: the leading-repo-flag read is decided on
-    the whole command, never on the payload alone (harmonic-forge#1605)."""
+    the whole command, never on the payload alone (harmonic-forge#1605).
+
+    `unreadable`, when given, receives `UNREADABLE_ASK` if the command (or a
+    `bash -c` payload in it) cannot be tokenized and the whole raw text names
+    a gated action; the return is still None (harmonic-forge#2016)."""
     whole = command if raw is None else raw
     try:
         segments = strict_segments(command)
     except ValueError:
+        asked = raw_trigger_ask(whole, UNREADABLE_GH_TRIGGER, UNREADABLE_ASK)
+        if asked and unreadable is not None:
+            unreadable.append(asked)
         return None
 
     targets: list[tuple[str | None, str, str, bool]] = []
     for raw_tokens in segments:
         payload = _shell_payload(raw_tokens)
         if payload is not None:
-            nested_targets = find_gated_targets_exempt(payload, raw=whole)
+            nested_targets = find_gated_targets_exempt(payload, raw=whole, unreadable=unreadable)
             # An unreadable payload skips its own segment, never the targets
             # already read: None and [] both allow (harmonic-forge#1898 S1).
             if nested_targets is None:
@@ -1318,6 +1341,18 @@ def decide_targets(targets, cwd: str | None, heads_for, *, strict_repo: bool = F
     return None
 
 
+def _emit_unreadable(data: dict, reason: str) -> None:
+    """The parse-failure ask, deferred under afk (harmonic-forge#2016)."""
+    try:
+        import afk_defer  # noqa: PLC0415
+        out = afk_defer.ask_or_defer(data, "block_missing_preclose_inspection", reason)
+    except Exception:  # noqa: BLE001 - any failure keeps the plain ask (harmonic-forge#2016)
+        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                      "permissionDecision": "ask",
+                                      "permissionDecisionReason": reason}}
+    print(json.dumps(out))
+
+
 def main() -> None:
     try:
         data = json.load(sys.stdin)
@@ -1332,17 +1367,20 @@ def main() -> None:
     command = (data.get("tool_input") or {}).get("command", "")
     payload_cwd = data.get("cwd") or None
 
-    targets = find_gated_targets_exempt(command)
-    if not targets:
-        _allow()
-        return
-
-    verdict = decide_targets(targets, payload_cwd,
-                             lambda number: merge_head_commits(command, number))
-    if verdict:
-        # harmonic-forge#1712: the same deny, naming the redirect when that is all it is.
-        text = REDIRECT_DENY if _redirect_only_unprovable(command) else verdict[0]
-        _deny(text, target_key=verdict[1])
+    unreadable: list[str] = []
+    targets = find_gated_targets_exempt(command, unreadable=unreadable)
+    if targets:
+        verdict = decide_targets(targets, payload_cwd,
+                                 lambda number: merge_head_commits(command, number))
+        if verdict:
+            # harmonic-forge#1712: the same deny, naming the redirect when that is all it is.
+            text = REDIRECT_DENY if _redirect_only_unprovable(command) else verdict[0]
+            _deny(text, target_key=verdict[1])
+            return
+    # An unreadable part asks whatever its readable siblings yielded: since
+    # harmonic-forge#1898 an unreadable `bash -c` payload is skipped, not None.
+    if unreadable:
+        _emit_unreadable(data, unreadable[0])
         return
     _allow()
 

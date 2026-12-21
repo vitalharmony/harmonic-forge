@@ -23,7 +23,11 @@ side effect of merging code. **It does not and cannot prevent the
 close.** The hook is fail-open, and it sees nothing of `gh api graphql`
 mutations, `--input -`/heredoc bodies, the GitHub web UI, or a close
 issued from Python or curl. Its audience is the honest-but-careless
-agent; it has never constrained a dishonest one.
+agent; it has never constrained a dishonest one. A command it cannot
+tokenize asks when its raw text names an issue close, and is deferred under
+afk (harmonic-forge#2016); an unreadable `-c` payload never reaches that
+branch (`strip_invocation_prefix` returns `[]` first), and the strict gh shim
+is its backstop.
 
 The load-bearing control *will be* the after-the-fact sweep for closed
 `data-migration` issues lacking `migration-executed` -- filed as
@@ -84,14 +88,23 @@ from hook_identity import repo_from_checkout as _repo_from_checkout, run_gh as _
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gh_argv_adapters as A  # noqa: E402
+from gh_argv_adapters import UNREADABLE_GH_TRIGGER  # noqa: E402
 import gh_segment  # noqa: E402
-from shell_parse import strict_segments  # noqa: E402
+from shell_parse import raw_trigger_ask, strict_segments  # noqa: E402
 
 LABEL = "data-migration"
 EXECUTED_LABEL = "migration-executed"
 ABANDONED_LABEL = "migration-abandoned"
 
 ENV_ASSIGNMENT = re.compile(r"^\w+=")
+
+#: harmonic-forge#2016: the issue-close shapes this hook gates, searched in the
+#: raw text of a command shell_parse cannot read (quotes and backslashes deleted).
+UNREADABLE_ASK = (
+    "This hook could not read this command (shell_parse raised), and the command runs "
+    f"gh, so it cannot check whether it closes an issue, or the {LABEL!r} / {EXECUTED_LABEL!r} labels "
+    "(harmonic-forge#2016). Approve only if no data-migration issue is closed by it; "
+    "otherwise retype it so it parses.")
 #: The only environment names gh_argv reads (pinned by a test): an inline value
 #: with an expansion is not the repo or host gh will use.
 _GH_ENV = ("GH_REPO", "GH_HOST")
@@ -177,7 +190,8 @@ def _close_result(raw_tokens: list[str], raw: str | None = None) -> A.Result | N
     return None
 
 
-def find_close_targets(command: str, reasons: list[str] | None = None,
+def find_close_targets(command: str, reasons: list[str] | None = None, *,
+                       unreadable: list[str] | None = None,
                        ) -> list[tuple[str | None, str]] | None:
     """All (repo, issue) pairs this command would close; None when the command
     cannot be tokenized, treated as fail-open by the caller.
@@ -188,10 +202,17 @@ def find_close_targets(command: str, reasons: list[str] | None = None,
     cannot name must not pass as not-a-close. Target and flag grammar is
     `gh_argv`'s, through `gh_argv_adapters` (harmonic-forge#1498); segmentation
     is the shared `shell_parse.command_segments` (harmonic-forge#167).
+
+    `unreadable`, when given, receives `UNREADABLE_ASK` if the command cannot
+    be tokenized and its raw text names an issue close; the return is still
+    None (harmonic-forge#2016).
     """
     try:
         segments = strict_segments(command)
     except ValueError:
+        asked = raw_trigger_ask(command, UNREADABLE_GH_TRIGGER, UNREADABLE_ASK)
+        if asked and unreadable is not None:
+            unreadable.append(asked)
         return None
     targets: list[tuple[str | None, str]] = []
     for raw_tokens in segments:
@@ -279,6 +300,18 @@ def decide_target(repo: str | None, issue: str, cwd: str | None, *,
     )
 
 
+def _emit_unreadable(data: dict, reason: str) -> None:
+    """The parse-failure ask, deferred under afk (harmonic-forge#2016)."""
+    try:
+        import afk_defer  # noqa: PLC0415
+        out = afk_defer.ask_or_defer(data, "block_data_migration_close", reason)
+    except Exception:  # noqa: BLE001 - any failure keeps the plain ask (harmonic-forge#2016)
+        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                      "permissionDecision": "ask",
+                                      "permissionDecisionReason": reason}}
+    print(json.dumps(out))
+
+
 def main() -> None:
     try:
         data = json.load(sys.stdin)
@@ -294,7 +327,11 @@ def main() -> None:
     payload_cwd = data.get("cwd") or None
 
     reasons: list[str] = []
-    targets = find_close_targets(command, reasons)
+    unreadable: list[str] = []
+    targets = find_close_targets(command, reasons, unreadable=unreadable)
+    if targets is None and unreadable:
+        _emit_unreadable(data, unreadable[0])
+        return
     if not targets:
         _allow()
         return

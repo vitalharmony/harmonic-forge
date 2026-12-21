@@ -357,6 +357,7 @@
   ]
  ],
  "bash -c 'gh issue close 849'": [],
+ "echo \"unterminated": null,
  "echo gh issue close 1": [],
  "env \"$BIN/gh\" api -X PATCH repos/o/r/issues/849 -f state=closed": [
   [
@@ -567,6 +568,7 @@
   ]
  ],
  "gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f state=closed": [],
+ "gh api -X PATCH repos/o/r/issues/5 -f state='closed'; echo \"x": null,
  "gh api -X PATCH repos/o/r/issues/5 -f state=closed": [
   [
    "o/r",
@@ -645,6 +647,7 @@
    "12"
   ]
  ],
+ "gh issue close 5 -R o/r; echo \"unterminated": null,
  "gh issue close 849": [
   [
    null,
@@ -747,6 +750,7 @@
  "gh pr merge": [],
  "gh pr merge --match-head-commit 123456 7": [],
  "gh pr merge 5 --repo vitalharmony/hrse --squash": [],
+ "gh pr merge 7 -R o/r --squash; echo \"x": null,
  "gh repo view": [],
  "gh triage-done 12 --repo o/r": [],
  "gh-as vh gh issue close 849 -R o/r": [],

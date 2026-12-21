@@ -6,9 +6,13 @@ against the module's own classify_* wrappers, decision tests via mocked
 gh-backed helpers, and a keyword-regex parity pin against
 `tools/gh/block_closing_keywords.py`.
 """
+import contextlib
+import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -320,6 +324,69 @@ class ProcessTests(unittest.TestCase):
              mock.patch("builtins.print"):
             hook.main()
         labels_mock.assert_not_called()
+
+
+# harmonic-forge#2016: inputs `shlex` cannot read (the handoff's Test Cases names).
+_P = 'gh issue close 5 -R o/r; echo "unterminated'
+_N = "bash -c 'gh issue close 5 -R o/r; echo \"x'"
+_M = 'gh pr merge 7 -R o/r --squash; echo "x'
+_Q = "gh issue 'close' 5 -R o/r; echo \"x"
+_S = "gh api -X PATCH repos/o/r/issues/5 -f state='closed'; echo \"x"
+_GQ = "gh api graphql -f query='mutation{closeIssue(input:{issueId:\"1\"})}'; echo \"x"
+_IN = 'gh api -X PATCH repos/o/r/issues/5 --input b.json; echo "x'
+_G = 'git clean -fdx; echo "unterminated'
+_E = 'echo "unterminated'
+
+
+class _Raises:
+    """An `afk_defer` stand-in whose `ask_or_defer` raises."""
+
+    def ask_or_defer(self, *args, **kwargs):
+        raise RuntimeError("injected")
+
+
+def _unreadable_main(command: str, modules: dict | None = None) -> dict:
+    """`hook.main()` in process, afk state under a temporary HOME; its JSON or {}."""
+    with tempfile.TemporaryDirectory() as home, \
+         mock.patch.dict(os.environ, {"HOME": home}), \
+         mock.patch.dict(sys.modules, modules or {}), \
+         mock.patch("sys.stdin", io.StringIO(json.dumps(
+             {"tool_name": "Bash", "tool_input": {"command": command}}))), \
+         contextlib.redirect_stdout(io.StringIO()) as out:
+        try:
+            hook.main()
+        except SystemExit:
+            pass
+    text = out.getvalue().strip()
+    return json.loads(text) if text else {}
+
+
+def _decision(out: dict) -> str | None:
+    return (out.get("hookSpecificOutput") or {}).get("permissionDecision")
+
+
+def _reason(out: dict) -> str:
+    return (out.get("hookSpecificOutput") or {}).get("permissionDecisionReason", "")
+
+
+class UnreadableCommandTests(unittest.TestCase):
+    """harmonic-forge#2016: a command `shlex` cannot read asks when its raw text
+    names this hook's gated action, and stays silent otherwise (AC2: E)."""
+
+    def test_unreadable_close_asks(self) -> None:
+        for command in (_P, _M, _Q):
+            with self.subTest(command=command):
+                out = _unreadable_main(command)
+                self.assertEqual(_decision(out), "ask")
+                self.assertEqual(_reason(out), hook.UNREADABLE_ASK)
+        self.assertEqual(_unreadable_main(_E), {})
+
+    def test_unreadable_ask_survives_afk_defer_failure(self) -> None:
+        for modules in ({"afk_defer": _Raises()}, {"afk_defer": None}):
+            with self.subTest(modules=modules):
+                out = _unreadable_main(_P, modules)
+                self.assertEqual(_decision(out), "ask")
+                self.assertEqual(_reason(out), hook.UNREADABLE_ASK)
 
 
 if __name__ == "__main__":

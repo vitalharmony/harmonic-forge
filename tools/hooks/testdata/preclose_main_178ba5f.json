@@ -1504,6 +1504,7 @@
    false
   ]
  ],
+ "bash -c 'gh issue close 5 -R o/r; echo \"x'": null,
  "bash -c 'gh pr merge 1486 -R vitalharmony/hrse --match-head-commit abc123'": [
   [
    "vitalharmony/hrse",
@@ -1777,6 +1778,7 @@
    false
   ]
  ],
+ "echo \"unterminated": null,
  "echo gh pr merge 1": [],
  "echo ok && gh-as vitalharmony gh api -X PATCH repos/vitalharmony/hrse/issues/1476 -f state=closed": [
   [
@@ -3769,6 +3771,7 @@
  "gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f state=closed": [],
  "gh api -X PATCH repos/:owner/:repo/issues/5 -f state=closed": [],
  "gh api -X PATCH repos/:owner/:repo/issues/849 -f state=closed": [],
+ "gh api -X PATCH repos/o/r/issues/5 --input b.json; echo \"x": null,
  "gh api -X PATCH repos/o/r/issues/5 -F state=closed -F state_reason=not_planned": [
   [
    "o/r",
@@ -3777,6 +3780,7 @@
    false
   ]
  ],
+ "gh api -X PATCH repos/o/r/issues/5 -f state='closed'; echo \"x": null,
  "gh api -X PATCH repos/o/r/issues/5 -f state=closed": [
   [
    "o/r",
@@ -3965,12 +3969,14 @@
   ]
  ],
  "gh api graphql --input body.json -X POST": [],
+ "gh api graphql -f query='mutation{closeIssue(input:{issueId:\"1\"})}'; echo \"x": null,
  "gh api repos/:owner/:repo/issues/5": [],
  "gh api repos/:owner/:repo\u00e9/issues/5 -X PATCH -f state=closed": [],
  "gh api repos/o/:repo\u00e9/issues/5 -X PATCH -f state=closed": [],
  "gh api repos/o/r/issues/5": [],
  "gh api repos/o/r/issues/5 --jq .body": [],
  "gh api repos/o/r/issues/5 --jq .body > /tmp/x.md": [],
+ "gh issue 'close' 5 -R o/r; echo \"x": null,
  "gh issue close": [],
  "gh issue close \"$N\"": [],
  "gh issue close \"$N\" --repo o/r": [],
@@ -4182,6 +4188,8 @@
    false
   ]
  ],
+ "gh issue close 5 -R o/r; echo \"unterminated": null,
+ "gh issue close 5 -R o/r; echo \"x": null,
  "gh issue close 5 -c sh -c x": [],
  "gh issue close 6 --repo vitalharmony/harmonic-forge; gh issue close 5 --repo vitalharmony/harmonic-forge -r 'not planned'": [
   [
@@ -4461,6 +4469,7 @@
    false
   ]
  ],
+ "gh pr merge 7 -R o/r --squash; echo \"x": null,
  "gh pr merge https://github.com/vitalharmony/hrse/pull/1486 --squash": [
   [
    "vitalharmony/hrse",

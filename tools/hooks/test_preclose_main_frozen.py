@@ -41,8 +41,9 @@ MAIN = "178ba5f76eca2c3f900617af15f503873ef257c0"
 #: harmonic-forge#1712 added `gh api repos/o/r/issues/5 --jq .body > /tmp/x.md`
 #: and its redirect-stripped form `gh api repos/o/r/issues/5 --jq .body`.
 #: harmonic-forge#1605 added `gh -R o/r issue view 5` and `gh --repo=o/r pr checks 5`.
-KEY_COUNT = 847
-KEYS_SHA256 = "dcbe3e2437ea75001670a6cc73cf146e39b5b6a289ed81b1e798ec341ec2fdce"
+#: harmonic-forge#2016 added its nine unreadable-command inputs (none deleted or changed).
+KEY_COUNT = 856
+KEYS_SHA256 = "14ea3c0fb40002010df330a48978ec725c28583c60487092b600e4e4b57540d3"
 UNDECIDED = (None, "", "issue", False)
 
 

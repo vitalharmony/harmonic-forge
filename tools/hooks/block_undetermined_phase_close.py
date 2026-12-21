@@ -54,6 +54,10 @@ enforces that either -- the after-the-fact sweep
 (`repo_hygiene.audit_phase_closures`) is the backstop for both gaps, the
 same relationship `data-migration` has to `block_data_migration_close.py`
 and `repo_hygiene.audit_migrations` (hrse#867/#871).
+A command it cannot tokenize asks when its raw text names one of these four
+shapes, and is deferred under afk (harmonic-forge#2016); an unreadable `-c`
+payload never reaches that branch (`strip_invocation_prefix` returns `[]`
+first), and the strict gh shim is its backstop.
 
 Its own CI backstop is currently shipped-inert: HRSE2's weekly hygiene
 workflow lacks a token able to read PRs (hrse#842), so a close that slips
@@ -75,7 +79,16 @@ from hook_identity import repo_from_checkout as _repo_from_checkout, run_gh as _
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from shell_parse import strict_segments, strip_invocation_prefix  # noqa: E402
+from gh_argv_adapters import UNREADABLE_GH_TRIGGER  # noqa: E402
+from shell_parse import raw_trigger_ask, strict_segments, strip_invocation_prefix  # noqa: E402
+
+#: harmonic-forge#2016: the four shapes this hook gates, searched in the raw
+#: text of a command shell_parse cannot read (quotes and backslashes deleted).
+UNREADABLE_ASK = (
+    "This hook could not read this command (shell_parse raised), and the command runs "
+    "gh, so it cannot check whether it closes or merges a 'phase' / 'epic' issue "
+    "without its 'shipped' / 'shipped-inert' determination (harmonic-forge#2016). Approve "
+    "only if no phase or epic issue is closed or merged by it; otherwise retype it so it parses.")
 
 DETERMINATION_LABELS = ("shipped", "shipped-inert")
 GATED_LABELS = ("phase", "epic")
@@ -507,6 +520,18 @@ def segment_verdict(raw_tokens: list[str], cwd: str | None, resolved: dict,
     return None
 
 
+def _emit_unreadable(data: dict, reason: str) -> None:
+    """The parse-failure ask, deferred under afk (harmonic-forge#2016)."""
+    try:
+        import afk_defer  # noqa: PLC0415
+        out = afk_defer.ask_or_defer(data, "block_undetermined_phase_close", reason)
+    except Exception:  # noqa: BLE001 - any failure keeps the plain ask (harmonic-forge#2016)
+        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                      "permissionDecision": "ask",
+                                      "permissionDecisionReason": reason}}
+    print(json.dumps(out))
+
+
 def main() -> None:
     try:
         data = json.load(sys.stdin)
@@ -524,6 +549,10 @@ def main() -> None:
     try:
         segments = strict_segments(command)
     except ValueError:
+        asked = raw_trigger_ask(command, UNREADABLE_GH_TRIGGER, UNREADABLE_ASK)
+        if asked:
+            _emit_unreadable(data, asked)
+            return
         _allow()
         return
 

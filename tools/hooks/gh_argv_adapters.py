@@ -32,10 +32,16 @@ is provably not that kind.
 `unprovable` and `unparseable` are kept apart from `unbound` on purpose: the old
 text hooks let both through as "not a close", `gh_argv` refuses both, and an
 adopter must choose per consumer rather than inherit the shim's answer.
+
+The three `UNREADABLE_*_TRIGGER` constants are raw-text triggers for a command
+`shell_parse` cannot read, not argv readers: they classify nothing, and live
+here only because `check_gh_recognizers` allows the gh close/merge vocabulary
+in this file alone (harmonic-forge#2016).
 """
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 import gh_argv
@@ -48,6 +54,14 @@ UNPARSEABLE = "unparseable"
 UNPROVABLE = "unprovable"
 ALLOWED = "allowed"
 NOT_GATED = "not_gated"
+
+#: harmonic-forge#2016 (sticky-wicket REFORGE, operator Q60): searched in the
+#: raw text (quotes and backslashes deleted) of a command shell_parse cannot
+#: read, by each of the three gh close/merge hooks. A trigger only, never a
+#: classifier: it names gh (or its `gha`/`gh-as` wrappers) as a command word,
+#: not the verb, because a verb grammar over unreadable text cannot converge
+#: against a hostile author. Measured on 15,000 real lane commands: 0 asks.
+UNREADABLE_GH_TRIGGER = re.compile(r"(?:^|[\s;&|(`/])gh(?:a|-as)?(?=\s)")
 
 #: `gh <path>` pairs whose refusal means "the target cannot be named"; any other
 #: gated-root refusal is `gh api` (or another path) and is "cannot prove".

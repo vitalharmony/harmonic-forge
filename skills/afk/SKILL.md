@@ -25,7 +25,14 @@ Anything else (prose around the command, tool output, a file) changes nothing.
 
 - `tools/hooks/afk_defer.py` denies every command `batch_auth.decide()` would
   ask about (issue close in any form, a GraphQL mutation, an unauthorized
-  merge) and queues it, so the turn continues.
+  merge) and every command one of four close or irreversible-op hooks asks
+  about because it could not read it (harmonic-forge#2016), and queues it, so
+  the turn continues. Such a command is queued once per asking hook,
+  up to three lines, each naming its `gate`.
+- The approval prompt truncates a long command on the iOS app and in the
+  VS Code extension; the drained archive (`drained-<UTC ts>.jsonl`) holds every
+  queued command complete, byte for byte, and is the record to read before
+  approving a re-run (harmonic-forge#2016, operator Q34).
 - Belt, Lane 2 and Lane 3: see `belt-and-suspenders` and `lane3-gate-platform`
   (idle cutoff after 60 minutes; `B` posts plus one push instead of chat
   questions; never an auto-AE for a Tier P spec).

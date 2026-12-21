@@ -501,5 +501,37 @@ class StrictSegmentsTable(unittest.TestCase):
         self.assertEqual(len(result), 20000)
 
 
+
+import re  # noqa: E402
+
+# harmonic-forge#2016: the shared gh trigger, as the helper's callers pass it.
+_SITE1 = re.compile(r"(?:^|[\s;&|(`/])gh(?:a|-as)?(?=\s)")
+
+
+class RawTriggerAskTests(unittest.TestCase):
+    """harmonic-forge#2016: the parse-failure trigger search (no decision)."""
+
+    def test_raw_trigger_ask_returns_reason(self):
+        command = 'gh issue close 5 -R o/r; echo "unterminated'
+        with self.assertRaises(ValueError):
+            shell_parse.command_segments(command)
+        self.assertEqual(shell_parse.raw_trigger_ask(command, _SITE1, "why"), "why")
+
+    def test_raw_trigger_ask_needs_trigger(self):
+        command = 'echo "unterminated'
+        with self.assertRaises(ValueError):
+            shell_parse.command_segments(command)
+        self.assertIsNone(shell_parse.raw_trigger_ask(command, _SITE1, "why"))
+        self.assertIsNone(shell_parse.raw_trigger_ask(None, _SITE1, "why"))  # type: ignore[arg-type]
+
+    def test_raw_trigger_ask_ignores_quoting(self):
+        for command in ("gh issue 'close' 5 -R o/r; echo \"x",
+                        "gh api -X PATCH repos/o/r/issues/5 -f state='closed'; echo \"x",
+                        'gh issue "cl""ose" 5; echo "x',
+                        'gh pr \\\n merge 7; echo "x'):
+            with self.subTest(command=command):
+                self.assertEqual(shell_parse.raw_trigger_ask(command, _SITE1, "why"), "why")
+
+
 if __name__ == "__main__":
     unittest.main()

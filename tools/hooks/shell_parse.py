@@ -8,8 +8,9 @@ command_segments() already had a real bug (payload cwd never threaded into
 decision(), tracked separately, not fixed here) that a duplicated copy would
 have silently forked instead of shared.
 
-No fail-open/fail-closed policy lives here — that's each caller's own
-decision()/denial() logic. This module only parses; it never denies.
+No decision is emitted here. A consumer whose `except` around a parse call
+would otherwise let through a command that names its gated action calls
+`raw_trigger_ask` in that branch and emits its own ask (harmonic-forge#2016).
 """
 
 import re
@@ -134,6 +135,23 @@ def strict_segments(command: str) -> list[list[str]]:
             seen.add(key)
             result.append(segment)
     return result
+
+
+#: A backslash-newline (line continuation) goes whole, so a trigger that stops
+#: at a newline still reads across a continuation.
+_QUOTING = re.compile(r"\\\n|[\"'\\]")
+
+
+def raw_trigger_ask(command: str, trigger: "re.Pattern[str]", reason: str) -> str | None:
+    """`reason` when `command`, which a caller's parse could not read, names the
+    caller's gated action in its raw text, else None (harmonic-forge#2016).
+    `trigger` is searched with every `'`, `"` and `\\` deleted, so quoting and a
+    backslash-newline cannot hide the action word. Decides and emits nothing:
+    the caller emits its own ask. Heredoc bodies are searched too, so an
+    unreadable command errs toward asking."""
+    if not isinstance(command, str):
+        return None
+    return reason if trigger.search(_QUOTING.sub("", command)) else None
 
 
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")

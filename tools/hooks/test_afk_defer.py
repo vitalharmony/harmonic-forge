@@ -1,6 +1,8 @@
 """harmonic-forge#1338: afk_defer turns batch_auth's `ask` into deny plus queue."""
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,6 +83,90 @@ class DeferCase(unittest.TestCase):
         self.assertEqual(afk_defer.DENY_MESSAGE,
                          "afk: not run; the whole command is queued for the operator's return "
                          "(batch_auth would ask); continue with other work.")
+
+
+
+# harmonic-forge#2016: a site's parse-failure ask through `ask_or_defer`.
+_P = 'gh issue close 5 -R o/r; echo "unterminated'
+_GATE = "block_missing_preclose_inspection"
+_HOOKS = Path(__file__).resolve().parent
+
+
+class UnreadableAskCase(unittest.TestCase):
+    REASON = "the site's own reason"
+
+    setUp = DeferCase.setUp
+    on = DeferCase.on
+    lines = DeferCase.lines
+
+    def call(self, command=_P):
+        return afk_defer.ask_or_defer(_bash(command, self.home), _GATE, self.REASON)
+
+    def decision(self, out):
+        return (out.get("hookSpecificOutput") or {}).get("permissionDecision")
+
+    def off(self):
+        return afk_toggle.toggle({"prompt": "/afk off", "cwd": str(self.home)}, "cli")
+
+    def registered_preclose(self, command):
+        env = {k: v for k, v in os.environ.items() if k not in ("LANE", "GH_CONFIG_DIR")}
+        proc = subprocess.run([sys.executable, str(_HOOKS / "block_missing_preclose_inspection.py")],
+                              input=json.dumps(_bash(command, self.home)), env=env,
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout or "{}")
+
+    def test_unreadable_ask_deferred_when_on(self):
+        self.on()
+        out = self.call()
+        self.assertEqual(self.decision(out), "deny")
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertEqual(reason, afk_defer.UNREADABLE_DENY.format(gate=_GATE))
+        self.assertIn(_GATE, reason)
+        [entry] = self.lines()
+        self.assertEqual(entry["gate"], _GATE)
+        self.assertEqual(entry["command"], _P)
+        # The other keys are exactly `defer`'s.
+        afk_defer.defer(_bash("gh issue close 5 -R o/r", self.home))
+        batch = self.lines()[1]
+        self.assertEqual(set(entry) - {"gate"}, set(batch))
+        self.assertEqual((entry["session"], entry["lane"], entry["cwd"], entry["workspace"]),
+                         (batch["session"], batch["lane"], batch["cwd"], batch["workspace"]))
+        self.assertEqual(entry["reason_head"], self.REASON)
+
+    def test_ask_when_off(self):
+        out = self.call()
+        self.assertEqual(self.decision(out), "ask")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"], self.REASON)
+        self.assertEqual(self.lines(), [])
+
+    def test_queue_failure_keeps_ask(self):
+        self.on()
+        for patched in (mock.patch.object(afk_toggle, "append_queue", return_value=False),
+                        mock.patch.object(afk_toggle, "append_queue", side_effect=OSError("disk"))):
+            with self.subTest(patched=patched), patched:
+                out = self.call()
+                self.assertEqual(self.decision(out), "ask")
+                self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"], self.REASON)
+        self.assertEqual(self.lines(), [])
+
+    def test_rerun_asks_fresh(self):
+        self.on()
+        self.assertEqual(self.decision(self.call()), "deny")
+        self.off()
+        self.assertTrue(list(afk_toggle.state_dir().glob("drained-*.jsonl")))
+        self.assertEqual(self.decision(self.call()), "ask")
+        self.assertEqual(self.decision(self.registered_preclose(_P)), "ask")
+
+    def test_complete_command_archived(self):
+        command = _P + "x" * (afk_toggle.LINE_LIMIT + 100)
+        self.on()
+        self.assertEqual(self.decision(self.call(command)), "deny")
+        message = self.off()
+        [archive] = afk_toggle.state_dir().glob("drained-*.jsonl")
+        [entry] = [json.loads(line) for line in archive.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(entry["command"], command)
+        self.assertIn(json.dumps(command), message)
 
 
 if __name__ == "__main__":

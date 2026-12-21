@@ -192,6 +192,20 @@ class ToggleCase(unittest.TestCase):
         kept = [json.loads(l)["command"] for l in self.archives()[0].read_text().splitlines()]
         self.assertEqual(kept, ["gh issue close 1", "gh issue close 2"])
 
+    def test_drained_line_names_gate(self):
+        # harmonic-forge#2016: an entry an unreadable-command ask queued names its gate.
+        archive = self.home / "drained.jsonl"
+        plain = {"ts": "2026-11-12T00:00:00Z", "cwd": str(self.ws_a), "command": "gh issue close 1"}
+        gated = dict(plain, command='gh issue close 2; echo "x',
+                     gate="block_missing_preclose_inspection")
+        archive.write_text(json.dumps(plain) + "\n" + json.dumps(gated) + "\n", encoding="utf-8")
+        (first, second), error = afk_toggle._read_archive(archive)
+        self.assertIsNone(error)
+        self.assertEqual(first.text, f'1. time: 2026-11-12T00:00:00Z; cwd: {json.dumps(str(self.ws_a))}; '
+                                     'command: "gh issue close 1"')
+        self.assertTrue(second.text.endswith(
+            f"command: {json.dumps(gated['command'])}; gate: block_missing_preclose_inspection"))
+
 
 class LastActionCase(unittest.TestCase):
     """harmonic-forge#1398: one record per lane, written only by a posting tool."""

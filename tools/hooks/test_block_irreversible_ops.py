@@ -25,11 +25,16 @@ now covers only `git clean -fd`/`-xfd`. Their tests moved to
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HOOK = Path(__file__).resolve().parent / "block_irreversible_ops.py"
 sys.path.insert(0, str(HOOK.parent))
@@ -187,6 +192,7 @@ class RobustnessTests(unittest.TestCase):
 
     def test_an_untokenizable_command_fails_open(self):
         """A hook that blocks what it cannot parse gets unregistered."""
+        # the function's contract; `main` asks on a trigger (harmonic-forge#2016)
         self.assertIsNone(hook.find_concerns("echo 'unbalanced"))
 
     def test_empty_and_whitespace_commands_are_safe(self):
@@ -228,6 +234,91 @@ class EndToEndTests(unittest.TestCase):
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(proc.stdout.strip(), "")
+
+
+# harmonic-forge#2016: inputs `shlex` cannot read (the handoff's Test Cases names).
+_P = 'gh issue close 5 -R o/r; echo "unterminated'
+_N = "bash -c 'gh issue close 5 -R o/r; echo \"x'"
+_M = 'gh pr merge 7 -R o/r --squash; echo "x'
+_Q = "gh issue 'close' 5 -R o/r; echo \"x"
+_S = "gh api -X PATCH repos/o/r/issues/5 -f state='closed'; echo \"x"
+_GQ = "gh api graphql -f query='mutation{closeIssue(input:{issueId:\"1\"})}'; echo \"x"
+_IN = 'gh api -X PATCH repos/o/r/issues/5 --input b.json; echo "x'
+_G = 'git clean -fdx; echo "unterminated'
+_E = 'echo "unterminated'
+
+
+class _Raises:
+    """An `afk_defer` stand-in whose `ask_or_defer` raises."""
+
+    def ask_or_defer(self, *args, **kwargs):
+        raise RuntimeError("injected")
+
+
+def _unreadable_main(command: str, modules: dict | None = None) -> dict:
+    """`hook.main()` in process, afk state under a temporary HOME; its JSON or {}."""
+    with tempfile.TemporaryDirectory() as home, \
+         mock.patch.dict(os.environ, {"HOME": home}), \
+         mock.patch.dict(sys.modules, modules or {}), \
+         mock.patch("sys.stdin", io.StringIO(json.dumps(
+             {"tool_name": "Bash", "tool_input": {"command": command}}))), \
+         contextlib.redirect_stdout(io.StringIO()) as out:
+        try:
+            hook.main()
+        except SystemExit:
+            pass
+    text = out.getvalue().strip()
+    return json.loads(text) if text else {}
+
+
+def _decision(out: dict) -> str | None:
+    return (out.get("hookSpecificOutput") or {}).get("permissionDecision")
+
+
+def _reason(out: dict) -> str:
+    return (out.get("hookSpecificOutput") or {}).get("permissionDecisionReason", "")
+
+
+class UnreadableCommandTests(unittest.TestCase):
+    """harmonic-forge#2016: a command `shlex` cannot read asks when its raw text
+    names this hook's gated action, and stays silent otherwise (AC2: E)."""
+
+    def test_unreadable_git_clean_asks(self) -> None:
+        """Through the real stdin/stdout contract, afk state under a temporary HOME."""
+        def run(command: str) -> tuple[int, str]:
+            with tempfile.TemporaryDirectory() as home:
+                env = {k: v for k, v in os.environ.items() if k not in ("LANE", "GH_CONFIG_DIR")}
+                env["HOME"] = home
+                proc = subprocess.run([sys.executable, str(HOOK)], env=env, capture_output=True,
+                                      text=True, timeout=30, input=json.dumps(
+                                          {"tool_name": "Bash", "tool_input": {"command": command}}))
+            return proc.returncode, proc.stdout
+        code, out = run(_G)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.strip(), "no decision on unreadable `git clean`")
+        self.assertEqual(_decision(json.loads(out)), "ask")
+        self.assertEqual(_reason(json.loads(out)), hook.UNREADABLE_ASK)
+        for command in (_E, _P):
+            with self.subTest(command=command):
+                self.assertEqual(run(command), (0, ""))
+
+    def test_unreadable_trigger_stays_in_one_segment(self) -> None:
+        """Preclose pass 1 survivor 2: `git` and `clean` in separate segments
+        do not ask; a line continuation inside one segment still does."""
+        for command in ('git status; echo "clean', 'git status && echo "clean',
+                        'git status | grep "clean', 'git status\necho "clean'):
+            with self.subTest(command=command):
+                self.assertEqual(_unreadable_main(command, {"afk_defer": None}), {})
+        for command in ('git \\\n clean -fdx; echo "x', 'git -C "a b" clean -fd "x'):
+            with self.subTest(command=command):
+                self.assertEqual(_decision(_unreadable_main(command, {"afk_defer": None})), "ask")
+
+    def test_unreadable_ask_survives_afk_defer_failure(self) -> None:
+        for modules in ({"afk_defer": _Raises()}, {"afk_defer": None}):
+            with self.subTest(modules=modules):
+                out = _unreadable_main(_G, modules)
+                self.assertEqual(_decision(out), "ask")
+                self.assertEqual(_reason(out), hook.UNREADABLE_ASK)
 
 
 if __name__ == "__main__":

@@ -173,8 +173,14 @@ class NoHookSoftensAVerdictTests(unittest.TestCase):
     #: shape a future author gets by copying the working example next door. A
     #: deny-surface hook has no business emitting this key at all, whatever
     #: follows it.
+    #: A literal `ask` cannot soften a verdict: `#336`'s failure is a hook's
+    #: `allow` losing to (or overriding) another owner, and an `ask` only ever
+    #: escalates to the operator. harmonic-forge#2016 adds three such asks.
+    #: A variable-valued decision still offends, since it may resolve to allow.
+    NEVER_ALLOW = {'"ask"', "'ask'"}
+
     def test_no_batch_aware_hook_decides_a_tool_call_permission(self) -> None:
-        """A hook that reads batch state may refuse, and may decide nothing else.
+        """A hook that reads batch state may refuse or ask, and never allows.
 
         `#336`: one hook owns each command class end to end; anything else is
         undefined behavior under "strongest decision wins".
@@ -192,13 +198,14 @@ class NoHookSoftensAVerdictTests(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             if not reads_batch_state(source):
                 continue
-            bad = offending_decisions(source)
+            bad = [value for value in offending_decisions(source)
+                   if value not in self.NEVER_ALLOW]
             if bad:
                 offenders[path.name] = bad
         self.assertEqual(offenders, {},
                          f"{offenders} read batch state and emit a "
-                         "permissionDecision other than a literal deny — the "
-                         "#336 composition failure")
+                         "permissionDecision other than a literal deny or "
+                         "ask — the #336 composition failure")
 
     def test_the_check_catches_every_shape_that_matters(self) -> None:
         """Three regex attempts were wrong in three different ways; these are

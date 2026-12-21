@@ -15,7 +15,12 @@ and `Bash(xargs *)` remain allowed, so
 `python3 -c "shutil.rmtree('/home/mmangus')"` passes every layer here. Chasing
 adversarial completeness is explicitly out of scope; near-zero false positives
 is the goal, because a floor that blocks routine work gets switched off
-permanently rather than fixed.
+permanently rather than fixed. It still fails open on text `shlex` cannot read,
+except top-level text that names `git clean`, which asks (deferred under afk;
+harmonic-forge#2016). That ask is trigger-gated, so the near-zero
+false-positive goal stands. A `git clean` inside an unreadable `-c` payload
+stays silent (`strip_invocation_prefix` returns `[]`): an accepted residual
+with no backstop, inside this accident scope.
 
 WHAT IT DELIBERATELY DOES NOT DO
 --------------------------------
@@ -65,9 +70,19 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import strict_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import raw_trigger_ask, strict_segments, strip_invocation_prefix  # noqa: E402
 
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+#: harmonic-forge#2016: `_RULES`' only ask, searched in the raw text of a
+#: command shell_parse cannot read (quotes, backslashes and line continuations
+#: deleted). `git` and `clean` must share one segment: no `;`, `&`, `|` or
+#: newline between them, so `git status; echo "clean` does not ask.
+UNREADABLE_TRIGGER = re.compile(r"\bgit\b[^;&|\n]*?\bclean\b")
+UNREADABLE_ASK = (
+    "This hook could not read this command, and it names `git clean`, which deletes "
+    "untracked files with no reflog. Approve only if it does not run `git clean -f -d`; "
+    "otherwise retype it so it parses (harmonic-forge#2016).")
 
 
 def _allow() -> None:
@@ -132,16 +147,21 @@ def _check_git_clean(tokens: list[str]) -> str | None:
 _RULES = (_check_git_clean,)
 
 
-def find_concerns(command: str) -> list[str] | None:
+def find_concerns(command: str, *, unreadable: list[str] | None = None) -> list[str] | None:
     """Reasons this command should be challenged.
 
     Returns None when the command cannot be tokenized -- the caller treats that
     as fail-open. A hook that blocks whatever it cannot parse is a hook that
-    gets unregistered.
+    gets unregistered. The one exception is trigger-gated: when the raw text
+    names `git clean`, `unreadable` (when given) receives `UNREADABLE_ASK` and
+    the caller asks; the return is still None (harmonic-forge#2016).
     """
     try:
         segments = strict_segments(command)
     except ValueError:
+        asked = raw_trigger_ask(command, UNREADABLE_TRIGGER, UNREADABLE_ASK)
+        if asked and unreadable is not None:
+            unreadable.append(asked)
         return None
 
     concerns: list[str] = []
@@ -156,6 +176,19 @@ def find_concerns(command: str) -> list[str] | None:
     return concerns
 
 
+def _emit_unreadable(payload: dict, reason: str) -> None:
+    """The parse-failure ask, deferred under afk (harmonic-forge#2016); exits."""
+    try:
+        import afk_defer  # noqa: PLC0415
+        out = afk_defer.ask_or_defer(payload, "block_irreversible_ops", reason)
+    except Exception:  # noqa: BLE001 - any failure keeps the plain ask (harmonic-forge#2016)
+        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                      "permissionDecision": "ask",
+                                      "permissionDecisionReason": reason}}
+    print(json.dumps(out))
+    sys.exit(0)
+
+
 def main() -> None:
     try:
         payload = json.load(sys.stdin)
@@ -168,7 +201,10 @@ def main() -> None:
     if not command:
         _allow()
 
-    concerns = find_concerns(command)
+    unreadable: list[str] = []
+    concerns = find_concerns(command, unreadable=unreadable)
+    if concerns is None and unreadable:
+        _emit_unreadable(payload, unreadable[0])
     if not concerns:
         _allow()
     _ask(" ".join(concerns))
