@@ -165,11 +165,11 @@ class TC4ExceptionsAreRefused(unittest.TestCase):
         self.assertIn(why, out)
 
     def test_a_valid_list_excepts_its_symbols(self):
-        code, out = self.run_entries(*(entry(HOME7, f"r{i}") for i in range(1, 7)))
-        self.assertEqual(code, 1, out)  # r7 is not excepted
+        code, out = self.run_entries(*(entry(HOME7, f"r{i}") for i in range(1, 6)))
+        self.assertEqual(code, 1, out)  # r6 and r7 are not excepted
         self.assertIn("home7.py:14: r7 [G1b]", out)
         self.assertNotIn("REFUSED", out)
-        self.assertNotRegex(out, r": r[1-6] \[")
+        self.assertNotRegex(out, r": r[1-5] \[")
 
     def test_a_missing_field_is_refused(self):
         for field in REQUIRED:
@@ -196,6 +196,13 @@ class TC4ExceptionsAreRefused(unittest.TestCase):
     def test_a_non_string_path_is_refused_by_message(self):
         self.assert_refused("non-str field 'path'", entry(HOME7, "r1").replace(f'"{HOME7}"', f'["{HOME7}"]'))
 
+    def test_one_entry_over_the_ceiling_is_refused(self):
+        """The boundary (preclose pass 1, S2): exactly CEILING + 1 entries is refused."""
+        n = check.CEILING + 1
+        self.assertLessEqual(n, 7, "HOME7 defines r1..r7 only")
+        self.assert_refused(f"{n} entries exceed CEILING = {check.CEILING}",
+                            *(entry(HOME7, f"r{i}") for i in range(1, n + 1)))
+
     def test_a_seventh_entry_over_the_ceiling_is_refused(self):
         self.assert_refused(f"7 entries exceed CEILING = {check.CEILING}",
                             *(entry(HOME7, f"r{i}") for i in range(1, 8)))
@@ -204,16 +211,16 @@ class TC4ExceptionsAreRefused(unittest.TestCase):
 class TC5RealTree(unittest.TestCase):
     """AC1: the real tree is clean with exactly the pinned exceptions."""
 
-    def test_the_real_tree_is_clean_with_six_entries(self):
+    def test_the_real_tree_is_clean_with_five_entries(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = check.main([], root=REPO)
         self.assertEqual(code, 0, out.getvalue())
-        self.assertIn("6 excepted symbols, 0 violations", out.getvalue())
+        self.assertIn("5 excepted symbols, 0 violations", out.getvalue())
 
     def test_the_ceiling_equals_the_entry_count(self):
         entries = check.load_exceptions(REPO)
-        self.assertEqual(len(entries), 6)
+        self.assertEqual(len(entries), 5)
         self.assertEqual(check.CEILING, len(entries))
 
     def test_ci_check_runs_the_check(self):

@@ -33,9 +33,3 @@ path = "tools/hooks/block_route_tightened_merge.py"
 symbol = "BOUND_MERGE"
 reason = "A route grant releases exactly one bound merge form."
 contract = "harmonic-forge#1244: a route grant releases one bound form"
-
-[[exception]]
-path = "tools/hooks/block_gate_and_write_same_command.py"
-symbol = "write_of"
-reason = "Classifies a write by argv words, not by target; reading the merge kind through gh_argv_adapters is harmonic-forge#1622."
-contract = "R-0419/harmonic-forge#1337: a gate and a write never share one command"

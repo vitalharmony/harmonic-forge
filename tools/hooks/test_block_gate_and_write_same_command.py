@@ -1057,5 +1057,47 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         self.assertIsNone(hook.decide("ksh -c 'git push && pytest -q'"))
 
 
+class MergeKindThroughAdapters1622(unittest.TestCase):
+    """harmonic-forge#1622: write_of reads the merge kind through gh_argv_adapters."""
+
+    GATE = "mise run check"
+
+    def test_ac1_a_rest_merge_after_a_gate_is_held(self):
+        for flag in ("-X", "--method"):
+            with self.subTest(flag=flag):
+                cmd = f"{self.GATE} && gh api {flag} PUT repos/vitalharmony/harmonic-forge/pulls/5/merge"
+                self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+                self.assertIsNotNone(hook.decide(cmd))
+
+    def test_a_rest_read_of_a_pr_is_not_a_write(self):
+        cmd = f"{self.GATE} && gh api repos/vitalharmony/harmonic-forge/pulls/5"
+        self.assertEqual(hook.find(cmd), (self.GATE, None))
+        self.assertIsNone(hook.decide(cmd))
+
+    def test_the_cli_merge_after_a_gate_is_still_held(self):
+        cmd = f"{self.GATE} && gh pr merge 5 --repo vitalharmony/harmonic-forge"
+        self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+
+    def test_ac1_an_unprovable_call_after_a_gate_is_held(self):
+        """Fail-closed: an alias merge_target cannot prove is not a merge
+        (test_gh_argv_adapters.py's `unprovable_alias`) is held as a write."""
+        cmd = f"{self.GATE} && gh triage-done 12 --repo o/r"
+        self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+        self.assertIsNotNone(hook.decide(cmd))
+
+    def test_an_unloadable_flag_table_holds_a_merge_after_a_gate(self):
+        """Fail-closed (preclose pass 1, S1): a corrupt gh_flag_table.json raises a
+        ValueError, which decide()'s parse-error catch must not turn into an allow."""
+        from unittest import mock  # noqa: PLC0415
+
+        def corrupt():
+            raise json.JSONDecodeError("conflict markers", "<<<<<<<", 0)
+
+        cmd = f"{self.GATE} && gh pr merge 5 --repo o/r"
+        with mock.patch.object(hook.gh_argv_adapters.gh_argv, "load_table", corrupt):
+            self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+            self.assertIsNotNone(hook.decide(cmd))
+
+
 if __name__ == "__main__":
     unittest.main()

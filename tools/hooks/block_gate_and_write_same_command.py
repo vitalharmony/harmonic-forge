@@ -120,6 +120,7 @@ from typing import Iterator, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import gh_argv_adapters  # noqa: E402
 import shell_parse  # noqa: E402
 
 #: How deep `$(...)` bodies are re-parsed; deeper nesting is not read.
@@ -463,7 +464,13 @@ def write_of(argv: list[str]) -> Optional[str]:
         verb = _subcommand(argv, "git", _GIT_VALUE_FLAGS, 1)
         return f"git {verb[0]}" if verb and verb[0] in ("commit", "push") else None
     if program == "gh":
-        return "gh pr merge" if _gh_path(argv) == ["pr", "merge"] else None
+        # harmonic-forge#1622: the merge kind comes from gh_argv_adapters, so a REST
+        # `PUT …/merge`, and any call it cannot prove is not a merge, is a write.
+        try:
+            target = gh_argv_adapters.merge_target(argv)
+        except Exception:  # noqa: BLE001 - fail closed: an unloadable flag table is a write
+            return "gh pr merge"
+        return "gh pr merge" if target is not None else None
     if program == "mise":
         # As gate_of does (preclose pass 2, survivor 5): `mise exec -- <cmd>` runs <cmd>.
         rest = _after_mise_exec(argv)
