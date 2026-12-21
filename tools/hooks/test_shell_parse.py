@@ -195,6 +195,14 @@ class SimpleCommandsTests(unittest.TestCase):
                                      "~/ij"])
         self.assertEqual(item.tilde_words, (3, 6, 10))
 
+    def test_tilde_words_mark_an_unquoted_tilde_user_name(self):
+        # harmonic-forge#1919 sticky-wicket PATCH: bash expands `~name` too;
+        # `~+`, `~-` and `~N` stay unmarked, so the gate refuses them.
+        (item,) = simple_commands("""echo ~root ~root/x '~root' ~ro"o"t ~root"/x" \\~root ~+ ~- ~1""")
+        self.assertEqual(item.argv, ["echo", "~root", "~root/x", "~root", "~root", "~root/x", "~root", "~+", "~-",
+                                     "~1"])
+        self.assertEqual(item.tilde_words, (1, 2))
+
     def test_tilde_words_after_a_whitespace_run(self):
         # harmonic-forge#1919 pass 2: shlex consumes one delimiter itself, so
         # only a run of two or more makes `_raw_start` skip whitespace.

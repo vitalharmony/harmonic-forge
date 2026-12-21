@@ -709,6 +709,23 @@ class TildeQuoting(GateCase):
                 self.assertEqual(gate._cd_target(item, cwd), str(Path.home()))
         self.assertEqual(self.argv(self.BASE + "~")[-2:], ["--body", os.path.expanduser("~")])
 
+    def test_cd_tilde_user_binds_that_users_home_only_unquoted(self) -> None:
+        # Sticky-wicket PATCH: `cd ~user/w` is expanded as bash does it.
+        import getpass  # noqa: PLC0415
+        cwd = str(self.repo)
+        user = getpass.getuser()
+        bare = shell_parse.simple_commands(f"cd ~{user}/w")[0]
+        self.assertEqual(gate._cd_target(bare, cwd), os.path.expanduser(f"~{user}/w"))
+        self.assertNotEqual(gate._cd_target(bare, cwd), str(Path(cwd) / f"~{user}" / "w"))
+        quoted = shell_parse.simple_commands("cd '~root/w'")[0]
+        self.assertEqual(gate._cd_target(quoted, cwd), str(Path(cwd) / "~root" / "w"))
+
+    def test_cd_unknown_tilde_user_binds_the_cwd_path(self) -> None:
+        # bash leaves an unknown `~name` literal; expanduser does too.
+        cwd = str(self.repo)
+        item = shell_parse.simple_commands("cd ~nosuchuser1772/w")[0]
+        self.assertEqual(gate._cd_target(item, cwd), str(Path(cwd) / "~nosuchuser1772" / "w"))
+
 
 class HarnessLayer(unittest.TestCase):
     def test_refuses_a_real_run_and_never_an_ordinary_command(self) -> None:

@@ -338,12 +338,17 @@ def _raw_start(lexer: shlex.shlex, lexed: str) -> int | None:
 def _proven_tilde(start: int | None, lexed: str, lexer: shlex.shlex) -> bool:
     """True only when the raw word at `start` begins with the two raw
     characters `~/`, or is the single raw character `~` followed by
-    whitespace, an operator or the end of the text: the forms bash
-    tilde-expands. `'~/x'`, `\\~/x`, `~'/x'`, `~\\/x` and `~''` are False
-    (harmonic-forge#1919)."""
+    whitespace, an operator or the end of the text, or is `~name` (raw
+    `[A-Za-z_][A-Za-z0-9._-]*` ended the same way or by `/`): the forms bash
+    tilde-expands. `'~/x'`, `\\~/x`, `~'/x'`, `~\\/x`, `~''`, `~ro"o"t`,
+    `~+`, `~-` and `~1` are False (harmonic-forge#1919)."""
     if start is None or not lexed.startswith("~", start):
         return False
     after = start + 1
+    if after < len(lexed) and (lexed[after] == "_" or lexed[after].isascii() and lexed[after].isalpha()):
+        after += 1
+        while after < len(lexed) and lexed[after].isascii() and (lexed[after].isalnum() or lexed[after] in "._-"):
+            after += 1
     if after == len(lexed):
         return True
     nxt = lexed[after]
