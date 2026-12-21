@@ -171,7 +171,7 @@ from pathlib import Path
 from hook_identity import slot_env as _slot_env  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import PLAIN, command_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import PLAIN, command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
 import gh_argv_adapters as A  # noqa: E402
 
 STATE_PATH = Path.home() / ".claude" / "state" / "batch-authorized.json"
@@ -1647,7 +1647,7 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
     a live authorization -- never silent, never `allow` by default.
     """
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         return "ask", (
             "Could not safely parse this command -- failing closed rather "

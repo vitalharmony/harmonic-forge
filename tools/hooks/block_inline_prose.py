@@ -36,7 +36,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from shell_parse import command_segments, mask_heredoc_bodies  # noqa: E402
+from shell_parse import mask_heredoc_bodies, strict_segments  # noqa: E402
 
 # Backtick or $( ) inside a double-quoted argument is the dangerous case: bash
 # evaluates it. Single-quoted arguments are literal, so they are only a prose
@@ -116,7 +116,7 @@ def decision(command: object) -> dict:
     if os.environ.get("ALLOW_INLINE_PROSE") == "1":
         return {}
     try:
-        segments = command_segments(mask_heredoc_bodies(command))
+        segments = strict_segments(mask_heredoc_bodies(command))
     except Exception:
         # Fail OPEN on a parse failure. This guard protects prose quality, not
         # safety -- wedging every Bash call over an unparseable command would be

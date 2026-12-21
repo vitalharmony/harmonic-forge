@@ -65,7 +65,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import strict_segments, strip_invocation_prefix  # noqa: E402
 
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -140,7 +140,7 @@ def find_concerns(command: str) -> list[str] | None:
     gets unregistered.
     """
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         return None
 

@@ -124,7 +124,7 @@ from hook_identity import (  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gh_argv_adapters as A  # noqa: E402
-from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
 
 #: harmonic-forge#1433 (sticky-wicket PATCH, issuecomment-7002145817): the
 #: exemption is a closed-world allowlist of exact close shapes, never a search
@@ -345,7 +345,7 @@ def find_gated_targets_exempt(command: str,
     the whole command, never on the payload alone (harmonic-forge#1605)."""
     whole = command if raw is None else raw
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         return None
 
@@ -370,8 +370,10 @@ def find_gated_targets_exempt(command: str,
         elif result.gated and result.kind == "pr":
             targets.append((result.repo, result.number or "", "pr", False))
     if any(target[0] is None for target in targets) and _mentions_gh_env(segments):
-        return [_UNDECIDED if target[0] is None else target for target in targets]
-    return targets
+        targets = [_UNDECIDED if target[0] is None else target for target in targets]
+    # Both strict_segments readings can bind one target: an order-preserving
+    # dedupe keeps main's output (harmonic-forge#1898 ruling 1).
+    return list(dict.fromkeys(targets))
 
 
 REDIRECT_DENY = (
@@ -1042,7 +1044,7 @@ def merge_head_commits(command: str, number: str) -> list[str | None]:
     puts its `sha=` field depends on other flags (`--input` moves it to the
     query string), so it is never accepted as bound (pass-2 sticky-wicket)."""
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         return [None]
     found: list[str | None] = []
@@ -1050,7 +1052,9 @@ def merge_head_commits(command: str, number: str) -> list[str | None]:
         payload = _shell_payload(raw_tokens)
         found.extend(merge_head_commits(payload, number) if payload is not None
                      else _segment_heads(raw_tokens, number))
-    return found or [None]
+    # Both strict_segments readings can bind one merge: an order-preserving
+    # dedupe keeps main's output (harmonic-forge#1898 ruling 1).
+    return list(dict.fromkeys(found)) or [None]
 
 
 def _segment_heads(raw_tokens: list[str], number: str) -> list[str | None]:

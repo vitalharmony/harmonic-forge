@@ -49,7 +49,7 @@ def defer(payload: dict, now: float | None = None) -> str | None:
     # Only an ask on a segment batch_auth classifies is deferred; a
     # parse-failure ask stays with batch_auth (its prompt, not a deny).
     try:
-        segments = batch_auth.command_segments(command)
+        segments = batch_auth.strict_segments(command)
     except ValueError:
         return None
     if not any(batch_auth._protected_graphql(t) or batch_auth.classify_issue_close(t) is not None

@@ -85,7 +85,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gh_argv_adapters as A  # noqa: E402
 import gh_segment  # noqa: E402
-from shell_parse import command_segments  # noqa: E402
+from shell_parse import strict_segments  # noqa: E402
 
 LABEL = "data-migration"
 EXECUTED_LABEL = "migration-executed"
@@ -190,7 +190,7 @@ def find_close_targets(command: str, reasons: list[str] | None = None,
     is the shared `shell_parse.command_segments` (harmonic-forge#167).
     """
     try:
-        segments = command_segments(command)
+        segments = strict_segments(command)
     except ValueError:
         return None
     targets: list[tuple[str | None, str]] = []
@@ -207,7 +207,10 @@ def find_close_targets(command: str, reasons: list[str] | None = None,
         targets.append((None, ""))
         if reasons is not None:
             reasons.append(result.reason or result.outcome)
-    return targets
+    # strict_segments can bind one close in both readings (shlex and `words`
+    # split `X=$(true) gh issue close 849` differently): an order-preserving
+    # dedupe keeps main's output exactly (harmonic-forge#1898 ruling 1).
+    return list(dict.fromkeys(targets))
 
 
 def resolve_repo(explicit: str | None, cwd: str | None = None) -> str | None:
