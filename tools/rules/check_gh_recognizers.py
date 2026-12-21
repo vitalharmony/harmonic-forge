@@ -27,7 +27,7 @@ HOOKS = "tools/hooks"
 EXCEPTIONS = "tools/rules/gh_recognizer_exceptions.toml"
 FIELDS = ("path", "symbol", "reason", "contract")
 #: Shrink-only, pinned equal to the entry count (TC5): a shrink lowers it.
-CEILING = 6
+CEILING = 5
 ADAPTERS = (f"{HOOKS}/gh_argv.py", f"{HOOKS}/gh_argv_adapters.py")
 TEXT = re.compile(r"issue(\s|\\s[+*]?)+close|pr(\s|\\s[+*]?)+merge|state=closed|/merge\b")
 PAIRS = {("issue", "close"), ("pr", "merge")}
