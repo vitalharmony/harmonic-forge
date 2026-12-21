@@ -887,6 +887,12 @@ class FailedCallStopTests(unittest.TestCase):
         del receipt["reviewed_sha"]
         self.preclose = receipt
         self.assertIsNone(self.stop())
+        # Sticky-wicket patch 2: the record's head is "" too, so the head
+        # comparison "" == "" would match and only the `or not head` guard
+        # keeps this from being a stop.
+        for path in self.ledger.glob("*/*"):
+            path.unlink()
+        self.ledger_call(head="")
         self.preclose = {**receipt, "reviewed_sha": ""}
         self.assertIsNone(self.stop())
 
@@ -927,6 +933,24 @@ class FailedCallStopTests(unittest.TestCase):
         self.assertEqual(live.read_bytes(), before)
         self.assertEqual(gh.calls, [])
         self.assertTrue(imc_waiver.live_merge_grant(KEY, self.batch))
+
+    def test_ac4_deeply_nested_ledger_entry_names_the_entry(self) -> None:
+        """Sticky-wicket patch 1: 10,000 nested arrays raise RecursionError,
+        not ValueError; the refusal still names the entry."""
+        bad = self.ledger / "vitalharmony__harmonic-forge__892"
+        bad.mkdir(parents=True)
+        (bad / "deep.jsonl").write_text("[" * 10_000 + "]" * 10_000 + "\n")
+        (bad / "deep.brief").write_text("brief")
+        live = self.state / f"{KEY}.waiver.json"
+        before = live.read_bytes()
+        gh = EndGh()
+        with self.assertRaises(SystemExit) as refused:
+            self.end(gh)
+        message = str(refused.exception)
+        self.assertIn(str(bad / "deep.jsonl"), message)
+        self.assertNotIn("not at an IMC stop", message)
+        self.assertEqual(live.read_bytes(), before)
+        self.assertEqual(gh.calls, [])
 
     def test_unkeyed_failed_call_at_the_head_is_the_stop(self) -> None:
         """`xf_ledger.entries` reads the issue's folder and `_unkeyed`."""

@@ -144,10 +144,13 @@ def entries(issue: object) -> Iterator[tuple[Path, list[dict], Optional[bytes]]]
             try:
                 lines = path.read_text(encoding="utf-8").split("\n")
                 values = [json.loads(line) for line in lines if line.strip()]
-            except ValueError as exc:
+            except Exception as exc:  # noqa: BLE001 -- closes the class, not one type
                 # harmonic-forge#2064 AC4: a decode error carries no path, so
-                # name the entry it came from.
-                raise ValueError(f"ledger entry {path} is unreadable: {exc}") from exc
+                # name the entry it came from. Sticky-wicket patch 1: any
+                # failure (a RecursionError from deep nesting, a MemoryError)
+                # is named the same way, not just a ValueError.
+                raise ValueError(f"ledger entry {path} is unreadable: "
+                                 f"{type(exc).__name__}: {exc}") from exc
             for value in values:
                 if not isinstance(value, dict):
                     raise ValueError(f"ledger entry {path} holds a non-object record")
