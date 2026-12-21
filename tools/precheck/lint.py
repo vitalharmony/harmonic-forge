@@ -187,9 +187,9 @@ def classify(argv: list[str], depth: int = 0) -> Call:
 
 
 def normalized(item: shell_parse.SimpleCommand) -> list[str]:
-    """`gate._calls_in`'s reading: descriptor words dropped, then `_normalize`."""
-    drop = set(item.fd_candidates)
-    return gate._normalize([w for i, w in enumerate(item.argv) if i not in drop])
+    """`gate._calls_in`'s reading (`gate.item_argv`): unquoted tildes expanded,
+    descriptor words dropped, then `_normalize`."""
+    return gate.item_argv(item)
 
 
 def _simple(command: str) -> list[shell_parse.SimpleCommand]:

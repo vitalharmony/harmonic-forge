@@ -269,6 +269,11 @@ class SimpleCommand(NamedTuple):
     #: which bash removes) or an argument (`2 >f`); the tokenizer cannot tell.
     #: argv itself is unchanged; a consumer chooses how to read them.
     fd_candidates: tuple[int, ...] = ()
+    #: harmonic-forge#1919: argv indices of words whose RAW text begins with an
+    #: unquoted, unescaped `~/`, or is a lone unquoted `~`, the forms bash
+    #: tilde-expands. shlex strips quotes, so argv alone cannot tell `'~/x'`
+    #: from `~/x`. A word the raw text cannot prove is not recorded.
+    tilde_words: tuple[int, ...] = ()
 
 
 class GroupMarker(NamedTuple):
@@ -314,6 +319,37 @@ def _proven_descriptor(token: str, lexer: shlex.shlex, lexed: str) -> bool:
     return end == 2 or lexed[end - 3] in _DESCRIPTOR_BOUNDARY
 
 
+def _raw_start(lexer: shlex.shlex, lexed: str) -> int | None:
+    """The raw offset in `lexed` of the next token, read before `get_token`
+    (harmonic-forge#1919). shlex may already have read one character past a
+    punctuation operator into `_pushback_chars`, so that count is subtracted;
+    the whitespace shlex will skip is then skipped. None when unknown."""
+    try:
+        start = lexer.instream.tell() - len(lexer._pushback_chars)
+    except (AttributeError, OSError, ValueError):
+        return None
+    if start < 0 or start > len(lexed):
+        return None
+    while start < len(lexed) and lexed[start] in lexer.whitespace:
+        start += 1
+    return start
+
+
+def _proven_tilde(start: int | None, lexed: str, lexer: shlex.shlex) -> bool:
+    """True only when the raw word at `start` begins with the two raw
+    characters `~/`, or is the single raw character `~` followed by
+    whitespace, an operator or the end of the text: the forms bash
+    tilde-expands. `'~/x'`, `\\~/x`, `~'/x'`, `~\\/x` and `~''` are False
+    (harmonic-forge#1919)."""
+    if start is None or not lexed.startswith("~", start):
+        return False
+    after = start + 1
+    if after == len(lexed):
+        return True
+    nxt = lexed[after]
+    return nxt == "/" or nxt in lexer.whitespace or nxt in _SIMPLE_PUNCTUATION
+
+
 def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
     """The simple commands of `command`, in order, with grouping markers.
 
@@ -334,7 +370,11 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
     #: of words the RAW text proves bash reads as a file descriptor. Default is
     #: "an argument" (kept, so a gated call is refused, never allowed).
     attached: set[int] = set()
+    #: harmonic-forge#1919: indices into `items` of words the RAW text proves
+    #: begin with an unquoted, unescaped tilde bash expands (`_proven_tilde`).
+    tilde: set[int] = set()
     while True:
+        start = _raw_start(lexer, lexed)
         token = lexer.get_token()
         if token == lexer.eof:
             break
@@ -343,19 +383,22 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
         else:
             if _proven_descriptor(token, lexer, lexed):
                 attached.add(len(items))
+            if _proven_tilde(start, lexed, lexer):
+                tilde.add(len(items))
             items.append(("word", token))
 
     out: list[SimpleCommand | GroupMarker] = []
     argv: list[str] = []
     redirects: list[tuple[str, str | None]] = []
     candidates: list[int] = []
+    tildes: list[int] = []
     sep_before: str | None = None
     pending: str | None = None
     heredocs: list[str] = []
     closing_delimiter: str | None = None
 
     def end(sep: str | None) -> None:
-        nonlocal argv, redirects, sep_before, candidates
+        nonlocal argv, redirects, sep_before, candidates, tildes
         dropped = 0
         while argv and argv[0] in RESERVED_WORDS:
             argv.pop(0)
@@ -363,8 +406,9 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
         if argv or redirects:
             # Indices were recorded before the reserved words were stripped.
             fd = tuple(i - dropped for i in candidates if i >= dropped)
-            out.append(SimpleCommand(argv, redirects, sep_before, sep, fd))
-        argv, redirects, sep_before, candidates = [], [], sep, []
+            tw = tuple(i - dropped for i in tildes if i >= dropped)
+            out.append(SimpleCommand(argv, redirects, sep_before, sep, fd, tw))
+        argv, redirects, sep_before, candidates, tildes = [], [], sep, [], []
 
     last_word_attached = False
     for index, (kind, value) in enumerate(items):
@@ -389,6 +433,8 @@ def simple_commands(command: str) -> list[SimpleCommand | GroupMarker]:
                 delimiter, closing_delimiter = closing_delimiter, None
                 if value == delimiter and not argv and not redirects:
                     continue
+            if index in tilde:
+                tildes.append(len(argv))
             argv.append(value)
             continue
         if value == ">(":

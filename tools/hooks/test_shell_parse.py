@@ -187,6 +187,26 @@ class SimpleCommandsTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 simple_commands(text)
 
+    def test_tilde_words_mark_only_unquoted_unescaped_tildes(self):
+        # harmonic-forge#1919: shlex strips quotes, so only the raw text proves
+        # which words bash tilde-expands.
+        (item,) = simple_commands("""echo '~/a' "~/b" ~/c \\~/d x~/e ~ ~'/f' ~"/g" ~\\/h ~/i"j\"""")
+        self.assertEqual(item.argv, ["echo", "~/a", "~/b", "~/c", "~/d", "x~/e", "~", "~/f", "~/g", "~/h",
+                                     "~/ij"])
+        self.assertEqual(item.tilde_words, (3, 6, 10))
+
+    def test_tilde_words_after_an_operator(self):
+        self.assertEqual(simple_commands("a;~/x")[1].tilde_words, (0,))
+        for text in ("a|'~/x'", "a|\\~/x"):
+            with self.subTest(text=text):
+                second = simple_commands(text)[1]
+                self.assertEqual((second.argv, second.tilde_words), (["~/x"], ()))
+
+    def test_tilde_words_count_from_after_stripped_reserved_words(self):
+        first = simple_commands("if python3 t.py --body ~/n; then :; fi")[0]
+        self.assertEqual(first.argv, ["python3", "t.py", "--body", "~/n"])
+        self.assertEqual(first.tilde_words, (3,))
+
     def test_substitution_bodies(self):
         self.assertEqual(substitution_bodies("a$(b $(c))d"), ["b $(c)"])
         self.assertEqual(substitution_bodies("`x y`z$(w)"), ["x y", "w"])

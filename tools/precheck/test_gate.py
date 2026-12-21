@@ -554,7 +554,17 @@ class CheckForm(GateCase):
                     mock.patch.object(gate, "check_command", side_effect=fault):
                 code, objects = self.check(FORCE_CMD)
                 self.assertEqual((code, objects), (2, [{"decision": "error", "reason": "fault"}]))
-        code, objects = self.check("cd ~no-such-user-1772 && " + FORCE_CMD)
+        # harmonic-forge#1919: only a marked `~/` word is expanded, so the
+        # fault comes from the expansion of a marked `cd ~/x` raising.
+        real = os.path.expanduser
+
+        def expand(path):
+            if path == "~/x":
+                raise RuntimeError("no home")
+            return real(path)
+
+        with mock.patch.object(gate.os.path, "expanduser", side_effect=expand):
+            code, objects = self.check("cd ~/x && " + FORCE_CMD)
         self.assertEqual(code, 2)
         self.assertIn({"decision": "error", "reason": "fault"}, objects)
 
@@ -628,6 +638,46 @@ class CommentDryRun(GateCase):
         done = subprocess.run([sys.executable, str(FORGE / "tools" / "registry" / "effects.py"), "validate"],
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class TildeQuoting(GateCase):
+    """harmonic-forge#1919: the gate expands only a tilde the shell expands, so
+    its fingerprint matches the argv the tool receives."""
+
+    BASE = "python3 tools/gh/post_comment.py --repo vitalharmony/harmonic-forge --issue 1 --body "
+
+    def argv(self, command: str) -> list[str]:
+        calls, _others, ok = gate._calls_in(command)
+        self.assertTrue(ok)
+        self.assertEqual(len(calls), 1)
+        return calls[0].argv
+
+    def test_a_quoted_tilde_argument_is_gated_verbatim(self) -> None:
+        # AC1
+        for word in ("'~/notes'", '"~/notes"'):
+            with self.subTest(word=word):
+                self.assertEqual(self.argv(self.BASE + word)[-2:], ["--body", "~/notes"])
+
+    def test_an_unquoted_tilde_argument_is_expanded(self) -> None:
+        # AC2
+        self.assertEqual(self.argv(self.BASE + "~/notes")[-2:], ["--body", os.path.expanduser("~/notes")])
+
+    def test_a_receipt_for_the_quoted_argv_meets_the_gate(self) -> None:
+        # AC1: the tool receives `~/notes` for the quoted form and records that.
+        import post_comment  # noqa: PLC0415
+        CommentDryRun._tool_main(self, post_comment, ["--repo", "vitalharmony/harmonic-forge", "--issue", "1",
+                                                      "--body", "~/notes", "--dry-run"], {"MISE_TASK_NAME": ""})
+        for word in ("'~/notes'", '"~/notes"'):
+            with self.subTest(word=word):
+                self.assertIsNone(self.decide(self.BASE + word))
+        self.assertIsNotNone(self.decide(self.BASE + "~/notes"))
+
+    def test_cd_binds_home_only_for_an_unquoted_tilde(self) -> None:
+        cwd = str(self.repo)
+        quoted = shell_parse.simple_commands("cd '~/w'")[0]
+        self.assertEqual(gate._cd_target(quoted, cwd), str(Path(cwd) / "~" / "w"))
+        bare = shell_parse.simple_commands("cd ~/w")[0]
+        self.assertEqual(gate._cd_target(bare, cwd), str(Path.home() / "w"))
 
 
 class HarnessLayer(unittest.TestCase):
