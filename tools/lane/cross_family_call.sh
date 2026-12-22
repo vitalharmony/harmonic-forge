@@ -28,7 +28,8 @@ unset CDPATH
 usage() {
   cat >&2 <<'EOF'
 Usage: cross_family_call.sh --caller claude|codex --families 2 \
-         --posture read-only|probe|verify --brief PATH [--cwd PATH] [--out PATH] [--issue KEY]
+         --posture read-only|probe|verify --brief PATH [--cwd PATH] [--out PATH] [--issue KEY] \
+         [--model sol|astra]
 
   --caller    which CLI is making this call (determines target order)
   --families  2 (the caller's sibling; the only value, harmonic-forge#1113)
@@ -42,11 +43,13 @@ Usage: cross_family_call.sh --caller claude|codex --families 2 \
   --issue     the issue this call serves (F123 or owner/repo#N), recorded in
               the Codex thread's attribution sidecar (harmonic-forge#1188);
               absent, the calling session's latest sidecar issue is used
+  --model     sol (the default) or astra: the Codex family whose latest model
+              reviews, for --caller claude only (harmonic-forge#2083)
 EOF
   exit 2
 }
 
-caller="" families="" posture="" brief="" cwd="" out="" issue=""
+caller="" families="" posture="" brief="" cwd="" out="" issue="" model="" model_given=""
 # harmonic-forge#1422 reforge pass 1: never inherit a duration the caller exported.
 unset duration_ms
 while [ $# -gt 0 ]; do
@@ -58,6 +61,9 @@ while [ $# -gt 0 ]; do
     --cwd) cwd="${2:-}"; shift 2 ;;
     --out) out="${2:-}"; shift 2 ;;
     --issue) issue="${2:-}"; shift 2 ;;
+    # A bare trailing `--model` must reach its refusal below, and `shift 2`
+    # with one argument left would end the script under `set -e` instead.
+    --model) model_given=1; model="${2:-}"; shift; [ $# -eq 0 ] || shift ;;
     -h|--help) usage ;;
     *) echo "cross_family_call: unrecognized argument: $1" >&2; usage ;;
   esac
@@ -246,6 +252,18 @@ if [ "$posture" = probe ] || [ "$posture" = verify ]; then
   fi
 fi
 
+# harmonic-forge#2083: --model names a family, never a version id, so the
+# latest model in it always runs. It chooses the Codex reviewer only, and it
+# never competes with CROSS_FAMILY_VERIFY_MODEL.
+if [ -n "$model_given" ]; then
+  case "$model" in
+    sol|astra) ;;
+    *) abort_preflight "--model must be sol or astra (harmonic-forge#2083)" ;;
+  esac
+  [ "$caller" != codex ] || abort_preflight "--model applies only to --caller claude: a Codex caller is reviewed by Claude (harmonic-forge#2083)"
+  [ -z "${CROSS_FAMILY_VERIFY_MODEL:-}" ] || abort_preflight "--model and CROSS_FAMILY_VERIFY_MODEL are both set; use one (harmonic-forge#2083)"
+fi
+
 # Locked caller-order table (harmonic-forge#366, operator 2026-08-22).
 # Never selectable by the caller. Two families remain (harmonic-forge#1113),
 # so each caller has exactly one sibling.
@@ -260,7 +278,8 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The Codex model is set here for every posture, never inherited from
 # `~/.codex/config.toml` (`verify` passes `--ignore-user-config`, and an
 # unpinned read-only or probe call ran whatever the config named). The latest
-# Sol, by operator decision 2026-10-07 (harmonic-forge#939), resolved through
+# Sol, by operator decision 2026-10-07 (harmonic-forge#939), or the latest
+# Astra with `--model astra` (harmonic-forge#2083), resolved through
 # tools/models/resolve_model.py, which falls back to its cached last good
 # answer when the catalog lookup fails and says so on stderr
 # (harmonic-forge#1744, operator D163). There is no hard-coded model: with no
@@ -275,13 +294,14 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # strict `resolve_model.resolve("astra")` and runs this script itself
 # (harmonic-forge#1736); the cached fallback never applies to it.
 CODEX_MODEL=""
+model_family="${model:-sol}"
 if [ "$caller" != codex ]; then
   if [ -n "${CROSS_FAMILY_VERIFY_MODEL:-}" ]; then
     CODEX_MODEL="$CROSS_FAMILY_VERIFY_MODEL"
   else
-    CODEX_MODEL="$(python3 "$script_dir/../models/resolve_model.py" sol)" || CODEX_MODEL=""
+    CODEX_MODEL="$(python3 "$script_dir/../models/resolve_model.py" "$model_family")" || CODEX_MODEL=""
   fi
-  [ -n "$CODEX_MODEL" ] || abort_preflight "no Codex model resolvable: the sol catalog lookup failed and no last good answer is cached (harmonic-forge#1744); Codex was not run"
+  [ -n "$CODEX_MODEL" ] || abort_preflight "no Codex model resolvable: the $model_family catalog lookup failed and no last good answer is cached (harmonic-forge#1744); Codex was not run"
 fi
 
 # Appended to every brief, for every family, regardless of what the caller
