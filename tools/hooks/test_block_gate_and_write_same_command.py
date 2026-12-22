@@ -987,9 +987,9 @@ class OneShotBudgetCalls1797(unittest.TestCase):
         an unknown wrapper, a gate and write inside one `-c --` string, and a call read
         from stdin. Round-2 survivor B: python's `-u` read as value-taking hides the
         script word, as on main. Pinned so a change to them is deliberate."""
-        for cmd in (f"echo x | xargs bash -c -- '{self.XF}' | head",
-                    "bash -c -- 'pytest -q && git push'",
-                    f"bash <<< '{self.XF}' | head",
+        # harmonic-forge#2073 AC4: `bash -c -- S` now reads S, so the two `-c --`
+        # residuals are held (OptionValueReaders2073.test_ac4_c_dashdash_held).
+        for cmd in (f"bash <<< '{self.XF}' | head",
                     "python3 -u tools/gh/sticky_receipt.py record --xf | tail -5",
                     "python3 -u tools/hooks/preclose_check.py --complete | tail"):
             with self.subTest(cmd=cmd):
@@ -1099,6 +1099,10 @@ class MergeKindThroughAdapters1622(unittest.TestCase):
             self.assertIsNotNone(hook.decide(cmd))
 
 
+#: harmonic-forge#2073's label for an env whose options the hook does not model.
+HELD_ENV = "env (opaque options)"
+
+
 class RunnerMergeHeld2063(unittest.TestCase):
     """harmonic-forge#2063: a gh merge behind a runner this hook does not know, or
     behind a known runner with an unlisted value flag, is held to gate-then-write."""
@@ -1123,11 +1127,14 @@ class RunnerMergeHeld2063(unittest.TestCase):
         for tail in self.PROBLEM:
             with self.subTest(tail=tail):
                 cmd = f"{self.GATE} && {tail}"
-                self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+                # harmonic-forge#2073: an env with an unmodeled option is held first
+                # as an opaque write; still held, under that label.
+                write = HELD_ENV if tail.startswith("env ") else "gh pr merge"
+                self.assertEqual(hook.find(cmd), (self.GATE, write))
                 message = hook.decide(cmd)
                 self.assertIsNotNone(message)
                 self.assertIn(self.GATE, message)
-                self.assertIn("gh pr merge", message)
+                self.assertIn(write, message)
 
     def test_ac1_both_cli_and_rest_forms_are_covered(self):
         self.assertTrue(any(self.CLI in tail for tail in self.PROBLEM))
@@ -1157,7 +1164,8 @@ class RunnerMergeHeld2063(unittest.TestCase):
         for tail in self.S1_REPROS:
             with self.subTest(tail=tail):
                 cmd = f"{self.GATE} && {tail}"
-                self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
+                write = HELD_ENV if tail.startswith("env ") else "gh pr merge"
+                self.assertEqual(hook.find(cmd), (self.GATE, write))
                 self.assertIsNotNone(hook.decide(cmd))
 
     def test_s1_git_and_mise_writes_keep_their_own_labels(self):
@@ -1176,6 +1184,55 @@ class RunnerMergeHeld2063(unittest.TestCase):
     def test_residual_s1_a_git_read_naming_gh_after_a_gate_is_held(self):
         """Pinned consequence of the S1 fix: git reaches merge_target too."""
         self.assertEqual(hook.find(f"{self.GATE} && git log --grep gh"), (self.GATE, "gh pr merge"))
+
+class OptionValueReaders2073(unittest.TestCase):
+    """harmonic-forge#2073: an option value no longer hides the command or script.
+    `env` with an option the hook does not model fails closed as an opaque write
+    (AC1), and a shell's `-c` reads every later word as a command line (AC3, AC4)."""
+
+    GATE = "mise run check && "
+    XF = OneShotBudgetCalls1797.XF
+
+    def held(self, cmd):
+        return hook.find(cmd)[1]
+
+    def test_ac1_env_value_option_held(self):
+        for tail in ("env -C /tmp git commit -m x",
+                     "env -C bash git commit -a -c HEAD",
+                     'env -S "git push origin main"',
+                     "env -iC /tmp git push",
+                     "env --ch /tmp git push",
+                     "nohup env -C /tmp git push"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), "env (opaque options)")
+
+    def test_ac3_shell_value_option_held(self):
+        for tail in ('bash -co pipefail "git push"',
+                     'bash -c -- "git push"',
+                     'bash --rcfile -c -c "git push"',
+                     'bash -euo pipefail -c "git push"'):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), "git push")
+
+    def test_ac3_unparseable_later_word_cannot_hide_the_script(self):
+        """A later word that does not parse is skipped, not allowed to abort the read."""
+        self.assertEqual(self.held(self.GATE + "bash -c \"git push\" \"'\""), "git push")
+
+    def test_ac4_c_dashdash_held(self):
+        self.assertIsNotNone(hook.decide("bash -c -- 'pytest -q && git push'"))
+        self.assertIsNotNone(hook.decide(f"echo x | xargs bash -c -- '{self.XF}' | head"))
+
+    def test_ac5_no_over_deny(self):
+        for cmd in ("env -C /tmp git push",
+                    "env -u X git status && mise run check",
+                    self.GATE + "env -u X ls",
+                    self.GATE + "env --unset=X ls",
+                    self.GATE + "env -i bash -c \"echo hi\"",
+                    self.GATE + "env -- ls",
+                    self.GATE + "echo env -C x",
+                    self.GATE + 'bash -c "echo hi"'):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(hook.decide(cmd))
 
 
 if __name__ == "__main__":

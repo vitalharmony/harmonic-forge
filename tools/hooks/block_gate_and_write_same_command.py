@@ -469,6 +469,8 @@ def _after_mise_exec(argv: list[str]) -> Optional[list[str]]:
 def write_of(argv: list[str]) -> Optional[str]:
     """The gated write this simple command runs, as display text, or None. Classified
     by word presence after the program (any git or mise global flag in between)."""
+    if argv[:2] == _OPAQUE_ENV:
+        return "env (opaque options)"
     words = set(_words(argv))
     program = _program(argv)
     if program == "git":
@@ -507,7 +509,16 @@ _SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 
 
 def _script_arg(argv: list[str]) -> Optional[str]:
-    """The command string a shell `-c` (or combined `-lc`, `-ec`…) or `eval` runs."""
+    """The command string a shell `-c` (or combined `-lc`, `-ec`…) or `eval` runs.
+
+    For a shell this is an over-approximation, like #1797's: after the first short
+    cluster holding `c`, every later word except `--` is read as its own command line,
+    joined by newlines. bash runs the first operand after its options, and a value
+    option (`-co pipefail`, `--rcfile -c -c S`) or `--` would otherwise be read as the
+    script (harmonic-forge#2073). The shell's option grammar is never modeled, so a
+    positional parameter after the script is read as a command too (an accepted
+    over-deny). A later word that does not parse is left out, so it cannot hide the
+    words before it; the first word is always kept, as the script main read."""
     for start, word in enumerate(argv):
         head = _base(word)
         if head == "eval":
@@ -516,9 +527,24 @@ def _script_arg(argv: list[str]) -> Optional[str]:
             for index in range(start + 1, len(argv)):
                 flag = argv[index]
                 if flag.startswith("-") and not flag.startswith("--") and "c" in flag[1:]:
-                    return argv[index + 1] if index + 1 < len(argv) else None
+                    rest = [w for w in argv[index + 1:] if w != "--"]
+                    kept = rest[:1]
+                    for later in rest[1:]:
+                        try:
+                            list(shell_parse.simple_commands(later))
+                        except (ValueError, shell_parse.NotOrdinary):
+                            continue
+                        kept.append(later)
+                    return "\n".join(kept) or None
             return None
     return None
+
+
+#: The argv `_argvs` yields for an `env` whose options it cannot read
+#: (harmonic-forge#2073); `write_of` reads it as a write.
+_OPAQUE_ENV = ["env", "--opaque-options"]
+#: env options that take no separate value: every other option fails closed.
+_ENV_NO_VALUE = frozenset({"-i", "-0", "-v", "-", "--ignore-environment", "--null", "--debug"})
 
 
 def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
@@ -533,6 +559,33 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
     for item in shell_parse.simple_commands(command):
         if not isinstance(item, shell_parse.SimpleCommand):
             continue
+        # harmonic-forge#2073: `strip_invocation_prefix` skips a separate option value
+        # only for env's `-u`, so `env -C /tmp git push` leaves `/tmp` as the program.
+        # An `env` in a prefix position (every word before it is one the strip itself
+        # removes) with any other option fails closed as an opaque write. Its option
+        # grammar is never modeled (clusters, abbreviations, `-S` strings). Checked
+        # before the script branch, so a value that is a shell word (`env -C bash …`)
+        # cannot route the command past it.
+        for at, word in enumerate(item.argv):
+            if _base(word) != "env" or shell_parse.strip_invocation_prefix(
+                    item.argv[:at], unwrap_shells=False):
+                continue
+            index = at + 1
+            while index < len(item.argv) and item.argv[index].startswith("-"):
+                opt = item.argv[index]
+                if opt == "--":
+                    break
+                if opt in ("-u", "--unset"):
+                    index += 2
+                    continue
+                if opt in _ENV_NO_VALUE or opt.startswith("--unset="):
+                    index += 1
+                    continue
+                yield list(_OPAQUE_ENV)
+                break
+            else:
+                continue
+            break
         if depth < MAX_DEPTH:
             for word in item.argv:
                 for body in shell_parse.substitution_bodies(word):
