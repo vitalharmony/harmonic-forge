@@ -350,6 +350,21 @@ def is_direct_transport(
 
 
 _ISSUE_COMMENT_ENDPOINT = re.compile(r"repos/[^/]+/[^/]+/issues/(?:\d+/comments|comments/\d+)")
+#: harmonic-forge#328 reforge pass 1 survivor 8: the REST create (POST
+#: .../issues) and edit (PATCH .../issues/N with a body field) of what
+#: `gh issue create` and `gh issue edit -b` do.
+_ISSUE_ENDPOINT = re.compile(r"repos/[^/]+/[^/]+/issues(?:/\d+)?")
+#: GraphQL mutations that post or rewrite issue text.
+_GRAPHQL_WRITE = re.compile(r"\b(?:addComment|updateIssueComment|createIssue|updateIssue)\b")
+
+
+def _words(parsed: "gh_argv.Parsed") -> list[str]:
+    """Every flag value and positional of one parsed gh call."""
+    return [value for _flag, value in parsed.flags] + list(parsed.positionals)
+
+
+def _has_body_field(parsed: "gh_argv.Parsed") -> bool:
+    return any(word.startswith(("body=", "body@")) for word in _words(parsed))
 
 
 def _gh_direct_transport(parsed: "gh_argv.Parsed", env: dict) -> bool:
@@ -361,9 +376,14 @@ def _gh_direct_transport(parsed: "gh_argv.Parsed", env: dict) -> bool:
     if parsed.path == ("api",):
         if gh_argv.effective_method(parsed) not in {"POST", "PATCH"}:
             return False
-        return any(
-            _ISSUE_COMMENT_ENDPOINT.fullmatch("/".join(gh_argv.normalize_endpoint(endpoint, env).segments))
-            for endpoint in parsed.positionals)
+        endpoints = ["/".join(gh_argv.normalize_endpoint(endpoint, env).segments)
+                     for endpoint in parsed.positionals]
+        if any(endpoint == "graphql" for endpoint in endpoints):
+            return any(_GRAPHQL_WRITE.search(word) for word in _words(parsed))
+        if any(_ISSUE_COMMENT_ENDPOINT.fullmatch(endpoint) for endpoint in endpoints):
+            return True
+        return any(_ISSUE_ENDPOINT.fullmatch(endpoint) for endpoint in endpoints) and (
+            gh_argv.effective_method(parsed) == "POST" or _has_body_field(parsed))
     return False
 
 
@@ -375,6 +395,13 @@ def _direct_transport_scan(
     """The word scan `is_direct_transport` used before harmonic-forge#328: the
     non-gh transports, and the fallback for a gh segment the grammar cannot read."""
     args, repo = command_repo(args, cwd, prefer_cwd)
+    # Reforge pass 1 survivor 6: an unprovable gh segment is read wherever its
+    # words sit (`gh issue -R o/r comment ...`), not only at fixed positions.
+    names = [Path(token).name for token in args]
+    gh_at = next((i for i, name in enumerate(names) if name in ("gh", "gha", "gh-as")), None)
+    if gh_at is not None and "issue" in names[gh_at:] and (
+            "comment" in names[gh_at:] or "create" in names[gh_at:]):
+        return True
     if len(args) >= 3 and args[:3] == ["gh", "issue", "comment"]:
         return True
     if len(args) >= 3 and args[:3] == ["gh", "issue", "create"]:
@@ -398,7 +425,11 @@ def _direct_transport_scan(
     return is_post_comment_script and repo == HRSE_REPO
 
 
-_BULK_COMMENTS_URL_RE = re.compile(r"/issues/\d+/comments(?:$|[/?])")
+#: harmonic-forge#328 reforge pass 1 survivor 7: an issue's comments, its
+#: timeline (which carries every comment body), and the repo-wide comment
+#: list, with any run of slashes gh passes through.
+_BULK_COMMENTS_URL_RE = re.compile(
+    r"/issues/+\d+/+(?:comments|timeline)(?:$|[/?])|issues/+comments/*(?:$|\?)")
 
 _FETCH_LANE1_CONTEXT_HINT = (
     "reads Lane 2's comment bodies too -- there is no server-side filter by "
@@ -450,9 +481,11 @@ def bulk_comment_read_shape(segment: list[str]) -> str | None:
         return _bulk_comment_read_scan(segment)
     if parsed.path == ("issue", "view") and (parsed.has("--comments") or _json_names_comments(parsed)):
         return "`gh issue view --comments` (or `--json comments`)"
-    if parsed.path == ("issue", "list") and _json_names_comments(parsed):
+    if parsed.path in (("issue", "list"), ("issue", "status")) and _json_names_comments(parsed):
         return "`gh issue list --json comments`"
     if parsed.path == ("api",):
+        if "graphql" in parsed.positionals and any("comments" in str(arg) for arg in seg.argv):
+            return "a GraphQL query for issue comments"
         for arg in seg.argv[1:]:
             if _BULK_COMMENTS_URL_RE.search(arg):
                 return "a bulk `gh api .../issues/<N>/comments` listing"
@@ -464,7 +497,11 @@ def _bulk_comment_read_scan(segment: list[str]) -> str | None:
     for a segment the gh grammar cannot read."""
     if not segment or segment[0] != "gh":
         return None
-    if "issue" in segment and "view" in segment and "--comments" in segment:
+    # Reforge pass 1 survivor 6: every spelling, not only `--comments`.
+    if "issue" in segment and ({"view", "list", "status"} & set(segment)) and (
+            {"--comments", "-c"} & set(segment)
+            or any(token.startswith("--json") and "comments" in token for token in segment)
+            or any(prev == "--json" and "comments" in token for prev, token in zip(segment, segment[1:]))):
         return "`gh issue view --comments`"
     if segment[1:2] == ["api"]:
         for arg in segment[2:]:

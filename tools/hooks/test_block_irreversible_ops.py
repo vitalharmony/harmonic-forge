@@ -66,7 +66,25 @@ class AsksTests(unittest.TestCase):
             "git --work-tree=/tmp/x clean -xfd",
             "git --work-tree /tmp/x clean -xfd",
             "git -c core.pager=cat clean -fd",
+            # harmonic-forge#328 reforge pass 1 survivor 3.
+            "git --attr-source HEAD clean -f",
         ):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(concerns(cmd), cmd)
+
+    def test_git_clean_force_abbreviations(self):
+        """harmonic-forge#328 reforge pass 1 survivor 1: git accepts any
+        unambiguous prefix of --force."""
+        for cmd in ("git clean --f", "git clean --fo -d", "git clean --forc", "git clean --forc --di"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(concerns(cmd), cmd)
+
+    def test_git_clean_with_require_force_off(self):
+        """harmonic-forge#328 reforge pass 1 survivor 2: with clean.requireForce
+        false a clean with no -f deletes, so naming the setting asks."""
+        for cmd in ("git -c clean.requireForce=false clean -dx",
+                    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=clean.requireForce GIT_CONFIG_VALUE_0=false git clean -d",
+                    "env GIT_CONFIG_KEY_0=clean.requireforce git clean"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(concerns(cmd), cmd)
 

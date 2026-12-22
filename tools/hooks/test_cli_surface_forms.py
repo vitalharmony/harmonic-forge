@@ -336,6 +336,49 @@ class CliSurfaceFormsTest(unittest.TestCase):
     def test_s5_every_pr_body_occurrence(self) -> None:
         self._check("A5-every")
 
+    def _expect(self, hook: str, lane: str, expected: str, commands) -> None:
+        for command in commands:
+            with self.subTest(hook=hook, lane=lane, command=command):
+                self.assertEqual(run_hook(hook, lane, command, self.cwd), expected)
+
+    def test_reforge1_s4_stdin_ae_body_is_denied(self) -> None:
+        # Reforge pass 1 survivor 4: `-` is stdin, which the hook cannot read.
+        self._expect("ae", "3", "deny", ("cat ae.md | gh issue comment 5 -F -",
+                                         "gh issue comment 5 --body-file - < ae.md",
+                                         "gh issue comment 5 --body-file=- < ae.md"))
+
+    def test_reforge1_s5_s6_backtick_span_keeps_every_spelling(self) -> None:
+        # Reforge pass 1 survivors 5 and 6: a backticked gh word makes the
+        # segment unprovable; the fallback still reads every spelling.
+        self._expect("ae", "3", "deny", (f"gh issue comment 5 -b '{AE_BODY}. Then run `gh issue view 5`.'",
+                                         f"gh issue comment 5 -b'{AE_BODY} `gh x`'"))
+        self._expect("l1", "1", "deny", (
+            "gh issue -R vitalharmony/hrse comment 5 --body 'status: done, see `gh pr checks 7`'",))
+        self._expect("l1", "3", "deny", (
+            "gh issue view 5 -R vitalharmony/hrse --json comments --jq "
+            "'.comments[] | select(.body | contains(\"`gh pr merge`\")) | .body'",))
+        self._expect("ae", "3", "allow", ("gh issue comment 5 -b 'plain `gh issue view 5`'",))
+
+    def test_reforge1_s7_bulk_reads_on_every_route(self) -> None:
+        # Reforge pass 1 survivor 7.
+        self._expect("l1", "3", "deny", (
+            "gh api repos/vitalharmony/hrse/issues/5/timeline",
+            "gh api repos/vitalharmony/hrse/issues/5//comments",
+            "gh api repos/vitalharmony/hrse/issues/comments",
+            "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){issue(number:5)"
+            "{comments(first:100){nodes{body}}}}}'",
+            "gh issue status -R vitalharmony/hrse --json comments"))
+        self._expect("l1", "3", "allow", ("gh api repos/vitalharmony/hrse/issues/comments/123",))
+
+    def test_reforge1_s8_lane1_rest_and_graphql_writes(self) -> None:
+        # Reforge pass 1 survivor 8.
+        self._expect("l1", "1", "deny", (
+            "gh api -X POST repos/vitalharmony/hrse/issues -f title=x -f body=y",
+            "gh api -X PATCH repos/vitalharmony/hrse/issues/5 -f body=y",
+            "gh api graphql -f query='mutation{addComment(input:{subjectId:\"x\",body:\"y\"})"
+            "{clientMutationId}}'"))
+        self._expect("l1", "1", "allow", ("gh api -X PATCH repos/vitalharmony/hrse/issues/5 -f state=closed",))
+
     def test_s2_gh_word_in_an_argument_value(self) -> None:
         self._check("S2")
 

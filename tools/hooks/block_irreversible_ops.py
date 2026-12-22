@@ -99,13 +99,15 @@ def _program(tokens: list[str]) -> str:
     return os.path.basename(tokens[0]) if tokens else ""
 
 
-def _check_git_clean(tokens: list[str]) -> str | None:
+def _check_git_clean(tokens: list[str], raw_tokens: list[str] | None = None) -> str | None:
     """Any forced `git clean`. Deletes untracked files: no reflog. `-f`
     without `-d` asks too (harmonic-forge#328 Q1)."""
     if _program(tokens) != "git":
         return None
     index = 1
-    value_flags = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"}
+    # `--attr-source` takes a separate value too (reforge pass 1 survivor 3).
+    value_flags = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix",
+                   "--config-env", "--attr-source"}
     while index < len(tokens) and tokens[index].startswith("-"):
         if tokens[index] in value_flags:
             index += 1
@@ -115,12 +117,18 @@ def _check_git_clean(tokens: list[str]) -> str | None:
     # Flags are only ever set, never cleared, and no token is skipped: a
     # misread token can only add an ask, never remove one (harmonic-forge#328
     # sticky-wicket REFORGE -- no dry-run exemption).
-    force = directory = False
+    # A `clean.requireForce` setting anywhere in the segment (`-c`, or a
+    # GIT_CONFIG_* value) can let a clean with no -f delete, so it counts as
+    # forced (reforge pass 1 survivor 2). A repo's own config is not visible here.
+    force = any("requireforce" in token.lower() for token in (raw_tokens or tokens))
+    directory = False
     for token in tokens[index + 1:]:
         if token.startswith("--"):
-            if token == "--force":
+            # git accepts any unambiguous prefix of a long option: `--f`,
+            # `--fo`, `--forc` are `--force` (reforge pass 1 survivor 1).
+            if len(token) > 2 and "--force".startswith(token):
                 force = True
-            elif token == "--directory":
+            elif len(token) > 3 and "--directory".startswith(token):
                 directory = True
         elif token.startswith("-") and len(token) > 1:
             # Bundled short flags: -fd, -xfd, -fdx ...
@@ -157,7 +165,7 @@ def find_concerns(command: str) -> list[str] | None:
         if not tokens:
             continue
         for rule in _RULES:
-            reason = rule(tokens)
+            reason = rule(tokens, raw_tokens)
             if reason and reason not in concerns:
                 concerns.append(reason)
     return concerns
