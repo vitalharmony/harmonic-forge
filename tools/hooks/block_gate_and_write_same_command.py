@@ -104,7 +104,18 @@ seen.
 
 Known residual (sticky-wicket PATCH, issuecomment-6841112555): wrapper value flags
 are a fixed list (`_VALUE_FLAGS`). An unlisted value-taking wrapper flag makes its
-value read as the program, so that command's gate is not seen (fails open).
+value read as the program, so that command's gate is not seen (fails open). On
+the write side it no longer lets a gh merge through: the write is held via
+`merge_target` (harmonic-forge#2063).
+
+Known residual (harmonic-forge#2063, extending harmonic-forge#1622's ruled
+residual): after a gate, a command that is not a git commit/push or a mise
+write task and that `gh_segment` calls unprovable is held and named `gh pr
+merge`: any bounded gh word (path basenames such as `tools/gh` included, and a
+git read such as `git log --grep gh`, preclose pass 1 S1) and any dynamic
+command word (`"$PY" x.py`), including a second gate such as `pytest tools/gh`.
+A gh word that is dynamic behind a runner, or in a git `!` alias, is not yet
+seen (ruled residuals, harmonic-forge#2068).
 
 The decision goes to stderr (harmonic-forge#1291's decision log is not on main).
 """
@@ -462,15 +473,8 @@ def write_of(argv: list[str]) -> Optional[str]:
     program = _program(argv)
     if program == "git":
         verb = _subcommand(argv, "git", _GIT_VALUE_FLAGS, 1)
-        return f"git {verb[0]}" if verb and verb[0] in ("commit", "push") else None
-    if program == "gh":
-        # harmonic-forge#1622: the merge kind comes from gh_argv_adapters, so a REST
-        # `PUT …/merge`, and any call it cannot prove is not a merge, is a write.
-        try:
-            target = gh_argv_adapters.merge_target(argv)
-        except Exception:  # noqa: BLE001 - fail closed: an unloadable flag table is a write
-            return "gh pr merge"
-        return "gh pr merge" if target is not None else None
+        if verb and verb[0] in ("commit", "push"):
+            return f"git {verb[0]}"
     if program == "mise":
         # As gate_of does (preclose pass 2, survivor 5): `mise exec -- <cmd>` runs <cmd>.
         rest = _after_mise_exec(argv)
@@ -481,6 +485,18 @@ def write_of(argv: list[str]) -> Optional[str]:
             return "mise run commit"
         if task == "restart" and "--no-git" not in words:
             return "mise run restart"
+    # harmonic-forge#1622: the merge kind comes from gh_argv_adapters, so a REST
+    # `PUT …/merge`, and any call it cannot prove is not a merge, is a write.
+    # harmonic-forge#2063: asked of every program, after git's and mise's own write
+    # checks return, so gh behind a runner this hook does not know (`setsid`,
+    # `xargs`, `sudo -g staff`), or behind an unlisted flag value that reads as git
+    # or mise (`sudo -g git`, preclose pass 1 S1), is held; no gh word gets None.
+    try:
+        target = gh_argv_adapters.merge_target(argv)
+    except Exception:  # noqa: BLE001 - fail closed: an unloadable flag table is a write
+        return "gh pr merge"
+    if target is not None:
+        return "gh pr merge"
     if _is_l1_post(argv, program) and not _has_dry_run(argv):
         return "mise run l1-post" if program == "mise" else "l1_post.py"
     return None
