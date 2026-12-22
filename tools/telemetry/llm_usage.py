@@ -56,20 +56,26 @@ LEAD_CAP_BYTES = 4096  # AC11 formula, unvalidated
 
 #: Price table, USD per 1M tokens: (uncached input, cached read, cache write, output).
 #: An ESTIMATE from list prices, never billing. A model missing here gets
-#: est_cost_usd = -1 and is counted as unpriced in the report.
+#: est_cost_usd = -1; the report prices such a call with the current table once
+#: its model has an entry, and until then lists the model as unpriced.
 #: Every entry was checked against a published price page (named per block);
 #: none is shipped unchecked, so a model's absence means "not yet checked".
 #: Cache write is the 5-minute rate. A 1-hour cache write costs
 #: CACHE_1H_INPUT_MULTIPLIER x the uncached input rate (same price page), and
 #: the Claude harvester (AC4) passes that split as `cache_write_1h`.
-PRICES_VERSION = "2026-10-31.1"
+PRICES_VERSION = "2026-12-21.1"
 CACHE_1H_INPUT_MULTIPLIER = 2.0
 PRICES: dict[str, tuple[float, float, float, float]] = {
     # platform.claude.com/docs/en/about-claude/pricing, read 2026-10-26.
-    # Haiku 5.5 is the prompts-up-to-100K-tokens tier.
+    # Haiku 5.5 is the prompts-up-to-100K-tokens tier. Fable 5.2, Fable 5,
+    # Opus 5.6 and Sonnet 5.6 read 2026-12-21 (harmonic-forge#2075).
+    "claude-fable-5-2": (8.0, 0.20, 10.0, 40.0),
     "claude-fable-5-1": (10.0, 0.25, 12.5, 50.0),
+    "claude-fable-5": (10.0, 1.0, 12.5, 50.0),
+    "claude-opus-5-6": (4.0, 0.20, 5.0, 20.0),
     "claude-opus-5-5": (4.0, 0.20, 5.0, 20.0),
     "claude-opus-5": (5.0, 0.50, 6.25, 25.0),
+    "claude-sonnet-5-6": (2.0, 0.10, 2.5, 10.0),
     "claude-sonnet-5-5": (2.0, 0.10, 2.5, 10.0),
     "claude-sonnet-5": (2.0, 0.20, 2.5, 10.0),
     "claude-sonnet-4-6": (3.0, 0.30, 3.75, 15.0),
