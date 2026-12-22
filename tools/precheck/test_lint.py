@@ -545,6 +545,30 @@ class Rule6(Base):
         self.assertRule(6, "echo body > /tmp/x.md && " + L1_POST)
         self.assertRule(6, "cat <<'EOF' > /tmp/x.md\nbody\nEOF\n" + L1_POST)
 
+    def test_an_ansi_c_quoted_write_still_counts(self):
+        # harmonic-forge#1481 preclose pass 1 (silent-bypass): bash runs the
+        # `>` unquoted after `$'\''`, so the echo writes a file; main's reading.
+        self.assertRule(6, "git push origin main; echo $'\\'' x' '>' out.txt\\'")
+
+    # harmonic-forge#1481: preclose pass-2 survivors and the sticky-wicket
+    # function wrapper. Lint reads a quoted `'>'` as a redirect, so each
+    # quoted `'>'` that bash runs as a real redirect still counts as a write.
+    def test_an_unmasked_backslash_heredoc_write_still_counts(self):
+        # Pass 2, correctness: `<<\EOF` is missed by the heredoc mask.
+        self.assertRule(6, "git push origin main; cat <<\\EOF\n\"\nEOF\necho '\" '>' \"'out.txt # \"")
+
+    def test_an_empty_delimiter_heredoc_write_still_counts(self):
+        # Pass 2, fail-direction (c).
+        self.assertRule(6, "git push origin main; cat <<''\n'\n\n>' out.txt\\' echo x")
+
+    def test_an_eval_re_parsed_write_still_counts(self):
+        # Pass 2, silent-bypass: eval re-parses the quoted `>` as a redirect.
+        self.assertRule(6, "git push origin main; eval echo x '>' out.txt")
+
+    def test_a_function_wrapped_eval_write_still_counts(self):
+        # Sticky-wicket pass-2 red team: no `eval` token at the call site.
+        self.assertRule(6, "f() { eval \"$*\"; }; git push origin main; f echo x '>' out.txt")
+
     def test_two_reads_chained_allows(self):
         self.assertAllows("git status && git log --oneline -3")
         self.assertAllows("ls /tmp; " + L1_POST + " --dry-run")

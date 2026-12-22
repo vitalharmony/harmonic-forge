@@ -901,11 +901,32 @@ class RedirectSingleReading(unittest.TestCase):
                             self.assertIsNotNone(gate.refuses(command.strip(), "/tmp", frozenset()))
 
 
+def is_ordered_subsequence(expected: list[str], got: list[str]) -> bool:
+    """harmonic-forge#1481: True when every word of `expected` appears in `got`
+    in order, so `got` drops no word bash keeps (it may keep extra ones)."""
+    remaining = iter(got)
+    return all(word in remaining for word in expected)
+
+
+class OrderedSubsequence(unittest.TestCase):
+    def test_equal_and_extra_words_pass(self):
+        self.assertTrue(is_ordered_subsequence(["run", "1461", "a"], ["run", "1461", "a"]))
+        self.assertTrue(is_ordered_subsequence(["run", "1461", "a"], ["run", "1461", "2", "a"]))
+
+    def test_a_dropped_word_fails_even_when_got_is_longer(self):
+        self.assertFalse(is_ordered_subsequence(["run", "1461", "a"], ["run", "1461", "x", "y"]))
+
+    def test_order_matters(self):
+        self.assertFalse(is_ordered_subsequence(["run", "1461", "a"], ["1461", "run", "a"]))
+
+
 class BashOracle(unittest.TestCase):
     """Sticky-wicket PATCH, epoch 3: real bash is the judge. For every spelling
-    the gate's argv equals the argv bash passes, or keeps MORE words than bash
-    (so no receipt matches and the call is refused). Dropping a word bash keeps
-    is the only divergence that can reuse a receipt, and it fails here."""
+    the gate's argv keeps every word bash passes, in order (harmonic-forge#1481:
+    an ordered subsequence, not a length comparison). Extra words mean no receipt
+    matches and the call is refused. Dropping a word bash keeps is the only
+    divergence that can reuse a receipt, and it fails here, except for the
+    quoted redirects pinned in AC3."""
 
     DIGITS = ("2", "7", "0", "10", "'2'", "\\2", "2''")
     OPERATORS = (">f", ">>f", ">|f", ">&2", "<in", "<>f", "&>f", "&>>f")
@@ -916,13 +937,42 @@ class BashOracle(unittest.TestCase):
                 yield f"{digit}{op}"
                 yield f"{digit} {op}"
         yield from ("2>&1", "1>f 2>&1", "{fd}>f", "2\\\n>f", "x;2>f", "2>f 7")
+        yield from ("x # '>' y", "x # '<' y")  # harmonic-forge#1481: a comment
 
-    def bash_argv(self, tail: str, tmp: str) -> list[str]:
-        out = Path(tmp) / "argv"
+    #: harmonic-forge#1481 sticky-wicket PATCH: an ANSI-C `$'…'` before a quoted
+    #: redirect. shlex does not decode `$'…'`, so the gate's argv differs from
+    #: bash's here on origin/main too (a residual, not a regression). The
+    #: default reading must stay main's there, a redirect.
+    MAIN_GAP = ("$'\\'' x' '>' y\\'", "$'\\'' '>' y\\'", "$'\\'' x' '<' y\\'")
+    #: harmonic-forge#1481 AC3 rows: the gate reads a quoted or escaped redirect
+    #: character as a redirect and drops it and the next word. A ruled residual
+    #: (operator Q93): the tool's own check reads bash's argv (ToolReadsRealArgv1481).
+    AC3 = ("'>' x", "\\> x", '">" x', "'<' x", "\\< x", '"<" x')
+
+    def bash_argv(self, tail: str, tmp: str) -> list[str] | None:
+        """bash's argv for `f run 1461 <tail>`, captured in a fresh file per
+        case; None when bash exits non-zero or writes no file."""
+        out = Path(tempfile.mkdtemp(dir=tmp)) / "argv"
         script = f'f(){{ printf "%s\\0" "$@" > {shlex.quote(str(out))}; }}; f run 1461 {tail}'
-        subprocess.run(["bash", "-c", script], cwd=tmp, capture_output=True, timeout=10,
-                       input="")
-        return out.read_text().split("\0")[:-1] if out.exists() else []
+        result = subprocess.run(["bash", "-c", script], cwd=tmp, capture_output=True, timeout=10,
+                                input="")
+        if result.returncode != 0 or not out.exists():
+            return None
+        return out.read_text().split("\0")[:-1]
+
+    def test_bash_argv_is_none_for_a_failed_or_unwritten_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.bash_argv("a", tmp), ["run", "1461", "a"])
+            self.assertIsNone(self.bash_argv("; exit 3", tmp))
+            self.assertIsNone(self.bash_argv("<missing", tmp))
+
+    def test_bash_argv_is_fresh_when_bash_exits_zero_without_calling_f(self):
+        # Preclose pass 1 (test-honesty): freshness alone. The redirect fails,
+        # so f never runs, and `|| true` makes bash exit 0. A capture file
+        # shared with the previous case would hand back that case's argv.
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.bash_argv("a", tmp), ["run", "1461", "a"])
+            self.assertIsNone(self.bash_argv("<missing || true", tmp))
 
     def test_the_gate_never_drops_a_word_bash_keeps(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -930,12 +980,70 @@ class BashOracle(unittest.TestCase):
             for tail in self.corpus():
                 with self.subTest(tail=tail):
                     expected = self.bash_argv(tail, tmp)
+                    self.assertIsNotNone(expected, f"bash did not run {tail!r}")
                     calls, _others, ok = gate._calls_in(f"python3 tools/gh/kill_check.py run 1461 {tail}")
-                    if not ok or not calls or not expected:
-                        continue  # unparsed or no call: main's behavior, never a new allow
-                    got = calls[0].argv
-                    self.assertTrue(got == expected or len(got) > len(expected),
+                    if not ok:
+                        continue  # unparsed: the gate allows, and the tool's own check decides
+                    # A parsed command with no gated call is a dropped call, not a skip.
+                    self.assertTrue(calls, f"gate found no call in {tail!r}")
+                    got = [call.argv for call in calls]
+                    self.assertTrue(self.gate_keeps_bash_words(expected, got),
                                     f"gate {got} vs bash {expected}")
+
+    @staticmethod
+    def gate_keeps_bash_words(expected: list[str], got: list[list[str]]) -> bool:
+        """Some checked call keeps every word bash passes, in order."""
+        return any(is_ordered_subsequence(expected, argv) for argv in got)
+
+    def test_the_oracle_rejects_a_same_length_argv_that_drops_a_word(self):
+        """harmonic-forge#1481 preclose pass 1, S4: a length comparison would
+        accept these; the oracle must not."""
+        expected = ["run", "1461", ">", "x"]
+        self.assertFalse(self.gate_keeps_bash_words(expected, [["run", "1461", "x", "y"]]))
+        self.assertFalse(self.gate_keeps_bash_words(expected, [["run", "1461", "x", ">", "y"]]))
+        self.assertTrue(self.gate_keeps_bash_words(expected, [["run", "1461", ">", "x"]]))
+
+    def test_a_quoted_redirect_is_a_known_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for tail in self.AC3:
+                with self.subTest(tail=tail):
+                    calls, _others, ok = gate._calls_in(f"python3 tools/gh/kill_check.py run 1461 {tail}")
+                    self.assertTrue(ok)
+                    self.assertEqual([c.argv for c in calls], [["run", "1461"]])
+                    self.assertEqual(self.bash_argv(tail, tmp), ["run", "1461", "<" if "<" in tail else ">", "x"])
+
+    def test_an_ansi_c_quote_keeps_mains_reading(self):
+        for tail in self.MAIN_GAP:
+            command = f"python3 tools/gh/kill_check.py run 1461 {tail}"
+            with self.subTest(tail=tail):
+                got = shell_parse.simple_commands(command)
+                self.assertTrue(any(item.redirects for item in got
+                                    if isinstance(item, shell_parse.SimpleCommand)), got)
+
+
+class QuotedRedirectGate1481(unittest.TestCase):
+    def test_a_quote_inside_a_comment_does_not_hide_a_gated_run(self):
+        # Preclose pass 1, fail-direction: bash runs line 2's real run.
+        command = "echo x # '\n>' o\\' python3 tools/gh/kill_check.py run 1461"
+        self.assertIsNotNone(gate.refuses(command, "/tmp", frozenset()))
+
+    def test_an_empty_delimiter_heredoc_does_not_hide_a_gated_run(self):
+        # Preclose pass 2, fail-direction (a).
+        command = "cat <<''\n'\n\n>' o\\' python3 tools/gh/kill_check.py run 1461"
+        self.assertIsNotNone(gate.refuses(command, "/tmp", frozenset()))
+
+
+class ToolReadsRealArgv1481(GateCase):
+    """harmonic-forge#1481 (operator Q93): why the gate's quoted-redirect gap is
+    accepted. The gate reads `<call> '>' x` as `<call>`, so a receipt for `<call>`
+    passes it; the tool's own check reads the argv bash passes and refuses."""
+
+    def test_a_receipt_for_the_shorter_call_never_admits_the_real_run(self):
+        self.record(KILL, shlex.split(PRECHECK)[2:])
+        argv = shlex.split(FORCE_CMD)[2:]
+        self.assertIsNone(self.decide(FORCE_CMD + " '>' x"))
+        self.assertIsNone(R.consume(KILL, argv, cwd=self.repo))
+        self.assertIn("no live precheck receipt", R.consume(KILL, [*argv, ">", "x"], cwd=self.repo))
 
 
 class ShellParseFdCandidates(unittest.TestCase):

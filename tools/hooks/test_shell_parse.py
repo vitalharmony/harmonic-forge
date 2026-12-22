@@ -501,5 +501,41 @@ class StrictSegmentsTable(unittest.TestCase):
         self.assertEqual(len(result), 20000)
 
 
+class DefaultReading1481(unittest.TestCase):
+    """harmonic-forge#1481: a quoted or escaped `<`/`>` is read as a redirect, a
+    known gap every reader shares. AC1 is a ruled residual (operator Q93): the
+    gated tool's own receipt check reads the real argv. A change here is deliberate."""
+
+    def test_a_quoted_or_escaped_redirect_stays_a_redirect(self):
+        for text, op in (("echo a '>' x", ">"), ("echo a \\> x", ">"), ('echo a ">" x', ">"),
+                         ("echo a '<' x", "<"), ("echo a \\< x", "<"), ('echo a "<" x', "<")):
+            with self.subTest(text=text):
+                self.assertEqual(simple_commands(text), [SimpleCommand(["echo", "a"], [(op, "x")], None, None)])
+
+    def test_an_ansi_c_quote_keeps_mains_reading(self):
+        # Preclose pass 1, silent-bypass: bash runs `>` unquoted here.
+        self.assertEqual(
+            simple_commands("mise run check && mise run restart $'\\'' x' '>' --no-git \\'"),
+            [SimpleCommand(["mise", "run", "check"], [], None, "&&"),
+             SimpleCommand(["mise", "run", "restart", "$\\ x", "'"], [(">", "--no-git")], "&&", None)])
+
+    def test_a_quote_inside_a_comment_keeps_mains_reading(self):
+        # Preclose pass 1, fail-direction: line 2 stays its own command.
+        command = "echo x # '\n>' o\\' python3 tools/gh/kill_check.py run 1461"
+        self.assertEqual(simple_commands(command), [
+            SimpleCommand(["echo", "x", "#"], [], None, "\n"),
+            SimpleCommand(["python3", "tools/gh/kill_check.py", "run", "1461"], [(">", "o'")], "\n", None)])
+
+    def test_a_comment_keeps_mains_reading(self):
+        self.assertEqual(simple_commands("mise run check && mise run restart # '>' --no-git"), [
+            SimpleCommand(["mise", "run", "check"], [], None, "&&"),
+            SimpleCommand(["mise", "run", "restart", "#"], [(">", "--no-git")], "&&", None)])
+
+    def test_an_escaped_heredoc_opener_keeps_mains_value_error(self):
+        # Preclose pass 1, second-run: `\\<<` is no heredoc to bash.
+        with self.assertRaises(ValueError):
+            simple_commands("cat \\<< EOF\npytest -q | tail -3\nEOF")
+
+
 if __name__ == "__main__":
     unittest.main()
