@@ -461,17 +461,25 @@ class ModelTierFamilies(unittest.TestCase):
 
 
 class CodexSolFamilyTests(unittest.TestCase):
-    """harmonic-forge#848: Codex's high tier is the `sol` FAMILY, not one
-    pinned version, so the current model (gpt-6-sol) passes a `deep` gate."""
+    """harmonic-forge#848: Codex's high tier is a set of FAMILIES (`sol`, and
+    `astra` since harmonic-forge#2082), not pinned versions, so the current
+    model passes a `deep` gate."""
 
     def test_any_sol_version_satisfies_deep(self):
         for model in ("gpt-6-sol", "gpt-5.6-sol", "GPT-6-SOL"):
             with self.subTest(model=model):
                 self.assertTrue(m.required_tier_met({"model": model}, True))
 
+    def test_any_astra_version_satisfies_deep(self):
+        for model in ("gpt-6.3-astra", "gpt-6-astra", "GPT-6-ASTRA"):
+            with self.subTest(model=model):
+                self.assertTrue(m.required_tier_met({"model": model}, True))
+
     def test_other_shapes_do_not_satisfy_deep(self):
-        # `gpt-6-solar` contains "sol" but is a different family token.
-        for model in ("gpt-6-terra", "gpt-6-solar", "sol", "gpt-sol", "", None, 42):
+        # `gpt-6-solar` and `gpt-6-astral` contain a high family's name but are
+        # different family tokens.
+        for model in ("gpt-6-terra", "gpt-6.1-luna", "gpt-6-solar", "gpt-6-astral",
+                      "sol", "astra", "gpt-sol", "gpt-astra", "", None, 42):
             with self.subTest(model=model):
                 self.assertFalse(m.required_tier_met({"model": model}, True))
 
@@ -513,19 +521,22 @@ class CodexSwitchHintTests(unittest.TestCase):
 
     def test_names_configured_model_when_its_family_is_high(self):
         self.assertIn("/model gpt-7-sol", self._hint('model = "gpt-7-sol"\n'))
+        hint = self._hint('model = "gpt-7-astra"\n')
+        self.assertIn("/model gpt-7-astra", hint)
+        self.assertNotIn("CODEX_HIGH_FAMILIES", hint)
 
     def test_names_the_family_set_when_configured_model_is_not_high(self):
         hint = self._hint('model = "gpt-6-terra"\n')
-        self.assertIn("Sol-family", hint)
-        self.assertIn("CODEX_HIGH_FAMILIES", hint)
-        self.assertIn("sol", hint)
+        self.assertIn("a high-tier Codex model", hint)
+        self.assertNotIn("Sol-family", hint)
+        self.assertIn("CODEX_HIGH_FAMILIES: astra, sol", hint)
         self.assertIsNone(re.search(r"gpt-[0-9]", hint), hint)
 
     def test_missing_or_unparseable_config_does_not_raise(self):
         for text in (None, "model = = broken"):
             with self.subTest(text=text):
                 hint = self._hint(text)
-                self.assertIn("Sol-family", hint)
+                self.assertIn("a high-tier Codex model", hint)
                 self.assertIsNone(re.search(r"gpt-[0-9]", hint), hint)
 
 
