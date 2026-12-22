@@ -1231,5 +1231,39 @@ class ScriptWordAsArgument2070(unittest.TestCase):
                          "mise run check", "git commit")
 
 
+class ScriptWordAsArgumentPatch2070(ScriptWordAsArgument2070):
+    """harmonic-forge#2070 preclose pass 1 sticky-wicket PATCH
+    (issuecomment-7931879392): one extra read, of the first shell after an
+    option-value `eval`, before the eval's joined script; no suffix re-read."""
+
+    def test_an_unparseable_script_still_holds_the_write(self):
+        for command in ('mise run check && env -u eval bash -c "echo \'x" ; git push',
+                        "mise run check && git push origin eval \"a 'b\""):
+            with self.subTest(command=command):
+                self.assert_held(command, "mise run check", "git push")
+
+    def test_a_shell_with_no_script_after_an_eval_is_skipped(self):
+        self.assert_held("mise run check && env -u eval bash x && git push",
+                         "mise run check", "git push")
+
+    def test_the_shell_after_an_option_value_eval_runs_first(self):
+        command = 'env -u eval bash -c "git push && mise run check"'
+        self.assertEqual(hook.find(command), ("mise run check", None))
+        self.assertIsNone(hook.decide(command))
+
+    def test_a_prefixed_runner_script_is_read_once(self):
+        for command in ('timeout 60 bash -c "git push && mise run check"',
+                        'sudo bash -c "git push && mise run check"',
+                        'xargs bash -c "git push && mise run check"',
+                        'env eval "git push; mise run check"'):
+            with self.subTest(command=command):
+                self.assertIsNone(hook.decide(command))
+
+    def test_many_eval_words_are_not_re_read(self):
+        command = "mise run check && git push origin " + " ".join(["eval"] * 48)
+        self.assertLess(len(list(hook._argvs(command))), 10)
+        self.assertEqual(hook.find(command), ("mise run check", "git push"))
+
+
 if __name__ == "__main__":
     unittest.main()

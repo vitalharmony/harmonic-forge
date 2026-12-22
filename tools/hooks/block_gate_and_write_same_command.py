@@ -540,8 +540,11 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
     The own argv is yielded AFTER its script, because the script runs where the
     command does; reordering would change which gate precedes which write, and the
     accepted over-deny `git commit -m x -m eval -m "mise run check"` pins the order.
-    Every later runner word's script is read too, because an option value can be
-    `eval` (`env -u eval bash -c "git push"`): `_script_arg` stops at the first one."""
+    When the first runner word is an `eval` (an option value: `env -u eval bash -c
+    "git push"`), `_script_arg` stops there, so the first shell word after it is read
+    as well, before the eval's joined script; no other suffix is re-read, since a
+    re-read reorders gates and writes and multiplies the work (sticky-wicket PATCH).
+    """
     for item in shell_parse.simple_commands(command):
         if not isinstance(item, shell_parse.SimpleCommand):
             continue
@@ -551,21 +554,26 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
                     yield from _argvs(body, depth + 1)
             script = _script_arg(item.argv)
             if script is not None:
-                # A nested string that does not parse no longer aborts `find()`: the
-                # raw-scan budget gate below is still recorded against a later write
-                # (sticky-wicket PATCH round 2, survivor F; deny-only).
-                try:
-                    yield from _argvs(script, depth + 1)
-                except (ValueError, shell_parse.NotOrdinary):
-                    pass
-                for index in range(1, len(item.argv)):
-                    if _base(item.argv[index]) not in _SCRIPT_RUNNERS:
+                # An `eval` that is an option's value (`env -u eval bash -c "git push"`)
+                # stops `_script_arg` before the real shell: the first shell word after
+                # it is read too, BEFORE the eval's joined script, because that shell is
+                # what runs. Only one read: a later `eval`'s rest is already inside the
+                # joined script, and words after a `-c` string never run (harmonic-forge#2070
+                # sticky-wicket PATCH, issuecomment-7931879392).
+                runner = next(i for i, w in enumerate(item.argv) if _base(w) in _SCRIPT_RUNNERS)
+                shell = None
+                if _base(item.argv[runner]) == "eval":
+                    shell = next((i for i in range(runner + 1, len(item.argv))
+                                  if _base(item.argv[i]) in _SHELLS), None)
+                scripts = [script] if shell is None else [_script_arg(item.argv[shell:]), script]
+                for text in scripts:
+                    if text is None:
                         continue
-                    later = _script_arg(item.argv[index:])
-                    if later is None:
-                        continue
+                    # A nested string that does not parse no longer aborts `find()`: the
+                    # raw-scan budget gate below is still recorded against a later write
+                    # (sticky-wicket PATCH round 2, survivor F; deny-only).
                     try:
-                        yield from _argvs(later, depth + 1)
+                        yield from _argvs(text, depth + 1)
                     except (ValueError, shell_parse.NotOrdinary):
                         pass
                 own = shell_parse.strip_invocation_prefix(item.argv, unwrap_shells=False)
