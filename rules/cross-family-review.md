@@ -28,7 +28,7 @@ first family had no reason to doubt.
 A strategy deliverable (exec brief, roadmap, positioning, product-decision analysis) gets a `--posture verify` call on a redacted copy before the operator sees it as final.
 <!-- /R-0468 -->
 
-## The call — two shapes, and they are the only ones permitted
+## The call — three shapes, and they are the only ones permitted
 
 <!-- R-0358 -->
 ```
@@ -36,16 +36,21 @@ A strategy deliverable (exec brief, roadmap, positioning, product-decision analy
     --posture verify --brief <brief path> --cwd <scratch dir>
 ```
 
+The third shape is the `--caller claude` one with `--model astra` at the end,
+after the `--cwd` value. Use it only when the operator asked for Astra;
+otherwise omit `--model`, and the latest Sol reviews (harmonic-forge#2083).
+
 `--caller` is **the family of the session that implemented the diff
 (preclose) or wrote the handoff (pitch-inspection)** — never the reviewer's.
 `--caller claude` targets Codex; `--caller codex` targets Claude. So the
 review always comes from the family that did not do the work
 (harmonic-forge#848, operator ruling 2026-10-01).
 
-`deny_advisory_subagent_gh_writes.py` permits exactly these two argument
-sequences, differing only in the `--caller` value, and nothing else — a
-different posture, a third family, a reordering, or one extra token is
-denied. Do not attempt to work around a denial; report it.
+`deny_advisory_subagent_gh_writes.py` permits exactly these three argument
+sequences and nothing else — a different posture, a third family, a
+reordering, `--model` with any other value or with `--caller codex`, or one
+extra token is denied. The hook cannot see whether the operator asked for
+Astra; that condition is yours to keep. Do not attempt to work around a denial; report it.
 <!-- /R-0358 -->
 
 **`--cwd` is the repository checkout the artifact lives in.** Not a scratch

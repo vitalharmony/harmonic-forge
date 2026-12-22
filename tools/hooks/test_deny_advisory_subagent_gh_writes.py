@@ -273,6 +273,34 @@ class TestCrossFamilyPermitBranch(unittest.TestCase):
     def test_extra_trailing_token_denied(self):
         self._assert_denied(f"{_XF} {_OK_ARGS} --sandbox workspace-write")
 
+    def test_astra_ending_permitted_for_the_claude_caller(self):
+        """harmonic-forge#2083 AC3."""
+        self._assert_permitted(f"{_XF} {_OK_ARGS} --model astra")
+        self._assert_permitted(f"bash {_XF} {_OK_ARGS} --model astra")
+
+    def test_every_other_model_use_denied(self):
+        """harmonic-forge#2083 AC3: only the exact ending is permitted."""
+        claude = "--caller claude --families 2 --posture verify"
+        for args in (
+            f"{_OK_ARGS.replace('--caller claude', '--caller codex')} --model astra",
+            f"{_OK_ARGS} --model sol",
+            f"{_OK_ARGS} --model gpt-6.3-astra",
+            f"{_OK_ARGS} --model Astra",
+            f"{_OK_ARGS} --model",
+            f"{_OK_ARGS} --model=astra",
+            f"{_OK_ARGS} --model astra --model astra",
+            f"{_OK_ARGS} --model astra --out /tmp/o",
+            f"{_OK_ARGS} astra --model",
+            f"--model astra {_OK_ARGS}",
+            f"{claude} --model astra{_TAIL}",
+            f"{claude} --brief /tmp/b.md --model astra --cwd /tmp/s",
+            f"{claude} --brief /tmp/b.md --model astra",
+            f"{claude} --brief /tmp/b.md --cwd --model astra",
+            f"{claude.replace('verify', 'probe')}{_TAIL} --model astra",
+        ):
+            with self.subTest(args=args):
+                self._assert_denied(f"{_XF} {args}")
+
     def test_cwd_value_that_is_a_flag_denied(self):
         self._assert_denied(
             f"{_XF} --caller claude --families 2 --posture verify "

@@ -131,14 +131,17 @@ _MUTATION_MISE_TASKS = {"l1-comment", "post-comment", "gh-new-issue", "lane-comm
 _CROSS_FAMILY_BASENAME = "cross_family_call.sh"
 # harmonic-forge#848 (R-0358): exactly two head sequences, differing only in
 # the --caller value -- the family that implemented the diff or wrote the
-# handoff, so the reviewer is always the OTHER family. Same length, so the
-# exact-length check below is unchanged.
+# handoff, so the reviewer is always the OTHER family.
 _CROSS_FAMILY_PERMITTED_HEADS = frozenset({
     ("--caller", "claude", "--families", "2", "--posture", "verify", "--brief"),
     ("--caller", "codex", "--families", "2", "--posture", "verify", "--brief"),
 })
 _CROSS_FAMILY_HEAD_LEN = 7
 _CROSS_FAMILY_TRAILING_ARGS = ("--cwd",)
+# harmonic-forge#2083 (R-0358): the one permitted ending after `--cwd <path>`,
+# for a claude caller only. That the operator asked for Astra is a rule, not
+# something this hook can see. `--model sol` is the default, so it stays denied.
+_CROSS_FAMILY_MODEL_SUFFIX = ("--model", "astra")
 
 _READ_METHOD_TOKENS = {"-x", "--method"}
 
@@ -208,11 +211,12 @@ def _cross_family_argv(tokens: list[str]) -> list[str] | None:
 
 
 def _cross_family_permitted(argv: list[str]) -> bool:
-    """Exactly two invocation shapes are permitted, in exactly this order,
-    differing only in the caller (harmonic-forge#848, R-0358):
+    """Exactly three invocation shapes are permitted, in exactly this order:
+    one per caller (harmonic-forge#848, R-0358), and the claude one ending in
+    `--model astra` (harmonic-forge#2083):
 
         <path>/cross_family_call.sh --caller <claude|codex> --families 2 \\
-            --posture verify --brief <path> --cwd <path>
+            --posture verify --brief <path> --cwd <path> [--model astra]
 
     Anything else — a different posture, a third family, any other caller,
     a reordering, or a single extra token — is denied. Order is required
@@ -221,6 +225,8 @@ def _cross_family_permitted(argv: list[str]) -> bool:
     surface of its own to get wrong.
     """
     args = argv[1:]
+    if args[1:2] == ["claude"] and tuple(args[-2:]) == _CROSS_FAMILY_MODEL_SUFFIX:
+        args = args[:-2]
     head = _CROSS_FAMILY_HEAD_LEN
     expected = head + 1 + len(_CROSS_FAMILY_TRAILING_ARGS) + 1
     if len(args) != expected:

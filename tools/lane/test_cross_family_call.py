@@ -1344,6 +1344,68 @@ class TestVerifyWebSearchArgv(unittest.TestCase):
             os.environ.pop("CROSS_FAMILY_VERIFY_MODEL", None)
             self.assertEqual(self._verify_model(), ("gpt-6.1-sol", "gpt-6.1-sol"))
 
+    _TWO_FAMILIES = json.dumps({"models": [
+        {"slug": "gpt-6.2-astra", "visibility": "list", "priority": 2, "upgrade": None},
+        {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1, "upgrade": None},
+        {"slug": "gpt-6.2-sol", "visibility": "list", "priority": 3, "upgrade": None}]})
+
+    def test_model_selects_the_latest_of_the_named_family(self) -> None:
+        """harmonic-forge#2083 AC1: the named family's latest runs and is
+        recorded; with no --model the latest Sol runs though Astra is listed."""
+        catalog_file = Path(self.tmp.name) / "catalog.json"
+        catalog_file.write_text(self._TWO_FAMILIES)
+        self._codex_stub(f'cat "{catalog_file}"; exit 0')
+        for extra, expected in (((), "gpt-6.2-sol"), (("--model", "sol"), "gpt-6.2-sol"),
+                                (("--model", "astra"), "gpt-6.3-astra")):
+            with self.subTest(extra=extra):
+                args = ("--caller", "claude", "--families", "2", "--posture", "verify",
+                        "--cwd", self.tmp.name, *extra)
+                argv = self.codex_argv(*args)
+                self.assertEqual(argv[argv.index("-m") + 1], expected)
+                self.assertEqual(self._envelope(*args).get("verify_model"), expected)
+
+    def test_unresolvable_astra_names_astra_and_never_runs_sol(self) -> None:
+        """harmonic-forge#2083: only a Sol answer is cached, and it is not used."""
+        self._codex_stub("exit 1")
+        result = run_script("--caller", "claude", "--families", "2", "--posture", "verify",
+                            "--cwd", self.tmp.name, "--brief", str(self.brief),
+                            "--model", "astra", path=self.path)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("the astra catalog lookup failed", result.stderr)
+        self.assertFalse(self.argv_file.exists(), "a reviewer ran")
+
+    def test_bad_model_uses_refuse_before_any_reviewer(self) -> None:
+        """harmonic-forge#2083 AC2."""
+        catalog_file = Path(self.tmp.name) / "catalog.json"
+        catalog_file.write_text(self._TWO_FAMILIES)
+        self._codex_stub(f'cat "{catalog_file}"; exit 0')
+        claude_ran = Path(self.tmp.name) / "claude.ran"
+        claude = Path(self.tmp.name) / "stubbin" / "claude"
+        claude.write_text(f'#!/usr/bin/env bash\ntouch "{claude_ran}"\n')
+        claude.chmod(0o755)
+        value = "--model must be sol or astra"
+        cases = [("claude", ("--model", v), "", value) for v in ("gpt-6.3-astra", "terra", "Astra", "")]
+        cases += [("claude", ("--model",), "", value),
+                  ("codex", ("--model", "astra"), "", "only to --caller claude"),
+                  ("codex", ("--model", "sol"), "", "only to --caller claude"),
+                  ("claude", ("--model", "astra"), "gpt-x-test", "both set"),
+                  ("claude", ("--model", "sol"), "gpt-x-test", "both set")]
+        for caller, extra, override, message in cases:
+            with self.subTest(caller=caller, extra=extra, override=override), \
+                    patch.dict(os.environ, {"CROSS_FAMILY_VERIFY_MODEL": override}):
+                out = Path(self.tmp.name) / "refused.jsonl"
+                out.unlink(missing_ok=True)
+                result = run_script("--caller", caller, "--families", "2", "--posture", "verify",
+                                    "--cwd", self.tmp.name, "--brief", str(self.brief),
+                                    "--out", str(out), *extra, path=self.path)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(message, result.stderr)
+                record = json.loads(out.read_text())
+                self.assertEqual(record["status"], "process-error")
+                self.assertIn(message, record["error"])
+                self.assertFalse(self.argv_file.exists(), "codex ran")
+                self.assertFalse(claude_ran.exists(), "claude ran")
+
     def test_codex_verify_falls_back_to_the_cached_model_when_the_resolver_fails(self) -> None:
         """harmonic-forge#1744 AC1/AC3: the last good catalog answer, never a
         hard-coded id, runs and is recorded."""
