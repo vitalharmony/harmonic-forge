@@ -699,24 +699,22 @@ set_window_titles() {
 
 # harmonic-forge#2086: a lane pane outlives its agent (its command ends in a shell), so an
 # existing session does not mean its lanes run. Restart each pane this script started for a lane
-# whose shell has no child. Only pgrep's exit 1 means "no child"; on any other answer the pane is
-# left alone, and so is a pane whose own process is not a shell: an agent started there with
-# `exec` has replaced it. The fields are space-separated because tmux rewrites a tab under
-# LC_ALL=C.
+# whose shell is the only process on the pane's terminal. On any other answer from ps, or none,
+# the pane is left alone, and so is a pane whose own process is not a shell: an agent started
+# there with `exec` has replaced it. ps lists itself, so a launcher running in the pane never
+# restarts it. The fields are space-separated because tmux rewrites a tab under LC_ALL=C.
 restart_agentless_lane_panes() {
-  local pane pid running start rc
-  while read -r pane pid running start; do
+  local pane pid tty running start
+  while read -r pane pid tty running start; do
     case "$start" in *lane[123]' --agent claude; rc='*) ;; *) continue ;; esac
     case "$running" in bash|sh|dash|zsh|ksh|fish) ;; *) continue ;; esac
-    rc=0
-    pgrep -P "$pid" >/dev/null 2>&1 || rc=$?
-    ((rc == 1)) || continue
+    [[ "$(ps -o pid= -t "$tty" 2>/dev/null)" =~ ^\ *"$pid"$ ]] || continue
     if tmux respawn-pane -k -t "$pane"; then
       echo "lanes: restarted a lane pane that had no running agent ($pane)"
     else
       echo "lanes: could not restart lane pane $pane" >&2
     fi
-  done < <(tmux list-panes -s -t "=$1" -F '#{pane_id} #{pane_pid} #{pane_current_command} #{pane_start_command}')
+  done < <(tmux list-panes -s -t "=$1" -F '#{pane_id} #{pane_pid} #{pane_tty} #{pane_current_command} #{pane_start_command}')
 }
 
 reap_stale_tmux_socket

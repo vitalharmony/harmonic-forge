@@ -476,19 +476,32 @@ class TmuxLanesScopeTests(unittest.TestCase):
         self._assert_only_the_stopped_lanes_restart(LC_ALL="C")
 
     def test_a_pane_that_cannot_be_checked_is_left_alone(self):
-        """AC3: pgrep's exit 2 is an error, not "no child"."""
+        """AC3: ps failing, or not seeing the pane's own process, is not "no agent"."""
         env, ids, pid, _log, _cwd = self._workspace()
         before = {name: pid(name) for name in ids}
-        done = self._restart(env, prelude="pgrep() { return 2; }\n")
+        for stub in ("return 2", "return 0", "echo 999999999"):
+            done = self._restart(env, prelude=f"ps() {{ {stub}; }}\n")
+            assert done.returncode == 0 and "reached-after" in done.stdout, done.stderr
+            assert "restarted" not in done.stdout, stub
+            assert {name: pid(name) for name in ids} == before, stub
+
+    def test_an_agent_whose_wrapper_was_killed_is_left_alone(self):
+        """AC2: the agent is then no child of the pane's shell, but is still on its terminal."""
+        env, ids, pid, _log, _cwd = self._workspace()
+        before = pid("lane2")
+        wrapper = subprocess.run(["pgrep", "-P", before], capture_output=True, text=True).stdout.strip()
+        subprocess.run(["kill", "-9", wrapper], check=True)
+        self._wait(lambda: subprocess.run(["pgrep", "-P", before], capture_output=True).returncode == 1,
+                   "the wrapper to be gone")
+        done = self._restart(env)
         assert done.returncode == 0 and "reached-after" in done.stdout, done.stderr
-        assert "restarted" not in done.stdout
-        assert {name: pid(name) for name in ids} == before
+        assert pid("lane2") == before and f"({ids['lane2']})" not in done.stdout
 
     def test_a_failed_restart_is_reported_and_the_rest_go_on(self):
         """AC3: under `set -e`, one refused pane must not stop the attach or the next pane."""
-        bin_dir = _stub_path(self.tmp_path, pgrep="exit 1", tmux=(
+        bin_dir = _stub_path(self.tmp_path, ps='echo "${4#/dev/pts/}"', tmux=(
             'case "$1" in\n'
-            "  list-panes) echo '%1 11 bash lane1 --agent claude; rc=x'; echo '%2 22 bash lane2 --agent claude; rc=x';;\n"
+            "  list-panes) echo '%1 11 /dev/pts/11 bash lane1 --agent claude; rc=x'; echo '%2 22 /dev/pts/22 bash lane2 --agent claude; rc=x';;\n"
             '  respawn-pane) [ "$4" = "%2" ];;\nesac'))
         script = ("set -euo pipefail\n" + _function("restart_agentless_lane_panes")
                   + "\nrestart_agentless_lane_panes ws\necho reached-after\n")
