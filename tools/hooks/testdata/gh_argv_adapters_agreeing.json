@@ -773,6 +773,8 @@
    "GH_HOST=evil.example.com gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff",
    "GH_REPO=vitalharmony/harmonic-forge gh issue close 1933",
    "VAR=x gh pr merge 993 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse",
+   "bash -c 'echo hi'",
+   "bash -c 'gh pr merge 5 --squash'",
    "command gh issue close 700 --repo vitalharmony/hrse",
    "command gh pr merge 1202 --repo vitalharmony/hrse --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff",
    "command gh pr merge 700 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse",

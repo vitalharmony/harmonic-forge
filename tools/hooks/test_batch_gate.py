@@ -192,10 +192,57 @@ class BatchGateEndToEndTests(unittest.TestCase):
 
     def test_forge_codex_registration_passes_the_codex_flag(self):
         config = json.loads((HOOK_DIR.parents[1] / ".codex" / "hooks.json").read_text())
-        commands = [hook.get("command", "") for block in config["hooks"]["PreToolUse"]
-                    for hook in block.get("hooks", []) if "batch_gate.py" in hook.get("command", "")]
-        self.assertEqual(len(commands), 1, commands)
-        self.assertEqual(shlex.split(commands[0])[-1], "--codex")
+        found = [(block.get("matcher"), hook.get("command", ""))
+                 for block in config["hooks"]["PreToolUse"]
+                 for hook in block.get("hooks", []) if "batch_gate.py" in hook.get("command", "")]
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(found[0][0], "^Bash$")  # harmonic-forge#2022
+        self.assertEqual(shlex.split(found[0][1])[-1], "--codex")
+
+    def test_forge_claude_registration_runs_batch_gate_on_bash(self):
+        """harmonic-forge#2022: a Bash gate that allows on `ValueError` relies on
+        batch_gate deciding the same command."""
+        config = json.loads((HOOK_DIR.parents[1] / ".claude" / "settings.json").read_text())
+        found = [block.get("matcher") for block in config["hooks"]["PreToolUse"]
+                 for hook in block.get("hooks", []) if "batch_gate.py" in hook.get("command", "")]
+        self.assertEqual(found, ["Bash"])
+
+    # --- harmonic-forge#2022: a nested `-c` payload that does not parse ---
+
+    UNREADABLE = "bash -c 'gh pr merge 5 --squash; echo \"x'"
+    UNREADABLE_NO_GH = "bash -c 'echo \"x'"
+
+    def _hook(self, command: str, **kwargs) -> dict:
+        _rc, out = self._run(GATE, command, **kwargs)
+        self.assertTrue(out.strip(), "the hook made no decision")
+        return json.loads(out)["hookSpecificOutput"]
+
+    def test_unreadable_payload_asks_outside_lane(self):
+        # Control: the readable payload already asks, so the harness reads a decision.
+        self.assertEqual(self._hook("bash -c 'gh pr merge 5 --squash'")["permissionDecision"], "ask")
+        hook = self._hook(self.UNREADABLE)
+        self.assertEqual(hook["permissionDecision"], "ask")
+        self.assertIn(ba.ASK_UNREADABLE_PAYLOAD, hook["permissionDecisionReason"])
+
+    def test_unreadable_payload_denies_in_lane(self):
+        hook = self._hook(self.UNREADABLE, lane="1")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("literal values", hook["permissionDecisionReason"])
+
+    def test_gh_free_unreadable_payload_denies_in_lane(self):
+        hook = self._hook(self.UNREADABLE_NO_GH, lane="1")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("literal values", hook["permissionDecisionReason"])
+
+    def test_gh_free_unreadable_payload_denies_in_subagent(self):
+        hook = self._hook(self.UNREADABLE_NO_GH, agent_id="x")
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn("A subagent never closes", hook["permissionDecisionReason"])
+
+    def test_unreadable_payload_denies_in_codex(self):
+        hook = self._hook(self.UNREADABLE, args=("--codex",))
+        self.assertEqual(hook["permissionDecision"], "deny")
+        self.assertIn(ba.ASK_UNREADABLE_PAYLOAD, hook["permissionDecisionReason"])
 
     def test_a_covered_authorized_command_emits_allow(self):
         """harmonic-forge#612: converted to `gh pr merge` -- `gh issue close`

@@ -8,6 +8,10 @@ from unittest import mock
 
 import afk_defer
 import afk_toggle
+import batch_auth
+
+#: harmonic-forge#2022: a merge inside a `-c` payload shlex cannot read.
+UNREADABLE = "bash -c 'gh pr merge 5 --squash; echo \"x'"
 
 
 def _bash(command, cwd):
@@ -76,6 +80,31 @@ class DeferCase(unittest.TestCase):
         self.assertEqual(afk_defer.defer(_bash("gh issue close 5 -R o/r", self.home)),
                          afk_defer.DENY_MESSAGE)
         self.assertEqual([e["command"] for e in self.lines()], ["gh issue close 5 -R o/r"])
+
+    def test_unreadable_payload_deferred_when_on(self):
+        self.on()
+        self.assertEqual(afk_defer.defer(_bash(UNREADABLE, self.home)), afk_defer.DENY_MESSAGE)
+        queued = self.lines()
+        self.assertEqual([e["command"] for e in queued], [UNREADABLE])
+        self.assertEqual(queued[0]["reason_head"],
+                         batch_auth.ASK_UNREADABLE_PAYLOAD.splitlines()[0][:200])
+
+    def test_unreadable_payload_queue_failure_keeps_ask(self):
+        self.on()
+        with mock.patch.object(afk_toggle, "append_queue", return_value=False):
+            self.assertIsNone(afk_defer.defer(_bash(UNREADABLE, self.home)))
+
+    def test_top_level_parse_failure_still_not_deferred(self):
+        self.on()
+        self.assertIsNone(afk_defer.defer(_bash('echo "unterminated', self.home)))
+        self.assertEqual(self.lines(), [])
+
+    def test_unreadable_payload_inert_when_off(self):
+        # append_queue re-checks the toggle itself, so assert it is never reached.
+        with mock.patch.object(afk_toggle, "append_queue", return_value=True) as append:
+            self.assertIsNone(afk_defer.defer(_bash(UNREADABLE, self.home)))
+        append.assert_not_called()
+        self.assertFalse(afk_toggle.queue_path().exists())
 
     def test_deny_text_says_whole_command_not_run(self):
         self.assertEqual(afk_defer.DENY_MESSAGE,

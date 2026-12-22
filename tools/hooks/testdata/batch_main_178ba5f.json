@@ -39,6 +39,19 @@
    "993"
   ]
  },
+ "bash -c 'echo hi'": {
+  "decide": null,
+  "issue": null,
+  "pr": null
+ },
+ "bash -c 'gh pr merge 5 --squash'": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   null,
+   "5"
+  ]
+ },
  "command gh issue close 700 --repo vitalharmony/hrse": {
   "decide": "ask",
   "issue": [

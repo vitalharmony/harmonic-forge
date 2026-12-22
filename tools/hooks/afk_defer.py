@@ -12,7 +12,9 @@ prompt nobody is there to answer. On `allow` or `None` it outputs nothing and
 
 The deny list (AC7) is closed and lives in one place: exactly the `ask`
 returns of `batch_auth.decide()`. This hook never parses `gh` text itself, and
-it only adds denies; it never grants or relaxes an authorization.
+it only adds denies; it never grants or relaxes an authorization. batch_auth's
+asks include its unconditional ask on an unreadable nested `-c` payload
+(harmonic-forge#2022), deferred the same way.
 """
 from __future__ import annotations
 
@@ -46,13 +48,15 @@ def defer(payload: dict, now: float | None = None) -> str | None:
     result = batch_auth.decide(command)
     if not result or result[0] != "ask":
         return None
-    # Only an ask on a segment batch_auth classifies is deferred; a
-    # parse-failure ask stays with batch_auth (its prompt, not a deny).
+    # Only an ask on a segment batch_auth reads as gated, or whose shell payload
+    # it cannot read (harmonic-forge#2022), is deferred. A top-level
+    # parse-failure ask stays a prompt.
     try:
         segments = batch_auth.strict_segments(command)
     except ValueError:
         return None
-    if not any(batch_auth._protected_graphql(t) or batch_auth.classify_issue_close(t) is not None
+    if not any(batch_auth.unreadable_payload(t) or batch_auth._protected_graphql(t)
+               or batch_auth.classify_issue_close(t) is not None
                or batch_auth.classify_pr_merge(t) is not None for t in segments):
         return None
     now = time.time() if now is None else now
