@@ -469,6 +469,8 @@ def _after_mise_exec(argv: list[str]) -> Optional[list[str]]:
 def write_of(argv: list[str]) -> Optional[str]:
     """The gated write this simple command runs, as display text, or None. Classified
     by word presence after the program (any git or mise global flag in between)."""
+    if argv[:2] == _OPAQUE_ENV:
+        return _OPAQUE_LABEL
     words = set(_words(argv))
     program = _program(argv)
     if program == "git":
@@ -509,19 +511,67 @@ _SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 _SCRIPT_RUNNERS = _SHELLS | {"eval"}
 
 
-def _script_arg(argv: list[str]) -> Optional[str]:
-    """The command string a shell `-c` (or combined `-lc`, `-ec`…) or `eval` runs."""
+def _script_arg(argv: list[str]) -> Optional[list[str]]:
+    """The command strings a shell `-c` (or combined `-lc`, `-ec`, `+c`…) or `eval`
+    may run, each to be parsed ON ITS OWN, or None.
+
+    For a shell this is an over-approximation, like #1797's: after the first short
+    cluster holding `c` (`-` or `+`; bash runs the string for either), every later word
+    is a candidate. bash runs the first operand after its options, and a value option
+    (`-co pipefail`, `--rcfile -c -c S`) or `--` would otherwise be read as the script
+    (harmonic-forge#2073). The shell's option grammar is never modeled, so a positional
+    parameter after the script is read as a command too (an accepted over-deny). The
+    candidates are never joined: joined, a later word closed a here-doc or unbalanced a
+    quote in the script and hid its write (preclose pass 1 survivor 1)."""
     for start, word in enumerate(argv):
         head = _base(word)
         if head == "eval":
-            return " ".join(argv[start + 1:]) or None
+            return [" ".join(argv[start + 1:])] if argv[start + 1:] else None
         if head in _SHELLS:
             for index in range(start + 1, len(argv)):
                 flag = argv[index]
-                if flag.startswith("-") and not flag.startswith("--") and "c" in flag[1:]:
-                    return argv[index + 1] if index + 1 < len(argv) else None
+                if flag[:1] in ("-", "+") and not flag.startswith("--") and "c" in flag[1:]:
+                    return argv[index + 1:] or None
             return None
     return None
+
+
+#: The argv `_argvs` yields for an `env` whose options it cannot read
+#: (harmonic-forge#2073); `write_of` reads it as a write.
+_OPAQUE_ENV = ["env", "--opaque-options"]
+#: `write_of`'s label for it; `decide` gives it its own message.
+_OPAQUE_LABEL = "env (opaque options)"
+#: env options that take no separate value: every other option fails closed.
+_ENV_NO_VALUE = frozenset({"-i", "-0", "-v", "-", "--ignore-environment", "--null", "--debug"})
+
+
+def _env_unread(argv: list[str]) -> bool:
+    """True when any word named `env`, wherever it sits, is followed by an option
+    outside the no-value set (harmonic-forge#2073). `strip_invocation_prefix` skips a
+    separate option value only for `-u`, so `env -C /tmp git push` leaves `/tmp` as the
+    program and hides the write.
+
+    Word presence, not position: deciding which `env` runs needs a grammar of the
+    wrappers before it, and two preclose passes found gaps in one. An `env` that is
+    only data is read too (ruled residual RR2). A digit word may be a redirect's
+    descriptor (`env 2>/dev/null -S …`), so it never ends the options."""
+    reading = skip = False
+    for word in argv:
+        if skip:
+            if word.isdigit():  # a redirect's descriptor or the value: unknown
+                return True
+            skip = False
+        elif _base(word) == "env":
+            reading = True
+        elif not reading or word.isdigit():
+            continue
+        elif word == "--" or not word.startswith("-"):
+            reading = False
+        elif word in ("-u", "--unset"):
+            skip = True
+        elif word not in _ENV_NO_VALUE and not word.startswith(("--unset=", "-u")):
+            return True
+    return False
 
 
 def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
@@ -552,8 +602,13 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
             for word in item.argv:
                 for body in shell_parse.substitution_bodies(word):
                     yield from _argvs(body, depth + 1)
-            script = _script_arg(item.argv)
-            if script is not None:
+        # After the command's own substitutions, which run first, and before its
+        # script, so `env -C /r bash -c 'pytest -q'` alone stays allowed.
+        if _env_unread(item.argv):
+            yield list(_OPAQUE_ENV)
+        if depth < MAX_DEPTH:
+            scripts = _script_arg(item.argv)
+            if scripts is not None:
                 # An `eval` that is an option's value (`env -u eval bash -c "git push"`)
                 # stops `_script_arg` before the real shell: the first shell word after
                 # it is read too, BEFORE the eval's joined script, because that shell is
@@ -561,19 +616,17 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
                 # joined script, and words after a `-c` string never run (harmonic-forge#2070
                 # sticky-wicket PATCH, issuecomment-7931879392).
                 runner = next(i for i, w in enumerate(item.argv) if _base(w) in _SCRIPT_RUNNERS)
-                shell = None
                 if _base(item.argv[runner]) == "eval":
                     shell = next((i for i in range(runner + 1, len(item.argv))
                                   if _base(item.argv[i]) in _SHELLS), None)
-                scripts = [script] if shell is None else [_script_arg(item.argv[shell:]), script]
-                for text in scripts:
-                    if text is None:
-                        continue
-                    # A nested string that does not parse no longer aborts `find()`: the
-                    # raw-scan budget gate below is still recorded against a later write
-                    # (sticky-wicket PATCH round 2, survivor F; deny-only).
+                    if shell is not None:
+                        scripts = (_script_arg(item.argv[shell:]) or []) + scripts
+                # A nested string that does not parse no longer aborts `find()`: the
+                # raw-scan budget gate below is still recorded against a later write
+                # (sticky-wicket PATCH round 2, survivor F; deny-only).
+                for script in scripts:
                     try:
-                        yield from _argvs(text, depth + 1)
+                        yield from _argvs(script, depth + 1)
                     except (ValueError, shell_parse.NotOrdinary):
                         pass
                 own = shell_parse.strip_invocation_prefix(item.argv, unwrap_shells=False)
@@ -596,8 +649,9 @@ def find(command: str) -> tuple[Optional[str], Optional[str]]:
     skipped (survivor F)."""
     gate = write = None
     for argv in _argvs(command):
-        if gate and not write:
-            write = write_of(argv)
+        # A named write replaces the opaque label, so the deny names the real one.
+        if gate and write in (None, _OPAQUE_LABEL):
+            write = write_of(argv) or write
         gate = gate or gate_of(argv)
     return gate, write
 
@@ -622,8 +676,7 @@ def _events(command: str, depth: int = 0) -> list[tuple[str, str]]:
     for item in shell_parse.simple_commands(command):
         if not isinstance(item, shell_parse.SimpleCommand):
             continue
-        script = _script_arg(item.argv) if depth < MAX_DEPTH else None
-        if script is not None:
+        for script in (_script_arg(item.argv) or []) if depth < MAX_DEPTH else []:
             stream += _events_or_raw(script, depth + 1)
         argv = shell_parse.strip_invocation_prefix(item.argv)
         # A pipe may be recorded only on the reader's side (`{ pytest; } | tail`:
@@ -784,6 +837,12 @@ def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
     # Never inside find's try: a parse error there must not discard a masked gate;
     # masked_gate decides unparseable text by its raw-text fallback.
     masked = masked_gate(command)
+    if gate and write == _OPAQUE_LABEL:
+        return (f"Blocked (R-0419, harmonic-forge#2073): this one command runs the gate "
+                f"`{gate}` and then holds the word `env` followed by an option this hook "
+                f"does not read (`-C`, `-S`, a joined or shortened form), so it cannot rule "
+                f"out a write that would run before anyone reads the gate's result. Run "
+                f"`{gate}` alone, read its result, then run the rest in a separate call.")
     if gate and write:
         return (f"Blocked (R-0419, harmonic-forge#1337): this one command runs the gate "
                 f"`{gate}` and the write `{write}` it gates, so the write would run before "
