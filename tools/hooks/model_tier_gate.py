@@ -130,7 +130,7 @@ _CACHE_TTL = 120
 # implicitly by a match that happens to be broad enough (`gpt-6-solar` must
 # not pass as `sol`). Do not seed either set with speculative names.
 CLAUDE_HIGH_FAMILIES = frozenset({"opus", "fable"})
-CODEX_HIGH_FAMILIES = frozenset({"sol"})
+CODEX_HIGH_FAMILIES = frozenset({"sol", "astra"})
 
 # The former `CLAUDE_LOW`/`CODEX_LOW` constants are gone, not relocated.
 # Both were defined and never read: the gate only ever asks "is this high
@@ -596,7 +596,7 @@ def _codex_switch_hint() -> str:
     if _codex_is_high(configured):
         return f"`/model {configured}`"
     families = ", ".join(sorted(CODEX_HIGH_FAMILIES))
-    return (f"a Sol-family model (a model whose family is in "
+    return (f"a high-tier Codex model (a model whose family is in "
             f"CODEX_HIGH_FAMILIES: {families})")
 
 
