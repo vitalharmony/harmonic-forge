@@ -697,6 +697,25 @@ set_window_titles() {
   fi
 }
 
+# harmonic-forge#2086: a lane pane outlives its agent (its command ends in a shell), so an
+# existing session does not mean its lanes run. Restart each pane this script started for a lane
+# whose shell has no child. Only pgrep's exit 1 means "no child"; on any other answer the pane is
+# left alone. The fields are space-separated because tmux rewrites a tab under LC_ALL=C.
+restart_agentless_lane_panes() {
+  local pane pid start rc
+  while read -r pane pid start; do
+    case "$start" in *lane[123]' --agent claude;'*) ;; *) continue ;; esac
+    rc=0
+    pgrep -P "$pid" >/dev/null 2>&1 || rc=$?
+    ((rc == 1)) || continue
+    if tmux respawn-pane -k -t "$pane"; then
+      echo "lanes: restarted a lane pane that had no running agent ($pane)"
+    else
+      echo "lanes: could not restart lane pane $pane" >&2
+    fi
+  done < <(tmux list-panes -s -t "=$1" -F '#{pane_id} #{pane_pid} #{pane_start_command}')
+}
+
 reap_stale_tmux_socket
 reap_stale_belt_locks
 
@@ -710,6 +729,7 @@ if tmux has-session -t "=$session" 2>/dev/null; then
   # would misread it as "lanes is up", skip every lane-pane/guard step
   # below, and rewrite the advisor's OWN hook to the full-teardown one at
   # line ~444 (`-t "$session"` there needs the same anchor -- see below).
+  restart_agentless_lane_panes "$session"
   if ! tmux has-session -t "=$advisor_session" 2>/dev/null; then
     # hrse#2081 AC3: re-create the advisor instead of just warning it is
     # gone -- the operator closing the advisor window is the normal way
@@ -719,14 +739,19 @@ if tmux has-session -t "=$session" 2>/dev/null; then
       "claude --model opus --effort medium --permission-mode plan --name '$advisor_label'; rc=\$?; echo; echo \"Advisor exited (status \$rc). Press Enter for a shell.\"; read -r; exec bash")"
     pin_advisor_title
   fi
-  if [[ -n "$l1b_dir" ]] && ! tmux has-session -t "=$l1b_session" 2>/dev/null; then
-    create_l1b_session
+  if [[ -n "$l1b_dir" ]]; then
+    # Never on a session just created: its wrapper may not have started yet.
+    if tmux has-session -t "=$l1b_session" 2>/dev/null; then
+      restart_agentless_lane_panes "$l1b_session"
+    else
+      create_l1b_session
+    fi
   fi
   install_workspace_cleanup_hooks
   set_window_titles
   tmux set-option -t "$session" mouse on 2>/dev/null || true
   tmux set-option -t "$advisor_session" mouse on 2>/dev/null || true
-  echo "Session '$session' already exists; attaching without relaunching agents."
+  echo "Session '$session' already exists; attaching. Lanes that were still running were left alone."
   # preclose-inspection finding, hrse#2081: launch_advisor_window used to run
   # unconditionally here, so re-running the shortcut while the advisor
   # window was already open attached a SECOND client to $advisor_session.
