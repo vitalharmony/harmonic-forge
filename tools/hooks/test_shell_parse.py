@@ -25,6 +25,14 @@ class UnwrapShellsTests(unittest.TestCase):
     def test_unwrap_shells_false_leaves_the_nested_shell_intact(self):
         self.assertEqual(strip_invocation_prefix(list(NESTED), unwrap_shells=False), NESTED)
 
+    def test_strict_raises_on_unreadable_payload(self):
+        """harmonic-forge#2022: `strict` reports what the default reads as `[]`."""
+        unreadable = ["bash", "-c", 'gh pr merge 5; echo "x']
+        with self.assertRaises(ValueError):
+            strip_invocation_prefix(unreadable, strict=True)
+        self.assertEqual(strip_invocation_prefix(unreadable), [])
+        self.assertEqual(strip_invocation_prefix(["bash", "-c", "echo hi"], strict=True), ["echo", "hi"])
+
     def test_unwrap_shells_false_still_strips_gh_as(self):
         self.assertEqual(
             strip_invocation_prefix(["gh-as", "vitalharmony", "gh", "pr", "view"], unwrap_shells=False),

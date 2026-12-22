@@ -10,6 +10,14 @@ have silently forked instead of shared.
 
 No fail-open/fail-closed policy lives here — that's each caller's own
 decision()/denial() logic. This module only parses; it never denies.
+
+A `Bash` command `command_segments` cannot read is still decided by `batch_gate`
+(ask; deny in a lane, a subagent or Codex), and so is a nested `-c` payload
+`strip_invocation_prefix` unwraps but cannot read (harmonic-forge#2022). A
+PreToolUse `Bash` gate that allows on `ValueError` relies on that. Do not add a
+new raw-text search for a gated `gh` call to such a gate (harmonic-forge#2016).
+Not covered: other tools (`Monitor`), and shells `strip_invocation_prefix` does
+not unwrap.
 """
 
 import re
@@ -139,7 +147,8 @@ def strict_segments(command: str) -> list[list[str]]:
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
-def strip_invocation_prefix(tokens: list[str], unwrap_shells: bool = True) -> list[str]:
+def strip_invocation_prefix(tokens: list[str], unwrap_shells: bool = True, *,
+                            strict: bool = False) -> list[str]:
     """Remove shell wrappers before the invoked program.
 
     Also strips both house-mandated account-scoping wrappers for `gh`
@@ -169,6 +178,11 @@ def strip_invocation_prefix(tokens: list[str], unwrap_shells: bool = True) -> li
       `reference_two_account_routing` memory as `gh-as` (verified live,
       preclose-inspection finding on this issue) -- not a hypothetical
       wrapper nobody reaches for.
+
+    A `-c` payload `shlex` cannot read returns `[]`, which no caller reads as a
+    command. With `strict=True` the `ValueError` propagates instead, so a caller
+    whose contract is to fail closed on unreadable text can tell
+    (harmonic-forge#2022; `batch_auth.unreadable_payload`).
     """
     working = list(tokens)
     index = 0
@@ -284,6 +298,8 @@ def strip_invocation_prefix(tokens: list[str], unwrap_shells: bool = True) -> li
             try:
                 nested = shlex.split(working[index + 2])
             except ValueError:
+                if strict:
+                    raise
                 return []
             working = working[:index] + nested + working[index + 3:]
         else:

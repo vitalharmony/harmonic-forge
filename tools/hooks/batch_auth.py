@@ -40,7 +40,8 @@ that blocks whatever it cannot parse gets unregistered") -- correct for a
 hook riding as a backstop under a static `ask` rule that still fires
 regardless. `decide()` fails *closed*: unparseable input, an internal
 exception, or a covered command it can't confidently resolve to a specific
-authorized issue all return `("ask", ...)`, never silent. This is the single
+authorized issue all return `("ask", ...)`, never silent. That includes a nested
+`bash|sh|zsh|dash|ksh -c` payload that does not parse (harmonic-forge#2022). This is the single
 highest-consequence design property in this module -- getting it backwards
 means every unrecognized `gh issue close`/`gh pr merge` silently proceeds
 with no prompt at all, since nothing else in the permission chain asks for
@@ -1637,6 +1638,24 @@ def _diagnose(tokens: list[str], state: dict, now: datetime) -> str:
             f"this is not a command for this session to run.")
 
 
+ASK_UNREADABLE_PAYLOAD = (
+    "Could not parse the `-c` payload of a nested shell in this command, so this hook "
+    "cannot tell whether it closes an issue or merges a PR -- failing closed "
+    "(harmonic-forge#2022). Run the gh call as its own command, or fix the payload's quoting.")
+
+
+def unreadable_payload(tokens: list[str]) -> bool:
+    """True when a shell `-c` payload in this segment does not parse: the
+    nested-unwrap half of decide()'s fail-closed contract (harmonic-forge#2022).
+    Unconditional by design (Astra change 1, issuecomment-7904151296): never
+    gated on what the payload's text names."""
+    try:
+        strip_invocation_prefix(tokens, strict=True)
+    except ValueError:
+        return True
+    return False
+
+
 def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | None:
     """The sole decision for `gh issue close`/`gh pr merge`, any form. See
     module docstring. Returns `("allow", reason)`, `("ask", reason)`, or
@@ -1672,6 +1691,8 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
         allow_reason: str | None = None
 
         for tokens in segments:
+            if unreadable_payload(tokens):
+                return "ask", ASK_UNREADABLE_PAYLOAD
             if _protected_graphql(tokens):
                 return "ask", "GraphQL mutation is protected; use the reviewed CLI or REST authorization path."
             reason = undecided(tokens, command)

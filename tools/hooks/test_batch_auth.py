@@ -993,6 +993,43 @@ class DecideAskTests(StateFixture):
         self.assertIn("Could not safely parse", result[1])
 
 
+class UnreadableNestedPayloadTests(StateFixture):
+    """harmonic-forge#2022: a nested `-c` payload shlex cannot read asks,
+    whatever its text names."""
+
+    def _decide(self, command):
+        return ba.decide(command, state_path=self.state_path)
+
+    def test_unreadable_nested_payload_asks(self):
+        for command in ("bash -c 'gh pr merge 5 --squash; echo \"x'",
+                        "bash -c 'gh issue close 5 -R o/r; echo \"x'",
+                        "sh -lc 'gh pr merge 5; echo \"x'",
+                        "dash -c 'gh pr merge 5; echo \"x'"):
+            with self.subTest(command=command):
+                self.assertEqual(self._decide(command), ("ask", ba.ASK_UNREADABLE_PAYLOAD))
+
+    def test_unreadable_payload_ask_is_not_trigger_gated(self):
+        self.assertEqual(self._decide("bash -c 'echo \"x'"), ("ask", ba.ASK_UNREADABLE_PAYLOAD))
+
+    def test_readable_nested_payload_unchanged(self):
+        decision, reason = self._decide("bash -c 'gh pr merge 5 --squash'")
+        self.assertEqual(decision, "ask")
+        self.assertTrue(reason.startswith("Merging a pull request requires"), reason)
+        self.assertIsNone(self._decide("bash -c 'echo hi'"))
+
+    def test_authorized_merge_still_allows_with_payload_check(self):
+        ba.authorize(["H395"], state_path=self.state_path)
+        ba.link_pr("H395", "vitalharmony/hrse", 1202, state_path=self.state_path)
+        self.assertEqual(self._decide(
+            "gh pr merge 1202 --match-head-commit ffffffffffffffffffffffffffffffffffffffff "
+            "--repo vitalharmony/hrse --squash")[0], "allow")
+
+    def test_top_level_parse_ask_unchanged(self):
+        decision, reason = self._decide('echo "unterminated')
+        self.assertEqual(decision, "ask")
+        self.assertIn("Could not safely parse", reason)
+
+
 class DecideSilentTests(StateFixture):
     def test_unrelated_commands_return_none(self):
         for cmd in ("git status", "git clean -fd", "gh issue list --repo vitalharmony/hrse", "ls -la"):
