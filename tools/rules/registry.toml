@@ -2996,6 +2996,22 @@ text_sha = "9e2561463912faec"
 hooks = []
 
 [[rule]]
+id = "R-0481"
+file = "rules/universal-agent.md"
+anchor = "report-discipline"
+statement = "A queue rebuild creates no task-list entry for a PARKed issue or one outside the active milestone, and records them in the resume note instead; deferred belt events stay queued (R-0437); a Lane 1 session treats every worktree of a repo it owns as its own work, except that repo's Lane 2 and Lane 3 checkouts, and a worktree of a repo it does not own is not its work (harmonic-forge#2072)."
+text_sha = "7e584e9385f75555"
+hooks = []
+
+[[rule]]
+id = "R-0482"
+file = "rules/universal-agent.md"
+anchor = "report-discipline"
+statement = "Lane 1 is one session per project: forge Lane 1 owns harmonic-forge only; hrse Lane 1 owns the other vitalharmony repos in projects.toml workspace vh; each other workspace's own launcher runs its own Lane 1 for its repos, and a later vitalharmony app repo gets its own; triggers route by the issue's repo; no session watches another (harmonic-forge#2072)."
+text_sha = "7cc3c831242d77ee"
+hooks = []
+
+[[rule]]
 id = "R-0438"
 file = "rules/universal-claude.md"
 anchor = "tool-use-safeguards"

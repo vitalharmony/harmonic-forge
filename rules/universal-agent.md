@@ -883,6 +883,12 @@ A session reports its own work only. It never surveys, tracks, relays or reminds
 <!-- R-0437 -->
 Work in flight is read first from the live checkouts (`~/Harmonic_Projects/.worktrees/` and the lanes' sibling checkouts: branch, head, dirty); a checkout whose issue is closed is not in flight. A lane's queue adds only what is already owed to it: its belt events (deferred ones included), its own task-list entries, and operator instructions queued in the session (R-0116). `gh` enriches the issues those name. An entry that names no issue, whose issue state cannot be read, or whose task-list owner is missing or unknown, is listed as unresolved, never silently dropped. Never a board scan, PRIORITIES.md, or a SCAN to find more.
 <!-- /R-0437 -->
+<!-- R-0481 -->
+A queue rebuild never creates a task-list entry for a PARKed issue or one outside the repo's active milestone (R-0404 already covers Later issues); it records them in the resume note, since a PARK grant lasts one hour. Deferred belt events are unaffected: R-0437 keeps them in the queue. A Lane 1 session treats every worktree of a repo it owns (R-0482) as its own work, except that repo's Lane 2 and Lane 3 checkouts (R-0395); a worktree of a repo it does not own is not its work.
+<!-- /R-0481 -->
+<!-- R-0482 -->
+Lane 1 runs one session per project. Forge Lane 1 owns vitalharmony/harmonic-forge (F) only, and hrse Lane 1 owns the other vitalharmony repos registered in projects.toml workspace `vh` (H, I and O today). Every other projects.toml workspace runs its own three-lane sessions from its own launcher, and its Lane 1 owns that workspace's repos: kenekted (K, Y, D) and leasepal (P) today, each reached only with its own account's credentials. A vitalharmony app repo onboarded later gets its own workspace and its own set of lanes, never hrse Lane 1's. A Lane 1 trigger, operator line (BATCH, IMC, FORCE, PARK, UI) or RESUME letter (R-0472) belongs to the session that owns its issue's repo, and a line naming repos of two sessions is split into one per session. Work in one session that waits on another's merge is recorded as waiting on that merge, and the operator re-triggers it; no session watches another (R-0395).
+<!-- /R-0482 -->
 <!-- R-0396 -->
 Status and advice are re-derived from live state when they are given, never carried forward from earlier in the session. Where the lane cannot see the source, the line says "not visible" or is left out, and an absence claim names the range it searched.
 <!-- /R-0396 -->

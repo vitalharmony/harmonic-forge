@@ -84,7 +84,7 @@
 "feedback_ci_green_before_force.md" = "single-instance batch row (F1336 fold): ordering of push, CI and the FORCE line, kept as operator context"
 "feedback_scan_secrets_diff_reads_commits_only.md" = "single-instance batch row (F1336 fold): HRSE2 Lane 2 sequencing note, no shared predicate"
 "feedback_marc_backlog_matt_builds.md" = "recurred 2x as 'who builds' framed as open; LeasePAL ownership split (what/why vs how), operator business context, no protocol predicate"
-"feedback_one_lane1_session.md" = "recurred 2x as mis-routed triggers between the forge and hrse Lane 1 sessions; operator session layout (two Lane 1 sessions split by repo), operator configuration, no protocol predicate"
+"feedback_one_lane1_session.md" = "split by repo promoted to R-0482 (harmonic-forge#2072); remaining rows are operator session configuration (launchers, heavy-slot priority, model), no protocol predicate"
 "feedback_problem_led_never_tech_led.md" = "recurred 2x in LongStrider market work; a market-research method, business context, not protocol"
 
 # --- harmonic-forge#1421 (2026-12-11 Check 8 re-triage, issuecomment-7641904905 and its design amendment) ---
