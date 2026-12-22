@@ -487,7 +487,7 @@ class TmuxLanesScopeTests(unittest.TestCase):
 
     def test_an_agent_whose_wrapper_was_killed_is_left_alone(self):
         """AC2: the agent is then no child of the pane's shell, but is still on its terminal."""
-        env, ids, pid, _log, _cwd = self._workspace()
+        env, ids, pid, log, _cwd = self._workspace()
         before = pid("lane2")
         wrapper = subprocess.run(["pgrep", "-P", before], capture_output=True, text=True).stdout.strip()
         subprocess.run(["kill", "-9", wrapper], check=True)
@@ -496,6 +496,8 @@ class TmuxLanesScopeTests(unittest.TestCase):
         done = self._restart(env)
         assert done.returncode == 0 and "reached-after" in done.stdout, done.stderr
         assert pid("lane2") == before and f"({ids['lane2']})" not in done.stdout
+        # The two restarted lanes write here; a write during cleanup would fail the test.
+        self._wait(lambda: len(log.read_text().splitlines()) == 2, "the restarts")
 
     def test_a_failed_restart_is_reported_and_the_rest_go_on(self):
         """AC3: under `set -e`, one refused pane must not stop the attach or the next pane."""
