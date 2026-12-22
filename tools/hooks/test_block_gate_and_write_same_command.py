@@ -1134,7 +1134,7 @@ class RunnerMergeHeld2063(unittest.TestCase):
                 message = hook.decide(cmd)
                 self.assertIsNotNone(message)
                 self.assertIn(self.GATE, message)
-                self.assertIn(write, message)
+                self.assertIn("an `env` with an option" if write == HELD_ENV else write, message)
 
     def test_ac1_both_cli_and_rest_forms_are_covered(self):
         self.assertTrue(any(self.CLI in tail for tail in self.PROBLEM))
@@ -1206,8 +1206,73 @@ class OptionValueReaders2073(unittest.TestCase):
             with self.subTest(tail=tail):
                 self.assertEqual(self.held(self.GATE + tail), "env (opaque options)")
 
+    def test_ac1_every_value_option_is_held(self):
+        """Pass 1 survivor 7: one option each, so none can join the no-value set."""
+        for option in ("-C", "--chdir", "-a", "--argv0", "-S", "--split-string", "--env0-from"):
+            with self.subTest(option=option):
+                self.assertEqual(self.held(f"{self.GATE}env {option} /tmp git push"), HELD_ENV)
+        self.assertEqual(self.held(self.GATE + "env -S '-C /tmp git push'"), HELD_ENV)
+
+    def test_the_option_walk_goes_on_past_read_options_and_other_envs(self):
+        """Pass 1 survivors 2 and 7: neither a read option, `--` nor an earlier env
+        ends the scan."""
+        for tail in ("env -u X -C /tmp git push",
+                     "env -uX -C /tmp git push",
+                     "env --unset=X -C /tmp git push",
+                     "env -i -C /tmp git push",
+                     "env -u X env -C /tmp git push",
+                     "env X=1 env -C /tmp git push",
+                     "env -- env -C /tmp git push",
+                     "env -i -- env -S 'git push'",
+                     "env -- nohup env --chdir /tmp git push",
+                     "exec -a env -- env -C /tmp git push"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), HELD_ENV)
+
+    def test_an_env_behind_a_wrapper_this_hook_knows_is_read(self):
+        """Pass 1 survivor 3."""
+        for tail in ("sudo env -S 'git push'",
+                     "sudo -u me env -S 'git push'",
+                     "uv run env -iC /tmp git push",
+                     "mise exec -- env -S 'git push'",
+                     "mise x -- sudo env -S 'git push'",
+                     "/usr/bin/env env -S 'git push'",
+                     "/usr/bin/nohup env -S 'git push'"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), HELD_ENV)
+
+    def test_a_later_word_never_hides_the_script(self):
+        """Pass 1 survivor 1: each word is parsed on its own. Joined, the later word
+        closed a here-doc, or unbalanced a quote, and the write was lost."""
+        for tail in ("bash -c 'echo \"<<X\"\ngit push' X",
+                     "bash -c 'n=$((1<<N)); echo $n\ngit push origin main' N",
+                     "bash -c 'git push <<X' '\"a\nX\nb\"'",
+                     "bash --rcfile -c --rcfile 'a<<X' -c 'git push' X"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), "git push")
+        self.assertIsNotNone(hook.decide("bash -c 'echo \"<<X\"\npytest -q | tail' X"))
+
+    def test_a_plus_cluster_runs_the_string_too(self):
+        """Pass 1 survivor 4: `bash +c 'echo x'` prints x."""
+        for tail in ("bash +c 'git push'", "bash +ec 'git push'", "bash -e +c 'git push'"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), "git push")
+
+    def test_the_env_deny_names_its_real_cause(self):
+        """Pass 1 survivor 5: no write is claimed, and no label is given as a command."""
+        message = hook.decide(self.GATE + "env -C /tmp git status")
+        self.assertIn("option this hook does not read", message)
+        self.assertNotIn(HELD_ENV, message)
+
+    def test_ac2_held_on_main_stays_held(self):
+        for tail in ("env -u X git push", 'bash -o pipefail -c "git push"'):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), "git push")
+
     def test_ac3_shell_value_option_held(self):
         for tail in ('bash -co pipefail "git push"',
+                     'bash -oc pipefail "git push"',
+                     'bash -Oc extglob "git push"',
                      'bash -c -- "git push"',
                      'bash --rcfile -c -c "git push"',
                      'bash -euo pipefail -c "git push"'):
@@ -1227,6 +1292,10 @@ class OptionValueReaders2073(unittest.TestCase):
                     "env -u X git status && mise run check",
                     self.GATE + "env -u X ls",
                     self.GATE + "env --unset=X ls",
+                    self.GATE + "env --unset X ls",
+                    self.GATE + "env -uX ls",
+                    *(f"{self.GATE}env {option} ls" for option in sorted(hook._ENV_NO_VALUE)),
+                    "env -u X ls && mise run check",
                     self.GATE + "env -i bash -c \"echo hi\"",
                     self.GATE + "env -- ls",
                     self.GATE + "echo env -C x",

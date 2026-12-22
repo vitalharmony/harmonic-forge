@@ -470,7 +470,7 @@ def write_of(argv: list[str]) -> Optional[str]:
     """The gated write this simple command runs, as display text, or None. Classified
     by word presence after the program (any git or mise global flag in between)."""
     if argv[:2] == _OPAQUE_ENV:
-        return "env (opaque options)"
+        return _OPAQUE_LABEL
     words = set(_words(argv))
     program = _program(argv)
     if program == "git":
@@ -508,34 +508,27 @@ def write_of(argv: list[str]) -> Optional[str]:
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 
 
-def _script_arg(argv: list[str]) -> Optional[str]:
-    """The command string a shell `-c` (or combined `-lc`, `-ec`…) or `eval` runs.
+def _script_arg(argv: list[str]) -> Optional[list[str]]:
+    """The command strings a shell `-c` (or combined `-lc`, `-ec`, `+c`…) or `eval`
+    may run, each to be parsed ON ITS OWN, or None.
 
     For a shell this is an over-approximation, like #1797's: after the first short
-    cluster holding `c`, every later word except `--` is read as its own command line,
-    joined by newlines. bash runs the first operand after its options, and a value
-    option (`-co pipefail`, `--rcfile -c -c S`) or `--` would otherwise be read as the
-    script (harmonic-forge#2073). The shell's option grammar is never modeled, so a
-    positional parameter after the script is read as a command too (an accepted
-    over-deny). A later word that does not parse is left out, so it cannot hide the
-    words before it; the first word is always kept, as the script main read."""
+    cluster holding `c` (`-` or `+`; bash runs the string for either), every later word
+    is a candidate. bash runs the first operand after its options, and a value option
+    (`-co pipefail`, `--rcfile -c -c S`) or `--` would otherwise be read as the script
+    (harmonic-forge#2073). The shell's option grammar is never modeled, so a positional
+    parameter after the script is read as a command too (an accepted over-deny). The
+    candidates are never joined: joined, a later word closed a here-doc or unbalanced a
+    quote in the script and hid its write (preclose pass 1 survivor 1)."""
     for start, word in enumerate(argv):
         head = _base(word)
         if head == "eval":
-            return " ".join(argv[start + 1:]) or None
+            return [" ".join(argv[start + 1:])] if argv[start + 1:] else None
         if head in _SHELLS:
             for index in range(start + 1, len(argv)):
                 flag = argv[index]
-                if flag.startswith("-") and not flag.startswith("--") and "c" in flag[1:]:
-                    rest = [w for w in argv[index + 1:] if w != "--"]
-                    kept = rest[:1]
-                    for later in rest[1:]:
-                        try:
-                            list(shell_parse.simple_commands(later))
-                        except (ValueError, shell_parse.NotOrdinary):
-                            continue
-                        kept.append(later)
-                    return "\n".join(kept) or None
+                if flag[:1] in ("-", "+") and not flag.startswith("--") and "c" in flag[1:]:
+                    return argv[index + 1:] or None
             return None
     return None
 
@@ -543,6 +536,8 @@ def _script_arg(argv: list[str]) -> Optional[str]:
 #: The argv `_argvs` yields for an `env` whose options it cannot read
 #: (harmonic-forge#2073); `write_of` reads it as a write.
 _OPAQUE_ENV = ["env", "--opaque-options"]
+#: `write_of`'s label for it; `decide` gives it its own message.
+_OPAQUE_LABEL = "env (opaque options)"
 #: env options that take no separate value: every other option fails closed.
 _ENV_NO_VALUE = frozenset({"-i", "-0", "-v", "-", "--ignore-environment", "--null", "--debug"})
 
@@ -561,24 +556,33 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
             continue
         # harmonic-forge#2073: `strip_invocation_prefix` skips a separate option value
         # only for env's `-u`, so `env -C /tmp git push` leaves `/tmp` as the program.
-        # An `env` in a prefix position (every word before it is one the strip itself
-        # removes) with any other option fails closed as an opaque write. Its option
-        # grammar is never modeled (clusters, abbreviations, `-S` strings). Checked
+        # An `env` in a prefix position with any other option fails closed as an opaque
+        # write. A prefix position is before the program by the strip's reading, by this
+        # hook's own `_program_index` (`sudo`, `uv run`, a path-qualified `env`), or by
+        # either one again on the words `mise exec` runs. env's option grammar is never
+        # modeled (clusters, abbreviations, `-S` strings). Checked
         # before the script branch, so a value that is a shell word (`env -C bash …`)
         # cannot route the command past it.
-        for at, word in enumerate(item.argv):
-            if _base(word) != "env" or shell_parse.strip_invocation_prefix(
-                    item.argv[:at], unwrap_shells=False):
+        prefix, rest = 0, item.argv
+        while rest:
+            program = _program_index(rest)
+            stripped = shell_parse.strip_invocation_prefix(rest, unwrap_shells=False)
+            prefix = len(item.argv) - len(rest) + max(
+                len(rest) - len(stripped), len(rest) if program is None else program)
+            rest = _after_mise_exec(rest)
+        for at, word in enumerate(item.argv[:prefix]):
+            if _base(word) != "env":
                 continue
             index = at + 1
             while index < len(item.argv) and item.argv[index].startswith("-"):
                 opt = item.argv[index]
-                if opt == "--":
-                    break
+                if opt == "--":  # ends this env's options only, never the scan
+                    index = len(item.argv)
+                    continue
                 if opt in ("-u", "--unset"):
                     index += 2
                     continue
-                if opt in _ENV_NO_VALUE or opt.startswith("--unset="):
+                if opt in _ENV_NO_VALUE or opt.startswith(("--unset=", "-u")):
                     index += 1
                     continue
                 yield list(_OPAQUE_ENV)
@@ -590,15 +594,16 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
             for word in item.argv:
                 for body in shell_parse.substitution_bodies(word):
                     yield from _argvs(body, depth + 1)
-            script = _script_arg(item.argv)
-            if script is not None:
+            scripts = _script_arg(item.argv)
+            if scripts is not None:
                 # A nested string that does not parse no longer aborts `find()`: the
                 # raw-scan budget gate below is still recorded against a later write
                 # (sticky-wicket PATCH round 2, survivor F; deny-only).
-                try:
-                    yield from _argvs(script, depth + 1)
-                except (ValueError, shell_parse.NotOrdinary):
-                    pass
+                for script in scripts:
+                    try:
+                        yield from _argvs(script, depth + 1)
+                    except (ValueError, shell_parse.NotOrdinary):
+                        pass
                 if _raw_budget_gate(item.argv):
                     yield shell_parse.strip_invocation_prefix(item.argv, unwrap_shells=False)
                 continue
@@ -642,8 +647,7 @@ def _events(command: str, depth: int = 0) -> list[tuple[str, str]]:
     for item in shell_parse.simple_commands(command):
         if not isinstance(item, shell_parse.SimpleCommand):
             continue
-        script = _script_arg(item.argv) if depth < MAX_DEPTH else None
-        if script is not None:
+        for script in (_script_arg(item.argv) or []) if depth < MAX_DEPTH else []:
             stream += _events_or_raw(script, depth + 1)
         argv = shell_parse.strip_invocation_prefix(item.argv)
         # A pipe may be recorded only on the reader's side (`{ pytest; } | tail`:
@@ -804,6 +808,12 @@ def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
     # Never inside find's try: a parse error there must not discard a masked gate;
     # masked_gate decides unparseable text by its raw-text fallback.
     masked = masked_gate(command)
+    if gate and write == _OPAQUE_LABEL:
+        return (f"Blocked (R-0419, harmonic-forge#2073): this one command runs the gate "
+                f"`{gate}` and then an `env` with an option this hook does not read "
+                f"(`-C`, `-S`, a joined or shortened form), so it cannot rule out a write "
+                f"that would run before anyone reads the gate's result. Run `{gate}` "
+                f"alone, read its result, then run the `env` command in a separate call.")
     if gate and write:
         return (f"Blocked (R-0419, harmonic-forge#1337): this one command runs the gate "
                 f"`{gate}` and the write `{write}` it gates, so the write would run before "
