@@ -22,6 +22,8 @@
 # to use it, is the point of the posture. See the "verify posture -- what is
 # and is not gated" note above `invoke_codex` before changing any flag here.
 set -euo pipefail
+# With CDPATH set, `cd` prints the directory, which would land in the paths below.
+unset CDPATH
 
 usage() {
   cat >&2 <<'EOF'
@@ -133,19 +135,67 @@ now_ms() {
 # `error` (harmonic-forge#1744: "no Codex model resolvable" must be readable
 # from the envelope, not only from a stderr nobody reads). Escaped here, not
 # with `json_escape`, which is defined below this point in the script.
+process_error_line() {
+  local error=null
+  # harmonic-forge#2069 pass 1 finding 6: a tab, CR or newline in the reason
+  # (a brief path carries one through) is escaped too, so the line stays JSON.
+  # Reforge pass 1: any other control byte, and every non-ASCII byte of a reason
+  # that is not UTF-8, becomes `?`.
+  local reason
+  reason="$(printf '%s' "${1:-}" | LC_ALL=C tr '\001-\010\013\014\016-\037\177' '?')"
+  printf '%s' "$reason" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 ||
+    reason="$(printf '%s' "$reason" | LC_ALL=C tr '\200-\377' '?')"
+  [ -n "$reason" ] && error="\"$(printf '%s' "$reason" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
+    -e 's/\t/\\t/g' -e 's/\r/\\r/g' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')\""
+  printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s,"error":%s}\n' \
+    "${duration_ms:-null}" "${binding_json:-null}" "$error"
+}
+
 write_process_error() {
   [ -n "$out" ] || return 0
   mkdir -p "$(dirname "$out")" 2>/dev/null || return 0
-  local tmp error=null
-  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')\""
-  tmp="$(mktemp "${out}.tmp.XXXXXX")" || return 0
-  printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s,"error":%s}\n' \
-    "${duration_ms:-null}" "${binding_json:-null}" "$error" >"$tmp"
+  local tmp
+  tmp="$(mktemp "${out}.tmp.XXXXXX" 2>/dev/null)" || return 0
+  process_error_line "${1:-}" >"$tmp"
   mv -f "$tmp" "$out"
 }
 
+# harmonic-forge#2069: a call refused at preflight is filed in the
+# cross-family ledger too, so every ledger reader sees it (imc_waiver's
+# failed-call stop, --rebase-verdict's completeness). The ledger reads the
+# envelope on stdin and `--out` is then written from the same function, so both
+# hold identical bytes. The ledger write is bounded like the main one below and
+# never changes the exit code, the reason line or `--out`. Both stderr lines run
+# in a subshell. `script_dir` is not set yet, so the path is resolved locally.
 abort_preflight() {
-  echo "cross_family_call: $1" >&2
+  ( echo "cross_family_call: $1" >&2 2>/dev/null ) || :
+  local ledger_dir="" ledger_rc=0 lbrief="$brief" lissue="$issue"
+  # Pass 1 finding 1: only a readable regular file is handed to the ledger as
+  # the brief; anything else (a FIFO, a device, a missing path) is filed as a
+  # zero-byte brief read from /dev/null, which never blocks.
+  { [ -f "$lbrief" ] && [ -r "$lbrief" ]; } 2>/dev/null || lbrief=/dev/null
+  # The uutils `timeout` (Ubuntu 26.04) refuses a non-UTF-8 argument, so the
+  # refusal would never be filed. Such an issue is no readable key, so passing
+  # none files it in the same folder; such a brief path is filed zero-byte.
+  python3 -c 'import sys; sys.argv[1].encode()' "$lissue" 2>/dev/null || lissue=""
+  python3 -c 'import sys; sys.argv[1].encode()' "$lbrief" 2>/dev/null || lbrief=/dev/null
+  ledger_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || ledger_dir=""
+  # Pass 1 finding 4: `--opt=value`, so a value starting with `-` is a value.
+  # The envelope goes on stdin, so no temp file exists for a signal to strand
+  # (sticky-wicket PATCH 2); process_error_line is deterministic, so --out gets
+  # the same bytes below.
+  local -a record=(python3 "$ledger_dir/xf_ledger.py" record --envelope=/dev/stdin
+                   "--brief=$lbrief" "--issue=$lissue")
+  # Sticky-wicket PATCH 3: --foreground, so a child killed at the bound (it
+  # ignores TERM or not) prints no bash job-status line; xf_ledger.py starts
+  # no children for --foreground to miss.
+  if command -v timeout >/dev/null 2>&1; then
+    record=(timeout --foreground -s KILL 5 "${record[@]}")
+  fi
+  process_error_line "$1" | "${record[@]}" >/dev/null || ledger_rc=$?
+  # In a subshell, so a stderr pipe with no reader kills only the subshell
+  # (SIGPIPE) and --out is still written, as harmonic-forge#2071's line does.
+  [ "$ledger_rc" -eq 0 ] || ( echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2 2>/dev/null ) || :
   write_process_error "$1"
   exit 2
 }
@@ -340,7 +390,6 @@ prompt_text() {
   # reaches a reviewer. An empty or whitespace-only brief would send the
   # contract alone, whose own last line invites "no defect found".
   if [ -z "${brief_text//[[:space:]]/}" ]; then
-    echo "cross_family_call: --brief $brief is empty at dispatch; nothing to review" >&2
     return 1
   fi
   if [ "$posture" = verify ]; then
@@ -690,7 +739,7 @@ preserve_dir="${CROSS_FAMILY_PRESERVE_DIR:-${TMPDIR:-/tmp}}"
 # outlive the run. A trapped INT/TERM is forwarded to the running reviewer's
 # whole process tree (bash would otherwise defer the trap until that foreground
 # child returns, minutes on a real call), then exits through the EXIT trap.
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d 2>/dev/null)" || abort_preflight "cannot create the scratch directory"
 keep_scratch=""
 reviewer_pid=""
 kill_tree() {
@@ -705,7 +754,7 @@ on_signal() {
 trap '[ -n "$keep_scratch" ] || rm -rf "$scratch"' EXIT
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
-result_tmp="$(mktemp -p "$scratch")"
+result_tmp="$(mktemp -p "$scratch" 2>/dev/null)" || abort_preflight "cannot create the result file"
 # harmonic-forge#1756 post-verdict finding 5: every family reads, and the
 # ledger files, one snapshot of the brief taken now, so a brief changed or
 # removed while a reviewer runs cannot be filed as what it read. Rerun findings
@@ -741,7 +790,8 @@ for family in "${targets[@]}"; do
   # which every `invoke_*` reads as `$prompt_file` from this scope (their
   # call shape is unchanged).
   prompt_file="$(mktemp -p "$scratch")"
-  prompt_text "$posture" "$brief" "$family" >"$prompt_file"
+  prompt_text "$posture" "$brief" "$family" >"$prompt_file" ||
+    abort_preflight "the prompt could not be built: --brief is unreadable or empty at dispatch; nothing to review"
   exit_code=0
   call_started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   # harmonic-forge#1422: the call's wall-clock is measured here, around the

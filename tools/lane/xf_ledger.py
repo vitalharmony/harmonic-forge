@@ -15,7 +15,9 @@ by calling again and submitting only the clean envelope (preclose review 2 P3).
 
 A record that did not run (process-error, invalid-report, envelope-error) read
 nothing, so it is no finding: blocking on it would turn a transient call
-failure into a permanent refusal. Stated limit: a call whose ledger write
+failure into a permanent refusal. A call refused at preflight is filed too,
+as its process-error envelope (harmonic-forge#2069); the caller passes
+/dev/null as the brief when its own could not be read. Stated limit: a call whose ledger write
 failed (one stderr line) is not in the ledger.
 
 Root: `$XF_LEDGER_ROOT`, else `~/.claude/state/xf-ledger`. A test process

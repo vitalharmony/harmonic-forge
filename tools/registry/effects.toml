@@ -882,7 +882,7 @@ path = "tools/lane/cross_family_call.sh"
   name = "any --posture"
   match = []
   class = "local-write"
-  cite = ["tools/lane/cross_family_call.sh:52", "tools/lane/cross_family_call.sh:66", "tools/lane/cross_family_call.sh:413-417"]
+  cite = ["tools/lane/cross_family_call.sh:52", "tools/lane/cross_family_call.sh:66", "tools/lane/cross_family_call.sh:939"]
 
 [[tool]]
 path = "tools/lane/cross_family_provenance.py"
@@ -1185,7 +1185,7 @@ path = "tools/lane/xf_ledger.py"
   match = ["record"]
   class = "shared-state"
   gap = "no precheck; cross_family_call.sh files each call's envelope and brief in the cross-family ledger that preclose_check --rebase-verdict reads (harmonic-forge#1756 D13); never fails the call"
-  cite = ["tools/lane/xf_ledger.py:118", "tools/lane/xf_ledger.py:187"]
+  cite = ["tools/lane/xf_ledger.py:120", "tools/lane/xf_ledger.py:189"]
 
 # --------------------------------------------------------------------------
 # Libraries: imported or sourced only, no process entry point.
