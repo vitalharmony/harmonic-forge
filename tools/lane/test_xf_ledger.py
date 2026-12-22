@@ -84,22 +84,40 @@ class Ledger(unittest.TestCase):
         self.assertIsNone(xf_ledger.record(work / "env.jsonl", work / "brief.md", "F1756"))
         self.assertFalse(self.root.exists())
 
-    def test_a_missing_or_unreadable_brief_is_filed_zero_byte(self):
-        # harmonic-forge#2069 AC3: a preflight refusal for its brief is filed.
+    def test_a_dev_null_brief_is_filed_zero_byte(self):
+        # harmonic-forge#2069 AC3: abort_preflight passes /dev/null for a brief
+        # it cannot use, so record() itself needs no fallback.
         work = Path(self.tmp.name) / "nobrief"
         work.mkdir()
         envelope = work / "env.jsonl"
         envelope.write_text(json.dumps({"status": "process-error",
                                         "binding": {"head_sha": HEAD, "call_id": "pre-1"}}) + "\n")
-        for name, brief in (("missing", work / "absent.md"), ("directory", work), ("empty arg", Path(""))):
+        path = xf_ledger.record(envelope, Path("/dev/null"), "F1756")
+        self.assertEqual(path, self.root / "vitalharmony__harmonic-forge__1756" / "pre-1.jsonl")
+        self.assertEqual(path.with_suffix(".brief").read_bytes(), b"")
+        self.assertEqual(path.read_bytes(), envelope.read_bytes())
+        read = list(xf_ledger.entries("F1756"))
+        self.assertEqual([(p, b) for p, _r, b in read], [(path, b"")])
+        self.assertIsNone(self.blocking(issue="F1756", diff=b""))
+
+    def test_a_missing_brief_is_reported_not_filed(self):
+        # Sticky-wicket PATCH 1: on the main path an unreadable brief is a
+        # failed ledger write (one stderr line), as on main, never a silent
+        # zero-byte entry.
+        work = Path(self.tmp.name) / "gone"
+        work.mkdir()
+        envelope = work / "env.jsonl"
+        envelope.write_text(json.dumps({"status": "ok", "report": CLEAN,
+                                        "binding": {"head_sha": HEAD, "call_id": "main-1"}}) + "\n")
+        for name, brief in (("missing", work / "absent.md"), ("directory", work)):
             with self.subTest(brief=name):
-                path = xf_ledger.record(envelope, brief, "F1756")
-                self.assertEqual(path, self.root / "vitalharmony__harmonic-forge__1756" / "pre-1.jsonl")
-                self.assertEqual(path.with_suffix(".brief").read_bytes(), b"")
-                self.assertEqual(path.read_bytes(), envelope.read_bytes())
-                read = list(xf_ledger.entries("F1756"))
-                self.assertEqual([(p, b) for p, _r, b in read], [(path, b"")])
-                self.assertIsNone(self.blocking(issue="F1756", diff=b""))
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    code = xf_ledger.main(["record", "--envelope", str(envelope), "--brief", str(brief),
+                                           "--issue", "F1756"])
+                self.assertEqual(code, 0)
+                self.assertIn("ledger not written", err.getvalue())
+                self.assertFalse((self.root / "vitalharmony__harmonic-forge__1756" / "main-1.jsonl").exists())
 
     def test_a_test_process_never_writes_the_real_ledger(self):
         with patch.object(xf_ledger, "_real_root", return_value=self.root):

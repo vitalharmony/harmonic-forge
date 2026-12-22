@@ -2093,6 +2093,44 @@ class PreflightAbortLedgerPass1(PreflightAbortLedger2069):
         self.assertEqual(json.loads(result.stdout)["error"], reason)
 
 
+class PreflightAbortLedgerPass2(PreflightAbortLedgerPass1):
+    """harmonic-forge#2069 sticky-wicket PATCH (issuecomment-7931037447) on
+    preclose pass 2's survivors 2 and 3."""
+
+    def test_survivor3_a_ledger_ignoring_term_is_killed_with_no_job_status_line(self) -> None:
+        script = self.fake_lane("import signal, time\n"
+                                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                                "time.sleep(60)\n")
+        start = time.monotonic()
+        result = self.run_script(script, "--brief", str(self.brief), "--issue", "F2064",
+                                 "--out", str(self.out))
+        self.assertLess(time.monotonic() - start, 15.0, "the bound holds")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr.splitlines(),
+                         ["cross_family_call: --caller must be claude or codex",
+                          "cross_family_call: ledger not written (exit 137)"])
+        self.assertEqual(json.loads(self.out.read_bytes())["status"], "process-error")
+
+    def test_survivor2_a_term_during_the_ledger_wait_strands_no_temp_file(self) -> None:
+        script = self.fake_lane("import time\ntime.sleep(60)\n")
+        outdir = self.out.parent
+        tmpdir = Path(self.tmp.name) / "own-tmp"
+        tmpdir.mkdir()
+        before = set(outdir.iterdir())
+        env = dict(os.environ, PATH=self.path, XF_LEDGER_ROOT=str(self.root), TMPDIR=str(tmpdir))
+        proc = subprocess.Popen(
+            ["bash", str(script), "--caller", "bogus", "--families", "2", "--posture", "verify",
+             "--cwd", self.REPO, "--brief", str(self.brief), "--issue", "F2064",
+             "--out", str(self.out)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=env)
+        time.sleep(0.5)
+        proc.terminate()
+        proc.wait(timeout=30)
+        self.assertEqual(set(outdir.iterdir()) - before, set())
+        self.assertEqual(list(tmpdir.iterdir()), [])
+
+
 def _xf_ledger():
     """The real xf_ledger module, imported from this lane folder."""
     if str(SCRIPT.parent) not in sys.path:

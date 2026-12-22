@@ -161,47 +161,27 @@ write_process_error() {
 # `--out`. `script_dir` is not set yet here, so the path is resolved locally.
 abort_preflight() {
   echo "cross_family_call: $1" >&2
-  local tmp="" ledger_dir="" ledger_rc=0 lbrief="$brief" envelope
+  local ledger_dir="" ledger_rc=0 lbrief="$brief"
   # Pass 1 finding 1: only a readable regular file is handed to the ledger as
   # the brief; anything else (a FIFO, a device, a missing path) is filed as a
   # zero-byte brief read from /dev/null, which never blocks.
   { [ -f "$lbrief" ] && [ -r "$lbrief" ]; } 2>/dev/null || lbrief=/dev/null
-  if [ -n "$out" ]; then
-    { mkdir -p "$(dirname "$out")" && tmp="$(mktemp "${out}.tmp.XXXXXX")"; } 2>/dev/null || tmp=""
-  else
-    tmp="$(mktemp 2>/dev/null)" || tmp=""
-  fi
   ledger_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || ledger_dir=""
   # Pass 1 finding 4: `--opt=value`, so a value starting with `-` is a value.
-  # Finding 2: TERM at the bound (KILL one second later), so timeout reports
-  # 124 itself and bash prints no job-status line for a killed child.
-  local -a record=(python3 "$ledger_dir/xf_ledger.py" record --envelope=ENVELOPE
+  # The envelope goes on stdin, so no temp file exists for a signal to strand
+  # (sticky-wicket PATCH 2); process_error_line is deterministic, so --out gets
+  # the same bytes below.
+  local -a record=(python3 "$ledger_dir/xf_ledger.py" record --envelope=/dev/stdin
                    "--brief=$lbrief" "--issue=$issue")
-  if [ -n "$tmp" ]; then
-    process_error_line "$1" >"$tmp" 2>/dev/null || :
-    envelope="$tmp"
-  else
-    # Pass 1 finding 3: no temp file could be made, so the envelope reaches
-    # the ledger on stdin instead of being skipped.
-    envelope=/dev/stdin
-  fi
-  record[3]="--envelope=$envelope"
+  # Sticky-wicket PATCH 3: --foreground, so a child killed at the bound (it
+  # ignores TERM or not) prints no bash job-status line; xf_ledger.py starts
+  # no children for --foreground to miss.
   if command -v timeout >/dev/null 2>&1; then
-    record=(timeout -k 1 5 "${record[@]}")
+    record=(timeout --foreground -s KILL 5 "${record[@]}")
   fi
-  if [ -n "$tmp" ]; then
-    "${record[@]}" >/dev/null </dev/null || ledger_rc=$?
-  else
-    process_error_line "$1" | "${record[@]}" >/dev/null || ledger_rc=$?
-  fi
+  process_error_line "$1" | "${record[@]}" >/dev/null || ledger_rc=$?
   [ "$ledger_rc" -eq 0 ] || echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2 2>/dev/null || :
-  if [ -z "$tmp" ]; then
-    write_process_error "$1"
-  elif [ -n "$out" ]; then
-    mv -f "$tmp" "$out" 2>/dev/null || rm -f "$tmp"
-  else
-    rm -f "$tmp"
-  fi
+  write_process_error "$1"
   exit 2
 }
 
