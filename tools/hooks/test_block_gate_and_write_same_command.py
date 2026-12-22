@@ -1294,5 +1294,36 @@ class ScriptWordAsArgumentPatch2070(ScriptWordAsArgument2070):
                          "mise run check", "git push")
 
 
+class QuotedRedirect1481(unittest.TestCase):
+    """harmonic-forge#1481: a quoted `'>'` reads as a redirect here, and every
+    case below is denied. The escaped heredoc case is denied for its piped
+    gate, not for a redirect."""
+
+    def test_a_quoted_redirect_before_an_exemption_word_is_denied(self):
+        command = "mise run check && mise run restart '>' --no-git"
+        self.assertEqual(hook.find(command), ("mise run check", "mise run restart"))
+        self.assertIsNotNone(hook.decide(command))
+
+    def test_an_ansi_c_quote_before_the_exemption_word_is_denied(self):
+        self.assertIsNotNone(hook.decide("mise run check && mise run restart $'\\'' x' '>' --no-git \\'"))
+
+    def test_a_commented_exemption_word_is_denied(self):
+        self.assertIsNotNone(hook.decide("mise run check && mise run restart # '>' --no-git"))
+
+    def test_an_escaped_heredoc_opener_is_denied(self):
+        self.assertIsNotNone(hook.decide("cat \\<< EOF\npytest -q | tail -3\nEOF"))
+
+    # K2: preclose pass-2 survivors, each denied on main's reading.
+    def test_an_empty_delimiter_heredoc_does_not_hide_the_restart(self):
+        # Pass 2, fail-direction (b): bash runs `mise run restart` on line 4.
+        self.assertIsNotNone(hook.decide("mise run check && cat <<''\n'\n\n>' x\\' mise run restart"))
+
+    def test_a_decoded_substitution_body_does_not_hide_the_redirect(self):
+        # Pass 2, second-run: inside `"$( )"` bash reads `\\` then a real `>`.
+        for op in (">", "<"):
+            with self.subTest(op=op):
+                self.assertIsNotNone(hook.decide(f'mise run check; v="$(mise run restart \\\\{op} --no-git)"'))
+
+
 if __name__ == "__main__":
     unittest.main()
