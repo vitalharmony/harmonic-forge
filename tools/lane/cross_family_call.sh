@@ -161,18 +161,23 @@ write_process_error() {
 # `--out`. `script_dir` is not set yet here, so the path is resolved locally.
 abort_preflight() {
   echo "cross_family_call: $1" >&2
-  local ledger_dir="" ledger_rc=0 lbrief="$brief"
+  local ledger_dir="" ledger_rc=0 lbrief="$brief" lissue="$issue"
   # Pass 1 finding 1: only a readable regular file is handed to the ledger as
   # the brief; anything else (a FIFO, a device, a missing path) is filed as a
   # zero-byte brief read from /dev/null, which never blocks.
   { [ -f "$lbrief" ] && [ -r "$lbrief" ]; } 2>/dev/null || lbrief=/dev/null
+  # The uutils `timeout` (Ubuntu 26.04) refuses a non-UTF-8 argument, so the
+  # refusal would never be filed. Such an issue is no readable key, so passing
+  # none files it in the same folder; such a brief path is filed zero-byte.
+  python3 -c 'import sys; sys.argv[1].encode()' "$lissue" 2>/dev/null || lissue=""
+  python3 -c 'import sys; sys.argv[1].encode()' "$lbrief" 2>/dev/null || lbrief=/dev/null
   ledger_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || ledger_dir=""
   # Pass 1 finding 4: `--opt=value`, so a value starting with `-` is a value.
   # The envelope goes on stdin, so no temp file exists for a signal to strand
   # (sticky-wicket PATCH 2); process_error_line is deterministic, so --out gets
   # the same bytes below.
   local -a record=(python3 "$ledger_dir/xf_ledger.py" record --envelope=/dev/stdin
-                   "--brief=$lbrief" "--issue=$issue")
+                   "--brief=$lbrief" "--issue=$lissue")
   # Sticky-wicket PATCH 3: --foreground, so a child killed at the bound (it
   # ignores TERM or not) prints no bash job-status line; xf_ledger.py starts
   # no children for --foreground to miss.

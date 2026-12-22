@@ -2106,10 +2106,37 @@ class PreflightAbortLedgerPass2(PreflightAbortLedgerPass1):
                                  "--out", str(self.out))
         self.assertLess(time.monotonic() - start, 15.0, "the bound holds")
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertEqual(result.stderr.splitlines(),
-                         ["cross_family_call: --caller must be claude or codex",
-                          "cross_family_call: ledger not written (exit 137)"])
+        # GNU timeout exits 137 after its KILL, the uutils one (Ubuntu 26.04) 124.
+        reason, bound = result.stderr.splitlines()
+        self.assertEqual(reason, "cross_family_call: --caller must be claude or codex")
+        self.assertIn(bound, ["cross_family_call: ledger not written (exit 137)",
+                              "cross_family_call: ledger not written (exit 124)"])
         self.assertEqual(json.loads(self.out.read_bytes())["status"], "process-error")
+
+    def test_a_timeout_that_refuses_non_utf8_arguments_still_files_the_refusal(self) -> None:
+        # The uutils `timeout` exits 125 on a non-UTF-8 argument, before the child runs.
+        shim = Path(self.tmp.name) / "utf8-only"
+        shim.mkdir()
+        (shim / "timeout").write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "try:\n    [a.encode() for a in sys.argv]\n"
+            "except UnicodeEncodeError:\n    sys.exit(125)\n"
+            f"os.execv({shutil.which('timeout')!r}, ['timeout', *sys.argv[1:]])\n")
+        (shim / "timeout").chmod(0o755)
+        odd = Path(self.tmp.name) / "b\udcff.md"
+        odd.write_text("a cold brief\n")
+        for brief, issue, folder, filed in (
+                (self.brief, "X99\udcff", "_unkeyed", b"a cold brief\n"),
+                (odd, "F2064", "vitalharmony__harmonic-forge__2064", b"")):
+            with self.subTest(brief=ascii(str(brief)), issue=ascii(issue)):
+                result = self.run_script(SCRIPT, "--brief", str(brief), "--issue", issue,
+                                         "--out", str(self.out), path=f"{shim}:{self.path}")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertNotIn("ledger not written", result.stderr)
+                entry = self.only_entry(folder)
+                self.assertEqual(entry.read_bytes(), self.out.read_bytes())
+                self.assertEqual(entry.with_suffix(".brief").read_bytes(), filed)
 
     def test_survivor2_a_term_during_the_ledger_wait_strands_no_temp_file(self) -> None:
         script = self.fake_lane("import time\ntime.sleep(60)\n")
