@@ -52,6 +52,9 @@ check, not less:
    at all).
 4. `gh issue comment ... --body "<text>"` — inline text.
 5. `gh issue comment ... --body-file <path>`.
+Items 4 and 5 are read through `gh_segment` and `gh_argv.parse`
+(harmonic-forge#328), so every spelling gh accepts (`-b`, `-F`, `--body=`,
+`issue -R o/r comment`, an `env`/`GH_REPO=`/`gh-as`/`gha` prefix) is seen.
 
 Explicitly NOT covered: `gh api repos/.../issues/.../comments` raw
 POST/PATCH calls carrying a `-f body=...`/`-F body=@file` field.
@@ -86,6 +89,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from shell_parse import strict_segments  # noqa: E402  (harmonic-forge#167)
+import gh_argv  # noqa: E402  (harmonic-forge#328: the pflag-faithful gh parser)
+import gh_segment  # noqa: E402  (harmonic-forge#328: the one shell gate for gh calls)
 
 # Heading-anchored, not a bare substring search for "AE" — a substring
 # match would false-positive on ordinary prose that merely mentions or
@@ -162,6 +167,30 @@ def find_body_text(args: list[str], cwd: Path) -> str | None:
     if len(args) >= 2 and args[0].startswith("python") and Path(args[1]).name in {"post_lane_discussion.py", "post_comment.py", "l1_post.py"}:
         file_arg = find_file_arg(args[1:])
         return _read_file(file_arg, cwd) if file_arg else None
+    # harmonic-forge#328: read the gh call through the one shell gate and the
+    # pinned gh grammar, so `-b`, `-F`, `--body=`, a persistent flag before the
+    # subcommand and an `env`/`NAME=v`/`gh-as`/`gha` prefix all read as gh
+    # reads them. An unprovable segment, or one the grammar cannot parse,
+    # keeps the long-form scan below.
+    seg = gh_segment.gh_segment(args, by_command_word=True)
+    if seg.kind == gh_segment.GH:
+        try:
+            parsed = gh_argv.parse(list(seg.argv))
+        except gh_argv.ArgvError:
+            return _gh_body_scan(args, cwd)
+        if parsed.path != ("issue", "comment"):
+            return None
+        body = parsed.last("--body")
+        if body is not None:
+            return body
+        body_file = parsed.last("--body-file")
+        return _read_file(body_file, cwd) if body_file is not None else None
+    return _gh_body_scan(args, cwd)
+
+
+def _gh_body_scan(args: list[str], cwd: Path) -> str | None:
+    """The long-form scan the gh branch used before harmonic-forge#328, kept as
+    the fallback for a segment the gh grammar cannot read."""
     if len(args) >= 3 and args[0] == "gh" and args[1] == "issue" and args[2] == "comment":
         for index, token in enumerate(args):
             if token == "--body" and index + 1 < len(args):
@@ -177,7 +206,9 @@ def find_body_text(args: list[str], cwd: Path) -> str | None:
 
 def _read_file(file_arg: str, cwd: Path) -> str | None:
     """Read a --file/--body-file path, resolved against cwd if relative.
-    Returns None (fail-open — no match) if the path can't be read."""
+    Returns None (fail-open — no match) if the path can't be read; a missing
+    file fails the post too. A file that is not UTF-8 is still posted, so it
+    raises ValueError naming the file, which `decision` fails closed on."""
     try:
         path = Path(file_arg).expanduser()
     except RuntimeError:
@@ -190,6 +221,8 @@ def _read_file(file_arg: str, cwd: Path) -> str | None:
         return path.read_text(encoding="utf-8")
     except OSError:
         return None
+    except ValueError as exc:
+        raise ValueError(f"body file {path} is not valid UTF-8") from exc
 
 
 def denial(message: str) -> dict:
@@ -219,7 +252,17 @@ def decision(command: object, cwd: Path) -> dict:
             "Lane 3 AE-self-authorization guard (harmonic-forge#216)."
         )
     for segment in segments:
-        body = find_body_text(segment, cwd)
+        try:
+            body = find_body_text(segment, cwd)
+        except ValueError as exc:
+            # harmonic-forge#328 S3: an unreadable body may carry an AE
+            # heading; deny as a matching body would, naming the file.
+            return denial(
+                f"Blocked: {exc}, so this Lane 3 session cannot show it is "
+                "not an 'AE <issue>' authorization or a gate-readiness "
+                "sweep (harmonic-forge#216). Re-save the body as UTF-8, "
+                "then retry."
+            )
         if body is None:
             continue
         normalized = _normalize(body)

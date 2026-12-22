@@ -96,6 +96,7 @@ was separately missing in harmonic-forge's own settings, which is fixed in
 the same change, but it was the second half of the bug, not the first.
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -114,14 +115,23 @@ from shell_parse import (  # noqa: E402  (harmonic-forge#167)
     strip_invocation_prefix,
 )
 import roots  # noqa: E402  (harmonic-forge#1529: total, never raises)
+import gh_argv  # noqa: E402  (harmonic-forge#328: the pflag-faithful gh parser)
+import gh_segment  # noqa: E402  (harmonic-forge#328: the one shell gate for gh calls)
+
+# harmonic-forge#328: the closing-keyword match is adopted from
+# block_closing_keywords.py rather than kept as a third copy. Loaded by path,
+# not by putting tools/gh on sys.path, so no tools/gh module can shadow a hook
+# module of the same name.
+_CLOSING_KEYWORDS_PATH = Path(__file__).resolve().parents[1] / "gh" / "block_closing_keywords.py"
+_closing_spec = importlib.util.spec_from_file_location("block_closing_keywords", _CLOSING_KEYWORDS_PATH)
+assert _closing_spec and _closing_spec.loader
+_closing_keywords = importlib.util.module_from_spec(_closing_spec)
+_closing_spec.loader.exec_module(_closing_keywords)
+CLOSING_KEYWORD = _closing_keywords.CLOSING_KEYWORD
+CLOSING_KEYWORD_URL = _closing_keywords.CLOSING_KEYWORD_URL
 
 HRSE_REPO = "vitalharmony/hrse"
 REPO_SETTING = re.compile(r'(?m)^\s*GH_REPO\s*=\s*"([^"]+)"\s*$')
-AUTOCLOSE_KEYWORD = re.compile(
-    r"\b(?:clos(?:e|es|ed)|fix(?:es|ed)?|resolv(?:e|es|ed))\b\s+"
-    r"(?:[\w.-]+/[\w.-]+#\d+|#\d+)",
-    re.IGNORECASE,
-)
 LANE3_ONLY_TASKS = {"gate-checkout", "gate-restart", "gate-e2e"}
 LANE3_MARKER_MAX_AGE_SECONDS = 12 * 60 * 60
 EDIT_WRITE_TOOLS = {"Edit", "Write"}
@@ -320,7 +330,50 @@ def is_direct_transport(
     cwd: Path | None = None,
     prefer_cwd: bool = False,
 ) -> bool:
-    """Recognize the executed command, never a quoted command-shaped string."""
+    """Recognize the executed command, never a quoted command-shaped string.
+
+    harmonic-forge#328: a gh call is read through `gh_segment` and
+    `gh_argv.parse`, dispatching on the parsed command path (so
+    `gh issue -R o/r comment` and an `env`/`gh-as`/`gha` prefix count), with
+    the `gh api` method from `gh_argv.effective_method` (`-XPOST`,
+    `--method=POST`, an implicit POST from `-fbody=hi`) and the endpoint from
+    `gh_argv.normalize_endpoint` (a full `https://api.github.com/...` URL).
+    An unprovable segment, or one the grammar cannot parse, keeps the
+    word scan in `_direct_transport_scan`."""
+    seg = gh_segment.gh_segment(args, by_command_word=True)
+    if seg.kind == gh_segment.GH:
+        try:
+            return _gh_direct_transport(gh_argv.parse(list(seg.argv)), seg.env)
+        except ValueError:  # gh_argv.ArgvError, or a URL urllib cannot split
+            pass
+    return _direct_transport_scan(args, cwd, prefer_cwd)
+
+
+_ISSUE_COMMENT_ENDPOINT = re.compile(r"repos/[^/]+/[^/]+/issues/(?:\d+/comments|comments/\d+)")
+
+
+def _gh_direct_transport(parsed: "gh_argv.Parsed", env: dict) -> bool:
+    """`is_direct_transport` for one parsed gh call (harmonic-forge#328)."""
+    if parsed.path in (("issue", "comment"), ("issue", "create")):
+        return True
+    if parsed.path == ("issue", "edit"):
+        return parsed.has("--body") or parsed.has("--body-file")
+    if parsed.path == ("api",):
+        if gh_argv.effective_method(parsed) not in {"POST", "PATCH"}:
+            return False
+        return any(
+            _ISSUE_COMMENT_ENDPOINT.fullmatch("/".join(gh_argv.normalize_endpoint(endpoint, env).segments))
+            for endpoint in parsed.positionals)
+    return False
+
+
+def _direct_transport_scan(
+    args: list[str],
+    cwd: Path | None = None,
+    prefer_cwd: bool = False,
+) -> bool:
+    """The word scan `is_direct_transport` used before harmonic-forge#328: the
+    non-gh transports, and the fallback for a gh segment the grammar cannot read."""
     args, repo = command_repo(args, cwd, prefer_cwd)
     if len(args) >= 3 and args[:3] == ["gh", "issue", "comment"]:
         return True
@@ -364,18 +417,59 @@ def bulk_comment_read_denial(segment: list[str]) -> str | None:
     exact check to the Codex-side gate_codex_tool.py hook only, and this
     canonical Claude-Code-side hook (the one `.claude/settings.json`
     actually wires for a Claude Lane 3 session) had no equivalent at all,
-    so `gh issue view --comments` sailed through unblocked. Mirrors
-    gate_codex_tool.py's bulk_comment_read_denial() exactly -- keep the
-    two in sync if either changes. Only called when LANE == "3" (see
-    call site in decision())."""
+    so `gh issue view --comments` sailed through unblocked. Both this and
+    gate_codex_tool.py's bulk_comment_read_denial() read the segment through
+    `bulk_comment_read_shape` below (harmonic-forge#328), so the two match by
+    construction. Only called when LANE == "3" (see call site in decision())."""
+    shape = bulk_comment_read_shape(segment)
+    return None if shape is None else f"{shape} {_FETCH_LANE1_CONTEXT_HINT}"
+
+
+def _json_names_comments(parsed: "gh_argv.Parsed") -> bool:
+    """Any `--json` value (a comma-separated field list) names `comments`."""
+    return any(field.strip() == "comments"
+               for value in parsed.values("--json") for field in value.split(","))
+
+
+def bulk_comment_read_shape(segment: list[str]) -> str | None:
+    """The bulk comment read one segment makes, as the label both
+    `bulk_comment_read_denial` copies put in their message, or None.
+
+    harmonic-forge#328: a gh call is read through `gh_segment` and
+    `gh_argv.parse`, so `issue view -c`, `issue view --json comments`,
+    `issue list --json comments` (Q7) and an `env`/`GH_REPO=`/`gh-as`/`gha`
+    prefix (Q6) are seen. An unprovable segment, or one the grammar cannot
+    parse, keeps the literal scan in `_bulk_comment_read_scan`. Shared by
+    gate_codex_tool.py's copy, so the two cannot drift."""
+    seg = gh_segment.gh_segment(segment, by_command_word=True)
+    if seg.kind != gh_segment.GH:
+        return _bulk_comment_read_scan(segment)
+    try:
+        parsed = gh_argv.parse(list(seg.argv))
+    except gh_argv.ArgvError:
+        return _bulk_comment_read_scan(segment)
+    if parsed.path == ("issue", "view") and (parsed.has("--comments") or _json_names_comments(parsed)):
+        return "`gh issue view --comments` (or `--json comments`)"
+    if parsed.path == ("issue", "list") and _json_names_comments(parsed):
+        return "`gh issue list --json comments`"
+    if parsed.path == ("api",):
+        for arg in seg.argv[1:]:
+            if _BULK_COMMENTS_URL_RE.search(arg):
+                return "a bulk `gh api .../issues/<N>/comments` listing"
+    return None
+
+
+def _bulk_comment_read_scan(segment: list[str]) -> str | None:
+    """The literal scan used before harmonic-forge#328, kept as the fallback
+    for a segment the gh grammar cannot read."""
     if not segment or segment[0] != "gh":
         return None
     if "issue" in segment and "view" in segment and "--comments" in segment:
-        return f"`gh issue view --comments` {_FETCH_LANE1_CONTEXT_HINT}"
+        return "`gh issue view --comments`"
     if segment[1:2] == ["api"]:
         for arg in segment[2:]:
             if _BULK_COMMENTS_URL_RE.search(arg):
-                return f"a bulk `gh api .../issues/<N>/comments` listing {_FETCH_LANE1_CONTEXT_HINT}"
+                return "a bulk `gh api .../issues/<N>/comments` listing"
     return None
 
 
@@ -384,7 +478,71 @@ def pr_body_autoclose_text(args: list[str], cwd: Path) -> str | None:
     --body-file value that contains GitHub auto-close keyword syntax,
     return the matched text. Returns None for every other command, or if
     no such text is found. Does not resolve heredoc-substituted --body
-    values (masked upstream) — --body-file is the reliable path."""
+    values (masked upstream) — --body-file is the reliable path.
+
+    harmonic-forge#328: a gh call is read through `gh_segment` and
+    `gh_argv.parse`, so `-b`, `-F`, `--body-file=`, the `pr new` alias and an
+    `env`/`GH_REPO=`/`gh-as`/`gha` prefix are seen, and the text is matched
+    with block_closing_keywords.py's `CLOSING_KEYWORD` and
+    `CLOSING_KEYWORD_URL` (so `Closes: #5` and the issue-URL form count). An
+    unprovable segment, or one the grammar cannot parse, keeps the long-form
+    scan in `_pr_body_scan`."""
+    seg = gh_segment.gh_segment(args, by_command_word=True)
+    if seg.kind != gh_segment.GH:
+        return _pr_body_scan(args, cwd)
+    try:
+        parsed = gh_argv.parse(list(seg.argv))
+    except gh_argv.ArgvError:
+        return _pr_body_scan(args, cwd)
+    if parsed.path not in (("pr", "create"), ("pr", "edit")):
+        return None
+    # Every occurrence, not only the last: an earlier `-b 'Closes #5'` was
+    # denied at main and still is (harmonic-forge#328 pass 2, S5).
+    for body in parsed.values("--body"):
+        match = _closing_keyword_match(body)
+        if match is not None:
+            return match
+    for body_file in parsed.values("--body-file"):
+        try:
+            match = _closing_keyword_match(_read_body_file(body_file, cwd))
+        except ValueError:
+            # Not UTF-8: gh still posts its bytes, so fail closed (S3).
+            return f"unreadable body file {body_file} (not valid UTF-8)"
+        if match is not None:
+            return match
+    return None
+
+
+def _closing_keyword_match(value: str | None) -> str | None:
+    """The first closing-keyword text in `value` (`#N` or issue-URL form), or None."""
+    if not value:
+        return None
+    match = CLOSING_KEYWORD.search(value) or CLOSING_KEYWORD_URL.search(value)
+    return match.group(0) if match else None
+
+
+def _read_body_file(file_arg: str, cwd: Path) -> str | None:
+    """Read a --body-file path, relative to cwd; None when it cannot be read
+    (a missing file fails gh too). A file that is not UTF-8 raises
+    UnicodeDecodeError (a ValueError), which the caller fails closed on."""
+    try:
+        path = Path(file_arg).expanduser()
+    except RuntimeError:
+        # harmonic-forge#1608: bash leaves an unknown `~user` literal,
+        # so gh reads it relative to the cwd; so does this check.
+        path = Path(file_arg)
+    if not path.is_absolute():
+        path = cwd / path
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _pr_body_scan(args: list[str], cwd: Path) -> str | None:
+    """The long-form scan `pr_body_autoclose_text` used before
+    harmonic-forge#328, kept as the fallback for a segment the gh grammar
+    cannot read."""
     if len(args) < 3 or args[0] != "gh" or args[1] != "pr" or args[2] not in {"create", "edit"}:
         return None
     for index, item in enumerate(args):
@@ -406,6 +564,8 @@ def pr_body_autoclose_text(args: list[str], cwd: Path) -> str | None:
                 value = path.read_text(encoding="utf-8")
             except OSError:
                 continue
+            except ValueError:
+                return f"unreadable body file {path} (not valid UTF-8)"
         elif item.startswith("--body-file="):
             try:
                 path = Path(item.partition("=")[2]).expanduser()
@@ -419,10 +579,11 @@ def pr_body_autoclose_text(args: list[str], cwd: Path) -> str | None:
                 value = path.read_text(encoding="utf-8")
             except OSError:
                 continue
-        if value:
-            match = AUTOCLOSE_KEYWORD.search(value)
-            if match:
-                return match.group(0)
+            except ValueError:
+                return f"unreadable body file {path} (not valid UTF-8)"
+        match = _closing_keyword_match(value)
+        if match is not None:
+            return match
     return None
 
 
@@ -1645,7 +1806,8 @@ def decision(command: object, cwd: Path) -> dict:
                 "against 'no lane closes without Marc's explicit command, "
                 "ever' (harmonic-forge#136). Reference the issue without a "
                 "closing keyword (e.g. 'Related to #N') and close it "
-                "explicitly, by command, after merge."
+                "explicitly, by command, after merge. If this command also "
+                "rewrites the body file, write the file in its own call first."
             )
         unmarked_task = lane3_task_without_marker(segment, effective_cwd)
         if unmarked_task is not None:

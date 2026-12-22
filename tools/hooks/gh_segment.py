@@ -11,12 +11,27 @@ It is a strict allowlist. A segment is a gh call only in these shapes:
     [env] [NAME=value ...] gh-as ACCOUNT gh ARGS...
     [env] [NAME=value ...] gha ACCOUNT ARGS...
 
-Any other segment with a bounded `gh`, `gh-as` or `gha` word anywhere (any token,
-assignment values and quoted strings included), a substitution whose command word
-is an expansion, or a command word that is itself an expansion, substitution or
-glob (`[` and `[[` excepted) is `unprovable`. This is containment, not
-recognition (harmonic-forge#1496 re-scope): no runner is modelled. `not_gh` means
-only that no gh word is visible; a gh call hidden from every token (an alias, a
+Two readings of ARGS (harmonic-forge#328 S2, operator Q30, Q36, Q38):
+
+- Strict, the default. Any other segment with a bounded `gh`, `gh-as` or `gha`
+  word anywhere (any token, ARGS, assignment values and quoted strings
+  included) is `unprovable`. `gh_argv_adapters` and so `consent_ticket` and
+  `batch_gate`'s unmintable deny, and `block_data_migration_close`, read this.
+- By command word, opted in with `by_command_word=True` (the Lane 1, Lane 2,
+  Lane 3 AE and Codex status-claim readers). The shapes above are decided
+  from the command word and known prefixes alone, so a gh word in an argument
+  value (a body, a title, a `--jq` filter, a search string, a backtick code
+  span or a substitution) does not make the segment unprovable. These readers
+  never refuse on `unprovable`; they fall back to a scan that reads fewer
+  spellings, so reading the outer gh call is the stricter choice (operator Q97).
+
+In both readings, a gh word in an inline assignment value, a substitution
+whose command word is an expansion, or a command word that is itself an
+expansion, substitution or glob (`[` and `[[` excepted) is `unprovable`, and
+so is a gh word in any segment outside the shapes above (`bash -c`, `eval`,
+`xargs`, `env -S`, `sudo`, `ssh`). This is containment, not recognition
+(harmonic-forge#1496 re-scope): no runner is modelled. `not_gh` means only
+that no gh word is visible; a gh call hidden from every token (an alias, a
 function, a wrapper script, an encoded string) is out of scope, and the F1447
 real-argv shim is the backstop. The account wrappers set a token, never a repo.
 """
@@ -68,8 +83,11 @@ def _mentions_gh(tokens: list[str]) -> bool:
                or _DYNAMIC_SUBSTITUTION.search(token) for token in tokens)
 
 
-def gh_segment(tokens: list[str]) -> Segment:
-    """Classify one command segment as a gh call, unprovable, or not gh."""
+def gh_segment(tokens: list[str], *, by_command_word: bool = False) -> Segment:
+    """Classify one command segment as a gh call, unprovable, or not gh.
+
+    `by_command_word` opts in to reading the gh shapes from the command word
+    and known prefixes only (see the module docstring); the default is strict."""
     tokens = list(tokens)
     index, env = 0, {}
     if index < len(tokens) and tokens[index] == "env":
@@ -87,15 +105,16 @@ def gh_segment(tokens: list[str]) -> Segment:
         assigned = tokens[:index]
         if _mentions_gh(assigned):
             return Segment(UNPROVABLE, env=env, reason="gh inside an inline assignment")
-        if name == "gh" and not _mentions_gh(rest):
+        if name == "gh" and (by_command_word or not _mentions_gh(rest)):
             return Segment(GH, tuple(rest), env)
         if name in ("gh-as", "gha") and rest and not _ACCOUNT.fullmatch(rest[0]):
             # The account slot must be a plain literal: a substitution or a gh
             # word there runs before the wrapper (harmonic-forge#1496 re-scope).
             return Segment(UNPROVABLE, env=env, reason="the account slot is not a plain literal")
-        if name == "gh-as" and len(rest) >= 2 and Path(rest[1]).name == "gh" and not _mentions_gh(rest[2:]):
+        if (name == "gh-as" and len(rest) >= 2 and Path(rest[1]).name == "gh"
+                and (by_command_word or not _mentions_gh(rest[2:]))):
             return Segment(GH, tuple(rest[2:]), env)
-        if name == "gha" and len(rest) >= 1 and not _mentions_gh(rest[1:]):
+        if name == "gha" and len(rest) >= 1 and (by_command_word or not _mentions_gh(rest[1:])):
             return Segment(GH, tuple(rest[1:]), env)
     if _mentions_gh(tokens):
         return Segment(UNPROVABLE, env=env, reason="a gh word outside the allowed shapes (containment; the F1447 shim is the backstop)")

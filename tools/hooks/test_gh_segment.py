@@ -59,6 +59,15 @@ class UnprovableShapes(unittest.TestCase):
                 self.assertEqual(S.gh_segment(tokens).kind, S.UNPROVABLE)
 
 
+    def test_a_gh_word_after_gh_reads_as_a_call_by_command_word(self):
+        """harmonic-forge#328 S2 (Q30): opted in, the trailing `gh` in
+        `gh alias set x gh` is an argument value (the alias expansion gh
+        stores), not a call, so the segment is a gh call; the strict row above
+        stays unprovable for the consent chain."""
+        seg = S.gh_segment(self.CASES["gh word after gh"], by_command_word=True)
+        self.assertEqual((seg.kind, seg.argv), (S.GH, ("alias", "set", "x", "gh")))
+
+
 
 class DynamicShapes(unittest.TestCase):
     """harmonic-forge#1496 reforge pass 1: the gate fails closed on a dynamic
@@ -104,6 +113,37 @@ class Containment(unittest.TestCase):
     def test_a_path_ending_in_gh_is_contained(self):
         # Intended: `tools/gh` ends in a bounded gh word, so it is unprovable.
         self.assertEqual(S.gh_segment(["ls", "tools/gh"]).kind, S.UNPROVABLE)
+
+class ByCommandWord(unittest.TestCase):
+    """harmonic-forge#328 S2 (operator Q30, Q36, Q38): the opt-in reads the gh
+    shapes from the command word and known prefixes. A gh word in an argument
+    value is not a call, a code span or substitution included (operator Q97)."""
+
+    PREFIXES = ("gh {}", "gh-as vitalharmony gh {}", "gha vh {}")
+
+    def test_a_gh_word_in_an_argument_value_is_a_gh_call(self):
+        for prefix in self.PREFIXES:
+            for argv in ("issue comment 5 -b 'run gh api'", "pr create -t 'Route gh calls' -F b.md",
+                         "issue view 5 -c --jq 'gh'"):
+                command = prefix.format(argv)
+                with self.subTest(command=command):
+                    self.assertEqual(S.gh_segment(shlex.split(command)).kind, S.UNPROVABLE)
+                    self.assertEqual(S.gh_segment(shlex.split(command), by_command_word=True).kind, S.GH)
+
+    def test_a_substitution_inside_an_argument_is_unprovable_only_by_default(self):
+        commands = [prefix.format('issue comment 5 -b "$(gh pr merge 7 --admin)"') for prefix in self.PREFIXES]
+        commands += ['gh issue view 5 --jq "$($CMD)"', "gh issue comment 5 -b '`gh pr merge 7`'"]
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(S.gh_segment(shlex.split(command)).kind, S.UNPROVABLE)
+                self.assertEqual(S.gh_segment(shlex.split(command), by_command_word=True).kind, S.GH)
+
+    def test_the_strict_reading_is_the_default(self):
+        tokens = shlex.split("gh issue close 5 -c 'fixed in the gh hook'")
+        self.assertEqual(S.gh_segment(tokens).kind, S.UNPROVABLE)
+        self.assertEqual(S.gh_segment(tokens, by_command_word=True).kind, S.GH)
+
+
 
 class NotGh(unittest.TestCase):
     def test_a_segment_with_no_gh_word_is_not_gh(self):

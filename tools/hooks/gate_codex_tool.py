@@ -46,7 +46,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -415,8 +414,6 @@ def direct_post_denial(command: str, cwd: Path) -> str | None:
     return None
 
 
-_BULK_COMMENTS_URL_RE = re.compile(r"/issues/\d+/comments(?:$|[/?])")
-
 _FETCH_LANE1_CONTEXT_HINT = (
     "reads Lane 2's comment bodies too -- there is no server-side filter by "
     "author/role, and every observed contamination (four separate Lane 3 "
@@ -459,14 +456,12 @@ def bulk_comment_read_denial(command: str, cwd: Path, is_lane3: bool) -> str | N
                 continue
             effective_cwd = target if target.is_absolute() else effective_cwd / target
             continue
-        if not segment or segment[0] != "gh":
-            continue
-        if "issue" in segment and "view" in segment and "--comments" in segment:
-            return f"`gh issue view --comments` {_FETCH_LANE1_CONTEXT_HINT}"
-        if segment[1:2] == ["api"]:
-            for arg in segment[2:]:
-                if _BULK_COMMENTS_URL_RE.search(arg):
-                    return f"a bulk `gh api .../issues/<N>/comments` listing {_FETCH_LANE1_CONTEXT_HINT}"
+        # harmonic-forge#328: the canonical hook's reading (gh_segment +
+        # gh_argv), shared rather than mirrored, so `-c`, `--json comments`,
+        # `issue list --json comments` and a prefixed gh call match here too.
+        shape = _canonical.bulk_comment_read_shape(segment)
+        if shape is not None:
+            return f"{shape} {_FETCH_LANE1_CONTEXT_HINT}"
     return None
 
 
