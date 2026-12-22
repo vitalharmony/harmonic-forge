@@ -6,6 +6,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -1127,14 +1128,11 @@ class RunnerMergeHeld2063(unittest.TestCase):
         for tail in self.PROBLEM:
             with self.subTest(tail=tail):
                 cmd = f"{self.GATE} && {tail}"
-                # harmonic-forge#2073: an env with an unmodeled option is held first
-                # as an opaque write; still held, under that label.
-                write = HELD_ENV if tail.startswith("env ") else "gh pr merge"
-                self.assertEqual(hook.find(cmd), (self.GATE, write))
+                self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
                 message = hook.decide(cmd)
                 self.assertIsNotNone(message)
                 self.assertIn(self.GATE, message)
-                self.assertIn("an `env` with an option" if write == HELD_ENV else write, message)
+                self.assertIn("gh pr merge", message)
 
     def test_ac1_both_cli_and_rest_forms_are_covered(self):
         self.assertTrue(any(self.CLI in tail for tail in self.PROBLEM))
@@ -1164,8 +1162,7 @@ class RunnerMergeHeld2063(unittest.TestCase):
         for tail in self.S1_REPROS:
             with self.subTest(tail=tail):
                 cmd = f"{self.GATE} && {tail}"
-                write = HELD_ENV if tail.startswith("env ") else "gh pr merge"
-                self.assertEqual(hook.find(cmd), (self.GATE, write))
+                self.assertEqual(hook.find(cmd), (self.GATE, "gh pr merge"))
                 self.assertIsNotNone(hook.decide(cmd))
 
     def test_s1_git_and_mise_writes_keep_their_own_labels(self):
@@ -1213,8 +1210,7 @@ class ScriptWordAsArgument2070(unittest.TestCase):
         for runner in ("env -u eval", "echo a | xargs -I eval", "env -C eval", "sudo -u eval"):
             command = f'mise run check && {runner} bash -c "git push"'
             with self.subTest(command=command):
-                # harmonic-forge#2073: `env -C` is held first, as an opaque env.
-                self.assert_held(command, "mise run check", HELD_ENV if "-C" in runner else "git push")
+                self.assert_held(command, "mise run check", "git push")
 
     def test_ac3_a_runner_before_the_shell_still_reads_its_script(self):
         self.assert_held('mise run check && xargs bash -c "pytest && git push"',
@@ -1302,6 +1298,7 @@ class ScriptWordAsArgumentPatch2070(ScriptWordAsArgument2070):
         self.assert_held('mise run check && eval bash -c x "; git push"',
                          "mise run check", "git push")
 
+
 class OptionValueReaders2073(unittest.TestCase):
     """harmonic-forge#2073: an option value no longer hides the command or script.
     `env` with an option the hook does not model fails closed as an opaque write
@@ -1358,6 +1355,64 @@ class OptionValueReaders2073(unittest.TestCase):
             with self.subTest(tail=tail):
                 self.assertEqual(self.held(self.GATE + tail), HELD_ENV)
 
+    def test_env_is_read_wherever_it_sits(self):
+        """Pass 2 survivors 3 and 5 to 7: no wrapper before `env` hides it, whether or
+        not this hook knows the wrapper, and a joined option is read."""
+        for tail in ("/usr/bin/env -S 'git push'",
+                     "timeout 10m /usr/bin/env -S 'git push'",
+                     "timeout 5s env -S 'git push'",
+                     "timeout 10m sudo env -iC /t git push",
+                     "stdbuf -oL /usr/bin/env -S 'git push'",
+                     "sudo env '-Sgit push'",
+                     "env '--split-string=git push'",
+                     "setsid env -S 'git push'",
+                     "xargs env -C /t git push",
+                     "find . -exec env -S 'git push' ';'",
+                     "sudo -g x env -S 'git push'",
+                     "coproc env -S 'git push'"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), HELD_ENV)
+
+    def test_rr2_env_as_data_is_held(self):
+        """Ruled residual RR2: word presence, so an `env` that never runs is held."""
+        for tail in ("exec -a env -l /usr/bin/true", "echo env -C x", "git log --grep env -n 3"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), HELD_ENV)
+
+    def test_a_redirect_never_ends_the_env_options(self):
+        """Pass 2 survivor 2: the parser leaves a redirect's descriptor in the words."""
+        for tail in ("env 2>/dev/null -S 'git push'",
+                     "env -i 2>/dev/null -iC /t git push",
+                     "env -u 2>/dev/null X -S 'git push'"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), HELD_ENV)
+
+    def test_a_gate_in_the_env_commands_own_substitution_comes_first(self):
+        """Pass 2 survivor 4: bash runs `$(pytest -q)` before the commit."""
+        self.assertEqual(hook.find('env -C /repo git commit -m "$(pytest -q)"'), ("pytest", HELD_ENV))
+
+    def test_an_env_inside_a_script_or_substitution_is_read(self):
+        """Pass 2 survivor 10."""
+        for tail in ("bash -c \"env -S 'git push'\"", "echo \"$(env -S 'git push')\""):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), HELD_ENV)
+
+    def test_every_word_after_an_eval_values_shell_is_read(self):
+        """Pass 2 survivor 11: `eval` is `-u`'s value, and `--` precedes the script."""
+        self.assertEqual(self.held(self.GATE + "env -u eval bash -c -- 'git push'"), "git push")
+
+    def test_a_named_write_replaces_the_opaque_label(self):
+        self.assertEqual(self.held(self.GATE + "env -C eval bash -c 'git push'"), "git push")
+
+    def test_the_env_scan_is_linear(self):
+        """Pass 2 survivor 1: each `env` restarted the scan, so 123 KB passed the hook's
+        10 s limit. Each word's base name is now read at most once by the scan."""
+        words = ["env"] + ["-u", "env"] * 200 + ["-i"] * 400
+        with patch.object(hook, "_base", wraps=hook._base) as base:
+            self.assertFalse(hook._env_unread(words))
+        self.assertLessEqual(base.call_count, len(words))
+        self.assertTrue(hook._env_unread(words + ["-S", "x"]))
+
     def test_a_later_word_never_hides_the_script(self):
         """Pass 1 survivor 1: each word is parsed on its own. Joined, the later word
         closed a here-doc, or unbalanced a quote, and the write was lost."""
@@ -1367,7 +1422,12 @@ class OptionValueReaders2073(unittest.TestCase):
                      "bash --rcfile -c --rcfile 'a<<X' -c 'git push' X"):
             with self.subTest(tail=tail):
                 self.assertEqual(self.held(self.GATE + tail), "git push")
-        self.assertIsNotNone(hook.decide("bash -c 'echo \"<<X\"\npytest -q | tail' X"))
+        # Joined by a newline or by a space, one of these words closes the here-doc and
+        # hides the pipe (pass 2 survivor 9).
+        for word in ("X", "'\nX'"):
+            with self.subTest(word=word):
+                self.assertIsNotNone(hook.masked_gate(
+                    f"bash -c 'echo \"<<X\"\npytest -q | tail' {word}"))
 
     def test_a_plus_cluster_runs_the_string_too(self):
         """Pass 1 survivor 4: `bash +c 'echo x'` prints x."""
@@ -1398,7 +1458,10 @@ class OptionValueReaders2073(unittest.TestCase):
 
     def test_ac3_unparseable_later_word_cannot_hide_the_script(self):
         """A later word that does not parse is skipped, not allowed to abort the read."""
-        self.assertEqual(self.held(self.GATE + "bash -c \"git push\" \"'\""), "git push")
+        for tail in ("bash -c \"git push\" \"'\"",
+                     "bash -co \"'\" 'git push'"):  # before the script (pass 2 survivor 8)
+            with self.subTest(tail=tail):
+                self.assertEqual(self.held(self.GATE + tail), "git push")
 
     def test_ac4_c_dashdash_held(self):
         self.assertIsNotNone(hook.decide("bash -c -- 'pytest -q && git push'"))
@@ -1411,11 +1474,16 @@ class OptionValueReaders2073(unittest.TestCase):
                     self.GATE + "env --unset=X ls",
                     self.GATE + "env --unset X ls",
                     self.GATE + "env -uX ls",
-                    *(f"{self.GATE}env {option} ls" for option in sorted(hook._ENV_NO_VALUE)),
+                    # Literals, never read from the set under test (pass 2 survivor 12).
+                    *(f"{self.GATE}env {option} ls" for option in (
+                        "-i", "-0", "-v", "-", "--ignore-environment", "--null", "--debug")),
+                    self.GATE + "env ls -l",
+                    self.GATE + "env X=1 ls -l",
+                    self.GATE + "env -- ls -l",
+                    "env -C /r bash -c 'pytest -q'",
                     "env -u X ls && mise run check",
                     self.GATE + "env -i bash -c \"echo hi\"",
                     self.GATE + "env -- ls",
-                    self.GATE + "echo env -C x",
                     self.GATE + 'bash -c "echo hi"'):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(hook.decide(cmd))

@@ -545,6 +545,35 @@ _OPAQUE_LABEL = "env (opaque options)"
 _ENV_NO_VALUE = frozenset({"-i", "-0", "-v", "-", "--ignore-environment", "--null", "--debug"})
 
 
+def _env_unread(argv: list[str]) -> bool:
+    """True when any word named `env`, wherever it sits, is followed by an option
+    outside the no-value set (harmonic-forge#2073). `strip_invocation_prefix` skips a
+    separate option value only for `-u`, so `env -C /tmp git push` leaves `/tmp` as the
+    program and hides the write.
+
+    Word presence, not position: deciding which `env` runs needs a grammar of the
+    wrappers before it, and two preclose passes found gaps in one. An `env` that is
+    only data is read too (ruled residual RR2). A digit word may be a redirect's
+    descriptor (`env 2>/dev/null -S …`), so it never ends the options."""
+    reading = skip = False
+    for word in argv:
+        if skip:
+            if word.isdigit():  # a redirect's descriptor or the value: unknown
+                return True
+            skip = False
+        elif _base(word) == "env":
+            reading = True
+        elif not reading or word.isdigit():
+            continue
+        elif word == "--" or not word.startswith("-"):
+            reading = False
+        elif word in ("-u", "--unset"):
+            skip = True
+        elif word not in _ENV_NO_VALUE and not word.startswith(("--unset=", "-u")):
+            return True
+    return False
+
+
 def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
     """Every simple command of `command`, in execution order: a word's `$(...)` bodies
     run before the command holding them, and a `-c`/`eval` string runs where that
@@ -569,46 +598,15 @@ def _argvs(command: str, depth: int = 0) -> Iterator[list[str]]:
     for item in shell_parse.simple_commands(command):
         if not isinstance(item, shell_parse.SimpleCommand):
             continue
-        # harmonic-forge#2073: `strip_invocation_prefix` skips a separate option value
-        # only for env's `-u`, so `env -C /tmp git push` leaves `/tmp` as the program.
-        # An `env` in a prefix position with any other option fails closed as an opaque
-        # write. A prefix position is before the program by the strip's reading, by this
-        # hook's own `_program_index` (`sudo`, `uv run`, a path-qualified `env`), or by
-        # either one again on the words `mise exec` runs. env's option grammar is never
-        # modeled (clusters, abbreviations, `-S` strings). Checked
-        # before the script branch, so a value that is a shell word (`env -C bash …`)
-        # cannot route the command past it.
-        prefix, rest = 0, item.argv
-        while rest:
-            program = _program_index(rest)
-            stripped = shell_parse.strip_invocation_prefix(rest, unwrap_shells=False)
-            prefix = len(item.argv) - len(rest) + max(
-                len(rest) - len(stripped), len(rest) if program is None else program)
-            rest = _after_mise_exec(rest)
-        for at, word in enumerate(item.argv[:prefix]):
-            if _base(word) != "env":
-                continue
-            index = at + 1
-            while index < len(item.argv) and item.argv[index].startswith("-"):
-                opt = item.argv[index]
-                if opt == "--":  # ends this env's options only, never the scan
-                    index = len(item.argv)
-                    continue
-                if opt in ("-u", "--unset"):
-                    index += 2
-                    continue
-                if opt in _ENV_NO_VALUE or opt.startswith(("--unset=", "-u")):
-                    index += 1
-                    continue
-                yield list(_OPAQUE_ENV)
-                break
-            else:
-                continue
-            break
         if depth < MAX_DEPTH:
             for word in item.argv:
                 for body in shell_parse.substitution_bodies(word):
                     yield from _argvs(body, depth + 1)
+        # After the command's own substitutions, which run first, and before its
+        # script, so `env -C /r bash -c 'pytest -q'` alone stays allowed.
+        if _env_unread(item.argv):
+            yield list(_OPAQUE_ENV)
+        if depth < MAX_DEPTH:
             scripts = _script_arg(item.argv)
             if scripts is not None:
                 # An `eval` that is an option's value (`env -u eval bash -c "git push"`)
@@ -651,8 +649,9 @@ def find(command: str) -> tuple[Optional[str], Optional[str]]:
     skipped (survivor F)."""
     gate = write = None
     for argv in _argvs(command):
-        if gate and not write:
-            write = write_of(argv)
+        # A named write replaces the opaque label, so the deny names the real one.
+        if gate and write in (None, _OPAQUE_LABEL):
+            write = write_of(argv) or write
         gate = gate or gate_of(argv)
     return gate, write
 
@@ -840,10 +839,10 @@ def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
     masked = masked_gate(command)
     if gate and write == _OPAQUE_LABEL:
         return (f"Blocked (R-0419, harmonic-forge#2073): this one command runs the gate "
-                f"`{gate}` and then an `env` with an option this hook does not read "
-                f"(`-C`, `-S`, a joined or shortened form), so it cannot rule out a write "
-                f"that would run before anyone reads the gate's result. Run `{gate}` "
-                f"alone, read its result, then run the `env` command in a separate call.")
+                f"`{gate}` and then holds the word `env` followed by an option this hook "
+                f"does not read (`-C`, `-S`, a joined or shortened form), so it cannot rule "
+                f"out a write that would run before anyone reads the gate's result. Run "
+                f"`{gate}` alone, read its result, then run the rest in a separate call.")
     if gate and write:
         return (f"Blocked (R-0419, harmonic-forge#1337): this one command runs the gate "
                 f"`{gate}` and the write `{write}` it gates, so the write would run before "
