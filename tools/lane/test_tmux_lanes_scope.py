@@ -384,9 +384,10 @@ class TmuxLanesScopeTests(unittest.TestCase):
         self.fail(f"timed out waiting for {what}")
 
     def _workspace(self):
-        """Lane 1 stopped at its prompt, Lane 2 running, Lane 3 stopped and moved on to a shell in
-        another directory, and a pane split by hand; plus a second session whose name starts with
-        the first's. Built from the launcher's own pane commands, on a private tmux server."""
+        """Lane 1 stopped at its prompt, Lane 2 running, Lane 3 (in a second window) stopped and
+        moved on to a shell in another directory, a pane split by hand, and a lane pane whose shell
+        was replaced by a program with no child; plus a second session whose name starts with the
+        first's. Built from the launcher's own pane commands, on a private tmux server."""
         if shutil.which("tmux") is None:
             self.skipTest("tmux not installed")
         log = self.tmp_path / "lanes.log"
@@ -411,12 +412,13 @@ class TmuxLanesScopeTests(unittest.TestCase):
         fmt = ("-P", "-F", "#{pane_id}")
         made = [tmux("new-session", "-d", *fmt, "-x", "200", "-y", "50", "-s", "ws", "-c", cwd["lane1"], lanes["lane1"]),
                 tmux("split-window", "-d", *fmt, "-t", "=ws:", "-c", cwd["lane2"], lanes["lane2"]),
-                tmux("split-window", "-d", *fmt, "-t", "=ws:", "-c", cwd["lane3"], lanes["lane3"]),
+                tmux("new-window", "-d", *fmt, "-t", "=ws:", "-c", cwd["lane3"], lanes["lane3"]),
                 tmux("split-window", "-d", *fmt, "-t", "=ws:", "exec bash --norc"),
-                tmux("new-session", "-d", *fmt, "-s", "ws-lane1b", "-c", cwd["lane1"], lanes["lane1"])]
+                tmux("new-session", "-d", *fmt, "-s", "ws-lane1b", "-c", cwd["lane1"], lanes["lane1"]),
+                tmux("split-window", "-d", *fmt, "-t", "=ws:", "-c", cwd["lane3"], lanes["lane3"])]
         for done in made:
             assert done.returncode == 0, done.stderr
-        ids = dict(zip(("lane1", "lane2", "lane3", "hand", "other"), (d.stdout.strip() for d in made)))
+        ids = dict(zip(("lane1", "lane2", "lane3", "hand", "other", "replaced"), (d.stdout.strip() for d in made)))
 
         def text(name):
             return tmux("capture-pane", "-p", "-t", ids[name]).stdout
@@ -427,15 +429,19 @@ class TmuxLanesScopeTests(unittest.TestCase):
         def childless(name):
             return subprocess.run(["pgrep", "-P", pid(name)], capture_output=True).returncode == 1
 
-        for name in ("lane1", "lane3", "other"):
+        for name in ("lane1", "lane3", "other", "replaced"):
             self._wait(lambda: "Press Enter" in text(name) and childless(name), f"{name} to stop")
         tmux("send-keys", "-t", ids["lane3"], "Enter")
         tmux("send-keys", "-t", ids["lane3"], "cd /", "Enter")
         self._wait(lambda: tmux("display-message", "-p", "-t", ids["lane3"], "#{pane_current_path}").stdout.strip()
                    == "/" and childless("lane3"), "lane3's shell to change directory")
+        tmux("send-keys", "-t", ids["replaced"], "Enter")
+        tmux("send-keys", "-t", ids["replaced"], "exec sleep 300", "Enter")
+        self._wait(lambda: tmux("display-message", "-p", "-t", ids["replaced"], "#{pane_current_command}").stdout.strip()
+                   == "sleep" and childless("replaced"), "the replaced shell")
         self._wait(lambda: not childless("lane2"), "lane2 to run")
         self._wait(lambda: childless("hand"), "the hand-split shell to settle")
-        self._wait(lambda: log.exists() and len(log.read_text().splitlines()) == 4, "the first launches")
+        self._wait(lambda: log.exists() and len(log.read_text().splitlines()) == 5, "the first launches")
         log.write_text("")
         return env, ids, pid, log, cwd
 
@@ -461,7 +467,8 @@ class TmuxLanesScopeTests(unittest.TestCase):
 
     def test_a_relaunch_restarts_only_the_stopped_lanes(self):
         """AC1, AC2, AC4: original command, title and directory; the running lane, the pane split by
-        hand and the session whose name merely starts the same keep their processes."""
+        hand, the lane pane whose shell an `exec` replaced and the session whose name merely starts
+        the same keep their processes."""
         self._assert_only_the_stopped_lanes_restart()
 
     def test_a_relaunch_restarts_the_stopped_lanes_under_the_c_locale(self):
@@ -481,7 +488,7 @@ class TmuxLanesScopeTests(unittest.TestCase):
         """AC3: under `set -e`, one refused pane must not stop the attach or the next pane."""
         bin_dir = _stub_path(self.tmp_path, pgrep="exit 1", tmux=(
             'case "$1" in\n'
-            "  list-panes) echo '%1 11 lane1 --agent claude; x'; echo '%2 22 lane2 --agent claude; x';;\n"
+            "  list-panes) echo '%1 11 bash lane1 --agent claude; rc=x'; echo '%2 22 bash lane2 --agent claude; rc=x';;\n"
             '  respawn-pane) [ "$4" = "%2" ];;\nesac'))
         script = ("set -euo pipefail\n" + _function("restart_agentless_lane_panes")
                   + "\nrestart_agentless_lane_panes ws\necho reached-after\n")
@@ -525,14 +532,16 @@ class TmuxLanesScopeTests(unittest.TestCase):
         assert len(commands) == text.count("read -r; exec bash"), commands  # a new pane must be classified
         assert [kind for _c, kind in commands].count("lane") == 4
         case = re.search(r'^\s*case "\$start" in .*esac$', _function("restart_agentless_lane_panes"), re.M).group(0)
-        for command, kind in commands:
+        # A pane made by hand can run a lane too; only the launcher's own text counts.
+        for command, kind in [*commands, ("cd /project; lane1 --agent claude; exec bash", "by hand")]:
             script = f'for start in "$1"; do\n{case}\necho lane\ndone'
             done = subprocess.run(["bash", "-c", script, "_", command], capture_output=True, text=True, check=True)
             assert (done.stdout.strip() == "lane") == (kind == "lane"), command
 
     def test_the_reattach_message_no_longer_says_agents_are_never_relaunched(self):
+        """AC4. Nor that an unnamed pane is running: one that could not be checked is skipped too."""
         assert "without relaunching agents" not in SCRIPT.read_text()
-        assert "Lanes that were still running were left alone." in _reattach_branch()
+        assert "Any lane pane not named above was left as it was." in _reattach_branch()
 
 
 if __name__ == "__main__":
