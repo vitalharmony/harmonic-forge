@@ -490,6 +490,8 @@ class TmuxLanesScopeTests(unittest.TestCase):
         env, ids, pid, log, _cwd = self._workspace()
         before = pid("lane2")
         wrapper = subprocess.run(["pgrep", "-P", before], capture_output=True, text=True).stdout.strip()
+        self._wait(lambda: subprocess.run(["pgrep", "-P", wrapper], capture_output=True).returncode == 0,
+                   "the agent to start")
         subprocess.run(["kill", "-9", wrapper], check=True)
         self._wait(lambda: subprocess.run(["pgrep", "-P", before], capture_output=True).returncode == 1,
                    "the wrapper to be gone")
