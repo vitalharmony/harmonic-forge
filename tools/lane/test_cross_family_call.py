@@ -24,6 +24,7 @@ Test-case numbering follows the Implementation Spec's "Test Cases (for Lane
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import json
 import sys
@@ -1962,6 +1963,24 @@ class LedgerTests(unittest.TestCase):
             os.close(write_end)
         self.assertEqual(result.returncode, 0)
         self._assert_out_is_the_envelope(script)
+
+    def test_2071_a_failed_call_keeps_its_exit_code_after_a_failed_ledger_write(self):
+        """harmonic-forge#2071 AC1 "exit code unchanged", on the failure path
+        (post-verdict check 2): the envelope build fails, so the call exits 1, and a
+        failed ledger write after it never turns that into 0. The `jq` wrapper fails
+        only the envelope build, the one call passing `--arg codex_model`."""
+        real_jq = shutil.which("jq")
+        self.assertIsNotNone(real_jq)
+        jq = self.stub_dir / "jq"
+        jq.write_text('#!/usr/bin/env bash\n'
+                      'case " $* " in *" codex_model "*) exit 5 ;; esac\n'
+                      f'exec {shlex.quote(real_jq)} "$@"\n')
+        jq.chmod(0o755)
+        script = self._failing_ledger_script()
+        result = self._call_script(script, capture_output=True)
+        self.assertIn("FAILED to build the result envelope", result.stderr)
+        self.assertIn("cross_family_call: ledger not written (exit 3)", result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
 
 
 class ClaudeExtractorByTypeTests(unittest.TestCase):
