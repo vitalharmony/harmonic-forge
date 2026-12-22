@@ -2999,8 +2999,8 @@ hooks = []
 id = "R-0481"
 file = "rules/universal-agent.md"
 anchor = "report-discipline"
-statement = "A queue rebuild creates no task-list entry for a PARKed issue or one outside the active milestone, and records them in the resume note instead; deferred belt events stay queued (R-0437); a Lane 1 session treats every worktree of a repo it owns as its own work, except that repo's Lane 2 and Lane 3 checkouts, and a worktree of a repo it does not own is not its work (harmonic-forge#2072)."
-text_sha = "7e584e9385f75555"
+statement = "A queue rebuild creates no task-list entry for a PARKed issue or one in a milestone outside the repo's active milestones, and records them in the resume note instead; a repo with no milestones or no active list, and an unmilestoned issue, are never outside; deferred belt events stay queued (R-0437); a Lane 1 session treats every worktree of a repo it owns as its own work, except a worktree another lane is working in (its Lane 2 and Lane 3 checkouts and Lane 2's per-issue implementation worktrees), and a worktree of a repo it does not own is not its work (harmonic-forge#2072)."
+text_sha = "2fe81fd34376a12f"
 hooks = []
 
 [[rule]]
