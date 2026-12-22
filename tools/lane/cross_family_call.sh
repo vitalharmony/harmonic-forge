@@ -162,13 +162,13 @@ write_process_error() {
 
 # harmonic-forge#2069: a call refused at preflight is filed in the
 # cross-family ledger too, so every ledger reader sees it (imc_waiver's
-# failed-call stop, --rebase-verdict's completeness). The envelope is written
-# once to a temp file; the ledger copies that file and `--out` then receives
-# the same file, so both hold identical bytes. The ledger write is bounded
-# like the main one below and never changes the exit code, the reason line or
-# `--out`. `script_dir` is not set yet here, so the path is resolved locally.
+# failed-call stop, --rebase-verdict's completeness). The ledger reads the
+# envelope on stdin and `--out` is then written from the same function, so both
+# hold identical bytes. The ledger write is bounded like the main one below and
+# never changes the exit code, the reason line or `--out`. Both stderr lines run
+# in a subshell. `script_dir` is not set yet, so the path is resolved locally.
 abort_preflight() {
-  echo "cross_family_call: $1" >&2
+  ( echo "cross_family_call: $1" >&2 2>/dev/null ) || :
   local ledger_dir="" ledger_rc=0 lbrief="$brief" lissue="$issue"
   # Pass 1 finding 1: only a readable regular file is handed to the ledger as
   # the brief; anything else (a FIFO, a device, a missing path) is filed as a
@@ -390,7 +390,6 @@ prompt_text() {
   # reaches a reviewer. An empty or whitespace-only brief would send the
   # contract alone, whose own last line invites "no defect found".
   if [ -z "${brief_text//[[:space:]]/}" ]; then
-    echo "cross_family_call: --brief $brief is empty at dispatch; nothing to review" >&2
     return 1
   fi
   if [ "$posture" = verify ]; then
@@ -768,10 +767,6 @@ if [ -n "$bind_brief" ]; then
   snap_sha="$(sha256sum -- "$brief_snapshot" 2>/dev/null | cut -d' ' -f1)" || snap_sha=""
   [ "$snap_sha" = "$bind_brief" ] || abort_preflight "--brief $brief changed between its binding hash and its snapshot"
 fi
-# Reforge pass 1 of harmonic-forge#2069: a whitespace-only brief is refused here,
-# so the refusal is filed; prompt_text's own check exits through set -e.
-LC_ALL=C grep -q '[^[:space:]]' "$brief_snapshot" ||
-  abort_preflight "--brief $brief is empty at dispatch; nothing to review"
 brief="$brief_snapshot"
 prompt_file=""
 for family in "${targets[@]}"; do
@@ -795,7 +790,8 @@ for family in "${targets[@]}"; do
   # which every `invoke_*` reads as `$prompt_file` from this scope (their
   # call shape is unchanged).
   prompt_file="$(mktemp -p "$scratch")"
-  prompt_text "$posture" "$brief" "$family" >"$prompt_file"
+  prompt_text "$posture" "$brief" "$family" >"$prompt_file" ||
+    abort_preflight "the prompt could not be built: --brief is unreadable or empty at dispatch; nothing to review"
   exit_code=0
   call_started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   # harmonic-forge#1422: the call's wall-clock is measured here, around the

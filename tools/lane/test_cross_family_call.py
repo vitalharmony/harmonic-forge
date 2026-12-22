@@ -2028,7 +2028,7 @@ class PreflightAbortLedgerPass1(PreflightAbortLedger2069):
         record = json.loads(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes())
         self.assertEqual(record["status"], "process-error")
 
-    def test_finding3_an_unusable_tmpdir_files_the_entry_and_leaks_nothing(self) -> None:
+    def test_finding3_an_unusable_tmpdir_files_the_entry(self) -> None:
         for caller in ("bogus", "claude"):
             with self.subTest(caller=caller):
                 shutil.rmtree(self.root, ignore_errors=True)
@@ -2193,9 +2193,34 @@ class PreflightAbortLedgerReforge1(PreflightAbortLedgerPass1):
         self.assertEqual(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes(), self.out.read_bytes())
 
     def test_a_whitespace_only_brief_is_filed(self) -> None:
-        self.brief.write_text("  \n\t\n")
-        self.assert_filed(self.refused_claude_call(self.brief),
-                          f"--brief {self.brief} is empty at dispatch; nothing to review")
+        # Unicode spaces are blank in a UTF-8 locale (reforge pass 2 survivor 2).
+        for text in ("  \n\t\n", "\u2003\u3000\n"):
+            with self.subTest(text=ascii(text)), patch.dict(os.environ, {"LC_ALL": "C.UTF-8"}):
+                shutil.rmtree(self.root, ignore_errors=True)
+                self.brief.write_text(text, encoding="utf-8")
+                result = self.refused_claude_call(self.brief)
+                self.assert_filed(result, "the prompt could not be built: --brief is unreadable or empty "
+                                          "at dispatch; nothing to review")
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+
+    def test_an_unwritable_stderr_loses_neither_record(self) -> None:
+        # Reforge pass 2 survivor 1: the reason line itself cannot be written.
+        argv = ["bash", str(SCRIPT), "--caller", "bogus", "--families", "2", "--posture", "verify", "--cwd", self.REPO,
+                "--brief", str(self.brief), "--issue", "F2064", "--out", str(self.out)]
+        env = dict(os.environ, PATH=self.path, XF_LEDGER_ROOT=str(self.root))
+        for case in ("dead reader", "closed"):
+            with self.subTest(case=case):
+                shutil.rmtree(self.root, ignore_errors=True)
+                self.out.unlink(missing_ok=True)
+                reader, writer = os.pipe()
+                os.close(reader)
+                run = argv if case == "dead reader" else ["bash", "-c", 'exec "$@" 2>&-', "_", *argv]
+                result = subprocess.run(run, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=writer,
+                                        restore_signals=True, env=env, timeout=60)
+                os.close(writer)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes(),
+                                 self.out.read_bytes())
 
     def test_a_reason_with_a_control_or_non_utf8_byte_is_filed(self) -> None:
         path = self.shim("cp", "#!/bin/sh\nexit 1\n")
