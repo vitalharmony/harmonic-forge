@@ -601,6 +601,50 @@ class Report(Base):
         self.assertEqual((row["est_cost_usd"], row["unpriced_calls"]), (0.5, 1))
         self.assertIn("cached_read", llm_usage_report.render(summary).splitlines()[1])
 
+    def _model_ev(self, provider, model, cost=-1, **tokens):
+        ev = self._ev(1, "1", 0, 0, 0, cost=cost)
+        ev["attrs"].update(provider=provider, model=model, **tokens)
+        return ev
+
+    def test_new_claude_models_are_priced(self):
+        m = 1_000_000
+        for model, rates in {"claude-fable-5-2": (8.0, 0.20, 10.0, 40.0),
+                             "claude-fable-5": (10.0, 1.0, 12.5, 50.0),
+                             "claude-opus-5-6": (4.0, 0.20, 5.0, 20.0),
+                             "claude-sonnet-5-6": (2.0, 0.10, 2.5, 10.0)}.items():
+            with self.subTest(model=model):
+                self.assertEqual(tuple(llm_usage.est_cost(model, *(m if i == j else 0 for j in range(4)))
+                                       for i in range(4)), rates)
+
+    def test_call_stored_unpriced_is_priced_at_report_time(self):
+        # 1M each: input 8 + cached 0.20 + (0.6M 5-minute x 10 + 0.4M 1-hour x 16) + output 40.
+        m = 1_000_000
+        summary = llm_usage_report.summarize([self._model_ev(
+            "anthropic", "claude-fable-5-2", input_uncached=m, cached_read=m, cache_write=m,
+            cache_write_1h=400_000, output=m)], [])
+        for row in (summary["issue"]["vitalharmony/harmonic-forge#1"], summary["lane"]["1"]):
+            self.assertEqual((row["est_cost_usd"], row["unpriced_calls"]), (60.6, 0))
+        self.assertEqual(summary["unpriced_models"], {})
+
+    def test_stored_price_is_kept(self):
+        summary = llm_usage_report.summarize(
+            [self._model_ev("anthropic", "claude-fable-5-2", cost=0.5, input_uncached=1_000_000),
+             self._model_ev("anthropic", "claude-fable-5-2", cost=0, input_uncached=1_000_000)], [])
+        self.assertEqual(summary["lane"]["1"]["est_cost_usd"], 0.5)
+
+    def test_unpriced_models_are_named(self):
+        events = [self._model_ev("openai", "gpt-a", output=1)]
+        events += [self._model_ev("openai", "gpt-b", output=1) for _ in range(2)]
+        events += [self._model_ev("anthropic", "claude-new", output=1),
+                   self._model_ev("anthropic", "<synthetic>")]
+        summary = llm_usage_report.summarize(events, [])
+        self.assertEqual(summary["lane"]["1"]["unpriced_calls"], 5)
+        lines = llm_usage_report.render(summary).splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("## unpriced models"))
+        self.assertEqual(lines[start + 1:start + 6],
+                         ["provider\tmodel\tcalls", "anthropic\tclaude-new\t1",
+                          "openai\tgpt-b\t2", "openai\tgpt-a\t1", ""])
+
     def test_unassigned_is_its_own_row(self):
         summary = llm_usage_report.summarize([self._ev(None, None, 10, 0, 1, attribution="unassigned")], [])
         self.assertIn("unassigned", summary["issue"])

@@ -6,6 +6,9 @@
                        separate), estimated cost and validated attention
                        minutes per issue and per lane; unassigned is its own
                        row; the unassigned share is token-weighted (AC9).
+                       A call stored unpriced is priced with the current table;
+                       models still without a price are listed by name
+                       (harmonic-forge#2075).
   audit --sample N     N attributed calls beside the evidence an auditor checks
                        them against: the sidecar line joined and the session's
                        other sidecar lines (AC10). The operator marks each.
@@ -29,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import attrib  # noqa: E402
 import emit  # noqa: E402
+import llm_usage  # noqa: E402
 
 TOKEN_FIELDS = ("input_uncached", "cached_read", "cache_write", "output")
 UNASSIGNED = "unassigned"
@@ -84,12 +88,24 @@ def _tokens(event: dict) -> int:
     return sum(int(attrs.get(f) or 0) for f in TOKEN_FIELDS)
 
 
+def _cost(attrs: dict) -> float:
+    """The stored cost, or for a call stored unpriced, the current table's
+    price; -1 when its model still has none (harmonic-forge#2075)."""
+    stored = attrs.get("est_cost_usd")
+    if isinstance(stored, (int, float)) and stored >= 0:
+        return stored
+    return llm_usage.est_cost(attrs.get("model"), *(int(attrs.get(f) or 0) for f in TOKEN_FIELDS),
+                              cache_write_1h=int(attrs.get("cache_write_1h") or 0))
+
+
 def summarize(usage: Iterable[dict], attention: Iterable[dict]) -> dict:
-    """{"issue": {key: row}, "lane": {key: row}, "unassigned_share": float}."""
+    """{"issue": {key: row}, "lane": {key: row}, "unassigned_share": float,
+    "unpriced_models": {(provider, model): calls}}, the last for calls that used tokens."""
     def row() -> dict:
         return {**{f: 0 for f in TOKEN_FIELDS}, "calls": 0, "est_cost_usd": 0.0,
                 "unpriced_calls": 0, "attention_min": 0.0}
     out = {"issue": defaultdict(row), "lane": defaultdict(row)}
+    unpriced: dict[tuple[str, str], int] = defaultdict(int)
     total = unassigned = 0
     for e in latest_reads(usage):
         attrs = e.get("attrs") or {}
@@ -98,13 +114,15 @@ def summarize(usage: Iterable[dict], attention: Iterable[dict]) -> dict:
         total += tokens
         if e.get("issue") is None:
             unassigned += tokens
+        cost = _cost(attrs)
+        if cost < 0 and tokens > 0:
+            unpriced[(str(attrs.get("provider")), str(attrs.get("model")))] += 1
         for dim, key in keys:
             r = out[dim][key]
             r["calls"] += 1
             for f in TOKEN_FIELDS:
                 r[f] += int(attrs.get(f) or 0)
-            cost = attrs.get("est_cost_usd")
-            if isinstance(cost, (int, float)) and cost >= 0:
+            if cost >= 0:
                 r["est_cost_usd"] = round(r["est_cost_usd"] + cost, 6)
             else:
                 r["unpriced_calls"] += 1
@@ -116,7 +134,8 @@ def summarize(usage: Iterable[dict], attention: Iterable[dict]) -> dict:
         out["issue"][_issue_key(e)]["attention_min"] += minutes
         out["lane"][str(attrs.get("lane") or UNASSIGNED)]["attention_min"] += minutes
     return {"issue": dict(out["issue"]), "lane": dict(out["lane"]),
-            "unassigned_share": round(unassigned / total, 4) if total else 0.0}
+            "unassigned_share": round(unassigned / total, 4) if total else 0.0,
+            "unpriced_models": dict(unpriced)}
 
 
 def render(summary: dict) -> str:
@@ -129,6 +148,12 @@ def render(summary: dict) -> str:
             r = summary[dim][key]
             lines.append("\t".join([key] + [str(r[c]) for c in cols]))
         lines.append("")
+    lines.append("## unpriced models  (used tokens, no entry in PRICES)")
+    lines.append("\t".join(("provider", "model", "calls")))
+    for (provider, model), calls in sorted(summary["unpriced_models"].items(),
+                                           key=lambda kv: (kv[0][0], -kv[1], kv[0][1])):
+        lines.append(f"{provider}\t{model}\t{calls}")
+    lines.append("")
     lines.append(f"unassigned share of tokens: {summary['unassigned_share']:.2%}")
     lines.append("attention minutes: validated events only (none until the AC11 comparison is posted)")
     lines.append(CLAUDE_BLIND_SPOT)
