@@ -1914,9 +1914,10 @@ class LedgerTests(unittest.TestCase):
 
     def _assert_out_is_the_envelope(self, script: Path) -> None:
         """harmonic-forge#2071 AC1 "--out unchanged": --out holds exactly the
-        envelope the (failing) ledger was handed, byte for byte."""
-        seen = Path(str(script.parent / "xf_ledger.py") + ".seen").read_text()
-        out = (Path(self.tmp.name) / "out.jsonl").read_text()
+        envelope the (failing) ledger was handed, byte for byte. Read as bytes: text
+        mode would turn a CRLF rewrite into LF (post-verdict survivor 1)."""
+        seen = Path(str(script.parent / "xf_ledger.py") + ".seen").read_bytes()
+        out = (Path(self.tmp.name) / "out.jsonl").read_bytes()
         self.assertEqual(out, seen)
         self.assertEqual(json.loads(out.splitlines()[0])["status"], "ok")
 
