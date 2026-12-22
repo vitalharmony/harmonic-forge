@@ -1937,6 +1937,20 @@ class LedgerTests(unittest.TestCase):
         out = (Path(self.tmp.name) / "out.jsonl").read_text()
         self.assertEqual(json.loads(out.splitlines()[0])["status"], "ok")
 
+    def test_2071_with_stderr_a_broken_pipe_the_call_still_succeeds(self):
+        """harmonic-forge#2071 preclose pass 1: a stderr pipe whose reader has exited
+        (EPIPE, SIGPIPE) never kills the call before --out is written."""
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            result = self._call_script(self._failing_ledger_script(), stdout=subprocess.PIPE,
+                                       stderr=write_end)
+        finally:
+            os.close(write_end)
+        self.assertEqual(result.returncode, 0)
+        out = (Path(self.tmp.name) / "out.jsonl").read_text()
+        self.assertEqual(json.loads(out.splitlines()[0])["status"], "ok")
+
 
 class ClaudeExtractorByTypeTests(unittest.TestCase):
     """harmonic-forge#857 sticky-wicket PATCH: Claude's report is the LAST
