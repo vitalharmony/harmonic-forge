@@ -1264,6 +1264,35 @@ class ScriptWordAsArgumentPatch2070(ScriptWordAsArgument2070):
         self.assertLess(len(list(hook._argvs(command))), 10)
         self.assertEqual(hook.find(command), ("mise run check", "git push"))
 
+    def test_the_first_shell_after_the_eval_is_read(self):
+        # Pass-2 survivor 1: a later shell word is that script's argument, not a runner.
+        self.assert_held('mise run check && env -u eval bash -c "git push" sh',
+                         "mise run check", "git push")
+
+    def test_the_extra_read_is_for_an_eval_only(self):
+        # Pass-2 survivor 2: the words after a real `-c` string are positional
+        # parameters, so the second `bash -c` never runs and its gate is not seen.
+        command = 'bash -c "git push" bash -c "mise run check"'
+        self.assertIsNone(hook.find(command)[1])
+        self.assertIsNone(hook.decide(command))
+
+    def test_accepted_over_deny_an_option_value_eval_reads_both_scripts(self):
+        # Pass-2 survivors 3 and 4, accepted fail-closed over-denies: the hook cannot
+        # tell an option-value `eval` from one that runs without a program-position
+        # model (R-0381), so it reads the shell's script and the eval's joined script.
+        # Dropping either read reopens `eval bash -c x "; git push"`, which runs a push.
+        self.assert_held('env -u eval bash -c "echo x; git push; mise run check"',
+                         "mise run check", "git push")
+        self.assert_held("mise run check && bash -c 'echo eval bash -c \"git push\"'",
+                         "mise run check", "git push")
+        # The same over-approximation main already holds without the eval.
+        self.assert_held('mise run check && echo bash -c "git push"',
+                         "mise run check", "git push")
+
+    def test_a_real_eval_keeps_its_joined_script(self):
+        self.assert_held('mise run check && eval bash -c x "; git push"',
+                         "mise run check", "git push")
+
 
 if __name__ == "__main__":
     unittest.main()
