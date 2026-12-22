@@ -2999,8 +2999,8 @@ hooks = []
 id = "R-0481"
 file = "rules/universal-agent.md"
 anchor = "report-discipline"
-statement = "A queue rebuild creates no task-list entry for a PARKed issue or one put in a later numbered release until a later operator instruction, belt event or own PR brings it back, and the resume note names it meanwhile; a worktree that names an issue follows that issue: in a repo a Lane 1 session owns it is that session's own work, except a fixed Lane 2 or Lane 3 checkout or an issue handed off without the tooling-exception label, which is Lane 2's (harmonic-forge#2072)."
-text_sha = "7322e1703257f4cf"
+statement = "A queue rebuild creates no task-list entry for a PARKed issue or one put in a later numbered release until it comes back as R-0421 says, and the resume note names it meanwhile; a worktree that names an issue follows that issue: in a repo a Lane 1 session owns it is that session's own work, except a fixed Lane 2 or Lane 3 checkout, which is that lane's, or an issue handed off without the tooling-exception label, which is Lane 2's (harmonic-forge#2072)."
+text_sha = "3ae5cdb1becec079"
 hooks = []
 
 [[rule]]
