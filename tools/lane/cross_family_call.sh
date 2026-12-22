@@ -22,6 +22,8 @@
 # to use it, is the point of the posture. See the "verify posture -- what is
 # and is not gated" note above `invoke_codex` before changing any flag here.
 set -euo pipefail
+# With CDPATH set, `cd` prints the directory, which would land in the paths below.
+unset CDPATH
 
 usage() {
   cat >&2 <<'EOF'
@@ -137,7 +139,13 @@ process_error_line() {
   local error=null
   # harmonic-forge#2069 pass 1 finding 6: a tab, CR or newline in the reason
   # (a brief path carries one through) is escaped too, so the line stays JSON.
-  [ -n "${1:-}" ] && error="\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
+  # Reforge pass 1: any other control byte, and every non-ASCII byte of a reason
+  # that is not UTF-8, becomes `?`.
+  local reason
+  reason="$(printf '%s' "${1:-}" | LC_ALL=C tr '\001-\010\013\014\016-\037\177' '?')"
+  printf '%s' "$reason" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 ||
+    reason="$(printf '%s' "$reason" | LC_ALL=C tr '\200-\377' '?')"
+  [ -n "$reason" ] && error="\"$(printf '%s' "$reason" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
     -e 's/\t/\\t/g' -e 's/\r/\\r/g' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')\""
   printf '{"status":"process-error","exit_code":2,"duration_ms":%s,"binding":%s,"error":%s}\n' \
     "${duration_ms:-null}" "${binding_json:-null}" "$error"
@@ -185,7 +193,9 @@ abort_preflight() {
     record=(timeout --foreground -s KILL 5 "${record[@]}")
   fi
   process_error_line "$1" | "${record[@]}" >/dev/null || ledger_rc=$?
-  [ "$ledger_rc" -eq 0 ] || echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2 2>/dev/null || :
+  # In a subshell, so a stderr pipe with no reader kills only the subshell
+  # (SIGPIPE) and --out is still written, as harmonic-forge#2071's line does.
+  [ "$ledger_rc" -eq 0 ] || ( echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2 2>/dev/null ) || :
   write_process_error "$1"
   exit 2
 }
@@ -758,6 +768,10 @@ if [ -n "$bind_brief" ]; then
   snap_sha="$(sha256sum -- "$brief_snapshot" 2>/dev/null | cut -d' ' -f1)" || snap_sha=""
   [ "$snap_sha" = "$bind_brief" ] || abort_preflight "--brief $brief changed between its binding hash and its snapshot"
 fi
+# Reforge pass 1 of harmonic-forge#2069: a whitespace-only brief is refused here,
+# so the refusal is filed; prompt_text's own check exits through set -e.
+LC_ALL=C grep -q '[^[:space:]]' "$brief_snapshot" ||
+  abort_preflight "--brief $brief is empty at dispatch; nothing to review"
 brief="$brief_snapshot"
 prompt_file=""
 for family in "${targets[@]}"; do

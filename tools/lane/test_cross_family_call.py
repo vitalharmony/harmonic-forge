@@ -2057,6 +2057,12 @@ class PreflightAbortLedgerPass1(PreflightAbortLedger2069):
                          ["cross_family_call: --caller must be claude or codex"])
         self.assertEqual(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes(),
                          self.out.read_bytes())
+        # `-x`, not `-5`: argparse accepts a negative number as a separate value.
+        result = self.run_abort(issue="-x")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr.splitlines(),
+                         ["cross_family_call: --issue is not F123 or owner/repo#N (harmonic-forge#1807)"])
+        self.assertEqual(self.only_entry("_unkeyed").read_bytes(), self.out.read_bytes())
 
     def test_finding5_a_failed_write_leaves_the_whole_out_envelope_unchanged(self) -> None:
         self.run_abort()
@@ -2139,7 +2145,8 @@ class PreflightAbortLedgerPass2(PreflightAbortLedgerPass1):
                 self.assertEqual(entry.with_suffix(".brief").read_bytes(), filed)
 
     def test_survivor2_a_term_during_the_ledger_wait_strands_no_temp_file(self) -> None:
-        script = self.fake_lane("import time\ntime.sleep(60)\n")
+        waiting = Path(self.tmp.name) / "ledger-waiting"
+        script = self.fake_lane(f"import pathlib, time\npathlib.Path({str(waiting)!r}).touch()\ntime.sleep(60)\n")
         outdir = self.out.parent
         tmpdir = Path(self.tmp.name) / "own-tmp"
         tmpdir.mkdir()
@@ -2151,11 +2158,79 @@ class PreflightAbortLedgerPass2(PreflightAbortLedgerPass1):
              "--out", str(self.out)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             env=env)
-        time.sleep(0.5)
+        deadline = time.monotonic() + 30
+        while not waiting.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(waiting.exists(), "the ledger wait was reached")
         proc.terminate()
         proc.wait(timeout=30)
         self.assertEqual(set(outdir.iterdir()) - before, set())
         self.assertEqual(list(tmpdir.iterdir()), [])
+
+
+class PreflightAbortLedgerReforge1(PreflightAbortLedgerPass1):
+    """harmonic-forge#2069 reforge pass 1: more refusals that filed no entry."""
+
+    def shim(self, name: str, body: str) -> str:
+        folder = Path(self.tmp.name) / f"shim-{name}"
+        folder.mkdir()
+        (folder / name).write_text(body)
+        (folder / name).chmod(0o755)
+        return f"{folder}:{self.path}"
+
+    def refused_claude_call(self, brief: Path, path: str | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", str(SCRIPT), "--caller", "claude", "--families", "2", "--posture", "verify", "--cwd", self.REPO,
+             "--brief", str(brief), "--issue", "F2064", "--out", str(self.out)],
+            capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=60,
+            env=dict(os.environ, PATH=path or self.path, XF_LEDGER_ROOT=str(self.root),
+                     CROSS_FAMILY_VERIFY_MODEL="stub-model"))
+
+    def assert_filed(self, result: subprocess.CompletedProcess, reason: str) -> None:
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn("ledger not written", result.stderr)
+        self.assertEqual(json.loads(self.out.read_bytes())["error"], reason)
+        self.assertEqual(self.only_entry("vitalharmony__harmonic-forge__2064").read_bytes(), self.out.read_bytes())
+
+    def test_a_whitespace_only_brief_is_filed(self) -> None:
+        self.brief.write_text("  \n\t\n")
+        self.assert_filed(self.refused_claude_call(self.brief),
+                          f"--brief {self.brief} is empty at dispatch; nothing to review")
+
+    def test_a_reason_with_a_control_or_non_utf8_byte_is_filed(self) -> None:
+        path = self.shim("cp", "#!/bin/sh\nexit 1\n")
+        for name, shown in (("esc\x1b.md", "esc?.md"), ("odd\udcff.md", "odd?.md"), ("caf\u00e9.md", "caf\u00e9.md")):
+            with self.subTest(name=ascii(name)):
+                shutil.rmtree(self.root, ignore_errors=True)
+                brief = Path(self.tmp.name) / name
+                brief.write_text("a cold brief\n")
+                self.assert_filed(self.refused_claude_call(brief, path),
+                                  f"cannot snapshot --brief {self.tmp.name}/{shown}")
+
+    def test_a_result_file_that_cannot_be_created_is_filed(self) -> None:
+        real = shutil.which("mktemp")
+        path = self.shim("mktemp", f'#!/bin/sh\n[ "$1" = -p ] && exit 1\nexec {real} "$@"\n')
+        self.assert_filed(self.refused_claude_call(self.brief, path), "cannot create the result file")
+
+    def test_a_closed_stderr_reader_does_not_lose_the_out_envelope(self) -> None:
+        script = self.fake_lane("import sys, time\ntime.sleep(1)\nsys.exit(3)\n")
+        proc = subprocess.Popen(
+            ["bash", str(script), "--caller", "bogus", "--families", "2", "--posture", "verify", "--cwd", self.REPO,
+             "--brief", str(self.brief), "--issue", "F2064", "--out", str(self.out)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, restore_signals=True,
+            env=dict(os.environ, PATH=self.path, XF_LEDGER_ROOT=str(self.root)))
+        self.assertIn(b"--caller must be", proc.stderr.readline())
+        proc.stderr.close()
+        self.assertEqual(proc.wait(timeout=30), 2)
+        self.assertEqual(json.loads(self.out.read_bytes())["status"], "process-error")
+
+    def test_cdpath_does_not_break_a_relative_call(self) -> None:
+        result = subprocess.run(
+            ["bash", "tools/lane/cross_family_call.sh", "--caller", "bogus", "--families", "2", "--posture", "verify",
+             "--cwd", self.REPO, "--brief", str(self.brief), "--issue", "F2064", "--out", str(self.out)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=self.REPO, timeout=60,
+            env=dict(os.environ, PATH=self.path, XF_LEDGER_ROOT=str(self.root), CDPATH="."))
+        self.assert_filed(result, "--caller must be claude or codex")
 
 
 def _xf_ledger():
