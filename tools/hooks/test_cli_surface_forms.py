@@ -374,6 +374,7 @@ class CliSurfaceFormsTest(unittest.TestCase):
         # Reforge pass 1 survivor 8.
         self._expect("l1", "1", "deny", (
             "gh api -X POST repos/vitalharmony/hrse/issues -f title=x -f body=y",
+            "gh api -X POST repos/vitalharmony/hrse/issues -f title=x",
             "gh api -X PATCH repos/vitalharmony/hrse/issues/5 -f body=y",
             "gh api graphql -f query='mutation{addComment(input:{subjectId:\"x\",body:\"y\"})"
             "{clientMutationId}}'"))
