@@ -879,7 +879,9 @@ else
     --brief "$brief" --issue "$issue" >/dev/null || ledger_rc=$?
 fi
 # Rerun finding 5: the diagnostic never aborts the call, even with stderr closed.
-[ "$ledger_rc" -eq 0 ] || { echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2; } 2>/dev/null || :
+# harmonic-forge#2071 preclose pass 1: the echo runs in a subshell, so a stderr
+# pipe with no reader kills only the subshell (SIGPIPE, 141), which `|| :` absorbs.
+[ "$ledger_rc" -eq 0 ] || ( echo "cross_family_call: ledger not written (exit $ledger_rc)" >&2 2>/dev/null ) || :
 
 if [ -n "$out" ]; then
   mkdir -p "$(dirname "$out")"

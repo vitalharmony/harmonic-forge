@@ -24,6 +24,7 @@ Test-case numbering follows the Implementation Spec's "Test Cases (for Lane
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import json
 import sys
@@ -1895,6 +1896,91 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ledger not written", result.stderr)
         self.assertTrue((Path(self.tmp.name) / "out.jsonl").read_text().strip())
+
+    def _failing_ledger_script(self) -> Path:
+        """The script copied beside its real siblings, with an `xf_ledger.py` that
+        exits 3 and prints nothing, so only the script's own line can report it."""
+        lane = Path(self.tmp.name) / "fakeforge" / "lane"
+        lane.mkdir(parents=True)
+        script = lane / SCRIPT.name
+        script.write_text(SCRIPT.read_text())
+        for sibling in SCRIPT.parent.iterdir():
+            if sibling.name not in (SCRIPT.name, "xf_ledger.py", "__pycache__"):
+                (lane / sibling.name).symlink_to(sibling)
+        (lane / "xf_ledger.py").write_text(
+            "import shutil, sys\n"
+            "shutil.copyfile(sys.argv[sys.argv.index('--envelope') + 1], sys.argv[0] + '.seen')\n"
+            "sys.exit(3)\n")
+        return script
+
+    def _assert_out_is_the_envelope(self, script: Path) -> None:
+        """harmonic-forge#2071 AC1 "--out unchanged": --out holds exactly the
+        envelope the (failing) ledger was handed, byte for byte. Read as bytes: text
+        mode would turn a CRLF rewrite into LF (post-verdict survivor 1)."""
+        seen = Path(str(script.parent / "xf_ledger.py") + ".seen").read_bytes()
+        out = (Path(self.tmp.name) / "out.jsonl").read_bytes()
+        self.assertEqual(out, seen)
+        self.assertEqual(json.loads(out.splitlines()[0])["status"], "ok")
+
+    def _call_script(self, script: Path, **kwargs) -> subprocess.CompletedProcess:
+        env = dict(os.environ, PATH=f"{self.stub_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+                   XF_LEDGER_ROOT=str(Path(self.tmp.name) / "ledger"),
+                   CROSS_FAMILY_VERIFY_MODEL="stub-model")
+        return subprocess.run(
+            ["bash", str(script), "--caller", "claude", "--families", "2", "--posture", "read-only",
+             "--brief", str(self.brief), "--cwd", str(self.cwd), "--issue", "F1756",
+             "--out", str(Path(self.tmp.name) / "out.jsonl")],
+            text=True, stdin=subprocess.DEVNULL, env=env, **kwargs)
+
+    def test_2071_a_failed_post_loop_ledger_write_is_reported_on_stderr(self):
+        """harmonic-forge#2071 AC1: the post-loop line reaches stderr, once."""
+        script = self._failing_ledger_script()
+        result = self._call_script(script, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.splitlines().count(
+            "cross_family_call: ledger not written (exit 3)"), 1, result.stderr)
+        self._assert_out_is_the_envelope(script)
+
+    def test_2071_with_stderr_closed_the_call_still_succeeds(self):
+        """harmonic-forge#2071 AC2: a closed stderr never fails the call. Passes on
+        the unfixed form too: it guards the change, it does not catch the bug."""
+        script = self._failing_ledger_script()
+        result = self._call_script(script, stdout=subprocess.PIPE,
+                                   preexec_fn=lambda: os.close(2))
+        self.assertEqual(result.returncode, 0)
+        self._assert_out_is_the_envelope(script)
+
+    def test_2071_with_stderr_a_broken_pipe_the_call_still_succeeds(self):
+        """harmonic-forge#2071 preclose pass 1: a stderr pipe whose reader has exited
+        (EPIPE, SIGPIPE) never kills the call before --out is written."""
+        script = self._failing_ledger_script()
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            result = self._call_script(script, stdout=subprocess.PIPE,
+                                       stderr=write_end)
+        finally:
+            os.close(write_end)
+        self.assertEqual(result.returncode, 0)
+        self._assert_out_is_the_envelope(script)
+
+    def test_2071_a_failed_call_keeps_its_exit_code_after_a_failed_ledger_write(self):
+        """harmonic-forge#2071 AC1 "exit code unchanged", on the failure path
+        (post-verdict check 2): the envelope build fails, so the call exits 1, and a
+        failed ledger write after it never turns that into 0. The `jq` wrapper fails
+        only the envelope build, the one call passing `--arg codex_model`."""
+        real_jq = shutil.which("jq")
+        self.assertIsNotNone(real_jq)
+        jq = self.stub_dir / "jq"
+        jq.write_text('#!/usr/bin/env bash\n'
+                      'case " $* " in *" codex_model "*) exit 5 ;; esac\n'
+                      f'exec {shlex.quote(real_jq)} "$@"\n')
+        jq.chmod(0o755)
+        script = self._failing_ledger_script()
+        result = self._call_script(script, capture_output=True)
+        self.assertIn("FAILED to build the result envelope", result.stderr)
+        self.assertIn("cross_family_call: ledger not written (exit 3)", result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
 
 
 class ClaudeExtractorByTypeTests(unittest.TestCase):
