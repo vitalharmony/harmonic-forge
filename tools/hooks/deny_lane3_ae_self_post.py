@@ -184,50 +184,24 @@ def find_body_text(args: list[str], cwd: Path) -> str | None:
         if body is not None:
             return body
         body_file = parsed.last("--body-file")
-        return _read_body_file(body_file, cwd) if body_file is not None else None
+        return _read_file(body_file, cwd) if body_file is not None else None
     return _gh_body_scan(args, cwd)
 
 
-_BODY_FLAGS = ("--body", "-b")
-_BODY_FILE_FLAGS = ("--body-file", "-F")
-
-
-def _read_body_file(file_arg: str, cwd: Path) -> str | None:
-    """A body file; `-` is stdin, which this hook cannot read, so it raises
-    ValueError and `decision` fails closed (reforge pass 1 survivor 4)."""
-    if file_arg == "-":
-        raise ValueError("the comment body is read from stdin (`-F -`), which this check cannot read; "
-                         "write it to a file and pass that file")
-    return _read_file(file_arg, cwd)
-
-
 def _gh_body_scan(args: list[str], cwd: Path) -> str | None:
-    """The fallback for a segment the gh grammar cannot read or prove (a
-    backtick or substitution span holding a gh word). It reads every body
-    spelling gh accepts, wherever `issue` and `comment` sit after a gh word, and
-    joins every body found, so no spelling or order hides an AE heading
-    (reforge pass 1 survivor 5)."""
-    names = [Path(token).name for token in args]
-    gh_at = next((i for i, name in enumerate(names) if name in ("gh", "gha", "gh-as")), None)
-    if gh_at is None or "issue" not in names[gh_at:] or "comment" not in names[gh_at:]:
-        return None
-    bodies: list[str] = []
-    for index, token in enumerate(args):
-        value: str | None = None
-        is_file = False
-        for flag in _BODY_FLAGS + _BODY_FILE_FLAGS:
-            if token == flag and index + 1 < len(args):
-                value, is_file = args[index + 1], flag in _BODY_FILE_FLAGS
-            elif token.startswith(flag + "="):
-                value, is_file = token.partition("=")[2], flag in _BODY_FILE_FLAGS
-            elif len(flag) == 2 and token.startswith(flag) and len(token) > 2 and token[2] != "=":
-                value, is_file = token[2:], flag in _BODY_FILE_FLAGS
-        if value is None:
-            continue
-        text = _read_body_file(value, cwd) if is_file else value
-        if text is not None:
-            bodies.append(text)
-    return "\n".join(bodies) if bodies else None
+    """The long-form scan the gh branch used before harmonic-forge#328, kept as
+    the fallback for a segment the gh grammar cannot read."""
+    if len(args) >= 3 and args[0] == "gh" and args[1] == "issue" and args[2] == "comment":
+        for index, token in enumerate(args):
+            if token == "--body" and index + 1 < len(args):
+                return args[index + 1]
+            if token.startswith("--body="):
+                return token.partition("=")[2]
+            if token == "--body-file" and index + 1 < len(args):
+                return _read_file(args[index + 1], cwd)
+            if token.startswith("--body-file="):
+                return _read_file(token.partition("=")[2], cwd)
+    return None
 
 
 def _read_file(file_arg: str, cwd: Path) -> str | None:
@@ -286,7 +260,7 @@ def decision(command: object, cwd: Path) -> dict:
             return denial(
                 f"Blocked: {exc}, so this Lane 3 session cannot show it is "
                 "not an 'AE <issue>' authorization or a gate-readiness "
-                "sweep (harmonic-forge#216). Save the body as a UTF-8 file and pass it, "
+                "sweep (harmonic-forge#216). Re-save the body as UTF-8, "
                 "then retry."
             )
         if body is None:

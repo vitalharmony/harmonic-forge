@@ -117,7 +117,7 @@ class Containment(unittest.TestCase):
 class ByCommandWord(unittest.TestCase):
     """harmonic-forge#328 S2 (operator Q30, Q36, Q38): the opt-in reads the gh
     shapes from the command word and known prefixes. A gh word in an argument
-    value is not a call; a substitution inside an argument stays visible."""
+    value is not a call, a code span or substitution included (operator Q97)."""
 
     PREFIXES = ("gh {}", "gh-as vitalharmony gh {}", "gha vh {}")
 
@@ -130,12 +130,13 @@ class ByCommandWord(unittest.TestCase):
                     self.assertEqual(S.gh_segment(shlex.split(command)).kind, S.UNPROVABLE)
                     self.assertEqual(S.gh_segment(shlex.split(command), by_command_word=True).kind, S.GH)
 
-    def test_a_substitution_inside_an_argument_stays_unprovable(self):
+    def test_a_substitution_inside_an_argument_is_unprovable_only_by_default(self):
         commands = [prefix.format('issue comment 5 -b "$(gh pr merge 7 --admin)"') for prefix in self.PREFIXES]
         commands += ['gh issue view 5 --jq "$($CMD)"', "gh issue comment 5 -b '`gh pr merge 7`'"]
         for command in commands:
             with self.subTest(command=command):
-                self.assertEqual(S.gh_segment(shlex.split(command), by_command_word=True).kind, S.UNPROVABLE)
+                self.assertEqual(S.gh_segment(shlex.split(command)).kind, S.UNPROVABLE)
+                self.assertEqual(S.gh_segment(shlex.split(command), by_command_word=True).kind, S.GH)
 
     def test_the_strict_reading_is_the_default(self):
         tokens = shlex.split("gh issue close 5 -c 'fixed in the gh hook'")

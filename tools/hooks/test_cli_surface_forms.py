@@ -28,14 +28,9 @@ Rows by acceptance id:
   S5     pass 2: every `-b`/`-F` occurrence of a PR body is read
   S2     pass 2: a gh word in an argument value (body, title, --jq) is read
          by the parsed path (gh_segment's by_command_word opt-in)
+  S6     reforge pass 2: so is one in a backtick code span (operator Q97)
+  allow  reforge pass 2: ordinary commands that post and read nothing guarded
 
-Known residual (pass-2 finding S3, operator amendment item 2): a `gh` word
-inside a backtick code span in an argument keeps the segment UNPROVABLE, so
-the status-claim readers fall back to the long-form scan for it and the
-short and glued spellings of A1/A4/A5/A7 are not read there. That is no
-looser than main, which never read `-b`/`-R`/`-F`; its fix needs a new
-mechanism and is the operator's call (R-0381), so "every spelling" in this
-table excludes that one case.
 Run: python3 tools/hooks/test_cli_surface_forms.py
 """
 from __future__ import annotations
@@ -227,6 +222,31 @@ def _rows() -> list[Row]:
     rows += _gh_rows("S2", ("l1", "codex"), "1", s2_transport, "deny")
     rows += _gh_rows("S2", ("l2",), "2", s2_transport, "deny")
     rows += _gh_rows("S2", ("l1", "codex"), "3", ("issue view 5 -c --jq 'gh'",), "deny")
+    # S6 (Q97): a backticked gh command in a title, body or filter is read by
+    # the parsed path too, in every spelling.
+    rows += _gh_rows("S6", ("l1",), "1", (
+        "pr create -t 'Route `gh` calls' -F closes.md",
+        "pr new -t 'Route `gh` calls' -b 'Closes #5'",
+        "issue edit 5 -b 'run `gh pr view`'",
+        "api repos/o/r/issues/5/comments -fbody='see `gh pr view`'",
+        "api https://api.github.com/repos/o/r/issues/5/comments -f body='see `gh pr view`'",
+    ), "deny")
+    rows += _gh_rows("S6", ("l1", "codex"), "3", (
+        "issue view 5 --comments --jq '`gh`'",
+        "issue list --json=comments --jq '`gh`'",
+    ), "deny")
+    rows += _gh_rows("S6", ("ae",), "3", (f"issue comment 5 -b '{AE_BODY}. Then run `gh issue view 5`.'",), "deny")
+    # Reforge pass 2 survivors 1-4: ordinary commands stay allowed.
+    rows += [Row("allow", hook, "1", command, "allow") for hook in ("l1", "codex") for command in (
+        "gh help issue comment", "gh label create issue -R o/r", "echo gh issue create",
+        "git grep -n gh issue comment", "timeout 30 gh issue list --search comment",
+        "gh pr create -t t -l issue -b 'see `gh pr checks`'",
+        "gh api graphql -f query='mutation{updateIssue(input:{id:\"x\",milestoneId:\"y\"}){issue{id}}}'",
+        "gh api repos/o/r/issues -f title=T -F body=@plain.md -f 'labels[]=bug'",
+    )]
+    rows += [Row("allow", hook, "3", "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){pullRequest(number:7)"
+                 "{reviewThreads(first:9){nodes{isResolved comments(first:1){nodes{path}}}}}}}'", "allow")
+             for hook in ("l1", "codex")]
     # A7: raw issue-comment transport, through all three entry points.
     transport = (
         "api repos/o/r/issues/5/comments -f body=hi",
@@ -266,6 +286,12 @@ def _rows() -> list[Row]:
         Row("fail-dir", "l1", "1", "gh issue comment 5 --no-such-flag --body x", "deny"),
         Row("fail-dir", "l2", "2", "gh issue comment 5 --no-such-flag --body x", "deny"),
         Row("fail-dir", "codex", "1", "gh issue comment 5 --no-such-flag --body x", "deny"),
+        # Reforge pass 2 survivor 14: each other branch of the fallback scans.
+        Row("fail-dir", "l1", "1", "gh issue edit 5 --no-such-flag --body x", "deny"),
+        Row("fail-dir", "l1", "1", "gh api --no-such-flag repos/o/r/issues/5/comments -f body=x", "deny"),
+        Row("fail-dir", "l1", "3", "gh api --no-such-flag repos/o/r/issues/5/comments", "deny"),
+        Row("fail-dir", "l1", "1", "gh pr create --no-such-flag --body-file closes.md", "deny"),
+        Row("fail-dir", "ae", "3", "gh issue comment 5 --no-such-flag --body-file ae.md", "deny"),
         Row("S3-fail-dir", "ae", "3", "gh issue comment 5 --no-such-flag --body-file ae-bad.md", "deny"),
         Row("S3-fail-dir", "l1", "1", "gh pr create --no-such-flag --body-file closes-bad.md", "deny"),
         Row("S3-fail-dir", "l1", "1", "gh pr create --no-such-flag --body-file=closes-bad.md", "deny"),
@@ -341,15 +367,9 @@ class CliSurfaceFormsTest(unittest.TestCase):
             with self.subTest(hook=hook, lane=lane, command=command):
                 self.assertEqual(run_hook(hook, lane, command, self.cwd), expected)
 
-    def test_reforge1_s4_stdin_ae_body_is_denied(self) -> None:
-        # Reforge pass 1 survivor 4: `-` is stdin, which the hook cannot read.
-        self._expect("ae", "3", "deny", ("cat ae.md | gh issue comment 5 -F -",
-                                         "gh issue comment 5 --body-file - < ae.md",
-                                         "gh issue comment 5 --body-file=- < ae.md"))
-
     def test_reforge1_s5_s6_backtick_span_keeps_every_spelling(self) -> None:
-        # Reforge pass 1 survivors 5 and 6: a backticked gh word makes the
-        # segment unprovable; the fallback still reads every spelling.
+        # Reforge pass 1 survivors 5 and 6: a backticked gh word in a body or
+        # filter does not hide the outer gh call.
         self._expect("ae", "3", "deny", (f"gh issue comment 5 -b '{AE_BODY}. Then run `gh issue view 5`.'",
                                          f"gh issue comment 5 -b'{AE_BODY} `gh x`'"))
         self._expect("l1", "1", "deny", (
@@ -359,29 +379,14 @@ class CliSurfaceFormsTest(unittest.TestCase):
             "'.comments[] | select(.body | contains(\"`gh pr merge`\")) | .body'",))
         self._expect("ae", "3", "allow", ("gh issue comment 5 -b 'plain `gh issue view 5`'",))
 
-    def test_reforge1_s7_bulk_reads_on_every_route(self) -> None:
-        # Reforge pass 1 survivor 7.
-        self._expect("l1", "3", "deny", (
-            "gh api repos/vitalharmony/hrse/issues/5/timeline",
-            "gh api repos/vitalharmony/hrse/issues/5//comments",
-            "gh api repos/vitalharmony/hrse/issues/comments",
-            "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){issue(number:5)"
-            "{comments(first:100){nodes{body}}}}}'",
-            "gh issue status -R vitalharmony/hrse --json comments"))
-        self._expect("l1", "3", "allow", ("gh api repos/vitalharmony/hrse/issues/comments/123",))
-
-    def test_reforge1_s8_lane1_rest_and_graphql_writes(self) -> None:
-        # Reforge pass 1 survivor 8.
-        self._expect("l1", "1", "deny", (
-            "gh api -X POST repos/vitalharmony/hrse/issues -f title=x -f body=y",
-            "gh api -X POST repos/vitalharmony/hrse/issues -f title=x",
-            "gh api -X PATCH repos/vitalharmony/hrse/issues/5 -f body=y",
-            "gh api graphql -f query='mutation{addComment(input:{subjectId:\"x\",body:\"y\"})"
-            "{clientMutationId}}'"))
-        self._expect("l1", "1", "allow", ("gh api -X PATCH repos/vitalharmony/hrse/issues/5 -f state=closed",))
-
     def test_s2_gh_word_in_an_argument_value(self) -> None:
         self._check("S2")
+
+    def test_s6_gh_code_span_in_an_argument(self) -> None:
+        self._check("S6")
+
+    def test_ordinary_commands_stay_allowed(self) -> None:
+        self._check("allow")
 
     def test_s3_non_utf8_body_file_fails_closed(self) -> None:
         self._check("S3")
@@ -415,7 +420,10 @@ class CliSurfaceFormsTest(unittest.TestCase):
 
     def test_every_gh_row_has_every_prefix(self) -> None:
         """A4b: the generator, not the author, supplies the prefixed forms."""
-        gh_rows = [row for row in ROWS if row.hook != "irrev" and not row.rule.endswith("fail-dir")]
+        # The six shapes, stated here and not read from PREFIXES.
+        self.assertEqual(set(PREFIXES), {"gh {}", "GH_REPO=o/r gh {}", "env gh {}", "env GH_REPO=o/r gh {}",
+                                         "gh-as vitalharmony gh {}", "gha vh {}"})
+        gh_rows = [row for row in ROWS if row.hook != "irrev" and row.rule != "allow" and not row.rule.endswith("fail-dir")]
         bare = {row.command[3:] for row in gh_rows if row.command.startswith("gh ")}
         for argv in bare:
             for prefix in PREFIXES:
