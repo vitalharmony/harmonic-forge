@@ -536,6 +536,27 @@ class RawTriggerAskTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(shell_parse.raw_trigger_ask(command, _SITE1, "why"), "why")
 
+    def test_a_backslash_newline_bash_does_not_continue_cannot_glue_gh(self):
+        # Reforge pass 1 survivor 1: bash runs gh on line 2 of each.
+        for command in ("echo x\\\\\ngh issue close 5 -R o/r --comment $'won\\'t'",
+                        ": # note\\\ngh pr merge 7 -R o/r\necho \"x"):
+            with self.subTest(command=command):
+                self.assertEqual(shell_parse.raw_trigger_ask(command, _SITE1, "why"), "why")
+
+    def test_ansi_c_and_locale_quoting_cannot_split_gh(self):
+        # Reforge pass 1 survivor 2: `$'...'`/`$"..."` quoting, not RR1's expansion.
+        for command in ("g$'h' issue close 5 -R o/r\necho \"x",
+                        "g$''h issue close 5 -R o/r\necho \"x",
+                        'g$"h" pr merge 7 -R o/r\necho "x',
+                        "g$'h' api -X PATCH repos/o/r/issues/5 -f state=closed\necho \"x"):
+            with self.subTest(command=command):
+                self.assertEqual(shell_parse.raw_trigger_ask(command, _SITE1, "why"), "why")
+
+    def test_deleting_dollar_does_not_trigger_on_a_non_gh_word(self):
+        for command in ('echo $ghost "x', 'python3 tools/gh/x.py "x', 'ghq get x "y'):
+            with self.subTest(command=command):
+                self.assertIsNone(shell_parse.raw_trigger_ask(command, _SITE1, "why"))
+
 
 if __name__ == "__main__":
     unittest.main()

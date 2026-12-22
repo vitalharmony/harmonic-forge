@@ -28,7 +28,7 @@ Anything else (prose around the command, tool output, a file) changes nothing.
   merge) and every command one of four close or irreversible-op hooks asks
   about because it could not read it (harmonic-forge#2016), and queues it, so
   the turn continues. Such a command is queued once per asking hook,
-  up to three lines, each naming its `gate`.
+  up to four lines, each naming its `gate`.
 - The approval prompt truncates a long command on the iOS app and in the
   VS Code extension; the drained archive (`drained-<UTC ts>.jsonl`) holds every
   queued command complete, byte for byte, and is the record to read before

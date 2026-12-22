@@ -142,6 +142,16 @@ class RegisteredHooksCase(unittest.TestCase):
                 self.assertEqual({entry["gate"] for entry in new}, gates)
                 self.assertTrue(all(entry["command"] == command for entry in new))
 
+    def test_both_triggers_queue_four_lines(self) -> None:
+        """Reforge pass 1 survivor 6: the gh trigger and the git clean trigger in
+        one command queue one line at each of the four asking hooks."""
+        self.afk_on()
+        command = 'gh issue close 5 -R o/r; git clean -fdx; echo "x'
+        decisions = [_decision(self.run_hook(name, command)) for name in _order()]
+        self.assertEqual(_compose(decisions), "deny")
+        self.assertEqual({entry["gate"] for entry in self.queued()}, set(SITES))
+        self.assertEqual(len(self.queued()), 4)
+
     def test_nested_bash_c_payload_asks(self) -> None:
         self.assertEqual(_decision(self.run_hook("block_missing_preclose_inspection", N)), "ask")
 
@@ -175,6 +185,14 @@ class LiteralGhSpellingTests(RegisteredHooksCase):
             command = f'{spelling} issue close 5 -R o/r\necho "x'
             for name in TRIGGERS:
                 with self.subTest(spelling=spelling, hook=name):
+                    self.assertEqual(_decision(self.run_hook(name, command)), "ask")
+
+    def test_the_account_wrappers_ask_at_every_gh_site(self) -> None:
+        # Reforge pass 1 survivor 4: no test spelled `gha` or `gh-as`.
+        for command in ('gha vh issue close 5 -R o/r\necho "x',
+                        'gh-as vitalharmony issue close 5 -R o/r\necho "x'):
+            for name in TRIGGERS:
+                with self.subTest(command=command, hook=name):
                     self.assertEqual(_decision(self.run_hook(name, command)), "ask")
 
     def test_a_gh_path_segment_or_gh_prefixed_word_stays_silent(self) -> None:

@@ -1649,6 +1649,15 @@ class UnreadableCommandTests(unittest.TestCase):
                 self.assertEqual(_decision(out), "ask")
                 self.assertEqual(_reason(out), hook.UNREADABLE_ASK)
 
+    def test_a_denied_readable_target_beats_an_unreadable_payload(self) -> None:
+        """Reforge pass 1 survivor 3: deny comes first. A readable close whose
+        target is denied stays denied, never downgraded to an ask by the
+        unreadable `bash -c` payload after it."""
+        command = "gh issue close 5 -R o/r; bash -c 'echo \"x'"
+        with mock.patch.object(hook, "decide_targets",
+                               return_value=("DENY: TE issue lacks preclose-inspected", "o/r#5")):
+            self.assertEqual(_decision(_unreadable_main(command)), "deny")
+
 
 if __name__ == "__main__":
     unittest.main()

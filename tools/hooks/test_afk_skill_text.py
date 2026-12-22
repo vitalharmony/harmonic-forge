@@ -39,15 +39,22 @@ class SkillText(unittest.TestCase):
         # harmonic-forge#2016, operator Q34: the drained archive is the complete-command record.
         text = (ROOT / "skills" / "afk" / "SKILL.md").read_text(encoding="utf-8")
         section = text.split("## What afk does while it is on", 1)[1].split("\n## ", 1)[0]
-        flat = " ".join(section.split())
-        # The statements themselves, not their words, so contradictory text fails.
-        for statement in (
-                "queued once per asking hook, up to three lines, each naming its `gate`",
+        # Whole bullets, compared exactly, so a negation or any other text added
+        # inside a statement fails (reforge pass 1 survivor 5); a substring check
+        # passed "it is not true that the drained archive ...".
+        bullets = {" ".join(part.split()) for part in ("\n" + section).split("\n- ")[1:]}
+        for bullet in (
+                "`tools/hooks/afk_defer.py` denies every command `batch_auth.decide()` would "
+                "ask about (issue close in any form, a GraphQL mutation, an unauthorized merge) "
+                "and every command one of four close or irreversible-op hooks asks about because "
+                "it could not read it (harmonic-forge#2016), and queues it, so the turn continues. "
+                "Such a command is queued once per asking hook, up to four lines, each naming "
+                "its `gate`.",
                 "The approval prompt truncates a long command on the iOS app and in the "
-                "VS Code extension",
-                "the drained archive (`drained-<UTC ts>.jsonl`) holds every queued command "
-                "complete, byte for byte, and is the record to read before approving a re-run"):
-            self.assertIn(statement, flat)
+                "VS Code extension; the drained archive (`drained-<UTC ts>.jsonl`) holds every "
+                "queued command complete, byte for byte, and is the record to read before "
+                "approving a re-run (harmonic-forge#2016, operator Q34)."):
+            self.assertIn(bullet, bullets)
 
     def test_toggle_skills_reply_with_the_state_only(self):
         # harmonic-forge#1347: the reply names the hook's state, never what the skill does not do.

@@ -139,7 +139,14 @@ def strict_segments(command: str) -> list[list[str]]:
 
 #: A backslash-newline (line continuation) goes whole, so a trigger that stops
 #: at a newline still reads across a continuation.
-_QUOTING = re.compile(r"\\\n|[\"'\\]")
+#: `$` goes too, so the `$` that opens `$'...'` or `$"..."` quoting cannot split
+#: the word (`g$'h'`, reforge pass 1 survivor 2); deleting it elsewhere only
+#: joins text, which errs toward asking.
+_QUOTING = re.compile(r"\\\n|[\"'\\$]")
+
+
+def _newline_kept(match: "re.Match[str]") -> str:
+    return "\n" if match.group() == "\\\n" else ""
 
 
 def raw_trigger_ask(command: str, trigger: "re.Pattern[str]", reason: str) -> str | None:
@@ -151,7 +158,13 @@ def raw_trigger_ask(command: str, trigger: "re.Pattern[str]", reason: str) -> st
     unreadable command errs toward asking."""
     if not isinstance(command, str):
         return None
-    return reason if trigger.search(_QUOTING.sub("", command)) else None
+    # Two views, and either one triggers (reforge pass 1 survivor 1). Deleting a
+    # backslash-newline reads a real continuation (`g\<NL>h`). Keeping it as a
+    # newline reads the cases where bash does not continue: a backslash that is
+    # itself escaped (`x\\<NL>gh`) or sits in a comment (`# note\<NL>gh`), which
+    # deletion would glue onto the next word.
+    views = (_QUOTING.sub("", command), _QUOTING.sub(_newline_kept, command))
+    return reason if any(trigger.search(view) for view in views) else None
 
 
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
