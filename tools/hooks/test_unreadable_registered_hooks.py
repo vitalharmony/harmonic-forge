@@ -155,6 +155,14 @@ class RegisteredHooksCase(unittest.TestCase):
     def test_nested_bash_c_payload_asks(self) -> None:
         self.assertEqual(_decision(self.run_hook("block_missing_preclose_inspection", N)), "ask")
 
+    def test_a_denied_readable_target_beats_an_unreadable_payload(self) -> None:
+        """Reforge pass 1 survivor 3: deny comes first. A readable merge that is
+        denied before any gh read (it names no PR) stays denied, never downgraded
+        to an ask by the unreadable `bash -c` payload after it. Run here, not in
+        the hook's own module, whose inputs the main-differential corpus records."""
+        command = "gh pr merge; bash -c 'echo \"x'"
+        self.assertEqual(_decision(self.run_hook("block_missing_preclose_inspection", command)), "deny")
+
     def test_repo_flag_between_group_and_verb_asks(self) -> None:
         """Preclose pass 1 survivor 1: gh's persistent `-R`/`--repo` may sit
         between the group and its verb; the trigger still reads the close."""
