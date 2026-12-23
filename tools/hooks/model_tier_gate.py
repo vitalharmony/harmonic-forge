@@ -745,8 +745,21 @@ def bash_command_writes_files(command: str) -> bool:
     return False
 
 
+def _is_codex(payload: dict) -> bool:
+    """True when the payload came from Codex: it carries a `model` that is not a Claude id.
+
+    Claude Code sends `model` on every tool call too (seen on 2.1.353 and 2.1.356), so
+    the field alone names neither harness (harmonic-forge#2095). Any other value, a
+    non-string included, stays on the Codex reading, which fails closed on `deep`.
+    """
+    if "model" not in payload:
+        return False
+    model = payload["model"]
+    return not (isinstance(model, str) and model.casefold().startswith("claude-"))
+
+
 def required_tier_met(payload: dict, high_required: bool) -> bool:
-    if "model" in payload:  # Codex: model is a direct field
+    if _is_codex(payload):  # Codex: its own model id is the only signal
         model = payload["model"]
         is_high = _codex_is_high(model)
     elif payload.get("agent_id"):
@@ -758,7 +771,7 @@ def required_tier_met(payload: dict, high_required: bool) -> bool:
         if model is None:
             return not high_required
         is_high = claude_model_is_high(model)
-    else:  # Claude Code: no model on the payload (harmonic-forge#656 AC4)
+    else:  # Claude Code: the transcript names the model that ran (harmonic-forge#656 AC4)
         model = session_model.current_model(
             payload.get("transcript_path", ""), payload.get("cwd") or "",
             payload.get("session_id"),
@@ -864,7 +877,7 @@ def _main() -> None:
         # override.
         if required_tier_met(payload, high_required=True):
             _allow()
-        high_hint = _codex_switch_hint() if "model" in payload else "`/model opus`"
+        high_hint = _codex_switch_hint() if _is_codex(payload) else "`/model opus`"
         _deny(
             f"Tier lookup failed for issue #{lookup_failed_issue}; refusing a "
             f"code write rather than risking a deep issue on the wrong "
@@ -876,10 +889,10 @@ def _main() -> None:
     if required_tier_met(payload, high_required=True):
         _allow()
 
-    switch_to = _codex_switch_hint() if "model" in payload else "`/model opus`"
+    switch_to = _codex_switch_hint() if _is_codex(payload) else "`/model opus`"
     # harmonic-forge#1250: the call still denies. A Lane 2 session whose launcher loaded the
     # mod is raised for the next request, so a retry is all it takes.
-    raised = ("model" not in payload and route_floor_marker.eligible(os.environ)
+    raised = (not _is_codex(payload) and route_floor_marker.eligible(os.environ)
               and route_floor_marker.write(payload.get("session_id")))
     source = (f"Issue #{escalating_issue}'s route (gate {escalating_gate}) sets Tier floor "
               f"'{escalating_tier}'" if escalating_gate is not None

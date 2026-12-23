@@ -1441,13 +1441,13 @@ class RouteFloorRaiseAtTheGate(unittest.TestCase):
         self.home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
 
-    def _deny(self, env, tier="deep", model="claude-sonnet-5", codex=False):
+    def _deny(self, env, tier="deep", model="claude-sonnet-5", model_field=False):
         transcript = Path(self.home) / "transcript.jsonl"
         transcript.write_text(json.dumps({"message": {"model": model}}) + "\n")
         payload = {"tool_name": "Bash", "cwd": "/tmp/harmonic-forge-1250-impl", "session_id": self.SID,
                    "transcript_path": str(transcript),
                    "tool_input": {"command": "cat > f.py <<'EOF'\ncode\nEOF\n"}}
-        if codex:
+        if model_field:
             payload["model"] = model
         full = {k: v for k, v in os.environ.items() if k not in ("LANE", "LANE_MODEL", "LANE_ROUTE_MOD")}
         full.update(env, HOME=self.home)
@@ -1527,9 +1527,55 @@ class RouteFloorRaiseAtTheGate(unittest.TestCase):
         self.assertFalse(marked)
 
     def test_a_codex_payload_is_never_raised(self):
-        out, marked = self._deny(self.ELIGIBLE, model="gpt-5", codex=True)
+        out, marked = self._deny(self.ELIGIBLE, model="gpt-5", model_field=True)
         self.assertIn('"permissionDecision": "deny"', out)
         self.assertFalse(marked)
+
+    def _claude_payload(self, transcript_model, payload_model):
+        transcript = Path(self.home) / "transcript.jsonl"
+        transcript.write_text(json.dumps({"message": {"model": transcript_model}}) + "\n")
+        return {"model": payload_model, "transcript_path": str(transcript),
+                "session_id": self.SID, "cwd": "/cwd"}
+
+    def test_a_claude_payload_with_a_model_field_is_not_codex(self):
+        """Claude Code 2.1.353 and later send `model` on every tool call (harmonic-forge#2095)."""
+        for model, met in (("claude-opus-5-6", True), ("claude-fable-5-2", True),
+                           ("claude-sonnet-5-6", False), ("claude-haiku-5-5", False)):
+            with self.subTest(model=model):
+                self.assertEqual(m.required_tier_met(self._claude_payload(model, model), True), met)
+
+    def test_a_claude_payload_is_judged_by_the_transcript(self):
+        """The route mod raises a request; the transcript records the model that ran."""
+        self.assertTrue(m.required_tier_met(
+            self._claude_payload("claude-opus-5-6", "claude-sonnet-5-6"), True))
+        self.assertFalse(m.required_tier_met(
+            self._claude_payload("claude-sonnet-5-6", "claude-opus-5-6"), True))
+
+    def test_a_subagent_payload_with_a_model_field_reads_its_own_transcript(self):
+        for sub_model, met in (("claude-opus-5-6", True), ("claude-sonnet-5-6", False), (None, False)):
+            with self.subTest(sub=sub_model):
+                payload = self._subagent("claude-opus-5-6", sub_model)
+                payload["model"] = "claude-opus-5-6"
+                self.assertEqual(m.required_tier_met(payload, True), met)
+                shutil.rmtree(Path(self.home) / self.SID, ignore_errors=True)
+
+    def test_a_claude_payload_with_a_model_field_is_raised_and_named_as_claude(self):
+        out, marked = self._deny(self.ELIGIBLE, model="claude-sonnet-5-6", model_field=True)
+        self.assertIn('"permissionDecision": "deny"', out)
+        self.assertTrue(marked)
+        self.assertIn("/model opus", out)
+        self.assertNotIn("Codex", out)
+
+    def test_a_failed_lookup_names_the_claude_switch(self):
+        out, _ = self._deny(self.ELIGIBLE, tier=m.LOOKUP_FAILED, model="claude-sonnet-5-6", model_field=True)
+        self.assertIn("Tier lookup failed", out)
+        self.assertIn("/model opus", out)
+
+    def test_a_model_that_only_contains_a_claude_name_stays_codex(self):
+        for model in ("gpt-6-claude-opus", "opus", "xclaude-opus-5", "", None, 42, ["claude-opus-5"]):
+            with self.subTest(model=model):
+                self.assertFalse(m.required_tier_met(
+                    self._claude_payload("claude-opus-5-6", model), True))
 
     def test_a_high_model_writes_nothing(self):
         out, marked = self._deny(self.ELIGIBLE, model="claude-opus-5-5")
