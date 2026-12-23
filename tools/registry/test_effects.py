@@ -407,6 +407,11 @@ class TestSchema(unittest.TestCase):
         self.refuses(self.PRECHECK + "binds = []\n" + self.GATE.replace('add = ["--check"]', "add = []"),
                      "strip or an add token")
 
+    def test_precheck_form_exclude_must_be_option_tokens(self):
+        """harmonic-forge#1880."""
+        bad = self.GATE.replace('add = ["--check"]', 'add = ["--check"], exclude = ["force"]')
+        self.refuses(self.PRECHECK + "binds = []\n" + bad, "precheck_form.exclude")
+
     def test_bind_args_must_cover_every_bind(self):
         self.refuses(self.PRECHECK + 'binds = ["head_sha", "args"]\nbinds_cite = "tools/gh/t.py:1"\n'
                      + self.GATE, r"names no input for \['head_sha'\]")
