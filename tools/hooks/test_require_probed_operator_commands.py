@@ -1302,6 +1302,40 @@ class ForceNeedsProbe(DirectiveStores):
                 self.assertEqual(
                     self.run_turn(text, {"output": probe_line(1166, "plain")}), ("allow", ""))
 
+    def loose_forms(self, line: str):
+        """harmonic-forge#1449: a FORCE line outside both block kinds."""
+        return {"bare": f"Type this:\n\n{line}\n",
+                "fence": f"Type this:\n\n```\n{line}\n```\n",
+                "span": f"Type `{line}` next.\n"}
+
+    def test_no_probe_is_refused_outside_the_blocks(self):
+        for kind, text in self.loose_forms("FORCE F1166: both passes clean").items():
+            with self.subTest(kind=kind):
+                verdict, reason = self.run_turn(text)
+                self.assertEqual(verdict, "block")
+                self.assertIn("vitalharmony/harmonic-forge --issue 1166", reason)
+
+    def test_a_matching_probe_allows_outside_the_blocks(self):
+        for kind, text in self.loose_forms("FORCE F1166: both passes clean").items():
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    self.run_turn(text, {"output": probe_line(1166, "plain")}), ("allow", ""))
+
+    def test_a_placeholder_reason_is_an_example_only_outside_the_blocks(self):
+        line = "FORCE F1166: <reason>"
+        for kind, text in self.loose_forms(line).items():
+            with self.subTest(kind=kind):
+                self.assertEqual(self.run_turn(text), ("allow", ""))
+        for kind, text in self.forms(line).items():
+            with self.subTest(kind=kind):
+                self.assertEqual(self.run_turn(text)[0], "block")
+
+    def test_an_indented_line_or_a_mode_with_no_probe_is_allowed_outside_the_blocks(self):
+        for text in ("Type this:\n\n  FORCE F1166: both passes clean\n",
+                     *self.loose_forms(f"FORCE F1166 route {self.SHA}: merge it").values()):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_turn(text), ("allow", ""))
+
     def test_a_probe_that_does_not_match_is_refused(self):
         text = with_actions(directive("FORCE F1166: both passes clean"))
         for name, call in {
