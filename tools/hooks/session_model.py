@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The Claude Code session's CURRENT model, shared by the tier hooks.
 
-harmonic-forge#656. Claude Code hook payloads carry no model field except on
-`SessionStart`, so every hook that needs "which model is this session on"
-has to reconstruct it. Before this module, `model_tier_gate.py` read only the
+harmonic-forge#656. Tool-call payloads also carry `model` (seen on 2.1.353
+and later), but these readers use the transcript because it records the model
+that ran, so every hook that needs "which model is this session on" has to
+reconstruct it. Before this module, `model_tier_gate.py` read only the
 newest assistant `message.model`, which lags a `/model` switch by one turn:
 an operator who runs `/model opus` and immediately resends a trigger would
 still be read as Sonnet. The trigger check (`tier_model_trigger_check.py`),

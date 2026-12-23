@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """SessionStart hook: record the session's launch model (harmonic-forge#656 AC4).
 
-`SessionStart` is the one Claude Code hook whose payload carries `model`.
+`SessionStart` is the first Claude Code hook whose payload carries `model`,
+before any transcript entry names one.
 A fresh session has no model-bearing transcript entry yet, so without this a
 lane launched with `--model opus` would resolve through settings (`sonnet`)
 and be blocked on its first `deep` trigger. Writes the payload `model` to
