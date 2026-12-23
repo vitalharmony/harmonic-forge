@@ -237,15 +237,40 @@ class CheckPreflightTest(_Fixture):
         self.assertFalse((self.tmp / "receipts").exists())
 
     def test_check_names_every_failed_precondition(self):
-        """harmonic-forge#1452 AC3; the exit code stays the first refusal's."""
+        """harmonic-forge#1452 AC3; the exit code stays the first refusal's (the
+        root's 4, not the label read's 1)."""
         with mock.patch.object(lane1_rebase, "newest_lane_marker", return_value="l1.rework"), \
-                mock.patch.object(lane1_rebase, "issue_labels", return_value={"tooling-exception"}), \
-                mock.patch.object(lane1_rebase, "lane3_open_on", return_value="/gate"), \
+                mock.patch.object(lane1_rebase, "issue_labels", side_effect=lane1_rebase.Exit(1, "labels unread")), \
+                mock.patch.object(lane1_rebase, "lane3_open_on", side_effect=lane1_rebase.Exit(1, "gates unread")), \
                 mock.patch.object(lane1_rebase, "worktrees_root", side_effect=lane1_rebase.Exit(4, "root unset")):
             code, out = self.check()
         self.assertEqual(code, 4)
-        for part in ("root unset", "newest lane marker", "is tooling-exception", "gate is open"):
+        for part in ("root unset", "newest lane marker", "labels unread", "gates unread"):
             self.assertIn(part, out)
+
+    def test_an_unresolved_branch_does_not_hide_the_other_preconditions(self):
+        out = io.StringIO()
+        with mock.patch.object(lane1_rebase, "newest_lane_marker", return_value="l1.rework"), \
+                mock.patch.object(lane1_rebase, "issue_labels", return_value={"tooling-exception"}), \
+                mock.patch.object(lane1_rebase, "worktrees_root", side_effect=lane1_rebase.Exit(4, "root unset")), \
+                contextlib.redirect_stdout(out):
+            code = lane1_rebase.main(["--check", str(self.repo), str(ISSUE), f"feat/{ISSUE}-mistyped"])
+        self.assertEqual(code, 1)  # the unresolved ref's own code
+        for part in ("did not resolve", "root unset", "newest lane marker", "is tooling-exception"):
+            self.assertIn(part, out.getvalue())
+        self.assertFalse((self.tmp / "receipts").exists())
+
+    def test_every_open_gate_on_the_head_is_named(self):
+        found = []
+        for name in ("gate-a", "gate-b"):
+            sh(self.repo, "worktree", "add", "-q", "--detach", str(self.tmp / name), self.branch_sha)
+            git_dir = Path(sh(self.tmp / name, "rev-parse", "--absolute-git-dir"))
+            (git_dir / "LANE3_ACTIVE").write_text("1\n")
+            found.append(str(self.tmp / name))
+        code, out = self.check()
+        self.assertEqual(code, 4)
+        for path in found:
+            self.assertIn(path, out)
 
 
 class Lane1RebaseTest(_Fixture):

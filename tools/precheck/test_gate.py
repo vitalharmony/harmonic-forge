@@ -1134,6 +1134,52 @@ class RewriteToPrecheck(GateCase):
                 self.assertFalse(R.classify(call.tool, call.argv)[1], text)
                 self.assertNotIn("--mark-active", text)
 
+    def test_every_precheck_mode_in_the_registry_is_covered(self) -> None:
+        # AC2, from the registry's own examples, so a new mode cannot be missed.
+        refused, rewritten = [], []
+        for tool in R.registry()["tools"]:
+            for mode in R.precheck_tool(tool["path"])["modes"] if R.precheck_tool(tool["path"]) else ():
+                if not mode.get("precheck_form"):
+                    continue
+                program = tool["path"] if not tool["path"].endswith(".py") else f"python3 {tool['path']}"
+                argv = mode["examples"]["match"][0]
+                command = f"{program} {shlex.join(argv)}"
+                with self.subTest(command=command):
+                    (call,), _others, _ok = gate._calls_in(command)
+                    text = gate.rewrite_for(command, call, mode)
+                    if not mode["receipt_writer"]:
+                        self.assertIsNone(text)
+                        refused.append(mode["name"])
+                        continue
+                    (again,), _others, ok = gate._calls_in(text)
+                    self.assertTrue(ok)
+                    self.assertFalse(R.classify(again.tool, again.argv)[1], text)
+                    rewritten.append(mode["name"])
+        self.assertEqual(refused, ["record --operator-ruling"])
+        self.assertGreaterEqual(len(rewritten), 8)
+
+    def test_a_mode_whose_precheck_writes_no_receipt_is_refused(self) -> None:
+        # Q46: only a FORCE line releases it, so a rewrite would repeat forever.
+        self.assert_refused("python3 tools/gh/sticky_receipt.py record --operator-ruling --repo o/r "
+                            "--issue 5 --through 9 --verdict PATCH --comment-url u")
+
+    def test_a_mise_named_by_path_is_refused(self) -> None:
+        tail = "mise run kill-check -- run --repo vitalharmony/harmonic-forge --issue 1291 --checks checks.json"
+        self.assertIn("updatedInput", self.hook(tail))
+        for program in ("/usr/bin/", "./"):
+            with self.subTest(program=program):
+                self.assert_refused(program + tail)
+
+    def test_a_fault_logging_the_rewrite_refuses(self) -> None:
+        real = gate.log
+
+        def log(outcome, **kwargs):
+            if outcome == "rewritten-precheck":
+                raise RuntimeError("boom")
+            return real(outcome, **kwargs)
+        with mock.patch.object(gate, "log", side_effect=log):
+            self.assert_refused(FORCE_CMD)
+
     def test_the_rewritten_command_is_allowed_once_as_the_precheck(self) -> None:
         text = self.hook(FORCE_CMD)["updatedInput"]["command"]
         self.assertIsNone(self.hook(text))

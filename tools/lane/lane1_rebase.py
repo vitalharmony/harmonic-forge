@@ -380,17 +380,18 @@ def worktrees(repo_dir: str) -> list[dict[str, str]]:
     return entries
 
 
-def lane3_open_on(repo_dir: str, sha: str) -> str | None:
-    """A worktree whose HEAD is `sha` and which carries `lane3-begin`'s
-    `LANE3_ACTIVE` marker, or None."""
+def lane3_open_on(repo_dir: str, sha: str) -> list[str]:
+    """Every worktree whose HEAD is `sha` and which carries `lane3-begin`'s
+    `LANE3_ACTIVE` marker."""
+    found = []
     for entry in worktrees(repo_dir):
         path = entry.get("worktree")
         if entry.get("HEAD") != sha or not path or not Path(path).is_dir():
             continue
         git_dir = git(path, "rev-parse", "--absolute-git-dir", check=False).stdout.strip()
         if git_dir and (Path(git_dir) / "LANE3_ACTIVE").exists():
-            return path
-    return None
+            found.append(path)
+    return found
 
 
 def _same_sha(a: str | None, b: str | None) -> bool:
@@ -472,8 +473,10 @@ def _every_exit(*steps) -> list:
     return results
 
 
-def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str | None:
-    """Return the Lane 3 PASS Head-SHA, or None on an `ADMITTED` path."""
+def check_preconditions(repo_dir: str, issue: int, branch: str, old: str | None) -> str | None:
+    """Return the Lane 3 PASS Head-SHA, or None on an `ADMITTED` path. `old` is
+    None only from `check`, which has then already refused on the unresolved
+    branch: the two comparisons that read it are skipped."""
     # preclose F1018-2: the checks below read #issue, so the branch pushed
     # must be #issue's own (`feat|fix/<issue>-...`), never another issue's.
     if not re.match(rf"(?:feat|fix)/{issue}-", branch):
@@ -488,20 +491,22 @@ def _check_label(repo_dir: str, issue: int) -> None:
         raise Exit(4, f"#{issue} is tooling-exception; Lane 2 branches only")
 
 
-def _check_open_gate(repo_dir: str, old: str) -> None:
-    gate = lane3_open_on(repo_dir, old)
-    if gate:
-        raise Exit(4, f"a Lane 3 gate is open on {old[:12]} in {gate}")
+def _check_open_gate(repo_dir: str, old: str | None) -> None:
+    if old is None:
+        return
+    gates = lane3_open_on(repo_dir, old)
+    if gates:
+        raise Exit(4, f"a Lane 3 gate is open on {old[:12]} in {', '.join(gates)}")
 
 
-def _check_marker(repo_dir: str, issue: int, old: str) -> str | None:
+def _check_marker(repo_dir: str, issue: int, old: str | None) -> str | None:
     hidden: list = []
     newest_report: dict = {}
     marker = newest_lane_marker(repo_dir, issue, hidden, newest_report)
     passed = None
     if marker and marker.startswith("l3.pass:"):
         passed = marker.split(":", 1)[1]
-        if not _pass_covers(repo_dir, issue, old, passed):
+        if old is not None and not _pass_covers(repo_dir, issue, old, passed):
             raise Exit(4, f"the Lane 3 PASS on #{issue} names {passed[:12] or 'no SHA'}, "
                           f"not the branch head {old[:12]}")
     elif marker not in ADMITTED and hidden:
@@ -1018,13 +1023,17 @@ def check(repo_dir: str, issue: int, branch: str) -> tuple[int, list[str]]:
     """harmonic-forge#1215 AC1: the read-only preflight. No fetch, lock or prune."""
     old = remote_sha(repo_dir, f"refs/heads/{branch}")
     main = remote_sha(repo_dir, "refs/heads/main")
-    if not old or not main:
-        return 1, [f"origin/{branch} or origin/main did not resolve via ls-remote"]
+
+    def refs() -> None:
+        if not old or not main:
+            raise Exit(1, f"origin/{branch} or origin/main did not resolve via ls-remote")
+
     try:
         # harmonic-forge#1529: refuse on an unset root here exactly as run() would
-        _every_exit(worktrees_root, lambda: check_preconditions(repo_dir, issue, branch, old))
+        _every_exit(refs, worktrees_root, lambda: check_preconditions(repo_dir, issue, branch, old))
     except Exit as exc:
         return exc.code, [f"precondition: {exc.message}"]
+    assert old and main  # refs() refused otherwise
     lines = [f"would-rebase {old[:12]} onto {main[:12]}"]
     have = all(git(repo_dir, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
                for sha in (old, main))

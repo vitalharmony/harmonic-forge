@@ -127,12 +127,12 @@ mise_tasks = [{task = "lane3-begin", prefix = ["--mark-active"]}]
   receipt_writer = true
   backstop = "tools/gh/check_lane3_ready.py"
   prefix = true
-  cite = ["tools/gh/check_lane3_ready.py:518-519", "tools/gh/check_lane3_ready.py:556-557"]
+  cite = ["tools/gh/check_lane3_ready.py:519-520", "tools/gh/check_lane3_ready.py:559-560"]
   [[tool.mode]]
   name = "default"
   match = []
   class = "read"
-  cite = ["tools/gh/check_lane3_ready.py:517-578"]
+  cite = ["tools/gh/check_lane3_ready.py:518-582"]
 
 [[tool]]
 path = "tools/gh/fetch_lane1_context.py"
@@ -320,7 +320,7 @@ mise_tasks = [{task = "kill-check", prefix = []}]
   match = ["run", "--validate"]
   class = "local-write"
   note = "preflight receipt (rule step 3)"
-  cite = ["tools/gh/kill_check.py:510", "tools/gh/kill_check.py:361"]
+  cite = ["tools/gh/kill_check.py:534", "tools/gh/kill_check.py:385"]
   [[tool.mode]]
   name = "run"
   match = ["run"]
@@ -336,25 +336,25 @@ mise_tasks = [{task = "kill-check", prefix = []}]
   receipt_writer = true
   backstop = "tools/gh/kill_check.py"
   prefix = true
-  cite = ["tools/gh/kill_check.py:370", "tools/gh/kill_check.py:378"]
+  cite = ["tools/gh/kill_check.py:394", "tools/gh/kill_check.py:402"]
   validates = [
-    {class = "receipt", cite = "tools/gh/kill_check.py:361"},
-    {class = "receipt", cite = "tools/gh/kill_check.py:370"},
+    {class = "receipt", cite = "tools/gh/kill_check.py:385"},
+    {class = "receipt", cite = "tools/gh/kill_check.py:394"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:287-296"},
-    {class = "freshness", cite = "tools/gh/kill_check.py:370"},
+    {class = "freshness", cite = "tools/gh/kill_check.py:394"},
   ]
   [[tool.mode]]
   name = "waive"
   match = ["waive"]
   class = "shared-state"
   gap = "writes a waived kill-check receipt"
-  cite = ["tools/gh/kill_check.py:473"]
+  cite = ["tools/gh/kill_check.py:497"]
   [[tool.mode]]
   name = "probe"
   match = ["probe"]
   class = "local-write"
   note = "scratch copies only; writes no receipt (harmonic-forge#1737)"
-  cite = ["tools/gh/kill_check.py:448", "tools/gh/kill_check.py:509"]
+  cite = ["tools/gh/kill_check.py:472", "tools/gh/kill_check.py:533"]
 
 [[tool]]
 path = "tools/gh/l1_post.py"
@@ -449,7 +449,7 @@ mise_tasks = [{task = "post-comment", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "runs every pre-POST refusal, posts nothing, writes its preflight receipt (harmonic-forge#1905)"
-  cite = ["tools/gh/post_comment.py:155", "tools/gh/post_comment.py:190-193"]
+  cite = ["tools/gh/post_comment.py:167", "tools/gh/post_comment.py:209-212"]
   [[tool.mode]]
   name = "post"
   match = []
@@ -457,16 +457,16 @@ mise_tasks = [{task = "post-comment", prefix = []}]
   precheck = "--dry-run"
   examples = {match = [["--repo", "o/r", "--issue", "1", "--file", "f.md"], ["--issue", "1", "--file", "f.md"]], precheck = [["--issue", "1", "--file", "f.md", "--dry-run"]], not_match = [["--help"]]}
   binds = ["body_content", "args"]
-  binds_cite = "tools/gh/post_comment.py:188-195"
+  binds_cite = "tools/gh/post_comment.py:207-214"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {body_content = ["--file"]}
   receipt_writer = true
   backstop = "tools/gh/post_comment.py"
   prefix = true
-  cite = ["tools/gh/post_comment.py:56", "tools/gh/post_comment.py:195"]
+  cite = ["tools/gh/post_comment.py:56", "tools/gh/post_comment.py:214"]
   validates = [
-    {class = "receipt", cite = "tools/gh/post_comment.py:195"},
-    {class = "policy", cite = "tools/gh/post_comment.py:172"},
+    {class = "receipt", cite = "tools/gh/post_comment.py:214"},
+    {class = "policy", cite = "tools/gh/post_comment.py:186"},
   ]
   provenance = {body = ["--file", "--body"]}
 
@@ -966,7 +966,7 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   match = ["--check"]
   class = "local-write"
   note = "preflight receipt (rule step 3); ls-remote, no fetch"
-  cite = ["tools/lane/lane1_rebase.py:900", "tools/lane/lane1_rebase.py:910"]
+  cite = ["tools/lane/lane1_rebase.py:905", "tools/lane/lane1_rebase.py:915"]
   [[tool.mode]]
   name = "run"
   match = []
@@ -974,7 +974,7 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   precheck = "--check"
   examples = {match = [["repo", "1", "branch"], ["repo", "1", "branch", "--check"]], precheck = [["--check", "repo", "1", "branch"]], not_match = [["--help"]]}
   binds = ["origin_branch_sha", "origin_main_sha", "args"]
-  binds_cite = "tools/lane/lane1_rebase.py:834-836"
+  binds_cite = "tools/lane/lane1_rebase.py:839-841"
   precheck_form = {strip = [], add = ["--check"], add_at = 0}
   bind_args = {origin_branch_sha = "#2", origin_main_sha = "main", git_dir = "#0"}
   provenance = "no-body"
@@ -982,12 +982,12 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   backstop = "tools/lane/lane1_rebase.py"
   prefix = false
   note = "a lease-guarded push; the worktree it removes is its own"
-  cite = ["tools/lane/lane1_rebase.py:916", "tools/lane/lane1_rebase.py:403", "tools/lane/lane1_rebase.py:387"]
+  cite = ["tools/lane/lane1_rebase.py:921", "tools/lane/lane1_rebase.py:404", "tools/lane/lane1_rebase.py:388"]
   validates = [
-    {class = "receipt", cite = "tools/lane/lane1_rebase.py:910"},
-    {class = "receipt", cite = "tools/lane/lane1_rebase.py:916"},
-    {class = "freshness", cite = "tools/lane/lane1_rebase.py:821-836"},
-    {class = "freshness", cite = "tools/lane/lane1_rebase.py:916"},
+    {class = "receipt", cite = "tools/lane/lane1_rebase.py:915"},
+    {class = "receipt", cite = "tools/lane/lane1_rebase.py:921"},
+    {class = "freshness", cite = "tools/lane/lane1_rebase.py:826-841"},
+    {class = "freshness", cite = "tools/lane/lane1_rebase.py:921"},
   ]
 
 [[tool]]

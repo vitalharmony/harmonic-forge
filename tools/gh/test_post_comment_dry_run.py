@@ -83,6 +83,42 @@ class EveryFaultInOneRun(DryRunCase):
         self.assertEqual(self.receipts(), [])
 
 
+    def test_an_unreadable_file_and_the_amendment_route_are_both_named(self) -> None:
+        (self.work / "latin.md").write_bytes(b"\xff\xfe")
+        (self.work / "dir").mkdir()
+        for name in ("latin.md", "dir"):
+            with self.subTest(name=name):
+                rc, _out, err, posted = self.run_main(["--repo", REPO, "--issue", str(ISSUE), "--file", name,
+                                                       "--dry-run"], labels=TE, comments=HANDOFF)
+                self.assertIn("Cannot read", err)
+                self.assertIn("is an amendment", str(rc))
+                rc, _out, _err, posted = self.run_main(["--repo", REPO, "--issue", str(ISSUE), "--file", name,
+                                                        "--dry-run"])
+                self.assertEqual(rc, 1)
+                posted.assert_not_called()
+        self.assertEqual(self.receipts(), [])
+
+    def test_a_missing_file_and_the_repo_override_are_both_named(self) -> None:
+        rc, _out, err, _posted = self.run_main(["--repo", REPO, "--issue", str(ISSUE), "--file", "gone.md",
+                                                "--repo", "o/other", "--dry-run"], mise=True)
+        self.assertEqual(rc, 2)
+        self.assertIn("File not found", err)
+        self.assertIn("--repo is fixed", err)
+
+    def test_a_refused_body_does_not_hide_the_amendment_route_and_exits_2(self) -> None:
+        argv = ["--repo", REPO, "--issue", str(ISSUE), "--body", "x"]
+        for labels, comments, part in ((TE, HANDOFF, "is an amendment"), (frozenset({"bug"}), (), "")):
+            for extra in (["--dry-run"], []):
+                with self.subTest(part=part, extra=extra):
+                    rc, _out, err, posted = self.run_main([*argv, *extra], labels=labels, comments=comments,
+                                                          mise=True)
+                    self.assertEqual(rc, 2)
+                    self.assertIn("--body is refused", err)
+                    self.assertIn(part, err)
+                    posted.assert_not_called()
+        self.assertEqual(self.receipts(), [])
+
+
 class DryRunPostsNothing(DryRunCase):
     """AC1."""
 

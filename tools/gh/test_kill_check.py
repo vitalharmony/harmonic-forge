@@ -194,6 +194,54 @@ class KillCheckTests(_RepoFixture):
         self.assertNotIn("check 3", text)
         self.assertFalse((self.root / "receipts").exists())
 
+    def _refusal(self, **changed) -> str:
+        self._in_session()
+        args = {"repo": REPO, "issue": ISSUE, "base": "origin/main", "head": "HEAD",
+                "checks": str(self.checks_file), "timeout": 0, **changed}
+        with self._argv(validate=True), self.assertRaises(SystemExit) as raised:
+            kill.validate(argparse.Namespace(**args))
+        self.assertFalse((self.root / "receipts").exists())
+        return str(raised.exception)
+
+    def test_an_empty_or_unreadable_checks_file_does_not_hide_the_timeout(self) -> None:
+        for content, part in (("[]", "non-empty JSON list"), ("{", "cannot read checks")):
+            with self.subTest(content=content):
+                self.checks_file.write_text(content)
+                text = self._refusal()
+                self.assertIn(part, text)
+                self.assertIn("--timeout must be positive", text)
+
+    def test_a_bad_repo_or_base_does_not_hide_the_checks_file(self) -> None:
+        bad = self.root / "bad.patch"
+        bad.write_text("not a patch\n")
+        entry = {"ac": "", "mechanism": "m", "patch": str(bad), "test": ["true"]}
+        self.checks_file.write_text(json.dumps([entry]))
+        text = self._refusal(head="no-such-ref")
+        self.assertIn("rev-parse", text)
+        self.assertIn("check 1 needs non-empty ac", text)
+        self.assertNotIn("does not apply", text)  # no head to apply it at
+        text = self._refusal(base="no-such-base")
+        self.assertIn("no-such-base", text)
+        self.assertIn("check 1's patch does not apply", text)
+
+    def test_an_entry_with_a_fault_still_has_its_patch_tried(self) -> None:
+        bad = self.root / "bad.patch"
+        bad.write_text("not a patch\n")
+        self.checks_file.write_text(json.dumps(
+            [{"ac": "", "mechanism": "m", "patch": str(bad), "test": ["true"]}]))
+        text = self._refusal(timeout=300)
+        self.assertIn("check 1 needs non-empty ac", text)
+        self.assertIn("check 1's patch does not apply", text)
+
+    def test_a_patch_that_is_not_utf8_is_one_problem_among_the_rest(self) -> None:
+        bad = self.root / "bad.patch"
+        bad.write_bytes(b"\xff\xfe")
+        self.checks_file.write_text(json.dumps(
+            [{"ac": "AC1", "mechanism": "m", "patch": str(bad), "test": ["true"]}, "not an object"]))
+        text = self._refusal()
+        for part in ("cannot read patch", "check 2 must be an object", "--timeout must be positive"):
+            self.assertIn(part, text)
+
     def test_validate_runs_no_test(self) -> None:
         with patch.object(kill, "one_check", side_effect=AssertionError("ran a test")):
             self.assertEqual(self._validate(), 0)

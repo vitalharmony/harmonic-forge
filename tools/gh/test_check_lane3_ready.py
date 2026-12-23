@@ -768,6 +768,14 @@ class EveryTierSweepIntegrityTests(unittest.TestCase):
         self.assertIsNone(authority)
         self.assertIn("no gate-readiness sweep; also: AE (", message)
 
+    def test_an_edited_tier_w_sweep_with_no_ae_names_both(self):
+        """harmonic-forge#1452 AC3: a sweep must postdate its AE."""
+        authority, message = c.resolve_gate_authority(
+            [_comment(2, "sweep", "2026-08-15T10:01:00Z", tier="W", body_sha256=self.WRONG)], DEFAULT_SHA)
+        self.assertIsNone(authority)
+        self.assertIn("body-sha256", message)
+        self.assertIn("; also: no AE comment", message)
+
     def test_an_unedited_tier_w_sweep_under_an_ae_is_authorized(self):
         body = "Write tier W throughout.\n\nbody text"
         digest = __import__("hashlib").sha256(body.encode()).hexdigest()
@@ -896,6 +904,59 @@ class RequireProdRunTests(unittest.TestCase):
                            ["--require-tier", "P", "--require-prod-run", "script=scripts/1-1892-nuke.py", "--json"])
         self.assertIn("tier P is required", err.getvalue())
         self.assertIn("; also: ", err.getvalue())
+
+    def _streams(self, thread, argv):
+        """(exit code, stdout, stderr, receipts written)"""
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(c, "current_repo", return_value="vitalharmony/hrse"), \
+                mock.patch.object(c, "fetch_comments", return_value=thread), \
+                mock.patch.object(c, "current_head_sha", return_value=DEFAULT_SHA), \
+                mock.patch.object(c, "_record_precheck") as recorded, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit) as raised:
+            c.main(["--issue", "1867", *argv])
+        return raised.exception.code, out.getvalue(), err.getvalue(), recorded.call_count
+
+    def test_no_authority_does_not_hide_the_tier_or_the_run(self):
+        """harmonic-forge#1452 AC3."""
+        sweep = [_comment(2, "sweep", "2026-08-15T10:00:00Z", tier="W")]
+        code, _out, err, _n = self._streams(sweep, ["--require-tier", "P"])
+        self.assertEqual(code, 1)
+        self.assertIn("no AE comment", err)
+        self.assertIn("declares tier W, but tier P is required", err)
+        _code, _out, err, _n = self._streams([], ["--require-prod-run", self.SCRIPT_A])
+        self.assertIn("no gate-readiness sweep", err)
+        self.assertIn("tier P is required", err)
+        self.assertIn("a fresh AE must carry `--prod-run", err)
+
+    def test_an_argument_fault_is_named_with_the_thread_faults(self):
+        for argv, part in ((["--require-prod-run", "nonsense"], "--require-prod-run:"),
+                           (["--require-prod-run", self.SCRIPT_A, "--require-tier", "W"], "requires tier P")):
+            with self.subTest(argv=argv):
+                code, _out, err, _n = self._streams([], argv)
+                self.assertEqual(code, 1)
+                self.assertIn(part, err)
+                self.assertIn("no gate-readiness sweep", err)
+
+    def test_an_argument_fault_alone_still_refuses_with_no_receipt(self):
+        """The thread is sound, so the argument fault is the only refusal."""
+        for argv in (["--require-prod-run", "nonsense"],
+                     ["--require-prod-run", self.SCRIPT_A, "--require-tier", "W"]):
+            for extra in ([], ["--json"]):
+                with self.subTest(argv=argv, extra=extra):
+                    code, out, _err, receipts = self._streams(self._thread(self.SCRIPT_A), [*argv, *extra])
+                    self.assertEqual((code, out, receipts), (1, "", 0))
+
+    def test_a_declaration_wrong_in_two_ways_names_both(self):
+        thread = self._thread(self.SCRIPT_A)
+        import _prod_run
+        wanted = _prod_run.parse_spec("script=scripts/1-1892-nuke.py")
+        reason = c.prod_run_refusal(thread, thread[0], 99, DEFAULT_SHA, wanted)
+        self.assertIn("for issue 1867, not 99", reason)
+        self.assertIn("; also: AE (", reason)
+        self.assertIn("1-1892-nuke.py", reason)
 
     def test_an_edited_ae_footer_is_refused(self):
         """harmonic-forge#878 C1c: PATCHing a posted AE's prod-run field to a
@@ -1035,8 +1096,13 @@ class RequireProdRunTests(unittest.TestCase):
     def test_require_tier_r_or_w_with_require_prod_run_is_a_usage_error(self):
         for tier in ("R", "W"):
             with self.subTest(tier=tier):
-                err = self._usage_refused(["--require-tier", tier, "--require-prod-run",
-                                           "count-label=Interpretation", "--json"])
+                argv = ["--require-tier", tier, "--require-prod-run", "count-label=Interpretation"]
+                # harmonic-forge#1452: the precheck form reads on, to name every
+                # fault; the marker-setting form still refuses before any read.
+                code, out, err, receipts = self._streams(self._thread("count-label=Interpretation"),
+                                                         [*argv, "--json"])
+                self.assertEqual((code, out, receipts), (1, "", 0))
+                self.assertIn("requires tier P", self._usage_refused([*argv, "--mark-active"]))
                 self.assertIn(f"--require-prod-run requires tier P; --require-tier {tier} "
                               "cannot authorize a production run", err)
                 self.assertNotIn("but tier", err)

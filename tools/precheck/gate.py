@@ -283,13 +283,19 @@ def _plain_call(command: str) -> _Call | None:
     call = _direct_call(words[0])
     if call is None or any(token.startswith("-") for token in call.spelling[:-1]):
         return None
+    if call.via_mise is not None and words[0][0] != "mise":
+        return None  # the rebuilt text says `mise`, which may be another program
     return call
 
 
 def rewrite_for(command: str, call: _Call, mode: dict) -> str | None:
     """The precheck command that may run in place of `command`, or None to
     refuse as before. The rewritten text passes the same plain-call test and is
-    classified again: it must be the precheck form of the same tool and mode."""
+    classified again: it must be the precheck form of the same tool and mode. A
+    mode whose precheck writes no receipt is refused: only a FORCE line releases
+    it, so its rewrite would repeat on every resend."""
+    if not mode["receipt_writer"]:
+        return None
     plain = _plain_call(command)
     if plain is None or plain.tool["path"] != call.tool["path"] or plain.argv != call.argv:
         return None
@@ -392,10 +398,11 @@ def _decide_call(call: _Call, sid: str, cwd: str, deadline: float, *, store: boo
         with contextlib.suppress(Exception):
             text = rewrite_for(rewrite, call, mode)
             if text is not None:
-                built = Rewrite(text, rewrite_note(rewrite, call, mode, fp, rid))
+                ready = Rewrite(text, rewrite_note(rewrite, call, mode, fp, rid))
+                log("rewritten-precheck", tool=call.tool["path"], mode=mode["name"], klass=mode["class"], fp=fp,
+                    sid=sid, tuid=tuid)
+                built = ready  # last, so a fault in the log refuses too
         if built is not None:
-            log("rewritten-precheck", tool=call.tool["path"], mode=mode["name"], klass=mode["class"], fp=fp,
-                sid=sid, tuid=tuid)
             return built
     end = log("refused", tool=call.tool["path"], mode=mode["name"], klass=mode["class"], fp=fp, sid=sid,
               tuid=tuid)
