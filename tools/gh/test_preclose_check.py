@@ -1872,7 +1872,8 @@ class OwnModelCallSiteTests(unittest.TestCase):
         with patch.object(preclose, "require_writable"), \
              patch.object(preclose, "receipt_lock", return_value=contextlib.nullcontext()), \
              patch.object(preclose, "registered_repo", return_value=args.repo), \
-             patch.object(preclose, "_require_repo_and_head", return_value="a" * 40), \
+             patch.object(preclose, "_require_origin"), \
+             patch.object(preclose, "_resolve_head", return_value="a" * 40), \
              patch.object(preclose, "_require_branch_head"), \
              patch.object(preclose, "find_receipt", return_value=None), \
              patch.object(preclose, "local_change_identity", return_value={"head_sha": "a" * 40}), \

@@ -1127,23 +1127,27 @@ def gate(args: argparse.Namespace) -> int:
         print("(rules/cross-family-review.md, Provenance).")
         print("If a cross-family call ran anyway, record it with --envelope <path> instead (run though not required).")
     print()
-    print("Then record the pass with the same --findings. The label is computed from the")
-    print("envelope, never typed:")
+    print("Then run the pass with --dry-run added: it names every missing or mismatched input and")
+    print("records nothing. The real command needs that clean dry run. The label is computed from")
+    print("the envelope, never typed:")
     tail = ("--envelope <envelope path>" if required
             else "--not-triggered") + \
         " --own-model <your session's model> --panel-tokens <sum> --panel-ms <ms>"
-    print(f'  python3 "${{HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}}/tools/gh/preclose_check.py" '
-          f"--repo {repo} --issue {args.issue} --complete --findings {shlex.quote(args.findings)} "
-          f"--threat-model <good-faith|hostile-author> {tail}"
-          + (" --cross-family" if args.cross_family else "")
-          # Preclose pass 1 finding 3: --complete must count what --gate counted.
-          + (f" --residuals-url {shlex.quote(args.residuals_url)}"
-             if getattr(args, "residuals_url", None) else "")
-          # Sticky-wicket P6: and the same refs --gate reviewed.
-          + (f" --base {shlex.quote(args.base)}"
-             if getattr(args, "base", "origin/main") != "origin/main" else "")
-          + (f" --head {shlex.quote(args.head)}"
-             if getattr(args, "head", "HEAD") != "HEAD" else ""))
+    command = (f'python3 "${{HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}}/tools/gh/preclose_check.py" '
+              f"--repo {repo} --issue {args.issue} --complete --findings {shlex.quote(args.findings)} "
+              f"--threat-model <good-faith|hostile-author> {tail}"
+              + (" --cross-family" if args.cross_family else "")
+              # Preclose pass 1 finding 3: --complete must count what --gate counted.
+              + (f" --residuals-url {shlex.quote(args.residuals_url)}"
+                 if getattr(args, "residuals_url", None) else "")
+              # Sticky-wicket P6: and the same refs --gate reviewed.
+              + (f" --base {shlex.quote(args.base)}"
+                 if getattr(args, "base", "origin/main") != "origin/main" else "")
+              + (f" --head {shlex.quote(args.head)}"
+                 if getattr(args, "head", "HEAD") != "HEAD" else ""))
+    print(f"  {command} --dry-run")
+    print("Once it is clean, record the pass:")
+    print(f"  {command}")
     if required:
         print("  (add --cross-family-ms <ms> only for a legacy envelope with no duration_ms;")
         print("   the measured duration is recorded otherwise, harmonic-forge#1422)")

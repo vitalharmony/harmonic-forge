@@ -170,12 +170,47 @@ class DryRunTests(DryRunBase):
         self.assertNotIn("owed anchor", out)
         self.assertIn("not checked: pass cap", out)
 
+    def owing_pass(self, anchor: str) -> str:
+        """One completed pass that owes `anchor`, then a new head for pass two."""
+        reviewed = self.head()
+        self.receipt(status="complete", refuters=1, reviewed_sha=reviewed, pass_history=[
+            {"sha": reviewed, "epoch": 0, "surviving": 1,
+             "stop_rule_shadow": preclose_passes.shadow_error("x", "good-faith", [anchor])}])
+        self.commit("tools/y.py")
+        return self.head()
+
     def test_a_relative_reverify_is_read_from_the_callers_directory(self) -> None:
-        self.file("[]", "reverify.json")
-        name = f"{self._n}-reverify.json"
+        anchor = "tools/x.py:1"
+        head = self.owing_pass(anchor)
+        self.assertIn("owed anchor", self.dry(self.full())[1].replace("anchor(s)", "anchor"))
+        path = self.file([{"anchor": anchor, "unavailable": "why", "head": head}], "reverify.json")
         with patch.dict(os.environ, {"HF_CALLER_CWD": str(self.work)}):
-            code, out = self.dry(self.full(None, "--reverify", name))
+            code, out = self.dry(self.full(None, "--reverify", Path(path).name))
         self.assertEqual(code, 0, out)
+
+    def test_the_envelope_is_judged_at_the_plans_target_head(self) -> None:
+        target = self.head()
+        self.receipt(status="planned", refuters=1, reviewed_sha=target)
+        self.commit("tools/y.py")
+        envelope = self.envelope([bound(dict(OK_BODY), head=target)])
+        _code, out = self.dry(self.full(envelope=envelope))
+        self.assertIn("the plan targeted", out)
+        self.assertNotIn("was made at head", out)
+
+    def test_a_waiver_appearing_after_the_dry_run_stales_the_precheck(self) -> None:
+        argv = self.full()
+        with patch.object(preclose.imc_waiver, "waiver_receipt", return_value=None):
+            self.assertEqual(self.dry(argv)[0], 0)
+        with patch.object(preclose.imc_waiver, "waiver_receipt", return_value={"status": "recorded"}):
+            code, _out = self.run_main(argv)
+        self.assertIn("no live precheck receipt", str(code))
+
+    def test_the_gate_hint_runs_the_dry_run_first(self) -> None:
+        code, out = self.run_main(self.argv("--gate", "--findings", self.file([])))
+        self.assertEqual(code, 0, out)
+        commands = out.split('python3 "')[1:]
+        self.assertEqual(["--dry-run" in c for c in commands], [True, False], out)
+        self.assertTrue(all("--complete" in c for c in commands), out)
 
     def test_dry_run_is_a_usage_error_outside_an_unforced_complete(self) -> None:
         for flags in ((), ("--complete", "--force"), ("--gate", "--findings", "x"),
