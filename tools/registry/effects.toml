@@ -543,7 +543,7 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   match = ["--complete", "--dry-run"]
   class = "local-write"
   note = "lists every --complete defect and records no pass; a clean one writes its precheck receipt (harmonic-forge#1880)"
-  cite = ["tools/gh/preclose_check.py:1921", "tools/gh/preclose_check.py:2465"]
+  cite = ["tools/gh/preclose_check.py:1935", "tools/gh/preclose_check.py:2476"]
   [[tool.mode]]
   name = "--complete"
   match = ["--complete"]
@@ -551,16 +551,16 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   precheck = "--complete --dry-run"
   examples = {match = [["--repo", "o/r", "--issue", "1", "--complete", "--findings", "f.json"]], precheck = [["--repo", "o/r", "--issue", "1", "--complete", "--findings", "f.json", "--dry-run"]], not_match = [["--repo", "o/r", "--issue", "1", "--complete", "--force"], ["--repo", "o/r", "--issue", "1", "--complete", "--force", "--force-probe"], ["--help"]]}
   binds = ["head_sha", "body_content", "args"]
-  binds_cite = "tools/precheck/gate_receipt.py:358-393"
+  binds_cite = "tools/precheck/gate_receipt.py:361-396"
   precheck_form = {strip = [], add = ["--dry-run"], exclude = ["--force"]}
   bind_args = {head_sha = "--head", body_content = ["--findings", "--envelope", "--reverify"]}
   receipt_writer = true
   backstop = "tools/gh/preclose_check.py"
   prefix = true
-  cite = ["tools/gh/preclose_check.py:1921"]
+  cite = ["tools/gh/preclose_check.py:1699"]
   validates = [
-    {class = "receipt", cite = "tools/gh/preclose_check.py:2465"},
-    {class = "freshness", cite = "tools/precheck/gate_receipt.py:358-393"},
+    {class = "receipt", cite = "tools/gh/preclose_check.py:2471"},
+    {class = "freshness", cite = "tools/precheck/gate_receipt.py:361-396"},
   ]
   [[tool.mode]]
   name = "plan --force [--reforge]"
