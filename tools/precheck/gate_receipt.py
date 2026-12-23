@@ -252,6 +252,9 @@ def classify(tool: dict, argv: list[str]) -> tuple[dict, bool] | None:
         if "precheck" not in mode or not _applies(tool, mode, argv):
             continue
         form = mode["precheck_form"]
+        # harmonic-forge#1880: an excluded option takes the call out of the mode.
+        if any(_has(tool, mode, argv, t) for t in form.get("exclude", [])):
+            continue
         real = (any(_has(tool, mode, argv, t) for t in form["strip"])
                 or any(not _has(tool, mode, argv, t) for t in form["add"]))
         return mode, real

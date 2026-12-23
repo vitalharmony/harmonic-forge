@@ -32,6 +32,7 @@
         "lane1-rebase|receipt",
         "post-comment|policy",
         "post-comment|receipt",
+        "preclose_check|freshness",
         "preclose_check|receipt"
       ],
       "claims_basis": "validated",

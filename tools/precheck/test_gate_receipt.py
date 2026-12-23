@@ -330,7 +330,7 @@ class UnregisteredTool(Store):
 
     def test_a_registered_tool_without_a_precheck_mode_is_allowed(self) -> None:
         with mock.patch.object(R, "REAL_STORE_DIR", self.root / "elsewhere"):
-            self.assertIsNone(R.consume("tools/gh/preclose_check.py", ["--complete"], cwd=self.repo))
+            self.assertIsNone(R.consume("tools/gh/preclose_check.py", ["--gate"], cwd=self.repo))
         self.assertEqual(self.rows(), [])
 
 

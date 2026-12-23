@@ -244,6 +244,14 @@ not proof against a session that can write files.
        (--panel-tokens <sum> --panel-ms <ms> | --cost-unavailable "<reason>")
    ```
 
+   **Run that command with `--dry-run` added first** (harmonic-forge#1880). It
+   lists every defect in one run (a blocked check says `not checked`) and records
+   nothing. A clean one writes the precheck receipt the real run needs: an
+   unforced `--complete` without it is refused. The receipt goes stale when the
+   head, an argument, a named input file or the issue's preclose receipt changes,
+   and after 30 minutes. A forced `--complete` takes no dry run; check it with
+   `--force-probe`.
+
    A cross-family call that ran though the gate did not trigger takes the
    `--envelope` form (run though not required); `--not-triggered` alone
    refuses its `source=cross-family` findings.

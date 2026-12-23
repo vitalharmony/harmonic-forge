@@ -2489,6 +2489,8 @@ class OwnModelTests(unittest.TestCase):
              patch.object(preclose, "post_verdict", return_value=0), \
              patch.object(preclose, "cluster_verdict", return_value=0), \
              patch.object(preclose, "envelope_duration_ms", return_value=1000), \
+             patch.object(preclose._preflight, "require", return_value=None), \
+             patch.object(preclose._preflight, "record"), \
              patch("sys.stderr", new_callable=io.StringIO), \
              patch("sys.stdout", new_callable=io.StringIO):
             try:

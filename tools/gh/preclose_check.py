@@ -71,6 +71,7 @@ import imc_waiver  # noqa: E402  (harmonic-forge#895)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "settings"))
 from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
 import _caller_path  # noqa: E402  (harmonic-forge#1117)
+import _preflight  # noqa: E402  (harmonic-forge#1880)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 # harmonic-forge#939: the Claude verify reviewer is accepted by the model-tier
@@ -176,6 +177,81 @@ NOT_A_GATE = (
     "explicit call. Under an IMC waiver (R-0384) the closure authority is the "
     "operator's IMC line, never this output."
 )
+
+
+class Defects:
+    """harmonic-forge#1880: the checks of one `--complete` run.
+
+    A real run (``dry`` False) is transparent: each check runs and its refusal
+    propagates at once, as before. Under ``--dry-run`` a refusal is recorded
+    and the run goes on; a check naming a failed one in ``needs`` is reported
+    as not checked instead of running on a bad input."""
+
+    def __init__(self, dry: bool = False):
+        self.dry = dry
+        self.failed: set[str] = set()
+        self.found: list[str] = []
+        self.skipped: list[str] = []
+
+    def check(self, name, fn, needs=()):
+        blockers = [need for need in needs if need in self.failed]
+        if blockers:
+            self.failed.add(name)
+            self._note(self.skipped, f"not checked: {name} (needs {', '.join(blockers)})")
+            return None
+        if not self.dry:
+            return fn()
+        try:
+            return fn()
+        except SystemExit as stop:
+            self.fail(name, stop.code if isinstance(stop.code, str)
+                      else f"preclose-check: {name} refused (see stderr)")
+            return None
+
+    def fail(self, name: str, message: str) -> None:
+        self.failed.add(name)
+        self._note(self.found, message)
+
+    def usage(self, parser: argparse.ArgumentParser, name: str, bad, message: str) -> None:
+        """An argument refusal of `_dispatch`'s own."""
+        if not bad:
+            return
+        if not self.dry:
+            parser.error(message)
+        self.fail(name, message)
+
+    @staticmethod
+    def _note(lines: list[str], message: str) -> None:
+        line = " ".join(str(message).split())
+        if line not in lines:
+            lines.append(line)
+
+    def finish(self) -> int:
+        for line in self.found:
+            print(f"preclose-check: dry-run: defect: {line}")
+        for line in self.skipped:
+            print(f"preclose-check: dry-run: {line}")
+        if self.found:
+            print(f"preclose-check: dry-run: {len(self.found)} defect(s); nothing recorded.")
+            return 1
+        print("preclose-check: dry-run: clean; nothing recorded. The same arguments without "
+              "--dry-run record the pass.")
+        return 0
+
+
+def _defects(args: argparse.Namespace) -> Defects:
+    """The run's collector, or a transparent one for a direct caller."""
+    found = getattr(args, "defects", None)
+    return found if isinstance(found, Defects) else Defects()
+
+
+def _immediate(name, fn, needs=()):
+    """`Defects.check` for a caller that collects nothing."""
+    return fn()
+
+
+def _refuse(message: str) -> None:
+    raise SystemExit(message)
 
 
 def imc_refusal(repo: str, issue: int, what: str) -> None:
@@ -606,7 +682,7 @@ _BINDING_FIX = "re-run the cross-family call with `--cwd` at the implementation 
 
 def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: dict | None, *,
                            force: bool = False, post_verdict: bool = False,
-                           rebase: bool = False) -> tuple[str, bool]:
+                           rebase: bool = False, probe=_immediate) -> tuple[str | None, bool]:
     """harmonic-forge#1699 AC3: refuse an envelope any record of which is not
     bound to this pass: (a) no `binding`; (b) another head; (c) another issue;
     (d) a call time before the newest recorded pass (for --post-verdict, pass
@@ -622,7 +698,7 @@ def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: di
     recorded in every mode and are never carved out (harmonic-forge#1756
     pitch N4). Returns (call id, carve-out applies)."""
     records = _envelope_records(path)
-    fix = _BINDING_FIX.format(head=head_sha[:12])
+    fix = _BINDING_FIX.format(head=(head_sha or "the reviewed head")[:12])
     entries = preclose_passes.history(prior)
     check = (prior or {}).get("post_verdict_check")
     check = check if isinstance(check, dict) else {}
@@ -659,40 +735,45 @@ def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: di
         stamps.append(accepting.get("recorded_at"))
     times = [t for t in (_stamp_epoch(s) for s in stamps) if t is not None]
     after = max(times) if times else None
-    want_issue = _normalized_issue(f"{repo}#{issue}")
+    want_issue = _normalized_issue(f"{repo}#{issue}") if repo else None
     carve = False
     call_ids: list[str] = []
+    # harmonic-forge#1880: each condition is its own `probe`, so a --dry-run
+    # names every one; a real run refuses at the first, in this order.
     for number, record in enumerate(records, start=1):
         binding = record.get("binding")
         where = f"record {number} of the envelope"
         if not isinstance(binding, dict):
-            raise SystemExit(
+            probe("envelope binding", lambda: _refuse(
                 f"preclose-check: {where} carries no `binding` (head, issue, call time, call id); "
                 "envelopes are stamped since harmonic-forge#1699, so this one predates that change "
-                f"or was not written by cross_family_call.sh. Fix: {fix}. Nothing recorded.")
+                f"or was not written by cross_family_call.sh. Fix: {fix}. Nothing recorded."))
+            continue
         bound_head = binding.get("head_sha")
-        if bound_head != head_sha:
-            raise SystemExit(
+        if head_sha and bound_head != head_sha:
+            probe("envelope head", lambda: _refuse(
                 f"preclose-check: {where} was made at head {str(bound_head)[:12]}, not the head "
-                f"this command resolved ({head_sha[:12]}). Fix: {fix}. Nothing recorded.")
+                f"this command resolved ({head_sha[:12]}). Fix: {fix}. Nothing recorded."),
+                needs=("head",))
         bound_issue = binding.get("issue")
-        if bound_issue is not None and _normalized_issue(bound_issue) != want_issue:
-            raise SystemExit(
+        if repo and bound_issue is not None and _normalized_issue(bound_issue) != want_issue:
+            probe("envelope issue", lambda: _refuse(
                 f"preclose-check: {where} names issue {bound_issue!r}, not {repo}#{issue}. "
-                f"Fix: {fix}. Nothing recorded.")
+                f"Fix: {fix}. Nothing recorded."), needs=("--repo",))
         call = binding.get("call_id")
         if not isinstance(call, str) or not call.strip():
             # Without an id the reuse check (e) cannot see this call again, so
             # an unidentified call is refused, never recorded (#1699 pass 1).
-            raise SystemExit(
+            probe("envelope call id", lambda: _refuse(
                 f"preclose-check: {where} carries no `binding.call_id` (got {call!r}), so its "
-                f"reuse cannot be detected. Fix: {fix}. Nothing recorded.")
-        if call_ids and call != call_ids[0]:
+                f"reuse cannot be detected. Fix: {fix}. Nothing recorded."))
+            call = None
+        if call is not None and call_ids and call != call_ids[0]:
             # One call stamps one id on every record; only one id is stored,
             # so a second id would escape (e) next time (#1699 pass 2).
-            raise SystemExit(
+            probe("envelope call id", lambda: _refuse(
                 f"preclose-check: {where} is call {call}, but record 1 is call {call_ids[0]}; "
-                f"an envelope is one cross-family call. Fix: {fix}. Nothing recorded.")
+                f"an envelope is one cross-family call. Fix: {fix}. Nothing recorded."))
         carve = force and not post_verdict and call in same_head_ids
         called = _stamp_epoch(binding.get("called_at"))
         # Both stamps are whole UTC seconds, so a call in the same second as
@@ -704,17 +785,18 @@ def require_bound_envelope(path: str, repo: str, issue, head_sha: str, prior: di
         # The carve-out's call was already recorded at this head, so its time
         # is not compared with passes made since.
         if called is None or (not carve and after is not None and called < after):
-            raise SystemExit(
+            probe("envelope call time", lambda: _refuse(
                 f"preclose-check: {where} was called at {local_time(binding.get('called_at'))}, which is "
                 + ("missing or unparsable" if called is None else
                    f"before the newest recorded pass ({local_time(datetime.fromtimestamp(after, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))})")
-                + f". Fix: {fix}. Nothing recorded.")
-        if not carve and call in recorded_any:
-            raise SystemExit(
+                + f". Fix: {fix}. Nothing recorded."))
+        if not carve and call is not None and call in recorded_any:
+            probe("envelope call reuse", lambda: _refuse(
                 f"preclose-check: {where} is call {call}, already recorded on this issue; "
-                f"a pass needs its own cross-family call. Fix: {fix}. Nothing recorded.")
-        call_ids.append(call)
-    return call_ids[0], carve
+                f"a pass needs its own cross-family call. Fix: {fix}. Nothing recorded."))
+        if call is not None:
+            call_ids.append(call)
+    return (call_ids[0] if call_ids else None), carve
 
 
 def refuse_reused_envelope(prior: dict | None, digest: str, skip: bool = False) -> None:
@@ -913,6 +995,18 @@ def require_shadow_inputs(findings: list, prior: dict | None, head_sha: str, ref
     anchor this epoch still owes (`preclose_passes.prior_blocking`) has a
     `--reverify` entry at this head: a command with its exit status, or
     `unavailable` with a reason. Refuses before anything is recorded."""
+    problems = shadow_input_problems(findings, prior, head_sha, reforge, reverify_path,
+                                     preread=preread)
+    if problems:
+        raise SystemExit("preclose-check: --complete: the stop-rule shadow's inputs are missing "
+                         "(harmonic-forge#1767). Nothing recorded.\n  "
+                         + "\n  ".join(problems))
+
+
+def shadow_input_problems(findings: list, prior: dict | None, head_sha: str | None, reforge: bool,
+                          reverify_path: str | None, *, preread: tuple | None = None) -> list[str]:
+    """Each missing shadow input, one line each. With no ``head_sha`` the owed
+    anchors are not judged: they are owed at a head."""
     problems = []
     for finding in surviving_findings(findings):
         anchor = str(finding.get("anchor") or "<missing anchor>")
@@ -924,7 +1018,7 @@ def require_shadow_inputs(findings: list, prior: dict | None, head_sha: str, ref
         if not isinstance(threat, str) or threat not in preclose_passes.THREAT_MODELS:
             problems.append(f"{anchor}: threat is {finding.get('threat')!r}, not one of "
                             f"{'|'.join(sorted(preclose_passes.THREAT_MODELS))}")
-    owed = preclose_passes.prior_blocking(prior, reforge)
+    owed = preclose_passes.prior_blocking(prior, reforge) if head_sha else []
     if owed:
         reverify = None
         if reverify_path:
@@ -944,10 +1038,7 @@ def require_shadow_inputs(findings: list, prior: dict | None, head_sha: str, ref
                 + ", ".join(repr(a) for a in missing)
                 + ". Give each {anchor, command, exit_status, head} (the finding's regression "
                   "test, run at this head) or {anchor, unavailable: <reason>, head}")
-    if problems:
-        raise SystemExit("preclose-check: --complete: the stop-rule shadow's inputs are missing "
-                         "(harmonic-forge#1767). Nothing recorded.\n  "
-                         + "\n  ".join(problems))
+    return problems
 
 
 def require_wellformed_anchors(findings: list) -> None:
@@ -1101,8 +1192,12 @@ def receipt_lock(repo: str, issue: int):
 def serialized_receipt(function):
     @functools.wraps(function)
     def locked(args: argparse.Namespace):
-        require_writable(receipt_dir())
-        with receipt_lock(registered_repo(args.repo), args.issue):
+        defects = _defects(args)
+        defects.check("receipt store", lambda: require_writable(receipt_dir()))
+        repo = defects.check("--repo", lambda: registered_repo(args.repo))
+        if repo is None or "receipt store" in defects.failed:
+            return function(args)  # only a --dry-run gets here, and it writes nothing
+        with receipt_lock(repo, args.issue):
             return function(args)
     return locked
 
@@ -1239,6 +1334,11 @@ def _archive_previous_receipt(path: Path, repo: str) -> None:
 
 
 def _require_repo_and_head(repo: str, args: argparse.Namespace) -> str:
+    _require_origin(repo, args)
+    return _resolve_head(args)
+
+
+def _require_origin(repo: str, args: argparse.Namespace) -> None:
     """Shared by plan() and complete() -- harmonic-forge#704 preclose finding:
     complete() originally had neither guard, so a wrong-cwd cross-repo call
     (a receipt minted under the wrong repo's .claude/cache/preclose/, leaving
@@ -1267,6 +1367,9 @@ def _require_repo_and_head(repo: str, args: argparse.Namespace) -> str:
             "another repo -- one issue number, two repos, one receipt. Run from the repo "
             "being reviewed, or pass --allow-repo-mismatch deliberately."
         )
+
+
+def _resolve_head(args: argparse.Namespace) -> str:
     resolved = run("git", "rev-parse", args.head)
     head_sha = resolved.stdout.strip()
     # `git rev-parse <bad-ref>` echoes the literal argument back to stdout even
@@ -1532,6 +1635,29 @@ def emit_shadow(repo: str, issue: int, head_sha: str, shadow: dict, labels: dict
               file=sys.stderr)
 
 
+def _probe_blockers(repo: str, issue: int, head_sha: str, reforge: bool, blocking: list[str],
+                    unmatched: list[tuple[dict, str]]) -> None:
+    """harmonic-forge#1880: a forced pass that leaves a hostile-author survivor
+    records a head the merge gate still refuses (harmonic-forge#1330). The
+    grant's head check runs first, so it is still reported. A plain probe then
+    refuses, so no FORCE line is handed over; a reforge probe only names them,
+    because only a reforge FORCE line can record that first review."""
+    require_force_grant(repo, issue, head_sha, "reforge" if reforge else "plain")
+    if not blocking:
+        return
+    missed = {str(finding.get("anchor")): f"cites {str(finding.get('residual')).strip()}: {why}"
+              for finding, why in unmatched}
+    for anchor in blocking:
+        note = f" ({missed[anchor]})" if anchor in missed else ""
+        print(f"preclose-check: force-probe: blocks the merge: {anchor}{note}")
+    if not reforge:
+        raise SystemExit(
+            f"preclose-check: force-probe: {repo}#{issue}: the forced pass would leave "
+            f"{len(blocking)} hostile-author survivor(s) not tagged good-faith, so the merge gate "
+            "would still refuse this head. Fix each on a new head, or dismiss it in --findings "
+            "with its reason, then probe again (harmonic-forge#1880). Nothing recorded.")
+
+
 def require_fresh_findings(args: argparse.Namespace, prior: dict | None) -> None:
     """harmonic-forge#1711: refuse a findings file last written before this
     pass's --plan (record 622: a refused compound call left the previous
@@ -1577,67 +1703,88 @@ def complete(args: argparse.Namespace) -> int:
     consumed its one pass without a single refuter running, and the retry was
     then refused with a message asserting a review that never happened.
     """
-    require_writable(receipt_dir())
-    repo = registered_repo(args.repo)
-    head_sha = _require_repo_and_head(repo, args)
-    _require_branch_head(head_sha, args.base, "--complete")
+    # harmonic-forge#1880: every refusal below is a `defects.check`. A real run
+    # refuses at the first one, in this order; --dry-run collects them all and
+    # returns before the grant and the write.
+    defects = _defects(args)
+    check = defects.check
+    check("receipt store", lambda: require_writable(receipt_dir()))
+    repo = check("--repo", lambda: registered_repo(args.repo))
+    check("checkout origin", lambda: _require_origin(repo, args), needs=("--repo",))
+    head_sha = check("head", lambda: _resolve_head(args))
+    check("branch head", lambda: _require_branch_head(head_sha, args.base, "--complete"),
+          needs=("head",))
     # harmonic-forge#1646: a planned receipt names the head the panel was
     # sized for and reviewed. A different head is not what the panel read.
-    prior = find_receipt(repo, args.issue)
-    if isinstance(prior, dict) and prior.get("status") == "planned":
-        target = preclose_passes.reviewed_head(prior)
-        if isinstance(target, str) and target and target != head_sha:
-            raise SystemExit(
+    prior = check("prior receipt", lambda: find_receipt(repo, args.issue), needs=("--repo",))
+    target = None
+    if head_sha and isinstance(prior, dict) and prior.get("status") == "planned":
+        planned = preclose_passes.reviewed_head(prior)
+        if isinstance(planned, str) and planned and planned != head_sha:
+            target = planned
+            check("plan target", lambda: _refuse(
                 f"preclose-check: --complete: the plan targeted {target[:12]} but --complete "
                 f"resolved {head_sha[:12]}; the panel reviewed the plan's target. Run from that "
                 "checkout, or re-run --plan at this head (run kill checks at this head first if "
-                "no kill receipt covers it). Nothing recorded.")
-    if not args.findings:
-        raise SystemExit(
-            "preclose-check: --complete needs --findings (the panel's findings, JSON) and one of "
-            "--envelope/--not-triggered -- a pass is not complete until the cross-family gate "
-            "has been evaluated (harmonic-forge#701).")
-    require_fresh_findings(args, prior)
+                "no kill receipt covers it). Nothing recorded."))
+    # The envelope and --reverify are judged against what the panel read.
+    checked_head = target or head_sha
+    check("--findings", lambda: None if args.findings else _refuse(
+        "preclose-check: --complete needs --findings (the panel's findings, JSON) and one of "
+        "--envelope/--not-triggered -- a pass is not complete until the cross-family gate "
+        "has been evaluated (harmonic-forge#701)."))
+    check("findings age", lambda: require_fresh_findings(args, prior),
+          needs=("--findings", "prior receipt"))
     # harmonic-forge#1330 ruling 1: the declared model decides the merge gate,
     # so it is required here, before the cap check and any grant reservation.
-    if getattr(args, "threat_model", None) not in preclose_passes.THREAT_MODELS:
-        raise SystemExit(
-            f"preclose-check: --complete needs --threat-model "
-            f"{'|'.join(sorted(preclose_passes.THREAT_MODELS))} (got "
-            f"{getattr(args, 'threat_model', None)!r}). Its source is the handoff's "
-            "**Threat model:** line (harmonic-forge#1330). Nothing was recorded.")
-    if args.force:
-        imc_refusal(repo, args.issue, "--force")
-    if getattr(args, "allow_dirty", False):
-        imc_refusal(repo, args.issue, "--allow-dirty")
-    if getattr(args, "reforge", False):
-        imc_refusal(repo, args.issue, "--reforge")
-    if args.not_triggered:
-        imc_refusal(repo, args.issue, "--not-triggered (the cross-family check is forced)")
-    cost = pass_cost(args)
+    threat_model = getattr(args, "threat_model", None)
+    check("--threat-model", lambda: None if threat_model in preclose_passes.THREAT_MODELS else _refuse(
+        f"preclose-check: --complete needs --threat-model "
+        f"{'|'.join(sorted(preclose_passes.THREAT_MODELS))} (got {threat_model!r}). Its source is "
+        "the handoff's **Threat model:** line (harmonic-forge#1330). Nothing was recorded."))
+    for wanted, flag in (
+            (args.force, "--force"), (getattr(args, "allow_dirty", False), "--allow-dirty"),
+            (getattr(args, "reforge", False), "--reforge"),
+            (args.not_triggered, "--not-triggered (the cross-family check is forced)")):
+        if wanted:
+            check(f"IMC {flag}", lambda: imc_refusal(repo, args.issue, flag), needs=("--repo",))
+    cost = pass_cost(args, check)
     # harmonic-forge#701 preclose finding (two refuters): without this, a
     # second --complete on the same SHA overwrote the receipt and could
     # relabel a required two-family pass as in-family only.
-    identity = local_change_identity(args.base, head_sha)
+    identity = check("change identity", lambda: local_change_identity(args.base, head_sha),
+                     needs=("head",))
     reforge = getattr(args, "reforge", False)
-    check_pass_cap(repo, args.issue, head_sha, args.base, args.force, reforge)
+    check("pass cap", lambda: check_pass_cap(repo, args.issue, head_sha, args.base, args.force, reforge),
+          needs=("--repo", "head", "plan target", "prior receipt"))
     # harmonic-forge#1419 pass 1: validate the findings before a FORCE grant is
     # reserved, so malformed input never spends the operator's single-use grant.
     # harmonic-forge#1836: ruled residuals are applied in this one load, before
     # gate_decision counts panel survivors (never after it: Design Alternative 9).
-    findings, residual_matched, residual_unmatched = load_pass_findings(args)
-    require_wellformed_anchors(findings)
-    require_sources(findings)
-    require_mechanisms(findings)
+    loaded = check("findings", lambda: load_pass_findings(args), needs=("--findings",))
+    findings, residual_matched, residual_unmatched = loaded or ([], [], [])
+    check("anchors", lambda: require_wellformed_anchors(findings), needs=("findings",))
+    check("sources", lambda: require_sources(findings), needs=("findings",))
+    check("mechanisms", lambda: require_mechanisms(findings), needs=("findings",))
     if getattr(args, "reverify", None):
         args.reverify_read = read_reverify(args.reverify)
-    require_shadow_inputs(findings, prior, head_sha, reforge, getattr(args, "reverify", None),
-                          preread=getattr(args, "reverify_read", None))
-    mechanisms = [preclose_passes.normalize_mechanism(finding["mechanism"])
-                  for finding in surviving_findings(findings)]
+    if not defects.dry:
+        require_shadow_inputs(findings, prior, head_sha, reforge, getattr(args, "reverify", None),
+                              preread=getattr(args, "reverify_read", None))
+    elif "findings" in defects.failed:
+        check("stop-rule shadow inputs", lambda: None, needs=("findings",))
+    else:
+        check("owed --reverify anchors", lambda: None, needs=("head", "prior receipt"))
+        owed_at = None if "owed --reverify anchors" in defects.failed else checked_head
+        for problem in shadow_input_problems(
+                findings, prior, owed_at, reforge, getattr(args, "reverify", None),
+                preread=getattr(args, "reverify_read", None)):
+            defects.fail("stop-rule shadow inputs", f"preclose-check: {problem}")
     # harmonic-forge#1641: the gate is decided before the flag refusals, which
     # depend on it. It writes nothing.
-    required, why, _panel, reasons = gate_decision(args, findings)
+    decided = check("cross-family gate", lambda: gate_decision(args, findings),
+                    needs=("--repo", "head", "plan target", "findings", "sources"))
+    required, why, _panel, reasons = decided or (None, "", 0, [])
     # harmonic-forge#1419: the gate read panel survivors; the pass outcome
     # (count, mechanisms, shadow, hostile block, cluster) reads every source.
     surviving = len(surviving_findings(findings))
@@ -1646,53 +1793,77 @@ def complete(args: argparse.Namespace) -> int:
     # harmonic-forge#1419 sticky-wicket PATCH: every step that can refuse runs
     # before the grant is reserved, on the one load above; none of them writes.
     if not args.not_triggered and not args.envelope:
-        raise SystemExit("preclose-check: pass exactly one of --envelope <path> or --not-triggered.")
+        check("envelope or --not-triggered", lambda: _refuse(
+            "preclose-check: pass exactly one of --envelope <path> or --not-triggered."))
     if args.not_triggered and args.envelope and required:
-        raise SystemExit("preclose-check: pass exactly one of --envelope <path> or --not-triggered "
-                         "(the gate is required, so --not-triggered does not apply).")
+        check("--not-triggered", lambda: _refuse(
+            "preclose-check: pass exactly one of --envelope <path> or --not-triggered "
+            "(the gate is required, so --not-triggered does not apply)."))
     if args.not_triggered and not args.envelope and has_cross_family:
-        raise SystemExit(
+        check("cross-family findings envelope", lambda: _refuse(
             "preclose-check: findings marked source=cross-family need --envelope (the recorded "
             "cross-family call they came from); add --envelope <path>; nothing recorded."
             + ("" if required else " -- the gate is not triggered, so it records as run though "
-               "not required"))
+               "not required")))
     # harmonic-forge#1641: a cross-family call run on a not-triggered gate
     # (--envelope alone, or with --not-triggered) records as run though not
     # required; cross_family_required stays false.
     unrequired = bool(args.envelope) and not required
-    # harmonic-forge#1419 reforge pass 2 (sticky-wicket PATCH #1): a cross-family
-    # finding makes the envelope a trust input whatever the gate decided, so it
-    # is checked against the call record then too, not only when required.
-    if args.envelope and (required or has_cross_family or unrequired):
-        require_recorded_envelope(args.envelope)
-    envelope_sha = envelope_digest(args.envelope) if args.envelope else None
-    # harmonic-forge#1699 AC3: the envelope is bound to this head, issue and
-    # pass; the --force carve-out is decided there, once, by call id. A
-    # --reforge completion starts a new epoch, so it never takes the carve-out
-    # (D83): its review is a fresh cross-family call. With `carve` false, the
-    # #1641 digest check below runs too.
-    call_id, carve = (require_bound_envelope(args.envelope, repo, args.issue, head_sha, prior,
-                                             force=bool(args.force) and not reforge)
-                      if args.envelope else (None, False))
+    envelope_sha, call_id, carve = None, None, False
+    if args.envelope:
+        check("envelope file", lambda: _envelope_records(args.envelope))
+        # harmonic-forge#1419 reforge pass 2: a cross-family finding makes the
+        # envelope a trust input whatever the gate decided, so it is checked
+        # against the call record whenever one is given.
+        check("envelope call record", lambda: require_recorded_envelope(args.envelope),
+              needs=("envelope file",))
+        envelope_sha = check("envelope digest", lambda: envelope_digest(args.envelope),
+                             needs=("envelope file",))
+        # harmonic-forge#1699 AC3: the envelope is bound to this head, issue and
+        # pass; the --force carve-out is decided there, once, by call id. A
+        # --reforge completion starts a new epoch, so it never takes the carve-out
+        # (D83): its review is a fresh cross-family call. With `carve` false, the
+        # #1641 digest check below runs too.
+        bound = check("envelope binding", lambda: require_bound_envelope(
+            args.envelope, repo, args.issue, checked_head, prior,
+            force=bool(args.force) and not reforge, probe=check), needs=("envelope file",))
+        call_id, carve = bound or (None, False)
     # harmonic-forge#1641 sticky-wicket PATCH (b): an envelope already recorded
     # on an earlier pass is not this pass's call. Required or not, refused
     # here, before the grant is reserved; only the carve-out skips it.
     if envelope_sha:
-        refuse_reused_envelope(prior, envelope_sha, skip=carve)
-    provenance = compute_provenance(args.envelope, args.not_triggered and not args.envelope,
-                                    getattr(args, "own_model", None))
-    check_provenance(required, provenance, unrequired=unrequired)
-    if provenance.startswith(PROVENANCE_TRIGGERED[1]):
-        imc_refusal(repo, args.issue, "the in-family fallback label: a cross-family call that "
-                    "could not run is an IMC stop, never a pass")
+        check("envelope reuse", lambda: refuse_reused_envelope(prior, envelope_sha, skip=carve),
+              needs=("prior receipt",))
+    provenance = check("provenance", lambda: compute_provenance(
+        args.envelope, args.not_triggered and not args.envelope, getattr(args, "own_model", None)),
+        needs=("envelope or --not-triggered", "envelope file", "--own-model"))
+    check("provenance label", lambda: check_provenance(required, provenance, unrequired=unrequired),
+          needs=("provenance", "cross-family gate"))
+    if provenance and provenance.startswith(PROVENANCE_TRIGGERED[1]):
+        check("IMC in-family fallback", lambda: imc_refusal(
+            repo, args.issue, "the in-family fallback label: a cross-family call that "
+                              "could not run is an IMC stop, never a pass"), needs=("--repo",))
     # harmonic-forge#1419 reforge pass 1 (cross-family): a finding marked
     # source=cross-family needs a call that ran; a failed-call envelope's
     # in-family fallback label cannot carry one.
-    if (any(isinstance(finding, dict) and finding.get("source") == "cross-family" for finding in findings)
-            and not provenance.startswith(PROVENANCE_TRIGGERED[0])):
-        raise SystemExit("preclose-check: findings marked source=cross-family need an envelope whose "
-                         "cross-family call ran; this one's provenance is not a cross-family label. "
-                         "Nothing recorded.")
+    if has_cross_family and provenance and not provenance.startswith(PROVENANCE_TRIGGERED[0]):
+        check("cross-family findings provenance", lambda: _refuse(
+            "preclose-check: findings marked source=cross-family need an envelope whose "
+            "cross-family call ran; this one's provenance is not a cross-family label. "
+            "Nothing recorded."))
+    size = prior.get("refuters", 0) if prior else 0
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        bad_size = size
+        check("refuter count", lambda: _refuse(
+            f"preclose-check: the prior receipt's refuter count {bad_size!r} is not a "
+            "whole number; nothing recorded."))
+    if defects.found:
+        check("pass record", lambda: None, needs=tuple(sorted(defects.failed)))
+        return defects.finish()
+    mechanisms = [preclose_passes.normalize_mechanism(finding["mechanism"])
+                  for finding in surviving_findings(findings)]
     # harmonic-forge#1419 reforge: the plan step. Every read, parse and
     # computation the receipt needs runs here, before the grant is reserved,
     # so nothing after the reservation can refuse on input.
@@ -1713,7 +1884,6 @@ def complete(args: argparse.Namespace) -> int:
         cost["cross_family_envelope_sha256"] = envelope_sha
     if call_id:
         cost["cross_family_call_id"] = call_id  # harmonic-forge#1699 AC4
-    size =prior.get("refuters", 0) if prior else 0
     # The tier rides on the pass entry, the single carrier every reader uses
     # (#889 sticky-wicket PATCH): --tier, else the planned receipt's, else the
     # last pass's.
@@ -1742,21 +1912,30 @@ def complete(args: argparse.Namespace) -> int:
                      "arm_overridden": preclose_enrollment.overridden(enrolled)})
         if enrolled.get("reason"):
             cost["arm_reason"] = enrolled["reason"]
-    shadow = stop_rule_shadow(args, findings, prior, head_sha, reforge)
-    blocking = preclose_passes.hostile_block(surviving_findings(findings), args.threat_model)
-    try:
-        size = int(size)
-    except (TypeError, ValueError):
-        raise SystemExit(f"preclose-check: the prior receipt's refuter count {size!r} is not a "
-                         "whole number; nothing recorded.") from None
-    payload = {
-        **preclose_passes.record(prior, head_sha, identity, surviving, mechanisms,
-                                 current_branch(), reforge, cost, shadow, blocking),
-        "cross_family_required": required,
-        "cross_family_reason": why,
-        "provenance": provenance,
-        **({"cross_family_unrequired": True} if unrequired else {}),
-    }
+    def build() -> tuple[dict, dict, list[str]]:
+        shadow = stop_rule_shadow(args, findings, prior, head_sha, reforge)
+        blocking = preclose_passes.hostile_block(surviving_findings(findings), args.threat_model)
+        return {
+            **preclose_passes.record(prior, head_sha, identity, surviving, mechanisms,
+                                     current_branch(), reforge, cost, shadow, blocking),
+            "cross_family_required": required,
+            "cross_family_reason": why,
+            "provenance": provenance,
+            **({"cross_family_unrequired": True} if unrequired else {}),
+        }, shadow, blocking
+
+    if defects.dry:
+        # harmonic-forge#1880: the record can itself fail on a malformed prior
+        # history, so a dry run builds it, then stops before grant and write.
+        try:
+            build()
+        except Exception as exc:  # noqa: BLE001 - named as a defect, never recorded
+            defects.fail("pass record", f"preclose-check: the pass record cannot be built from the "
+                                        f"prior receipt ({type(exc).__name__}: {exc})")
+        return defects.finish()
+    payload, shadow, blocking = build()
+    if args.force and _PROBING:
+        _probe_blockers(repo, args.issue, head_sha, reforge, blocking, residual_unmatched)
     # The commit step: reserve the grant, then write. Only I/O follows.
     grant = (reserve_force_grant(repo, args.issue, head_sha, "reforge" if reforge else "plain")
              if args.force else None)
@@ -1904,42 +2083,54 @@ def cross_family_ms(args: argparse.Namespace) -> int | None:
     return measured if measured is not None else typed
 
 
-def pass_cost(args: argparse.Namespace) -> dict:
+def pass_cost(args: argparse.Namespace, check=_immediate) -> dict:
     """harmonic-forge#889: what this pass cost. Never silent and never zero:
     the panel's tokens and wall-clock are required, unless the runtime reported
     no usage, which --cost-unavailable records with its reason instead of
     numbers. The cross-family call's wall-clock is required whenever an
-    envelope is recorded; Codex reports no tokens, so they are "unavailable"."""
-    tokens = _count("--panel-tokens", getattr(args, "panel_tokens", None), minimum=1)
-    ms = _count("--panel-ms", getattr(args, "panel_ms", None), minimum=1)
-    cross_ms = cross_family_ms(args)
-    reason = str(getattr(args, "cost_unavailable", None) or "").strip()
-    if getattr(args, "cost_unavailable", None) is not None and not reason:
-        raise SystemExit("preclose-check: --cost-unavailable needs the reason the runtime "
-                         "reported no usage.")
+    envelope is recorded; Codex reports no tokens, so they are "unavailable".
+
+    Each flag or flag pair is its own `check` (harmonic-forge#1880), so a
+    --dry-run names every one. Presence is read from the typed argument, so a
+    flag that failed to parse is not reported a second time as missing."""
+    typed_tokens = getattr(args, "panel_tokens", None)
+    typed_ms = getattr(args, "panel_ms", None)
+    envelope = getattr(args, "envelope", None)
+    tokens = check("--panel-tokens", lambda: _count("--panel-tokens", typed_tokens, minimum=1))
+    ms = check("--panel-ms", lambda: _count("--panel-ms", typed_ms, minimum=1))
+    cross_ms = check("--cross-family-ms", lambda: cross_family_ms(args))
+    typed_reason = getattr(args, "cost_unavailable", None)
+    reason = str(typed_reason or "").strip()
+    if typed_reason is not None and not reason:
+        check("--cost-unavailable", lambda: _refuse(
+            "preclose-check: --cost-unavailable needs the reason the runtime reported no usage."))
     if len(reason) > 200:
-        raise SystemExit("preclose-check: --cost-unavailable is a reason, at most 200 characters.")
-    if reason and (tokens is not None or ms is not None):
-        raise SystemExit("preclose-check: --cost-unavailable stands in for --panel-tokens and "
-                         "--panel-ms; pass it or them, not both.")
+        check("--cost-unavailable", lambda: _refuse(
+            "preclose-check: --cost-unavailable is a reason, at most 200 characters."))
+    if reason and (typed_tokens is not None or typed_ms is not None):
+        check("--cost-unavailable", lambda: _refuse(
+            "preclose-check: --cost-unavailable stands in for --panel-tokens and "
+            "--panel-ms; pass it or them, not both."))
     if not reason:
-        missing = [flag for flag, value in (("--panel-tokens", tokens), ("--panel-ms", ms))
-                   if value is None]
+        missing = [flag for flag, value in (("--panel-tokens", typed_tokens),
+                                            ("--panel-ms", typed_ms)) if value is None]
         if missing:
-            raise SystemExit(
+            check("panel cost", lambda: _refuse(
                 f"preclose-check: --complete needs {' and '.join(missing)}: the sum of every "
                 "refuter's subagent_tokens, and first-spawn-to-last-result wall-clock. When the "
                 "runtime reported no usage, pass --cost-unavailable \"<reason>\" instead. A pass's "
-                "cost is never silent and never zero (harmonic-forge#889).")
-    if (getattr(args, "envelope", None) and cross_ms is None
-            and not envelope_unmeasured(getattr(args, "envelope", None))):
-        raise SystemExit("preclose-check: --envelope carries no measured duration_ms (a legacy "
-                         "envelope), so it needs --cross-family-ms <ms>: the wall-clock of the "
-                         "cross_family_call.sh run, measured around the call (harmonic-forge#889, "
-                         "#1422).")
-    if cross_ms is not None and not getattr(args, "envelope", None):
-        raise SystemExit("preclose-check: --cross-family-ms without --envelope: no cross-family "
-                         "call is recorded for this pass.")
+                "cost is never silent and never zero (harmonic-forge#889)."))
+    if (envelope and cross_ms is None and getattr(args, "cross_family_ms", None) is None
+            and not envelope_unmeasured(envelope)):
+        check("cross-family wall-clock", lambda: _refuse(
+            "preclose-check: --envelope carries no measured duration_ms (a legacy "
+            "envelope), so it needs --cross-family-ms <ms>: the wall-clock of the "
+            "cross_family_call.sh run, measured around the call (harmonic-forge#889, "
+            "#1422)."))
+    if cross_ms is not None and not envelope:
+        check("cross-family wall-clock", lambda: _refuse(
+            "preclose-check: --cross-family-ms without --envelope: no cross-family "
+            "call is recorded for this pass."))
     cost: dict = {"cost_unavailable": reason} if reason else {"panel_tokens": tokens, "panel_ms": ms}
     if cross_ms is not None:
         cost["cross_family_ms"] = cross_ms
@@ -2146,6 +2337,10 @@ def main() -> None:
                         help="Plan against the committed diff even with uncommitted changes present.")
     parser.add_argument("--allow-repo-mismatch", action="store_true",
                         help="Permit --repo to differ from this checkout's origin remote.")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="With an unforced --complete: run every check, print one line per "
+                             "defect and record no pass. A clean one is --complete's precheck "
+                             "(harmonic-forge#1880).")
     parser.add_argument("--force-probe", action="store_true",
                         help="With --force or --rebase-verdict: run the call's own checks and stop "
                              "at its first write, grant consume or panel print, so every refusal "
@@ -2182,7 +2377,15 @@ def _probe_mode(args: argparse.Namespace) -> str:
 
 
 def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    _caller_path.resolve_args(args, 'findings', 'envelope', 'brief')  # harmonic-forge#1117 AC2, #1756
+    dry = bool(args.dry_run)
+    if dry and (not args.complete or args.force or args.gate or args.post_verdict
+                or args.cluster_verdict or args.rebase_verdict):
+        parser.error("--dry-run applies only with an unforced --complete; to check a forced call "
+                     "use --force-probe (harmonic-forge#1880)")
+    # harmonic-forge#1117 AC2, #1756; --reverify joins them so the precheck
+    # receipt binds the same file the tool reads (harmonic-forge#1880).
+    _caller_path.resolve_args(args, 'findings', 'envelope', 'brief', 'reverify')
+    args.defects = defects = Defects(dry)
     # harmonic-forge#1076: the preflight receipt is recorded (or required) only
     # once main()'s own argument validation has passed, just before dispatch, so
     # a no-force run this tool rejects never counts as the preflight.
@@ -2206,29 +2409,35 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
                    if not value]
         if missing:
             parser.error(f"--rebase-verdict needs {', '.join(missing)} (harmonic-forge#1756)")
-    elif args.brief:
-        parser.error("--brief applies only with --rebase-verdict (harmonic-forge#1756)")
-    if (args.complete or args.gate or args.post_verdict or args.cluster_verdict
-            or args.rebase_verdict) and (
-            args.arm != "auto" or args.arm_reason or args.re_enroll):
-        parser.error("--arm/--arm-reason belong to the plan: the pass records the arm the plan "
-                     "chose. Re-plan with --arm <arm> --arm-reason \"<why>\" (harmonic-forge#890).")
-    if (args.complete or args.post_verdict) and not args.own_model:
-        parser.error("--complete/--post-verdict need --own-model <the calling session's model>: "
-                     "the receipt's label names the family that did the work (harmonic-forge#848)")
+    else:
+        defects.usage(parser, "--brief", args.brief,
+                      "--brief applies only with --rebase-verdict (harmonic-forge#1756)")
+    defects.usage(
+        parser, "--arm",
+        (args.complete or args.gate or args.post_verdict or args.cluster_verdict
+         or args.rebase_verdict) and (args.arm != "auto" or args.arm_reason or args.re_enroll),
+        "--arm/--arm-reason belong to the plan: the pass records the arm the plan "
+        "chose. Re-plan with --arm <arm> --arm-reason \"<why>\" (harmonic-forge#890).")
+    defects.usage(
+        parser, "--own-model", (args.complete or args.post_verdict) and not args.own_model,
+        "--complete/--post-verdict need --own-model <the calling session's model>: "
+        "the receipt's label names the family that did the work (harmonic-forge#848)")
     # harmonic-forge#1419 reforge pass 2 (sticky-wicket PATCH #5): the model name
     # is spliced into the provenance label, so a control character could shape a
     # second label line. Refused, not stripped.
     # Post-verdict check: isprintable() also refuses Unicode line separators
     # (U+0085, U+2028, U+2029), which ASCII-only checks let through.
-    if args.own_model and not args.own_model.isprintable():
-        parser.error("--own-model must be one line of printable text (harmonic-forge#1419)")
-    if args.resolved_path and not (args.post_verdict or args.rebase_verdict):
-        parser.error("--resolved-path applies only with --post-verdict or --rebase-verdict "
-                     "(harmonic-forge#1662, #1756)")
-    if bool(args.resolved_path) != bool(args.resolution_sha256):
-        parser.error("--resolved-path and --resolution-sha256 go together: the sha256 is of "
-                     "the resolution diff the refuter's brief carried (harmonic-forge#1662, D92)")
+    defects.usage(parser, "--own-model", args.own_model and not args.own_model.isprintable(),
+                  "--own-model must be one line of printable text (harmonic-forge#1419)")
+    defects.usage(
+        parser, "--resolved-path",
+        args.resolved_path and not (args.post_verdict or args.rebase_verdict),
+        "--resolved-path applies only with --post-verdict or --rebase-verdict "
+        "(harmonic-forge#1662, #1756)")
+    defects.usage(
+        parser, "--resolution-sha256", bool(args.resolved_path) != bool(args.resolution_sha256),
+        "--resolved-path and --resolution-sha256 go together: the sha256 is of "
+        "the resolution diff the refuter's brief carried (harmonic-forge#1662, D92)")
     if args.gate:
         if not args.findings:
             parser.error("--gate needs --findings")
@@ -2254,7 +2463,32 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         if not args.comment_url:
             parser.error("--cluster-verdict needs --comment-url")
         _finish(_isolated_mode(cluster_verdict, args))
-    _finish(_isolated_mode(complete if args.complete else plan, args))
+    # harmonic-forge#1880: an unforced --complete needs the receipt of a clean
+    # --dry-run of the same call. A forced one is guarded by its grant only
+    # (operator ruling 2026-11-19, harmonic-forge#1291).
+    gated = args.complete and not args.force
+    if gated and not dry:
+        refusal = _preflight.require(TOOL_PATH, sys.argv[1:], extra=_precheck_state(args))
+        if refusal:
+            raise SystemExit(f"preclose-check: {refusal}")
+    code = _isolated_mode(complete if args.complete else plan, args)
+    if gated and dry and code == 0:
+        _preflight.record(TOOL_PATH, sys.argv[1:], extra=_precheck_state(args))
+    _finish(code)
+
+
+def _precheck_state(args: argparse.Namespace) -> str:
+    """State only the tool reads, bound into the precheck receipt: the issue's
+    preclose receipt and whether an IMC waiver exists."""
+    try:
+        repo = registered_repo(args.repo)
+    except SystemExit:
+        return "unregistered"
+    try:
+        receipt = hashlib.sha256(receipt_path(repo, args.issue).read_bytes()).hexdigest()
+    except OSError:
+        receipt = "absent"
+    return f"{receipt} imc={imc_forced(repo, args.issue)}"
 
 
 def _isolated_mode(mode, args: argparse.Namespace) -> int:

@@ -74,7 +74,9 @@ MODE_KEYS = {"name", "match", "exact", "class", "cite", "note", "precheck", "gua
              "examples"}
 #: harmonic-forge#1772: each a list of argv lists; `precheck` on a precheck mode only.
 EXAMPLE_KEYS = {"match", "not_match", "precheck"}
-PRECHECK_FORM_KEYS = {"strip", "add", "add_at"}
+#: harmonic-forge#1880: `exclude` names options that take a call out of the mode
+#: (preclose's `--force`, which its grant guards instead of a receipt).
+PRECHECK_FORM_KEYS = {"strip", "add", "add_at", "exclude"}
 #: bind_args keys beyond BINDS: the directory git runs in for the origin binds.
 BIND_ARG_EXTRA = ("git_dir",)
 MISE_TASK_KEYS = {"task", "prefix"}
@@ -390,7 +392,8 @@ def _precheck_gate_fields(mode: dict, where: str) -> None:
             raise RegistryError(f"{where}: a precheck mode needs {field} (harmonic-forge#1291)")
     form = _keys(mode["precheck_form"], PRECHECK_FORM_KEYS, f"{where} precheck_form")
     strip, add = form.get("strip", []), form.get("add", [])
-    for name, tokens in (("strip", strip), ("add", add)):
+    exclude = form.get("exclude", [])
+    for name, tokens in (("strip", strip), ("add", add), ("exclude", exclude)):
         if not isinstance(tokens, list) or not all(isinstance(t, str) and t.startswith("-") for t in tokens):
             raise RegistryError(f"{where}: precheck_form.{name} must be a list of option tokens")
     if not strip and not add:
@@ -399,6 +402,7 @@ def _precheck_gate_fields(mode: dict, where: str) -> None:
         raise RegistryError(f"{where}: precheck_form.add_at is a non-negative position for an add token")
     form.setdefault("strip", [])
     form.setdefault("add", [])
+    form.setdefault("exclude", [])
     bind_args = _keys(mode["bind_args"], set(BINDS) | set(BIND_ARG_EXTRA), f"{where} bind_args")
     if "args" in bind_args:
         raise RegistryError(f"{where}: bind_args never names args (the argv is always bound)")
