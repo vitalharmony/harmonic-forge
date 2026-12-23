@@ -1459,6 +1459,18 @@ class RedirectDenyText(unittest.TestCase):
         self.assertTrue(self._denied(payload))
         return self._reason(payload)
 
+    def test_a_redirected_read_with_the_general_text_is_told_to_pipe_to_tee(self) -> None:
+        """harmonic-forge#2111: still denied; the text says what to type instead."""
+        for command in ('gh api repos/o/r/issues/5 > "$F"',
+                        "gh api repos/o/r/issues/5 > f; echo $?",
+                        "gh api repos/o/r/issues/5 2>&1 | head"):
+            with self.subTest(command=command):
+                payload = run_hook(bash(command))
+                self.assertTrue(self._denied(payload))
+                reason = self._reason(payload)
+                self.assertIn("cannot name or prove", reason)
+                self.assertIn("| tee <path>", reason)
+
     def _reason_with_fault(self, fault_when) -> str:
         real = hook.A.classify_argv
 
