@@ -1133,21 +1133,22 @@ def gate(args: argparse.Namespace) -> int:
     tail = ("--envelope <envelope path>" if required
             else "--not-triggered") + \
         " --own-model <your session's model> --panel-tokens <sum> --panel-ms <ms>"
-    command = (f'python3 "${{HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}}/tools/gh/preclose_check.py" '
-              f"--repo {repo} --issue {args.issue} --complete --findings {shlex.quote(args.findings)} "
-              f"--threat-model <good-faith|hostile-author> {tail}"
-              + (" --cross-family" if args.cross_family else "")
-              # Preclose pass 1 finding 3: --complete must count what --gate counted.
-              + (f" --residuals-url {shlex.quote(args.residuals_url)}"
-                 if getattr(args, "residuals_url", None) else "")
-              # Sticky-wicket P6: and the same refs --gate reviewed.
-              + (f" --base {shlex.quote(args.base)}"
-                 if getattr(args, "base", "origin/main") != "origin/main" else "")
-              + (f" --head {shlex.quote(args.head)}"
-                 if getattr(args, "head", "HEAD") != "HEAD" else ""))
-    print(f"  {command} --dry-run")
-    print("Once it is clean, record the pass:")
-    print(f"  {command}")
+    rest = (f"--repo {repo} --issue {args.issue} --complete --findings {shlex.quote(args.findings)} "
+            f"--threat-model <good-faith|hostile-author> {tail}"
+            + (" --cross-family" if args.cross_family else "")
+            # Preclose pass 1 finding 3: --complete must count what --gate counted.
+            + (f" --residuals-url {shlex.quote(args.residuals_url)}"
+               if getattr(args, "residuals_url", None) else "")
+            # Sticky-wicket P6: and the same refs --gate reviewed.
+            + (f" --base {shlex.quote(args.base)}"
+               if getattr(args, "base", "origin/main") != "origin/main" else "")
+            + (f" --head {shlex.quote(args.head)}"
+               if getattr(args, "head", "HEAD") != "HEAD" else ""))
+    for flag in (" --dry-run", ""):
+        if not flag:
+            print("Once it is clean, record the pass:")
+        print(f'  python3 "${{HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}}/tools/gh/preclose_check.py" '
+              f"{rest}{flag}")
     if required:
         print("  (add --cross-family-ms <ms> only for a legacy envelope with no duration_ms;")
         print("   the measured duration is recorded otherwise, harmonic-forge#1422)")

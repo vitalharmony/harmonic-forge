@@ -503,13 +503,13 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   match = ["--gate"]
   class = "local-write"
   note = "prints the branch; writes only its _preflight receipt (rule step 3)"
-  cite = ["tools/gh/preclose_check.py:638-640", "tools/gh/preclose_check.py:1477-1481", "tools/gh/preclose_check.py:1362"]
+  cite = ["tools/gh/preclose_check.py:714-716", "tools/gh/preclose_check.py:1585-1589", "tools/gh/preclose_check.py:1470"]
   [[tool.mode]]
   name = "--post-verdict"
   match = ["--post-verdict"]
   class = "shared-state"
   gap = "writes the pass receipt"
-  cite = ["tools/gh/preclose_check.py:1482", "tools/gh/preclose_check.py:1618"]
+  cite = ["tools/gh/preclose_check.py:1590", "tools/gh/preclose_check.py:1757"]
   [[tool.mode]]
   name = "--cluster-verdict --force"
   match = ["--cluster-verdict", "--force"]
@@ -517,16 +517,16 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   guard_kind = "operator-grant"
   guard = "FORCE <key> cluster line (force_grant.require)"
   guard_note = "the FORCE grant binds the head or typed SHA; no precheck receipt (harmonic-forge#1291 operator ruling 2026-11-19)"
-  cite = ["tools/gh/preclose_check.py:1355-1371", "tools/gh/preclose_check.py:1507", "tools/gh/preclose_check.py:1542-1545"]
+  cite = ["tools/gh/preclose_check.py:1463-1479", "tools/gh/preclose_check.py:1615", "tools/gh/preclose_check.py:1673-1676"]
   validates = [
-    {class = "receipt", cite = "tools/gh/preclose_check.py:184"},
+    {class = "receipt", cite = "tools/gh/preclose_check.py:260"},
   ]
   [[tool.mode]]
   name = "--cluster-verdict"
   match = ["--cluster-verdict"]
   class = "shared-state"
   gap = "writes the cluster verdict into the receipt"
-  cite = ["tools/gh/preclose_check.py:1493", "tools/gh/preclose_check.py:1551"]
+  cite = ["tools/gh/preclose_check.py:1601", "tools/gh/preclose_check.py:1682"]
   [[tool.mode]]
   name = "--complete --force"
   match = ["--complete", "--force"]
@@ -534,16 +534,16 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   guard_kind = "operator-grant"
   guard = "FORCE line (force_grant.require)"
   guard_note = "the FORCE grant binds the head or typed SHA; no precheck receipt (harmonic-forge#1291 operator ruling 2026-11-19)"
-  cite = ["tools/gh/preclose_check.py:1355-1371", "tools/gh/preclose_check.py:184"]
+  cite = ["tools/gh/preclose_check.py:1463-1479", "tools/gh/preclose_check.py:260"]
   validates = [
-    {class = "receipt", cite = "tools/gh/preclose_check.py:184"},
+    {class = "receipt", cite = "tools/gh/preclose_check.py:260"},
   ]
   [[tool.mode]]
   name = "--complete --dry-run"
   match = ["--complete", "--dry-run"]
   class = "local-write"
   note = "lists every --complete defect and records no pass; a clean one writes its precheck receipt (harmonic-forge#1880)"
-  cite = ["tools/gh/preclose_check.py:1935", "tools/gh/preclose_check.py:2476"]
+  cite = ["tools/gh/preclose_check.py:1940", "tools/gh/preclose_check.py:2481"]
   [[tool.mode]]
   name = "--complete"
   match = ["--complete"]
@@ -557,9 +557,9 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   receipt_writer = true
   backstop = "tools/gh/preclose_check.py"
   prefix = true
-  cite = ["tools/gh/preclose_check.py:1699"]
+  cite = ["tools/gh/preclose_check.py:1704"]
   validates = [
-    {class = "receipt", cite = "tools/gh/preclose_check.py:2471"},
+    {class = "receipt", cite = "tools/gh/preclose_check.py:2476"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:361-396"},
   ]
   [[tool.mode]]
@@ -569,16 +569,16 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   guard_kind = "operator-grant"
   guard = "FORCE line, plain or reforge (force_grant.require)"
   guard_note = "the FORCE grant binds the head or typed SHA; no precheck receipt (harmonic-forge#1291 operator ruling 2026-11-19)"
-  cite = ["tools/gh/preclose_check.py:1355-1371", "tools/gh/preclose_check.py:184", "tools/gh/preclose_check.py:930-934"]
+  cite = ["tools/gh/preclose_check.py:1463-1479", "tools/gh/preclose_check.py:260", "tools/gh/preclose_check.py:1024-1028"]
   validates = [
-    {class = "receipt", cite = "tools/gh/preclose_check.py:184"},
+    {class = "receipt", cite = "tools/gh/preclose_check.py:260"},
   ]
   [[tool.mode]]
   name = "plan"
   match = []
   class = "shared-state"
   gap = "writes the planned receipt"
-  cite = ["tools/gh/preclose_check.py:1499", "tools/gh/preclose_check.py:1013"]
+  cite = ["tools/gh/preclose_check.py:1607", "tools/gh/preclose_check.py:1104"]
 
 [[tool]]
 path = "tools/gh/preclose_enrollment.py"
