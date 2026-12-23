@@ -236,6 +236,17 @@ class CheckPreflightTest(_Fixture):
         self.assertEqual(code, 4)
         self.assertFalse((self.tmp / "receipts").exists())
 
+    def test_check_names_every_failed_precondition(self):
+        """harmonic-forge#1452 AC3; the exit code stays the first refusal's."""
+        with mock.patch.object(lane1_rebase, "newest_lane_marker", return_value="l1.rework"), \
+                mock.patch.object(lane1_rebase, "issue_labels", return_value={"tooling-exception"}), \
+                mock.patch.object(lane1_rebase, "lane3_open_on", return_value="/gate"), \
+                mock.patch.object(lane1_rebase, "worktrees_root", side_effect=lane1_rebase.Exit(4, "root unset")):
+            code, out = self.check()
+        self.assertEqual(code, 4)
+        for part in ("root unset", "newest lane marker", "is tooling-exception", "gate is open"):
+            self.assertIn(part, out)
+
 
 class Lane1RebaseTest(_Fixture):
     def test_clean_rebase_pushes_and_moves_impl_worktree(self):

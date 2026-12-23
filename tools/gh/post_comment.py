@@ -166,13 +166,15 @@ def main() -> int:
         parser.error("--body is refused through `mise run post-comment`; write the body "
                      "to a file and pass --file (harmonic-forge#266)")
     apply_project_identity(args.repo)  # harmonic-forge#804
+    missing = args.file is not None and not args.file.exists()
+    if missing:  # printed first, so one run names both faults (harmonic-forge#1452 AC3)
+        print(f"[POST-COMMENT] File not found: {args.file}", file=sys.stderr)
     refuse_amendment_route(args.repo, args.issue)  # harmonic-forge#1426
+    if missing:
+        return 1
 
     tmp_path: Path | None = None
     if args.file:
-        if not args.file.exists():
-            print(f"[POST-COMMENT] File not found: {args.file}", file=sys.stderr)
-            return 1
         body_file = args.file
         source_content = args.file.read_text()
     else:

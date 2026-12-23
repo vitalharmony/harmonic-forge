@@ -458,12 +458,43 @@ def _pass_covers(repo_dir: str, issue: int, old: str, passed: str) -> bool:
 ADMITTED = ("l2.done", "l3.spec", "l1.retest")
 
 
+def _every_exit(*steps) -> list:
+    """Run each step; the results. Raise one Exit naming every step's refusal,
+    with the first one's code (harmonic-forge#1452 AC3)."""
+    results, exits = [], []
+    for step in steps:
+        try:
+            results.append(step())
+        except Exit as exc:
+            exits.append(exc)
+    if exits:
+        raise Exit(exits[0].code, "; also: ".join(exc.message for exc in exits))
+    return results
+
+
 def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str | None:
     """Return the Lane 3 PASS Head-SHA, or None on an `ADMITTED` path."""
     # preclose F1018-2: the checks below read #issue, so the branch pushed
     # must be #issue's own (`feat|fix/<issue>-...`), never another issue's.
     if not re.match(rf"(?:feat|fix)/{issue}-", branch):
         raise Exit(4, f"{branch} is not #{issue}'s branch (expected feat/{issue}-... or fix/{issue}-...)")
+    return _every_exit(lambda: _check_marker(repo_dir, issue, old),
+                       lambda: _check_label(repo_dir, issue),
+                       lambda: _check_open_gate(repo_dir, old))[0]
+
+
+def _check_label(repo_dir: str, issue: int) -> None:
+    if "tooling-exception" in issue_labels(repo_dir, issue):
+        raise Exit(4, f"#{issue} is tooling-exception; Lane 2 branches only")
+
+
+def _check_open_gate(repo_dir: str, old: str) -> None:
+    gate = lane3_open_on(repo_dir, old)
+    if gate:
+        raise Exit(4, f"a Lane 3 gate is open on {old[:12]} in {gate}")
+
+
+def _check_marker(repo_dir: str, issue: int, old: str) -> str | None:
     hidden: list = []
     newest_report: dict = {}
     marker = newest_lane_marker(repo_dir, issue, hidden, newest_report)
@@ -497,11 +528,6 @@ def check_preconditions(repo_dir: str, issue: int, branch: str, old: str) -> str
     elif marker not in ADMITTED:
         raise Exit(4, f"newest lane marker on #{issue} is {marker!r}, not one of "
                       f"{', '.join(repr(m) for m in ADMITTED)} or a Lane 3 PASS on the branch head")
-    if "tooling-exception" in issue_labels(repo_dir, issue):
-        raise Exit(4, f"#{issue} is tooling-exception; Lane 2 branches only")
-    gate = lane3_open_on(repo_dir, old)
-    if gate:
-        raise Exit(4, f"a Lane 3 gate is open on {old[:12]} in {gate}")
     return passed
 
 
@@ -995,8 +1021,8 @@ def check(repo_dir: str, issue: int, branch: str) -> tuple[int, list[str]]:
     if not old or not main:
         return 1, [f"origin/{branch} or origin/main did not resolve via ls-remote"]
     try:
-        worktrees_root()  # harmonic-forge#1529: refuse here exactly as run() would
-        check_preconditions(repo_dir, issue, branch, old)
+        # harmonic-forge#1529: refuse on an unset root here exactly as run() would
+        _every_exit(worktrees_root, lambda: check_preconditions(repo_dir, issue, branch, old))
     except Exit as exc:
         return exc.code, [f"precondition: {exc.message}"]
     lines = [f"would-rebase {old[:12]} onto {main[:12]}"]

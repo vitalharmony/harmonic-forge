@@ -2,9 +2,11 @@
 """PreToolUse(Bash) entry for the precheck gate (harmonic-forge#1291).
 
 Thin: reads the hook payload, calls `tools/precheck/gate.py`'s `decide`, and
-prints a deny when it returns a reason. The decision and the decision log
-live in gate.py; a gate that cannot load fails open (harmonic-forge#1291
-sticky-wicket PATCH).
+prints a deny when it returns a reason. For a `Rewrite` (harmonic-forge#1452)
+it prints the precheck command as `updatedInput` with a note, and never a
+permission decision, so permissions judge the rewritten command. The decision
+and the decision log live in gate.py; a gate that cannot load fails open
+(harmonic-forge#1291 sticky-wicket PATCH).
 """
 from __future__ import annotations
 
@@ -20,15 +22,19 @@ def main() -> int:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     except Exception:  # noqa: BLE001 - an unreadable payload decides nothing
         return 0
+    output: dict | None = None
     try:
         import gate  # noqa: PLC0415
-        reason = gate.decide(payload)
+        found = gate.decide(payload, rewrite=True)
+        if isinstance(found, gate.Rewrite):
+            output = {"updatedInput": {**payload["tool_input"], "command": found.command},
+                      "additionalContext": found.note}
+        elif found:
+            output = {"permissionDecision": "deny", "permissionDecisionReason": found}
     except Exception:  # noqa: BLE001 - fail open: every gated tool's own consume() still refuses
-        reason = None
-    if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason}}))
+        output = None
+    if output:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}}))
     return 0
 
 

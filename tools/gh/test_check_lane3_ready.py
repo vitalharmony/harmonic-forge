@@ -753,6 +753,21 @@ class EveryTierSweepIntegrityTests(unittest.TestCase):
         self.assertIsNone(authority)
         self.assertIn("body-sha256", message)
 
+    def test_a_refusal_names_the_sweep_fault_and_the_ae_fault(self):
+        """harmonic-forge#1452 AC3."""
+        comments = [_comment(1, "ae", "2026-08-15T10:00:00Z", sha="b" * 40),
+                    _comment(2, "sweep", "2026-08-15T10:01:00Z", tier="W", body_sha256=self.WRONG)]
+        authority, message = c.resolve_gate_authority(comments, DEFAULT_SHA)
+        self.assertIsNone(authority)
+        self.assertIn("body-sha256", message)
+        self.assertIn("; also: AE (", message)
+
+    def test_a_missing_sweep_still_names_the_ae_fault(self):
+        authority, message = c.resolve_gate_authority(
+            [_comment(1, "ae", "2026-08-15T10:00:00Z", sha="b" * 40)], DEFAULT_SHA)
+        self.assertIsNone(authority)
+        self.assertIn("no gate-readiness sweep; also: AE (", message)
+
     def test_an_unedited_tier_w_sweep_under_an_ae_is_authorized(self):
         body = "Write tier W throughout.\n\nbody text"
         digest = __import__("hashlib").sha256(body.encode()).hexdigest()
@@ -870,6 +885,17 @@ class RequireProdRunTests(unittest.TestCase):
                                                "script": "scripts/1-1891-backfill-task-surface-on.py",
                                                "apply": True})
         self.assertEqual(verdict["authority_id"], 1)
+
+    def test_a_wrong_tier_and_a_wrong_action_are_one_refusal(self):
+        """harmonic-forge#1452 AC3."""
+        import contextlib
+        import io
+        err = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
+            self._run_main(self._thread(self.SCRIPT_A, sweep_tier="W"),
+                           ["--require-tier", "P", "--require-prod-run", "script=scripts/1-1892-nuke.py", "--json"])
+        self.assertIn("tier P is required", err.getvalue())
+        self.assertIn("; also: ", err.getvalue())
 
     def test_an_edited_ae_footer_is_refused(self):
         """harmonic-forge#878 C1c: PATCHing a posted AE's prod-run field to a

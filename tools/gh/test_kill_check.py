@@ -173,6 +173,27 @@ class KillCheckTests(_RepoFixture):
         self.assertEqual(self._validate(), 1)
         self.assertFalse((self.root / "receipts").exists())
 
+    def test_validate_names_every_problem_in_one_run(self) -> None:
+        """harmonic-forge#1452 AC3: bad entries, a patch that does not apply and
+        a bad timeout are one refusal, numbered as in the file."""
+        self._in_session()
+        bad = self.root / "bad.patch"
+        bad.write_text("--- a/f.py\n+++ b/f.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 9\n+    return 2\n")
+        good = {"ac": "AC1", "mechanism": "m", "patch": str(self.patch_file), "test": ["true"]}
+        self.checks_file.write_text(json.dumps([
+            "not an object", {**good, "ac": "", "test": "true", "patch": str(self.root / "gone.patch")},
+            good, {**good, "patch": str(bad)}]))
+        with self._argv(validate=True), self.assertRaises(SystemExit) as raised:
+            kill.validate(argparse.Namespace(repo=REPO, issue=ISSUE, base="origin/main", head="HEAD",
+                                             checks=str(self.checks_file), timeout=0))
+        text = str(raised.exception)
+        for part in ("6 problems:", "check 1 must be an object", "check 2 needs non-empty ac",
+                     "check 2 needs a non-empty argv", "gone.patch", "--timeout must be positive",
+                     "check 4's patch does not apply"):
+            self.assertIn(part, text)
+        self.assertNotIn("check 3", text)
+        self.assertFalse((self.root / "receipts").exists())
+
     def test_validate_runs_no_test(self) -> None:
         with patch.object(kill, "one_check", side_effect=AssertionError("ran a test")):
             self.assertEqual(self._validate(), 0)

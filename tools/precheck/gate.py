@@ -11,6 +11,9 @@ each real run of a precheck mode:
 - allow on a usable `FORCE <KEY> gate <refusal-id>` grant bound to this tool,
   mode and argument fingerprint (`allowed-override`). The gate never spends
   it: the tool's own `consume()` does, as the real run starts;
+- else, for one plain call (`rewrite_for`) from the hook, run its precheck
+  form in the call's place and say so (`rewritten-precheck`,
+  harmonic-forge#1452): the real call never runs on this path;
 - else deny, printing the exact precheck command, the fingerprint, a refusal
   id and the FORCE line that would release this one call (`refused`).
 
@@ -43,8 +46,8 @@ the hook:
 prints one JSON object per gated simple command: tool, mode, class, run
 (`real` or `precheck`), fingerprint, session (`CLAUDE_CODE_SESSION_ID` or
 `no-session`), receipt (whether that session holds a live one), decision
-(`ungated`, `precheck`, `allowed-receipt`, `allowed-override`, `refused`, or
-`error`) and the precheck command it would print. Exit 0, or 2 on an error
+(`ungated`, `precheck`, `allowed-receipt`, `allowed-override`,
+`rewritten-precheck`, `refused`, or `error`) and the precheck command it would print. Exit 0, or 2 on an error
 object. It writes nothing: no decisions.jsonl row, no refusal record, no receipt.
 """
 from __future__ import annotations
@@ -58,6 +61,7 @@ import shlex
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 FORGE_ROOT = HERE.parents[1]
@@ -252,6 +256,68 @@ def refusal_text(call: _Call, mode: dict, fp: str, rid: str | None, why: str = "
 
 
 # --------------------------------------------------------------------------
+# The rewrite (harmonic-forge#1452).
+
+class Rewrite(NamedTuple):
+    """The hook runs `command` (the precheck form) in the real call's place and
+    shows `note` beside its output. Never a permission decision."""
+    command: str
+    note: str
+
+
+def _plain_call(command: str) -> _Call | None:
+    """The gated call `command` makes, when the whole text is that one call and
+    nothing else: one simple command, no redirect, no separator on either side,
+    only words bash passes on literally (`consent_ticket.plain_words`), no
+    prefix (`env X=1`, `timeout 60`, `bash -c`) and no interpreter flag."""
+    import consent_ticket  # noqa: PLC0415
+    items = shell_parse.simple_commands(command)
+    if len(items) != 1 or not isinstance(items[0], shell_parse.SimpleCommand):
+        return None
+    item = items[0]
+    if item.redirects or item.sep_before or item.sep_after:
+        return None
+    words = consent_ticket.plain_words(command)
+    if not words or len(words) != 1 or words[0] != item.argv:
+        return None
+    call = _direct_call(words[0])
+    if call is None or any(token.startswith("-") for token in call.spelling[:-1]):
+        return None
+    return call
+
+
+def rewrite_for(command: str, call: _Call, mode: dict) -> str | None:
+    """The precheck command that may run in place of `command`, or None to
+    refuse as before. The rewritten text passes the same plain-call test and is
+    classified again: it must be the precheck form of the same tool and mode."""
+    plain = _plain_call(command)
+    if plain is None or plain.tool["path"] != call.tool["path"] or plain.argv != call.argv:
+        return None
+    rewritten = precheck_command(plain, mode)
+    again = _plain_call(rewritten)
+    if again is None or again.tool["path"] != call.tool["path"]:
+        return None
+    found = receipts.classify(again.tool, again.argv)
+    if found is None or found[1] or found[0]["name"] != mode["name"]:
+        return None
+    return rewritten
+
+
+def rewrite_note(command: str, call: _Call, mode: dict, fp: str, rid: str) -> str:
+    key = _issue_key(call.argv) or "<KEY>"
+    return "\n".join([
+        f"precheck gate (harmonic-forge#1452): only the PRECHECK is run. {call.tool['path']} {mode['name']} did "
+        "NOT run, and nothing was posted or written by it: the call had no live precheck receipt, so its "
+        "precheck form is run in its place.",
+        "If the output shows a clean precheck, send the original call again, unchanged:",
+        f"  {command}",
+        "If it shows problems, fix all of them first.",
+        f"Argument fingerprint: {fp[:12]}.",
+        f"Refusal id: {rid}. Only the operator can release this one call without a clean precheck, by typing "
+        f"as a prompt's first line: FORCE {key} gate {rid}: <reason>"])
+
+
+# --------------------------------------------------------------------------
 # The store: decisions and refusal records.
 
 def refusals_dir() -> Path:
@@ -293,7 +359,8 @@ def read_refusal(rid: str) -> dict | None:
 # The decision.
 
 def _decide_call(call: _Call, sid: str, cwd: str, deadline: float, *, store: bool,
-                 tuid: str | None = None) -> str | None:
+                 tuid: str | None = None, rewrite: str | None = None) -> str | Rewrite | None:
+    """`rewrite`: the whole Bash command, when the caller can run a rewrite."""
     found = receipts.classify(call.tool, call.argv)
     if found is None:
         return None
@@ -318,6 +385,18 @@ def _decide_call(call: _Call, sid: str, cwd: str, deadline: float, *, store: boo
     ts = time.time()
     rid = refusal_id(sid, call.tool, mode, fp, ts)
     write_refusal(rid, sid, _issue_key(call.argv), call, mode, fp, ts)
+    if rewrite is not None and sid != receipts.NO_SESSION:
+        # A fault while building the rewrite falls through to the refusal below,
+        # not to the outer `except`, which would allow the call.
+        built = None
+        with contextlib.suppress(Exception):
+            text = rewrite_for(rewrite, call, mode)
+            if text is not None:
+                built = Rewrite(text, rewrite_note(rewrite, call, mode, fp, rid))
+        if built is not None:
+            log("rewritten-precheck", tool=call.tool["path"], mode=mode["name"], klass=mode["class"], fp=fp,
+                sid=sid, tuid=tuid)
+            return built
     end = log("refused", tool=call.tool["path"], mode=mode["name"], klass=mode["class"], fp=fp, sid=sid,
               tuid=tuid)
     # harmonic-forge#1770: shadow denial budget, read back from this refusal's
@@ -340,8 +419,9 @@ def _cd_target(item: shell_parse.SimpleCommand, cwd: str) -> str | None:
 
 
 def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
-                   tuid: str | None = None) -> str | None:
-    """The deny reason for one Bash command, or None."""
+                   tuid: str | None = None, rewrite: bool = False) -> str | Rewrite | None:
+    """The deny reason for one Bash command, a Rewrite (only with `rewrite`),
+    or None."""
     deadline = time.monotonic() + receipts.DEADLINE_S
     try:
         calls, others, parsed = _calls_in(command)
@@ -366,7 +446,8 @@ def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
                     current = target
         where = current if len(calls) == 1 else cwd
         for call in calls:
-            reason = _decide_call(call, sid, where, deadline, store=store, tuid=tuid)
+            reason = _decide_call(call, sid, where, deadline, store=store, tuid=tuid,
+                                  rewrite=command if rewrite and store and len(calls) == 1 else None)
             if reason:
                 return reason
         return None
@@ -377,7 +458,8 @@ def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
         return None
 
 
-def decide(payload: dict) -> str | None:
+def decide(payload: dict, *, rewrite: bool = False) -> str | Rewrite | None:
+    """The hook's decision. Only a caller that can run a Rewrite asks for one."""
     if not isinstance(payload, dict) or payload.get("tool_name") not in ("Bash", None):
         return None
     tool_input = payload.get("tool_input")
@@ -387,7 +469,8 @@ def decide(payload: dict) -> str | None:
     sid = str(payload.get("session_id") or "").strip() or receipts.NO_SESSION
     cwd = str(payload.get("cwd") or os.getcwd())
     tuid = payload.get("tool_use_id")
-    return decide_command(command, sid, cwd, tuid=tuid if isinstance(tuid, str) and tuid else None)
+    return decide_command(command, sid, cwd, tuid=tuid if isinstance(tuid, str) and tuid else None,
+                          rewrite=rewrite)
 
 
 def refuses(command: str, cwd: str | None, env_names) -> str | None:
@@ -451,6 +534,10 @@ def check_command(command: str, sid: str, cwd: str) -> list[dict]:
                 entry["decision"] = "allowed-override"
             else:
                 entry["decision"] = "refused"
+                if len(calls) == 1 and sid != receipts.NO_SESSION:
+                    with contextlib.suppress(Exception):
+                        if rewrite_for(command, call, mode) is not None:
+                            entry["decision"] = "rewritten-precheck"
         out.append(entry)
     return out
 

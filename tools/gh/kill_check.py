@@ -119,7 +119,47 @@ def write_receipt(repo: str, issue: int, payload: dict) -> Path:
     return path
 
 
-def checked_inputs(path_arg: str) -> list[dict]:
+def refuse_all(problems: list[str]) -> None:
+    """One refusal naming every problem (harmonic-forge#1452 AC3); a single
+    problem keeps its own one-line text."""
+    if len(problems) == 1:
+        raise SystemExit(f"kill-check: {problems[0]}")
+    if problems:
+        raise SystemExit(f"kill-check: {len(problems)} problems:\n" + "\n".join(
+            f"{number}. {problem}" for number, problem in enumerate(problems, 1)))
+
+
+def _checked_entry(number: int, entry: object) -> tuple[dict | None, list[str]]:
+    """(the check, []) for a sound entry, else (None, every problem it has)."""
+    if not isinstance(entry, dict):
+        return None, [f"check {number} must be an object"]
+    problems: list[str] = []
+    ac, mechanism, patch_arg, test = (entry.get(key) for key in
+                                      ("ac", "mechanism", "patch", "test"))
+    if not all(isinstance(value, str) and value.strip()
+               for value in (ac, mechanism, patch_arg)):
+        problems.append(f"check {number} needs non-empty ac, mechanism, patch")
+    if not isinstance(test, list) or not test or not all(
+            isinstance(token, str) and token for token in test):
+        problems.append(f"check {number} needs a non-empty argv string list")
+    patch, patch_text = None, ""
+    if isinstance(patch_arg, str) and patch_arg.strip():
+        patch = Path(patch_arg).resolve()
+        try:
+            patch_text = patch.read_text(encoding="utf-8")
+        except OSError as exc:
+            problems.append(f"cannot read patch {patch}: {exc}")
+    if problems:
+        return None, problems
+    return {"ac": ac, "mechanism": mechanism, "patch_path": str(patch),
+            "patch_text": patch_text,
+            "patch_sha256": hashlib.sha256(patch_text.encode()).hexdigest(),
+            "test": test}, []
+
+
+def read_checks(path_arg: str) -> tuple[list[tuple[int, dict]], list[str]]:
+    """Every sound check with its number in the file, and every problem. An
+    unreadable or empty file refuses at once: there is nothing more to read."""
     path = Path(path_arg).resolve()
     try:
         entries = json.loads(path.read_text(encoding="utf-8"))
@@ -127,28 +167,20 @@ def checked_inputs(path_arg: str) -> list[dict]:
         raise SystemExit(f"kill-check: cannot read checks {path}: {exc}") from exc
     if not isinstance(entries, list) or not entries:
         raise SystemExit("kill-check: --checks must be a non-empty JSON list")
-    checks: list[dict] = []
+    checks: list[tuple[int, dict]] = []
+    problems: list[str] = []
     for number, entry in enumerate(entries, 1):
-        if not isinstance(entry, dict):
-            raise SystemExit(f"kill-check: check {number} must be an object")
-        ac, mechanism, patch_arg, test = (entry.get(key) for key in
-                                          ("ac", "mechanism", "patch", "test"))
-        if not all(isinstance(value, str) and value.strip()
-                   for value in (ac, mechanism, patch_arg)):
-            raise SystemExit(f"kill-check: check {number} needs non-empty ac, mechanism, patch")
-        if not isinstance(test, list) or not test or not all(
-                isinstance(token, str) and token for token in test):
-            raise SystemExit(f"kill-check: check {number} needs a non-empty argv string list")
-        patch = Path(patch_arg).resolve()
-        try:
-            patch_text = patch.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise SystemExit(f"kill-check: cannot read patch {patch}: {exc}") from exc
-        checks.append({"ac": ac, "mechanism": mechanism, "patch_path": str(patch),
-                       "patch_text": patch_text,
-                       "patch_sha256": hashlib.sha256(patch_text.encode()).hexdigest(),
-                       "test": test})
-    return checks
+        check, found = _checked_entry(number, entry)
+        problems += found
+        if check is not None:
+            checks.append((number, check))
+    return checks, problems
+
+
+def checked_inputs(path_arg: str) -> list[dict]:
+    checks, problems = read_checks(path_arg)
+    refuse_all(problems)
+    return [check for _number, check in checks]
 
 
 def scratch_parent() -> Path:
@@ -308,21 +340,24 @@ TOOL_PATH = "tools/gh/kill_check.py"
 def validate(args: argparse.Namespace) -> int:
     """harmonic-forge#1215 AC2: the read-only preflight of `run`. Checks the
     checks file's schema and that every patch applies at `--head`, using a
-    throwaway index; runs no test and writes nothing to the repo."""
+    throwaway index; runs no test and writes nothing to the repo. One run names
+    every problem in the checks file and every patch that does not apply
+    (harmonic-forge#1452 AC3)."""
     import _preflight  # noqa: PLC0415
     repo, sha, _change = identity(args.repo, args.issue, args.base, args.head)
-    checks = checked_inputs(args.checks)
+    checks, problems = read_checks(args.checks)
     if args.timeout <= 0:
-        raise SystemExit("kill-check: --timeout must be positive")
+        problems.append("--timeout must be positive")
     with tempfile.TemporaryDirectory(prefix="kill-check-validate-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         subprocess.run(["git", "read-tree", sha], check=True, capture_output=True, env=env)
-        for number, check in enumerate(checks, 1):
+        for number, check in checks:
             done = subprocess.run(["git", "apply", "--check", "--cached", check["patch_path"]],
                                   capture_output=True, text=True, env=env)
             if done.returncode != 0:
-                raise SystemExit(f"kill-check: check {number}'s patch does not apply at "
-                                 f"{sha[:12]}: {done.stderr.strip()}")
+                problems.append(f"check {number}'s patch does not apply at "
+                                f"{sha[:12]}: {done.stderr.strip()}")
+    refuse_all(problems)
     _preflight.record(TOOL_PATH, sys.argv[1:])
     print(f"kill-check --validate: {len(checks)} check(s) valid at {sha[:12]}; "
           f"`run` with the same arguments is unlocked")

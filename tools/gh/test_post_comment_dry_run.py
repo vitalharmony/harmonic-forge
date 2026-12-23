@@ -71,6 +71,18 @@ class DryRunCase(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue(), posted
 
 
+class EveryFaultInOneRun(DryRunCase):
+    """harmonic-forge#1452 AC3."""
+
+    def test_a_missing_file_and_the_amendment_route_are_both_named(self) -> None:
+        rc, _out, err, posted = self.run_main(["--repo", REPO, "--issue", str(ISSUE), "--file", "gone.md",
+                                               "--dry-run"], labels=TE, comments=HANDOFF)
+        self.assertIn("File not found", err)
+        self.assertIn("is an amendment", str(rc))
+        posted.assert_not_called()
+        self.assertEqual(self.receipts(), [])
+
+
 class DryRunPostsNothing(DryRunCase):
     """AC1."""
 
