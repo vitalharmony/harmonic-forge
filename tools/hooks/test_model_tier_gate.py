@@ -1540,7 +1540,8 @@ class RouteFloorRaiseAtTheGate(unittest.TestCase):
     def test_a_claude_payload_with_a_model_field_is_not_codex(self):
         """Claude Code 2.1.353 and later send `model` on every tool call (harmonic-forge#2095)."""
         for model, met in (("claude-opus-5-6", True), ("claude-fable-5-2", True),
-                           ("claude-sonnet-5-6", False), ("claude-haiku-5-5", False)):
+                           ("claude-sonnet-5-6", False), ("claude-haiku-5-5", False),
+                           ("Claude-Opus-5-6", True)):
             with self.subTest(model=model):
                 self.assertEqual(m.required_tier_met(self._claude_payload(model, model), True), met)
 
@@ -1572,7 +1573,7 @@ class RouteFloorRaiseAtTheGate(unittest.TestCase):
         self.assertIn("/model opus", out)
 
     def test_a_model_that_only_contains_a_claude_name_stays_codex(self):
-        for model in ("gpt-6-claude-opus", "opus", "xclaude-opus-5", "", None, 42, ["claude-opus-5"]):
+        for model in ("gpt-6-claude-opus", "opus", "xclaude-opus-5", "claude", "claudex-opus-5", "", None, 42, ["claude-opus-5"]):
             with self.subTest(model=model):
                 self.assertFalse(m.required_tier_met(
                     self._claude_payload("claude-opus-5-6", model), True))
