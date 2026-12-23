@@ -534,6 +534,9 @@ class _ForceProbes:
 
 
 _FORCE_LINE_RE = re.compile(r"^FORCE\b")
+#: As `_FENCE_RE`, and a fence may also open after list markers (`1. `, `- `)
+#: on its own line. BATCH keeps `_FENCE_RE`, so its decisions do not change.
+_FORCE_FENCE_RE = re.compile(r"^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})(.*)$")
 #: harmonic-forge#1449: a grammar example, `FORCE F1166: <reason>`. Anchored at
 #: the first colon, so the whole reason is the placeholder; a `<https://...>`
 #: link holds a colon and is a real reason.
@@ -542,17 +545,10 @@ _FORCE_PLACEHOLDER_RE = re.compile(r"^[^:]*:[ \t]*<[^<>:]*>[ \t]*$")
 
 def _loose_force_lines(text: str) -> list[str]:
     """FORCE lines of `text` in any form, placeholders skipped
-    (harmonic-forge#1449). A grammar that cannot load yields none: the prompt
-    hook's parse could not accept them either."""
+    (harmonic-forge#1449)."""
     if "FORCE" not in text:
         return []
-    try:
-        from expand_lane_shorthand import _FENCE_RE  # noqa: PLC0415
-    except KeyboardInterrupt:
-        raise
-    except BaseException:  # noqa: BLE001 - the block checks must still run
-        return []
-    return [line for line in _line_candidates(text, _FORCE_LINE_RE, _FENCE_RE)
+    return [line for line in _line_candidates(text, _FORCE_LINE_RE, _FORCE_FENCE_RE)
             if not _FORCE_PLACEHOLDER_RE.search(line)]
 
 
@@ -617,20 +613,21 @@ def _line_candidates(text: str, line_re, fence_re) -> list[str]:
     content of every inline code span that it matches on a line outside a
     fenced block (harmonic-forge#1904 amendment, operator Q6; #1449). A
     backtick run whose info string holds a backtick is no fence (CommonMark),
-    as in `turn_question._prose_lines`."""
-    found, opener, indent = [], None, ""
+    as in `turn_question._prose_lines`. A fenced line loses up to its fence's
+    own indentation, and only a line with no list marker closes the fence."""
+    found, opener, indent = [], None, 0
     for line in (text or "").splitlines():
-        if line_re.match(line.removeprefix(indent)):
+        if line_re.match(line[min(indent, len(line) - len(line.lstrip(" \t"))):]):
             found.append(line.strip())
         fence = fence_re.match(line)
         if opener is None:
             if fence and not (fence.group(1)[0] == "`" and "`" in fence.group(2)):
-                opener, indent = fence.group(1), line[:fence.start(1)]
+                opener, indent = fence.group(1), fence.start(1)
                 continue
         else:
-            if (fence and fence.group(1)[0] == opener[0]
+            if (fence and fence.group(1)[0] == opener[0] and line.lstrip()[0] == opener[0]
                     and len(fence.group(1)) >= len(opener) and not fence.group(2).strip()):
-                opener, indent = None, ""
+                opener, indent = None, 0
             continue
         found += [span.strip() for span in _code_spans(line) if line_re.match(span)]
     return found

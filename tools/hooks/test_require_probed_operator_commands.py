@@ -1307,6 +1307,11 @@ class ForceNeedsProbe(DirectiveStores):
         return {"bare": f"Type this:\n\n{line}\n",
                 "fence": f"Type this:\n\n```\n{line}\n```\n",
                 "list fence": f"1. Type this:\n\n   ```\n   {line}\n   ```\n",
+                "marker fence": f"1. ```\n   {line}\n   ```\n",
+                "bullet fence": f"- ```\n  {line}\n  ```\n",
+                "after a marker fence": f"- ```\n  x\n  ```\n\nType `{line}` next.\n",
+                "marker inside a fence": f"```\n- ```\n```\n\nType `{line}` next.\n",
+                "shallow line": f"   ```\n {line}\n   ```\n",
                 "question": f"Type `{line}`.\nWhich do you want?\n",
                 "span": f"Type `{line}` next.\n"}
 
@@ -1335,7 +1340,7 @@ class ForceNeedsProbe(DirectiveStores):
     def test_a_reason_that_only_holds_or_ends_in_angle_brackets_is_no_placeholder(self):
         for reason in ("second pass clean, see: <https://github.com/x/y/issues/1>",
                        "<https://github.com/x/y/issues/1>", "ruling: <Q37>", "fix <Foo> now",
-                       "ruled in <Q37>"):
+                       "ruled in <Q37>", "<Q37> ruling, second pass clean"):
             for kind, text in self.loose_forms(f"FORCE F1166: {reason}").items():
                 with self.subTest(reason=reason, kind=kind):
                     self.assertEqual(self.run_turn(text)[0], "block")
