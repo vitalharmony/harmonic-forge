@@ -14,7 +14,8 @@ shell at all.
 - **The block is required.** Any final text containing "YOUR NEXT ACTIONS"
   carries exactly one well-formed fenced block whose info string is
   `operator-commands`, opened with 4 or more backticks (so an inner ``` cannot
-  close it). `# none` is a valid body. Nothing outside the block is scanned.
+  close it). `# none` is a valid body. Outside it only the directive checks
+  below read the text.
 - **One command per line.** A line shlex cannot parse, or one holding `|`,
   `||`, `;`, `&`, a redirect, `$(` or a backtick, is refused. `&&` is
   allowed: a whole-string exit 0 under `&&` means every part succeeded.
@@ -43,6 +44,11 @@ shell at all.
   printed line is the receipt: no state file, and the shell text is never
   parsed. A rebase probe that printed "no FORCE line needed" carries no
   "would accept" line and does not count. A truncated scan does not refuse.
+  The same check reads a FORCE line written outside both blocks: a bare line,
+  a line in any fence, or an inline code span (harmonic-forge#1449). There
+  only, a reason that is wholly a `<...>` placeholder is a grammar example and
+  is skipped. An indented line is not read: the prompt hook refuses it. A
+  fence's own indentation (a fence under a list item) is not the line's.
 - **No prompting `!` line (harmonic-forge#1904).** A line starting with `!`
   runs in the session's shell with no TTY. It is refused, before the probe
   check and on a question turn too, when any `&&` part's first word past
@@ -527,17 +533,38 @@ class _ForceProbes:
         return None if self._truncated else force_probe_problem(body, self._calls)
 
 
+_FORCE_LINE_RE = re.compile(r"^FORCE\b")
+#: As `_FENCE_RE`, and a fence may also open after list markers (`1. `, `- `)
+#: on its own line. BATCH keeps `_FENCE_RE`, so its decisions do not change.
+_FORCE_FENCE_RE = re.compile(r"^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})(.*)$")
+#: harmonic-forge#1449: a grammar example, `FORCE F1166: <reason>`. Anchored at
+#: the first colon, so the whole reason is the placeholder; a `<https://...>`
+#: link holds a colon and is a real reason.
+_FORCE_PLACEHOLDER_RE = re.compile(r"^[^:]*:[ \t]*<[^<>:]*>[ \t]*$")
+
+
+def _loose_force_lines(text: str) -> list[str]:
+    """FORCE lines of `text` in any form, placeholders skipped
+    (harmonic-forge#1449)."""
+    if "FORCE" not in text:
+        return []
+    return [line for line in _line_candidates(text, _FORCE_LINE_RE, _FORCE_FENCE_RE)
+            if not _FORCE_PLACEHOLDER_RE.search(line)]
+
+
 def force_probe_problems(texts: list[str], session_id: str | None, lane: str | None,
                          probes: "_ForceProbes") -> list[str]:
-    """A FORCE line, in an `operator-directive` block or an `operator-commands`
-    line, of any of the turn's texts, that the prompt hook accepts as typed but
-    no probe covers (harmonic-forge#1974)."""
+    """A FORCE line, in an `operator-directive` block, an `operator-commands`
+    line or any other form (`_loose_force_lines`), of any of the turn's texts,
+    that the prompt hook accepts as typed but no probe covers
+    (harmonic-forge#1974, #1449)."""
     problems, parse = [], _Directives(session_id, lane)
     for text in texts:
         bodies = list(directive_blocks(text)[0])
         for body in blocks(text):
             bodies += [raw for raw, line in raw_lines_of(body)
                        if shape_problem(line) is None and len(segments(line)[0]) == 1]
+        bodies += _loose_force_lines(text)
         for body in bodies:
             # Only a FORCE line the prompt hook accepts as typed: any other is
             # refused already, by the directive check or as a shell line.
@@ -581,27 +608,28 @@ def _code_spans(line: str) -> list[str]:
     return spans
 
 
-def _batch_candidates(text: str, batch_re, fence_re) -> list[str]:
-    """Every line of `text` that starts with `BATCH` (fenced or bare), then the
-    content of every inline code span that starts with `BATCH` on a line
-    outside a fenced block (harmonic-forge#1904 amendment, operator Q6). A
+def _line_candidates(text: str, line_re, fence_re) -> list[str]:
+    """Every line of `text` that `line_re` matches (fenced or bare), then the
+    content of every inline code span that it matches on a line outside a
+    fenced block (harmonic-forge#1904 amendment, operator Q6; #1449). A
     backtick run whose info string holds a backtick is no fence (CommonMark),
-    as in `turn_question._prose_lines`."""
-    found, opener = [], None
+    as in `turn_question._prose_lines`. A fenced line loses up to its fence's
+    own indentation, and only a line with no list marker closes the fence."""
+    found, opener, indent = [], None, 0
     for line in (text or "").splitlines():
-        if batch_re.match(line):
+        if line_re.match(line[min(indent, len(line) - len(line.lstrip(" \t"))):]):
             found.append(line.strip())
         fence = fence_re.match(line)
         if opener is None:
             if fence and not (fence.group(1)[0] == "`" and "`" in fence.group(2)):
-                opener = fence.group(1)
+                opener, indent = fence.group(1), fence.start(1)
                 continue
         else:
-            if (fence and fence.group(1)[0] == opener[0]
+            if (fence and fence.group(1)[0] == opener[0] and line.lstrip()[0] == opener[0]
                     and len(fence.group(1)) >= len(opener) and not fence.group(2).strip()):
-                opener = None
+                opener, indent = None, 0
             continue
-        found += [span.strip() for span in _code_spans(line) if batch_re.match(span)]
+        found += [span.strip() for span in _code_spans(line) if line_re.match(span)]
     return found
 
 
@@ -623,7 +651,7 @@ def batch_repeat_problems(text: str) -> list[str]:
                 for ln in (text or "").splitlines() if re.search(r"\bBATCH\b", ln)]
     valid = _valid_prefixes()
     problems = []
-    for line in _batch_candidates(text, _BATCH_RE, _FENCE_RE):
+    for line in _line_candidates(text, _BATCH_RE, _FENCE_RE):
         rest = line[_BATCH_RE.match(line).end():]
         imc = _IMC_RE.search(rest)
         head, tail = (rest[:imc.start()], rest[imc.end():]) if imc else (rest, "")
