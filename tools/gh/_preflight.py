@@ -58,7 +58,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `preclose_check.py` | --cluster-verdict --force | shared-state | guard (operator grant): FORCE <key> cluster line (force_grant.require) |
 | `preclose_check.py` | --cluster-verdict | shared-state | gap: writes the cluster verdict into the receipt |
 | `preclose_check.py` | --complete --force | shared-state | guard (operator grant): FORCE line (force_grant.require) |
-| `preclose_check.py` | --complete | shared-state | gap: records the pass |
+| `preclose_check.py` | --complete | shared-state | precheck: `--complete --dry-run` |
 | `preclose_check.py` | plan --force [--reforge] | shared-state | guard (operator grant): FORCE line, plain or reforge (force_grant.require) |
 | `preclose_check.py` | plan | shared-state | gap: writes the planned receipt |
 | `preclose_enrollment.py` | --enroll | shared-state | gap: writes the experiment file every preclose plan reads |

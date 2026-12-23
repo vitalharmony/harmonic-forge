@@ -151,8 +151,11 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("Traceback", done.stderr)
 
-    def test_preclose_without_force_is_never_refused(self) -> None:
-        self.assertNotIn(NEEDLE, self._preclose("--complete", "--findings", "/x", "--own-model", "m").stderr)
+    def test_preclose_complete_without_force_needs_its_dry_run(self) -> None:
+        """harmonic-forge#1880: the unforced --complete is precheck-gated."""
+        done = self._preclose("--complete", "--findings", "/x", "--own-model", "m")
+        self.assertIn(NEEDLE, done.stderr)
+        self.assertIn("--dry-run", done.stderr)
 
 
 class L1PostDryRunPreflightTests(Harness):

@@ -407,6 +407,11 @@ class TestSchema(unittest.TestCase):
         self.refuses(self.PRECHECK + "binds = []\n" + self.GATE.replace('add = ["--check"]', "add = []"),
                      "strip or an add token")
 
+    def test_precheck_form_exclude_must_be_option_tokens(self):
+        """harmonic-forge#1880."""
+        bad = self.GATE.replace('add = ["--check"]', 'add = ["--check"], exclude = ["force"]')
+        self.refuses(self.PRECHECK + "binds = []\n" + bad, "precheck_form.exclude")
+
     def test_bind_args_must_cover_every_bind(self):
         self.refuses(self.PRECHECK + 'binds = ["head_sha", "args"]\nbinds_cite = "tools/gh/t.py:1"\n'
                      + self.GATE, r"names no input for \['head_sha'\]")
@@ -543,9 +548,10 @@ class TestSchema(unittest.TestCase):
             effects.backstop_problems(registry)
 
     def test_live_backstops_all_hold_their_tool_call(self):
-        # harmonic-forge#1771: the content check over the live registry's 8 modes
-        # (harmonic-forge#1905 added post_comment; harmonic-forge#1751, gh_issue --handoff-file).
-        self.assertEqual(len(list(effects.precheck_modes(REGISTRY))), 9)
+        # harmonic-forge#1771: the content check over the live registry's precheck modes
+        # (harmonic-forge#1905 added post_comment; harmonic-forge#1751, gh_issue --handoff-file;
+        # harmonic-forge#1880, preclose --complete).
+        self.assertEqual(len(list(effects.precheck_modes(REGISTRY))), 10)
         effects.backstop_problems(REGISTRY)
 
     def test_backstop_problems_reads_each_cited_file_once(self):
@@ -1009,13 +1015,16 @@ class TestGateInputs(unittest.TestCase):
         modes = list(effects.precheck_modes(REGISTRY))
         # harmonic-forge#1736 AC6: sticky_receipt.py record --operator-ruling is the seventh;
         # harmonic-forge#1905: post_comment is the eighth; harmonic-forge#1751:
-        # gh_issue.py handoff-file is the ninth.
-        self.assertEqual(len(modes), 9)
+        # gh_issue.py handoff-file is the ninth; harmonic-forge#1880: preclose
+        # --complete is the tenth.
+        self.assertEqual(len(modes), 10)
         for tool, mode in modes:
             self.assertIn("precheck_form", mode, tool["path"])
             self.assertIn("backstop", mode, tool["path"])
         # Operator ruling 2026-11-19: preclose's FORCE modes are grant-guarded only.
-        self.assertFalse([m for t, m in modes if t["path"] == "tools/gh/preclose_check.py"])
+        preclose = [m for t, m in modes if t["path"] == "tools/gh/preclose_check.py"]
+        self.assertEqual([(m["name"], m["precheck_form"]["exclude"]) for m in preclose],
+                         [("--complete", ["--force"])])
 
 
 def live_copy(old: str, new: str) -> dict:
@@ -1051,13 +1060,13 @@ class TestExamples(unittest.TestCase):
 
     def test_required_modes_carry_examples(self):
         # AC1: every forge precheck and exact mode, 15 at d6455720; 16 with harmonic-forge#1905;
-        # 17 with harmonic-forge#1751.
+        # 17 with harmonic-forge#1751; 18 with harmonic-forge#1880.
         self.assertEqual(effects.examples_missing(REGISTRY), [])
         required = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"]
                     if "precheck" in m or m.get("exact")}
         carrying = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"] if "examples" in m}
         self.assertEqual(carrying, required)
-        self.assertEqual(len(required), 17)
+        self.assertEqual(len(required), 18)
 
     def test_a_missing_example_is_named_by_validate(self):
         registry = live_copy(KILL_EXAMPLES, "")

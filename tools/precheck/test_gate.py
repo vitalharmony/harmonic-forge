@@ -148,8 +148,7 @@ class Decision3RefusalText(GateCase):
                                       "--issue 1291 --checks checks.json"))
 
     def test_ambiguous_or_foreign_prefix_not_precheck(self) -> None:
-        # A preclose FORCE mode is no longer a precheck tool at all.
-        self.assertIsNone(R.precheck_tool("tools/gh/preclose_check.py"))
+        # A preclose FORCE mode is no precheck mode (harmonic-forge#1880 excludes --force).
         self.assertIsNone(self.decide("python3 tools/gh/preclose_check.py --repo vitalharmony/harmonic-forge "
                                       "--issue 1291 --complete --force"))
         # `--dry` resolves to l1_post's --dry-run, so it is the precheck there.
