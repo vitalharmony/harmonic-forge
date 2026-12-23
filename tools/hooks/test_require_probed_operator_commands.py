@@ -1306,6 +1306,8 @@ class ForceNeedsProbe(DirectiveStores):
         """harmonic-forge#1449: a FORCE line outside both block kinds."""
         return {"bare": f"Type this:\n\n{line}\n",
                 "fence": f"Type this:\n\n```\n{line}\n```\n",
+                "list fence": f"1. Type this:\n\n   ```\n   {line}\n   ```\n",
+                "question": f"Type `{line}`.\nWhich do you want?\n",
                 "span": f"Type `{line}` next.\n"}
 
     def test_no_probe_is_refused_outside_the_blocks(self):
@@ -1330,8 +1332,37 @@ class ForceNeedsProbe(DirectiveStores):
             with self.subTest(kind=kind):
                 self.assertEqual(self.run_turn(text)[0], "block")
 
+    def test_a_reason_that_only_holds_or_ends_in_angle_brackets_is_no_placeholder(self):
+        for reason in ("second pass clean, see: <https://github.com/x/y/issues/1>",
+                       "<https://github.com/x/y/issues/1>", "ruling: <Q37>", "fix <Foo> now",
+                       "ruled in <Q37>"):
+            for kind, text in self.loose_forms(f"FORCE F1166: {reason}").items():
+                with self.subTest(reason=reason, kind=kind):
+                    self.assertEqual(self.run_turn(text)[0], "block")
+
+    def test_a_line_the_prompt_hook_refuses_is_allowed_outside_the_blocks(self):
+        for kind, text in self.loose_forms("FORCE F9999: no receipt").items():
+            with self.subTest(kind=kind):
+                self.assertEqual(self.run_turn(text), ("allow", ""))
+        with mock.patch.dict(os.environ):
+            del os.environ["LANE"]
+            for kind, text in self.loose_forms("FORCE F1166: both passes clean").items():
+                with self.subTest(kind=kind, lane=None):
+                    self.assertEqual(self.run_turn(text), ("allow", ""))
+
+    def test_an_earlier_text_is_checked_outside_the_blocks(self):
+        for kind, text in self.loose_forms("FORCE F1166: both passes clean").items():
+            transcript = Transcript(Path(tempfile.mkdtemp(dir=self.tmp)))
+            transcript.entries.append({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": text}]}})
+            with self.subTest(kind=kind):
+                self.assertEqual(hook.decide({"transcript_path": transcript.say("·"),
+                                              "session_id": SESSION})[0], "block")
+
     def test_an_indented_line_or_a_mode_with_no_probe_is_allowed_outside_the_blocks(self):
         for text in ("Type this:\n\n  FORCE F1166: both passes clean\n",
+                     "Type this:\n\n```\n  FORCE F1166: both passes clean\n```\n",
+                     "1. A\n\n   ```\n   x\n   ```\n\n   FORCE F1166: both passes clean\n",
                      *self.loose_forms(f"FORCE F1166 route {self.SHA}: merge it").values()):
             with self.subTest(text=text):
                 self.assertEqual(self.run_turn(text), ("allow", ""))

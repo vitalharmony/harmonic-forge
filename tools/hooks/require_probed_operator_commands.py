@@ -47,7 +47,8 @@ shell at all.
   The same check reads a FORCE line written outside both blocks: a bare line,
   a line in any fence, or an inline code span (harmonic-forge#1449). There
   only, a reason that is wholly a `<...>` placeholder is a grammar example and
-  is skipped. An indented line is not read: the prompt hook refuses it.
+  is skipped. An indented line is not read: the prompt hook refuses it. A
+  fence's own indentation (a fence under a list item) is not the line's.
 - **No prompting `!` line (harmonic-forge#1904).** A line starting with `!`
   runs in the session's shell with no TTY. It is refused, before the probe
   check and on a question turn too, when any `&&` part's first word past
@@ -533,8 +534,10 @@ class _ForceProbes:
 
 
 _FORCE_LINE_RE = re.compile(r"^FORCE\b")
-#: harmonic-forge#1449: a grammar example, `FORCE F1166: <reason>`.
-_FORCE_PLACEHOLDER_RE = re.compile(r":[ \t]*<[^<>]*>[ \t]*$")
+#: harmonic-forge#1449: a grammar example, `FORCE F1166: <reason>`. Anchored at
+#: the first colon, so the whole reason is the placeholder; a `<https://...>`
+#: link holds a colon and is a real reason.
+_FORCE_PLACEHOLDER_RE = re.compile(r"^[^:]*:[ \t]*<[^<>:]*>[ \t]*$")
 
 
 def _loose_force_lines(text: str) -> list[str]:
@@ -615,19 +618,19 @@ def _line_candidates(text: str, line_re, fence_re) -> list[str]:
     fenced block (harmonic-forge#1904 amendment, operator Q6; #1449). A
     backtick run whose info string holds a backtick is no fence (CommonMark),
     as in `turn_question._prose_lines`."""
-    found, opener = [], None
+    found, opener, indent = [], None, ""
     for line in (text or "").splitlines():
-        if line_re.match(line):
+        if line_re.match(line.removeprefix(indent)):
             found.append(line.strip())
         fence = fence_re.match(line)
         if opener is None:
             if fence and not (fence.group(1)[0] == "`" and "`" in fence.group(2)):
-                opener = fence.group(1)
+                opener, indent = fence.group(1), line[:fence.start(1)]
                 continue
         else:
             if (fence and fence.group(1)[0] == opener[0]
                     and len(fence.group(1)) >= len(opener) and not fence.group(2).strip()):
-                opener = None
+                opener, indent = None, ""
             continue
         found += [span.strip() for span in _code_spans(line) if line_re.match(span)]
     return found
