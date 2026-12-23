@@ -64,19 +64,23 @@ def git_value(*args: str) -> str:
     return result.stdout.decode().strip()
 
 
-def repo_and_head(repo_arg: str, head: str) -> tuple[str, str]:
-    """(repo, head sha), refusing a repo that is not this checkout's."""
+def own_repo(repo_arg: str) -> str:
+    """The registered repo, refusing one that is not this checkout's."""
     repo = preclose.registered_repo(repo_arg)
     actual = preclose.origin_repo()
     if actual != preclose.normalize_repo(repo):
         raise SystemExit(f"kill-check: --repo {repo} does not match this checkout's origin {actual}")
-    return repo, git_value("rev-parse", "--verify", f"{head}^{{commit}}")
+    return repo
+
+
+def head_commit(head: str) -> str:
+    return git_value("rev-parse", "--verify", f"{head}^{{commit}}")
 
 
 def identity(repo_arg: str, issue: int, base: str, head: str) -> tuple[str, str, dict]:
     """(repo, head sha, change identity) -- harmonic-forge#1077: the receipt
     is keyed by change identity, never patch-id."""
-    repo, sha = repo_and_head(repo_arg, head)
+    repo, sha = own_repo(repo_arg), head_commit(head)
     return repo, sha, preclose.local_change_identity(base, sha)
 
 
@@ -366,12 +370,16 @@ def validate(args: argparse.Namespace) -> int:
     checks file's schema and that every patch applies at `--head`, using a
     throwaway index; runs no test and writes nothing to the repo. One run names
     every problem it can check (harmonic-forge#1452 AC3): only the patches need
-    the head, and only --base needs both."""
+    the head, only --base reads both refs, and neither reads --repo."""
     import _preflight  # noqa: PLC0415
     problems: list[str] = []
     sha = ""
     try:
-        _repo, sha = repo_and_head(args.repo, args.head)
+        own_repo(args.repo)
+    except SystemExit as exc:
+        problems.append(str(exc).removeprefix("kill-check: "))
+    try:
+        sha = head_commit(args.head)
         preclose.local_change_identity(args.base, sha)
     except SystemExit as exc:
         problems.append(str(exc).removeprefix("kill-check: "))

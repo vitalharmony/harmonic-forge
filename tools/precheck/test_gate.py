@@ -1217,6 +1217,12 @@ class RewriteToPrecheck(GateCase):
             with self.subTest(command=command):
                 self.assert_refused(command)
 
+    def test_a_second_mise_task_is_refused(self) -> None:
+        # AC5: `:::` is plain text to bash, and starts a second task for mise.
+        call = "mise run kill-check run --repo o/r --issue 1 --checks c.json"
+        self.assertIn("updatedInput", self.hook(call))
+        self.assert_refused(f"{call} ::: lane3-end")
+
     def test_a_word_bash_would_expand_is_refused(self) -> None:
         # AC5: the text must be literal, or the rewrite would quote what bash expands.
         for tail in (" --base $X", ' --base "$X"', " --base $(id)", " --base `id`", " --base ~/x",

@@ -589,16 +589,22 @@ def _tier_fault(sweep: dict | None, required: str | None, head_sha: str) -> str 
         return None
     # harmonic-forge#878: an authorization at a different tier is not an
     # authorization at this one -- a Tier W AE never licenses a production run.
-    declared = f"sweep ({sweep['html_url']}) declares tier {tier}, but " if sweep and tier else ""
-    return (f"{declared}tier {required} is required -- post an AE and sweep at "
-            f"tier {required} naming {head_sha}")
+    if tier is None:
+        # The AE may already be sound: say what the sweep owes, not a fresh AE.
+        return (f"tier {required} is required -- the fresh sweep must declare it, "
+                f"under an AE that authorizes {head_sha}")
+    return (f"sweep ({sweep['html_url']}) declares tier {tier}, but tier {required} is required "
+            f"-- post an AE and sweep at tier {required} naming {head_sha}")
 
 
-def _wanted_run_fault(comments: list[dict], issue: int, head_sha: str, wanted: dict) -> str:
-    """What a call with no authority still owes the production run it wants."""
+def _wanted_run_fault(comments: list[dict], issue: int, head_sha: str, wanted: dict) -> str | None:
+    """What a call with no authority still owes the production run it wants, or
+    None when the newest AE authorizes this head and declares that run."""
     ae = latest_by_kind(comments, "ae")
     reason = (prod_run_refusal(comments, ae, issue, head_sha, wanted)
               if ae is not None and _watch().grants(ae, "l1", "ae") else None)
+    if reason is None and ae is not None and _ae_authority(comments, ae, head_sha)[0] is not None:
+        return None
     return reason or (f"a production run is wanted, so a fresh AE must carry "
                       f"`--prod-run {_prod_run.describe(wanted)}` at {head_sha}")
 

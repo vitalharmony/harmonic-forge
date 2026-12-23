@@ -283,8 +283,8 @@ def _plain_call(command: str) -> _Call | None:
     call = _direct_call(words[0])
     if call is None or any(token.startswith("-") for token in call.spelling[:-1]):
         return None
-    if call.via_mise is not None and words[0][0] != "mise":
-        return None  # the rebuilt text says `mise`, which may be another program
+    if call.via_mise is not None and (words[0][0] != "mise" or ":::" in words[0]):
+        return None  # the rebuilt text says `mise`, maybe another program; `:::` starts a second task
     return call
 
 

@@ -931,6 +931,21 @@ class RequireProdRunTests(unittest.TestCase):
         self.assertIn("tier P is required", err)
         self.assertIn("a fresh AE must carry `--prod-run", err)
 
+    def test_a_sound_ae_with_no_sweep_owes_only_the_sweep(self):
+        """harmonic-forge#1452 pass 2: the AE already declares this run at HEAD."""
+        ae = self._thread(self.SCRIPT_A)[:1]
+        code, _out, err, receipts = self._streams(ae, ["--require-prod-run", self.SCRIPT_A])
+        self.assertEqual((code, receipts), (1, 0))
+        self.assertIn("no gate-readiness sweep", err)
+        self.assertIn("tier P is required -- the fresh sweep must declare it", err)
+        self.assertNotIn("fresh AE", err)
+        self.assertNotIn("post an AE", err)
+
+    def test_an_ae_a_rework_ended_still_owes_a_fresh_one(self):
+        thread = [*self._thread(self.SCRIPT_A)[:1], _comment(9, "rework", "2026-08-15T12:00:00Z")]
+        _code, _out, err, _n = self._streams(thread, ["--require-prod-run", self.SCRIPT_A])
+        self.assertIn("a fresh AE must carry `--prod-run", err)
+
     def test_an_argument_fault_is_named_with_the_thread_faults(self):
         for argv, part in ((["--require-prod-run", "nonsense"], "--require-prod-run:"),
                            (["--require-prod-run", self.SCRIPT_A, "--require-tier", "W"], "requires tier P")):

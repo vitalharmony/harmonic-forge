@@ -1292,9 +1292,14 @@ def _process_record(state: dict, record: dict) -> None:
         # harmonic-forge#1452: a PreToolUse hook replaced this call's input, so
         # the command recorded above never ran. Nothing is credited for it.
         hook = record.get("attachment")
-        if isinstance(hook, dict) and hook.get("hookEvent") == "PreToolUse" \
-                and '"updatedInput"' in str(hook.get("stdout") or ""):
-            state["pending"].pop(digest("tuid", str(hook.get("toolUseID") or "")), None)
+        if isinstance(hook, dict) and hook.get("hookEvent") == "PreToolUse":
+            try:
+                reply = json.loads(str(hook.get("stdout") or ""))
+            except ValueError:
+                return  # not a hook reply, so it replaced nothing
+            output = reply.get("hookSpecificOutput") if isinstance(reply, dict) else None
+            if isinstance(output, dict) and "updatedInput" in output:
+                state["pending"].pop(digest("tuid", str(hook.get("toolUseID") or "")), None)
     elif rtype == "user":
         origin = record.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "human":

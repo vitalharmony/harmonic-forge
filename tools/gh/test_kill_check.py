@@ -211,7 +211,21 @@ class KillCheckTests(_RepoFixture):
                 self.assertIn(part, text)
                 self.assertIn("--timeout must be positive", text)
 
-    def test_a_bad_repo_or_base_does_not_hide_the_checks_file(self) -> None:
+    def test_a_wrong_repo_does_not_hide_the_head_the_base_or_the_patches(self) -> None:
+        bad = self.root / "bad.patch"
+        bad.write_text("not a patch\n")
+        entry = {"ac": "AC1", "mechanism": "m", "patch": str(bad), "test": ["true"]}
+        self.checks_file.write_text(json.dumps([entry]))
+        for repo, part in (("o/not-registered", "no [[project]] entry"),
+                           ("vitalharmony/harmonic-forge", "does not match this checkout's origin")):
+            for changed, other in (({}, "check 1's patch does not apply"), ({"head": "no-such-ref"}, "rev-parse"),
+                                   ({"base": "no-such-base"}, "no-such-base")):
+                with self.subTest(repo=repo, changed=changed):
+                    text = self._refusal(repo=repo, **changed)
+                    self.assertIn(part, text)
+                    self.assertIn(other, text)
+
+    def test_a_bad_head_or_base_does_not_hide_the_checks_file(self) -> None:
         bad = self.root / "bad.patch"
         bad.write_text("not a patch\n")
         entry = {"ac": "", "mechanism": "m", "patch": str(bad), "test": ["true"]}
