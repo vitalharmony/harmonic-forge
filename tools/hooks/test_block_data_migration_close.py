@@ -319,6 +319,16 @@ class AdapterAdoptionTests(unittest.TestCase):
                 self.assertEqual(hook.find_close_targets(command), [])
                 self.assertEqual(self._main(command, reads=_no_read), {})
 
+    def test_a_redirected_read_is_told_to_pipe_to_tee(self) -> None:
+        """harmonic-forge#2111: still denied; the text says what to type instead."""
+        for command in ("gh api repos/o/r/issues/5 > /tmp/f", 'gh api repos/o/r/issues/5 > "$F"',
+                        "gh api repos/o/r/issues/5 > f; echo $?",
+                        "gh api repos/o/r/issues/5 2>&1 | head"):
+            with self.subTest(command=command):
+                reason = run_hook(bash(command))["hookSpecificOutput"]
+                self.assertEqual(reason["permissionDecision"], "deny")
+                self.assertIn("| tee <path>", reason["permissionDecisionReason"])
+
     def test_an_undecided_literal_gh_close_is_denied_before_any_read(self) -> None:
         for command in ('gh issue close "$N"', "gh issue close 849 --bogus",
                         f"gh -R {REPO} issue close 849", "gh issue close"):

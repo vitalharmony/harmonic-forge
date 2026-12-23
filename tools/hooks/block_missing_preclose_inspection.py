@@ -1226,7 +1226,9 @@ def decide_targets(targets, cwd: str | None, heads_for, *, strict_repo: bool = F
         return ("Blocked: this hook cannot name or prove the issue this command closes "
                 "(an unbound, unparseable or unprovable gh call), so it cannot check the "
                 f"{TOOLING_EXCEPTION_LABEL!r} label (harmonic-forge#1499). Name it as:\n"
-                "  gh issue close <N> --repo <owner/repo>"), None
+                "  gh issue close <N> --repo <owner/repo>\n\n"
+                "If this is a `gh api` read, drop any redirect (`>`, `>>`, `2>`, `2>&1`); to keep the "
+                "output in a file, pipe it: `gh api … | tee <path>`."), None
 
     resolved: dict[str | None, str | None] = {}
     for explicit_repo, number, kind, exempt in targets:

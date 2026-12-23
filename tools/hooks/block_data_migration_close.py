@@ -303,7 +303,9 @@ def main() -> None:
         _deny("Blocked: this hook cannot name or prove the issue this command "
               "closes, so it cannot check the data-migration label "
               f"(harmonic-forge#1498): {'; '.join(reasons)}.\n\n"
-              "Name it as `gh issue close <N> --repo <owner/repo>`.")
+              "Name it as `gh issue close <N> --repo <owner/repo>`.\n\n"
+              "If this is a `gh api` read, drop any redirect (`>`, `>>`, `2>`, `2>&1`); to keep the "
+              "output in a file, pipe it: `gh api … | tee <path>`.")
         return
 
     for explicit_repo, issue in targets:
