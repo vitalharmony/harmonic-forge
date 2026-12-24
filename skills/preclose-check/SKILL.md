@@ -341,6 +341,20 @@ A third pass never runs:
   `preclose_check.py --repo <owner/repo> --issue <N> --post-verdict --base <pass-2 head>
   --envelope <path> --findings <file> --own-model <model>` records it.
 
+  The brief's `--question` states two things (harmonic-forge#1730). First,
+  the issue's declared threat model (`templates/lane1-handoff.md` § Threat
+  models) and its trust boundary: committed content (trees, commits, paths,
+  in-tree `.gitattributes`) is what the check examines, and under
+  `hostile-author` distrusts; the local repository's config and `.git`
+  metadata, the process environment, the working directory and the receipt
+  store are trusted, unless the handoff says otherwise. Second, that a
+  finding anchored on a line the branch did not write is pre-existing,
+  unless the branch made that line reachable. Dismiss a finding that needs
+  trusted local state changed with `"dismissed": "outside the trust
+  boundary"`, and a pre-existing one with `"dismissed": "pre-existing:
+  <issue it is routed to>"`. Rule the same way in every later post-verdict
+  check on that issue.
+
   **A hand-resolved rebase of the pass-2 head** (harmonic-forge#1662), which
   that command refuses as not a clean replay: **before** building the
   cross-family brief, run two read-only commands from the worktree —
