@@ -207,8 +207,13 @@ class RealBinaryCallsCarryTheSlotsOwnToken(unittest.TestCase):
                 mock.patch("subprocess.run", return_value=_ok()) as run:
             before = dict(os.environ)
             hi.run_gh(("api", "x"), repo=repo, **kwargs)
-            self.assertEqual(dict(os.environ), before)
-        return run.call_args.kwargs["env"]
+            # A failing assertion prints its operands, and this environment holds live keys:
+            # compare without printing, and return only the names under test, read before the
+            # patched os.environ is restored.
+            self.assertTrue(dict(os.environ) == before, "run_gh changed os.environ")
+            env = run.call_args.kwargs["env"]
+            return None if env is None else {
+                k: env[k] for k in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR") if k in env}
 
     def _write(self, name: str, content: bytes) -> None:
         path = mi.slot_dir("harmonicarchitect") / name
