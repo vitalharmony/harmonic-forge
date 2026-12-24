@@ -42,6 +42,7 @@ import stat
 import subprocess
 import sys
 import time
+import tomllib
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -372,24 +373,31 @@ def check_lane_tasks(project: Project) -> Check:
     return Check("lane tasks", OK, f"{len(declared)} declared task(s) resolve")
 
 
+#: The one lane-comment form the receipt works with (harmonic-forge#1920): every
+#: argument declared as one variadic, read once into the positional parameters,
+#: and handed to the platform tool with nothing added, dropped or split.
+_PASS_THROUGH_USAGE = re.compile(r'\s*arg "\[args\]" var=#true(?: [^\n]*)?\s*')
+_PASS_THROUGH_RUN = re.compile(
+    r'(?:.*\n)?eval "set -- \$usage_args"\n'
+    r'HF_CALLER_CWD="\$MISE_ORIGINAL_CWD" python3 \S+/tools/gh/post_lane_discussion\.py"? "\$@"\s*',
+    re.DOTALL)
+
+
 def lane_comment_problem(mise: Path, task: str) -> str | None:
     """Why this repo's lane-comment task is not pass-through, or None
-    (harmonic-forge#1920). The post needs a dry run first, and a wrapper that
-    declares its own flags refuses `--dry-run`. A task the checker cannot read
-    is named too, never passed. The caller warns and does not fail: a repo may
-    own a different form."""
-    gh = str(Path(__file__).resolve().parents[1] / "gh")
-    if gh not in sys.path:
-        sys.path.insert(0, gh)
-    import wrapper_parity  # noqa: PLC0415
+    (harmonic-forge#1920). A post needs a dry run whose arguments match it, so
+    a wrapper that refuses `--dry-run`, or adds, drops or splits an argument,
+    never posts. Any form but the generated one is named, not only the known
+    bad ones; the caller warns and does not fail, as a repo may own another."""
     try:
-        if task not in {name for name, _ in wrapper_parity.discover_wrapper_tasks(mise)}:
-            return (f"{task}: cannot tell whether it passes arguments through "
-                    "(no platform script found in its run body)")
-        found = wrapper_parity.shape_violations(mise, set(), frozenset({task}))
-    except wrapper_parity.ParityError as exc:
-        return f"{task}: cannot tell whether it passes arguments through ({exc})"
-    return next((p for p in found if p.startswith(f"{task}: ")), None)
+        entry = tomllib.loads(mise.read_text(encoding="utf-8"))["tasks"][task]
+        usage, run = entry["usage"], entry["run"]
+        if _PASS_THROUGH_USAGE.fullmatch(usage) and _PASS_THROUGH_RUN.fullmatch(run):
+            return None
+    except (tomllib.TOMLDecodeError, KeyError, TypeError):
+        pass
+    return (f"{task}: not the pass-through form tools/onboard/lane_tasks.py generates, so a "
+            "post may never match its dry run")
 
 
 def check_gate_adapter(project: Project) -> Check:

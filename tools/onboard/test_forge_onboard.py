@@ -1864,42 +1864,60 @@ class LaneTaskCheckTests(Base):
             encoding="utf-8")
         self.assertEqual(fo.check_lane_tasks(self.project(repo)).status, fo.OK)
 
-    # cymagraph-infra's `lane-comment` before harmonic-forge#1920, and
-    # LeasePAL-App-Prototype's, whose closing quote hides the script path.
-    FIXED_FLAG_USAGE = ("usage = '''\nflag \"--issue <issue>\" help=\"Issue number\" required=#true\n"
-                        "flag \"--file <path>\" help=\"Body file\" required=#true\n'''\n")
+    # harmonic-forge#1920: the form every repo merged, and what breaks it.
+    USAGE = 'arg "[args]" var=#true help="x"\n'
+    SET = 'eval "set -- $usage_args"\n'
+    CALL = ('HF_CALLER_CWD="$MISE_ORIGINAL_CWD" python3 '
+            '"${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/post_lane_discussion.py" "$@"\n')
 
-    def lane_comment_check(self, body: str) -> fo.Check:
-        repo = self.make_repo()
+    def lane_comment_check(self, repo: Path, usage: str, run: str) -> fo.Check:
         mise = repo / "mise.toml"
         text = mise.read_text(encoding="utf-8")
         generated = lane_tasks.LANE_TASKS["lane-comment"]
         self.assertIn(generated, text)
-        mise.write_text(text.replace(generated, "[tasks.lane-comment]\n" + body), encoding="utf-8")
-        return fo.check_lane_tasks(self.project(repo))
+        mise.write_text(text.replace(
+            generated, f"[tasks.lane-comment]\nusage = '''\n{usage}'''\nrun = '''\n{run}'''\n"),
+            encoding="utf-8")
+        check = fo.check_lane_tasks(self.project(repo))
+        mise.write_text(text, encoding="utf-8")
+        return check
 
-    def test_a_fixed_flag_lane_comment_warns(self) -> None:
-        check = self.lane_comment_check(
-            self.FIXED_FLAG_USAGE + "run = '''\npython3 "
-            "\"${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/post_lane_discussion.py\" "
-            "--issue \"$usage_issue\" --file \"$usage_file\"\n'''\n")
-        self.assertEqual(check.status, fo.WARN, check.detail)
-        self.assertIn("lane-comment: ", check.detail)
+    def test_the_merged_lane_comment_form_passes(self) -> None:
+        repo = self.make_repo()
+        for name, run in {"plain": self.SET + self.CALL,
+                          "after a prelude": 'cd "$X" || exit 1\n' + self.SET + self.CALL}.items():
+            with self.subTest(name):
+                check = self.lane_comment_check(repo, self.USAGE, run)
+                self.assertEqual(check.status, fo.OK, check.detail)
 
-    def test_a_lane_comment_whose_script_is_not_found_warns(self) -> None:
-        check = self.lane_comment_check(
-            self.FIXED_FLAG_USAGE + "run = '''\nset -- python3 "
-            "\"${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}\"/tools/gh/post_lane_discussion.py "
-            "--issue \"$usage_issue\"\n\"$@\"\n'''\n")
-        self.assertEqual(check.status, fo.WARN, check.detail)
-        self.assertIn("cannot tell whether it passes arguments through", check.detail)
+    def test_harmonic_forges_own_lane_comment_passes(self) -> None:
+        self.assertIsNone(fo.lane_comment_problem(HERE.parents[1] / "mise.toml", "lane-comment"))
 
-    def test_a_lane_comment_that_splits_its_values_warns(self) -> None:
-        check = self.lane_comment_check(
-            "usage = '''\narg \"[args]\" var=#true help=\"x\"\n'''\nrun = '''\n"
-            "eval python3 \"$hf_forge_root\"/tools/gh/post_lane_discussion.py $usage_args\n'''\n")
-        self.assertEqual(check.status, fo.WARN, check.detail)
-        self.assertIn("unquoted", check.detail)
+    def test_any_other_lane_comment_form_warns(self) -> None:
+        repo = self.make_repo()
+        call = self.CALL
+        flags = 'flag "--issue <issue>" help="n" required=#true\nflag "--file <path>" help="f"\n'
+        forms = {
+            "fixed flags": (flags, call.replace('"$@"', '--issue "$usage_issue" --file "$usage_file"')),
+            "flags beside the variadic": (self.USAGE + flags, self.SET + call),
+            "two named args": ('arg "<issue>"\narg "<file>"\n', self.SET + call),
+            "an arg that is not variadic": ('arg "[args]" help="x"\n', self.SET + call),
+            "the repo's own script": (self.USAGE, self.SET + call.replace(
+                '"${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/', '"scripts/')),
+            "an injected --repo": (self.USAGE, self.SET + call.replace('"$@"', '--repo "$GH_REPO" "$@"')),
+            "a trailing --kind": (self.USAGE, self.SET + call.replace('"$@"', '"$@" --kind discussion')),
+            "only two arguments": (self.USAGE, self.SET + call.replace('"$@"', '"$1" "$2"')),
+            "an unquoted $@": (self.USAGE, self.SET + call.replace('"$@"', "$@")),
+            "a shift": (self.USAGE, self.SET + "shift\n" + call),
+            "no caller folder": (self.USAGE, self.SET + call.replace('HF_CALLER_CWD="$MISE_ORIGINAL_CWD" ', "")),
+            "unquoted $usage_args": (self.USAGE, "eval " + call.replace('"$@"', "$usage_args")),
+            "arguments never read": (self.USAGE, call),
+        }
+        for name, (usage, run) in forms.items():
+            with self.subTest(name):
+                check = self.lane_comment_check(repo, usage, run)
+                self.assertEqual(check.status, fo.WARN, check.detail)
+                self.assertIn("lane-comment: not the pass-through form", check.detail)
 
     def test_no_mise_toml_at_all_fails(self) -> None:
         repo = self.make_repo()

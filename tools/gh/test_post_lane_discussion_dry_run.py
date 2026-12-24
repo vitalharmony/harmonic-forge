@@ -48,14 +48,17 @@ class DryRunCase(unittest.TestCase):
 
     def run_main(self, *args: str, labels=frozenset({"bug"}), comments=(), mise: bool = False,
                  amendment_refusal=None, repo: str = REPO,
-                 artifact: str | None = None):
-        """main() under the given arguments. The effects are mocks on `self`."""
+                 artifact: str | None = None, refusing: str | None = None):
+        """main() under the given arguments. The effects are mocks on `self`.
+        `refusing` names one check that refuses."""
         env = {"HF_CALLER_CWD": str(self.work)}
         if mise:
             env["MISE_TASK_NAME"] = "lane-comment"
         out, err = io.StringIO(), io.StringIO()
         kind = patch.object(pld, "lane3_artifact", return_value=artifact) if artifact \
             else contextlib.nullcontext()
+        refuse = patch.object(pld, refusing, side_effect=SystemExit(f"refused by {refusing}")) \
+            if refusing else contextlib.nullcontext()
         with patch.object(sys, "argv", [TOOL, "--issue", str(ISSUE), *args]), \
                 patch.dict(os.environ, env), kind, \
                 patch.object(pld, "apply_project_identity"), \
@@ -68,7 +71,7 @@ class DryRunCase(unittest.TestCase):
                 patch.object(pld, "comment_body", return_value=("https://example/1", 1)) as self.posted, \
                 patch.object(pld.pitch_receipt, "consume") as self.consumed, \
                 patch.object(pld, "_afk_toggle") as self.afk, \
-                patch.object(pld, "candidate_store") as self.candidates, \
+                patch.object(pld, "candidate_store") as self.candidates, refuse, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 pld.main()
@@ -123,6 +126,20 @@ class DryRun(DryRunCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("lane3-spec", f"{rc}{err}")
         self.assertEqual(self.receipts(), [])
+
+    def test_a_dry_run_reaches_each_refusal_the_fixture_mocks(self) -> None:
+        (self.work / "spec.md").write_text("## Lane 3 Test Spec\n\nno block here\n")
+        for name, artifact in (("require_green_ci", None), ("require_round_approval", None),
+                               ("require_write_tier", "spec"), ("require_ae_by_name", "spec")):
+            with self.subTest(name), \
+                    patch.object(pld, "require_write_tier"), patch.object(pld, "require_ae_by_name"), \
+                    patch.object(pld, "require_spec_structure"), \
+                    patch.object(pld, "validate_kind"), patch.object(pld, "validate_lead"):
+                rc, _out, _err = self.run_main("--file", "spec.md", "--dry-run",
+                                               artifact=artifact, refusing=name)
+                self.assertEqual(rc, f"refused by {name}")
+                self.assert_no_effect()
+                self.assertEqual(self.receipts(), [])
 
     def test_a_missing_file_is_refused(self) -> None:
         rc, _out, _err = self.run_main("--file", "gone.md", "--dry-run")

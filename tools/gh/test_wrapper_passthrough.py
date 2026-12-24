@@ -291,12 +291,6 @@ class Shape(unittest.TestCase):
     def test_repo_wrappers_forward_verbatim(self):
         self.assertEqual(wp.shape_violations(REPO / "mise.toml", EXEMPT), [])
 
-    def test_lane_comment_hands_values_over_whole(self):
-        # harmonic-forge#1920; the other wrappers keep the older form.
-        self.assertEqual(wp.shape_violations(REPO / "mise.toml", EXEMPT, frozenset({"lane-comment"})), [])
-        problems = wp.shape_violations(REPO / "mise.toml", EXEMPT, frozenset({"l1-issue"}))
-        self.assertTrue(problems and problems[0].startswith("l1-issue: run expands"), problems)
-
     def test_reintroduced_flag_line_fails(self):
         # AC4: a per-flag block on any tools/gh wrapper is reported.
         with tempfile.TemporaryDirectory() as tmp:

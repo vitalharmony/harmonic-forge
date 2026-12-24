@@ -333,17 +333,13 @@ def discover_wrapper_tasks(mise_toml: Path) -> list[tuple[str, Path]]:
     return found
 
 
-def shape_violations(mise_toml: Path, exempt: set[str],
-                     whole: frozenset[str] = frozenset()) -> list[str]:
+def shape_violations(mise_toml: Path, exempt: set[str]) -> list[str]:
     """harmonic-forge#1117 AC4: every discovered wrapper over a `tools/gh/`
     script forwards the caller's arguments verbatim. A `flag` line in its
     `usage` re-declares part of the script's surface, which is the drift
     class this replaced; a declared `arg` that `run` never expands as
     `$usage_args` drops the caller's arguments. `exempt` names tasks with a
-    recorded reason to keep their shape. `whole` names tasks that must also hand
-    each value over as typed (harmonic-forge#1920), so they use
-    `eval "set -- $usage_args"`: an unquoted expansion is split and glob-expanded
-    before mise's quotes are read."""
+    recorded reason to keep their shape."""
     problems = []
     for name, script in discover_wrapper_tasks(mise_toml):
         if name in exempt or script.parent.name != "gh" or script.parent.parent.name != "tools":
@@ -359,9 +355,6 @@ def shape_violations(mise_toml: Path, exempt: set[str],
                             f"forward $usage_args verbatim instead")
         elif _MISE_ARG.search(usage) and "$usage_args" not in run:
             problems.append(f"{name}: declares an arg but run never expands $usage_args")
-        elif name in whole and "$usage_args" in run.replace('"set -- $usage_args"', ""):
-            problems.append(f"{name}: run expands $usage_args unquoted, which splits and globs "
-                            f'its values; use eval "set -- $usage_args" and "$@"')
     return problems
 
 
