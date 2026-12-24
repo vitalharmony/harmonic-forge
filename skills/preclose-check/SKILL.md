@@ -341,23 +341,20 @@ A third pass never runs:
   `preclose_check.py --repo <owner/repo> --issue <N> --post-verdict --base <pass-2 head>
   --envelope <path> --findings <file> --own-model <model>` records it.
 
-  The brief's `--question` states two things (harmonic-forge#1730). First,
-  the issue's declared threat model (`templates/lane1-handoff.md` § Threat
-  models) and its trust boundary. Committed content (trees, commits, paths,
-  in-tree `.gitattributes`) is what the check examines, and under
-  `hostile-author` distrusts. The local repository's config and `.git`
-  metadata, the process environment, the working directory and the receipt
-  store are trusted: nobody is assumed to tamper with them. Only the
-  operator widens that boundary, never the handoff. A tool that gives a
-  wrong result under an ordinary environment, config or directory is still a
-  finding. Second, a finding is pre-existing when its anchor is on a line
-  the branch did not write and the same input fails the same way at the
-  base. A line the branch made reachable, or made fail, is the branch's own
-  finding. Dismiss a finding that needs trusted state tampered with as
-  `"dismissed": "outside the trust boundary"`, and a pre-existing one as
-  `"dismissed": "pre-existing: <issue it is routed to>"`. Post every
-  dismissal with its reason to the issue, as step 6 does for a pass, and
-  rule the same way in every later post-verdict check on that issue.
+  The brief's `--question` states two things (harmonic-forge#1730). First, the
+  issue's declared threat model, with the actor table and the "Trusted in
+  both" list quoted from `templates/lane1-handoff.md` § Threat models, and the
+  trust boundary: the branch's committed content is under review; the local
+  git config, `.git` metadata, process environment and working directory are
+  trusted, meaning nobody is assumed to tamper with them. A wrong result under
+  an ordinary setting of any of them is still a finding. Second, that an
+  anchor on a line the branch did not write is pre-existing, unless the branch
+  made that line reachable or made it fail. "The branch" is every commit since
+  its merge base with `origin/main`, not only the patch this check reads. The
+  two standard `dismissed` reasons are `outside the trust boundary` (it needs
+  trusted state tampered with) and `pre-existing: <issue it is routed to>`.
+  Post each dismissal with its reason to the issue, as step 6 does for a pass,
+  and rule the same finding the same way in any later check.
 
   **A hand-resolved rebase of the pass-2 head** (harmonic-forge#1662), which
   that command refuses as not a clean replay: **before** building the
