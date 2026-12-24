@@ -117,6 +117,7 @@ from shell_parse import (  # noqa: E402  (harmonic-forge#167)
 import roots  # noqa: E402  (harmonic-forge#1529: total, never raises)
 import gh_argv  # noqa: E402  (harmonic-forge#328: the pflag-faithful gh parser)
 import gh_segment  # noqa: E402  (harmonic-forge#328: the one shell gate for gh calls)
+from main_checkout_discard import discard_refusal  # noqa: E402  (harmonic-forge#303)
 
 # harmonic-forge#328: the closing-keyword match is adopted from
 # block_closing_keywords.py rather than kept as a third copy. Loaded by path,
@@ -1755,6 +1756,9 @@ def decision(command: object, cwd: Path) -> dict:
                 nested_shell_write_targets(nested))
             if nested_denial is not None:
                 return nested_denial
+        discard = discard_refusal(segment, None if cwd_unresolved else effective_cwd)
+        if discard is not None:
+            return denial(discard)
         # harmonic-forge#458: the path predicates below govern the Edit/Write
         # surface and, until now, nothing else — so `echo x > <protected>` and
         # `python3 -c "open(<protected>,'w')"` walked straight past a guard
