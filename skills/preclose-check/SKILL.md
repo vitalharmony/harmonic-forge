@@ -343,17 +343,21 @@ A third pass never runs:
 
   The brief's `--question` states two things (harmonic-forge#1730). First,
   the issue's declared threat model (`templates/lane1-handoff.md` § Threat
-  models) and its trust boundary: committed content (trees, commits, paths,
+  models) and its trust boundary. Committed content (trees, commits, paths,
   in-tree `.gitattributes`) is what the check examines, and under
-  `hostile-author` distrusts; the local repository's config and `.git`
+  `hostile-author` distrusts. The local repository's config and `.git`
   metadata, the process environment, the working directory and the receipt
-  store are trusted, unless the handoff says otherwise. Second, that a
-  finding anchored on a line the branch did not write is pre-existing,
-  unless the branch made that line reachable. Dismiss a finding that needs
-  trusted local state changed with `"dismissed": "outside the trust
-  boundary"`, and a pre-existing one with `"dismissed": "pre-existing:
-  <issue it is routed to>"`. Rule the same way in every later post-verdict
-  check on that issue.
+  store are trusted: nobody is assumed to tamper with them. Only the
+  operator widens that boundary, never the handoff. A tool that gives a
+  wrong result under an ordinary environment, config or directory is still a
+  finding. Second, a finding is pre-existing when its anchor is on a line
+  the branch did not write and the same input fails the same way at the
+  base. A line the branch made reachable, or made fail, is the branch's own
+  finding. Dismiss a finding that needs trusted state tampered with as
+  `"dismissed": "outside the trust boundary"`, and a pre-existing one as
+  `"dismissed": "pre-existing: <issue it is routed to>"`. Post every
+  dismissal with its reason to the issue, as step 6 does for a pass, and
+  rule the same way in every later post-verdict check on that issue.
 
   **A hand-resolved rebase of the pass-2 head** (harmonic-forge#1662), which
   that command refuses as not a clean replay: **before** building the
