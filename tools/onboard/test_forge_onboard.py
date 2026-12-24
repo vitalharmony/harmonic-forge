@@ -1865,7 +1865,8 @@ class LaneTaskCheckTests(Base):
         self.assertEqual(fo.check_lane_tasks(self.project(repo)).status, fo.OK)
 
     # harmonic-forge#1920: the form every repo merged, and what breaks it.
-    USAGE = 'arg "[args]" var=#true help="x"\n'
+    USAGE = ('arg "[args]" var=#true help="tools/gh/post_lane_discussion.py arguments verbatim, '
+             'e.g. --issue 123 --file body.md --kind discussion"\n')
     SET = 'eval "set -- $usage_args"\n'
     CALL = ('HF_CALLER_CWD="$MISE_ORIGINAL_CWD" python3 '
             '"${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/post_lane_discussion.py" "$@"\n')
@@ -1883,20 +1884,20 @@ class LaneTaskCheckTests(Base):
         return check
 
     def test_the_merged_lane_comment_form_passes(self) -> None:
-        repo = self.make_repo()
-        for name, run in {"plain": self.SET + self.CALL,
-                          "after a prelude": 'cd "$X" || exit 1\n' + self.SET + self.CALL}.items():
-            with self.subTest(name):
-                check = self.lane_comment_check(repo, self.USAGE, run)
-                self.assertEqual(check.status, fo.OK, check.detail)
+        check = self.lane_comment_check(self.make_repo(), self.USAGE, self.SET + self.CALL)
+        self.assertEqual(check.status, fo.OK, check.detail)
 
-    def test_harmonic_forges_own_lane_comment_passes(self) -> None:
-        self.assertIsNone(fo.lane_comment_problem(HERE.parents[1] / "mise.toml", "lane-comment"))
+    def test_harmonic_forges_own_lane_comment_is_the_merged_form(self) -> None:
+        own = fo._task_entry((HERE.parents[1] / "mise.toml").read_text(encoding="utf-8"), "lane-comment")
+        self.assertEqual(own, {"usage": self.USAGE, "run": self.SET + self.CALL})
 
     def test_any_other_lane_comment_form_warns(self) -> None:
         repo = self.make_repo()
         call = self.CALL
         flags = 'flag "--issue <issue>" help="n" required=#true\nflag "--file <path>" help="f"\n'
+        good = self.SET + call
+        root = '"${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/post_lane_discussion.py"'
+        self.assertIn(root, call)
         forms = {
             "fixed flags": (flags, call.replace('"$@"', '--issue "$usage_issue" --file "$usage_file"')),
             "flags beside the variadic": (self.USAGE + flags, self.SET + call),
@@ -1912,12 +1913,19 @@ class LaneTaskCheckTests(Base):
             "no caller folder": (self.USAGE, self.SET + call.replace('HF_CALLER_CWD="$MISE_ORIGINAL_CWD" ', "")),
             "unquoted $usage_args": (self.USAGE, "eval " + call.replace('"$@"', "$usage_args")),
             "arguments never read": (self.USAGE, call),
+            "a --repo added before the read": (self.USAGE, 'usage_args="--repo o/r $usage_args"\n' + good),
+            "a prelude that refuses a dry run": (
+                self.USAGE, 'case "$usage_args" in *--dry-run*) exit 2;; esac\n' + good),
+            "a cap on the arguments": (self.USAGE.replace("var=#true", "var=#true var_max=2"), good),
+            "a vendored tool": (self.USAGE, good.replace(root, "./vendored/tools/gh/post_lane_discussion.py")),
+            "an unquoted root": (self.USAGE, good.replace(root, "$X/tools/gh/post_lane_discussion.py")),
+            "another task key": (self.USAGE, good + "'''\ndir = '''/elsewhere"),
         }
         for name, (usage, run) in forms.items():
             with self.subTest(name):
                 check = self.lane_comment_check(repo, usage, run)
                 self.assertEqual(check.status, fo.WARN, check.detail)
-                self.assertIn("lane-comment: not the pass-through form", check.detail)
+                self.assertIn("lane-comment: not the standard task text", check.detail)
 
     def test_no_mise_toml_at_all_fails(self) -> None:
         repo = self.make_repo()

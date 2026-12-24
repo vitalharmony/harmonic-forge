@@ -4,6 +4,7 @@ post runs, posts nothing, changes no state but its own receipt, and a real post
 with no live receipt is refused by the tool's `_preflight.require` backstop."""
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
@@ -48,17 +49,14 @@ class DryRunCase(unittest.TestCase):
 
     def run_main(self, *args: str, labels=frozenset({"bug"}), comments=(), mise: bool = False,
                  amendment_refusal=None, repo: str = REPO,
-                 artifact: str | None = None, refusing: str | None = None):
-        """main() under the given arguments. The effects are mocks on `self`.
-        `refusing` names one check that refuses."""
+                 artifact: str | None = None):
+        """main() under the given arguments. The effects are mocks on `self`."""
         env = {"HF_CALLER_CWD": str(self.work)}
         if mise:
             env["MISE_TASK_NAME"] = "lane-comment"
         out, err = io.StringIO(), io.StringIO()
         kind = patch.object(pld, "lane3_artifact", return_value=artifact) if artifact \
             else contextlib.nullcontext()
-        refuse = patch.object(pld, refusing, side_effect=SystemExit(f"refused by {refusing}")) \
-            if refusing else contextlib.nullcontext()
         with patch.object(sys, "argv", [TOOL, "--issue", str(ISSUE), *args]), \
                 patch.dict(os.environ, env), kind, \
                 patch.object(pld, "apply_project_identity"), \
@@ -71,7 +69,7 @@ class DryRunCase(unittest.TestCase):
                 patch.object(pld, "comment_body", return_value=("https://example/1", 1)) as self.posted, \
                 patch.object(pld.pitch_receipt, "consume") as self.consumed, \
                 patch.object(pld, "_afk_toggle") as self.afk, \
-                patch.object(pld, "candidate_store") as self.candidates, refuse, \
+                patch.object(pld, "candidate_store") as self.candidates, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 pld.main()
@@ -127,19 +125,20 @@ class DryRun(DryRunCase):
         self.assertIn("lane3-spec", f"{rc}{err}")
         self.assertEqual(self.receipts(), [])
 
-    def test_a_dry_run_reaches_each_refusal_the_fixture_mocks(self) -> None:
-        (self.work / "spec.md").write_text("## Lane 3 Test Spec\n\nno block here\n")
-        for name, artifact in (("require_green_ci", None), ("require_round_approval", None),
-                               ("require_write_tier", "spec"), ("require_ae_by_name", "spec")):
-            with self.subTest(name), \
-                    patch.object(pld, "require_write_tier"), patch.object(pld, "require_ae_by_name"), \
-                    patch.object(pld, "require_spec_structure"), \
-                    patch.object(pld, "validate_kind"), patch.object(pld, "validate_lead"):
-                rc, _out, _err = self.run_main("--file", "spec.md", "--dry-run",
-                                               artifact=artifact, refusing=name)
-                self.assertEqual(rc, f"refused by {name}")
-                self.assert_no_effect()
-                self.assertEqual(self.receipts(), [])
+    def test_a_dry_run_runs_the_same_code_as_a_post_up_to_the_stop(self) -> None:
+        """Every refusal, present or future: the flag is read once, at the stop,
+        and only the receipt check stands between the stop and the post. Limit:
+        code that reads `sys.argv` or `vars(args)` for the flag is not seen."""
+        tree = ast.parse(Path(TOOL).read_text(encoding="utf-8"))
+        reads = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "dry_run"]
+        self.assertEqual(len(reads), 1)
+        body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main").body
+        text = [ast.unparse(n) for n in body]
+        stop = next(i for i, line in enumerate(text) if line.startswith("if args.dry_run:"))
+        self.assertTrue(text[stop].endswith("\n    return"), text[stop])
+        for line, part in zip(text[stop + 1:stop + 4],
+                              ("refusal = _preflight.require(", "if refusal:\n    fail(", " = comment_body(")):
+            self.assertIn(part, line)
 
     def test_a_missing_file_is_refused(self) -> None:
         rc, _out, _err = self.run_main("--file", "gone.md", "--dry-run")

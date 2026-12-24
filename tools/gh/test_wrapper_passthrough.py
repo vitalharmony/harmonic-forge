@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -92,8 +93,8 @@ class Passthrough(unittest.TestCase):
                     "MISE_CONFIG_ROOT"):
             self.env.pop(key, None)
 
-    def mise(self, *argv: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["mise", "run", "-q", *argv], cwd=self.root, env=self.env,
+    def mise(self, *argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(["mise", "run", "-q", *argv], cwd=cwd or self.root, env=self.env,
                               capture_output=True, text=True, timeout=120)
 
     def test_every_wrapper_is_covered(self):
@@ -131,7 +132,7 @@ class Passthrough(unittest.TestCase):
                 done = self.mise("lane-comment", "--issue", "1", "--file", "f", THROWAWAY, value)
                 self.assertIn(f"unrecognized arguments: {THROWAWAY} {value}\n", done.stderr)
 
-    def test_golden_path_post_comment_passes_dry_run_through(self):
+    def test_golden_path_post_comment_hands_over_what_was_typed(self):
         # harmonic-forge#1920: the scaffolded repo has no tools/ of its own, so the
         # script path must not be relative to it.
         text = (REPO / "templates" / "golden-path" / "mise.toml").read_text()
@@ -139,11 +140,21 @@ class Passthrough(unittest.TestCase):
         block = re.search(r"(?ms)^\[tasks\.post-comment\]\n.*?(?=^\[|\Z)", text).group(0)
         run = tomllib.loads(block)["tasks"]["post-comment"]["run"]
         self.assertIn(" ~/harmonic-forge/tools/gh/post_comment.py ", run)
+        stub = self.root / "forge" / "tools" / "gh" / "post_comment.py"
+        stub.parent.mkdir(parents=True)
+        stub.write_text("import json, os, sys\n"
+                        "print(json.dumps([os.environ.get('HF_CALLER_CWD'), *sys.argv[1:]]))\n")
         (self.root / "mise.toml").write_text(
-            block.replace("~/harmonic-forge/", f"{REPO}/"))
-        done = self.mise("post-comment", "--issue", "1", "--file", "f", "--dry-run", THROWAWAY)
-        self.assertIn(f"unrecognized arguments: {THROWAWAY}\n", done.stderr)
-        self.assertIn("usage: post_comment.py", done.stderr)
+            block.replace("~/harmonic-forge/", f"{self.root}/forge/"))
+        caller = self.root / "sub"
+        caller.mkdir()
+        (self.root / "f1").write_text("")
+        (caller / "f1").write_text("")
+        typed = ["--issue", "1", "--file", "body.md", "a * b", "a f? b", "a  b", "it's", "$HOME", "--dry-run"]
+        done = self.mise("post-comment", *typed, cwd=caller)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout),
+                         [str(caller), "--repo", "vitalharmony/harmonic-forge", *typed])
 
     def test_post_comment_body_refused_via_wrapper(self):
         # harmonic-forge#266, enforced in the script now (operator ruling).
