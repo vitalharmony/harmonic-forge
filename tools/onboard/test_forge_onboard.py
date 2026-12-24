@@ -800,6 +800,14 @@ class LaneHookSetCheckTests(unittest.TestCase):
         self.assertEqual(check.status, fo.FAIL)
         self.assertIn("differs from the set's 25", check.detail)
 
+    def test_a_copy_without_on_failure_is_a_doubled_entry(self) -> None:
+        """harmonic-forge#1617."""
+        event, block = self._set_entry("block_data_migration_close.py")
+        self.assertEqual(block["hooks"][0].pop("onFailure"), "block")
+        check = fo.check_hooks(self._project("onfailure", {"hooks": {event: [block]}}))
+        self.assertEqual(check.status, fo.FAIL)
+        self.assertIn("onFailure None differs from the set's block", check.detail)
+
     def test_an_unloadable_set_fails_every_project(self) -> None:
         with mock.patch.object(fo, "platform_source", lambda: self.root):  # no tools/lane set there
             for name in ("a", "b"):

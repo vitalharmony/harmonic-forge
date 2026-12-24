@@ -777,6 +777,25 @@ class Doubled(unittest.TestCase):
         doubles, _ = hs.doubled(_set(OP), {"p": self._settings(event, matcher, slow)})
         self.assertIn("timeout 60 differs", doubles[0])
 
+    def test_doubled_reports_a_copy_without_on_failure(self):
+        """harmonic-forge#1617: such a copy fails open in one source while the
+        set's fails closed. The script is lane-only, so it must not be called
+        removable either."""
+        event, matcher, handler = self._entry("require_ci_plan.py")
+        self.assertEqual(handler.pop("onFailure"), "block")
+        doubles, removable = hs.doubled(_set(OP), {"p": self._settings(event, matcher, handler)})
+        self.assertEqual(len(doubles), 1)
+        self.assertIn("onFailure None differs from the set's block", doubles[0])
+        self.assertEqual(removable, [])
+        handler["timeout"] = 61
+        doubles, _ = hs.doubled(_set(OP), {"p": self._settings(event, matcher, handler)})
+        self.assertEqual([d.split(" -- ")[1].split()[0] for d in doubles], ["timeout", "onFailure"])
+
+    def test_doubled_reports_no_copy_that_matches_on_both_keys(self):
+        for event, matcher, handler in hs.handlers(_set(OP)["hooks"]):
+            with self.subTest(event=event, command=handler["command"]):
+                self.assertEqual(hs.doubled(_set(OP), {"p": self._settings(event, matcher, handler)})[0], [])
+
     def test_doubled_reports_a_user_level_double(self):
         """Change 6: ~/.claude/settings.json wires two set scripts by absolute
         path, so both run twice at every lane."""
