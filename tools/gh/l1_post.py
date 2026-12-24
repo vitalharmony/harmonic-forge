@@ -1782,6 +1782,9 @@ def resolve_board_tier(repo: str, owner: str, number: str, issue_number: int) ->
     # helper prefers the Tier field and falls back to deriving one from a legacy
     # numeric Estimate, so this is correct against a migrated or unmigrated
     # board, in either order.
+    rest = _rest_field_values(repo, owner, number, issue_number, ["Tier"])
+    if rest is not None:
+        return rest["Tier"].lower() if rest["Tier"] else None
     if _item_list_cache is not None and hasattr(_item_list_cache, "fetch_issue_tier"):
         try:
             tier = _item_list_cache.fetch_issue_tier(
@@ -1872,12 +1875,38 @@ BOARD_FIELDS_REQUIRED = ("Tier", "Theme", "Venture")
 FIELD_LIST_LIMIT = 100
 
 
+def _rest_field_values(repo: str, owner: str, number: str, issue: int,
+                       names: Iterable[str]) -> dict[str, str | None] | None:
+    """Each named field's value read over REST (harmonic-forge#2055), or None
+    when the caller must use its GraphQL read: another account's board, a
+    refused call, an issue the list does not hold, or a field with no entry."""
+    import board_rest  # noqa: PLC0415
+    if not board_rest.applies(owner):
+        return None
+    try:
+        defined = {field["name"]: field for field in board_rest.fields(board_run, owner, number)}
+        item = board_rest.find_item(board_run, owner, number, repo, issue)
+        if item is None or not all(name in defined for name in names):
+            return None
+        values = board_rest.values(board_run, item, [defined[name] for name in names])
+    except board_rest.RestUnavailable as exc:
+        board_rest.note_fallback(exc)
+        return None
+    return {name: (value or "").strip() or None for name, value in values.items()}
+
+
 def board_field_names(owner: str, number: str) -> set[str]:
     """Every field name the board defines, read live.
 
     harmonic-forge#989 AC2: a failed read fails the gate. It is never read as
     "this board defines no fields", which would silently pass every handoff.
     """
+    import board_rest  # noqa: PLC0415
+    if board_rest.applies(owner):  # harmonic-forge#2055: REST first, every page read
+        try:
+            return {field["name"] for field in board_rest.fields(board_run, owner, number)}
+        except board_rest.RestUnavailable as exc:
+            board_rest.note_fallback(exc)
     # --limit: the default page is 30 fields, and a field past it would read as
     # undefined and go ungated (harmonic-forge#989 preclose pass 2).
     result = run("gh", "project", "field-list", number, "--owner", owner, "--format", "json",
@@ -1915,6 +1944,9 @@ def read_board_fields(repo: str, owner: str, number: str, issue: int,
     per field. Scanned items carry lowercased field keys.
     """
     names = list(names)
+    rest = _rest_field_values(repo, owner, number, issue, names)
+    if rest is not None:
+        return rest
     cross_owner = owner.lower() != repo.split("/", 1)[0].lower()
     if (not cross_owner and _item_list_cache is not None
             and hasattr(_item_list_cache, "fetch_issue_field")):

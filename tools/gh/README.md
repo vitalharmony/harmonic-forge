@@ -125,8 +125,9 @@ endpoint's body for either number.
   live: a single `gh project item-list --limit 1000` fetching hundreds of
   items with nested fields can burn hundreds-to-thousands of points in one
   call, enough to fully drain the quota from a handful of calls. Projects
-  v2 has **no REST equivalent** — every board touch is GraphQL, there is
-  no escape hatch for board operations themselves. Prefer GraphQL's own
+  v2 also has REST endpoints: `l1_post.py`, `gh_issue.py` and
+  `board_fields.py` use them first on `vitalharmony` boards, through
+  `board_rest.py`, and fall back to GraphQL (harmonic-forge#2055). Prefer GraphQL's own
   purpose-built `rateLimit` field over `/rate_limit`'s `graphql` value
   (`gh api graphql -f query='query { rateLimit { remaining resetAt } }'`,
   harmonic-forge#222) — both agree with header ground truth for this

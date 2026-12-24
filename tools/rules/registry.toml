@@ -724,7 +724,7 @@ id = "R-0083"
 file = "rules/universal-claude.md"
 anchor = "tool-use-safeguards"
 statement = "Prefer gh api REST endpoints over GraphQL-backed gh subcommands wherever a REST equivalent exists."
-text_sha = "a3b42cab9f2fb35a"
+text_sha = "990278e1b3e3f7a4"
 hooks = []
 restates = "R-0019"
 

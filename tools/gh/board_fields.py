@@ -40,10 +40,12 @@ import math
 import re
 import shlex
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import board_rest  # noqa: E402
 import gh_issue  # noqa: E402
 import item_list_cache  # noqa: E402
 
@@ -128,11 +130,30 @@ def find_item(repo: str, issue: int, board_owner: str, board_number: str) -> str
     return None
 
 
-def _sequence_field(owner: str, number: str) -> str:
-    """Sequence's field id on board `owner`#`number`. Raises SequenceRefusal
-    when the board has none or it is not a NUMBER field, ItemQueryError when
-    the read itself fails. `owner` and `number` come from
-    `resolve_board_for_repo`, never argv."""
+def _rest_item(repo: str, issue: int, owner: str, number: str) -> board_rest.Item | None:
+    """The issue's board item over REST (harmonic-forge#2055), or None when
+    `find_item` must decide: only GraphQL says "not on the board"."""
+    if not board_rest.applies(owner):
+        return None
+    try:
+        return board_rest.find_item(gh_issue.rest_runner, owner, number, repo, issue)
+    except board_rest.RestUnavailable as exc:
+        board_rest.note_fallback(exc)
+        return None
+
+
+def _sequence_field(owner: str, number: str, fields: list[dict]) -> dict:
+    """Sequence's field on board `owner`#`number`, as an entry with its `id`.
+    Raises SequenceRefusal when the board has none or it is not a NUMBER field,
+    ItemQueryError when the read itself fails. `owner` and `number` come from
+    `resolve_board_for_repo`, never argv. `fields` read over REST carry the
+    type; any other list, or one without Sequence, is settled by GraphQL."""
+    entry = next((f for f in fields if f.get("name") == SEQUENCE and "data_type" in f), None)
+    if entry is not None:
+        if entry["data_type"] != "number":
+            raise SequenceRefusal(f"{SEQUENCE} on board {owner}#{number} is "
+                                  f"{entry['data_type']!r}, not a NUMBER field")
+        return entry
     result = gh_issue._run_board(
         ["gh", "api", "graphql", "-f", f"query={_SEQUENCE_FIELD_QUERY}",
          "-F", f"owner={owner}", "-F", f"number={int(number)}"],
@@ -153,7 +174,7 @@ def _sequence_field(owner: str, number: str) -> str:
     if field.get("dataType") != "NUMBER":
         raise SequenceRefusal(f"{SEQUENCE} on board {owner}#{number} is {field.get('dataType')!r}, "
                               "not a NUMBER field")
-    return str(field["id"])
+    return {"id": str(field["id"]), "name": SEQUENCE}
 
 
 def _fmt(value: float) -> str:
@@ -162,14 +183,24 @@ def _fmt(value: float) -> str:
     return str(int(value)) if value.is_integer() else repr(value)
 
 
-def _set_number(item_id: str, project_id: str, field_id: str, value: float, *,
-                owner: str) -> bool:
+def _set_number(item_id: str, project_id: str | None, field: dict, value: float, *,
+                owner: str, rest_item: board_rest.Item | None = None,
+                resolve_project_id: Callable[[], str | None] | None = None) -> bool:
     """Write one number field value. Every id is read from GitHub and the value
     is a float, so the command is this function's own; `_run_board` picks the
     token from `owner`, the board's owner, which is required because `item-edit`
-    names only a project id (sticky-wicket PATCH, harmonic-forge#1681)."""
+    names only a project id (sticky-wicket PATCH, harmonic-forge#1681). REST
+    first when `rest_item` is given, as `gh_issue._set_single_select` (#2055)."""
+    if gh_issue.rest_write(rest_item, field, value):
+        return True
+    if project_id is None and resolve_project_id is not None:
+        project_id = resolve_project_id()
+    if project_id is None:
+        print(f"[board-fields] Setting {SEQUENCE} failed: the project id could not be read",
+              file=sys.stderr)
+        return False
     cmd = ["gh", "project", "item-edit", "--project-id", project_id, "--id", item_id,
-           "--field-id", field_id, "--number", _fmt(value)]
+           "--field-id", field["id"], "--number", _fmt(value)]
     result = gh_issue._run_board(cmd, check=False, owner=owner)
     if result.returncode != 0:
         print(f"[board-fields] Setting {SEQUENCE} failed:\n{result.stderr}\n"
@@ -185,6 +216,20 @@ def _number_matches(actual, expected: float) -> bool:
         return float(actual) == float(expected)
     except (TypeError, ValueError):
         return False
+
+
+def _rest_reread(item: board_rest.Item | None, fields: list[dict],
+                 names: list[str]) -> dict[str, str | None] | None:
+    """The written fields re-read by item id over REST, or None when each must
+    be re-read over GraphQL."""
+    wanted = [f for f in fields if f.get("name") in names and f.get("rest_id") is not None]
+    if item is None or not names or len(wanted) != len(names):
+        return None
+    try:
+        return board_rest.values(gh_issue.rest_runner, item, wanted)
+    except board_rest.RestUnavailable as exc:
+        board_rest.note_fallback(exc)
+        return None
 
 
 def _cross_owner_refusal(repo: str, owner: str, number: str) -> bool:
@@ -209,8 +254,10 @@ def cmd_set(args: argparse.Namespace) -> int:
     owner, number = gh_issue.resolve_board_for_repo(repo)
     if _cross_owner_refusal(repo, owner, number):
         return 2
+    rest_item = _rest_item(repo, args.issue, owner, number)
     try:
-        item_id = find_item(repo, args.issue, owner, number)
+        item_id = (rest_item.node_id if rest_item is not None
+                   else find_item(repo, args.issue, owner, number))
     except ItemQueryError as exc:
         print(f"[board-fields] cannot look up {repo}#{args.issue}'s board item: {exc}",
               file=sys.stderr)
@@ -231,10 +278,10 @@ def cmd_set(args: argparse.Namespace) -> int:
         for error in errors:
             print(f"[board-fields] {error}", file=sys.stderr)
         return 2
-    sequence_id = None
+    sequence_field = None
     if args.sequence is not None:
         try:
-            sequence_id = _sequence_field(owner, number)
+            sequence_field = _sequence_field(owner, number, ctx["fields"])
         except SequenceRefusal as exc:
             print(f"[board-fields] {exc}; nothing was written", file=sys.stderr)
             return 2
@@ -244,20 +291,23 @@ def cmd_set(args: argparse.Namespace) -> int:
             return 1
     ok = True
     written = []
+    rest = {"rest_item": rest_item, "resolve_project_id": ctx.get("resolve_project_id")}
     for name, value in wanted:
         if gh_issue._set_single_select(item_id, ctx["project_id"], ctx["fields"], name, value,
-                                       owner=owner):
+                                       owner=owner, **rest):
             written.append((name, value))
         else:
             ok = False
     sequence_written = False
-    if sequence_id is not None:
-        sequence_written = _set_number(item_id, ctx["project_id"], sequence_id, args.sequence,
-                                       owner=owner)
+    if sequence_field is not None:
+        sequence_written = _set_number(item_id, ctx["project_id"], sequence_field, args.sequence,
+                                       owner=owner, **rest)
         ok = ok and sequence_written
+    reread = _rest_reread(rest_item, ctx["fields"],
+                          [name for name, _ in written] + [SEQUENCE] * sequence_written)
     for name, value in written:
         try:
-            actual = item_list_cache.fetch_issue_field(
+            actual = reread[name] if reread is not None else item_list_cache.fetch_issue_field(
                 repo, args.issue, number, field=name, run=board_runner(owner),
                 ttl=0, owner=owner)
         except item_list_cache.GhItemListError as exc:
@@ -272,7 +322,7 @@ def cmd_set(args: argparse.Namespace) -> int:
             print(f"[board-fields] verified {name} = {actual}")
     if sequence_written:
         try:
-            actual = item_list_cache.fetch_issue_field(
+            actual = reread[SEQUENCE] if reread is not None else item_list_cache.fetch_issue_field(
                 repo, args.issue, number, field=SEQUENCE, run=board_runner(owner),
                 ttl=0, owner=owner)
         except item_list_cache.GhItemListError as exc:
@@ -408,11 +458,13 @@ def cmd_order(args: argparse.Namespace) -> int:
                         "--issues", ",".join(str(i) for i in issues),
                         f"--start={_fmt(args.start)}", f"--step={_fmt(args.step)}"])
     ctx = gh_issue._fetch_project_context(owner, number)
-    if ctx is None:
+    # `order` writes over GraphQL, so it needs the project id (harmonic-forge#2055).
+    project_id = ctx and (ctx["project_id"] or ctx["resolve_project_id"]())
+    if not project_id:
         print(f"[board-fields] cannot read project {owner}#{number}", file=sys.stderr)
         return 1
     try:
-        field_id = _sequence_field(owner, number)
+        field = _sequence_field(owner, number, ctx["fields"])
     except SequenceRefusal as exc:
         print(f"[board-fields] {exc}; nothing was written", file=sys.stderr)
         return 2
@@ -453,7 +505,7 @@ def cmd_order(args: argparse.Namespace) -> int:
         item_id, current = before[issue]
         if _number_matches(current, targets[issue]):
             unchanged.add(issue)
-        elif _set_number(item_id, ctx["project_id"], field_id, targets[issue], owner=owner):
+        elif _set_number(item_id, project_id, field, targets[issue], owner=owner):
             written.append(issue)
         else:
             failed.append(issue)

@@ -104,13 +104,13 @@ replay_tool = "board_fields"
   match = ["set"]
   class = "shared-state"
   gap = "writes board fields with no dry run"
-  cite = ["tools/gh/board_fields.py:257", "tools/gh/board_fields.py:263"]
+  cite = ["tools/gh/board_fields.py:305", "tools/gh/board_fields.py:313"]
   [[tool.mode]]
   name = "order"
   match = ["order"]
   class = "shared-state"
   gap = "writes board fields; its --dry-run prints the plan but is not a registered precheck"
-  cite = ["tools/gh/board_fields.py:463", "tools/gh/board_fields.py:444"]
+  cite = ["tools/gh/board_fields.py:515", "tools/gh/board_fields.py:496"]
 
 [[tool]]
 path = "tools/gh/check_lane3_ready.py"
@@ -365,7 +365,7 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "preflight receipt (rule step 3); refresh_main's fetch is a cache (step 2)"
-  cite = ["tools/gh/l1_post.py:4341-4346", "tools/gh/l1_post.py:3153"]
+  cite = ["tools/gh/l1_post.py:4373-4378", "tools/gh/l1_post.py:3185"]
   [[tool.mode]]
   name = "post (every --kind)"
   match = []
@@ -396,16 +396,16 @@ the sweep half of ae-and-sweep once the AE has posted (the second post of a pair
   receipt_writer = true
   backstop = "tools/gh/l1_post.py"
   prefix = true
-  cite = ["tools/gh/l1_post.py:3447", "tools/gh/l1_post.py:4889", "tools/gh/l1_post.py:5025"]
+  cite = ["tools/gh/l1_post.py:3479", "tools/gh/l1_post.py:4921", "tools/gh/l1_post.py:5057"]
   validates = [
-    {class = "receipt", cite = "tools/gh/l1_post.py:4831-4833"},
+    {class = "receipt", cite = "tools/gh/l1_post.py:4863-4865"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:361-396"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:655-660"},
-    {class = "args", cite = "tools/gh/l1_post.py:4134-4193"},
+    {class = "args", cite = "tools/gh/l1_post.py:4166-4225"},
     {class = "body", cite = "tools/gh/l1_post.py:551-557"},
-    {class = "body", cite = "tools/gh/l1_post.py:4852-4882"},
-    {class = "body", cite = "tools/gh/l1_post.py:4944-5014"},
-    {class = "target-state", cite = "tools/gh/l1_post.py:4306-4338"},
+    {class = "body", cite = "tools/gh/l1_post.py:4884-4914"},
+    {class = "body", cite = "tools/gh/l1_post.py:4976-5046"},
+    {class = "target-state", cite = "tools/gh/l1_post.py:4338-4370"},
   ]
   provenance = {body = ["--file", "--ae-file", "--sweep-file"]}
 
@@ -1289,6 +1289,8 @@ path = "tools/gh/belt_batch_view.py"
 path = "tools/gh/belt_candidates.py"
 [[library]]
 path = "tools/gh/belt_mechanics.py"
+[[library]]
+path = "tools/gh/board_rest.py"
 [[library]]
 path = "tools/gh/candidate_store.py"
 [[library]]

@@ -19,6 +19,7 @@ GitHub's GraphQL limiting is cost-based (query complexity/node count, not
 per-request), so halving the fetch count is a real, not cosmetic, saving.
 """
 
+import functools
 import json
 import argparse
 import functools
@@ -36,6 +37,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from retired_artifacts import RETIRED_ARTIFACTS, RETIRED_COMMAND_FRAGMENTS  # noqa: E402
+import board_rest  # noqa: E402  (harmonic-forge#2055)
 import deferral_store  # noqa: E402  (harmonic-forge#1564)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
@@ -905,10 +907,24 @@ def resolve_board_for_repo(repo: str) -> tuple[str, str]:
         ) from None
 
 
-def _fetch_project_context(project_owner: str, project_number: str) -> dict | None:
-    """One `project view` + one `field-list` call, shared by every field write
-    in a single `add_to_board()` invocation instead of each field fetching
-    independently (harmonic-forge#203)."""
+def rest_runner(cmd: list[str], owner: str) -> subprocess.CompletedProcess:
+    """`_run_board` in the shape `board_rest` calls (harmonic-forge#2055)."""
+    return _run_board(cmd, check=False, owner=owner)
+
+
+def _rest_fields(owner: str, number: str) -> list[dict] | None:
+    """The board's fields over REST, or None when the caller must use GraphQL."""
+    if not board_rest.applies(owner):
+        return None
+    try:
+        return board_rest.fields(rest_runner, owner, number)
+    except board_rest.RestUnavailable as exc:
+        board_rest.note_fallback(exc)
+        return None
+
+
+def _project_id(project_owner: str, project_number: str) -> str | None:
+    """The project's GraphQL id, which only a GraphQL write needs."""
     view_result = _run_board(
         ["gh", "project", "view", project_number, "--owner", project_owner, "--format", "json"],
         check=False,
@@ -917,9 +933,25 @@ def _fetch_project_context(project_owner: str, project_number: str) -> dict | No
         print(f"[GH] project view failed:\n{view_result.stderr}", file=sys.stderr)
         return None
     try:
-        project_id = json.loads(view_result.stdout)["id"]
+        return json.loads(view_result.stdout)["id"]
     except (json.JSONDecodeError, KeyError) as exc:
         print(f"[GH] Could not parse project id: {exc}", file=sys.stderr)
+        return None
+
+
+def _fetch_project_context(project_owner: str, project_number: str) -> dict | None:
+    """The board's fields and project id, read once and shared by every field
+    write in a single `add_to_board()` invocation (harmonic-forge#203).
+
+    Fields read over REST (harmonic-forge#2055) leave `project_id` None:
+    `resolve_project_id` reads it on its first call and keeps the answer, a
+    failure included."""
+    resolve = functools.cache(lambda: _project_id(project_owner, project_number))
+    rest_fields = _rest_fields(project_owner, project_number)
+    if rest_fields is not None:
+        return {"project_id": None, "fields": rest_fields, "resolve_project_id": resolve}
+    project_id = resolve()
+    if project_id is None:
         return None
 
     fields_result = _run_board(
@@ -936,7 +968,7 @@ def _fetch_project_context(project_owner: str, project_number: str) -> dict | No
         print(f"[GH] Could not parse field list: {exc}", file=sys.stderr)
         return None
 
-    return {"project_id": project_id, "fields": fields}
+    return {"project_id": project_id, "fields": fields, "resolve_project_id": resolve}
 
 
 #: harmonic-forge#1748: the board fields a filing must carry wherever the
@@ -961,6 +993,29 @@ def board_option_error(fields: list[dict], name: str, value: str) -> str | None:
     return None
 
 
+def _graphql_filing_fields(owner: str, number: str) -> tuple[list[dict] | None, str]:
+    """`(fields, "")` from one `field-list` read, or `(None, why)`."""
+    result = _run_board(["gh", "project", "field-list", number, "--owner", owner,
+                         "--format", "json", "--limit", str(FILING_FIELD_LIST_LIMIT)],
+                        check=False, owner=owner)
+    if result.returncode != 0:
+        return None, (result.stderr or "").strip() or f"exit {result.returncode}"
+    try:
+        payload = json.loads(result.stdout)
+        fields = payload["fields"]
+        names = {str(field["name"]) for field in fields}
+        total = payload.get("totalCount")
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return None, "unexpected response shape"
+    if not names:
+        return None, "empty field list"
+    if total is not None and total != len(fields):
+        return None, f"{len(fields)} of {total} fields returned"
+    if len(fields) >= FILING_FIELD_LIST_LIMIT:
+        return None, f"{len(fields)} fields, the read limit"
+    return fields, ""
+
+
 def filing_board_field_errors(owner: str, number: str,
                               values: dict[str, str | None]) -> list[str]:
     """harmonic-forge#1748: every reason this filing's Tier/Theme/Venture would
@@ -972,29 +1027,13 @@ def filing_board_field_errors(owner: str, number: str,
     and is never read as "the board defines no fields" (AC4).
     """
     board = f"{owner}#{number}"
-    result = _run_board(["gh", "project", "field-list", number, "--owner", owner,
-                         "--format", "json", "--limit", str(FILING_FIELD_LIST_LIMIT)],
-                        check=False, owner=owner)
-
-    def unread(why: str) -> list[str]:
-        return [f"cannot read the field list of board {board} ({why}), so its required "
-                "Tier/Theme/Venture could not be checked; nothing was filed"]
-
-    if result.returncode != 0:
-        return unread((result.stderr or "").strip() or f"exit {result.returncode}")
-    try:
-        payload = json.loads(result.stdout)
-        fields = payload["fields"]
-        names = {str(field["name"]) for field in fields}
-        total = payload.get("totalCount")
-    except (json.JSONDecodeError, KeyError, TypeError):
-        return unread("unexpected response shape")
-    if not names:
-        return unread("empty field list")
-    if total is not None and total != len(fields):
-        return unread(f"{len(fields)} of {total} fields returned")
-    if len(fields) >= FILING_FIELD_LIST_LIMIT:
-        return unread(f"{len(fields)} fields, the read limit")
+    fields = _rest_fields(owner, number)
+    if fields is None:
+        fields, why = _graphql_filing_fields(owner, number)
+        if fields is None:
+            return [f"cannot read the field list of board {board} ({why}), so its required "
+                    "Tier/Theme/Venture could not be checked; nothing was filed"]
+    names = {str(field["name"]) for field in fields}
     errors: list[str] = []
     for flag, name in FILING_REQUIRED_FIELDS:
         value = values.get(flag)
@@ -1018,8 +1057,22 @@ def filing_board_field_errors(owner: str, number: str,
     return errors
 
 
-def _set_single_select(item_id: str, project_id: str, fields: list[dict],
-                        field_name: str, value: str, *, owner: str) -> bool:
+def rest_write(rest_item: board_rest.Item | None, field: dict, value: str | float) -> bool:
+    """Write one field over REST; False when the caller must use GraphQL."""
+    if rest_item is None or field.get("rest_id") is None:
+        return False
+    try:
+        board_rest.set_field(rest_runner, rest_item, field, value)
+    except board_rest.RestUnavailable as exc:
+        board_rest.note_fallback(exc)
+        return False
+    return True
+
+
+def _set_single_select(item_id: str, project_id: str | None, fields: list[dict],
+                        field_name: str, value: str, *, owner: str,
+                        rest_item: board_rest.Item | None = None,
+                        resolve_project_id: Callable[[], str | None] | None = None) -> bool:
     """Set a project item's single-select field by name, matching the
     option case-insensitively (harmonic-forge#308). Shared by Status/Tier/
     Theme/Venture (harmonic-forge#329 folded the once-separate
@@ -1036,6 +1089,10 @@ def _set_single_select(item_id: str, project_id: str, fields: list[dict],
     sticky-wicket PATCH): `item-edit` names only a project id, so without it
     `projects_env` would hand the vitalharmony projects token to another
     account's board write.
+
+    harmonic-forge#2055: REST first when the caller has the REST item and the
+    fields came over REST. `resolve_project_id` is called only when that did
+    not write and `project_id` is None.
     """
     value_norm = value.strip().lower()
     field = next((f for f in fields if f.get("name") == field_name), None)
@@ -1054,6 +1111,14 @@ def _set_single_select(item_id: str, project_id: str, fields: list[dict],
             f"Available: {available or '(none)'}",
             file=sys.stderr,
         )
+        return False
+    if rest_write(rest_item, field, option["id"]):
+        print(f"[GH] Set {field_name} = {value.strip()}")
+        return True
+    if project_id is None and resolve_project_id is not None:
+        project_id = resolve_project_id()
+    if project_id is None:
+        print(f"[GH] Setting {field_name} failed: the project id could not be read", file=sys.stderr)
         return False
     cmd = [
         "gh", "project", "item-edit",
@@ -1078,8 +1143,9 @@ def _set_single_select(item_id: str, project_id: str, fields: list[dict],
     return True
 
 
-def _set_tier(item_id: str, project_id: str, fields: list[dict], tier: str, *,
-              owner: str) -> bool:
+def _set_tier(item_id: str, project_id: str | None, fields: list[dict], tier: str, *,
+              owner: str, rest_item: board_rest.Item | None = None,
+              resolve_project_id: Callable[[], str | None] | None = None) -> bool:
     """Set the project item's Tier field (harmonic-forge#257).
 
     The legacy numeric `Estimate` fallback is gone. It existed so the rename
@@ -1087,7 +1153,8 @@ def _set_tier(item_id: str, project_id: str, fields: list[dict], tier: str, *,
     migrated and the field itself was deleted in hrse#966, so the fallback
     could only ever have written to a field that no longer exists.
     """
-    return _set_single_select(item_id, project_id, fields, "Tier", tier, owner=owner)
+    return _set_single_select(item_id, project_id, fields, "Tier", tier, owner=owner,
+                              rest_item=rest_item, resolve_project_id=resolve_project_id)
 
 
 def set_tier(item_id: str, project_owner: str, project_number: str, tier: str) -> bool:
@@ -1097,7 +1164,8 @@ def set_tier(item_id: str, project_owner: str, project_number: str, tier: str) -
     ctx = _fetch_project_context(project_owner, project_number)
     if ctx is None:
         return False
-    return _set_tier(item_id, ctx["project_id"], ctx["fields"], tier, owner=project_owner)
+    return _set_tier(item_id, ctx["project_id"], ctx["fields"], tier, owner=project_owner,
+                     resolve_project_id=ctx.get("resolve_project_id"))
 
 
 #: harmonic-forge#468: the targeted lookup that replaced a 5000-item scan.
@@ -1115,6 +1183,29 @@ query($owner: String!, $repo: String!, $number: Int!) {
   }
 }
 """
+
+
+def _rest_add(issue_url: str, project_owner: str, project_number: str) -> board_rest.Item | None:
+    """The issue's board item, added over REST or, when another writer already
+    added it, found over REST; None when the caller must use GraphQL."""
+    match = re.search(r"github\.com/([^/]+/[^/]+)/issues/(\d+)", issue_url)
+    if not match or not board_rest.applies(project_owner):
+        return None
+    board, issue = (rest_runner, project_owner, project_number), (match[1], int(match[2]))
+    try:
+        item = board_rest.add_issue(*board, *issue)
+        print(f"[GH] Added issue to board #{project_number} (owner: {project_owner})")
+        return item
+    except board_rest.RestUnavailable as exc:
+        board_rest.note_fallback(exc, "looking for an item another writer added")
+    try:
+        item = board_rest.find_item(*board, *issue)
+    except board_rest.RestUnavailable as exc:
+        board_rest.note_fallback(exc)
+        return None
+    if item is not None:
+        print(f"[GH] Already on board #{project_number} (added by another writer); setting fields on the existing item")
+    return item
 
 
 def _find_existing_item(issue_url: str, project_owner: str, project_number: str) -> str | None:
@@ -1285,6 +1376,7 @@ def add_to_board(issue_url: str, project_owner: str, project_number: str, tier: 
     local = failures if failures is not None else []
     fields = _requested(route_path, tier, theme, venture)
     before, skipped = len(local), _not_attempted(fields)
+    rest_item = _rest_add(issue_url, project_owner, project_number)  # harmonic-forge#2055
     # --format json returns the item id directly, no item-list scan.
     add_cmd = [
         "gh", "project", "item-add", project_number,
@@ -1292,8 +1384,10 @@ def add_to_board(issue_url: str, project_owner: str, project_number: str, tier: 
         "--url", issue_url,
         "--format", "json",
     ]
-    add_result = _run_board(add_cmd, check=False)
-    if add_result.returncode != 0:
+    add_result = None if rest_item is not None else _run_board(add_cmd, check=False)
+    if add_result is None:
+        item_id = rest_item.node_id
+    elif add_result.returncode != 0:
         # hrse#883: a repo-level auto-add can win the race ("Content already
         # exists"). The item existing is the state wanted; recover its id and
         # carry on to the field writes, never leave it with Tier unset.
@@ -1331,7 +1425,8 @@ def add_to_board(issue_url: str, project_owner: str, project_number: str, tier: 
         call = ((_set_tier, item_id, ctx["project_id"], ctx["fields"], value) if name == "Tier"
                 else (_set_single_select, item_id, ctx["project_id"], ctx["fields"], name, value))
         done = _contained(local, f"{name}={value}", "set it on the board by hand", *call,
-                          owner=project_owner)
+                          owner=project_owner, rest_item=rest_item,
+                          resolve_project_id=ctx.get("resolve_project_id"))
         if done and name == "Path":
             _ROUTE_STATE["written"] = True
         elif done is False:
