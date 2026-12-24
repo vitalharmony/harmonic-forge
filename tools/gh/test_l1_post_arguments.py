@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """harmonic-forge#1773: one refusal names every argument problem of the chosen
 kind, before any git, gh or manifest read, and prints a dry run to fill in."""
+import io
 import os
 import shlex
 import subprocess
@@ -157,13 +158,14 @@ class OneRefusal(Case):
         self.assertIn("reserved", refusal)
         self.assertIn("(--milestone-ack)", refusal)
 
-    def test_a_missing_kind_is_named_with_the_other_three(self) -> None:
-        refusal = self.refused("--repo", REPO, "--dry-run")
-        self.assertIn("4 problems:", refusal)
-        for flag in ("--kind is required: one of handoff,", "--issue is required", "--sha is required",
-                     "--branch is required"):
-            self.assertIn(flag, refusal)
-        self.assertIn("handoff|ready-for-l3|", self.template(refusal)[1])
+    def test_a_missing_kind_is_a_usage_error_that_names_the_other_three(self) -> None:
+        with mock.patch.object(sys, "argv", ["l1_post.py", "--repo", REPO, "--dryrun"]), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                self.assertRaises(SystemExit) as caught:
+            l1_post.main()
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("required: --issue, --kind, --sha, --branch; unrecognized arguments: --dryrun",
+                      stderr.getvalue())
 
     def test_an_unreadable_body_is_one_problem_beside_the_others(self) -> None:
         latin = self.body.with_name("latin.md")

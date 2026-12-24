@@ -4100,7 +4100,7 @@ def _at(flag: str, path: Path) -> str:
 
 def _usage_error(args, leftover: list[str]) -> bool:
     """A call argparse itself refused before harmonic-forge#1773."""
-    return bool(leftover) or args.issue is None or None in (args.kind, args.sha, args.branch)
+    return bool(leftover) or None in (args.issue, args.sha, args.branch)
 
 
 #: harmonic-forge#1773: what the refusal's dry-run template spells out for each
@@ -4134,8 +4134,8 @@ BODY_FLAGS = ("--file", "--ae-file", "--sweep-file")
 def argument_problems(args, leftover: list[str]) -> list[str]:
     """harmonic-forge#1773: every missing or malformed argument of this call,
     each as one refusal text. Local only: no git, no `gh`, no manifest read.
-    Only what argparse itself rejects (`--issue abc`, an unknown `--kind`) is
-    refused before this, because then there is no parsed call to check."""
+    A value argparse itself rejects (`--issue abc`, an unknown `--kind`) and a
+    missing `--kind` are refused before this, as usage errors (exit 2)."""
     problems = []
     if leftover:
         problems.append(f"unrecognized arguments: {' '.join(leftover)} "
@@ -4146,8 +4146,6 @@ def argument_problems(args, leftover: list[str]) -> list[str]:
         problems.append("--sha is required")
     if _blank(args.branch):
         problems.append("--branch is required")
-    if args.kind is None:  # every check below depends on it
-        return [f"--kind is required: one of {', '.join(KIND_FLAGS)}", *problems]
     if args.kind == "handoff":
         # Also a handoff_steps entry: gh_issue.py --handoff-file runs that list.
         problems.append(_refusal_text(lambda: validate_plan_first_declared(args.plan_first)))
@@ -4208,13 +4206,13 @@ def dry_run_template(args, problems: list[str]) -> str:
     def refused(flag: str) -> bool:
         return any(flag in p and ("valid only for" in p or "is not valid with" in p) for p in problems)
 
-    argv = ["--kind", args.kind or f"<{'|'.join(KIND_FLAGS)}>"]
+    argv = ["--kind", args.kind]
     if args.repo:
         argv += ["--repo", args.repo]
-    needed = ("--issue", "--sha", "--branch", *KIND_FLAGS.get(args.kind, ("--file",)))
+    needed = ("--issue", "--sha", "--branch", *KIND_FLAGS[args.kind])
     for flag in (*needed, *(f for f in (*PLACEHOLDERS, *PLAIN_FLAGS) if f not in needed)):
         value = getattr(args, flag[2:].replace("-", "_"))
-        if flag not in needed and (value in (None, False) or refused(flag) or (args.kind and flag in BODY_FLAGS)):
+        if flag not in needed and (value in (None, False) or refused(flag) or flag in BODY_FLAGS):
             continue
         argv.append(flag)
         if value is not True:
@@ -4701,8 +4699,9 @@ def main() -> None:
     # posts as `--kind sweep` (the provenance step reads the literal `--kind`).
     parser = argparse.ArgumentParser(description="Validate and atomically post a Lane 1 claim", allow_abbrev=False)
     parser.add_argument("--repo")
-    # harmonic-forge#1773: --kind, --issue, --sha and --branch are required by
-    # `argument_problems`, not by argparse, so one refusal names them all.
+    # harmonic-forge#1773: --issue, --sha and --branch are required by
+    # `argument_problems`, not by argparse, so one refusal names them all. A
+    # missing --kind is refused right after the parse, naming those three too.
     parser.add_argument("--issue", type=int, help="Required")
     # a private-repo incident: `rework` is a first-class kind, not a `discussion` a reader
     # has to interpret. Lane 1 asking Lane 2 for more work on a branch (a
@@ -4797,10 +4796,14 @@ def main() -> None:
     # checked nothing about the post). The gate is a clean --dry-run of the same
     # post, enforced below once the repo and SHA are resolved.
     args, leftover = parser.parse_known_args()
+    if args.kind is None:  # every other argument check depends on it
+        missing = [f"--{name}" for name in ("issue", "kind", "sha", "branch") if getattr(args, name) is None]
+        parser.error(f"the following arguments are required: {', '.join(missing)}"
+                     + (f"; unrecognized arguments: {' '.join(leftover)}" if leftover else ""))
     # harmonic-forge#1544: a usage error of a real post stays unbound, so it is
     # recorded as `unparsed`, as when argparse refused it. A mistyped
     # --dry-run is one: the call it was meant to be never ran.
-    if args.kind is not None and (args.dry_run or not _usage_error(args, leftover)):
+    if args.dry_run or not _usage_error(args, leftover):
         _dry_run_failures.bind(args)
     _caller_path.resolve_args(args, 'file', 'ae_file', 'sweep_file')  # harmonic-forge#1117 AC2
     refuse_arguments(args, leftover)  # harmonic-forge#1773
