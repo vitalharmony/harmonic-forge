@@ -267,7 +267,7 @@ def cmd_set(args: argparse.Namespace) -> int:
               f"  gh project item-add {number} --owner {owner} "
               f"--url https://github.com/{repo}/issues/{args.issue}", file=sys.stderr)
         return 2
-    ctx = gh_issue._fetch_project_context(owner, number)
+    ctx = gh_issue._fetch_project_context(owner, number, [name for name, _ in wanted])
     if ctx is None:
         print(f"[board-fields] cannot read project {owner}#{number}", file=sys.stderr)
         return 1
@@ -457,7 +457,7 @@ def cmd_order(args: argparse.Namespace) -> int:
     rerun = shlex.join(["python3", str(Path(__file__).resolve()), "order", "--repo", repo,
                         "--issues", ",".join(str(i) for i in issues),
                         f"--start={_fmt(args.start)}", f"--step={_fmt(args.step)}"])
-    ctx = gh_issue._fetch_project_context(owner, number)
+    ctx = gh_issue._fetch_project_context(owner, number, ())
     if ctx is None:
         print(f"[board-fields] cannot read project {owner}#{number}", file=sys.stderr)
         return 1

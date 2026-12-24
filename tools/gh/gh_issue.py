@@ -29,7 +29,7 @@ import shlex
 import subprocess
 import sys
 from types import SimpleNamespace
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -912,12 +912,13 @@ def rest_runner(cmd: list[str], owner: str) -> subprocess.CompletedProcess:
     return _run_board(cmd, check=False, owner=owner)
 
 
-def _rest_fields(owner: str, number: str) -> list[dict] | None:
-    """The board's fields over REST, or None when the caller must use GraphQL."""
+def _rest_fields(owner: str, number: str, names: Iterable[str]) -> list[dict] | None:
+    """The board's fields over REST, or None when the caller must use GraphQL.
+    `names` are the fields the caller needs."""
     if not board_rest.applies(owner):
         return None
     try:
-        return board_rest.fields(rest_runner, owner, number)
+        return board_rest.fields(rest_runner, owner, number, names)
     except board_rest.RestUnavailable as exc:
         board_rest.note_fallback(exc)
         return None
@@ -939,15 +940,17 @@ def _project_id(project_owner: str, project_number: str) -> str | None:
         return None
 
 
-def _fetch_project_context(project_owner: str, project_number: str) -> dict | None:
+def _fetch_project_context(project_owner: str, project_number: str,
+                           names: Iterable[str]) -> dict | None:
     """The board's fields and project id, read once and shared by every field
     write in a single `add_to_board()` invocation (harmonic-forge#203).
+    `names` are the fields the caller will write.
 
     Fields read over REST (harmonic-forge#2055) leave `project_id` None:
     `resolve_project_id` reads it on its first call and keeps the answer, a
     failure included."""
     resolve = functools.cache(lambda: _project_id(project_owner, project_number))
-    rest_fields = _rest_fields(project_owner, project_number)
+    rest_fields = _rest_fields(project_owner, project_number, names)
     if rest_fields is not None:
         return {"project_id": None, "fields": rest_fields, "resolve_project_id": resolve}
     project_id = resolve()
@@ -1027,7 +1030,7 @@ def filing_board_field_errors(owner: str, number: str,
     and is never read as "the board defines no fields" (AC4).
     """
     board = f"{owner}#{number}"
-    fields = _rest_fields(owner, number)
+    fields = _rest_fields(owner, number, [name for _flag, name in FILING_REQUIRED_FIELDS])
     if fields is None:
         fields, why = _graphql_filing_fields(owner, number)
         if fields is None:
@@ -1161,7 +1164,7 @@ def set_tier(item_id: str, project_owner: str, project_number: str, tier: str) -
     """Standalone convenience wrapper for ad-hoc/backfill use (fetches its
     own project context) — `add_to_board()` uses the shared-context path
     above instead, since it may also be setting Status in the same call."""
-    ctx = _fetch_project_context(project_owner, project_number)
+    ctx = _fetch_project_context(project_owner, project_number, ["Tier"])
     if ctx is None:
         return False
     return _set_tier(item_id, ctx["project_id"], ctx["fields"], tier, owner=project_owner,
@@ -1411,7 +1414,7 @@ def add_to_board(issue_url: str, project_owner: str, project_number: str, tier: 
 
     ctx = _contained(local, "board add", f"the item is on board #{project_number} but its fields "
                      f"could not be read, so {skipped}; set them by hand",
-                     _fetch_project_context, project_owner, project_number)
+                     _fetch_project_context, project_owner, project_number, list(fields))
     if ctx is None:
         if len(local) == before:
             print("[GH] Warning: added to board but could not fetch project context — needs manual triage", file=sys.stderr)

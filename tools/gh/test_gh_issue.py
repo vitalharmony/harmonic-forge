@@ -2756,7 +2756,7 @@ class TestFilingBoardFields(unittest.TestCase):
         with patch("gh_issue._run_board",
                    side_effect=[_completed('{"id": "P"}'), _completed('{"fields": []}')]) as run_board, \
              contextlib.redirect_stderr(io.StringIO()):
-            gh_issue._fetch_project_context("o", "3")
+            gh_issue._fetch_project_context("o", "3", ["Tier"])
         reads = [c.args[0] for c in run_board.call_args_list if "field-list" in c.args[0]]
         self.assertEqual(reads[0][-2:], ["--limit", str(gh_issue.FILING_FIELD_LIST_LIMIT)])
 

@@ -100,9 +100,13 @@ def _text(value) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def fields(run: Runner, owner: str, number: str) -> list[dict]:
+def fields(run: Runner, owner: str, number: str, names: Iterable[str]) -> list[dict]:
     """The board's fields in `gh project field-list`'s shape (`name`, `id` as the
-    GraphQL id, `options`), plus `rest_id` and `data_type`."""
+    GraphQL id, `options`), plus `rest_id` and `data_type`.
+
+    `names` are the fields the caller needs. One the list lacks, or a single
+    select among them with no options, makes the list unavailable: only
+    GraphQL says a board does not define a field."""
     call = f"field list of {owner}#{number}"
     out = []
     for entry in _pages(run, owner, call, f"{_board(owner, number)}/fields?per_page=100"):
@@ -121,6 +125,12 @@ def fields(run: Runner, owner: str, number: str) -> list[dict]:
                     "rest_id": entry["id"], "data_type": entry["data_type"]})
     if not out:  # every board defines at least Title
         raise RestUnavailable(call, 0, why="empty field list")
+    by_name = {field["name"]: field for field in out}
+    for name in names:
+        if name not in by_name:
+            raise RestUnavailable(call, 0, why=f"no {name} field")
+        if by_name[name]["data_type"] == "single_select" and not by_name[name]["options"]:
+            raise RestUnavailable(call, 0, why=f"no options for {name}")
     return out
 
 

@@ -110,7 +110,7 @@ replay_tool = "board_fields"
   match = ["order"]
   class = "shared-state"
   gap = "writes board fields; its --dry-run prints the plan but is not a registered precheck"
-  cite = ["tools/gh/board_fields.py:515", "tools/gh/board_fields.py:496"]
+  cite = ["tools/gh/board_fields.py:516", "tools/gh/board_fields.py:494"]
 
 [[tool]]
 path = "tools/gh/check_lane3_ready.py"
@@ -200,7 +200,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "any filing: every pre-create check, one line per defect, files nothing (harmonic-forge#1879); with --handoff-file a clean run writes its preflight receipt (rule step 3) and its origin/main fetch is a cache (step 2) (harmonic-forge#1751)"
-  cite = ["tools/gh/gh_issue.py:2175"]
+  cite = ["tools/gh/gh_issue.py:2273"]
   [[tool.mode]]
   name = "handoff-file"
   match = ["--handoff-file"]
@@ -209,15 +209,15 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   precheck = "--dry-run"
   examples = {match = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false"]], precheck = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false", "--dry-run"]], not_match = [["--repo", "o/r", "--title", "t"], ["--help"]]}
   binds = ["body_content", "args"]
-  binds_cite = "tools/gh/gh_issue.py:1926"
+  binds_cite = "tools/gh/gh_issue.py:2024"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {body_content = ["--body-file", "--handoff-file"]}
   receipt_writer = true
   backstop = "tools/gh/gh_issue.py"
   prefix = true
-  cite = ["tools/gh/gh_issue.py:1926", "tools/gh/gh_issue.py:2183"]
+  cite = ["tools/gh/gh_issue.py:2024", "tools/gh/gh_issue.py:2281"]
   validates = [
-    {class = "receipt", cite = "tools/gh/gh_issue.py:1926"},
+    {class = "receipt", cite = "tools/gh/gh_issue.py:2024"},
   ]
   provenance = {body = ["--handoff-file", "--body-file", "--body", "--title"]}
   [[tool.mode]]
@@ -226,7 +226,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   class = "external-publish"
   gap = "a dry run exists and is not required (harmonic-forge#1879)"
   guard_note = "deny_advisory_subagent_gh_writes.py:89 covers subagents only"
-  cite = ["tools/gh/gh_issue.py:826"]
+  cite = ["tools/gh/gh_issue.py:828"]
   provenance = {body = ["--body-file", "--body", "--title"]}
 
 [[tool]]
@@ -365,7 +365,7 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "preflight receipt (rule step 3); refresh_main's fetch is a cache (step 2)"
-  cite = ["tools/gh/l1_post.py:4373-4378", "tools/gh/l1_post.py:3185"]
+  cite = ["tools/gh/l1_post.py:4375-4380", "tools/gh/l1_post.py:3187"]
   [[tool.mode]]
   name = "post (every --kind)"
   match = []
@@ -396,16 +396,16 @@ the sweep half of ae-and-sweep once the AE has posted (the second post of a pair
   receipt_writer = true
   backstop = "tools/gh/l1_post.py"
   prefix = true
-  cite = ["tools/gh/l1_post.py:3479", "tools/gh/l1_post.py:4921", "tools/gh/l1_post.py:5057"]
+  cite = ["tools/gh/l1_post.py:3481", "tools/gh/l1_post.py:4923", "tools/gh/l1_post.py:5059"]
   validates = [
-    {class = "receipt", cite = "tools/gh/l1_post.py:4863-4865"},
+    {class = "receipt", cite = "tools/gh/l1_post.py:4865-4867"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:361-396"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:655-660"},
-    {class = "args", cite = "tools/gh/l1_post.py:4166-4225"},
+    {class = "args", cite = "tools/gh/l1_post.py:4168-4227"},
     {class = "body", cite = "tools/gh/l1_post.py:551-557"},
-    {class = "body", cite = "tools/gh/l1_post.py:4884-4914"},
-    {class = "body", cite = "tools/gh/l1_post.py:4976-5046"},
-    {class = "target-state", cite = "tools/gh/l1_post.py:4338-4370"},
+    {class = "body", cite = "tools/gh/l1_post.py:4886-4916"},
+    {class = "body", cite = "tools/gh/l1_post.py:4978-5048"},
+    {class = "target-state", cite = "tools/gh/l1_post.py:4340-4372"},
   ]
   provenance = {body = ["--file", "--ae-file", "--sweep-file"]}
 

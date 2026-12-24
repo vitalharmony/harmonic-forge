@@ -1884,9 +1884,10 @@ def _rest_field_values(repo: str, owner: str, number: str, issue: int,
     if not board_rest.applies(owner):
         return None
     try:
-        defined = {field["name"]: field for field in board_rest.fields(board_run, owner, number)}
+        defined = {field["name"]: field
+                   for field in board_rest.fields(board_run, owner, number, names)}
         item = board_rest.find_item(board_run, owner, number, repo, issue)
-        if item is None or not all(name in defined for name in names):
+        if item is None:
             return None
         values = board_rest.values(board_run, item, [defined[name] for name in names])
     except board_rest.RestUnavailable as exc:
@@ -1904,7 +1905,8 @@ def board_field_names(owner: str, number: str) -> set[str]:
     import board_rest  # noqa: PLC0415
     if board_rest.applies(owner):  # harmonic-forge#2055: REST first, every page read
         try:
-            return {field["name"] for field in board_rest.fields(board_run, owner, number)}
+            return {field["name"] for field in
+                    board_rest.fields(board_run, owner, number, BOARD_FIELDS_REQUIRED)}
         except board_rest.RestUnavailable as exc:
             board_rest.note_fallback(exc)
     # --limit: the default page is 30 fields, and a field past it would read as

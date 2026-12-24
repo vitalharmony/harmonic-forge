@@ -57,13 +57,17 @@ class FakeBoard:
         self.calls: list[list[str]] = []
         self.data_types = {name: spec[2] for name, spec in FIELDS.items()}
         self.bodies: list[dict] = []
+        self.refuse = ""  # one kind of REST call to refuse: "PATCH", or "values" (the re-read)
+        self.unlisted: set[str] = set()  # fields the REST list leaves out
+        self.optionless: set[str] = set()  # fields the REST list gives no `options`
 
     # -- the runner ---------------------------------------------------------
     def __call__(self, cmd, *args, **kwargs):
         cmd = list(cmd)
         self.calls.append(cmd)
         if any("/projectsV2/" in arg for arg in cmd):
-            return self._rest(cmd) if self.rest else self._refused(cmd)
+            kind = "PATCH" if "PATCH" in cmd else "values" if "?fields=" in cmd[-1] else "other"
+            return self._rest(cmd) if self.rest and kind != self.refuse else self._refused(cmd)
         if cmd[1] == "project" or cmd[1:3] == ["api", "graphql"]:
             return self._graphql(cmd) if self.graphql else _done(returncode=1, stderr="rate limited")
         raise AssertionError(f"unexpected call: {cmd}")
@@ -78,8 +82,10 @@ class FakeBoard:
         if "/fields?" in path:
             return _done([[{"id": rid, "node_id": gid, "name": name, "data_type": self.data_types[name],
                             **({"options": [{"id": oid, "name": {"raw": o, "html": o}}
-                                            for o, oid in options.items()]} if options else {})}
-                           for name, (gid, rid, _type, options) in FIELDS.items()]])
+                                            for o, oid in options.items()]}
+                               if options and name not in self.optionless else {})}
+                           for name, (gid, rid, _type, options) in FIELDS.items()
+                           if name not in self.unlisted]])
         if "POST" in cmd:
             if self.on_board:
                 return _done({"message": "Content already exists in this project", "status": "422"}, 1)
@@ -150,6 +156,14 @@ class FakeBoard:
         return sum(c[1:3] == ["project", "view"] for c in self.calls)
 
 
+def short_lists(*names: str):
+    """A board per way its REST list can leave out what a caller needs."""
+    for name in names:
+        for attribute in ("unlisted", "optionless"):
+            yield f"{name} {attribute}", attribute, {name}
+    yield "all unlisted", "unlisted", set(names)
+
+
 class _Case(unittest.TestCase):
     @contextlib.contextmanager
     def using(self, board: FakeBoard):
@@ -177,7 +191,7 @@ class Module(_Case):
     def test_fields_carry_both_ids_and_plain_option_names(self):
         board = FakeBoard()
         with self.using(board):
-            fields = board_rest.fields(lambda cmd, owner: board(cmd), VH, "3")
+            fields = board_rest.fields(lambda cmd, owner: board(cmd), VH, "3", ["Tier"])
         tier = next(f for f in fields if f["name"] == "Tier")
         self.assertEqual((tier["id"], tier["rest_id"], tier["data_type"]), ("G_TIER", 4, "single_select"))
         self.assertIn({"id": "o_deep", "name": "deep"}, tier["options"])
@@ -186,7 +200,7 @@ class Module(_Case):
         for payload in ([{"status": "403"}], {"status": "403"}):
             run, _ = self.run_with(_done(payload, 1))
             with self.subTest(payload=payload), self.assertRaises(board_rest.RestUnavailable) as raised:
-                board_rest.fields(run, VH, "3")
+                board_rest.fields(run, VH, "3", ())
             self.assertEqual((raised.exception.returncode, raised.exception.status), (1, "403"))
 
     def test_an_answer_in_an_unknown_shape_is_unavailable(self):
@@ -197,7 +211,7 @@ class Module(_Case):
                         [[{**good, "options": 7}]], [[{**good, "options": 0}]]):
             run, _ = self.run_with(_done(payload))
             with self.subTest(payload=payload), self.assertRaises(board_rest.RestUnavailable):
-                board_rest.fields(run, VH, "3")
+                board_rest.fields(run, VH, "3", ())
 
     def test_the_item_is_matched_on_its_whole_url_ignoring_case(self):
         board = FakeBoard()
@@ -231,7 +245,7 @@ class Module(_Case):
             owners.append(owner)
             return board(cmd)
         item = board_rest.add_issue(run, VH, "3", REPO, ISSUE)
-        tier = next(f for f in board_rest.fields(run, VH, "3") if f["name"] == "Tier")
+        tier = next(f for f in board_rest.fields(run, VH, "3", ()) if f["name"] == "Tier")
         board_rest.set_field(run, item, tier, "o_deep")
         board_rest.values(run, item, [tier])
         board_rest.find_item(run, VH, "3", REPO, ISSUE)
@@ -281,6 +295,20 @@ class Handoff(_Case):
             l1_post.read_board_fields(REPO, VH, "3", ISSUE, ["Tier", "Nope"])
         self.assertIn(["fetch_issue_field", "Nope"], board.calls)
 
+    def test_a_gated_field_the_rest_list_lacks_is_still_gated(self):
+        """A short REST list must not read as a board without the field."""
+        for label, attribute, names in short_lists(*l1_post.BOARD_FIELDS_REQUIRED):
+            for graphql in (True, False):
+                board = FakeBoard(graphql=graphql)
+                setattr(board, attribute, names)
+                with self.subTest(label, graphql=graphql), self.using(board), mock.patch.object(
+                        l1_post, "resolve_project_board", return_value=(VH, "3")):
+                    if graphql:
+                        self.assertEqual(l1_post.board_field_names(VH, "3"), set(FIELDS))
+                        self.assertEqual(self.fallback_lines(), 1)
+                    with self.assertRaises(SystemExit):
+                        l1_post.validate_board_fields_set(REPO, ISSUE)
+
     def test_both_refused_fails_the_post(self):
         with self.using(FakeBoard(rest=False, graphql=False)):
             with self.assertRaises(SystemExit):
@@ -329,6 +357,22 @@ class Filing(_Case):
         self.assertEqual(self.file(board), ([], True))
         self.assertEqual((board.values, board.views()), (self.WANTED, 1))
 
+    def test_a_refused_write_after_a_rest_read_falls_back(self):
+        board = FakeBoard(on_board=False)
+        board.refuse = "PATCH"
+        self.assertEqual(self.file(board), ([], True))
+        self.assertEqual((board.values, board.views()), (self.WANTED, 1))
+
+    def test_a_field_the_rest_list_lacks_is_still_required_and_written(self):
+        for label, attribute, names in short_lists(*self.WANTED):
+            board = FakeBoard(on_board=False)
+            setattr(board, attribute, names)
+            with self.subTest(label):
+                with self.using(board):
+                    self.assertEqual(len(gh_issue.filing_board_field_errors(VH, "3", {})), 3)
+                self.assertEqual(self.file(board), ([], True))
+                self.assertEqual(board.values, self.WANTED)
+
     def test_a_bad_option_still_refuses_the_filing_over_rest(self):
         with self.using(FakeBoard(graphql=False)):
             errors = gh_issue.filing_board_field_errors(VH, "3", {"tier": "huge", "theme": "Tooling"})
@@ -337,7 +381,7 @@ class Filing(_Case):
     def test_a_write_rest_refuses_resolves_the_project_id_and_writes(self):
         board = FakeBoard()
         with self.using(board):
-            ctx = gh_issue._fetch_project_context(VH, "3")
+            ctx = gh_issue._fetch_project_context(VH, "3", ["Tier", "Theme"])
             board.rest = False
             item = board_rest.Item(VH, "3", 99, "IT_7")
             for name, value in (("Tier", "deep"), ("Theme", "Tooling")):
@@ -349,7 +393,7 @@ class Filing(_Case):
     def test_with_both_refused_no_unusable_repair_command_is_printed(self):
         board = FakeBoard()
         with self.using(board):
-            ctx = gh_issue._fetch_project_context(VH, "3")
+            ctx = gh_issue._fetch_project_context(VH, "3", ["Tier", "Theme"])
             board.rest = board.graphql = False
             item = board_rest.Item(VH, "3", 99, "IT_7")
             rest = {"owner": VH, "rest_item": item, "resolve_project_id": ctx["resolve_project_id"]}
@@ -381,6 +425,24 @@ class SetAndOrder(_Case):
         board = FakeBoard(rest=False)
         self.assertEqual(self.set(board), 0, self.err)
         self.assertEqual(board.values, {"Tier": "deep", "Sequence": 1.5})
+
+    def test_a_refused_write_or_reread_after_a_rest_read_falls_back(self):
+        for kind, views in (("PATCH", 1), ("values", 0)):
+            board = FakeBoard()
+            board.refuse = kind
+            with self.subTest(kind=kind):
+                self.assertEqual(self.set(board), 0, self.err)
+                self.assertEqual((board.values, board.views()),
+                                 ({"Tier": "deep", "Sequence": 1.5}, views))
+                self.assertTrue(self.fallback_lines())
+
+    def test_a_field_the_rest_list_lacks_is_still_set(self):
+        for label, attribute, names in short_lists("Tier"):
+            board = FakeBoard()
+            setattr(board, attribute, names)
+            with self.subTest(label):
+                self.assertEqual(self.set(board), 0, self.err)
+                self.assertEqual(board.values, {"Tier": "deep", "Sequence": 1.5})
 
     def test_a_reread_that_disagrees_fails(self):
         board = FakeBoard(graphql=False)
