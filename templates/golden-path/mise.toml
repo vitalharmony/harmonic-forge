@@ -146,9 +146,11 @@ eval HF_CALLER_CWD='"$MISE_ORIGINAL_CWD"' python3 ~/harmonic-forge/tools/gh/gh_i
 """
 
 [tasks.post-comment]
-description = "Post a GitHub issue comment via --body-file with a mandatory self-check (tools/gh/post_comment.py, ADR-004/ADR-005)"
+description = "Post a GitHub issue comment via --file with a mandatory self-check (harmonic-forge/tools/gh/post_comment.py, ADR-004/ADR-005). The script owns the flag surface and refuses --body through this wrapper."
 usage = '''
-flag "--issue <issue>" help="Issue number" required=#true
-flag "--file <file>" help="Path to a file containing the comment body" required=#true
+arg "[args]" var=#true help="harmonic-forge tools/gh/post_comment.py arguments verbatim, e.g. --issue 123 --file body.md; --repo is fixed to $GH_REPO"
 '''
-run = "python3 ~/harmonic-forge/tools/gh/post_comment.py --repo \"$GH_REPO\" --issue \"$usage_issue\" --file \"$usage_file\""
+run = '''
+eval "set -- $usage_args"
+HF_CALLER_CWD="$MISE_ORIGINAL_CWD" python3 ~/harmonic-forge/tools/gh/post_comment.py --repo "$GH_REPO" "$@"
+'''

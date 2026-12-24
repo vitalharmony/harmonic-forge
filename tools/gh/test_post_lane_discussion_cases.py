@@ -44,6 +44,21 @@ GATE_PASS = ("## Lane 3 Gate Results — H1\n\n**Verdict:** PASS — both ran.\n
 GATE_FAIL = GATE_PASS.replace("PASS — both ran", "FAIL — TC2 failed")
 
 
+# harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
+# (`_preflight.require`, the tool-side backstop). These tests exercise what runs
+# after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
+import _preflight  # noqa: E402
+_BACKSTOP = unittest.mock.patch.object(_preflight, "require", return_value=None)
+
+
+def setUpModule():
+    _BACKSTOP.start()
+
+
+def tearDownModule():
+    _BACKSTOP.stop()
+
+
 class Case(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

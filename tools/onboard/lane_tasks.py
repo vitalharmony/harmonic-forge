@@ -123,12 +123,12 @@ usage = \'\'\'
 arg "args" var=#true help="tools/gh/l1_post.py arguments verbatim, e.g. --issue 123 --kind handoff --sha <sha> --branch main --file body.md --plan-first false"
 \'\'\'
 run = """
-# mise single-quotes each multi-word `var=#true` value inside $usage_args, and
-# an UNQUOTED expansion re-splits it on whitespace leaving the literal quotes
-# behind. `eval` re-joins and re-parses, restoring mise's own quoting
-# (harmonic-forge#568, live-verified). The root reference is single-quoted so
-# `eval` expands it after re-parsing, keeping a root with a space whole.
-{ROOT_PRELUDE}eval python3 \'{PLATFORM}\'/tools/gh/l1_post.py $usage_args
+# mise single-quotes each `var=#true` value that needs it inside $usage_args.
+# `eval "set -- ..."` reads those quotes once, into the positional parameters,
+# so every value arrives as typed. Left unquoted, $usage_args was split and
+# glob-expanded before the quotes were read (harmonic-forge#1920).
+{ROOT_PRELUDE}eval "set -- $usage_args"
+HF_CALLER_CWD="$MISE_ORIGINAL_CWD" python3 {PLATFORM}/tools/gh/l1_post.py "$@"
 """
 ''',
     "lane-comment": f'''[tasks.lane-comment]
@@ -137,7 +137,8 @@ usage = \'\'\'
 arg "[args]" var=#true help="tools/gh/post_lane_discussion.py arguments verbatim, e.g. --issue 123 --file body.md --kind discussion"
 \'\'\'
 run = \'\'\'
-{ROOT_PRELUDE}eval python3 \'{PLATFORM}\'/tools/gh/post_lane_discussion.py $usage_args
+{ROOT_PRELUDE}eval "set -- $usage_args"
+HF_CALLER_CWD="$MISE_ORIGINAL_CWD" python3 {PLATFORM}/tools/gh/post_lane_discussion.py "$@"
 \'\'\'
 ''',
     "gate-checkout": f'''[tasks.gate-checkout]

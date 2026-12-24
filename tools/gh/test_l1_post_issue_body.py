@@ -47,6 +47,21 @@ def _body_file() -> str:
 issue_post = load("post_lane1_issue")
 
 
+# harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
+# (`_preflight.require`, the tool-side backstop). These tests exercise what runs
+# after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
+import _preflight  # noqa: E402
+_BACKSTOP = unittest.mock.patch.object(_preflight, "require", return_value=None)
+
+
+def setUpModule():
+    _BACKSTOP.start()
+
+
+def tearDownModule():
+    _BACKSTOP.stop()
+
+
 class IssueBodyTests(unittest.TestCase):
     def valid_body(self) -> str:
         return '''## Tooling Exception

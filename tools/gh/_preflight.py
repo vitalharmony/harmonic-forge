@@ -53,7 +53,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `pitch_receipt.py` | record | shared-state | gap: writes the pitch receipt l1_post reads |
 | `post_comment.py` | post | external-publish | precheck: `--dry-run` |
 | `post_lane1_issue.py` | fill or amend | external-publish | gap: validates before the PATCH, no dry run |
-| `post_lane_discussion.py` | post (every --kind) | external-publish | gap: no dry run |
+| `post_lane_discussion.py` | post (every --kind) | external-publish | precheck: `--dry-run` |
 | `preclose_check.py` | --post-verdict | shared-state | gap: writes the pass receipt |
 | `preclose_check.py` | --cluster-verdict --force | shared-state | guard (operator grant): FORCE <key> cluster line (force_grant.require) |
 | `preclose_check.py` | --cluster-verdict | shared-state | gap: writes the cluster verdict into the receipt |

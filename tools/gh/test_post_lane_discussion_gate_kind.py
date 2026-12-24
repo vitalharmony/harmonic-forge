@@ -26,6 +26,21 @@ QUOTED_BODY = ("Relaying what Lane 3 said:\n\n"
                "> ## Lane 3 Gate Results — F1103\n> **Verdict:** FAIL\n")
 
 
+# harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
+# (`_preflight.require`, the tool-side backstop). These tests exercise what runs
+# after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
+import _preflight  # noqa: E402
+_BACKSTOP = unittest.mock.patch.object(_preflight, "require", return_value=None)
+
+
+def setUpModule():
+    _BACKSTOP.start()
+
+
+def tearDownModule():
+    _BACKSTOP.stop()
+
+
 class CandidateKindTests(unittest.TestCase):
     def test_a_discussion_footer_gate_report_records_gate_result(self) -> None:
         self.assertEqual(P.candidate_kind("discussion", FAIL_BODY), "gate-result")

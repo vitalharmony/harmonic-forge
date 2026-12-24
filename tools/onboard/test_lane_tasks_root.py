@@ -5,6 +5,7 @@ platform scripts the block invokes."""
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -50,6 +51,8 @@ class TC3RunTimeRoot(unittest.TestCase):
             path.write_text("import os, sys, pathlib\n"
                             "print('RAN', pathlib.Path(__file__).resolve().parents[2])\n"
                             "print('ENV', os.environ.get('HARMONIC_FORGE_ROOT', '<unset>'))\n"
+                            "print('ARGS', sys.argv[1:])\n"
+                            "print('CALLER', os.environ.get('HF_CALLER_CWD', '<unset>'))\n"
                             "sys.exit(7)\n", encoding="utf-8")
 
     def real_forge(self, root: Path, hooks: bool = True) -> None:
@@ -90,6 +93,20 @@ class TC3RunTimeRoot(unittest.TestCase):
             with self.subTest(name):
                 proc = self.run_task(name, HARMONIC_FORGE_ROOT=str(root))
                 self.assertIn(f"RAN {root.resolve()}", proc.stdout)
+
+    def test_every_argument_and_the_callers_folder_arrive_as_typed(self) -> None:
+        """harmonic-forge#1920: the post's receipt matches only when the tool
+        gets what the caller typed. mise quotes each value that needs it."""
+        root = self.home / "env forge"
+        self.real_forge(root)
+        (self.repo / "f1").write_text("", encoding="utf-8")
+        typed = ["--file", "body.md", "--x", "a * b", "a f? b", "a  b", "it's", "$HOME", "*", "--dry-run"]
+        for name in ("l1-post", "lane-comment"):
+            with self.subTest(name):
+                out = self.run_task(name, HARMONIC_FORGE_ROOT=str(root), usage_args=shlex.join(typed),
+                                    MISE_ORIGINAL_CWD="/the caller/sub").stdout.splitlines()
+                self.assertIn(f"ARGS {typed}", out)
+                self.assertIn("CALLER /the caller/sub", out)
 
     def test_instance_toml_forge_root_with_tilde(self) -> None:
         self.real_forge(self.home / "x")

@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -52,6 +53,7 @@ import check_lane3_ready
 # poster checks with the same one and the two cannot drift.
 from _auto_ae import _FENCE as _SPEC_FENCE, _P_TOKEN, declared_tier, p_vetoed
 import _caller_path  # noqa: E402
+import _preflight  # noqa: E402  (harmonic-forge#1920)
 
 # harmonic-forge#1342 (final reforge, operator ruling "2 yes", 2026-11-13): a
 # Lane 3 spec carries exactly one fenced `lane3-spec` JSON block, parsed
@@ -818,6 +820,32 @@ def require_amendment_pitch(repo: str, issue: int, kind: str, declared: str | No
     return declared == "design" and pitch_receipt.amendment_gate_applies(labels, comments)
 
 
+TOOL_PATH = "tools/gh/post_lane_discussion.py"
+MISE_TASK = "lane-comment"
+
+
+def dry_run_command(argv: list[str]) -> str:
+    """The exact `--dry-run` command for the entry point actually used."""
+    rest = shlex.join([*argv, "--dry-run"])
+    if os.environ.get("MISE_TASK_NAME") == MISE_TASK:
+        return f"mise run {MISE_TASK} -- {rest}"
+    return f"python3 {Path(__file__).resolve()} {rest}"
+
+
+def receipt_extra(repo: str, body: str, *sidecars: Path | None) -> str:
+    """What the receipt binds that the arguments do not show (harmonic-forge#1920):
+    the resolved repo, the body text actually read (`resolve_body_path` can fall
+    back to the repo root), and each case map in use, found beside the body or
+    named by a flag."""
+    parts = [repo, hashlib.sha256(body.encode()).hexdigest()]
+    for path in sidecars:
+        try:
+            parts.append("none" if path is None else hashlib.sha256(path.read_bytes()).hexdigest())
+        except OSError:
+            parts.append("unreadable")
+    return "\n".join(parts)
+
+
 def main() -> None:
     # harmonic-forge#1293 survivor 3: no abbreviations (`--ki` is never `--kind`).
     parser = argparse.ArgumentParser(description="Post an attested lane comment, tagging the posting session's LANE",
@@ -854,6 +882,10 @@ def main() -> None:
         help="harmonic-forge#1426: a Lane 1 discussion on a tooling-exception issue with a "
              "posted handoff declares itself `design` (changes Affected Files or the "
              "mechanism; needs a fresh pitch verdict, which the post consumes) or `wording`.")
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="harmonic-forge#1920: run every refusal the real post runs before it posts, post "
+             "nothing, and record the precheck receipt the real post needs.")
     args = parser.parse_args()
     _caller_path.resolve_args(args, 'file', 'tc_classes', 'tc_results')  # harmonic-forge#1117 AC2
     if args.ack_no_pr_required is not None and not args.ack_no_pr_required.strip():
@@ -933,6 +965,15 @@ def main() -> None:
         require_write_tier(final, body_len=len(body.rstrip("\n")))
         require_ae_by_name(final)
         require_spec_structure(final)
+    # harmonic-forge#1920: every refusal is above this line, every effect below it.
+    extra = receipt_extra(args.repo, body, args.tc_results, args.tc_classes)
+    if args.dry_run:
+        print("[post-comment] dry run: every refusal passed; nothing posted")
+        _preflight.record(TOOL_PATH, sys.argv[1:], extra=extra)
+        return
+    refusal = _preflight.require(TOOL_PATH, sys.argv[1:], dry_run_command(sys.argv[1:]), extra=extra)
+    if refusal:
+        fail(f"[post-comment] REFUSED: {refusal}")
     url, _ = comment_body(args.repo, args.issue, final)
     if consume_pitch:
         pitch_receipt.consume(args.repo, args.issue, url)

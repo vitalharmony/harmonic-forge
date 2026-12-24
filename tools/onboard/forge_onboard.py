@@ -42,6 +42,7 @@ import stat
 import subprocess
 import sys
 import time
+import tomllib
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -366,7 +367,34 @@ def check_lane_tasks(project: Project) -> Check:
     if missing:
         detail = ", ".join(f"{name} ({field})" for field, name in sorted(missing.items()))
         return Check("lane tasks", FAIL, f"declared but absent from mise.toml: {detail}")
+    stale = lane_comment_problem(mise, project.protocol.lane_comment_task)
+    if stale:
+        return Check("lane tasks", WARN, stale)
     return Check("lane tasks", OK, f"{len(declared)} declared task(s) resolve")
+
+
+def _task_entry(text: str, task: str) -> dict:
+    """One mise task's table without its `description`, which runs nothing."""
+    return {k: v for k, v in tomllib.loads(text)["tasks"][task].items() if k != "description"}
+
+
+def lane_comment_problem(mise: Path, task: str) -> str | None:
+    """Why this repo's lane-comment task cannot be vouched for, or None
+    (harmonic-forge#1920). A post needs a dry run whose arguments match it, so
+    a wrapper that refuses `--dry-run`, or adds, drops or splits an argument,
+    never posts. The task must equal harmonic-forge's own or the generated one;
+    nothing about it is inferred. The caller warns and does not fail, as a repo
+    may own another form. Limit: it reads this task's text only, not a file-level
+    `[env]` or another mise file."""
+    try:
+        if _task_entry(mise.read_text(encoding="utf-8"), task) in (
+                _task_entry((_THIS_CHECKOUT / "mise.toml").read_text(encoding="utf-8"), "lane-comment"),
+                _task_entry(lane_tasks.LANE_TASKS["lane-comment"], "lane-comment")):
+            return None
+    except (tomllib.TOMLDecodeError, KeyError, AttributeError, TypeError):
+        pass
+    return (f"{task}: not the standard task text; check by hand that it passes every argument "
+            "through unchanged, or a post may never match its dry run")
 
 
 def check_gate_adapter(project: Project) -> Check:

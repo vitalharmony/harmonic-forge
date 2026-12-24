@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -92,8 +93,8 @@ class Passthrough(unittest.TestCase):
                     "MISE_CONFIG_ROOT"):
             self.env.pop(key, None)
 
-    def mise(self, *argv: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["mise", "run", "-q", *argv], cwd=self.root, env=self.env,
+    def mise(self, *argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(["mise", "run", "-q", *argv], cwd=cwd or self.root, env=self.env,
                               capture_output=True, text=True, timeout=120)
 
     def test_every_wrapper_is_covered(self):
@@ -120,6 +121,40 @@ class Passthrough(unittest.TestCase):
     def test_multi_word_value_arrives_whole(self):
         done = self.mise("post-comment", "--issue", "1", "--file", "f", THROWAWAY, "a b 'c'")
         self.assertIn(f"unrecognized arguments: {THROWAWAY} a b 'c'", done.stderr)
+
+    def test_lane_comment_values_arrive_as_typed(self):
+        # harmonic-forge#1920: an unquoted $usage_args was split and glob-expanded
+        # before its quotes were read, so `a * b` gained the directory's file names
+        # and two spaces became one. The receipt binds what the caller typed.
+        (self.root / "f1").write_text("")
+        for value in ("a * b", "a f? b", "a  b", "it's", "a\tb", "$HOME"):
+            with self.subTest(value=value):
+                done = self.mise("lane-comment", "--issue", "1", "--file", "f", THROWAWAY, value)
+                self.assertIn(f"unrecognized arguments: {THROWAWAY} {value}\n", done.stderr)
+
+    def test_golden_path_post_comment_hands_over_what_was_typed(self):
+        # harmonic-forge#1920: the scaffolded repo has no tools/ of its own, so the
+        # script path must not be relative to it.
+        text = (REPO / "templates" / "golden-path" / "mise.toml").read_text()
+        # Only this block: the template's placeholders are not valid TOML.
+        block = re.search(r"(?ms)^\[tasks\.post-comment\]\n.*?(?=^\[|\Z)", text).group(0)
+        run = tomllib.loads(block)["tasks"]["post-comment"]["run"]
+        self.assertIn(" ~/harmonic-forge/tools/gh/post_comment.py ", run)
+        stub = self.root / "forge" / "tools" / "gh" / "post_comment.py"
+        stub.parent.mkdir(parents=True)
+        stub.write_text("import json, os, sys\n"
+                        "print(json.dumps([os.environ.get('HF_CALLER_CWD'), *sys.argv[1:]]))\n")
+        (self.root / "mise.toml").write_text(
+            block.replace("~/harmonic-forge/", f"{self.root}/forge/"))
+        caller = self.root / "sub"
+        caller.mkdir()
+        (self.root / "f1").write_text("")
+        (caller / "f1").write_text("")
+        typed = ["--issue", "1", "--file", "body.md", "a * b", "a f? b", "a  b", "it's", "$HOME", "--dry-run"]
+        done = self.mise("post-comment", *typed, cwd=caller)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout),
+                         [str(caller), "--repo", "vitalharmony/harmonic-forge", *typed])
 
     def test_post_comment_body_refused_via_wrapper(self):
         # harmonic-forge#266, enforced in the script now (operator ruling).
@@ -218,7 +253,8 @@ class RepoOverride(unittest.TestCase):
         self.assertGreaterEqual(len(callers), 8)
         for script in callers:
             with self.subTest(script=script):
-                self.assertRegex(text, r"""eval HF_CALLER_CWD='"\$MISE_ORIGINAL_CWD"' python3 \S*tools/gh/"""
+                self.assertRegex(text, r"""(?:eval HF_CALLER_CWD='"\$MISE_ORIGINAL_CWD"'"""
+                                 r"""|(?m:^)HF_CALLER_CWD="\$MISE_ORIGINAL_CWD") python3 \S*tools/gh/"""
                                  + script + r"\.py")
 
     def test_every_path_argument_is_resolved(self):

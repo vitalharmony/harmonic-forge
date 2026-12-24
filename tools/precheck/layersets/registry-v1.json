@@ -35,6 +35,9 @@
         "lane1-rebase|receipt",
         "post-comment|policy",
         "post-comment|receipt",
+        "post-lane-discussion|body",
+        "post-lane-discussion|receipt",
+        "post-lane-discussion|target-state",
         "preclose_check|freshness",
         "preclose_check|receipt"
       ],
