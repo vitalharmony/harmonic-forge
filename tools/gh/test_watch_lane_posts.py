@@ -4422,6 +4422,12 @@ _CURRENT_RELEASE_PATCHER = patch.object(watch_lane_posts, "_current_release", re
 
 def setUpModule():
     _ISSUE_META_PATCHER.start()
+    # harmonic-forge#1920: the tool-side receipt backstop; these tests exercise
+    # what runs after it (test_post_lane_discussion_dry_run.py tests it).
+    import _preflight  # noqa: PLC0415
+    backstop = patch.object(_preflight, "require", return_value=None)
+    backstop.start()
+    unittest.addModuleCleanup(backstop.stop)
     _CURRENT_RELEASE_PATCHER.start()
     # harmonic-forge#1564: `queue_cycle` now reads the deferral store for Lane 1,
     # so an unredirected test would read the operator's real entries (and

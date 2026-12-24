@@ -366,7 +366,30 @@ def check_lane_tasks(project: Project) -> Check:
     if missing:
         detail = ", ".join(f"{name} ({field})" for field, name in sorted(missing.items()))
         return Check("lane tasks", FAIL, f"declared but absent from mise.toml: {detail}")
+    stale = lane_comment_problem(mise, project.protocol.lane_comment_task)
+    if stale:
+        return Check("lane tasks", WARN, stale)
     return Check("lane tasks", OK, f"{len(declared)} declared task(s) resolve")
+
+
+def lane_comment_problem(mise: Path, task: str) -> str | None:
+    """Why this repo's lane-comment task is not pass-through, or None
+    (harmonic-forge#1920). The post needs a dry run first, and a wrapper that
+    declares its own flags refuses `--dry-run`. A task the checker cannot read
+    is named too, never passed. The caller warns and does not fail: a repo may
+    own a different form."""
+    gh = str(Path(__file__).resolve().parents[1] / "gh")
+    if gh not in sys.path:
+        sys.path.insert(0, gh)
+    import wrapper_parity  # noqa: PLC0415
+    try:
+        if task not in {name for name, _ in wrapper_parity.discover_wrapper_tasks(mise)}:
+            return (f"{task}: cannot tell whether it passes arguments through "
+                    "(no platform script found in its run body)")
+        found = wrapper_parity.shape_violations(mise, set(), frozenset({task}))
+    except wrapper_parity.ParityError as exc:
+        return f"{task}: cannot tell whether it passes arguments through ({exc})"
+    return next((p for p in found if p.startswith(f"{task}: ")), None)
 
 
 def check_gate_adapter(project: Project) -> Check:

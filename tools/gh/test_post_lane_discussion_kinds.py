@@ -504,6 +504,12 @@ _round_patcher = mock.patch.object(P, "require_round_approval")
 
 def setUpModule():
     _round_patcher.start()
+    # harmonic-forge#1920: the tool-side receipt backstop; these tests exercise
+    # what runs after it (test_post_lane_discussion_dry_run.py tests it).
+    import _preflight  # noqa: PLC0415
+    backstop = mock.patch.object(_preflight, "require", return_value=None)
+    backstop.start()
+    unittest.addModuleCleanup(backstop.stop)
 
 
 def tearDownModule():

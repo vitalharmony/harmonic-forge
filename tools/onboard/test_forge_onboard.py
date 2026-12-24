@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import forge_onboard as fo  # noqa: E402
+import lane_tasks  # noqa: E402
 import manifest as mf  # noqa: E402
 
 #: The real step, kept before any fixture stubs it, for the isolation test below.
@@ -129,7 +130,9 @@ class Base(unittest.TestCase):
         names = (("l1-post", "lane-comment", "gate-checkout", "lane3-begin", "lane3-end", "check")
                  if lane_task_names is None else lane_task_names)
         (repo / "mise.toml").write_text(
-            "".join(f'[tasks.{n}]\nrun = "true"\n\n' for n in names), encoding="utf-8")
+            # The real generated body: a stub is not pass-through (harmonic-forge#1920).
+            "".join(lane_tasks.LANE_TASKS[n] + "\n" if n == "lane-comment"
+                    else f'[tasks.{n}]\nrun = "true"\n\n' for n in names), encoding="utf-8")
         if claude_md:
             (repo / "CLAUDE.md").write_text("x", encoding="utf-8")
         if rules:
@@ -1860,6 +1863,43 @@ class LaneTaskCheckTests(Base):
             '[tasks.lane3-begin]\nrun = "echo stamp pid; echo take lease; echo preflight"'),
             encoding="utf-8")
         self.assertEqual(fo.check_lane_tasks(self.project(repo)).status, fo.OK)
+
+    # cymagraph-infra's `lane-comment` before harmonic-forge#1920, and
+    # LeasePAL-App-Prototype's, whose closing quote hides the script path.
+    FIXED_FLAG_USAGE = ("usage = '''\nflag \"--issue <issue>\" help=\"Issue number\" required=#true\n"
+                        "flag \"--file <path>\" help=\"Body file\" required=#true\n'''\n")
+
+    def lane_comment_check(self, body: str) -> fo.Check:
+        repo = self.make_repo()
+        mise = repo / "mise.toml"
+        text = mise.read_text(encoding="utf-8")
+        generated = lane_tasks.LANE_TASKS["lane-comment"]
+        self.assertIn(generated, text)
+        mise.write_text(text.replace(generated, "[tasks.lane-comment]\n" + body), encoding="utf-8")
+        return fo.check_lane_tasks(self.project(repo))
+
+    def test_a_fixed_flag_lane_comment_warns(self) -> None:
+        check = self.lane_comment_check(
+            self.FIXED_FLAG_USAGE + "run = '''\npython3 "
+            "\"${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/post_lane_discussion.py\" "
+            "--issue \"$usage_issue\" --file \"$usage_file\"\n'''\n")
+        self.assertEqual(check.status, fo.WARN, check.detail)
+        self.assertIn("lane-comment: ", check.detail)
+
+    def test_a_lane_comment_whose_script_is_not_found_warns(self) -> None:
+        check = self.lane_comment_check(
+            self.FIXED_FLAG_USAGE + "run = '''\nset -- python3 "
+            "\"${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}\"/tools/gh/post_lane_discussion.py "
+            "--issue \"$usage_issue\"\n\"$@\"\n'''\n")
+        self.assertEqual(check.status, fo.WARN, check.detail)
+        self.assertIn("cannot tell whether it passes arguments through", check.detail)
+
+    def test_a_lane_comment_that_splits_its_values_warns(self) -> None:
+        check = self.lane_comment_check(
+            "usage = '''\narg \"[args]\" var=#true help=\"x\"\n'''\nrun = '''\n"
+            "eval python3 \"$hf_forge_root\"/tools/gh/post_lane_discussion.py $usage_args\n'''\n")
+        self.assertEqual(check.status, fo.WARN, check.detail)
+        self.assertIn("unquoted", check.detail)
 
     def test_no_mise_toml_at_all_fails(self) -> None:
         repo = self.make_repo()

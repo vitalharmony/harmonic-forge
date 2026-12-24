@@ -24,6 +24,21 @@ import l2_post as lp  # noqa: E402
 import post_lane_discussion as pld  # noqa: E402
 
 
+# harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
+# (`_preflight.require`, the tool-side backstop). These tests exercise what runs
+# after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
+import _preflight  # noqa: E402
+_BACKSTOP = mock.patch.object(_preflight, "require", return_value=None)
+
+
+def setUpModule():
+    _BACKSTOP.start()
+
+
+def tearDownModule():
+    _BACKSTOP.stop()
+
+
 class _Home(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

@@ -369,7 +369,8 @@ usage = '''
 arg "[args]" var=#true help="tools/gh/post_lane_discussion.py arguments verbatim, e.g. --issue 123 --file body.md --kind discussion"
 '''
 run = '''
-eval HF_CALLER_CWD='"$MISE_ORIGINAL_CWD"' python3 "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/post_lane_discussion.py" $usage_args
+eval "set -- $usage_args"
+HF_CALLER_CWD="$MISE_ORIGINAL_CWD" python3 "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/gh/post_lane_discussion.py" "$@"
 '''
 
 [tasks.l1-issue]

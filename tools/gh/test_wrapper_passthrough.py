@@ -121,6 +121,30 @@ class Passthrough(unittest.TestCase):
         done = self.mise("post-comment", "--issue", "1", "--file", "f", THROWAWAY, "a b 'c'")
         self.assertIn(f"unrecognized arguments: {THROWAWAY} a b 'c'", done.stderr)
 
+    def test_lane_comment_values_arrive_as_typed(self):
+        # harmonic-forge#1920: an unquoted $usage_args was split and glob-expanded
+        # before its quotes were read, so `a * b` gained the directory's file names
+        # and two spaces became one. The receipt binds what the caller typed.
+        (self.root / "f1").write_text("")
+        for value in ("a * b", "a f? b", "a  b", "it's", "a\tb", "$HOME"):
+            with self.subTest(value=value):
+                done = self.mise("lane-comment", "--issue", "1", "--file", "f", THROWAWAY, value)
+                self.assertIn(f"unrecognized arguments: {THROWAWAY} {value}\n", done.stderr)
+
+    def test_golden_path_post_comment_passes_dry_run_through(self):
+        # harmonic-forge#1920: the scaffolded repo has no tools/ of its own, so the
+        # script path must not be relative to it.
+        text = (REPO / "templates" / "golden-path" / "mise.toml").read_text()
+        # Only this block: the template's placeholders are not valid TOML.
+        block = re.search(r"(?ms)^\[tasks\.post-comment\]\n.*?(?=^\[|\Z)", text).group(0)
+        run = tomllib.loads(block)["tasks"]["post-comment"]["run"]
+        self.assertIn(" ~/harmonic-forge/tools/gh/post_comment.py ", run)
+        (self.root / "mise.toml").write_text(
+            block.replace("~/harmonic-forge/", f"{REPO}/"))
+        done = self.mise("post-comment", "--issue", "1", "--file", "f", "--dry-run", THROWAWAY)
+        self.assertIn(f"unrecognized arguments: {THROWAWAY}\n", done.stderr)
+        self.assertIn("usage: post_comment.py", done.stderr)
+
     def test_post_comment_body_refused_via_wrapper(self):
         # harmonic-forge#266, enforced in the script now (operator ruling).
         done = self.mise("post-comment", "--issue", "1", "--body", "x")
@@ -218,7 +242,8 @@ class RepoOverride(unittest.TestCase):
         self.assertGreaterEqual(len(callers), 8)
         for script in callers:
             with self.subTest(script=script):
-                self.assertRegex(text, r"""eval HF_CALLER_CWD='"\$MISE_ORIGINAL_CWD"' python3 \S*tools/gh/"""
+                self.assertRegex(text, r"""(?:eval HF_CALLER_CWD='"\$MISE_ORIGINAL_CWD"'"""
+                                 r"""|(?m:^)HF_CALLER_CWD="\$MISE_ORIGINAL_CWD") python3 \S*tools/gh/"""
                                  + script + r"\.py")
 
     def test_every_path_argument_is_resolved(self):
@@ -265,6 +290,12 @@ class RepoOverride(unittest.TestCase):
 class Shape(unittest.TestCase):
     def test_repo_wrappers_forward_verbatim(self):
         self.assertEqual(wp.shape_violations(REPO / "mise.toml", EXEMPT), [])
+
+    def test_lane_comment_hands_values_over_whole(self):
+        # harmonic-forge#1920; the other wrappers keep the older form.
+        self.assertEqual(wp.shape_violations(REPO / "mise.toml", EXEMPT, frozenset({"lane-comment"})), [])
+        problems = wp.shape_violations(REPO / "mise.toml", EXEMPT, frozenset({"l1-issue"}))
+        self.assertTrue(problems and problems[0].startswith("l1-issue: run expands"), problems)
 
     def test_reintroduced_flag_line_fails(self):
         # AC4: a per-flag block on any tools/gh wrapper is reported.

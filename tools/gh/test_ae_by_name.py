@@ -52,6 +52,21 @@ def _ae_time_verdict(body: str):
         return None
 
 
+# harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
+# (`_preflight.require`, the tool-side backstop). These tests exercise what runs
+# after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
+import _preflight  # noqa: E402
+_BACKSTOP = mock.patch.object(_preflight, "require", return_value=None)
+
+
+def setUpModule():
+    _BACKSTOP.start()
+
+
+def tearDownModule():
+    _BACKSTOP.stop()
+
+
 class OneGrammarEveryEntryPoint(unittest.TestCase):
     def test_spec_post_and_ae_time_agree_on_every_line(self) -> None:
         for body, expected in SPEC_CASES.items():

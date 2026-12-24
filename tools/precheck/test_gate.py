@@ -622,6 +622,20 @@ class CommentDryRun(GateCase):
                                        "--file", "b.md", "--dry-run"], {"MISE_TASK_NAME": "post-comment"})
         self.assertIsNone(self.decide(call))
 
+    def test_lane_comment_real_post_is_refused_then_allowed_after_the_mise_dry_run(self) -> None:
+        """harmonic-forge#1920: the wrapper passes the caller's arguments through,
+        so the tool's receipt is the one the gate looks up."""
+        import post_lane_discussion  # noqa: PLC0415
+        (self.repo / "b.md").write_text("a comment\n")
+        call = "mise run lane-comment -- --issue 1 --kind discussion --file b.md"
+        reason = self.decide(call)
+        self.assertIn(call + " --dry-run\n", reason)
+        self._tool_main(post_lane_discussion, ["--issue", "1", "--kind", "discussion", "--file", "b.md",
+                                               "--dry-run"], {"MISE_TASK_NAME": "lane-comment"})
+        self.assertIsNone(self.decide(call))
+        (self.repo / "b.md").write_text("another comment\n")
+        self.assertIsNotNone(self.decide(call))
+
     def test_post_comment_injected_repo_unstripped_never_meets(self) -> None:
         """Kill check 3's target: the receipt binds the argv the gate fingerprints."""
         import post_comment  # noqa: PLC0415
