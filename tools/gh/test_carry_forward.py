@@ -657,7 +657,7 @@ class CarryForwardOverlapTests(unittest.TestCase):
     def test_ack_overlap_passes_argument_validation(self):
         """AC1: a non-empty --ack-overlap with --from-sha/--pass-comment does not fail."""
         with mock.patch.dict(os.environ, {"LANE": "1"}):
-            self.l1.validate_carry_forward_args(self.args(ack_overlap=self.REASON))
+            self.assertEqual(self.l1.carry_forward_arg_problems(self.args(ack_overlap=self.REASON)), [])
 
     def test_acknowledged_overlap_posts_with_the_override_section(self):
         """AC1: the posted body names the sibling and the reason."""

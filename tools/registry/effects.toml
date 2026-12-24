@@ -365,28 +365,47 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "preflight receipt (rule step 3); refresh_main's fetch is a cache (step 2)"
-  cite = ["tools/gh/l1_post.py:3793-3795", "tools/gh/l1_post.py:3474-3476"]
+  cite = ["tools/gh/l1_post.py:4307-4312", "tools/gh/l1_post.py:3153"]
   [[tool.mode]]
   name = "post (every --kind)"
   match = []
   class = "external-publish"
-  note = "an AE released by a ci-outage grant consumes it under ~/.claude/state/force/ (harmonic-forge#1565); nothing else is written"
+  note = """an AE released by a ci-outage grant consumes it under ~/.claude/state/force/ (harmonic-forge#1565); nothing else is written. \
+Every dry-run validator runs again on the real post against live state, so any of them can still refuse if that state moved. \
+Refusals only the real post can make, none of which the dry run can check (harmonic-forge#1773): \
+_preflight.require (it asks for the dry run itself); \
+settle_ui_plans (it posts a pending grant); \
+the sampled full check on ready-for-l3, and a static_checks rerun with no reusable receipt (the sample is drawn at the post, and a receipt can expire); \
+_refuse_if_ci_red and _ae_ci_gate, with the exit-3 wait (CI can change after the dry run); \
+_carry_forward.validate, run again, with the exit-3 wait (origin/main can move); \
+require_open_pr failing to open a PR (the dry run opens none and says it would); \
+pr_issue_marker (it reads the PR the post just opened or found); \
+_route_snapshot.record_threat (a local write just before the post); \
+ci_outage.reserve (it spends a grant); \
+comment_body's post and read-back (the post itself); \
+pitch_receipt.consume and write_receipt (they record a post that landed); \
+the sweep half of ae-and-sweep once the AE has posted (the second post of a pair)"""
   precheck = "--dry-run"
   # harmonic-forge#1292 rule 7: a refusal floor, not a measured runtime (a post may run longer).
   duration_s = 300
   examples = {match = [["--kind", "handoff", "--repo", "o/r", "--issue", "1", "--file", "f.md"]], precheck = [["--kind", "handoff", "--repo", "o/r", "--issue", "1", "--file", "f.md", "--dry-run"]], not_match = [["--help"]]}
   binds = ["head_sha", "body_content", "args"]
-  binds_cite = "tools/gh/l1_post.py:3448-3466"
+  binds_cite = "tools/precheck/gate_receipt.py:361-396"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {head_sha = "--sha", body_content = ["--file", "--ae-file", "--sweep-file"]}
   receipt_writer = true
   backstop = "tools/gh/l1_post.py"
   prefix = true
-  cite = ["tools/gh/l1_post.py:3496", "tools/gh/l1_post.py:3650-3655", "tools/gh/l1_post.py:3801"]
+  cite = ["tools/gh/l1_post.py:3447", "tools/gh/l1_post.py:4846", "tools/gh/l1_post.py:4982"]
   validates = [
-    {class = "receipt", cite = "tools/gh/l1_post.py:3650-3655"},
-    {class = "freshness", cite = "tools/gh/l1_post.py:3448-3466"},
-    {class = "freshness", cite = "tools/gh/l1_post.py:3618-3622"},
+    {class = "receipt", cite = "tools/gh/l1_post.py:4788-4790"},
+    {class = "freshness", cite = "tools/precheck/gate_receipt.py:361-396"},
+    {class = "freshness", cite = "tools/gh/l1_post.py:4312"},
+    {class = "args", cite = "tools/gh/l1_post.py:4117-4175"},
+    {class = "body", cite = "tools/gh/l1_post.py:551-557"},
+    {class = "body", cite = "tools/gh/l1_post.py:4809-4839"},
+    {class = "body", cite = "tools/gh/l1_post.py:4901-4971"},
+    {class = "target-state", cite = "tools/gh/l1_post.py:4272-4304"},
   ]
   provenance = {body = ["--file", "--ae-file", "--sweep-file"]}
 

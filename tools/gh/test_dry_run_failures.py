@@ -195,10 +195,12 @@ class ShaWriteback(Base):
     def test_a_failure_after_sha_resolution_records_the_resolved_sha(self) -> None:
         """l1_post writes the resolved SHA back onto the bound Namespace."""
         import l1_post
+        # A real body file: a missing one is refused before the SHA resolves (harmonic-forge#1773).
         argv = ["l1_post.py", "--repo", REPO, "--issue", "7", "--kind", "ae-and-sweep",
-                "--sha", "HEAD", "--branch", "x", "--ae-file", "/nonexistent-ae.md",
-                "--sweep-file", "/nonexistent-sweep.md", "--spec-comment", "1", "--dry-run"]
+                "--sha", "HEAD", "--branch", "x", "--ae-file", __file__,
+                "--sweep-file", __file__, "--spec-comment", "1", "--dry-run"]
         with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(l1_post, "_once", side_effect=SystemExit("[l1-post] a later refusal")), \
                 mock.patch.object(l1_post, "apply_project_identity", lambda repo: None), \
                 mock.patch.object(l1_post, "resolve_sha", lambda value: "f" * 40):
             code, _ = self.wrapped(l1_post.main, l1_post.resolve_repo)

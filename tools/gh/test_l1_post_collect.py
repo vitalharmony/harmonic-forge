@@ -161,7 +161,8 @@ class MainCollectTests(unittest.TestCase):
 #: The fast-stage validators per kind, in the order `main()` ran them before
 #: harmonic-forge#1017 (AC2: none added, removed or reordered).
 ORDER = {
-    "handoff": ["validate_handoff", "validate_plan_first_declared", "validate_plan_first_spec",
+    "handoff": ["validate_plan_first_declared",  # the argument stage's call (harmonic-forge#1773)
+                "validate_handoff", "validate_plan_first_declared", "validate_plan_first_spec",
                 "validate_board_fields_set", "validate_milestone_set",
                 "validate_milestone_current", "validate_tooling_exception_labelled", "validate_pitch_inspected",
                 "validate_not_a_build_pitch",  # harmonic-forge#1718
