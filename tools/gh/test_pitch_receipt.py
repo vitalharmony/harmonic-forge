@@ -3,6 +3,9 @@
 handoffs, and l1_post's refusal without one."""
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import sys
 import tempfile
 import unittest
@@ -37,21 +40,79 @@ class ReceiptTests(unittest.TestCase):
 
     def test_proceed_verdicts_allow_posting(self) -> None:
         for verdict in ("PROCEED", "PROCEED_WITH_NAMED_CHANGES"):
-            pitch_receipt.record(REPO, ISSUE, verdict)
+            pitch_receipt.record(REPO, ISSUE, verdict, check7="clear")
             self.assertIsNone(pitch_receipt.refusal(REPO, ISSUE, TE))
 
     def test_reforge_refuses_until_a_new_verdict_is_recorded(self) -> None:
-        pitch_receipt.record(REPO, ISSUE, "REFORGE")
+        pitch_receipt.record(REPO, ISSUE, "REFORGE", check7="trip")
         self.assertIn("REFORGE", pitch_receipt.refusal(REPO, ISSUE, TE))
-        pitch_receipt.record(REPO, ISSUE, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
         self.assertIsNone(pitch_receipt.refusal(REPO, ISSUE, TE))
 
     def test_waiver_needs_the_operators_reason_and_stores_it(self) -> None:
         with self.assertRaises(SystemExit):
-            pitch_receipt.record(REPO, ISSUE, "WAIVED")
-        pitch_receipt.record(REPO, ISSUE, "WAIVED", reason="operator: 'waive it, Codex Lane 1'")
+            pitch_receipt.record(REPO, ISSUE, "WAIVED", check7="clear")
+        pitch_receipt.record(REPO, ISSUE, "WAIVED", reason="operator: 'waive it, Codex Lane 1'", check7="clear")
         self.assertIsNone(pitch_receipt.refusal(REPO, ISSUE, TE))
         self.assertIn("operator", pitch_receipt.read(REPO, ISSUE)["reason"])
+
+    def _cli(self, *args: str) -> tuple[int, str]:
+        err = io.StringIO()
+        argv = ["pitch_receipt.py", "record", "--repo", REPO, "--issue", str(ISSUE), *args]
+        with patch.object(sys, "argv", argv), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                pitch_receipt.main()
+            except SystemExit as exc:
+                return (exc.code if isinstance(exc.code, int) else 1), f"{exc.code}\n{err.getvalue()}"
+        return 0, err.getvalue()
+
+    def test_a_tripped_check_7_never_records_as_a_pass(self) -> None:
+        """harmonic-forge#1193 AC4, replaying harmonic-forge#1291's recorded verdict."""
+        for verdict in ("PROCEED_WITH_NAMED_CHANGES", "PROCEED"):
+            with self.subTest(verdict=verdict):
+                code, message = self._cli("--verdict", verdict, "--check7", "trip")
+                self.assertNotEqual(code, 0)
+                self.assertIn("cannot be recorded with --check7 trip", message)
+                self.assertIsNone(pitch_receipt.read(REPO, ISSUE))
+
+    def test_a_refused_trip_leaves_the_stored_receipt_alone(self) -> None:
+        pitch_receipt.record(REPO, ISSUE, "REFORGE", check7="trip")
+        before = pitch_receipt.receipt_path(REPO, ISSUE).read_bytes()
+        self.assertNotEqual(self._cli("--verdict", "PROCEED", "--check7", "trip")[0], 0)
+        self.assertEqual(pitch_receipt.receipt_path(REPO, ISSUE).read_bytes(), before)
+
+    def test_check7_is_required_and_bounded(self) -> None:  # harmonic-forge#1193 AC5
+        for extra in ((), ("--check7", "maybe")):
+            with self.subTest(extra=extra):
+                code, message = self._cli("--verdict", "PROCEED", *extra)
+                self.assertNotEqual(code, 0)
+                self.assertIn("--check7", message)
+                self.assertIsNone(pitch_receipt.read(REPO, ISSUE))
+        with self.assertRaises(SystemExit):
+            pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="maybe")
+
+    def test_a_stored_receipt_without_check7_is_no_receipt(self) -> None:  # harmonic-forge#1193 AC5
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
+        path = pitch_receipt.receipt_path(REPO, ISSUE)
+        for value in (None, "maybe"):
+            with self.subTest(value=value):
+                stored = {**json.loads(path.read_text(encoding="utf-8")), "check7": value}
+                if value is None:
+                    del stored["check7"]
+                path.write_text(json.dumps(stored), encoding="utf-8")
+                reason = pitch_receipt.refusal(REPO, ISSUE, TE)
+                self.assertIn("no verdict is recorded", reason)
+                self.assertIn("--check7 <clear|trip>", reason)
+
+    def test_a_trip_records_with_reforge_or_the_operators_waiver(self) -> None:  # harmonic-forge#1193 AC6
+        self.assertEqual(self._cli("--verdict", "REFORGE", "--check7", "trip")[0], 0)
+        self.assertIn("ruled REFORGE", pitch_receipt.refusal(REPO, ISSUE, TE))
+        self.assertNotEqual(self._cli("--verdict", "WAIVED", "--check7", "trip")[0], 0)
+        self.assertEqual(self._cli("--verdict", "WAIVED", "--check7", "trip",
+                                   "--reason", "operator: 'build it'")[0], 0)
+        self.assertIsNone(pitch_receipt.refusal(REPO, ISSUE, TE))
+        self.assertEqual(pitch_receipt.read(REPO, ISSUE)["check7"], "trip")
 
     def test_corrupt_receipt_fails_closed(self) -> None:
         pitch_receipt.receipt_path(REPO, ISSUE).write_text("{not json", encoding="utf-8")
@@ -59,19 +120,19 @@ class ReceiptTests(unittest.TestCase):
 
     def test_a_posted_handoff_consumes_the_verdict(self) -> None:
         """F838 preclose pass 1: a redesigned second handoff needs a fresh review."""
-        pitch_receipt.record(REPO, ISSUE, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
         pitch_receipt.consume(REPO, ISSUE, "https://example.test/c/1")
         self.assertIn("no verdict is recorded", pitch_receipt.refusal(REPO, ISSUE, TE))
-        pitch_receipt.record(REPO, ISSUE, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
         self.assertIsNone(pitch_receipt.refusal(REPO, ISSUE, TE))
 
     def test_a_receipt_naming_another_issue_is_refused(self) -> None:
-        pitch_receipt.record("other/repo", 999, "WAIVED", reason="operator: x")
+        pitch_receipt.record("other/repo", 999, "WAIVED", reason="operator: x", check7="clear")
         pitch_receipt.receipt_path("other/repo", 999).replace(pitch_receipt.receipt_path(REPO, ISSUE))
         self.assertIsNotNone(pitch_receipt.refusal(REPO, ISSUE, TE))
 
     def test_receipt_is_bound_to_the_issue_not_another(self) -> None:
-        pitch_receipt.record(REPO, ISSUE + 1, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE + 1, "PROCEED", check7="clear")
         self.assertIsNotNone(pitch_receipt.refusal(REPO, ISSUE, TE))
 
 
@@ -92,12 +153,12 @@ class L1PostTests(unittest.TestCase):
             post.validate_pitch_inspected(REPO, ISSUE)
 
     def test_label_read_at_post_time_passes_with_a_receipt(self) -> None:
-        pitch_receipt.record(REPO, ISSUE, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
         with patch.object(post, "issue_labels", return_value=TE):
             post.validate_pitch_inspected(REPO, ISSUE)
 
     def test_posting_a_handoff_consumes_the_verdict(self) -> None:
-        pitch_receipt.record(REPO, ISSUE, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
         with patch.object(post, "world_checks", return_value=([], [])), \
                 patch.object(post, "comment_body", return_value=("https://example.test/c/2", 2)), \
                 patch.object(post, "write_receipt"), \

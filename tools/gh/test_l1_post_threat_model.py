@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for the Tooling Exception Threat model lead field (harmonic-forge#1192)."""
+"""Tests for the Tooling Exception lead fields: Threat model (harmonic-forge#1192),
+Recognizer and Authoritative signal (harmonic-forge#1193)."""
 import importlib.util
 import re
 import sys
@@ -23,10 +24,15 @@ post = load("l1_post")
 TE = {"tooling-exception", "infrastructure"}
 
 
-def _handoff(threat: str | None) -> str:
+def _handoff(threat: str | None, recognizer: str | None = "none",
+             signal: str | None = "exit-status") -> str:
     lead = "## Handoff: [Issue #1192 — test]\n\n**Scope:** test scope.\n**Next:** Lane 1 implements.\n"
     if threat is not None:
         lead += f"**Threat model:** {threat}\n"
+    if recognizer is not None:
+        lead += f"**Recognizer:** {recognizer}\n"
+    if signal is not None:
+        lead += f"**Authoritative signal:** {signal}\n"
     return lead + "\n### Issue\n- body\n"
 
 
@@ -93,12 +99,13 @@ class ThreatModelTests(unittest.TestCase):
     def test_rows_are_table_driven_with_ctx(self):  # AC6
         def needs_issue(value, ctx):
             return None if ctx.issue == 7 else f"wrong issue {ctx.issue}"
-        rows = {**post.TE_LEAD_FIELDS, "Recognizer": needs_issue}
-        body = _handoff("good-faith").replace("\n\n###", "\n**Recognizer:** none\n\n###")
+        rows = {**post.TE_LEAD_FIELDS, "Redesign": needs_issue}
+        body = _handoff("good-faith").replace("\n\n###", "\n**Redesign:** none\n\n###")
         with mock.patch.object(post, "TE_LEAD_FIELDS", rows):
             post.validate_te_lead_fields(body, _ctx(issue=7))
             self.assertIn("wrong issue 1192", self._refused(body, _ctx(issue=1192)))
-            self.assertIn("Recognizer", self._refused(_handoff("good-faith"), _ctx(issue=7)))
+            self.assertIn("no filled `Redesign:` line",
+                          self._refused(_handoff("good-faith"), _ctx(issue=7)))
 
     def test_labels_read_once_per_post(self):  # AC7
         once = post._once(lambda: post.issue_labels("vitalharmony/harmonic-forge", 1192))
@@ -127,6 +134,103 @@ class ThreatModelTests(unittest.TestCase):
             self.assertIn(call, source)
 
 
+RECOGNIZERS = {"none": "none", "schema": "schema: JSON", "open-text": "open-text: shell text"}
+SIGNALS = {**{kind: kind for kind in ("structured-output", "exit-status", "receipt", "git-object",
+                                      "api-field")},
+           "unavailable": "unavailable: no signal exists before the command runs"}
+#: The issue's consistency table, written out rather than read from the code.
+ALLOWED = {
+    "none": {"structured-output", "exit-status", "receipt", "git-object", "api-field"},
+    "schema": {"structured-output", "receipt", "api-field", "git-object"},
+    "open-text": {"unavailable"},
+}
+
+
+class RecognizerTests(unittest.TestCase):
+    """harmonic-forge#1193: pitch check 7 as two declared fields."""
+
+    def _refused(self, recognizer, signal) -> str:
+        with self.assertRaises(SystemExit) as caught:
+            post.validate_te_lead_fields(_handoff("good-faith", recognizer, signal), _ctx())
+        return str(caught.exception)
+
+    def test_each_missing_field_is_refused_with_its_forms(self):  # AC1
+        self.assertIn("no filled `Recognizer:` line -- write `**Recognizer:**` with `none`",
+                      self._refused(None, "receipt"))
+        self.assertIn("no filled `Authoritative signal:` line -- write "
+                      "`**Authoritative signal:**` with `structured-output`", self._refused("none", None))
+
+    def test_the_templates_own_lines_are_unfilled(self):  # AC1
+        text = (ROOT.parent.parent / "templates" / "lane1-handoff.md").read_text()
+        for label in ("Recognizer", "Authoritative signal"):
+            with self.subTest(label=label):
+                line = re.search(rf"(?m)^\*\*{label}:\*\* (.+)$", text).group(1)
+                values = {"Recognizer": "none", "Authoritative signal": "receipt", label: line}
+                self.assertIn(f"no filled `{label}:` line",
+                              self._refused(values["Recognizer"], values["Authoritative signal"]))
+
+    def test_every_trailing_run_of_the_templates_forms_is_unfilled(self):  # pass 2 finding 2
+        text = (ROOT.parent.parent / "templates" / "lane1-handoff.md").read_text()
+        for label in ("Recognizer", "Authoritative signal"):
+            parts = re.search(rf"(?m)^\*\*{label}:\*\* (.+)$", text).group(1).split(" | ")
+            self.assertGreater(len(parts), 2)
+            for start in range(len(parts)):
+                value = " | ".join(parts[start:])
+                with self.subTest(label=label, value=value):
+                    fields = {"Recognizer": "open-text: shell text",
+                              "Authoritative signal": "unavailable: none exists", label: value}
+                    message = self._refused(fields["Recognizer"], fields["Authoritative signal"])
+                    self.assertTrue(f"no filled `{label}:` line" in message
+                                    or f"{label} `{value}` is not" in message, message)
+
+    def test_every_pair_follows_the_table(self):  # AC2, AC3
+        for row, recognizer in RECOGNIZERS.items():
+            for kind, signal in SIGNALS.items():
+                with self.subTest(row=row, kind=kind):
+                    if kind in ALLOWED[row]:
+                        post.validate_te_lead_fields(_handoff("good-faith", recognizer, signal), _ctx())
+                    else:
+                        message = self._refused(recognizer, signal)
+                        self.assertIn(f"Recognizer row `{row}`", message)
+                        self.assertIn(f"not `{kind}`", message)
+
+    def test_a_value_outside_either_grammar_is_refused(self):  # AC1, AC3
+        for value in ("schema", "schema:", "schema: <format>", "schema: {format}", "open-text:",
+                      "open-text: <grammar>", "none: x", "None", "regex: shell"):
+            with self.subTest(recognizer=value):
+                self.assertIn(f"Recognizer `{value}` is not", self._refused(value, "receipt"))
+        for value in ("unavailable", "unavailable:", "unavailable: <reason>", "unavailable: {reason}",
+                      "unavailable: `<reason>`", "receipt: x", "stdout"):
+            with self.subTest(signal=value):
+                self.assertIn(f"Authoritative signal `{value}` is not",
+                              self._refused("open-text: shell text", value))
+
+    def test_a_second_line_of_either_field_is_refused(self):  # AC3, pass 1 finding 1
+        for first, second in (("schema: JSON", "open-text: shell text"),
+                              ("open-text: shell text", "schema: JSON")):
+            with self.subTest(first=first):
+                self.assertIn("more than one `Recognizer:` line", self._refused(
+                    f"{first}\n**Recognizer:** {second}", "structured-output"))
+        self.assertIn("more than one `Authoritative signal:` line", self._refused(
+            "none", "receipt\n**Authoritative signal:** unavailable: none exists"))
+
+    def test_real_values_near_a_placeholder_post(self):  # pass 1 finding 2
+        for recognizer, signal in (
+                ("open-text: shell text", "unavailable: <tool> has no exit code for <case>"),
+                ("open-text: `<name>` tags in Markdown", "unavailable: GitHub returns only the text"),
+                ("open-text: shell text", "unavailable: the CLI prints only `error: <reason>`"),
+                ("schema: JSON (https://docs.github.com/en/rest)", "api-field"),
+                ("schema: this repo's `<!-- l1-post v1; kind=... -->` footer: key=value", "receipt"),
+                ("schema: JSON, TOML", "structured-output"),
+                ("schema: this repo's receipts (JSON)", "receipt")):
+            with self.subTest(recognizer=recognizer):
+                post.validate_te_lead_fields(_handoff("good-faith", recognizer, signal), _ctx())
+
+    def test_an_unlabelled_issue_needs_neither(self):  # AC8
+        post.validate_te_lead_fields(_handoff(None, None, None), _ctx(labels={"bug"}))
+        post.validate_te_lead_fields(_handoff(None, "open-text: x", "receipt"), _ctx(labels={"bug"}))
+
+
 class TemplateTests(unittest.TestCase):  # AC5
     def test_template_carries_line_and_visible_table(self):
         text = (ROOT.parent.parent / "templates" / "lane1-handoff.md").read_text()
@@ -138,6 +242,17 @@ class TemplateTests(unittest.TestCase):  # AC5
     def test_pitch_inspection_checks_the_declaration(self):
         text = (ROOT.parent.parent / "agents" / "pitch-inspection.md").read_text()
         self.assertIn("Threat model line against the design", text)
+
+    def test_pitch_inspection_reports_check7_on_the_draft_as_submitted(self):  # harmonic-forge#1193 AC7
+        text = " ".join((ROOT.parent.parent / "agents" / "pitch-inspection.md").read_text().split())
+        for phrase in ("Recognizer and Authoritative signal",
+                       "Read both and test them against the Affected Files and the Implementation Spec",
+                       "`check7: clear` or `check7: trip`",
+                       "A design with any open-text part declares `open-text:`; any other declaration "
+                       "for it is false, including a `schema:` line that also mentions the open text.",
+                       "Judge the draft as submitted", "pitch_receipt.py record --check7"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,10 @@ Honest limit, the same one the preclose receipt has: Lane 1 records this
 itself after the agent returns. It proves the step was not skipped. It does
 not prove the review was any good.
 
-    pitch_receipt.py record --repo OWNER/REPO --issue N --verdict PROCEED [--model M]
+    pitch_receipt.py record --repo OWNER/REPO --issue N --verdict PROCEED --check7 clear [--model M]
+
+`--check7` is what the review said of its check 7 (harmonic-forge#1193). A
+`trip` records only with REFORGE, or with WAIVED and the operator's words.
 """
 from __future__ import annotations
 
@@ -35,6 +38,7 @@ import tempfile
 from pathlib import Path
 
 VERDICTS = ("PROCEED", "PROCEED_WITH_NAMED_CHANGES", "REFORGE", "WAIVED")
+CHECK7 = ("clear", "trip")
 LABEL = "tooling-exception"
 
 
@@ -58,16 +62,22 @@ def read(repo: str, issue: int) -> dict | None:
 
 
 def record(repo: str, issue: int, verdict: str, model: str | None = None,
-           reason: str | None = None) -> Path:
+           reason: str | None = None, *, check7: str) -> Path:
     if verdict not in VERDICTS:
         raise SystemExit(f"pitch-receipt: verdict must be one of {', '.join(VERDICTS)}")
     if verdict == "WAIVED" and not (reason or "").strip():
         raise SystemExit("pitch-receipt: WAIVED is the operator's instruction only, and needs "
                          "--reason quoting it")
+    if check7 not in CHECK7:
+        raise SystemExit(f"pitch-receipt: check7 must be one of {', '.join(CHECK7)}")
+    if check7 == "trip" and verdict not in ("REFORGE", "WAIVED"):
+        raise SystemExit(f"pitch-receipt: {verdict} cannot be recorded with --check7 trip. A check 7 "
+                         "finding is REFORGE BEFORE HANDOFF, or WAIVED with --reason quoting the "
+                         "operator (harmonic-forge#1193). Nothing was recorded")
     directory = receipt_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    payload = {"repo": repo, "issue": issue, "verdict": verdict, "model": model, "reason": reason,
-               "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    payload = {"repo": repo, "issue": issue, "verdict": verdict, "check7": check7, "model": model,
+               "reason": reason, "recorded_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     handle = tempfile.NamedTemporaryFile("w", dir=directory, delete=False, suffix=".tmp")
     try:
         json.dump(payload, handle, indent=2)
@@ -123,12 +133,13 @@ def verdict_refusal(repo: str, issue: int, why: str, trigger: str = "") -> str |
     """The receipt check every handoff-time trigger shares (harmonic-forge#1718):
     `why` names the trigger that requires the verdict. `trigger` prefixes the
     REFORGE refusal only, so it names its trigger too (trigger 6 passes
-    `R-0238 trigger 6: `; trigger 4 passes nothing and keeps its text byte for
-    byte). None when a usable, non-REFORGE verdict is recorded for the issue."""
+    `R-0238 trigger 6: `; trigger 4 passes nothing). A receipt with
+    no valid `check7` is no receipt (harmonic-forge#1193). None when a usable,
+    non-REFORGE verdict is recorded for the issue."""
     receipt = _usable(read(repo, issue), repo, issue)
     command = (f"python3 ~/harmonic-forge/tools/gh/pitch_receipt.py record --repo {repo} "
-               f"--issue {issue} --verdict <VERDICT>")
-    if receipt is None or receipt.get("verdict") not in VERDICTS:
+               f"--issue {issue} --verdict <VERDICT> --check7 <clear|trip>")
+    if receipt is None or receipt.get("verdict") not in VERDICTS or receipt.get("check7") not in CHECK7:
         return f"{why}, and no verdict is recorded. Run the agent, then:\n  {command}"
     if receipt["verdict"] == "REFORGE":
         return (f"{trigger}pitch-inspection ruled REFORGE on {repo}#{issue}. Rework the design; a "
@@ -191,10 +202,13 @@ def main() -> None:
     rec.add_argument("--repo", required=True)
     rec.add_argument("--issue", type=int, required=True)
     rec.add_argument("--verdict", required=True, choices=VERDICTS)
+    rec.add_argument("--check7", required=True, choices=CHECK7,
+                     help="What the review reported for its check 7: trip needs REFORGE or WAIVED.")
     rec.add_argument("--model", help="The reviewing model, so the pass report can compare tiers.")
     rec.add_argument("--reason", help="Required with WAIVED: the operator's instruction, quoted.")
     args = parser.parse_args()
-    path = record(args.repo, args.issue, args.verdict, args.model, args.reason)
+    path = record(args.repo, args.issue, args.verdict, args.model, args.reason,
+                  check7=args.check7)
     print(f"pitch-receipt: {args.verdict} recorded for {args.repo}#{args.issue}\n  {path}")
 
 

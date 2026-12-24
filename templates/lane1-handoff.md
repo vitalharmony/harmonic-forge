@@ -5,7 +5,17 @@
 **Scope:** {what this handoff covers, e.g. "guard only, purge is separate"}
 **Next:** {what Lane 2 does with this, e.g. "Implement #N" once posted}
 **Threat model:** {good-faith | hostile-author: <R-0371 kind>}
+**Recognizer:** {none | schema: <format> | open-text: <grammar>}
+**Authoritative signal:** {structured-output | exit-status | receipt | git-object | api-field | unavailable: <reason>}
 **UI change:** none
+
+<!-- harmonic-forge#1193: `l1_post.py` requires Recognizer and Authoritative
+signal on a `tooling-exception` issue; delete both lines on any other. `none`:
+the design recognizes nothing. `schema:` parses a documented format with a real
+parser (JSON, TOML, YAML, this repo's own receipts). `open-text:` recognizes a
+grammar this repo does not own (shell text, another tool's CLI or config,
+Markdown, prose, log lines), and pairs only with `unavailable: <reason>`. One
+form on one line: a design with any open-text part declares `open-text:`. -->
 
 <!-- harmonic-forge#1274: every handoff on a vitalharmony issue declares its
 UI change. Keep `none` unless the work changes a repo's rendered UI (its
