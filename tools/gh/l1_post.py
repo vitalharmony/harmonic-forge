@@ -549,12 +549,12 @@ def record_queue_candidate(repo: str, issue: int, kind: str) -> None:
 
 
 def regular_body(path: Path) -> str:
-    if path.is_symlink() or not path.is_file():
-        fail("--file must name a regular, non-symlink file")
     try:
+        if path.is_symlink() or not path.is_file():
+            fail("--file must name a regular, non-symlink file")
         return path.read_text(encoding="utf-8")
-    except OSError as exc:
-        fail(f"cannot read body file: {exc}")
+    except (OSError, UnicodeDecodeError) as exc:
+        fail(f"cannot read body file: {getattr(exc, 'strerror', None) or exc}")
 
 
 def reject_reserved_marker(body: str) -> None:
@@ -4018,15 +4018,13 @@ CARRY_FORWARD_REFUSED_FLAGS = (
 )
 
 
-def validate_retest_args(args) -> None:
-    """Argument shape for `--kind retest` (harmonic-forge#1694 AC2), before any
-    git or GitHub read. `--gate-result` is required for it and refused on every
+def retest_arg_problems(args) -> list[str]:
+    """Argument shape for `--kind retest` (harmonic-forge#1694 AC2), one entry
+    per problem for `argument_problems`. `--gate-result` is required for it and refused on every
     other kind; it refuses unless `LANE=1`, and refuses the flags a
     carry-forward refuses (`CARRY_FORWARD_REFUSED_FLAGS`)."""
     if args.kind != "retest":
-        if args.gate_result is not None:
-            fail("--gate-result is valid only for --kind retest")
-        return
+        return [] if args.gate_result is None else ["--gate-result is valid only for --kind retest"]
     problems = []
     lane = os.environ.get("LANE")
     if lane != "1":
@@ -4037,10 +4035,7 @@ def validate_retest_args(args) -> None:
         value = getattr(args, attr, None)
         if value not in (None, False):
             problems.append(f"{flag} is not valid with --kind retest")
-    if len(problems) == 1:
-        fail(problems[0])
-    if problems:
-        fail(f"{len(problems)} problems:\n" + "\n".join(f"{n}. {p}" for n, p in enumerate(problems, 1)))
+    return problems
 
 
 def validate_retest_ruling(body: str) -> None:
@@ -4060,30 +4055,182 @@ def refuse_retest(repo: str, issue: int, gate_result: int, sha: str) -> None:
         fail(f"retest refused ({len(refusals)} failed check(s)):\n{listing}")
 
 
-def validate_carry_forward_args(args) -> None:
-    """Argument shape for `--kind carry-forward` (harmonic-forge#1036), before
-    any git or GitHub read. `--from-sha`/`--pass-comment` are required for it
+def carry_forward_arg_problems(args) -> list[str]:
+    """Argument shape for `--kind carry-forward` (harmonic-forge#1036), one
+    entry per problem for `argument_problems`. `--from-sha`/`--pass-comment` are required for it
     and refused on every other kind; it refuses unless `LANE=1` (operator
     ruling 6219929298, Q2: the same self-authorization class as
     `deny_lane3_ae_self_post.py`)."""
     if args.kind != "carry-forward":
         if args.from_sha is not None or args.pass_comment is not None:
-            fail("--from-sha / --pass-comment are valid only for --kind carry-forward")
-        return
+            return ["--from-sha / --pass-comment are valid only for --kind carry-forward"]
+        return []
     problems = []
     lane = os.environ.get("LANE")
     if lane != "1":
         problems.append(f"--kind carry-forward is Lane 1's alone; LANE is {lane!r}, not '1'")
-    if not args.from_sha or args.pass_comment is None:
+    if _blank(args.from_sha) or args.pass_comment is None:
         problems.append("--kind carry-forward requires --from-sha and --pass-comment")
     for attr, flag in CARRY_FORWARD_REFUSED_FLAGS:
         value = getattr(args, attr, None)
         if value not in (None, False):
             problems.append(f"{flag} is not valid with --kind carry-forward")
-    if len(problems) == 1:
-        fail(problems[0])
-    if problems:
-        fail(f"{len(problems)} problems:\n" + "\n".join(f"{n}. {p}" for n, p in enumerate(problems, 1)))
+    return problems
+
+
+def _refusal_text(check) -> str | None:
+    """What `check()` refuses with, without the `[l1-post] ` prefix, or None."""
+    try:
+        check()
+    except SystemExit as exc:
+        return str(exc).removeprefix("[l1-post] ")
+    return None
+
+
+def _blank(value) -> bool:
+    return str(value or "").strip() in ("", *PLACEHOLDERS.values())
+
+
+def _at(flag: str, path: Path) -> str:
+    """`(<flag> <path>)`, how a problem names its body file. A body typed in
+    place of its path is cut, so it never floods the refusal."""
+    shown = str(path)
+    return f"({flag} {shown if len(shown) <= 200 else shown[:60] + '...'})"
+
+
+def _usage_error(args, leftover: list[str]) -> bool:
+    """A call argparse itself refused before harmonic-forge#1773."""
+    return bool(leftover) or None in (args.issue, args.sha, args.branch)
+
+
+#: harmonic-forge#1773: what the refusal's dry-run template spells out for each
+#: kind, beside `--issue`, `--sha` and `--branch`. `argument_problems` decides;
+#: this only writes the command, and a test fills it in for every kind.
+KIND_FLAGS = {
+    "handoff": ("--file", "--plan-first"),
+    "ready-for-l3": ("--file",),
+    "sweep": ("--file", "--spec-comment"),
+    "ae": ("--file",),
+    "ae-and-sweep": ("--ae-file", "--sweep-file", "--spec-comment"),
+    "rework": ("--file", "--rework-kind"),
+    "carry-forward": ("--file", "--from-sha", "--pass-comment"),
+    "retest": ("--file", "--gate-result"),
+}
+PLACEHOLDERS = {
+    "--issue": "<issue number>", "--sha": "<40-hex commit SHA>", "--branch": "<branch>",
+    "--file": "<path to the body file>", "--ae-file": "<path to the AE body file>",
+    "--sweep-file": "<path to the sweep body file>", "--plan-first": "<true|false>",
+    "--spec-comment": "<Lane 3 spec comment id>", "--rework-kind": "<correction|rebase|relay>",
+    "--from-sha": "<SHA the Lane 3 PASS gated>", "--pass-comment": "<Lane 3 PASS comment id>",
+    "--gate-result": "<Lane 3 gate report comment id>",
+    "--prod-run": "<script=scripts/1-NAME.py[,apply] or count-label=LABEL>",
+    "--ack-overlap": "<reason>", "--ack-no-pr-required": "<reason>", "--milestone-ack": "<reason>",
+}
+#: Given flags the template carries as they are.
+PLAIN_FLAGS = ("--amendment", "--mutates-live", "--cross-repo")
+BODY_FLAGS = ("--file", "--ae-file", "--sweep-file")
+
+
+def argument_problems(args, leftover: list[str]) -> list[str]:
+    """harmonic-forge#1773: every missing or malformed argument of this call,
+    each as one refusal text. Local only: no git, no `gh`, no manifest read.
+    A value argparse itself rejects (`--issue abc`, an unknown `--kind`) and a
+    missing `--kind` are refused before this, as usage errors (exit 2)."""
+    problems = []
+    if leftover:
+        problems.append(f"unrecognized arguments: {' '.join(leftover)} "
+                        "(every value needs its flag, e.g. --issue 1773)")
+    if args.issue is None:
+        problems.append("--issue is required")
+    if _blank(args.sha):
+        problems.append("--sha is required")
+    if _blank(args.branch):
+        problems.append("--branch is required")
+    if args.kind == "handoff":
+        # Also a handoff_steps entry: gh_issue.py --handoff-file runs that list.
+        problems.append(_refusal_text(lambda: validate_plan_first_declared(args.plan_first)))
+    problems += carry_forward_arg_problems(args)
+    problems += retest_arg_problems(args)
+    if args.prod_run is not None:
+        if args.kind not in ("ae", "ae-and-sweep"):
+            problems.append("--prod-run is valid only for --kind ae / ae-and-sweep")
+        try:
+            _prod_run.parse_spec(args.prod_run)
+        except ValueError as exc:
+            problems.append(f"--prod-run: {exc}")
+    if args.ack_no_pr_required is not None and _blank(args.ack_no_pr_required):
+        problems.append("--ack-no-pr-required requires a non-empty reason")
+    if args.kind in ("sweep", "ae-and-sweep") and not args.spec_comment:
+        problems.append("--spec-comment is required for sweep / ae-and-sweep")
+    if args.kind not in ("sweep", "ae", "ae-and-sweep") and args.spec_comment:
+        problems.append("--spec-comment is valid only for sweep / ae / ae-and-sweep")
+    if args.ack_overlap is not None and _blank(args.ack_overlap):
+        problems.append("--ack-overlap requires a non-empty reason")
+    if args.kind == "rework" and args.rework_kind is None:
+        problems.append("--kind rework requires --rework-kind correction|rebase|relay "
+                        "(harmonic-forge#1247, #1354)")
+    if args.rework_kind is not None and args.kind != "rework":
+        problems.append("--rework-kind is valid only for --kind rework (harmonic-forge#1247)")
+    if args.milestone_ack is not None:
+        if _blank(args.milestone_ack):
+            problems.append("--milestone-ack requires a non-empty reason")
+        if args.kind not in ("handoff", "rework"):
+            problems.append("--milestone-ack is valid only for --kind handoff / rework")
+        # preclose pass 1: the ack is written into the posted body after the
+        # body's own reserved-marker check, so it gets the same check.
+        marker = _refusal_text(lambda: reject_reserved_marker(args.milestone_ack))
+        problems.append(marker and f"{marker} (--milestone-ack)")
+    if args.kind == "ae-and-sweep":
+        if args.file or not (args.ae_file and args.sweep_file):
+            problems.append("--kind ae-and-sweep requires --ae-file and --sweep-file, not --file")
+    elif not args.file or args.ae_file or args.sweep_file:
+        problems.append(f"--kind {args.kind} requires --file, not --ae-file/--sweep-file")
+    for flag, body_file in (("--file", args.file), ("--ae-file", args.ae_file),
+                            ("--sweep-file", args.sweep_file)):
+        refusal = _refusal_text(lambda: regular_body(body_file)) if body_file else None
+        if refusal:
+            problems.append(f"{refusal} {_at(flag, body_file)}")
+    return [problem for problem in problems if problem]
+
+
+def dry_run_template(args, problems: list[str], leftover: list[str]) -> str:
+    """The complete `--dry-run` command for `args.kind`. Run as printed, it is
+    refused again until every `<placeholder>` and every unknown word is dealt
+    with. Nothing the call gave is left out, unless the refusal names it as
+    invalid for the kind (harmonic-forge#1773, both preclose passes)."""
+    import shlex  # noqa: PLC0415
+
+    def unusable(flag: str, value) -> bool:
+        ends = (f"({flag})", _at(flag, value)) if flag in BODY_FLAGS else (f"({flag})",)
+        return any(p.startswith(f"{flag}: ") or p.endswith(ends) for p in problems)
+
+    def refused(flag: str) -> bool:
+        return any(flag in p and ("valid only for" in p or "is not valid with" in p) for p in problems)
+
+    argv = ["--kind", args.kind]
+    if args.repo:
+        argv += ["--repo", args.repo]
+    needed = ("--issue", "--sha", "--branch", *KIND_FLAGS[args.kind])
+    for flag in (*needed, *(f for f in (*PLACEHOLDERS, *PLAIN_FLAGS) if f not in needed)):
+        value = getattr(args, flag[2:].replace("-", "_"))
+        if flag not in needed and (value in (None, False) or refused(flag) or flag in BODY_FLAGS):
+            continue
+        if value is True:
+            argv.append(flag)
+            continue
+        text = PLACEHOLDERS[flag] if _blank(value) or unusable(flag, value) else str(value)
+        argv += [f"{flag}={text}"] if text.startswith("-") else [flag, text]
+    return f"{_entry_command()} {shlex.join([*argv, '--dry-run', *leftover])}"
+
+
+def refuse_arguments(args, leftover: list[str]) -> None:
+    """One refusal naming every argument problem, then the command to run."""
+    problems = argument_problems(args, leftover)
+    if not problems:
+        return
+    named = problems[0] if len(problems) == 1 else f"{len(problems)} problems:\n" + "\n".join(
+        f"{n}. {problem}" for n, problem in enumerate(problems, 1))
+    fail(f"{named}{_dry_run_failures.COMMAND_LEAD}\n  {dry_run_template(args, problems, leftover)}")
 
 
 def refuse_carry_forward(refusals: list) -> None:
@@ -4143,13 +4290,17 @@ def _post_digest(args: argparse.Namespace, repo: str, sha: str) -> str:
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
+def _entry_command() -> str:
+    """The entry point actually used: the wrapper names itself in
+    L1_POST_ENTRY (HRSE2's `mise run l1-post`)."""
+    return os.environ.get("L1_POST_ENTRY") or f"python3 {Path(__file__).resolve()}"
+
+
 def _dry_run_command() -> str:
-    """The exact --dry-run command for the entry point actually used: the
-    wrapper names itself in L1_POST_ENTRY (HRSE2's `mise run l1-post`)."""
+    """The exact --dry-run command of this call."""
     import shlex  # noqa: PLC0415
-    entry = os.environ.get("L1_POST_ENTRY") or f"python3 {Path(__file__).resolve()}"
     argv = [a for a in sys.argv[1:] if a != "--dry-run"]
-    return f"{entry} {shlex.join([*argv, '--dry-run'])}"
+    return f"{_entry_command()} {shlex.join([*argv, '--dry-run'])}"
 
 
 def _publish_checks(repo: str, issue: int, kind: str, sha: str, branch: str, *,
@@ -4551,7 +4702,10 @@ def main() -> None:
     # posts as `--kind sweep` (the provenance step reads the literal `--kind`).
     parser = argparse.ArgumentParser(description="Validate and atomically post a Lane 1 claim", allow_abbrev=False)
     parser.add_argument("--repo")
-    parser.add_argument("--issue", type=int, required=True)
+    # harmonic-forge#1773: --issue, --sha and --branch are required by
+    # `argument_problems`, not by argparse, so one refusal names them all. A
+    # missing --kind is refused right after the parse, naming those three too.
+    parser.add_argument("--issue", type=int, help="Required")
     # a private-repo incident: `rework` is a first-class kind, not a `discussion` a reader
     # has to interpret. Lane 1 asking Lane 2 for more work on a branch (a
     # rebase, a correction) previously had no kind of its own, so it posted as
@@ -4566,7 +4720,7 @@ def main() -> None:
     # comment for why the "over-reach" reading this note used to give was
     # narrower than it looked.
     parser.add_argument("--kind", choices=("handoff", "ready-for-l3", "sweep", "ae", "ae-and-sweep", "rework",
-                                           "carry-forward", "retest"), required=True)
+                                           "carry-forward", "retest"), help="Required")
     # harmonic-forge#1247: a rework says whether it corrects the work or only rebases it.
     parser.add_argument("--rework-kind", choices=REWORK_KINDS)
     parser.add_argument(
@@ -4574,8 +4728,8 @@ def main() -> None:
         help="harmonic-forge#1426: a `rework --rework-kind correction` on a tooling-exception "
              "issue with a posted handoff declares itself `design` (needs a fresh pitch "
              "verdict, which the post consumes) or `wording`.")
-    parser.add_argument("--sha", required=True)
-    parser.add_argument("--branch", required=True)
+    parser.add_argument("--sha", help="Required")
+    parser.add_argument("--branch", help="Required")
     parser.add_argument("--file", type=Path, help="Body file for every --kind except ae-and-sweep")
     parser.add_argument("--ae-file", type=Path, help="AE body file, --kind ae-and-sweep only")
     parser.add_argument("--sweep-file", type=Path, help="Sweep body file, --kind ae-and-sweep only")
@@ -4644,43 +4798,19 @@ def main() -> None:
     # harmonic-forge#1115: --help is no longer this tool's preflight form (it
     # checked nothing about the post). The gate is a clean --dry-run of the same
     # post, enforced below once the repo and SHA are resolved.
-    args = _dry_run_failures.bind(parser.parse_args())  # harmonic-forge#1544
+    args, leftover = parser.parse_known_args()
+    if args.kind is None:  # every other argument check depends on it
+        missing = [f"--{name}" for name in ("issue", "kind", "sha", "branch") if getattr(args, name) is None]
+        parser.error(f"the following arguments are required: {', '.join(missing)}"
+                     + (f"; unrecognized arguments: {' '.join(leftover)}" if leftover else ""))
+    # harmonic-forge#1544: a usage error of a real post stays unbound, so it is
+    # recorded as `unparsed`, as when argparse refused it. A mistyped
+    # --dry-run is one: the call it was meant to be never ran.
+    if args.dry_run or not _usage_error(args, leftover):
+        _dry_run_failures.bind(args)
     _caller_path.resolve_args(args, 'file', 'ae_file', 'sweep_file')  # harmonic-forge#1117 AC2
-    validate_carry_forward_args(args)
-    validate_retest_args(args)
-    prod_run = None
-    if args.prod_run is not None:
-        if args.kind not in ("ae", "ae-and-sweep"):
-            fail("--prod-run is valid only for --kind ae / ae-and-sweep")
-        try:
-            prod_run = _prod_run.parse_spec(args.prod_run)
-        except ValueError as exc:
-            fail(f"--prod-run: {exc}")
-    if args.ack_no_pr_required is not None and not args.ack_no_pr_required.strip():
-        fail("--ack-no-pr-required requires a non-empty reason")
-    if args.kind in ("sweep", "ae-and-sweep") and not args.spec_comment:
-        fail("--spec-comment is required for sweep / ae-and-sweep")
-    if args.kind not in ("sweep", "ae", "ae-and-sweep") and args.spec_comment:
-        fail("--spec-comment is valid only for sweep / ae / ae-and-sweep")
-    if args.ack_overlap is not None and not args.ack_overlap.strip():
-        fail("--ack-overlap requires a non-empty reason")
-    if args.kind == "rework" and args.rework_kind is None:
-        fail("--kind rework requires --rework-kind correction|rebase|relay (harmonic-forge#1247, #1354)")
-    if args.rework_kind is not None and args.kind != "rework":
-        fail("--rework-kind is valid only for --kind rework (harmonic-forge#1247)")
-    if args.milestone_ack is not None:
-        if not args.milestone_ack.strip():
-            fail("--milestone-ack requires a non-empty reason")
-        if args.kind not in ("handoff", "rework"):
-            fail("--milestone-ack is valid only for --kind handoff / rework")
-        # preclose pass 1: the ack is written into the posted body after the
-        # body's own reserved-marker check, so it gets the same check.
-        reject_reserved_marker(args.milestone_ack)
-    if args.kind == "ae-and-sweep":
-        if args.file or not (args.ae_file and args.sweep_file):
-            fail("--kind ae-and-sweep requires --ae-file and --sweep-file, not --file")
-    elif not args.file or args.ae_file or args.sweep_file:
-        fail(f"--kind {args.kind} requires --file, not --ae-file/--sweep-file")
+    refuse_arguments(args, leftover)  # harmonic-forge#1773
+    prod_run = None if args.prod_run is None else _prod_run.parse_spec(args.prod_run)
 
     # Resolve checkout identity only after the purely local argument-shape
     # guards above. Invalid invocations must fail without consulting git or

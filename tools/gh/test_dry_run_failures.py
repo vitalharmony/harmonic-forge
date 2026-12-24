@@ -195,10 +195,12 @@ class ShaWriteback(Base):
     def test_a_failure_after_sha_resolution_records_the_resolved_sha(self) -> None:
         """l1_post writes the resolved SHA back onto the bound Namespace."""
         import l1_post
+        # A real body file: a missing one is refused before the SHA resolves (harmonic-forge#1773).
         argv = ["l1_post.py", "--repo", REPO, "--issue", "7", "--kind", "ae-and-sweep",
-                "--sha", "HEAD", "--branch", "x", "--ae-file", "/nonexistent-ae.md",
-                "--sweep-file", "/nonexistent-sweep.md", "--spec-comment", "1", "--dry-run"]
+                "--sha", "HEAD", "--branch", "x", "--ae-file", __file__,
+                "--sweep-file", __file__, "--spec-comment", "1", "--dry-run"]
         with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(l1_post, "_once", side_effect=SystemExit("[l1-post] a later refusal")), \
                 mock.patch.object(l1_post, "apply_project_identity", lambda repo: None), \
                 mock.patch.object(l1_post, "resolve_sha", lambda value: "f" * 40):
             code, _ = self.wrapped(l1_post.main, l1_post.resolve_repo)
@@ -293,10 +295,12 @@ class ThroughL1PostMain(Base):
 
     def test_a_refusal_after_resolution_records_once(self) -> None:
         result = self.l1_post("--issue", "7", "--kind", "handoff", "--sha", "HEAD", "--branch", "x",
-                              "--file", "/nonexistent.md", "--plan-first", "false", "--dry-run")
+                              "--file", __file__, "--plan-first", "false", "--dry-run")
         self.assertEqual(result.returncode, 1, result.stderr)
         (_, data), = drf.pending(SID)
         self.assertEqual((data["repo"], data["kind"]), (REPO, "handoff"))
+        # The stage it names: apply_project_identity, after resolve_repo (harmonic-forge#1773).
+        self.assertIn("identity: lane 1 has no token", data["text"])
 
 
 class RealStoreGuard(unittest.TestCase):

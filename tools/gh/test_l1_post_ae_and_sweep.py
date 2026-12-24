@@ -833,6 +833,8 @@ class ProdRunFooterTests(MainIntegrationTests):
             if list(args[:2]) == ["git", "show"]:
                 return subprocess.CompletedProcess(args, 128, stdout="", stderr="fatal: path does not exist")
             return _fake_run(*args, **kwargs)
+        self.ae_file.write_text(AE_BODY)
+        self.sweep_file.write_text(SWEEP_BODY_P)
         with patch.object(post, "run", side_effect=run_missing), \
                 patch.object(post, "comment_body", side_effect=self._fake_comment_body), \
                 patch.object(sys, "argv", self._argv() + ["--prod-run", "script=scripts/1-x.py"]):
