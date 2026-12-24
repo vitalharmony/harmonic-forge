@@ -14,7 +14,8 @@ signal on a `tooling-exception` issue; delete both lines on any other. `none`:
 the design recognizes nothing. `schema:` parses a documented format with a real
 parser (JSON, TOML, YAML, this repo's own receipts). `open-text:` recognizes a
 grammar this repo does not own (shell text, another tool's CLI or config,
-Markdown, prose, log lines), and pairs only with `unavailable: <reason>`. -->
+Markdown, prose, log lines), and pairs only with `unavailable: <reason>`. One
+form on one line: a design with any open-text part declares `open-text:`. -->
 
 <!-- harmonic-forge#1274: every handoff on a vitalharmony issue declares its
 UI change. Keep `none` unless the work changes a repo's rendered UI (its

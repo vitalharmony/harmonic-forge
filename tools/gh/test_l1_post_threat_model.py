@@ -181,14 +181,37 @@ class RecognizerTests(unittest.TestCase):
                         self.assertIn(f"not `{kind}`", message)
 
     def test_a_value_outside_either_grammar_is_refused(self):  # AC1, AC3
-        for value in ("schema", "schema:", "schema: <format>", "open-text:", "open-text: <grammar>",
-                      "none: x", "None", "regex: shell"):
+        for value in ("schema", "schema:", "schema: <format>", "schema: {format}", "open-text:",
+                      "open-text: <grammar>", "none: x", "None", "regex: shell"):
             with self.subTest(recognizer=value):
                 self.assertIn(f"Recognizer `{value}` is not", self._refused(value, "receipt"))
-        for value in ("unavailable", "unavailable:", "unavailable: <reason>", "receipt: x", "stdout"):
+        for value in ("unavailable", "unavailable:", "unavailable: <reason>", "unavailable: {reason}",
+                      "receipt: x", "stdout"):
             with self.subTest(signal=value):
                 self.assertIn(f"Authoritative signal `{value}` is not",
                               self._refused("open-text: shell text", value))
+
+    def test_a_second_form_never_hides_behind_the_first(self):  # AC3, pass 1 finding 1
+        for value in ("schema: JSON; open-text: shell text", "schema: JSON | open-text: shell text",
+                      "schema: JSON and open-text"):
+            with self.subTest(value=value):
+                self.assertIn("declare one form on one line", self._refused(value, "structured-output"))
+        for first, second in (("schema: JSON", "open-text: shell text"),
+                              ("open-text: shell text", "schema: JSON")):
+            with self.subTest(first=first):
+                self.assertIn("more than one `Recognizer:` line", self._refused(
+                    f"{first}\n**Recognizer:** {second}", "structured-output"))
+        self.assertIn("more than one `Authoritative signal:` line", self._refused(
+            "none", "receipt\n**Authoritative signal:** unavailable: none exists"))
+
+    def test_real_values_near_a_placeholder_post(self):  # pass 1 finding 2
+        for recognizer, signal in (
+                ("open-text: shell text", "unavailable: <tool> has no exit code for <case>"),
+                ("open-text: `<name>` tags in Markdown", "unavailable: GitHub returns only the text"),
+                ("schema: JSON, TOML", "structured-output"),
+                ("schema: this repo's receipts (JSON)", "receipt")):
+            with self.subTest(recognizer=recognizer):
+                post.validate_te_lead_fields(_handoff("good-faith", recognizer, signal), _ctx())
 
     def test_an_unlabelled_issue_needs_neither(self):  # AC8
         post.validate_te_lead_fields(_handoff(None, None, None), _ctx(labels={"bug"}))
@@ -209,7 +232,9 @@ class TemplateTests(unittest.TestCase):  # AC5
 
     def test_pitch_inspection_reports_check7_on_the_draft_as_submitted(self):  # harmonic-forge#1193 AC7
         text = " ".join((ROOT.parent.parent / "agents" / "pitch-inspection.md").read_text().split())
-        for phrase in ("Recognizer and Authoritative signal", "`check7: clear` or `check7: trip`",
+        for phrase in ("Recognizer and Authoritative signal",
+                       "Read both and test them against the Affected Files and the Implementation Spec",
+                       "`check7: clear` or `check7: trip`",
                        "Judge the draft as submitted", "pitch_receipt.py record --check7"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)

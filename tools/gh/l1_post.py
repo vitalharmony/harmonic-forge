@@ -889,21 +889,28 @@ RECOGNIZER_FORMS = "`none`, `schema: <format>` or `open-text: <grammar>`"
 SIGNAL_FORMS = (", ".join(f"`{kind}`" for kind in SIGNAL_KINDS) + " or `unavailable: <reason>`")
 
 
+#: One lead line declares one form: a schema payload that holds a second form is
+#: refused, and the refusal says which form covers both.
+ONE_RECOGNIZER = ("; declare one form on one line, and `open-text:` when any part of the design "
+                  "recognizes open text")
+
+
 def _lead_form(value: str) -> tuple[str, str | None]:
     """`head: payload` split at the first colon; payload None when there is no
-    colon, and "" when it is empty or still the template's `<...>`."""
+    colon, and "" when it is empty or one unfilled `<...>` or `{...}`."""
     head, colon, payload = value.partition(":")
     payload = payload.strip()
-    if payload.startswith("<") and payload.endswith(">"):
+    if re.fullmatch(r"<[^<>]*>|\{[^{}]*\}", payload):
         payload = ""
     return head.strip(), payload if colon else None
 
 
 def _check_recognizer(value: str, ctx: LeadCtx) -> str | None:
     head, payload = _lead_form(value)
-    if (head == "none" and payload is None) or (head in ("schema", "open-text") and payload):
+    if (head == "none" and payload is None) or (head == "open-text" and payload) \
+            or (head == "schema" and payload and ":" not in payload and "open-text" not in payload):
         return None
-    return f"Recognizer `{value}` is not {RECOGNIZER_FORMS} (harmonic-forge#1193)"
+    return f"Recognizer `{value}` is not {RECOGNIZER_FORMS}{ONE_RECOGNIZER} (harmonic-forge#1193)"
 
 
 def _check_signal(value: str, ctx: LeadCtx) -> str | None:
@@ -952,6 +959,10 @@ def validate_te_lead_fields(body: str, ctx: LeadCtx) -> None:
             reasons.append(reason)
         else:
             valid[label] = value
+    for label in ("Recognizer", "Authoritative signal"):
+        if len(re.findall(LEAD_LABEL.format(label=label), region)) > 1:
+            reasons.append(f"the lead has more than one `{label}:` line (harmonic-forge#1193)"
+                           + (ONE_RECOGNIZER if label == "Recognizer" else ""))
     if "Recognizer" in valid and "Authoritative signal" in valid:
         conflict = _recognizer_conflict(valid["Recognizer"], valid["Authoritative signal"])
         if conflict:
@@ -4664,8 +4675,8 @@ def _pitch_refusal(trigger: str) -> None:
     fail(f"{trigger}, so pitch-inspection must record a verdict on the issue before its handoff "
          "posts, and no verdict can be recorded for an issue that does not exist yet "
          "(harmonic-forge#1751 AC4). Use the two-step path: file it without --handoff-file, "
-         "record the verdict (pitch_receipt.py record --issue <N>), then post the handoff with "
-         "l1-post")
+         "record the verdict (pitch_receipt.py record --issue <N> --check7 <clear|trip>), then "
+         "post the handoff with l1-post")
 
 
 def _pre_pitch_inspected(body: str, pre: PreIssue, ack) -> None:

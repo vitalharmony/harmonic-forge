@@ -249,7 +249,7 @@ class PitchVerdictBeforeCreation(Harness):
     def test_ac4_a_tooling_exception_label_refuses_naming_the_two_step_path(self):
         code, _, err = self.run_main(self.argv("--labels", "tooling-exception"))
         self.assert_refused_before_creation(code, err, "R-0238 trigger 4", "two-step path",
-                                            "pitch_receipt.py record")
+                                            "pitch_receipt.py record --issue <N> --check7 <clear|trip>")
 
     def test_ac4_not_a_build_creating_a_file_refuses(self):
         self.handoff_path.write_text(handoff(affected=(
