@@ -393,14 +393,15 @@ def doubled(set_data: dict, settings: dict[str, dict]) -> tuple[list[str], list[
 
     Doubled: an entry naming a set script on an event the set wires it on, whose
     command string is not the set's (it runs twice), or is the set's but with a
-    different timeout. Removable: byte-identical to a `lane_only` set entry.
+    different `timeout` or `onFailure` (harmonic-forge#1617), one line per key.
+    Removable: byte-identical to a `lane_only` set entry.
     """
     set_hooks = set_data.get("hooks") or {}
     lane_only = set(set_data.get("lane_only") or ())
-    commands: dict[str, dict[str, object]] = {}
+    commands: dict[str, dict[str, dict]] = {}
     scripts: dict[str, set[str]] = {}
     for event, _m, handler in handlers(set_hooks):
-        commands.setdefault(event, {})[handler["command"]] = handler.get("timeout")
+        commands.setdefault(event, {})[handler["command"]] = handler
         scripts.setdefault(event, set()).update(SCRIPT_RE.findall(handler["command"]))
     doubles: list[str] = []
     removable: list[str] = []
@@ -415,10 +416,11 @@ def doubled(set_data: dict, settings: dict[str, dict]) -> tuple[list[str], list[
             named = set(SCRIPT_RE.findall(command))
             where = f"{label}: {event} {matcher or '(no matcher)'}"
             if command in commands.get(event, {}):
-                if handler.get("timeout") != commands[event][command]:
-                    doubles.append(f"{where}: {command} -- timeout {handler.get('timeout')} "
-                                   f"differs from the set's {commands[event][command]}")
-                elif named & lane_only:
+                theirs = commands[event][command]
+                differing = [k for k in ("timeout", "onFailure") if handler.get(k) != theirs.get(k)]
+                doubles.extend(f"{where}: {command} -- {k} {handler.get(k)} "
+                               f"differs from the set's {theirs.get(k)}" for k in differing)
+                if not differing and named & lane_only:
                     removable.append(f"{where}: {command}")
                 continue
             hit = sorted(named & scripts.get(event, set()))
