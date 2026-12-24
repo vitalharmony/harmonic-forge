@@ -1761,6 +1761,8 @@ class TestBodyEditRefusalNamesL1Issue(unittest.TestCase):
             "gh issue edit 5 --body x --no-such-flag",  # the word-scan path
             "gh-as comment gh issue edit 5 --body x",
             "gh issue -R create edit 5 --body x",
+            "gh issue view 5 && gh issue edit 5 --body x && echo done",
+            "gh issue edit 5 --body-file /tmp/x.md --no-such-flag",
         ):
             with self.subTest(command):
                 self.assertIn(
@@ -1774,6 +1776,8 @@ class TestBodyEditRefusalNamesL1Issue(unittest.TestCase):
             "gh issue new --title t --body x --label edit",
             "gh-as edit gh issue comment 5 --body x",
             "gh issue comment 5 --body edit --no-such-flag",
+            "gh issue edit 5 --title t && gh issue comment 5 --body x",
+            "gh api repos/o/r/issues/5/comments --input edit --no-such-flag",
             "gh api repos/o/r/issues/5/comments --input edit",
             "mise run post-comment 5 edit --repo vitalharmony/hrse",
             "python3 tools/post_comment.py --repo vitalharmony/hrse --issue 5 --body edit",
@@ -1782,7 +1786,8 @@ class TestBodyEditRefusalNamesL1Issue(unittest.TestCase):
                 self.assertEqual(self._reason(command), self.PLAIN)
 
     def test_an_edit_without_a_body_stays_allowed(self):
-        for flags in ("--title t", "--add-label x", "--remove-label x", "--milestone 0.4", "--add-assignee x"):
+        for flags in ("--title t", "--add-label x", "--remove-label x", "--milestone 0.4", "--add-assignee x",
+                      "--title t --no-such-flag"):
             with self.subTest(flags):
                 self.assertIsNone(self._reason(f"gh issue edit 5 {flags}"))
 
