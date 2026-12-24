@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -312,6 +313,13 @@ class Build(_Tmp):
         self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 68)
 
 
+# harmonic-forge#1613: the PreToolUse hooks still wired as `[ -f … ] && … || true`,
+# with their handler count across the three files.
+STILL_GUARDED = {
+    "precheck_lint.py": 2, "worktree_busy_guard.py": 2, "block_blind_repeat.py": 2,
+    "require_ci_plan.py": 2, "gate_feedback_memory_write.py": 2, "afk_defer.py": 1,
+    "enforce_belt_arming.py": 2, "auto_ae_toggle.py": 2, "deny_retired_belt_sweep.py": 2,
+}
 # harmonic-forge#1292: settings.json and the lane set each gain precheck_lint.py,
 # in addition to block_unbounded_poll.py (retired only by harmonic-forge#1922).
 PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 31, SET_FILE: 30, OVERLAY_FILE: 3}
@@ -330,6 +338,21 @@ class OnFailure(_Tmp):
                 self.assertEqual(len(handlers), count)
                 for handler in handlers:
                     self.assertEqual(handler.get("onFailure"), "block", handler)
+
+    def test_only_the_documented_hooks_hide_a_crash_behind_the_guard(self):
+        """harmonic-forge#1613: `|| true` turns a crash into an allow, so each
+        PreToolUse hook that keeps it is listed, with its reason, in
+        docs/hook-lockout-recovery.md. A new one fails here."""
+        found = Counter()
+        for path in PRE_TOOL_USE_FILES:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            found.update(script for block in data["hooks"]["PreToolUse"] for h in block["hooks"]
+                         if "|| true" in h["command"] for script in hs.SCRIPT_RE.findall(h["command"]))
+        self.assertEqual(found, STILL_GUARDED)
+        doc = (ROOT / "docs" / "hook-lockout-recovery.md").read_text(encoding="utf-8")
+        for script, count in STILL_GUARDED.items():
+            with self.subTest(script=script):
+                self.assertIn(f"| `{script}` | {count} |", doc)
 
     def test_no_other_event_carries_on_failure(self):
         for path in PRE_TOOL_USE_FILES:
@@ -540,7 +563,8 @@ class Snapshot(unittest.TestCase):
         # live HRSE2 (#1307 AC4; precedent f61ac37). Removed: the downshift Stop
         # entry and both transaction_log_context entries with their two
         # project_specific items; added: the unguarded sweep entry as
-        # project_specific. Every other entry, lane-only guards included, stays.
+        # project_specific. harmonic-forge#1613: tasklist_hold's PreToolUse entry
+        # takes the plain form. Every other entry, lane-only guards included, stays.
         self.assertEqual(len(self.snapshot["entries"]), 58)
         self.assertEqual(len(self.snapshot["project_specific"]), 9)
 
@@ -928,7 +952,8 @@ class Overlay(_Tmp):
         # every other handler is f61ac37's. The fixture was edited by hand for
         # harmonic-forge#1777: its gate-readiness sweep and downshift reminder
         # rows and lane_only name were dropped with the hooks, so no frozen copy
-        # keeps a retired name.
+        # keeps a retired name; and for harmonic-forge#1613: tasklist_hold's two
+        # PreToolUse rows take the plain form.
         added = [t for t in _tuples(data) if "worktree_busy_guard.py" in t[2]
                  or "tmp_pressure_notice.py" in t[2] or "grant_reference.py" in t[2]
                  or "prompt_marker.py" in t[2] or "role_digest.py" in t[2]
