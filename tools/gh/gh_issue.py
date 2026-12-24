@@ -1408,8 +1408,9 @@ def _handoff_file_flag_errors(parser, args) -> bool:
     if args.mutates_live:
         parser.error("--mutates-live declares an R-0109 pitch-inspection trigger, and its "
                      "verdict can be recorded only once the issue exists. File without "
-                     "--handoff-file, record the verdict (tools/gh/pitch_receipt.py record), "
-                     "then post the handoff with l1-post. Nothing was filed (harmonic-forge#1751 AC4).")
+                     "--handoff-file, record the verdict (tools/gh/pitch_receipt.py record "
+                     "--issue <N> --check7 <clear|trip>), then post the handoff with l1-post. "
+                     "Nothing was filed (harmonic-forge#1751 AC4).")
     if args.body_file == "-":
         parser.error("--handoff-file needs --body-file to name a file, not stdin: the dry-run "
                      "receipt binds its content (harmonic-forge#1751).")

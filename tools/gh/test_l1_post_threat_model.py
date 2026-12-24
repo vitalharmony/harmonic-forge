@@ -169,6 +169,20 @@ class RecognizerTests(unittest.TestCase):
                 self.assertIn(f"no filled `{label}:` line",
                               self._refused(values["Recognizer"], values["Authoritative signal"]))
 
+    def test_every_trailing_run_of_the_templates_forms_is_unfilled(self):  # pass 2 finding 2
+        text = (ROOT.parent.parent / "templates" / "lane1-handoff.md").read_text()
+        for label in ("Recognizer", "Authoritative signal"):
+            parts = re.search(rf"(?m)^\*\*{label}:\*\* (.+)$", text).group(1).split(" | ")
+            self.assertGreater(len(parts), 2)
+            for start in range(len(parts)):
+                value = " | ".join(parts[start:])
+                with self.subTest(label=label, value=value):
+                    fields = {"Recognizer": "open-text: shell text",
+                              "Authoritative signal": "unavailable: none exists", label: value}
+                    message = self._refused(fields["Recognizer"], fields["Authoritative signal"])
+                    self.assertTrue(f"no filled `{label}:` line" in message
+                                    or f"{label} `{value}` is not" in message, message)
+
     def test_every_pair_follows_the_table(self):  # AC2, AC3
         for row, recognizer in RECOGNIZERS.items():
             for kind, signal in SIGNALS.items():
@@ -186,16 +200,12 @@ class RecognizerTests(unittest.TestCase):
             with self.subTest(recognizer=value):
                 self.assertIn(f"Recognizer `{value}` is not", self._refused(value, "receipt"))
         for value in ("unavailable", "unavailable:", "unavailable: <reason>", "unavailable: {reason}",
-                      "receipt: x", "stdout"):
+                      "unavailable: `<reason>`", "receipt: x", "stdout"):
             with self.subTest(signal=value):
                 self.assertIn(f"Authoritative signal `{value}` is not",
                               self._refused("open-text: shell text", value))
 
-    def test_a_second_form_never_hides_behind_the_first(self):  # AC3, pass 1 finding 1
-        for value in ("schema: JSON; open-text: shell text", "schema: JSON | open-text: shell text",
-                      "schema: JSON and open-text"):
-            with self.subTest(value=value):
-                self.assertIn("declare one form on one line", self._refused(value, "structured-output"))
+    def test_a_second_line_of_either_field_is_refused(self):  # AC3, pass 1 finding 1
         for first, second in (("schema: JSON", "open-text: shell text"),
                               ("open-text: shell text", "schema: JSON")):
             with self.subTest(first=first):
@@ -208,6 +218,9 @@ class RecognizerTests(unittest.TestCase):
         for recognizer, signal in (
                 ("open-text: shell text", "unavailable: <tool> has no exit code for <case>"),
                 ("open-text: `<name>` tags in Markdown", "unavailable: GitHub returns only the text"),
+                ("open-text: shell text", "unavailable: the CLI prints only `error: <reason>`"),
+                ("schema: JSON (https://docs.github.com/en/rest)", "api-field"),
+                ("schema: this repo's `<!-- l1-post v1; kind=... -->` footer: key=value", "receipt"),
                 ("schema: JSON, TOML", "structured-output"),
                 ("schema: this repo's receipts (JSON)", "receipt")):
             with self.subTest(recognizer=recognizer):
@@ -235,6 +248,8 @@ class TemplateTests(unittest.TestCase):  # AC5
         for phrase in ("Recognizer and Authoritative signal",
                        "Read both and test them against the Affected Files and the Implementation Spec",
                        "`check7: clear` or `check7: trip`",
+                       "A design with any open-text part declares `open-text:`; any other declaration "
+                       "for it is false, including a `schema:` line that also mentions the open text.",
                        "Judge the draft as submitted", "pitch_receipt.py record --check7"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)

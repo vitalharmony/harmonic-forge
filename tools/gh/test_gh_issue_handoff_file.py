@@ -313,7 +313,8 @@ class FlagShape(Harness):
     def test_mutates_live_refuses_naming_the_two_step_path(self):
         """F1751 preclose pass 1 / AC4: an R-0109 trigger the handoff declares."""
         code, _, err = self.run_main(self.argv("--mutates-live"))
-        self.assert_refused_before_creation(code, err, "R-0109", "pitch_receipt.py record")
+        self.assert_refused_before_creation(code, err, "R-0109",
+                                            "pitch_receipt.py record --issue <N> --check7 <clear|trip>")
 
     def test_plan_first_is_required(self):
         code, _, err = self.run_main(self.argv(drop=("--plan-first",)))

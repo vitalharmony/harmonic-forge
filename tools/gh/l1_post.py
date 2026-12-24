@@ -879,6 +879,7 @@ def _check_threat_model(value: str, ctx: LeadCtx) -> str | None:
 #: harmonic-forge#1193: pitch check 7 as two declared fields. The values are a
 #: finite grammar this repo owns, so this check is not itself a recognizer of
 #: open text. Each Recognizer form names the signal kinds it may be paired with.
+#: The tool checks the form and the pair; pitch checks whether the payload is true.
 SIGNAL_KINDS = ("structured-output", "exit-status", "receipt", "git-object", "api-field")
 RECOGNIZER_SIGNALS = {
     "none": SIGNAL_KINDS,
@@ -889,28 +890,22 @@ RECOGNIZER_FORMS = "`none`, `schema: <format>` or `open-text: <grammar>`"
 SIGNAL_FORMS = (", ".join(f"`{kind}`" for kind in SIGNAL_KINDS) + " or `unavailable: <reason>`")
 
 
-#: One lead line declares one form: a schema payload that holds a second form is
-#: refused, and the refusal says which form covers both.
-ONE_RECOGNIZER = ("; declare one form on one line, and `open-text:` when any part of the design "
-                  "recognizes open text")
-
-
 def _lead_form(value: str) -> tuple[str, str | None]:
     """`head: payload` split at the first colon; payload None when there is no
-    colon, and "" when it is empty or one unfilled `<...>` or `{...}`."""
+    colon, and "" when it is empty or starts with the template's own unfilled
+    `<format>`, `<grammar>` or `<reason>`."""
     head, colon, payload = value.partition(":")
     payload = payload.strip()
-    if re.fullmatch(r"<[^<>]*>|\{[^{}]*\}", payload):
+    if re.match(r"\W*(?:format|grammar|reason)[>}]", payload):
         payload = ""
     return head.strip(), payload if colon else None
 
 
 def _check_recognizer(value: str, ctx: LeadCtx) -> str | None:
     head, payload = _lead_form(value)
-    if (head == "none" and payload is None) or (head == "open-text" and payload) \
-            or (head == "schema" and payload and ":" not in payload and "open-text" not in payload):
+    if (head == "none" and payload is None) or (head in ("schema", "open-text") and payload):
         return None
-    return f"Recognizer `{value}` is not {RECOGNIZER_FORMS}{ONE_RECOGNIZER} (harmonic-forge#1193)"
+    return f"Recognizer `{value}` is not {RECOGNIZER_FORMS} (harmonic-forge#1193)"
 
 
 def _check_signal(value: str, ctx: LeadCtx) -> str | None:
@@ -961,8 +956,7 @@ def validate_te_lead_fields(body: str, ctx: LeadCtx) -> None:
             valid[label] = value
     for label in ("Recognizer", "Authoritative signal"):
         if len(re.findall(LEAD_LABEL.format(label=label), region)) > 1:
-            reasons.append(f"the lead has more than one `{label}:` line (harmonic-forge#1193)"
-                           + (ONE_RECOGNIZER if label == "Recognizer" else ""))
+            reasons.append(f"the lead has more than one `{label}:` line (harmonic-forge#1193)")
     if "Recognizer" in valid and "Authoritative signal" in valid:
         conflict = _recognizer_conflict(valid["Recognizer"], valid["Authoritative signal"])
         if conflict:
