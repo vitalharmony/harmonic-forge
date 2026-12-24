@@ -876,27 +876,86 @@ def _check_threat_model(value: str, ctx: LeadCtx) -> str | None:
     return None
 
 
+#: harmonic-forge#1193: pitch check 7 as two declared fields. The values are a
+#: finite grammar this repo owns, so this check is not itself a recognizer of
+#: open text. Each Recognizer form names the signal kinds it may be paired with.
+SIGNAL_KINDS = ("structured-output", "exit-status", "receipt", "git-object", "api-field")
+RECOGNIZER_SIGNALS = {
+    "none": SIGNAL_KINDS,
+    "schema": ("structured-output", "receipt", "api-field", "git-object"),
+    "open-text": ("unavailable",),
+}
+RECOGNIZER_FORMS = "`none`, `schema: <format>` or `open-text: <grammar>`"
+SIGNAL_FORMS = (", ".join(f"`{kind}`" for kind in SIGNAL_KINDS) + " or `unavailable: <reason>`")
+
+
+def _lead_form(value: str) -> tuple[str, str | None]:
+    """`head: payload` split at the first colon; payload None when there is no
+    colon, and "" when it is empty or still the template's `<...>`."""
+    head, colon, payload = value.partition(":")
+    payload = payload.strip()
+    if payload.startswith("<") and payload.endswith(">"):
+        payload = ""
+    return head.strip(), payload if colon else None
+
+
+def _check_recognizer(value: str, ctx: LeadCtx) -> str | None:
+    head, payload = _lead_form(value)
+    if (head == "none" and payload is None) or (head in ("schema", "open-text") and payload):
+        return None
+    return f"Recognizer `{value}` is not {RECOGNIZER_FORMS} (harmonic-forge#1193)"
+
+
+def _check_signal(value: str, ctx: LeadCtx) -> str | None:
+    head, payload = _lead_form(value)
+    if (head in SIGNAL_KINDS and payload is None) or (head == "unavailable" and payload):
+        return None
+    return f"Authoritative signal `{value}` is not {SIGNAL_FORMS} (harmonic-forge#1193)"
+
+
+def _recognizer_conflict(recognizer: str, signal: str) -> str | None:
+    """Why two individually valid values contradict each other, or None."""
+    row, kind = _lead_form(recognizer)[0], _lead_form(signal)[0]
+    if kind in RECOGNIZER_SIGNALS[row]:
+        return None
+    return (f"Recognizer row `{row}` allows only the signal {' or '.join(RECOGNIZER_SIGNALS[row])}, "
+            f"not `{kind}` (pitch check 7, harmonic-forge#1193)")
+
+
 #: harmonic-forge#1192 AC6: lead fields a `tooling-exception` handoff must
 #: carry, label -> checker(value, ctx) returning a refusal reason or None.
-#: Later fields (the Recognizer, the redesign check) are rows here.
-TE_LEAD_FIELDS = {"Threat model": _check_threat_model}
-THREAT_MODEL_FORMS = "`**Threat model:** good-faith` or `**Threat model:** hostile-author: <R-0371 kind>`"
+#: Later fields (the redesign check) are rows here.
+TE_LEAD_FIELDS = {"Threat model": _check_threat_model, "Recognizer": _check_recognizer,
+                  "Authoritative signal": _check_signal}
+#: What each label's missing-line refusal says to write.
+TE_LEAD_FORMS = {
+    "Threat model": "`**Threat model:** good-faith` or `**Threat model:** hostile-author: <R-0371 kind>`",
+    "Recognizer": f"`**Recognizer:**` with {RECOGNIZER_FORMS}",
+    "Authoritative signal": f"`**Authoritative signal:**` with {SIGNAL_FORMS}",
+}
 
 
 def validate_te_lead_fields(body: str, ctx: LeadCtx) -> None:
     if "tooling-exception" not in ctx.labels:
         return
     region = lead_region(body)
-    reasons = []
+    reasons, valid = [], {}
     for label, checker in TE_LEAD_FIELDS.items():
         match = re.search(LEAD_LABEL.format(label=label), region)
         if not match or not is_substantive(match.group("text")):
             reasons.append(f"the lead has no filled `{label}:` line"
-                           + (f" -- write {THREAT_MODEL_FORMS}" if label == "Threat model" else ""))
+                           + (f" -- write {TE_LEAD_FORMS[label]}" if label in TE_LEAD_FORMS else ""))
             continue
-        reason = checker(match.group("text").strip().strip("*").strip(), ctx)
+        value = match.group("text").strip().strip("*").strip()
+        reason = checker(value, ctx)
         if reason:
             reasons.append(reason)
+        else:
+            valid[label] = value
+    if "Recognizer" in valid and "Authoritative signal" in valid:
+        conflict = _recognizer_conflict(valid["Recognizer"], valid["Authoritative signal"])
+        if conflict:
+            reasons.append(conflict)
     if reasons:
         fail(f"tooling-exception handoff on {ctx.repo}#{ctx.issue} (harmonic-forge#1192): "
              + "; ".join(reasons))

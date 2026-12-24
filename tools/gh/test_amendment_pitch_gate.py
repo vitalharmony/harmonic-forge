@@ -52,11 +52,11 @@ class _Receipts(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def spend(self) -> None:
-        pitch_receipt.record(REPO, ISSUE, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
         pitch_receipt.consume(REPO, ISSUE, "handoff-url")
 
     def fresh(self) -> None:
-        pitch_receipt.record(REPO, ISSUE, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
 
 
 class HelperTests(_Receipts):

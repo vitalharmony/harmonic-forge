@@ -103,18 +103,18 @@ class TriggerSixTests(Base):
                 pitch_receipt.receipt_path(REPO, ISSUE).unlink(missing_ok=True)
                 self.assertIsNone(pitch_receipt.read(REPO, ISSUE))
                 self.assertIn("no verdict is recorded", self.refused(body))
-                pitch_receipt.record(REPO, ISSUE, verdict)
+                pitch_receipt.record(REPO, ISSUE, verdict, check7="clear")
                 self.passes(body)
 
     def test_a_reforge_verdict_still_refuses(self) -> None:
-        pitch_receipt.record(REPO, ISSUE, "REFORGE")
+        pitch_receipt.record(REPO, ISSUE, "REFORGE", check7="trip")
         reason = self.refused(handoff(NOT_A_BUILD, CREATE_ROW))
         self.assertIn("REFORGE", reason)
         self.assertIn("R-0238 trigger 6", reason)
         self.assertIn("pitch_receipt.py record", reason)
 
     def test_a_consumed_verdict_refuses(self) -> None:
-        pitch_receipt.record(REPO, ISSUE, "PROCEED")
+        pitch_receipt.record(REPO, ISSUE, "PROCEED", check7="clear")
         pitch_receipt.consume(REPO, ISSUE, "https://example.test/c/1")
         self.assertIn("no verdict is recorded", self.refused(handoff(NOT_A_BUILD, CREATE_ROW)))
 
@@ -158,13 +158,13 @@ class TodaysDecisionTests(Base):
     def test_trigger_four_messages_are_unchanged(self) -> None:
         te = {"tooling-exception"}
         command = (f"python3 ~/harmonic-forge/tools/gh/pitch_receipt.py record --repo {REPO} "
-                   f"--issue {ISSUE} --verdict <VERDICT>")
+                   f"--issue {ISSUE} --verdict <VERDICT> --check7 <clear|trip>")
         self.assertEqual(
             pitch_receipt.refusal(REPO, ISSUE, te),
             f"{REPO}#{ISSUE} is labeled tooling-exception, so R-0238 trigger 4 requires "
             f"pitch-inspection before this handoff posts, and no verdict is recorded. Run the "
             f"agent, then:\n  {command}")
-        pitch_receipt.record(REPO, ISSUE, "REFORGE")
+        pitch_receipt.record(REPO, ISSUE, "REFORGE", check7="trip")
         self.assertEqual(
             pitch_receipt.refusal(REPO, ISSUE, te),
             f"pitch-inspection ruled REFORGE on {REPO}#{ISSUE}. Rework the design; a disputed "

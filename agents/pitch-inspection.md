@@ -193,6 +193,14 @@ the call gets no retry budget of its own and does not extend it.
    converged only after they stopped parsing the foreign grammar. Without a
    named unavailable authoritative signal, the verdict is **REFORGE BEFORE
    HANDOFF**.
+   A Tooling Exception handoff declares this in two lead fields, Recognizer
+   and Authoritative signal (harmonic-forge#1193). Read both and test them
+   against the Affected Files and the Implementation Spec, then report
+   `check7: clear` or `check7: trip`. Judge the draft as submitted: it is
+   `trip` when the declaration is false or this check fails, even if a named
+   change would cure it. A `trip` is REFORGE. Lane 1 records your value with
+   `pitch_receipt.py record --check7`, which refuses `trip` with either
+   PROCEED verdict.
 
 8. **Re-walk the Scenario Trace live** (harmonic-forge#920).
    `l1_post.py` only checks that the `Scenario Trace` section has a `file:line`
