@@ -456,5 +456,97 @@ class StaleSkillDirTests(unittest.TestCase):
         self.assertTrue(self.stale.is_dir() and not self.stale.is_symlink())
 
 
+class SiblingCheckoutLinkTests(unittest.TestCase):
+    """harmonic-forge#1887: a link into another checkout of this repository is
+    relinked; a link anywhere else is left alone. Every repository here is
+    temporary, with a real `git worktree add`."""
+
+    NAME = "a-skill"
+
+    def setUp(self) -> None:
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.platform = self._repo("platform")
+        self.sibling = self.tmp / "sibling"
+        self._git(self.platform, "worktree", "add", "-q", str(self.sibling))
+        self.target_dir = self.tmp / "consumer" / ".claude" / "skills"
+        self.target_dir.mkdir(parents=True)
+        self.target = self.target_dir / self.NAME
+        self.err = io.StringIO()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(sync_rules, "PLATFORM_ROOT", self.platform))
+        stack.enter_context(patch.object(sync_rules, "SKILLS_DIR", self.platform / "skills"))
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        stack.enter_context(contextlib.redirect_stderr(self.err))
+
+    def _git(self, repo: Path, *args: str) -> None:
+        import os
+        import subprocess
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t.invalid",
+                        *args], check=True, capture_output=True, env=env)
+
+    def _repo(self, name: str) -> Path:
+        repo = self.tmp / name
+        skill = repo / "skills" / self.NAME
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("skill")
+        self._git(repo, "init", "-q")
+        self._git(repo, "add", "-A")
+        self._git(repo, "commit", "-qm", "one")
+        return repo
+
+    def _link(self) -> bool:
+        return sync_rules._link_skill_dir(sync_rules.SKILLS_DIR, self.target_dir, [self.NAME], "skill")
+
+    def _point_at(self, checkout: Path) -> None:
+        self.target.symlink_to(checkout / "skills" / self.NAME, target_is_directory=True)
+
+    def _points_into(self, checkout: Path) -> bool:
+        return self.target.resolve() == (checkout / "skills" / self.NAME).resolve()
+
+    def test_a_sibling_checkout_link_is_relinked_and_verifies(self) -> None:
+        self._point_at(self.sibling)
+        self.assertTrue(self._link())
+        self.assertTrue(self._points_into(self.platform))
+        self.assertTrue(sync_rules._verify_skill_dir(self.target_dir, [self.NAME]))
+
+    def test_a_link_outside_every_checkout_is_left_and_reported(self) -> None:
+        foreign = self.tmp / "drive"
+        (foreign / "skills" / self.NAME).mkdir(parents=True)
+        self._point_at(foreign)
+        self.assertFalse(self._link())
+        self.assertTrue(self._points_into(foreign))
+        self.assertIn("[SKIP]", self.err.getvalue())
+
+    def test_an_inherited_git_dir_does_not_adopt_another_repository(self) -> None:
+        import os
+        from unittest.mock import patch
+        other = self._repo("other")
+        self._point_at(other)
+        with patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
+            self.assertFalse(self._link())
+        self.assertTrue(self._points_into(other))
+
+    def test_without_git_only_this_checkout_counts(self) -> None:
+        from unittest.mock import patch
+        with patch.object(sync_rules.subprocess, "run", side_effect=FileNotFoundError("git")):
+            self._point_at(self.sibling)
+            self.assertFalse(self._link())
+            self.assertTrue(self._points_into(self.sibling))
+            self.target.unlink()
+            renamed = self.platform / "skills" / "renamed"
+            renamed.mkdir()
+            self.target.symlink_to(renamed, target_is_directory=True)
+            self.assertTrue(self._link())
+        self.assertTrue(self._points_into(self.platform))
+
+
 if __name__ == "__main__":
     unittest.main()

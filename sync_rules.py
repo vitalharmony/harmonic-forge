@@ -21,6 +21,7 @@ record (harmonic-forge#540/#541).
 """
 
 import argparse
+import os
 import subprocess
 import sys
 import shutil
@@ -232,14 +233,33 @@ def _only_ignored_leftovers(path: Path) -> bool:
     return not tracked.stdout.strip() and not status.stdout.strip()
 
 
+def _platform_skill_roots() -> set[Path]:
+    """The `skills/` dir of every checkout of this repository: this one, plus
+    each git worktree (harmonic-forge#1887). This checkout's alone when git
+    cannot answer."""
+    roots = {SKILLS_DIR.resolve()}
+    # A git hook exports GIT_DIR, which would make this list the hook's own
+    # repository's worktrees and treat its skills/ as the platform's.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    try:
+        listed = subprocess.run(["git", "-C", str(PLATFORM_ROOT), "worktree", "list", "--porcelain"],
+                                env=env, capture_output=True, text=True, check=False)
+    except OSError:
+        return roots
+    if listed.returncode == 0:
+        roots |= {(Path(line.removeprefix("worktree ")) / "skills").resolve()
+                  for line in listed.stdout.splitlines() if line.startswith("worktree ")}
+    return roots
+
+
 def _link_skill_dir(source_dir: Path, target_dir: Path, skill_names: list[str], label: str) -> bool:
     """Symlinks target_dir/<skill_name> -> source_dir/<skill_name> as whole-directory
     symlinks. Skills are directories (SKILL.md plus optional sibling files like
     agents/openai.yaml), not flat files — _link_dir's per-filename model doesn't apply.
 
     A stale link pointing elsewhere is only auto-relinked if it currently points
-    somewhere *inside this platform's own skills dir* (a previous, now-renamed
-    platform skill) — never a foreign symlink a project owns for its own reasons
+    somewhere *inside the skills dir of any checkout of this repository* (a
+    previous, now-renamed platform skill, or a sibling worktree's copy) — never a foreign symlink a project owns for its own reasons
     (live precedent: .claude/skills/ai-review-queue-synthesis is a project-owned
     symlink to Google Drive, not platform-owned; auto-relinking it would silently
     destroy that project's own configuration). A real (non-symlink) directory at
@@ -251,7 +271,7 @@ def _link_skill_dir(source_dir: Path, target_dir: Path, skill_names: list[str], 
         return True  # nothing opted in — don't create an empty .claude/skills/
 
     target_dir.mkdir(parents=True, exist_ok=True)
-    platform_skills_root = SKILLS_DIR.resolve()
+    platform_skills_roots = _platform_skill_roots()
 
     ok = True
     for name in skill_names:
@@ -268,7 +288,7 @@ def _link_skill_dir(source_dir: Path, target_dir: Path, skill_names: list[str], 
             if resolved == source.resolve():
                 print(f"[OK] {target} already linked correctly.")
                 continue
-            if platform_skills_root in resolved.parents:
+            if platform_skills_roots & set(resolved.parents):
                 print(f"[FIX] {target} points elsewhere in the platform skills dir — relinking.")
                 target.unlink()
             else:
