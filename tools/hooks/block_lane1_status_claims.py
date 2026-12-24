@@ -1834,10 +1834,24 @@ def decision(command: object, cwd: Path) -> dict:
             continue
     else:
         return {}
+    # harmonic-forge#1917: the call is already refused; this only picks a sentence,
+    # from the same parse (or word-scan fallback) that refused it.
+    seg = gh_segment.gh_segment(segment, by_command_word=True)
+    try:
+        path = gh_argv.parse(list(seg.argv)).path if seg.kind == gh_segment.GH else None
+    except ValueError:
+        path = None
+    if path is None:
+        words = command_repo(segment, effective_cwd, True)[0]
+        path = tuple(words[1:3]) if words[:1] == ["gh"] else ()
+    body_edit = path == ("issue", "edit")
     return denial(
             "Blocked: raw GitHub issue posting bypasses the Lane 1 capability "
             "wrappers. Use `mise run l1-post` for a protocol artifact or "
-            "`mise run lane-comment` for ordinary discussion (hrse#457). This "
+            "`mise run lane-comment` for ordinary discussion (hrse#457). "
+            + ("To edit an issue body, run `mise run l1-issue -- --repo <owner/repo> "
+               "--issue <N> --body-file <path>` (harmonic-forge#1917). " if body_edit else "")
+            + "This "
             "restriction is Lane-1-specific (harmonic-forge#190) — Lane 2/3 "
             "sessions (`LANE=2`/`LANE=3`) may post their own results directly."
     )
