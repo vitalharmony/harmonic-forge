@@ -14,6 +14,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -313,8 +314,12 @@ class Build(_Tmp):
         self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 68)
 
 
-# harmonic-forge#1613: the PreToolUse hooks still wired as `[ -f … ] && … || true`,
-# with their handler count across the three files.
+# harmonic-forge#1613: the only form that lets a crash reach `onFailure`. Matched
+# whole, so any wrapper around it (`|| true`, `|| :`, `; exit 0`) counts as guarded.
+PLAIN_FORM = re.compile(
+    r'python3 "(\$\{HOME\}/harmonic-forge|@FORGE_ROOT@)/tools/hooks/[A-Za-z0-9_]+\.py"')
+# The PreToolUse hooks still wired as `[ -f … ] && … || true`, with their handler
+# count across the three files.
 STILL_GUARDED = {
     "precheck_lint.py": 2, "worktree_busy_guard.py": 2, "block_blind_repeat.py": 2,
     "require_ci_plan.py": 2, "gate_feedback_memory_write.py": 2, "afk_defer.py": 1,
@@ -340,14 +345,16 @@ class OnFailure(_Tmp):
                     self.assertEqual(handler.get("onFailure"), "block", handler)
 
     def test_only_the_documented_hooks_hide_a_crash_behind_the_guard(self):
-        """harmonic-forge#1613: `|| true` turns a crash into an allow, so each
-        PreToolUse hook that keeps it is listed, with its reason, in
-        docs/hook-lockout-recovery.md. A new one fails here."""
+        """harmonic-forge#1613: a command that is not exactly PLAIN_FORM can turn
+        a crash into an allow, so each such PreToolUse hook is listed, with its
+        reason, in docs/hook-lockout-recovery.md. A new one fails here."""
         found = Counter()
         for path in PRE_TOOL_USE_FILES:
             data = json.loads(path.read_text(encoding="utf-8"))
-            found.update(script for block in data["hooks"]["PreToolUse"] for h in block["hooks"]
-                         if "|| true" in h["command"] for script in hs.SCRIPT_RE.findall(h["command"]))
+            for block in data["hooks"]["PreToolUse"]:
+                for h in block["hooks"]:
+                    if not PLAIN_FORM.fullmatch(h["command"]):
+                        found.update(hs.SCRIPT_RE.findall(h["command"]) or [h["command"]])
         self.assertEqual(found, STILL_GUARDED)
         doc = (ROOT / "docs" / "hook-lockout-recovery.md").read_text(encoding="utf-8")
         for script, count in STILL_GUARDED.items():
