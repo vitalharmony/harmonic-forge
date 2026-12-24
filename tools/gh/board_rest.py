@@ -106,8 +106,13 @@ def fields(run: Runner, owner: str, number: str) -> list[dict]:
     call = f"field list of {owner}#{number}"
     out = []
     for entry in _pages(run, owner, call, f"{_board(owner, number)}/fields?per_page=100"):
+        options = entry.get("options")
+        if options is None:
+            options = []
+        if not isinstance(options, list):
+            raise RestUnavailable(call, 0, why="unexpected field shape")
         options = [{"id": o.get("id"), "name": _text(o.get("name"))} if isinstance(o, dict) else {}
-                   for o in entry.get("options") or []]
+                   for o in options]
         if (not _is_id(entry.get("id"))
                 or not all(isinstance(entry.get(key), str) for key in ("node_id", "name", "data_type"))
                 or not all(isinstance(o.get("id"), str) and o.get("name") is not None for o in options)):
@@ -148,7 +153,8 @@ def values(run: Runner, item: Item, wanted: Iterable[dict]) -> dict[str, str | N
     payload = _call(run, item.owner, call,
                     [f"{_board(item.owner, item.number)}/items/{item.rest_id}?fields={ids}"])
     entries = payload.get("fields") if isinstance(payload, dict) else None
-    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+    if (not isinstance(entries, list)
+            or not all(isinstance(e, dict) and _is_id(e.get("id")) for e in entries)):
         raise RestUnavailable(call, 0, why="unexpected response shape")
     by_id = {entry.get("id"): entry for entry in entries}
     out: dict[str, str | None] = {}

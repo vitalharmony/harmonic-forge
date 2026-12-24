@@ -458,9 +458,7 @@ def cmd_order(args: argparse.Namespace) -> int:
                         "--issues", ",".join(str(i) for i in issues),
                         f"--start={_fmt(args.start)}", f"--step={_fmt(args.step)}"])
     ctx = gh_issue._fetch_project_context(owner, number)
-    # `order` writes over GraphQL, so it needs the project id (harmonic-forge#2055).
-    project_id = ctx and (ctx["project_id"] or ctx["resolve_project_id"]())
-    if not project_id:
+    if ctx is None:
         print(f"[board-fields] cannot read project {owner}#{number}", file=sys.stderr)
         return 1
     try:
@@ -505,7 +503,10 @@ def cmd_order(args: argparse.Namespace) -> int:
         item_id, current = before[issue]
         if _number_matches(current, targets[issue]):
             unchanged.add(issue)
-        elif _set_number(item_id, project_id, field, targets[issue], owner=owner):
+        # `order` writes over GraphQL, which needs the project id; it is read
+        # only here, so a dry run never reads it (harmonic-forge#2055).
+        elif _set_number(item_id, ctx["project_id"], field, targets[issue], owner=owner,
+                         resolve_project_id=ctx.get("resolve_project_id")):
             written.append(issue)
         else:
             failed.append(issue)

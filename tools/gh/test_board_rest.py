@@ -193,7 +193,8 @@ class Module(_Case):
         """Exit 0 is not enough: none of these may read as an empty board."""
         good = {"id": 1, "node_id": "G", "name": "Tier", "data_type": "text"}
         for payload in ("", "not json", {}, [], [[]], [{}], [[1]], [[{**good, "id": "1"}]],
-                        [[{**good, "node_id": None}]], [[{**good, "options": [{"id": "x"}]}]]):
+                        [[{**good, "node_id": None}]], [[{**good, "options": [{"id": "x"}]}]],
+                        [[{**good, "options": 7}]], [[{**good, "options": 0}]]):
             run, _ = self.run_with(_done(payload))
             with self.subTest(payload=payload), self.assertRaises(board_rest.RestUnavailable):
                 board_rest.fields(run, VH, "3")
@@ -216,7 +217,8 @@ class Module(_Case):
 
     def test_a_value_that_cannot_be_read_is_never_unset(self):
         item = board_rest.Item(VH, "3", 99, "IT_7")
-        for entry in ({"id": 5, "value": "x"}, {"id": 4}, {"id": 4, "value": True},
+        for entry in ({"id": 5, "value": "x"}, {"id": [4], "value": "x"}, {"id": 4},
+                      {"id": 4, "value": True},
                       {"id": 4, "value": {"title": "x"}}, {"id": 4, "value": {"name": {}}}):
             run, _ = self.run_with(_done({"fields": [entry]}))
             with self.subTest(entry=entry), self.assertRaises(board_rest.RestUnavailable):
@@ -403,10 +405,21 @@ class SetAndOrder(_Case):
         self.assertEqual((board.values, board.views()), ({"Sequence": 100.0}, 1))
         self.assertEqual(board.bodies, [])
 
+    def test_order_reads_the_project_id_only_before_a_write(self):
+        board = FakeBoard()
+        self.assertEqual(self.main(board, "order", "--issues", str(ISSUE), "--dry-run"), 0, self.err)
+        self.assertEqual((board.values, board.views()), ({}, 0))
+        board.values = {"Sequence": 100.0}
+        self.assertEqual(self.main(board, "order", "--issues", str(ISSUE)), 0, self.err)
+        self.assertEqual(board.views(), 0)
+        self.assertIn("unchanged Sequence", self.out.getvalue())
+
     def test_order_without_a_project_id_writes_nothing(self):
-        board = FakeBoard(graphql=False)
-        self.assertEqual(self.main(board, "order", "--issues", str(ISSUE)), 1)
-        self.assertEqual(board.values, {})
+        board = FakeBoard()
+        with mock.patch.object(gh_issue, "_project_id", return_value=None) as read:
+            self.assertEqual(self.main(board, "order", "--issues", str(ISSUE)), 1)
+        self.assertEqual((read.call_count, board.values), (1, {}))
+        self.assertIn("the project id could not be read", self.err.getvalue())
 
 
 if __name__ == "__main__":
