@@ -37,7 +37,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `force_grant.py` | record | external-publish | guard (operator grant): FORCE line, any mode incl. `ci-outage <sha>`: refuses with no operator-typed grant (tools/gh/force_grant.py:170-172) |
 | `gh-as` | --init <account> | shared-state | gap: interactive operator login into the account's config dir |
 | `gh_issue.py` | handoff-file | external-publish | precheck: `--dry-run` |
-| `gh_issue.py` | create | external-publish | gap: no dry run |
+| `gh_issue.py` | create | external-publish | gap: a dry run exists and is not required (harmonic-forge#1879) |
 | `gh_shim` | wrapper | shared-state | gap: spends the operator's one-shot scan override on the next call |
 | `imc_waiver.py` | record | external-publish | guard (operator grant): IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:303-306) |
 | `imc_waiver.py` | end | external-publish | gap: posts the end comment and archives the receipt with no dry run |

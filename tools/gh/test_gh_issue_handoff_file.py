@@ -288,7 +288,7 @@ class BoardMustResolve(Harness):
 
 class FlagShape(Harness):
     def test_handoff_flags_without_handoff_file_refuse(self):
-        for extra in (["--dry-run"], ["--plan-first", "true"], ["--mutates-live"]):
+        for extra in (["--plan-first", "true"], ["--mutates-live"]):
             code, _, err = self.run_main(self.argv(*extra, drop=("--handoff-file", "--plan-first")))
             self.assert_refused_before_creation(code, err, "valid only with --handoff-file")
 

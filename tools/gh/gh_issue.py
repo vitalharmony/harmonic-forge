@@ -21,11 +21,13 @@ per-request), so halving the fetch count is a real, not cosmetic, saving.
 
 import json
 import argparse
+import functools
 import os
 import re
 import shlex
 import subprocess
 import sys
+from types import SimpleNamespace
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1371,48 +1373,48 @@ def gate_argv(argv: list[str] | None = None) -> list[str]:
     return argv
 
 
-def _handoff_file_flag_errors(parser, args) -> bool:
+def _handoff_file_flag_errors(refuse, args) -> bool:
     """Refuse a malformed --handoff-file combination from argv alone, before
     any read; True when this is a --handoff-file filing."""
     if args.handoff_file is None:
         used = [flag for flag, given in (
             ("--plan-first", args.plan_first is not None), ("--mutates-live", args.mutates_live),
-            ("--cross-repo", args.cross_repo), ("--dry-run", args.dry_run)) if given]
+            ("--cross-repo", args.cross_repo)) if given]
         if used:
-            parser.error(f"{', '.join(used)}: valid only with --handoff-file (harmonic-forge#1751).")
+            refuse(f"{', '.join(used)}: valid only with --handoff-file (harmonic-forge#1751).")
         return False
     if args.defer_existing is not None:
-        parser.error("--handoff-file files a new issue; --defer-existing files nothing. "
+        refuse("--handoff-file files a new issue; --defer-existing files nothing. "
                      "Pass one (harmonic-forge#1751).")
     if args.plan_first is None:
-        parser.error("--handoff-file requires --plan-first true|false, the handoff's R-0244 "
+        refuse("--handoff-file requires --plan-first true|false, the handoff's R-0244 "
                      "declaration that l1-post requires (harmonic-forge#1751).")
     if args.handoff_exception:
-        parser.error("--handoff-file posts the handoff; --handoff-exception claims none is owed. "
+        refuse("--handoff-file posts the handoff; --handoff-exception claims none is owed. "
                      "Pass one (harmonic-forge#1751).")
     if args.deferral_trigger or args.deferral_owner:
-        parser.error("--handoff-file posts the handoff; the deferral pair parks the issue with "
+        refuse("--handoff-file posts the handoff; the deferral pair parks the issue with "
                      "none. Pass one (harmonic-forge#1751).")
     if args.parked_with_handoff is not None:
-        parser.error("--handoff-file posts the handoff now; --parked-with-handoff keeps it owed "
+        refuse("--handoff-file posts the handoff now; --parked-with-handoff keeps it owed "
                      "for a later post. Pass one (harmonic-forge#1751).")
     # F1751 preclose pass 1: l1-post checks the handoff's board fields on the
     # board projects.toml names, so an override board would pass here and refuse
     # after the issue exists. The override is refused in this mode.
     if args.project_owner or args.project_number:
-        parser.error("--handoff-file uses the board projects.toml maps for the repo, the one "
+        refuse("--handoff-file uses the board projects.toml maps for the repo, the one "
                      "l1-post checks; --project-owner/--project-number are refused with it. "
                      "Nothing was filed (harmonic-forge#1751).")
     # An R-0109 trigger the handoff declares needs a pitch verdict, which can be
     # recorded only on an existing issue (AC4): file, record it, then post.
     if args.mutates_live:
-        parser.error("--mutates-live declares an R-0109 pitch-inspection trigger, and its "
+        refuse("--mutates-live declares an R-0109 pitch-inspection trigger, and its "
                      "verdict can be recorded only once the issue exists. File without "
                      "--handoff-file, record the verdict (tools/gh/pitch_receipt.py record "
                      "--issue <N> --check7 <clear|trip>), then post the handoff with l1-post. "
                      "Nothing was filed (harmonic-forge#1751 AC4).")
     if args.body_file == "-":
-        parser.error("--handoff-file needs --body-file to name a file, not stdin: the dry-run "
+        refuse("--handoff-file needs --body-file to name a file, not stdin: the dry-run "
                      "receipt binds its content (harmonic-forge#1751).")
     return True
 
@@ -1423,25 +1425,28 @@ def _caller_dir() -> Path:
     return Path(_caller_path.CONSUMED or os.getcwd())
 
 
-def _read_handoff_file(parser, args) -> str:
+def _read_handoff_file(refuse, args) -> str | None:
     """The handoff, read as l1_post reads a body (regular, non-symlink), with
     its issue-number placeholder required (AC2). Refuses before any network."""
     import l1_post  # noqa: PLC0415
     path = Path(args.handoff_file)
     if path.is_symlink() or not path.is_file():
-        parser.error(f"--handoff-file {args.handoff_file} must name a regular, non-symlink file.")
+        refuse(f"--handoff-file {args.handoff_file} must name a regular, non-symlink file.")
+        return None
     try:
         body = path.read_text(encoding="utf-8")
     except OSError as exc:
-        parser.error(f"cannot read --handoff-file {args.handoff_file}: {exc}")
+        refuse(f"cannot read --handoff-file {args.handoff_file}: {exc}")
+        return None
     problems = l1_post.issue_placeholder_problems(body, args.repo)
     if problems:
-        parser.error("--handoff-file: " + "; ".join(problems)
-                     + ". Nothing was filed (harmonic-forge#1751 AC2).")
+        refuse("--handoff-file: " + "; ".join(problems)
+               + ". Nothing was filed (harmonic-forge#1751 AC2).")
+        return None
     return body
 
 
-def _handoff_board(parser, repo: str) -> tuple[str, str]:
+def _handoff_board(refuse, repo: str) -> tuple[str, str] | None:
     """Pitch-inspection change 2: a --handoff-file filing needs its board,
     since the board write and the handoff's board-field check both follow
     creation. No board, or one that does not resolve, refuses before creation."""
@@ -1449,14 +1454,16 @@ def _handoff_board(parser, repo: str) -> tuple[str, str]:
         board = resolve_board_for_repo(repo)
     except (SystemExit, Exception) as exc:  # noqa: BLE001
         why = str(exc) if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
-        parser.error(f"{why}\n--handoff-file: the board for {repo} does not resolve, so the "
-                     "board write and the handoff's board-field check cannot follow creation. "
-                     "Nothing was filed; fix the mapping, or file without --handoff-file "
-                     "(harmonic-forge#1751).")
+        refuse(f"{why}\n--handoff-file: the board for {repo} does not resolve, so the "
+               "board write and the handoff's board-field check cannot follow creation. "
+               "Nothing was filed; fix the mapping, or file without --handoff-file "
+               "(harmonic-forge#1751).")
+        return None
     if not board or not board[0] or not board[1]:
-        parser.error(f"--handoff-file: no project board is configured for {repo}, so the "
-                     "handoff's board fields cannot be written. Nothing was filed; file without "
-                     "--handoff-file (harmonic-forge#1751).")
+        refuse(f"--handoff-file: no project board is configured for {repo}, so the "
+               "handoff's board fields cannot be written. Nothing was filed; file without "
+               "--handoff-file (harmonic-forge#1751).")
+        return None
     return board
 
 
@@ -1478,25 +1485,34 @@ def _origin_main_sha(cwd: Path) -> tuple[str | None, str]:
     return rev.stdout.strip(), ""
 
 
-def _handoff_pre_issue(parser, args, body: str, labels: list[str], board, milestones) -> None:
+def _handoff_pre_issue(refuse, args, body: str, labels: list[str], board, milestones,
+                       skip: set[str]) -> None:
     """AC1: every l1-post handoff check, run before the issue exists against
-    the values this filing sets (`l1_post.pre_issue_steps`), refused together."""
+    the values this filing sets (`l1_post.pre_issue_steps`), refused together.
+    Under --dry-run each refusal is its own defect, and the steps named in
+    `skip`, whose input was already refused, do not run (harmonic-forge#1879)."""
     import l1_post  # noqa: PLC0415
     cwd = _caller_dir()
     sha, why = _origin_main_sha(cwd)
     if sha is None:
-        parser.error(f"--handoff-file: {why}. Nothing was filed (harmonic-forge#1751).")
+        refuse(f"--handoff-file: {why}. Nothing was filed (harmonic-forge#1751).")
+        return
     pre = l1_post.PreIssue(
         repo=args.repo, labels=labels, tier=args.tier, theme=args.theme, venture=args.venture,
         milestone=args.milestone if milestones else None, milestone_titles=sorted(milestones or {}),
         board=board, sha=sha, cwd=cwd, board_check=filing_board_field_errors)
-    try:
-        l1_post._collect(l1_post.pre_issue_steps(
-            body, pre, plan_first=args.plan_first, mutates_live=args.mutates_live,
-            cross_repo=args.cross_repo, milestone_ack=None))
-    except SystemExit as exc:
-        parser.error(f"the handoff would be refused, so nothing was filed "
-                     f"(harmonic-forge#1751):\n{exc}")
+    steps = l1_post.pre_issue_steps(
+        body, pre, plan_first=args.plan_first, mutates_live=args.mutates_live,
+        cross_repo=args.cross_repo, milestone_ack=None)
+    groups = [[step] for step in steps if step.name not in skip] if args.dry_run else [steps]
+    for group in groups:
+        try:
+            l1_post._collect(group)
+        except SystemExit as exc:
+            if args.dry_run and not str(exc).startswith("[l1-post] "):
+                raise
+            refuse(f"the handoff would be refused, so nothing was filed "
+                   f"(harmonic-forge#1751):\n{exc}")
 
 
 def _filled_path(handoff_file: str, issue: int) -> Path:
@@ -1604,7 +1620,49 @@ def _handoff_then_exit(args, issue_url: str, unfinished: list[str],
     return code
 
 
-def main() -> int:
+def _refuse_second_repo(refuse) -> None:
+    """harmonic-forge#1117's second-`--repo` refusal, reported through `refuse`
+    so a --dry-run lists it as a defect (harmonic-forge#1879)."""
+    parser = SimpleNamespace(error=refuse)
+    _caller_path.refuse_repo_override(parser, 'gh-new-issue')
+
+
+class _Defects(list):
+    """harmonic-forge#1879: what a --dry-run found. `collecting` turns on once
+    argv has been read as a dry run; until then nothing is caught."""
+
+    collecting = False
+
+
+def _print_defects(defects: list[str]) -> None:
+    for message in defects:
+        print(f"[GH] defect: {'; '.join(message.splitlines())}", file=sys.stderr)
+    if defects:
+        print(f"[GH] dry run: {len(defects)} defect(s); nothing was filed.", file=sys.stderr)
+
+
+def _report_unfinished_dry_run(run):
+    """harmonic-forge#1879: a check that could not run is not a clean result.
+    Under --dry-run, an exit or error before the end prints the defects found so
+    far and one line naming it. A real run passes through unchanged."""
+    @functools.wraps(run)
+    def main() -> int:
+        defects = _Defects()
+        try:
+            return run(defects)
+        except (Exception, SystemExit) as exc:  # noqa: BLE001
+            if not defects.collecting:
+                raise
+            _print_defects(defects)
+            why = "; ".join(str(exc).splitlines())
+            print(f"[GH] dry run did not finish, so it is not clean: {type(exc).__name__}: {why}. "
+                  "Nothing was filed.", file=sys.stderr)
+            return 2
+    return main
+
+
+@_report_unfinished_dry_run
+def main(defects: _Defects) -> int:
     parser = argparse.ArgumentParser(description="Create a GitHub issue and optionally add it to a project board")
     parser.add_argument("--repo", required=True, help="Target repo, e.g. vitalharmony/hrse (no default — must be explicit)")
     parser.add_argument("--title", default=None, help="Issue title (required unless --defer-existing)")
@@ -1739,10 +1797,29 @@ def main() -> int:
     parser.add_argument("--cross-repo", action="store_true",
                         help="--handoff-file only: l1-post's --cross-repo.")
     parser.add_argument("--dry-run", action="store_true",
-                        help="--handoff-file only: run every pre-create check, file nothing, "
-                             "and record the receipt the real run requires (harmonic-forge#1751).")
+                        help="Run every pre-create check, file nothing and print every defect "
+                             "(harmonic-forge#1879). With --handoff-file, a clean run records the "
+                             "receipt the real run requires (harmonic-forge#1751).")
     args = parser.parse_args()
-    handoff_mode = _handoff_file_flag_errors(parser, args)
+    if args.dry_run and args.defer_existing is not None:
+        parser.error("--dry-run checks a new filing; --defer-existing files nothing and "
+                     "writes at once. Pass one (harmonic-forge#1879).")
+    defects.collecting = args.dry_run
+
+    def refuse(message: str) -> None:
+        if not args.dry_run:
+            parser.error(message)
+        defects.append(message)
+
+    handoff_mode = _handoff_file_flag_errors(refuse, args)
+    stdin_refused = handoff_mode and args.body_file == "-"
+    if handoff_mode and args.dry_run:
+        # Each of these was refused just above; no later check counts it again.
+        if args.handoff_exception:
+            args.handoff_exception = args.handoff_exception_reason = args.blocked_by = None
+        args.deferral_trigger = args.deferral_owner = args.parked_with_handoff = None
+        args.project_owner = args.project_number = None
+        args.mutates_live = False
     # harmonic-forge#1382 C2: the deferral retry for an existing issue.
     if args.defer_existing is not None:
         if args.parked_with_handoff is not None:
@@ -1770,75 +1847,76 @@ def main() -> int:
         apply_project_identity(args.repo)
         return _defer_existing(args)
     if not args.title:
-        parser.error("--title is required.")
+        refuse("--title is required.")
     _caller_path.resolve_args(args, 'body_file', 'handoff_file')  # harmonic-forge#1117 AC2
     if args.escape_of is not None and _escape_of_repo(args.escape_of) is None:
-        parser.error(f"--escape-of {args.escape_of!r} is not a known repo-prefixed "
+        refuse(f"--escape-of {args.escape_of!r} is not a known repo-prefixed "
                      "issue key (e.g. F1230, H2562).")
-    _caller_path.refuse_repo_override(parser, 'gh-new-issue')
+    _refuse_second_repo(refuse)
     if args.no_prior_owner is not None and not args.no_prior_owner.strip():
-        parser.error("--no-prior-owner needs a non-empty reason (R-0397).")
+        refuse("--no-prior-owner needs a non-empty reason (R-0397).")
 
     # harmonic-forge#687 AC3. A reasonless exception is refused at the parser,
     # BEFORE the issue is created -- so the run fails without having filed
     # anything, rather than filing and then discovering the escape hatch was
     # malformed. `argparse.error()` exits 2 and prints usage, which is the
     # same shape every other bad-flag combination here gets.
+    mark = len(defects)  # one refusal for the exception-reason group (harmonic-forge#1879)
     if args.handoff_exception and not (args.handoff_exception_reason or "").strip():
-        parser.error(
+        refuse(
             "--handoff-exception requires --handoff-exception-reason. R-0039's "
             "exceptions are recorded, not merely claimed: the reason is posted "
             "to the issue, which is what makes an exception auditable instead "
             "of an assertion.")
     if args.handoff_exception_reason and not args.handoff_exception:
-        parser.error(
+        refuse(
             "--handoff-exception-reason without --handoff-exception names no "
             "rule. Pass one of: " + ", ".join(handoff_owed.EXCEPTIONS))
     # harmonic-forge#1680: the guard's home-repo half needs no network, so it
     # refuses here, before the issue is created.
-    if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT:
+    if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT and len(defects) == mark:
         import ui_grant  # noqa: PLC0415
         if not ui_grant.imc_waiver.is_home_repo(args.repo):
-            parser.error(f"--handoff-exception awaiting-ui-grant: no UI line is owed in "
+            refuse(f"--handoff-exception awaiting-ui-grant: no UI line is owed in "
                          f"{args.repo}; this exception does not apply.")
-        if (why := ui_change_refusal(args.handoff_exception_reason)) is not None:
-            parser.error(f"--handoff-exception awaiting-ui-grant: {why}.")
+        elif (why := ui_change_refusal(args.handoff_exception_reason)) is not None:
+            refuse(f"--handoff-exception awaiting-ui-grant: {why}.")
     # harmonic-forge#1381 AC1: a deferral that names a blocker must link it,
     # refused here, before anything is created.
     if args.handoff_exception == BLOCKED_ON_PREREQUISITE and not args.blocked_by:
-        parser.error(
+        refuse(
             "--handoff-exception blocked-on-prerequisite requires --blocked-by "
             "OWNER/REPO#N: the blocker is written as a native blocked_by link, "
             "so closing it reports this issue as owed.")
     if args.blocked_by and args.handoff_exception != BLOCKED_ON_PREREQUISITE:
-        parser.error("--blocked-by applies only to --handoff-exception "
+        refuse("--blocked-by applies only to --handoff-exception "
                      f"{BLOCKED_ON_PREREQUISITE}.")
     if args.blocked_by and _parse_blocker(args.blocked_by) is None:
-        parser.error(f"--blocked-by {args.blocked_by!r} is not OWNER/REPO#N.")
+        refuse(f"--blocked-by {args.blocked_by!r} is not OWNER/REPO#N.")
     # harmonic-forge#1382: the deferral pair is all-or-nothing, and is one
     # discharge route: a filing claims a deferral or an exception, never both.
     deferral_given = [bool((v or "").strip()) for v in
                       (args.deferral_trigger, args.deferral_owner)]
     if any(deferral_given) and not all(deferral_given):
-        parser.error("--deferral-trigger and --deferral-owner are required "
+        refuse("--deferral-trigger and --deferral-owner are required "
                      "together (R-0352: a deferral names its trigger and owner).")
     if any(deferral_given) and args.handoff_exception:
-        parser.error("--deferral-trigger/--deferral-owner and "
+        refuse("--deferral-trigger/--deferral-owner and "
                      "--handoff-exception are two discharge routes; pass one.")
     # harmonic-forge#1749: the parked-with-handoff route is a third, exclusive one.
     parked = args.parked_with_handoff is not None
     if parked:
         if (why := parked_reason_refusal(args.parked_with_handoff)) is not None:
-            parser.error(f"{why} (harmonic-forge#1749).")
+            refuse(f"{why} (harmonic-forge#1749).")
         if any(deferral_given):
-            parser.error("--parked-with-handoff and --deferral-trigger/--deferral-owner "
+            refuse("--parked-with-handoff and --deferral-trigger/--deferral-owner "
                          "are two parking routes; pass one (harmonic-forge#1749).")
         if args.handoff_exception:
-            parser.error("--parked-with-handoff keeps the handoff owed; it cannot be "
+            refuse("--parked-with-handoff keeps the handoff owed; it cannot be "
                          "filed with --handoff-exception (harmonic-forge#1749).")
     # harmonic-forge#1751: the handoff is read and its placeholder checked before
     # anything else, and the real run needs this exact call's clean --dry-run.
-    handoff_body = _read_handoff_file(parser, args) if handoff_mode else None
+    handoff_body = _read_handoff_file(refuse, args) if handoff_mode else None
     if handoff_mode and not args.dry_run:
         # F1751 sticky-wicket PATCH: under mise the repair is the mise command,
         # since gate_argv() dropped the wrapper's --repo (post_comment.py's shape).
@@ -1854,17 +1932,23 @@ def main() -> int:
     # percent signs should come from a file rather than survive a trip through
     # shell quoting.
     body = args.body
+    body_refused = stdin_refused  # a refused body is empty and unchecked (harmonic-forge#1879)
     if args.body_file is not None:
         if args.body and args.body_file:
-            parser.error("pass --body or --body-file, not both")
-        try:
-            if args.body_file == "-":
-                body = sys.stdin.read()
-            else:
-                with open(args.body_file) as handle:
-                    body = handle.read()
-        except OSError as exc:
-            parser.error(f"cannot read --body-file {args.body_file}: {exc}")
+            refuse("pass --body or --body-file, not both")
+            body_refused = True
+        if not body_refused:
+            try:
+                if args.body_file == "-":
+                    body = sys.stdin.read()
+                else:
+                    with open(args.body_file) as handle:
+                        body = handle.read()
+            except OSError as exc:
+                refuse(f"cannot read --body-file {args.body_file}: {exc}")
+                body_refused = True
+    if body_refused:
+        body = ""
     if args.escape_of is not None:
         body = f"{body or ''}\n\nEscape-of: {args.escape_of}\n"
     if parked:
@@ -1888,65 +1972,78 @@ def main() -> int:
     milestones = fetch_milestones(args.repo)
     milestone_number: int | None = None
     parking = False
+    milestone_refused = False
     if milestones:
         if args.milestone is None:
-            parser.error(
+            refuse(
                 f"--milestone is required for {args.repo} (harmonic-forge#283). "
                 f"Open milestones: {', '.join(sorted(milestones))}. "
                 "Use 'Later' for real work not yet placed in a numbered release."
             )
-        if args.milestone not in milestones:
-            parser.error(
+            milestone_refused = True
+        elif args.milestone not in milestones:
+            refuse(
                 f"--milestone {args.milestone!r} is not an open milestone on "
                 f"{args.repo}. Valid: {', '.join(sorted(milestones))}."
             )
-        milestone_number = milestones[args.milestone]
-        # harmonic-forge#1382: a parking milestone owes no handoff (R-0404
-        # would refuse it) but requires an R-0352 deferral, refused here,
-        # before anything is created.
-        parking = is_parking_milestone(args.repo, args.milestone, milestones)
-        if parking and args.handoff_exception:
-            parser.error(
-                f"--milestone {args.milestone!r} is a parking milestone on "
-                f"{args.repo}: file it with --deferral-trigger and "
-                f"--deferral-owner, not --handoff-exception.")
-        # harmonic-forge#1751: a --handoff-file filing into a parking milestone
-        # is refused by the handoff's own pre-issue milestone step (AC5).
-        if parking and not all(deferral_given) and not parked and not handoff_mode:
-            parser.error(
-                f"--milestone {args.milestone!r} is a parking milestone on "
-                f"{args.repo} (not the current release). Pick one route: "
-                f"--deferral-trigger and --deferral-owner (R-0352), which replace "
-                f"the handoff obligation (harmonic-forge#1382), or "
-                f"--parked-with-handoff \"<reason>\", which keeps it owed "
-                f"(harmonic-forge#1749).")
+            milestone_refused = True
+        else:
+            milestone_number = milestones[args.milestone]
+            # harmonic-forge#1382: a parking milestone owes no handoff (R-0404
+            # would refuse it) but requires an R-0352 deferral, refused here,
+            # before anything is created.
+            parking = is_parking_milestone(args.repo, args.milestone, milestones)
     elif args.milestone is not None:
         print(f"[GH] {args.repo} has no milestones — ignoring --milestone "
               f"{args.milestone!r}.", file=sys.stderr)
-    if any(deferral_given) and not parking:
-        parser.error("--deferral-trigger/--deferral-owner apply only to a "
-                     "filing into a parking milestone (harmonic-forge#1382).")
+
+    # The parking group refuses once, and not at all on a refused milestone
+    # (harmonic-forge#1879).
+    mark = len(defects)
+
+    def open_to_refuse() -> bool:
+        return not milestone_refused and len(defects) == mark
+
+    if open_to_refuse() and parking and args.handoff_exception:
+        refuse(
+            f"--milestone {args.milestone!r} is a parking milestone on "
+            f"{args.repo}: file it with --deferral-trigger and "
+            f"--deferral-owner, not --handoff-exception.")
+    # harmonic-forge#1751: a --handoff-file filing into a parking milestone
+    # is refused by the handoff's own pre-issue milestone step (AC5).
+    if (open_to_refuse() and parking and not any(deferral_given) and not parked
+            and not handoff_mode):
+        refuse(
+            f"--milestone {args.milestone!r} is a parking milestone on "
+            f"{args.repo} (not the current release). Pick one route: "
+            f"--deferral-trigger and --deferral-owner (R-0352), which replace "
+            f"the handoff obligation (harmonic-forge#1382), or "
+            f"--parked-with-handoff \"<reason>\", which keeps it owed "
+            f"(harmonic-forge#1749).")
+    if open_to_refuse() and any(deferral_given) and not parking:
+        refuse("--deferral-trigger/--deferral-owner apply only to a "
+               "filing into a parking milestone (harmonic-forge#1382).")
     # harmonic-forge#1749: only a future numbered release in a repo whose belt
     # filters milestones. The current release, an exempt milestone and a repo
     # with no milestones are not parking; `Later` owes no handoff (R-0404).
-    if parked and not parking:
-        parser.error(f"--parked-with-handoff applies only to a parking milestone "
-                     f"(a future release); {args.milestone or '(none)'!r} is not one "
-                     f"on {args.repo} (harmonic-forge#1749).")
+    if open_to_refuse() and parked and not parking:
+        refuse(f"--parked-with-handoff applies only to a parking milestone "
+               f"(a future release); {args.milestone or '(none)'!r} is not one "
+               f"on {args.repo} (harmonic-forge#1749).")
     # Test the property, not one title (F1749 preclose pass 1): the belt only
     # ever activates a numbered release, so any other title (`Later`, `Icebox`)
     # would hold the handoff forever.
     from release_milestone import is_release_title  # noqa: PLC0415
-    if parked and not is_release_title(args.milestone or ""):
-        parser.error(f"--parked-with-handoff refuses {args.milestone!r}: it is not a "
-                     "numbered release, so the belt never activates it and the "
-                     "handoff would wait forever (a Later issue never has a "
-                     "waiting-on entry, R-0404). Use the deferral pair "
-                     "(harmonic-forge#1749).")
-    if parked and not repo_filters_milestones(args.repo):
-        parser.error(f"--parked-with-handoff: {args.repo}'s projects.toml entry has no "
-                     "active_milestones, so the belt would queue the handoff at once "
-                     "(harmonic-forge#1749). Use the deferral pair.")
+    if open_to_refuse() and parked and not is_release_title(args.milestone or ""):
+        refuse(f"--parked-with-handoff refuses {args.milestone!r}: it is not a "
+               "numbered release, so the belt never activates it and the "
+               "handoff would wait forever (a Later issue never has a "
+               "waiting-on entry, R-0404). Use the deferral pair "
+               "(harmonic-forge#1749).")
+    if open_to_refuse() and parked and not repo_filters_milestones(args.repo):
+        refuse(f"--parked-with-handoff: {args.repo}'s projects.toml entry has no "
+               "active_milestones, so the belt would queue the handoff at once "
+               "(harmonic-forge#1749). Use the deferral pair.")
 
     # harmonic-forge#329: a half-override is a mistake, not a partial
     # instruction -- and unlike an unmapped repo (below, deliberately still
@@ -1957,7 +2054,7 @@ def main() -> int:
     # confusing error instead of a clean refusal -- fixed by moving just
     # this check early, not the whole resolution block.
     if bool(args.project_owner) != bool(args.project_number):
-        parser.error(
+        refuse(
             "--project-owner and --project-number must be given together; "
             "pass both to override the repo->board map, or neither to use it."
         )
@@ -1983,8 +2080,9 @@ def main() -> int:
     # create_issue() -- like every other parser.error() above -- so a
     # missing label fails the run without having filed anything, rather than
     # leaving a live, unarmed issue behind a confusing later refusal.
-    if _TOOLING_EXCEPTION_BODY_RE.search(body) and "tooling-exception" not in labels:
-        parser.error(
+    if (not body_refused and _TOOLING_EXCEPTION_BODY_RE.search(body)
+            and "tooling-exception" not in labels):
+        refuse(
             "the body declares Tooling Exception but --labels lacks "
             "tooling-exception (harmonic-forge#778) -- add "
             "--labels tooling-exception (plus whatever else you already "
@@ -1999,7 +2097,7 @@ def main() -> int:
     if args.project_owner and args.project_number:
         gate_board: tuple[str, str] | None = (args.project_owner, args.project_number)
     elif handoff_mode:
-        gate_board = _handoff_board(parser, args.repo)
+        gate_board = _handoff_board(refuse, args.repo)
     else:
         try:
             gate_board = resolve_board_for_repo(args.repo)
@@ -2011,64 +2109,79 @@ def main() -> int:
         field_errors = filing_board_field_errors(
             gate_board[0], str(gate_board[1]),
             {"tier": tier, "theme": args.theme, "venture": args.venture})
-        if field_errors:
+        if field_errors and args.dry_run:
+            defects.extend(field_errors)
+        elif field_errors:
             parser.error("\n".join(field_errors))
 
     # harmonic-forge#1032 (R-0397): before filing, look for an existing owner.
     # Last pre-create check, so a refusal leaves nothing filed.
-    try:
-        candidates = find_prior_owners(args.repo, args.title)
-    except SystemExit as exc:
-        # The refusal names --no-prior-owner as the way through a search
-        # outage, so the override must be honoured here (preclose finding).
-        if args.no_prior_owner is None:
-            raise
-        print(f"{exc.code}\n[GH] search failed; proceeding on --no-prior-owner.",
-              file=sys.stderr)
-        candidates = []
-    if candidates is None:
-        if args.no_prior_owner is None:
-            parser.error(
-                "R-0397: the title has no searchable keyword (4+ characters, "
-                "not a stopword), so no prior-owner search could run. Use a "
-                'more specific title, or pass --no-prior-owner "<reason>".')
-        candidates = []
-    # harmonic-forge#1825: an open issue cross-referencing a follow-up's parent
-    # on the same subject joins the candidates, under the same refusal and
-    # override. A failed read is overridable like a failed search.
-    candidates = list(candidates)
-    try:
-        followups = find_open_followups(args.repo, args.title)
-    except SystemExit as exc:
-        if args.no_prior_owner is None:
-            raise
-        print(f"{exc.code}\n[GH] follow-up read failed; proceeding on --no-prior-owner.",
-              file=sys.stderr)
-        followups = []
-    known = {number for number, _, _ in candidates}
-    for number, title in followups:
-        if number not in known:
-            candidates.append((number, "open", title))
-            known.add(number)
-    for number, state, title in candidates:
-        print(f"[GH] candidate prior owner: {args.repo}#{number} ({state}) {title}",
-              file=sys.stderr)
-    if candidates and args.no_prior_owner is None:
-        parser.error(
-            "R-0397: the candidates above may already own this work. Fold it "
-            "into the owner and do not file, or pass "
-            '--no-prior-owner "<why none of them owns it>".')
-    if args.no_prior_owner is not None:
-        print(f"[GH] R-0397 override: {args.no_prior_owner.strip()}", file=sys.stderr)
+    if args.title:
+        try:
+            candidates = find_prior_owners(args.repo, args.title)
+        except SystemExit as exc:
+            # The refusal names --no-prior-owner as the way through a search
+            # outage, so the override must be honoured here (preclose finding).
+            if args.no_prior_owner is None:
+                raise
+            print(f"{exc.code}\n[GH] search failed; proceeding on --no-prior-owner.",
+                  file=sys.stderr)
+            candidates = []
+        if candidates is None:
+            if args.no_prior_owner is None:
+                refuse(
+                    "R-0397: the title has no searchable keyword (4+ characters, "
+                    "not a stopword), so no prior-owner search could run. Use a "
+                    'more specific title, or pass --no-prior-owner "<reason>".')
+            candidates = []
+        # harmonic-forge#1825: an open issue cross-referencing a follow-up's parent
+        # on the same subject joins the candidates, under the same refusal and
+        # override. A failed read is overridable like a failed search.
+        candidates = list(candidates)
+        try:
+            followups = find_open_followups(args.repo, args.title)
+        except SystemExit as exc:
+            if args.no_prior_owner is None:
+                raise
+            print(f"{exc.code}\n[GH] follow-up read failed; proceeding on --no-prior-owner.",
+                  file=sys.stderr)
+            followups = []
+        known = {number for number, _, _ in candidates}
+        for number, title in followups:
+            if number not in known:
+                candidates.append((number, "open", title))
+                known.add(number)
+        for number, state, title in candidates:
+            print(f"[GH] candidate prior owner: {args.repo}#{number} ({state}) {title}",
+                  file=sys.stderr)
+        if candidates and args.no_prior_owner is None:
+            refuse(
+                "R-0397: the candidates above may already own this work. Fold it "
+                "into the owner and do not file, or pass "
+                '--no-prior-owner "<why none of them owns it>".')
+        if args.no_prior_owner is not None:
+            print(f"[GH] R-0397 override: {args.no_prior_owner.strip()}", file=sys.stderr)
 
     # harmonic-forge#1751 AC1/AC6: every handoff check, before the issue exists.
-    if handoff_mode:
-        _handoff_pre_issue(parser, args, handoff_body, labels, gate_board, milestones)
-        if args.dry_run:
-            print(f"[GH] dry run clean: every pre-create check passed for {args.repo}; nothing "
-                  "was filed. Run the same command without --dry-run to file and hand off.")
+    if handoff_mode and handoff_body is not None:
+        skip = set()
+        if milestone_refused:
+            skip |= {"validate_milestone_set", "validate_milestone_current"}
+        if args.plan_first is None:
+            skip.add("validate_plan_first_declared")
+        if not gate_board:
+            skip.add("validate_board_fields_set")
+        _handoff_pre_issue(refuse, args, handoff_body, labels, gate_board, milestones, skip)
+    if args.dry_run:
+        if defects:
+            _print_defects(defects)
+            return 2
+        then = "to file and hand off" if handoff_mode else "to file"
+        print(f"[GH] dry run clean: every pre-create check passed for {args.repo}; nothing "
+              f"was filed. Run the same command without --dry-run {then}.")
+        if handoff_mode:
             _preflight.record(TOOL_PATH, gate_argv(), extra=args.repo)
-            return 0
+        return 0
 
     print(f"[GH] Creating issue in {args.repo}")
 

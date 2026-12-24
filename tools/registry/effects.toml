@@ -199,8 +199,8 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   name = "--dry-run"
   match = ["--dry-run"]
   class = "local-write"
-  note = "--handoff-file only: every pre-create check, files nothing, writes its preflight receipt (rule step 3); its origin/main fetch is a cache (step 2) (harmonic-forge#1751)"
-  cite = ["tools/gh/gh_issue.py:2039"]
+  note = "any filing: every pre-create check, one line per defect, files nothing (harmonic-forge#1879); with --handoff-file a clean run writes its preflight receipt (rule step 3) and its origin/main fetch is a cache (step 2) (harmonic-forge#1751)"
+  cite = ["tools/gh/gh_issue.py:2174"]
   [[tool.mode]]
   name = "handoff-file"
   match = ["--handoff-file"]
@@ -209,24 +209,24 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   precheck = "--dry-run"
   examples = {match = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false"]], precheck = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false", "--dry-run"]], not_match = [["--repo", "o/r", "--title", "t"], ["--help"]]}
   binds = ["body_content", "args"]
-  binds_cite = "tools/gh/gh_issue.py:1823"
+  binds_cite = "tools/gh/gh_issue.py:1925"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {body_content = ["--body-file", "--handoff-file"]}
   receipt_writer = true
   backstop = "tools/gh/gh_issue.py"
   prefix = true
-  cite = ["tools/gh/gh_issue.py:1823", "tools/gh/gh_issue.py:2039"]
+  cite = ["tools/gh/gh_issue.py:1925", "tools/gh/gh_issue.py:2182"]
   validates = [
-    {class = "receipt", cite = "tools/gh/gh_issue.py:1823"},
+    {class = "receipt", cite = "tools/gh/gh_issue.py:1925"},
   ]
   provenance = {body = ["--handoff-file", "--body-file", "--body", "--title"]}
   [[tool.mode]]
   name = "create"
   match = []
   class = "external-publish"
-  gap = "no dry run"
+  gap = "a dry run exists and is not required (harmonic-forge#1879)"
   guard_note = "deny_advisory_subagent_gh_writes.py:89 covers subagents only"
-  cite = ["tools/gh/gh_issue.py:336"]
+  cite = ["tools/gh/gh_issue.py:826"]
   provenance = {body = ["--body-file", "--body", "--title"]}
 
 [[tool]]
