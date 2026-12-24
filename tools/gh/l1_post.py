@@ -4069,7 +4069,7 @@ def carry_forward_arg_problems(args) -> list[str]:
     lane = os.environ.get("LANE")
     if lane != "1":
         problems.append(f"--kind carry-forward is Lane 1's alone; LANE is {lane!r}, not '1'")
-    if not args.from_sha or args.pass_comment is None:
+    if _blank(args.from_sha) or args.pass_comment is None:
         problems.append("--kind carry-forward requires --from-sha and --pass-comment")
     for attr, flag in CARRY_FORWARD_REFUSED_FLAGS:
         value = getattr(args, attr, None)
@@ -4088,7 +4088,7 @@ def _refusal_text(check) -> str | None:
 
 
 def _blank(value) -> bool:
-    return not str(value or "").strip()
+    return str(value or "").strip() in ("", *PLACEHOLDERS.values())
 
 
 def _at(flag: str, path: Path) -> str:
@@ -4193,10 +4193,11 @@ def argument_problems(args, leftover: list[str]) -> list[str]:
     return [problem for problem in problems if problem]
 
 
-def dry_run_template(args, problems: list[str]) -> str:
-    """The complete `--dry-run` command for `args.kind`: every flag the call
-    gave, except one its kind refuses, and a quoted `<placeholder>` for each
-    value that is missing or that a problem names as unusable."""
+def dry_run_template(args, problems: list[str], leftover: list[str]) -> str:
+    """The complete `--dry-run` command for `args.kind`. Run as printed, it is
+    refused again until every `<placeholder>` and every unknown word is dealt
+    with. Nothing the call gave is left out, unless the refusal names it as
+    invalid for the kind (harmonic-forge#1773, both preclose passes)."""
     import shlex  # noqa: PLC0415
 
     def unusable(flag: str, value) -> bool:
@@ -4214,10 +4215,12 @@ def dry_run_template(args, problems: list[str]) -> str:
         value = getattr(args, flag[2:].replace("-", "_"))
         if flag not in needed and (value in (None, False) or refused(flag) or flag in BODY_FLAGS):
             continue
-        argv.append(flag)
-        if value is not True:
-            argv.append(PLACEHOLDERS[flag] if _blank(value) or unusable(flag, value) else str(value))
-    return f"{_entry_command()} {shlex.join([*argv, '--dry-run'])}"
+        if value is True:
+            argv.append(flag)
+            continue
+        text = PLACEHOLDERS[flag] if _blank(value) or unusable(flag, value) else str(value)
+        argv += [f"{flag}={text}"] if text.startswith("-") else [flag, text]
+    return f"{_entry_command()} {shlex.join([*argv, '--dry-run', *leftover])}"
 
 
 def refuse_arguments(args, leftover: list[str]) -> None:
@@ -4227,7 +4230,7 @@ def refuse_arguments(args, leftover: list[str]) -> None:
         return
     named = problems[0] if len(problems) == 1 else f"{len(problems)} problems:\n" + "\n".join(
         f"{n}. {problem}" for n, problem in enumerate(problems, 1))
-    fail(f"{named}{_dry_run_failures.COMMAND_LEAD}\n  {dry_run_template(args, problems)}")
+    fail(f"{named}{_dry_run_failures.COMMAND_LEAD}\n  {dry_run_template(args, problems, leftover)}")
 
 
 def refuse_carry_forward(refusals: list) -> None:

@@ -170,7 +170,7 @@ class OneRefusal(Case):
     def test_an_unreadable_body_is_one_problem_beside_the_others(self) -> None:
         latin = self.body.with_name("latin.md")
         latin.write_bytes(b"caf\xe9\n")
-        for body, reason in ((str(latin), "can't decode byte 0xe9"), ("# A body, not a path " * 40, "too long")):
+        for body, reason in ((str(latin), "can't decode byte 0xe9"), ("# A body, not a path " * 150, "too long")):
             with self.subTest(reason=reason):
                 refusal = self.refused("--kind", "handoff", "--repo", REPO, "--file", body, "--dry-run")
                 self.assertIn("5 problems:", refusal)
@@ -205,6 +205,25 @@ class OneRefusal(Case):
         self.assertEqual(command[command.index("--ack-overlap") + 1], "<reason>")
         self.assertEqual(command[command.index("--file") + 1], "<path to the body file>")
 
+    def test_the_printed_command_never_passes_until_it_is_edited(self) -> None:
+        whole = ["--kind", "handoff", "--repo", REPO, "--issue", "7", "--sha", SHA, "--branch", "b",
+                 "--file", str(self.body), "--plan-first", "false"]
+        for extra in (["--ack-overlap", " "], ["--ack-no-pr-required", ""], ["--milestone-ack", " "],
+                      ["--mutate-live"], ["--ack-overlap", "moved", "on", "purpose"]):
+            with self.subTest(extra=extra):
+                command = self.template(self.refused(*whole, *extra))
+                self.refused(*command)
+        self.assertEqual(command[-2:], ["on", "purpose"])
+        self.refused(*self.template(self.refused(
+            "--kind", "carry-forward", "--repo", REPO, "--issue", "7", "--sha", SHA, "--branch", "b",
+            "--file", str(self.body), "--pass-comment", "1")))
+
+    def test_a_value_starting_with_a_dash_survives_the_template(self) -> None:
+        command = self.template(self.refused("--kind", "ae", "--repo", REPO, "--issue", "7", "--sha", SHA,
+                                             "--file", str(self.body), "--ack-overlap=-because"))
+        self.assertIn("--ack-overlap=-because", command)
+        self.passes(self.fill(command))
+
     def recorded(self, *argv: str) -> list[tuple[str, dict]]:
         """`(slug, data)` of every record a run through the real entry point writes."""
         written = []
@@ -231,9 +250,9 @@ class OneRefusal(Case):
 
     def test_the_next_prompt_notice_names_every_problem(self) -> None:
         (_, data), = self.recorded("--kind", "handoff", "--repo", REPO, "--ack-overlap", " ",
-                                   "--file", "/nonexistent.md", "--dry-run")
+                                   "--file", "/nonexistent.md", "--dry-run", "x" * 600)
         notice = surface_dry_run_failures._line(data)
-        for part in ("6 problems:", "--issue is required", "--sha is required", "--branch is required",
+        for part in ("7 problems:", "--issue is required", "--sha is required", "--branch is required",
                      "must declare --plan-first", "--ack-overlap requires", "--file must name"):
             self.assertIn(part, notice)
         self.assertNotIn("Run this first", notice)

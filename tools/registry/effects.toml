@@ -365,7 +365,7 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "preflight receipt (rule step 3); refresh_main's fetch is a cache (step 2)"
-  cite = ["tools/gh/l1_post.py:4338-4343", "tools/gh/l1_post.py:3153"]
+  cite = ["tools/gh/l1_post.py:4341-4346", "tools/gh/l1_post.py:3153"]
   [[tool.mode]]
   name = "post (every --kind)"
   match = []
@@ -396,16 +396,16 @@ the sweep half of ae-and-sweep once the AE has posted (the second post of a pair
   receipt_writer = true
   backstop = "tools/gh/l1_post.py"
   prefix = true
-  cite = ["tools/gh/l1_post.py:3447", "tools/gh/l1_post.py:4886", "tools/gh/l1_post.py:5022"]
+  cite = ["tools/gh/l1_post.py:3447", "tools/gh/l1_post.py:4889", "tools/gh/l1_post.py:5025"]
   validates = [
-    {class = "receipt", cite = "tools/gh/l1_post.py:4828-4830"},
+    {class = "receipt", cite = "tools/gh/l1_post.py:4831-4833"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:361-396"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:655-660"},
     {class = "args", cite = "tools/gh/l1_post.py:4134-4193"},
     {class = "body", cite = "tools/gh/l1_post.py:551-557"},
-    {class = "body", cite = "tools/gh/l1_post.py:4849-4879"},
-    {class = "body", cite = "tools/gh/l1_post.py:4941-5011"},
-    {class = "target-state", cite = "tools/gh/l1_post.py:4303-4335"},
+    {class = "body", cite = "tools/gh/l1_post.py:4852-4882"},
+    {class = "body", cite = "tools/gh/l1_post.py:4944-5014"},
+    {class = "target-state", cite = "tools/gh/l1_post.py:4306-4338"},
   ]
   provenance = {body = ["--file", "--ae-file", "--sweep-file"]}
 
