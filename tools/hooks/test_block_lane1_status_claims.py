@@ -6,6 +6,7 @@ surface (autoclose-keyword denial, Lane 2/3 worktree checks, etc.) —
 that's separately-scoped follow-up work. Run: python3
 tools/hooks/test_block_lane1_status_claims.py"""
 
+import os
 import sys
 import unittest.mock
 import tempfile
@@ -1727,6 +1728,54 @@ class TestF1608UnknownUserTilde(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "LANE"}
         with unittest.mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(m.lane3_task_without_marker(["mise", "run", task], gone), task)
+
+
+class TestBodyEditRefusalNamesL1Issue(unittest.TestCase):
+    """harmonic-forge#1917: the refusal of a raw body edit names the tool that
+    edits a body; every other refused transport keeps its text."""
+
+    PLAIN = (
+        "Blocked: raw GitHub issue posting bypasses the Lane 1 capability "
+        "wrappers. Use `mise run l1-post` for a protocol artifact or "
+        "`mise run lane-comment` for ordinary discussion (hrse#457). This "
+        "restriction is Lane-1-specific (harmonic-forge#190) — Lane 2/3 "
+        "sessions (`LANE=2`/`LANE=3`) may post their own results directly."
+    )
+
+    def _reason(self, command: str) -> str | None:
+        # A live BATCH grant on this machine appends its own note to any denial.
+        with unittest.mock.patch.dict(os.environ, {"LANE": "1"}), \
+                unittest.mock.patch.object(m, "_batch_note", lambda message, *_a, **_k: message):
+            out = m.decision(command, Path.cwd()).get("hookSpecificOutput")
+        if out is None:
+            return None
+        self.assertEqual(out["permissionDecision"], "deny", command)
+        return out["permissionDecisionReason"]
+
+    def test_a_refused_body_edit_names_l1_issue(self):
+        for command in (
+            "gh issue edit 1835 --repo o/r --body-file /tmp/x.md",
+            "gh issue edit 5 -b x",
+            "gh issue -R o/r edit 5 --body x",
+            "gh-as vitalharmony gh issue edit 5 --body x",
+            "gh issue edit 5 --body x --no-such-flag",  # the word-scan path
+        ):
+            with self.subTest(command):
+                self.assertIn(
+                    "`mise run l1-issue -- --repo <owner/repo> --issue <N> --body-file <path>`",
+                    self._reason(command) or "")
+
+    def test_a_refused_comment_create_or_api_call_keeps_its_text(self):
+        for command in (
+            "gh issue comment 5 --body edit",
+            "gh issue create --title edit --body x",
+            "gh api repos/o/r/issues/5/comments -f body=edit",
+        ):
+            with self.subTest(command):
+                self.assertEqual(self._reason(command), self.PLAIN)
+
+    def test_an_edit_without_a_body_stays_allowed(self):
+        self.assertIsNone(self._reason("gh issue edit 5 --title t"))
 
 
 if __name__ == "__main__":
