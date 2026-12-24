@@ -26,6 +26,7 @@ import item_list_cache  # noqa: E402
 import l1_post  # noqa: E402
 
 VH, REPO, ISSUE = "vitalharmony", "vitalharmony/harmonic-forge", 7
+BOARD = f"users/{VH}/projectsV2/3"
 URL = f"https://github.com/{REPO}/issues/{ISSUE}"
 
 #: name -> (GraphQL id, REST id, REST data type, {option name: option id})
@@ -79,6 +80,8 @@ class FakeBoard:
 
     def _rest(self, cmd):
         path = next(arg for arg in cmd if "/projectsV2/" in arg)
+        if path.split("?")[0] not in (f"{BOARD}/fields", f"{BOARD}/items", f"{BOARD}/items/99"):
+            raise AssertionError(f"wrong REST address: {path}")
         if "/fields?" in path:
             return _done([[{"id": rid, "node_id": gid, "name": name, "data_type": self.data_types[name],
                             **({"options": [{"id": oid, "name": {"raw": o, "html": o}}
@@ -87,11 +90,16 @@ class FakeBoard:
                            for name, (gid, rid, _type, options) in FIELDS.items()
                            if name not in self.unlisted]])
         if "POST" in cmd:
+            if cmd[cmd.index(path):] != [f"{BOARD}/items", "-f", "type=Issue", "-f", f"owner={VH}",
+                                         "-f", "repo=harmonic-forge", "-F", f"number={ISSUE}"]:
+                raise AssertionError(f"wrong add: {cmd}")
             if self.on_board:
                 return _done({"message": "Content already exists in this project", "status": "422"}, 1)
             self.on_board = True
             return _done({"id": 99, "node_id": "IT_7"})
         if "PATCH" in cmd:
+            if path != f"{BOARD}/items/99":
+                raise AssertionError(f"wrong REST address: {path}")
             body = json.loads(Path(_after(cmd, "--input")).read_text(encoding="utf-8"))
             self.bodies.append(body)
             for write in body["fields"]:
@@ -116,6 +124,8 @@ class FakeBoard:
 
     def _graphql(self, cmd):
         if cmd[1:3] == ["project", "view"]:
+            if cmd[3] != ("3" if _after(cmd, "--owner") == VH else "1"):
+                raise AssertionError(f"wrong board: {cmd}")
             return _done({"id": "PROJ"})
         if cmd[1:3] == ["project", "field-list"]:
             return _done({"fields": [{"id": gid, "name": name, "options": [
@@ -124,6 +134,8 @@ class FakeBoard:
         if cmd[1:3] == ["project", "item-add"]:
             return _done({"id": "IT_7"})
         if cmd[1:3] == ["project", "item-edit"]:
+            if (_after(cmd, "--project-id"), _after(cmd, "--id")) != ("PROJ", "IT_7"):
+                raise AssertionError(f"wrong item or project: {cmd}")
             name = next(n for n, spec in FIELDS.items() if spec[0] == _after(cmd, "--field-id"))
             self.values[name] = (float(_after(cmd, "--number")) if "--number" in cmd else next(
                 o for o, oid in FIELDS[name][3].items()
@@ -250,6 +262,13 @@ class Module(_Case):
         board_rest.values(run, item, [tier])
         board_rest.find_item(run, VH, "3", REPO, ISSUE)
         self.assertEqual(owners, [VH] * 5)
+
+    def test_a_write_answered_for_another_item_is_unavailable(self):
+        for payload in ({"id": 1}, {}, []):
+            run, _ = self.run_with(_done(payload))
+            with self.subTest(payload=payload), self.assertRaises(board_rest.RestUnavailable):
+                board_rest.set_field(run, board_rest.Item(VH, "3", 99, "IT_7"),
+                                     {"name": "Tier", "rest_id": 4}, "o_deep")
 
     def test_a_number_is_sent_as_a_number(self):
         board = FakeBoard()
@@ -443,6 +462,15 @@ class SetAndOrder(_Case):
             with self.subTest(label):
                 self.assertEqual(self.set(board), 0, self.err)
                 self.assertEqual(board.values, {"Tier": "deep", "Sequence": 1.5})
+
+    def test_a_sequence_the_rest_list_lacks_is_settled_by_graphql(self):
+        for argv, values in ((("set", "--issue", str(ISSUE), "--sequence", "1.5"), {"Sequence": 1.5}),
+                             (("order", "--issues", str(ISSUE)), {"Sequence": 100.0})):
+            board = FakeBoard()
+            board.unlisted = {"Sequence"}
+            with self.subTest(argv[0]):
+                self.assertEqual(self.main(board, *argv), 0, self.err)
+                self.assertEqual(board.values, values)
 
     def test_a_reread_that_disagrees_fails(self):
         board = FakeBoard(graphql=False)

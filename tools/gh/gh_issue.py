@@ -19,7 +19,6 @@ GitHub's GraphQL limiting is cost-based (query complexity/node count, not
 per-request), so halving the fetch count is a real, not cosmetic, saving.
 """
 
-import functools
 import json
 import argparse
 import functools
