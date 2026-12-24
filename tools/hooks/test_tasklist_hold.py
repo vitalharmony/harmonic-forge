@@ -1339,5 +1339,54 @@ class PayloadOnLag(Base):
         self.assertEqual(hold.stop_decide(payload)[0], "block")
 
 
+class CrashReachesTheCli(unittest.TestCase):
+    """harmonic-forge#1613: each registered PreToolUse command, run as the CLI
+    runs it, exits non-zero when a module it imports is broken, and carries the
+    `onFailure` that turns that into a refusal."""
+
+    PAYLOADS = {"TaskUpdate": {"taskId": "1", "status": "deleted"},
+                "TaskCreate": {"subject": "F1 — x", "description": "y"}}
+
+    def rows(self) -> list[tuple[str, str, dict]]:
+        """(file, matcher, handler) for every PreToolUse tasklist_hold handler."""
+        return [(path.name, block["matcher"], handler)
+                for path in (ROOT / ".claude" / "settings.json", ROOT / "tools" / "lane" / "lane_hooks.json")
+                for block in json.loads(path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+                for handler in block["hooks"] if "tasklist_hold.py" in handler["command"]]
+
+    def run_row(self, command: str, tool: str, broken: str | None) -> subprocess.CompletedProcess:
+        """`command` through `sh -c` against a scratch forge root whose `broken`
+        module does not import."""
+        with tempfile.TemporaryDirectory() as home:
+            hooks = Path(home) / "harmonic-forge" / "tools" / "hooks"
+            shutil.copytree(HOOKS, hooks, ignore=shutil.ignore_patterns("__pycache__", "test_*"))
+            for tool_dir in (ROOT / "tools").iterdir():
+                if tool_dir.is_dir() and tool_dir.name != "hooks":
+                    (hooks.parent / tool_dir.name).symlink_to(tool_dir)
+            if broken:
+                (hooks / broken).write_text("raise ImportError('broken')\n", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+            return subprocess.run(
+                ["sh", "-c", command.replace("@FORGE_ROOT@", "${HOME}/harmonic-forge")],
+                input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "session_id": SESSION,
+                                  "tool_input": self.PAYLOADS[tool]}),
+                capture_output=True, text=True, timeout=30, env=dict(env, HOME=home, LANE="1"))
+
+    def test_the_three_handlers_are_found(self):
+        self.assertEqual(sorted((name, matcher) for name, matcher, _h in self.rows()),
+                         [("lane_hooks.json", "TaskCreate"), ("lane_hooks.json", "TaskUpdate"),
+                          ("settings.json", "TaskUpdate")])
+
+    def test_a_broken_import_fails_the_command_and_the_handler_blocks_on_it(self):
+        for name, tool, handler in self.rows():
+            with self.subTest(file=name, tool=tool):
+                self.assertEqual(handler.get("onFailure"), "block")
+                self.assertEqual(self.run_row(handler["command"], tool, None).returncode, 0)
+                for module in ("tasklist_owed.py", "turn_question.py", "session_model.py"):
+                    done = self.run_row(handler["command"], tool, module)
+                    self.assertNotIn(done.returncode, (0, 2), f"{module}: {done.stderr}")
+                    self.assertIn("ImportError: broken", done.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

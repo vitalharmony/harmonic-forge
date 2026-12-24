@@ -28,6 +28,7 @@ them will not help.
 |---|---|
 | `python3` is missing from the hook shell's `PATH` | every keyed handler fails to start, on every tool |
 | A shared module on forge main is broken (`shell_parse.py` or `block_lane1_status_claims.py`, which other hooks import) | nearly every hook that imports it exits non-zero; `block_raw_board_scan.py` instead catches the ImportError and allows every call (see § Exceptions) |
+| `tasklist_hold.py` is missing, or a module it imports is broken (`tasklist_owed.py`, `turn_question.py` or `session_model.py`) | every TaskUpdate is refused, and in a lane session every TaskCreate too (harmonic-forge#1613) |
 | One hook crashes on a particular input | only calls of that shape are refused; `tools/hooks/test_hook_crash_contract.py` exists to catch this before merge |
 | A hook times out | the call is refused after the handler's `timeout`. A network-bound hook can time out on a GitHub stall: `block_missing_preclose_inspection.py` makes 7 s `gh` reads plus a 12 s fetch under a 25 s timeout, so a stall refuses a close or merge (the safe direction; retry once GitHub answers) |
 
@@ -78,23 +79,34 @@ allows the call instead of refusing it, key or no key. Four groups:
 
 - The handlers registered as `f=...; [ -f "$f" ] && python3 "$f" || true`.
   The `|| true` turns a crash into exit 0; a timeout or invalid JSON still
-  refuses.
+  refuses. The nine below keep it, each for the reason given.
 - Five unguarded hooks with an internal catch-all around the whole decision:
   `precheck_gate.py`, `guard_gh_rest_budget.py`, `model_tier_gate.py`,
   `block_unchecked_push.py` and `mypy_cwd_trap.py` (its catch-all is in
   `main`, around `decision`).
-- Six guarded hooks that also catch everything internally, so removing the
-  `|| true` alone would not make their crash reach the CLI:
-  `block_blind_repeat.py:15`, `require_ci_plan.py:199`,
-  `gate_feedback_memory_write.py:223`, `afk_defer.py:82`,
-  `enforce_belt_arming.py:739` and `worktree_busy_guard.py:77`.
-
+- Guarded hooks that also catch everything inside `main`: `precheck_lint.py`,
+  `worktree_busy_guard.py`, `block_blind_repeat.py`, `require_ci_plan.py`,
+  `gate_feedback_memory_write.py`, `afk_defer.py` and `enforce_belt_arming.py`.
+  Without the guard, a crash in the decision would still allow the call. For the
+  last four, a broken module-level import would then refuse it.
 - One hook that swallows a broken import: `block_raw_board_scan.py:46-50`
   catches an ImportError of `shell_parse` and sets `command_segments` to
   None, and `:65` then allows every call.
 
-harmonic-forge#1613 owns all four groups: each one either lets its failure
-reach the CLI or documents why it fails open.
+The PreToolUse hooks that keep the guard (harmonic-forge#1613; the test
+`test_only_the_documented_hooks_hide_a_crash_behind_the_guard` pins this list):
+
+| Hook | Handlers | Why it keeps the guard |
+|---|---|---|
+| `precheck_lint.py` | 2 | Fails open by design: a lint fault never blocks a call |
+| `worktree_busy_guard.py` | 2 | Fails open by design: only its deny path may block |
+| `block_blind_repeat.py` | 2 | Fails open by design: any fault allows |
+| `require_ci_plan.py` | 2 | Fails open by design. Only the guard allows the call when `shell_parse` or `ci_plan` is broken |
+| `gate_feedback_memory_write.py` | 2 | Fails open by design: a crash must not block an unrelated write. Only the guard covers a broken `memory_lint` or `capture_failure` |
+| `afk_defer.py` | 1 | Fails open by design: `batch_auth` still asks. Only the guard covers a broken `afk_toggle` |
+| `enforce_belt_arming.py` | 2 | Fails open by design: a broken guard must not wedge a lane. Only the guard covers a broken `shell_parse` |
+| `auto_ae_toggle.py` | 2 | Its own guard already denies on an error, and it imports only the standard library at load |
+| `deny_retired_belt_sweep.py` | 2 | A backstop for a flag that no longer exists. It imports only the standard library and has no catch-all, so an odd payload crashes and is allowed |
 
 Separate from crashes: two hooks allow a command they cannot tokenize, by
 design. `block_stale_script_execution.py:219-222` (a `command_segments`

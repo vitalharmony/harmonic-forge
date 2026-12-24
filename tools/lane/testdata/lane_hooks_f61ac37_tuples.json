@@ -211,13 +211,13 @@
     [
       "PreToolUse",
       "TaskCreate",
-      "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "python3 \"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"",
       10
     ],
     [
       "PreToolUse",
       "TaskUpdate",
-      "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "python3 \"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"",
       10
     ],
     [

@@ -216,7 +216,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"@FORGE_ROOT@/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/tasklist_hold.py\"",
             "timeout": 10,
             "onFailure": "block"
           }
@@ -227,7 +227,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"@FORGE_ROOT@/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/tasklist_hold.py\"",
             "timeout": 10,
             "onFailure": "block"
           }

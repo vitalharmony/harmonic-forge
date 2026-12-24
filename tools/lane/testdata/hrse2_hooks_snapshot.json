@@ -178,7 +178,7 @@
     {
       "event": "PreToolUse",
       "matcher": "TaskUpdate",
-      "command": "f=\"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/tasklist_hold.py\"",
       "timeout": 10
     },
     {
