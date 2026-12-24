@@ -47,6 +47,15 @@ def repo_from_checkout(cwd: str | Path | None) -> str | None:
     return repo_for_path_or_none(cwd or Path.cwd())
 
 
+def _slot_file_token(config_dir: str) -> str:
+    """The slot's own file token, or '' when it has none that can be read."""
+    try:
+        from manifest_identity import _hosts_file_token  # noqa: PLC0415
+        return _hosts_file_token(Path(config_dir))
+    except Exception:  # noqa: BLE001 -- the read then fails, and the gate refuses
+        return ""
+
+
 def run_gh(args, *, repo: str | None, cwd: str | None = None,
            timeout: int = 7, gh_bin: str | None = None) -> subprocess.CompletedProcess:
     """Run `gh` for a hook, as the repo's slot, retrying a transient failure once.
@@ -76,6 +85,12 @@ def run_gh(args, *, repo: str | None, cwd: str | None = None,
               f"{repo} was skipped, so its gate is NOT enforcing "
               f"(create the slot with: gh-as --init <account>)", file=sys.stderr)
         return subprocess.CompletedProcess(argv, 1, stdout="", stderr="identity slot missing")
+    if gh_bin and env is not None and "GH_TOKEN" not in env:
+        # harmonic-forge#2123: the shim supplies an account slot's token, and this call
+        # skips the shim. `env` is `slot_env`'s own copy, never `os.environ`.
+        token = _slot_file_token(env["GH_CONFIG_DIR"])
+        if token:
+            env["GH_TOKEN"] = token
     result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
                             cwd=cwd, env=env)
     stderr = (result.stderr or "").lower()
