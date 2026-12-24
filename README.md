@@ -95,7 +95,7 @@ runs on, the file that wires it and the rules it enforces is in the
   cache, and a closing-keyword guard. `--repo` is mandatory with no default,
   because a default once caused a mis-post.
 - **`tools/transaction-log/`** — a project-agnostic renderer that derives the
-  transaction-log view from git when it is read (a SessionStart hook and a
+  transaction-log view from git when it is read (the
   `mise run transaction-log` task), so a session can see what other sessions
   did since a boundary. Nothing is committed (harmonic-forge#883).
 - **`tools/lane/`** — the `lane1`/`lane2`/`lane3` launchers that put a session in

@@ -2270,8 +2270,8 @@ id = "R-0347"
 file = "rules/universal-claude.md"
 anchor = "last-call-refetch-before-ending-a-turn"
 statement = "The last tool call before ending a turn re-fetches every in-flight thread; only an open HITL question stops a batch, and 'blocked on another lane' must cite the comment id."
-text_sha = "7a994b55747f8178"
-hooks = [{ script = "tools/hooks/require_last_call_refetch.py", events = ["Stop"], wired_in = "user settings" }]
+text_sha = "e7a1a6e483c4a625"
+hooks = []
 
 [[rule]]
 id = "R-0348"

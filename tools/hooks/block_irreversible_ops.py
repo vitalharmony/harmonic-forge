@@ -62,14 +62,11 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_parse import strict_segments, strip_invocation_prefix  # noqa: E402
-
-ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _allow() -> None:
@@ -83,16 +80,6 @@ def _ask(reason: str) -> None:
         "permissionDecisionReason": reason,
     }}))
     sys.exit(0)
-
-
-def _strip_invocation_prefix(tokens: list[str]) -> list[str]:
-    """Drop `env` and leading VAR=value assignments before the program."""
-    index = 0
-    while index < len(tokens) and (
-        tokens[index] == "env" or ENV_ASSIGNMENT.match(tokens[index])
-    ):
-        index += 1
-    return tokens[index:]
 
 
 def _program(tokens: list[str]) -> str:

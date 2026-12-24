@@ -44,8 +44,8 @@ derivable from code or Git.
 <!-- R-0347 -->
 - The last tool call before ending a turn re-fetches the newest comment on
   every in-flight thread. Only an open HITL question stops a batch; "blocked on
-  another lane" must cite the comment id that establishes it. Enforced by
-  `tools/hooks/require_last_call_refetch.py` (Stop).
+  another lane" must cite the comment id that establishes it. No hook
+  enforces this.
 <!-- /R-0347 -->
 <!-- R-0348 -->
 - No `LANE` means no lane work. A lane trigger, a routing question, a status

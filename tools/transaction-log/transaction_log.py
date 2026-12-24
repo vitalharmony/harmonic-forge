@@ -22,7 +22,7 @@ branches that write it collide (README.md has the full history of why).
                                  Patch bumps never move the boundary; no such
                                  tag raises `ValueError`.
 
-Usable as a library (a SessionStart hook imports it by path) and as a CLI
+Usable as a library (`render`) and as a CLI
 (a project's `mise run transaction-log` task shells out to it).
 """
 
