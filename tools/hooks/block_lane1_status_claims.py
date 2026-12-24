@@ -1834,8 +1834,17 @@ def decision(command: object, cwd: Path) -> dict:
             continue
     else:
         return {}
-    # harmonic-forge#1917: the call is already refused; this only picks a sentence.
-    body_edit = next((w for w in segment if w in ("comment", "create", "edit", "api")), "") == "edit"
+    # harmonic-forge#1917: the call is already refused; this only picks a sentence,
+    # from the same parse (or word-scan fallback) that refused it.
+    seg = gh_segment.gh_segment(segment, by_command_word=True)
+    try:
+        path = gh_argv.parse(list(seg.argv)).path if seg.kind == gh_segment.GH else None
+    except ValueError:
+        path = None
+    if path is None:
+        words = command_repo(segment, effective_cwd, True)[0]
+        path = tuple(words[1:3]) if words[:1] == ["gh"] else ()
+    body_edit = path == ("issue", "edit")
     return denial(
             "Blocked: raw GitHub issue posting bypasses the Lane 1 capability "
             "wrappers. Use `mise run l1-post` for a protocol artifact or "
