@@ -233,6 +233,19 @@ class RealBinaryCallsCarryTheSlotsOwnToken(unittest.TestCase):
         self._write("token", b"slots\n")
         self.assertNotIn("GH_TOKEN", self._env_used())
 
+    def test_a_lane_slot_keeps_the_token_slot_env_chose(self) -> None:
+        slot = mi.slot_dir("vitalharmony-lane1")
+        slot.mkdir()
+        self.addCleanup(slot.rmdir)
+        with mock.patch.dict(os.environ, {"LANE": "1"}):
+            env = self._env_used(repo=REGISTERED, gh_bin="/usr/bin/gh")
+            self.assertEqual(env["GH_TOKEN"], mi.LANE_SLOT_MISSING_TOKEN)
+            (slot / "token").write_text("lanes", encoding="utf-8")
+            self.addCleanup((slot / "token").unlink)
+            env = self._env_used(repo=REGISTERED, gh_bin="/usr/bin/gh")
+        self.assertEqual(env["GH_TOKEN"], "lanes")
+        self.assertEqual(env["GH_CONFIG_DIR"], str(slot))
+
     def test_a_repo_with_no_slot_is_unchanged(self) -> None:
         for repo in ("someone/else", None):
             with self.subTest(repo=repo):
