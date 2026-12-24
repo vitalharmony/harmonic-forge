@@ -145,6 +145,18 @@ def dry_run_command(argv: list[str]) -> str:
     return f"python3 {Path(__file__).resolve()} {shlex.join(rest)}"
 
 
+def _file_text(path: Path) -> str | None:
+    """The body file's text, or None with its fault printed."""
+    if not path.exists():
+        print(f"[POST-COMMENT] File not found: {path}", file=sys.stderr)
+        return None
+    try:
+        return path.read_text()
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"[POST-COMMENT] Cannot read {path}: {exc}", file=sys.stderr)
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Post a GitHub issue comment with a mandatory self-check")
     parser.add_argument("--repo", required=True, help="Target repo, e.g. vitalharmony/hrse (no default — must be explicit)")
@@ -157,31 +169,40 @@ def main() -> int:
                              "receipt the real post needs (harmonic-forge#1905)")
     args = parser.parse_args()
     _caller_path.resolve_args(args, 'file')  # harmonic-forge#1117 AC2
-    _caller_path.refuse_repo_override(parser, 'post-comment')
+    # harmonic-forge#1452 AC3: a fault the later checks do not depend on is
+    # printed and they still run, so one run names every fault.
+    content = _file_text(args.file) if args.file is not None else args.body
     # harmonic-forge#266, moved here from the wrapper by harmonic-forge#1117
     # (operator ruling): a body passed as a shell argument is corrupted by
     # backticks, printf specifiers and dropped apostrophes, so the mise task
     # refuses it. Direct callers keep --body for short literal bodies.
-    if args.body is not None and os.environ.get("MISE_TASK_NAME") == "post-comment":
-        parser.error("--body is refused through `mise run post-comment`; write the body "
-                     "to a file and pass --file (harmonic-forge#266)")
-    apply_project_identity(args.repo)  # harmonic-forge#804
-    refuse_amendment_route(args.repo, args.issue)  # harmonic-forge#1426
+    body_refused = args.body is not None and os.environ.get("MISE_TASK_NAME") == MISE_TASK
+    if body_refused:
+        print("[POST-COMMENT] --body is refused through `mise run post-comment`; write the body "
+              "to a file and pass --file (harmonic-forge#266)", file=sys.stderr)
+    try:
+        _caller_path.refuse_repo_override(parser, 'post-comment')
+        apply_project_identity(args.repo)  # harmonic-forge#804
+        refuse_amendment_route(args.repo, args.issue)  # harmonic-forge#1426
+    except SystemExit as exc:
+        if not body_refused:
+            raise
+        if isinstance(exc.code, str):
+            print(exc.code, file=sys.stderr)
+    if body_refused:
+        return 2  # a usage error, whatever else was refused
+    if content is None:
+        return 1
 
     tmp_path: Path | None = None
     if args.file:
-        if not args.file.exists():
-            print(f"[POST-COMMENT] File not found: {args.file}", file=sys.stderr)
-            return 1
         body_file = args.file
-        source_content = args.file.read_text()
     else:
         tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False)
         tmp.write(args.body)
         tmp.close()
         tmp_path = Path(tmp.name)
         body_file = tmp_path
-        source_content = args.body
 
     try:
         argv = gate_argv()
@@ -194,7 +215,7 @@ def main() -> int:
         if refusal:
             print(f"[POST-COMMENT] REFUSED: {refusal}", file=sys.stderr)
             return 1
-        return post_comment(args.repo, args.issue, body_file, source_content)
+        return post_comment(args.repo, args.issue, body_file, content)
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)

@@ -231,7 +231,7 @@ class Masker:
                 klass if isinstance(klass, str) and klass in self.classes else ("-" if klass is None else MASK))
 
 
-OUTCOMES = {"precheck", "allowed-receipt", "allowed-override", "refused", "guarded-elsewhere",
+OUTCOMES = {"precheck", "rewritten-precheck", "allowed-receipt", "allowed-override", "refused", "guarded-elsewhere",
             "error", "ran-ok", "ran-failed", "refused-backstop", "prompt", "budget-shadow",
             # harmonic-forge#1293: the provenance step's rows. It records and never
             # denies (R1): a finding is a `would-refuse`, and the call proceeded.

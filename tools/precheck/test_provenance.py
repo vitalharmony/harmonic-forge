@@ -176,6 +176,34 @@ class Case(unittest.TestCase):
         return [(r["outcome"], r["reason"]) for r in self.rows()]
 
 
+class RewrittenCall(Case):
+    """harmonic-forge#1452 (Q45): a call whose input a hook replaced ran another
+    command, so neither command text is credited."""
+
+    def ran(self, hook: dict | None, **top) -> bool:
+        command = "python3 tools/gh/post_comment.py --issue 5"
+        tuid = self.t.use("Bash", {"command": command})
+        if hook is not None:
+            self.t._append({"type": "attachment", "timestamp": self.t._ts(), "attachment": {
+                "type": "hook_success", "hookName": "PreToolUse:Bash", "hookEvent": "PreToolUse",
+                "toolUseID": tuid, "exitCode": 0, "stderr": "", "content": "",
+                "stdout": json.dumps({"hookSpecificOutput": hook, **top}) + "\n"}})
+        self.t.result(tuid, "dry run clean")
+        return P._ran_ok(command, P.build_index(SESSION, str(self.t.path), None, None), None, None)
+
+    def test_a_rewritten_call_is_not_credited(self) -> None:
+        self.assertFalse(self.ran({"hookEventName": "PreToolUse",
+                                   "updatedInput": {"command": "python3 x --dry-run"}}))
+
+    def test_a_call_no_hook_rewrote_is_credited(self) -> None:
+        self.assertTrue(self.ran(None))
+        self.assertTrue(self.ran({"hookEventName": "PreToolUse", "additionalContext": "a note"}))
+
+    def test_the_word_elsewhere_in_a_hooks_reply_is_no_rewrite(self) -> None:
+        note = {"hookEventName": "PreToolUse", "additionalContext": "a note"}
+        self.assertTrue(self.ran(note, diagnostic={"updatedInput": False}))
+
+
 # --------------------------------------------------------------------------
 # Kill checks 1, 2, 3, 12, 18: the value check and what counts as evidence.
 

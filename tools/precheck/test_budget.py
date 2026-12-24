@@ -128,6 +128,18 @@ class Runs(StoreCase):
         self.assertTrue(all(not complete for _, complete in items[:-1]))
 
 
+class RewrittenPrecheck(StoreCase):
+    """harmonic-forge#1452: a rewrite is a skipped precheck, so it ends no run."""
+
+    def test_a_failed_rewrite_leaves_the_run_open(self) -> None:
+        loop = [row("refused"), row("rewritten-precheck"), row("ran-failed")]
+        self.assertEqual(budget.runs(loop * 2 + [row("refused")])["runs"][A], [3])
+
+    def test_a_clean_rewrite_ends_the_run(self) -> None:
+        found = budget.runs([row("refused"), row("rewritten-precheck"), row("ran-ok"), row("refused")])
+        self.assertEqual(found["runs"][A], [1, 1])
+
+
 class ShadowCheck(StoreCase):
     # TC4 (AC4)
     def test_the_third_refusal_writes_one_shadow_row_and_the_fourth_none(self) -> None:
@@ -591,7 +603,9 @@ class HookStdout(GateCase):
 
     def run_hook(self, check: str) -> str:
         env = {**os.environ, "PRECHECK_GATE_DIR": str(self.root / "store"), "HF_CALLER_CWD": ""}
-        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": FORCE_CMD},
+        # Redirected, so the hook refuses it rather than running its precheck
+        # (harmonic-forge#1452).
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": FORCE_CMD + " 2>&1"},
                               "session_id": SESSION, "cwd": str(self.repo)})
         proc = subprocess.run([sys.executable, "-c", HOOK_RUNNER, str(FORGE), check, str(self.root / "force")],
                               input=payload, capture_output=True, text=True, env=env, timeout=60, check=False)

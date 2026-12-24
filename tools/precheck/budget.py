@@ -73,6 +73,8 @@ NO_SESSION = "no-session"
 NO_SESSION_DIGEST = decision_row.digest(NO_SESSION)
 
 REFUSED = frozenset({"refused", "refused-backstop"})
+# `rewritten-precheck` (harmonic-forge#1452) is in neither set: the session skipped
+# its precheck again, so it ends no run. A clean one ends it through `ran-ok`.
 PASSING = frozenset({"precheck", "allowed-receipt", "allowed-override", "ran-ok"})
 SHADOW = "budget-shadow"
 PROMPT = "prompt"

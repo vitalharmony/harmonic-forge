@@ -430,7 +430,7 @@ class CheckForm(GateCase):
         (obj,) = objects
         self.assertEqual(set(obj), self.KEYS)
         self.assertEqual((obj["tool"], obj["mode"], obj["class"], obj["run"], obj["decision"]),
-                         (KILL, MODE, "shared-state", "real", "refused"))
+                         (KILL, MODE, "shared-state", "real", "rewritten-precheck"))
         self.assertEqual((obj["session"], obj["receipt"]), (SESSION, False))
         self.assertRegex(obj["fingerprint"], r"^[0-9a-f]{64}$")
         self.assertTrue(obj["precheck_command"].endswith("run --issue 1 --validate"), obj["precheck_command"])
@@ -452,17 +452,26 @@ class CheckForm(GateCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.rows(), [])
 
+    def hook_decide(self, command: str) -> "str | gate.Rewrite | None":
+        """The decision the hook asks for (harmonic-forge#1452)."""
+        return gate.decide({"tool_name": "Bash", "tool_input": {"command": command},
+                            "session_id": SESSION, "cwd": str(self.repo)}, rewrite=True)
+
     def assert_agrees(self, command: str, receipted: bool) -> None:
         _code, objects = self.check(command)
         real = [o for o in objects if o.get("run") == "real"]
         self.assertEqual(len(real), 1, objects)
-        reason = self.decide(command)
+        reason = self.hook_decide(command)
         if receipted:
             self.assertEqual(real[0]["decision"], "allowed-receipt")
             self.assertIsNone(reason)
         else:
-            self.assertEqual(real[0]["decision"], "refused")
+            rewritten = isinstance(reason, gate.Rewrite)
+            self.assertEqual(real[0]["decision"], "rewritten-precheck" if rewritten else "refused")
             self.assertIsNotNone(reason)
+            if rewritten:
+                self.assertEqual(real[0]["precheck_command"], reason.command)
+                reason = reason.note
             rid = reason.split("Refusal id: ")[1][:12]
             self.assertEqual(gate.read_refusal(rid)["fp"], real[0]["fingerprint"])
 
@@ -526,7 +535,7 @@ class CheckForm(GateCase):
                 code, objects = self.check(command)
                 self.assertEqual(code, 0)
                 reason = self.decide(command)
-                refused = [o for o in objects if o["decision"] == "refused"]
+                refused = [o for o in objects if o["decision"] in ("refused", "rewritten-precheck")]
                 if reason is None:
                     self.assertEqual(([o["decision"] for o in objects], refused), (["ungated"], []))
                     continue
@@ -1066,6 +1075,180 @@ class ShellParseFdCandidates(unittest.TestCase):
 
     def test_the_field_defaults_to_empty(self) -> None:
         self.assertEqual(shell_parse.SimpleCommand(["a"], [], None, None).fd_candidates, ())
+
+
+class RewriteToPrecheck(GateCase):
+    """harmonic-forge#1452: one plain receipt-less real call runs as its precheck."""
+
+    L1 = ("python3 tools/gh/l1_post.py --repo vitalharmony/harmonic-forge --issue 7 --kind handoff "
+          "--sha HEAD --branch b --file f.md")
+
+    def hook(self, command: str, session: str = SESSION, **extra) -> dict | None:
+        """The hook's own printed output for one Bash call."""
+        sys.path.insert(0, str(FORGE / "tools" / "hooks"))
+        import precheck_gate  # noqa: PLC0415
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command, **extra},
+                              "session_id": session, "cwd": str(self.repo), "tool_use_id": "tu-1"})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload.encode()))):
+            self.assertEqual(precheck_gate.main(), 0)
+        return json.loads(out.getvalue())["hookSpecificOutput"] if out.getvalue() else None
+
+    def assert_refused(self, command: str, **kwargs) -> None:
+        got = self.hook(command, **kwargs)
+        self.assertIsNotNone(got, command)
+        self.assertEqual(got.get("permissionDecision"), "deny", command)
+        self.assertNotIn("updatedInput", got)
+        logged = [row["outcome"] for row in self.rows() if row["outcome"] != "budget-shadow"]
+        self.assertEqual(logged[-1], "refused")
+
+    def test_a_receiptless_call_runs_as_its_precheck_and_says_so(self) -> None:
+        # AC1: no permission decision, the other input fields kept, the note.
+        got = self.hook(FORCE_CMD, description="d", timeout=5000)
+        self.assertEqual(got["updatedInput"], {"command": PRECHECK, "description": "d", "timeout": 5000})
+        self.assertNotIn("permissionDecision", got)
+        note = got["additionalContext"]
+        for part in ("only the PRECHECK is run", "did NOT run", "nothing was posted", f"  {FORCE_CMD}\n"):
+            self.assertIn(part, note)
+        rid = note.split("Refusal id: ")[1][:12]
+        self.assertIn(f"FORCE F1291 gate {rid}: <reason>", note)
+        self.assertEqual(gate.read_refusal(rid)["session"], SESSION)
+
+    def test_every_mode_rewrites_to_its_precheck_and_never_the_real_form(self) -> None:
+        # AC2: classified again from the text the hook prints.
+        for command in (FORCE_CMD, self.L1,
+                        "mise run kill-check -- run --repo vitalharmony/harmonic-forge --issue 1291 "
+                        "--checks checks.json",
+                        "python3 tools/gh/check_lane3_ready.py --issue 5 --mark-active",
+                        "mise run lane3-begin -- --issue 5",
+                        "python3 tools/gh/repo_hygiene.py --prune-worktrees",
+                        "python3 tools/gh/post_comment.py --repo o/r --issue 1 --file 'a b.md'",
+                        f"python3 tools/lane/lane1_rebase.py {self.repo} 1291 main",
+                        "tools/lane/lanes-claude --session x"):
+            with self.subTest(command=command):
+                text = self.hook(command)["updatedInput"]["command"]
+                self.assertNotEqual(text, command)
+                (call,), _others, ok = gate._calls_in(text)
+                self.assertTrue(ok)
+                self.assertFalse(R.classify(call.tool, call.argv)[1], text)
+                self.assertNotIn("--mark-active", text)
+
+    def test_every_precheck_mode_in_the_registry_is_covered(self) -> None:
+        # AC2, from the registry's own examples, so a new mode cannot be missed.
+        refused, rewritten = [], []
+        for tool in R.registry()["tools"]:
+            for mode in R.precheck_tool(tool["path"])["modes"] if R.precheck_tool(tool["path"]) else ():
+                if not mode.get("precheck_form"):
+                    continue
+                program = tool["path"] if not tool["path"].endswith(".py") else f"python3 {tool['path']}"
+                argv = mode["examples"]["match"][0]
+                command = f"{program} {shlex.join(argv)}"
+                with self.subTest(command=command):
+                    (call,), _others, _ok = gate._calls_in(command)
+                    text = gate.rewrite_for(command, call, mode)
+                    if not mode["receipt_writer"]:
+                        self.assertIsNone(text)
+                        refused.append(mode["name"])
+                        continue
+                    (again,), _others, ok = gate._calls_in(text)
+                    self.assertTrue(ok)
+                    self.assertFalse(R.classify(again.tool, again.argv)[1], text)
+                    rewritten.append(mode["name"])
+        self.assertEqual(refused, ["record --operator-ruling"])
+        self.assertGreaterEqual(len(rewritten), 8)
+
+    def test_a_mode_whose_precheck_writes_no_receipt_is_refused(self) -> None:
+        # Q46: only a FORCE line releases it, so a rewrite would repeat forever.
+        self.assert_refused("python3 tools/gh/sticky_receipt.py record --operator-ruling --repo o/r "
+                            "--issue 5 --through 9 --verdict PATCH --comment-url u")
+
+    def test_a_mise_named_by_path_is_refused(self) -> None:
+        tail = "mise run kill-check -- run --repo vitalharmony/harmonic-forge --issue 1291 --checks checks.json"
+        self.assertIn("updatedInput", self.hook(tail))
+        for program in ("/usr/bin/", "./"):
+            with self.subTest(program=program):
+                self.assert_refused(program + tail)
+
+    def test_a_fault_logging_the_rewrite_refuses(self) -> None:
+        real = gate.log
+
+        def log(outcome, **kwargs):
+            if outcome == "rewritten-precheck":
+                raise RuntimeError("boom")
+            return real(outcome, **kwargs)
+        with mock.patch.object(gate, "log", side_effect=log):
+            self.assert_refused(FORCE_CMD)
+
+    def test_the_rewritten_command_is_allowed_once_as_the_precheck(self) -> None:
+        text = self.hook(FORCE_CMD)["updatedInput"]["command"]
+        self.assertIsNone(self.hook(text))
+        self.assertEqual([r["outcome"] for r in self.rows()], ["rewritten-precheck", "precheck"])
+
+    def test_a_clean_precheck_releases_the_original_call(self) -> None:
+        self.hook(FORCE_CMD)
+        self.record(KILL, shlex.split(PRECHECK)[2:])
+        self.assertIsNone(self.hook(FORCE_CMD))
+        self.assertEqual(self.rows()[-1]["outcome"], "allowed-receipt")
+
+    def test_the_rewrite_is_its_own_outcome_and_the_run_joins_it(self) -> None:
+        # AC4
+        import budget  # noqa: PLC0415
+        import gate_report  # noqa: PLC0415
+        import record_precheck_outcome  # noqa: PLC0415
+        self.hook(FORCE_CMD)
+        (row,) = self.rows()
+        self.assertEqual((row["outcome"], row["tool"], row["mode"]), ("rewritten-precheck", KILL, MODE))
+        self.assertTrue(row["fp"] and row["tuid"])
+        self.assertEqual(gate_report._outcome(row), "rewritten-precheck")
+        self.assertNotIn("rewritten-precheck", budget.PASSING | budget.REFUSED)
+        record_precheck_outcome.record({"tool_name": "Bash", "hook_event_name": "PostToolUse",
+                                        "tool_use_id": "tu-1", "session_id": SESSION})
+        self.assertEqual((self.rows()[-1]["outcome"], self.rows()[-1]["tuid"]), ("ran-ok", row["tuid"]))
+
+    def test_anything_but_one_plain_call_is_refused(self) -> None:
+        # AC5
+        for command in (f"cd {self.repo} && {FORCE_CMD}", f"{FORCE_CMD} && echo x", f"{FORCE_CMD}; echo x",
+                        f"{FORCE_CMD} &", f"{FORCE_CMD};", f"{FORCE_CMD} | cat", f"{FORCE_CMD} > log",
+                        f"{FORCE_CMD} 2>&1", f"{FORCE_CMD}\necho x", f"({FORCE_CMD})",
+                        f"bash -c {shlex.quote(FORCE_CMD)}", f"timeout 60 {FORCE_CMD}", f"env X=1 {FORCE_CMD}",
+                        f"X=1 {FORCE_CMD}", f"{FORCE_CMD} && {FORCE_CMD}",
+                        FORCE_CMD.replace("python3 ", "python3 -I ")):
+            with self.subTest(command=command):
+                self.assert_refused(command)
+
+    def test_a_second_mise_task_is_refused(self) -> None:
+        # AC5: `:::` is plain text to bash, and starts a second task for mise.
+        call = "mise run kill-check run --repo o/r --issue 1 --checks c.json"
+        self.assertIn("updatedInput", self.hook(call))
+        self.assert_refused(f"{call} ::: lane3-end")
+
+    def test_a_word_bash_would_expand_is_refused(self) -> None:
+        # AC5: the text must be literal, or the rewrite would quote what bash expands.
+        for tail in (" --base $X", ' --base "$X"', " --base $(id)", " --base `id`", " --base ~/x",
+                     " --base *.py", " --base {a,b}", " --base a\\ b"):
+            with self.subTest(tail=tail):
+                self.assert_refused(FORCE_CMD + tail)
+
+    def test_a_fault_while_rewriting_refuses_and_never_allows(self) -> None:
+        for name in ("rewrite_for", "rewrite_note", "_plain_call"):
+            with self.subTest(name=name), mock.patch.object(gate, name, side_effect=RuntimeError("boom")):
+                self.assert_refused(FORCE_CMD)
+
+    def test_a_rewrite_that_is_not_this_calls_precheck_is_refused(self) -> None:
+        # AC2: whatever the builder returns is classified again.
+        for text in (FORCE_CMD, "python3 tools/gh/repo_hygiene.py --prune-worktrees --dry-run", "echo hi",
+                     PRECHECK + " && " + FORCE_CMD):
+            with self.subTest(text=text), mock.patch.object(gate, "precheck_command", return_value=text):
+                self.assert_refused(FORCE_CMD)
+
+    def test_a_sessionless_call_is_refused(self) -> None:
+        self.assert_refused(FORCE_CMD, session="")
+
+    def test_only_the_hook_asks_for_a_rewrite(self) -> None:
+        self.assertIn("precheck gate (harmonic-forge#1291)", gate.refuses(FORCE_CMD, "/tmp", frozenset()))
+        self.assertIsInstance(self.decide(FORCE_CMD), str)
+
 
 if __name__ == "__main__":
     unittest.main()

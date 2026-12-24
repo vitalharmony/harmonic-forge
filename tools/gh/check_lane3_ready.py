@@ -64,8 +64,12 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(args, text=True, capture_output=True, check=False)
 
 
-def fail(message: str) -> None:
+def report(message: str) -> None:
     print(f"[check-lane3-ready] {message}", file=sys.stderr)
+
+
+def fail(message: str) -> None:
+    report(message)
     raise SystemExit(1)
 
 
@@ -433,6 +437,53 @@ def _no_carry_message(comments: list[dict], authority: dict, name: str, authorit
             "at this commit")
 
 
+def _sweep_fault(sweep: dict | None) -> str | None:
+    """Why the newest sweep cannot back a gate, or None."""
+    if sweep is None:
+        return "no gate-readiness sweep"
+    if parse_write_tier(sweep.get("body", "")) is None:
+        return f"sweep ({sweep['html_url']}) {NO_TIER_MESSAGE}"
+    if not verify_body_sha256(sweep):
+        # harmonic-forge#861: the sweep's text names the cases and the tier the
+        # gate runs at, so an edited sweep refuses at every tier, not only where
+        # it is itself the authority (tier R).
+        return (
+            f"sweep ({sweep['html_url']}) body does not match its recorded body-sha256 -- it "
+            "may have been edited since posting; a gate cannot start on an "
+            "unverifiable sweep"
+        )
+    # harmonic-forge#1728: `latest_by_kind` selects permissively; admitting
+    # the selected sweep reads `grants` (THE RULE).
+    if not _watch().grants(sweep, "l1", "sweep"):
+        return (
+            f"the newest sweep candidate ({sweep['html_url']}) is not a verified Lane 1 sweep "
+            "(its own footer is missing, does not verify, names another kind, or GitHub "
+            "shows it edited) -- post a fresh sweep"
+        )
+    return None
+
+
+def _ae_authority(comments: list[dict], ae: dict, head_sha: str) -> tuple[dict | None, str]:
+    """`resolve_gate_authority`'s answer for the AE alone, whatever the sweep says."""
+    if not _watch().grants(ae, "l1", "ae"):
+        return None, (
+            f"the newest AE candidate ({ae['html_url']}) is not a verified Lane 1 AE (its own "
+            "footer is missing, does not verify, names another kind, or GitHub shows it "
+            f"edited) -- post a fresh AE at {head_sha}"
+        )
+    ae_sha = _own_sha(ae)
+    if ae_sha is None:
+        return None, f"AE comment ({ae['html_url']}) has no parseable sha= marker"
+    if same_sha(ae_sha, head_sha):
+        if (rework := _round_artifact_after(comments, ae)) is not None:
+            return None, _rework_message(ae, rework)
+        return ae, f"authorized for {head_sha} by {ae['html_url']}"
+    carry = carry_forward(comments, ae, head_sha)
+    if carry is None:
+        return None, _no_carry_message(comments, ae, "AE", ae_sha, head_sha)
+    return carry, f"authorized for {head_sha} by {carry['html_url']}"
+
+
 def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | None, str]:
     """Does an AE or tier-R sweep authorize executing `head_sha`? `(authority,
     message)` -- `authority` is None exactly when `message` is a refusal
@@ -449,55 +500,26 @@ def resolve_gate_authority(comments: list[dict], head_sha: str) -> tuple[dict | 
     and the tier-R branch, so a tampered tier-R sweep is caught here exactly
     as `verify_body_sha256` already caught it inline in `main` before this
     was factored out.
+
+    A refusal names the sweep's fault and the AE's fault together
+    (harmonic-forge#1452 AC3): a sweep must postdate its AE, so repairing the
+    sweep first and only then learning of the AE costs a second sweep.
     """
     sweep = latest_by_kind(comments, "sweep")
-    if sweep is None:
-        return None, "no gate-readiness sweep"
-    tier = parse_write_tier(sweep.get("body", ""))
-    if tier is None:
-        return None, f"sweep ({sweep['html_url']}) {NO_TIER_MESSAGE}"
-    if not verify_body_sha256(sweep):
-        # harmonic-forge#861: the sweep's text names the cases and the tier the
-        # gate runs at, so an edited sweep refuses at every tier, not only where
-        # it is itself the authority (tier R).
-        return None, (
-            f"sweep ({sweep['html_url']}) body does not match its recorded body-sha256 -- it "
-            "may have been edited since posting; a gate cannot start on an "
-            "unverifiable sweep"
-        )
-    # harmonic-forge#1728: `latest_by_kind` selects permissively; admitting
-    # the selected sweep reads `grants` (THE RULE).
-    if not _watch().grants(sweep, "l1", "sweep"):
-        return None, (
-            f"the newest sweep candidate ({sweep['html_url']}) is not a verified Lane 1 sweep "
-            "(its own footer is missing, does not verify, names another kind, or GitHub "
-            "shows it edited) -- post a fresh sweep"
-        )
-
     ae = latest_by_kind(comments, "ae")
-    if ae is not None and not _watch().grants(ae, "l1", "ae"):
-        return None, (
-            f"the newest AE candidate ({ae['html_url']}) is not a verified Lane 1 AE (its own "
-            "footer is missing, does not verify, names another kind, or GitHub shows it "
-            f"edited) -- post a fresh AE at {head_sha}"
-        )
+    faults = [fault] if (fault := _sweep_fault(sweep)) else []
     if ae is not None:
-        if sweep["id"] <= ae["id"]:
-            return None, f"no gate-readiness sweep posted after the most recent AE ({ae['html_url']})"
-        ae_sha = _own_sha(ae)
-        if ae_sha is None:
-            return None, f"AE comment ({ae['html_url']}) has no parseable sha= marker"
-        if same_sha(ae_sha, head_sha):
-            if (rework := _round_artifact_after(comments, ae)) is not None:
-                return None, _rework_message(ae, rework)
-            return ae, f"authorized for {head_sha} by {ae['html_url']}"
-        carry = carry_forward(comments, ae, head_sha)
-        if carry is None:
-            return None, _no_carry_message(comments, ae, "AE", ae_sha, head_sha)
-        return carry, f"authorized for {head_sha} by {carry['html_url']}"
-
-    if tier != "R":
-        return None, f"no AE comment and its sweep declares tier {tier} -- an AE is required above tier R"
+        authority, message = _ae_authority(comments, ae, head_sha)
+        if sweep is not None and sweep["id"] <= ae["id"]:
+            faults.append(f"no gate-readiness sweep posted after the most recent AE ({ae['html_url']})")
+        if authority is None:
+            faults.append(message)
+        return (None, "; also: ".join(faults)) if faults else (authority, message)
+    tier = parse_write_tier(sweep.get("body", "")) if sweep is not None else None
+    if tier not in (None, "R"):
+        faults.append(f"no AE comment and its sweep declares tier {tier} -- an AE is required above tier R")
+    if faults:
+        return None, "; also: ".join(faults)
 
     sweep_sha = _own_sha(sweep)
     if sweep_sha is None:
@@ -546,17 +568,45 @@ def prod_run_refusal(comments: list[dict], authority: dict, issue: int,
     if declaration is None:
         return (f"AE ({ae['html_url']}) declares no production run -- post the AE with "
                 f"`l1-post --prod-run {_prod_run.describe(wanted)}` at {head_sha}")
+    faults = []  # harmonic-forge#1452 AC3: three comparisons on one declaration
     if declaration["issue"] != issue:
-        return (f"AE ({ae['html_url']}) declares a production run for issue "
-                f"{declaration['issue']}, not {issue}")
+        faults.append(f"AE ({ae['html_url']}) declares a production run for issue "
+                      f"{declaration['issue']}, not {issue}")
     if declaration["sha"] != head_sha:
-        return (f"AE ({ae['html_url']}) declares a production run at {declaration['sha']}, "
-                f"but HEAD is {head_sha} -- a production run is never carried to a new SHA")
+        faults.append(f"AE ({ae['html_url']}) declares a production run at {declaration['sha']}, "
+                      f"but HEAD is {head_sha} -- a production run is never carried to a new SHA")
     declared_action = _prod_run.action_of(declaration)
     if declared_action != wanted:
-        return (f"AE ({ae['html_url']}) authorizes {_prod_run.describe(declared_action)}, "
-                f"not {_prod_run.describe(wanted)}")
-    return None
+        faults.append(f"AE ({ae['html_url']}) authorizes {_prod_run.describe(declared_action)}, "
+                      f"not {_prod_run.describe(wanted)}")
+    return "; also: ".join(faults) or None
+
+
+def _tier_fault(sweep: dict | None, required: str | None, head_sha: str) -> str | None:
+    """Why the sweep's declared tier is not `required`, or None."""
+    tier = parse_write_tier(sweep.get("body", "")) if sweep else None
+    if required is None or tier == required:
+        return None
+    # harmonic-forge#878: an authorization at a different tier is not an
+    # authorization at this one -- a Tier W AE never licenses a production run.
+    if tier is None:
+        # The AE may already be sound: say what the sweep owes, not a fresh AE.
+        return (f"tier {required} is required -- the fresh sweep must declare it, "
+                f"under an AE that authorizes {head_sha}")
+    return (f"sweep ({sweep['html_url']}) declares tier {tier}, but tier {required} is required "
+            f"-- post an AE and sweep at tier {required} naming {head_sha}")
+
+
+def _wanted_run_fault(comments: list[dict], issue: int, head_sha: str, wanted: dict) -> str | None:
+    """What a call with no authority still owes the production run it wants, or
+    None when the newest AE authorizes this head and declares that run."""
+    ae = latest_by_kind(comments, "ae")
+    reason = (prod_run_refusal(comments, ae, issue, head_sha, wanted)
+              if ae is not None and _watch().grants(ae, "l1", "ae") else None)
+    if reason is None and ae is not None and _ae_authority(comments, ae, head_sha)[0] is not None:
+        return None
+    return reason or (f"a production run is wanted, so a fresh AE must carry "
+                      f"`--prod-run {_prod_run.describe(wanted)}` at {head_sha}")
 
 
 def tier_w_availability() -> str | None:
@@ -707,11 +757,19 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    refused = False
+    # harmonic-forge#1452 AC3: the precheck form prints an argument fault and
+    # checks on; it exits 1 below, before the ready line and the receipt.
+    required_tier = args.require_tier or ("P" if args.require_prod_run is not None else None)
     if args.require_prod_run is not None and args.require_tier not in (None, "P"):
-        # harmonic-forge#1640: a usage error, so it exits before --mark-active
-        # clears a live marker (clear_marker's docstring, harmonic-forge#1117).
-        fail(f"--require-prod-run requires tier P; --require-tier {args.require_tier} "
-             "cannot authorize a production run (R-0377)")
+        message = (f"--require-prod-run requires tier P; --require-tier {args.require_tier} "
+                   "cannot authorize a production run (R-0377)")
+        if args.mark_active:
+            # harmonic-forge#1640: a usage error, so it exits before --mark-active
+            # clears a live marker (clear_marker's docstring, harmonic-forge#1117).
+            fail(message)
+        report(message)
+        refused, required_tier = True, None  # which tier was meant is unknown
     if args.mark_active:
         # harmonic-forge#792: a stale marker never survives a refusal, this one included.
         clear_marker()
@@ -728,7 +786,10 @@ def main(argv: list[str] | None = None) -> None:
         try:
             wanted = _prod_run.parse_spec(args.require_prod_run)
         except ValueError as exc:
-            fail(f"--require-prod-run: {exc}")
+            if args.mark_active:
+                fail(f"--require-prod-run: {exc}")
+            report(f"--require-prod-run: {exc}")
+            refused = True
 
     repo = current_repo()
     apply_project_identity(repo)  # harmonic-forge#804
@@ -740,36 +801,34 @@ def main(argv: list[str] | None = None) -> None:
     head_sha = current_head_sha()
 
     authority, message = resolve_gate_authority(comments, head_sha)
+    sweep = latest_by_kind(comments, "sweep")
+    tier_fault = _tier_fault(sweep, required_tier, head_sha)
     if authority is None:
-        fail(f"{repo}#{issue}: {message} -- before starting a Lane 3 gate")
+        faults = [message, tier_fault,
+                  _wanted_run_fault(comments, issue, head_sha, wanted) if wanted is not None else None]
+        fail(f"{repo}#{issue}: {'; also: '.join(f for f in faults if f)} -- before starting a Lane 3 gate")
 
     # resolve_gate_authority admitted above, so this sweep already grants.
-    sweep = latest_by_kind(comments, "sweep")
     tier = parse_write_tier(sweep.get("body", "")) if sweep else None
-    if args.require_tier is not None and tier != args.require_tier:
-        # harmonic-forge#878: an authorization at a different tier is not an
-        # authorization at this one -- a Tier W AE never licenses a production run.
-        fail(
-            f"{repo}#{issue}: sweep ({sweep['html_url']}) declares tier {tier}, "
-            f"but tier {args.require_tier} is required -- post an AE and sweep at "
-            f"tier {args.require_tier} naming {head_sha}"
-        )
+    faults: list[str] = []  # harmonic-forge#1452 AC3: one refusal names them all
+    if tier_fault and args.require_tier is not None:
+        faults.append(tier_fault)
     prod_run = None
     if wanted is not None:
         reason = prod_run_refusal(comments, authority, issue, head_sha, wanted)
         if reason is not None:
-            fail(f"{repo}#{issue}: {reason}")
+            faults.append(reason)
         prod_run = _prod_run.declared(authority.get("body", ""))
-        if args.require_tier is None and tier != "P":
-            # harmonic-forge#1640: --require-prod-run implies tier P, so Lane 3's
-            # own readiness run agrees with the runner's before a grant is spent.
-            # After prod_run_refusal, so a sweep authority still reads "not the
-            # newest AE" first.
-            fail(
-                f"{repo}#{issue}: sweep ({sweep['html_url']}) declares tier {tier}, "
-                f"but tier P is required -- post an AE and sweep at "
-                f"tier P naming {head_sha}"
-            )
+    if tier_fault and args.require_tier is None:
+        # harmonic-forge#1640: --require-prod-run implies tier P, so Lane 3's
+        # own readiness run agrees with the runner's before a grant is spent.
+        # After prod_run_refusal, so a sweep authority still reads "not the
+        # newest AE" first.
+        faults.append(tier_fault)
+    if faults:
+        fail(f"{repo}#{issue}: " + "; also: ".join(faults))
+    if refused:
+        raise SystemExit(1)
     if args.mark_active:
         mark_active()
     # harmonic-forge#1291 (sticky-wicket PATCH c): a passed readiness run without

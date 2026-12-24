@@ -64,14 +64,23 @@ def git_value(*args: str) -> str:
     return result.stdout.decode().strip()
 
 
-def identity(repo_arg: str, issue: int, base: str, head: str) -> tuple[str, str, dict]:
-    """(repo, head sha, change identity) -- harmonic-forge#1077: the receipt
-    is keyed by change identity, never patch-id."""
+def own_repo(repo_arg: str) -> str:
+    """The registered repo, refusing one that is not this checkout's."""
     repo = preclose.registered_repo(repo_arg)
     actual = preclose.origin_repo()
     if actual != preclose.normalize_repo(repo):
         raise SystemExit(f"kill-check: --repo {repo} does not match this checkout's origin {actual}")
-    sha = git_value("rev-parse", "--verify", f"{head}^{{commit}}")
+    return repo
+
+
+def head_commit(head: str) -> str:
+    return git_value("rev-parse", "--verify", f"{head}^{{commit}}")
+
+
+def identity(repo_arg: str, issue: int, base: str, head: str) -> tuple[str, str, dict]:
+    """(repo, head sha, change identity) -- harmonic-forge#1077: the receipt
+    is keyed by change identity, never patch-id."""
+    repo, sha = own_repo(repo_arg), head_commit(head)
     return repo, sha, preclose.local_change_identity(base, sha)
 
 
@@ -119,35 +128,71 @@ def write_receipt(repo: str, issue: int, payload: dict) -> Path:
     return path
 
 
-def checked_inputs(path_arg: str) -> list[dict]:
+def refuse_all(problems: list[str]) -> None:
+    """One refusal naming every problem (harmonic-forge#1452 AC3); a single
+    problem keeps its own one-line text."""
+    if len(problems) == 1:
+        raise SystemExit(f"kill-check: {problems[0]}")
+    if problems:
+        raise SystemExit(f"kill-check: {len(problems)} problems:\n" + "\n".join(
+            f"{number}. {problem}" for number, problem in enumerate(problems, 1)))
+
+
+def _checked_entry(number: int, entry: object) -> tuple[dict | None, Path | None, list[str]]:
+    """(the check or None, its patch when that is readable, every problem)."""
+    if not isinstance(entry, dict):
+        return None, None, [f"check {number} must be an object"]
+    problems: list[str] = []
+    ac, mechanism, patch_arg, test = (entry.get(key) for key in
+                                      ("ac", "mechanism", "patch", "test"))
+    if not all(isinstance(value, str) and value.strip()
+               for value in (ac, mechanism, patch_arg)):
+        problems.append(f"check {number} needs non-empty ac, mechanism, patch")
+    if not isinstance(test, list) or not test or not all(
+            isinstance(token, str) and token for token in test):
+        problems.append(f"check {number} needs a non-empty argv string list")
+    patch, patch_text = None, ""
+    if isinstance(patch_arg, str) and patch_arg.strip():
+        try:
+            patch = Path(patch_arg).resolve()
+            patch_text = patch.read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:  # ValueError: not UTF-8, or a NUL in the path
+            problems.append(f"cannot read patch {patch or patch_arg!r}: {exc}")
+            patch = None
+    if problems:
+        return None, patch, problems
+    return {"ac": ac, "mechanism": mechanism, "patch_path": str(patch),
+            "patch_text": patch_text,
+            "patch_sha256": hashlib.sha256(patch_text.encode()).hexdigest(),
+            "test": test}, patch, []
+
+
+def read_checks(path_arg: str) -> tuple[list[dict], list[tuple[int, Path]], list[str]]:
+    """(every sound check, every readable patch with its check's number, every
+    problem in the file)."""
     path = Path(path_arg).resolve()
     try:
         entries = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise SystemExit(f"kill-check: cannot read checks {path}: {exc}") from exc
+        return [], [], [f"cannot read checks {path}: {exc}"]
     if not isinstance(entries, list) or not entries:
-        raise SystemExit("kill-check: --checks must be a non-empty JSON list")
+        return [], [], ["--checks must be a non-empty JSON list"]
     checks: list[dict] = []
+    patches: list[tuple[int, Path]] = []
+    problems: list[str] = []
     for number, entry in enumerate(entries, 1):
-        if not isinstance(entry, dict):
-            raise SystemExit(f"kill-check: check {number} must be an object")
-        ac, mechanism, patch_arg, test = (entry.get(key) for key in
-                                          ("ac", "mechanism", "patch", "test"))
-        if not all(isinstance(value, str) and value.strip()
-                   for value in (ac, mechanism, patch_arg)):
-            raise SystemExit(f"kill-check: check {number} needs non-empty ac, mechanism, patch")
-        if not isinstance(test, list) or not test or not all(
-                isinstance(token, str) and token for token in test):
-            raise SystemExit(f"kill-check: check {number} needs a non-empty argv string list")
-        patch = Path(patch_arg).resolve()
-        try:
-            patch_text = patch.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise SystemExit(f"kill-check: cannot read patch {patch}: {exc}") from exc
-        checks.append({"ac": ac, "mechanism": mechanism, "patch_path": str(patch),
-                       "patch_text": patch_text,
-                       "patch_sha256": hashlib.sha256(patch_text.encode()).hexdigest(),
-                       "test": test})
+        check, patch, found = _checked_entry(number, entry)
+        problems += found
+        if check is not None:
+            checks.append(check)
+        if patch is not None:
+            patches.append((number, patch))
+    return checks, patches, problems
+
+
+def checked_inputs(path_arg: str) -> list[dict]:
+    checks, _patches, problems = read_checks(path_arg)
+    refuse_all(problems)
     return checks
 
 
@@ -305,24 +350,46 @@ def one_check(check: dict, *, sha: str, origin: str, repo: str,
 TOOL_PATH = "tools/gh/kill_check.py"
 
 
-def validate(args: argparse.Namespace) -> int:
-    """harmonic-forge#1215 AC2: the read-only preflight of `run`. Checks the
-    checks file's schema and that every patch applies at `--head`, using a
-    throwaway index; runs no test and writes nothing to the repo."""
-    import _preflight  # noqa: PLC0415
-    repo, sha, _change = identity(args.repo, args.issue, args.base, args.head)
-    checks = checked_inputs(args.checks)
-    if args.timeout <= 0:
-        raise SystemExit("kill-check: --timeout must be positive")
+def _unapplied(sha: str, patches: list[tuple[int, Path]]) -> list[str]:
+    """Every patch that does not apply at `sha`, tried in a throwaway index."""
+    problems = []
     with tempfile.TemporaryDirectory(prefix="kill-check-validate-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
         subprocess.run(["git", "read-tree", sha], check=True, capture_output=True, env=env)
-        for number, check in enumerate(checks, 1):
-            done = subprocess.run(["git", "apply", "--check", "--cached", check["patch_path"]],
+        for number, patch in patches:
+            done = subprocess.run(["git", "apply", "--check", "--cached", str(patch)],
                                   capture_output=True, text=True, env=env)
             if done.returncode != 0:
-                raise SystemExit(f"kill-check: check {number}'s patch does not apply at "
-                                 f"{sha[:12]}: {done.stderr.strip()}")
+                problems.append(f"check {number}'s patch does not apply at "
+                                f"{sha[:12]}: {done.stderr.strip()}")
+    return problems
+
+
+def validate(args: argparse.Namespace) -> int:
+    """harmonic-forge#1215 AC2: the read-only preflight of `run`. Checks the
+    checks file's schema and that every patch applies at `--head`, using a
+    throwaway index; runs no test and writes nothing to the repo. One run names
+    every problem it can check (harmonic-forge#1452 AC3): only the patches need
+    the head, only --base reads both refs, and neither reads --repo."""
+    import _preflight  # noqa: PLC0415
+    problems: list[str] = []
+    sha = ""
+    try:
+        own_repo(args.repo)
+    except SystemExit as exc:
+        problems.append(str(exc).removeprefix("kill-check: "))
+    try:
+        sha = head_commit(args.head)
+        preclose.local_change_identity(args.base, sha)
+    except SystemExit as exc:
+        problems.append(str(exc).removeprefix("kill-check: "))
+    checks, patches, found = read_checks(args.checks)
+    problems += found
+    if args.timeout <= 0:
+        problems.append("--timeout must be positive")
+    if sha:
+        problems += _unapplied(sha, patches)
+    refuse_all(problems)
     _preflight.record(TOOL_PATH, sys.argv[1:])
     print(f"kill-check --validate: {len(checks)} check(s) valid at {sha[:12]}; "
           f"`run` with the same arguments is unlocked")

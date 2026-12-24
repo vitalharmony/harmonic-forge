@@ -26,7 +26,7 @@ from pathlib import Path
 
 EXIT_LINE = re.compile(r"^Exit code (-?\d+)$")
 #: The gate's per-call decisions a post-run row may join to.
-GATE_OUTCOMES = ("precheck", "allowed-receipt", "allowed-override", "refused",
+GATE_OUTCOMES = ("precheck", "rewritten-precheck", "allowed-receipt", "allowed-override", "refused",
                  "guarded-elsewhere", "error")
 
 
