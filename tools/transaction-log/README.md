@@ -8,23 +8,15 @@ The view is derived from git each time it is read (harmonic-forge#883).
 
 A session-bound agent starting fresh has no memory of what other sessions
 committed recently unless it re-derives it from `git log`, which is easy
-to skip. The view hands it that summary at session start without a query.
+to skip. The view hands it that summary in one command.
 
 ## How it is delivered
 
-- **Session start (optional, per repo):** `tools/hooks/transaction_log_context.py`
-  is a SessionStart hook. It emits the view as
-  `hookSpecificOutput.additionalContext`, capped at 40 entries / 6000
-  characters by default, and exits 0 with no output on any failure, so it
-  never blocks a session.
-- **On demand:** a project's `mise run transaction-log [--all] [--out <path>]`
-  task calls `transaction_log.py`. `--all` drops the caps; `--out` writes a
-  file (for example, a scratch file for release-notes synthesis).
+On demand only: a project's `mise run transaction-log [--all] [--out <path>]`
+task calls `transaction_log.py`. `--all` drops the caps; `--out` writes a
+file (for example, a scratch file for release-notes synthesis).
 
-A repo adds the task to its own `mise.toml`, with its own boundary. The hook
-is optional: harmonic-forge does not register it (harmonic-forge#1777), and a
-consuming repo registers it in its own `.claude/settings.json` only if it wants
-the log injected at SessionStart.
+A repo adds the task to its own `mise.toml`, with its own boundary.
 
 ## The renderer
 
