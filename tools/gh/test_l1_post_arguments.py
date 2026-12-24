@@ -11,9 +11,13 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 
 import _dry_run_failures as drf  # noqa: E402
 import l1_post  # noqa: E402
+import manifest  # noqa: E402
+import surface_dry_run_failures  # noqa: E402
 
 REPO = "vitalharmony/harmonic-forge"
 SHA = "a" * 40
@@ -50,6 +54,7 @@ class Case(unittest.TestCase):
         with mock.patch.object(sys, "argv", ["l1_post.py", *argv]), \
                 mock.patch.object(subprocess, "run", side_effect=never), \
                 mock.patch.object(subprocess, "Popen", side_effect=never), \
+                mock.patch.object(manifest, "raw_entries", side_effect=never), \
                 mock.patch.object(l1_post, "resolve_repo", side_effect=never), \
                 mock.patch.object(l1_post, "apply_project_identity", side_effect=never), \
                 self.assertRaises(SystemExit) as caught:
@@ -149,6 +154,87 @@ class OneRefusal(Case):
         self.assertIn("3 problems:", refusal)
         self.assertIn("--prod-run: ", refusal)
         self.assertIn("--milestone-ack is valid only", refusal)
+        self.assertIn("reserved", refusal)
+        self.assertIn("(--milestone-ack)", refusal)
+
+    def test_a_missing_kind_is_named_with_the_other_three(self) -> None:
+        refusal = self.refused("--repo", REPO, "--dry-run")
+        self.assertIn("4 problems:", refusal)
+        for flag in ("--kind is required: one of handoff,", "--issue is required", "--sha is required",
+                     "--branch is required"):
+            self.assertIn(flag, refusal)
+        self.assertIn("handoff|ready-for-l3|", self.template(refusal)[1])
+
+    def test_an_unreadable_body_is_one_problem_beside_the_others(self) -> None:
+        latin = self.body.with_name("latin.md")
+        latin.write_bytes(b"caf\xe9\n")
+        for body, reason in ((str(latin), "can't decode byte 0xe9"), ("# A body, not a path " * 40, "too long")):
+            with self.subTest(reason=reason):
+                refusal = self.refused("--kind", "handoff", "--repo", REPO, "--file", body, "--dry-run")
+                self.assertIn("5 problems:", refusal)
+                self.assertIn("cannot read body file: ", refusal)
+                self.assertIn(reason, refusal)
+                self.assertLess(len(refusal), 2000)
+                self.assertIn("<path to the body file>", self.template(refusal))
+
+    def test_the_template_keeps_every_flag_the_call_gave(self) -> None:
+        cases = {
+            "handoff": ["--plan-first", "true", "--mutates-live", "--cross-repo", "--milestone-ack", "why",
+                        "--ack-overlap", "why not"],
+            "ae": ["--spec-comment", "55", "--prod-run", "count-label=Foo", "--ack-no-pr-required", "why"],
+            "rework": ["--rework-kind", "correction", "--amendment", "design"],
+        }
+        for kind, given in cases.items():
+            with self.subTest(kind=kind):
+                command = self.template(self.refused("--kind", kind, "--repo", REPO, "--issue", "7", "--sha", SHA,
+                                                     "--file", str(self.body), *given))
+                self.assertEqual(sorted(command), sorted([
+                    "--kind", kind, "--repo", REPO, "--issue", "7", "--sha", SHA, "--branch", "<branch>",
+                    "--file", str(self.body), *given, "--dry-run"]))
+                self.passes(self.fill(command))
+
+    def test_the_template_drops_a_flag_the_kind_refuses_and_asks_again_for_a_bad_value(self) -> None:
+        command = self.template(self.refused(
+            "--kind", "rework", "--repo", REPO, "--issue", "7", "--sha", SHA, "--branch", "b",
+            "--rework-kind", "rebase", "--file", "/nonexistent.md", "--spec-comment", "5", "--gate-result", "6",
+            "--ack-overlap", " "))
+        self.assertNotIn("--spec-comment", command)
+        self.assertNotIn("--gate-result", command)
+        self.assertEqual(command[command.index("--ack-overlap") + 1], "<reason>")
+        self.assertEqual(command[command.index("--file") + 1], "<path to the body file>")
+
+    def recorded(self, *argv: str) -> list[tuple[str, dict]]:
+        """`(slug, data)` of every record a run through the real entry point writes."""
+        written = []
+        with mock.patch.object(sys, "argv", ["l1_post.py", *argv]), \
+                mock.patch.object(drf, "_write", side_effect=lambda slug, data, sid: written.append((slug, data))), \
+                mock.patch.object(l1_post, "resolve_repo", side_effect=PastArguments), \
+                self.assertRaises(SystemExit):
+            drf.run(l1_post.main, lambda value: value)
+        return written
+
+    def test_a_real_posts_usage_error_is_recorded_as_unparsed(self) -> None:
+        whole = ["--kind", "ae", "--repo", REPO, "--issue", "7", "--sha", SHA, "--branch", "b",
+                 "--file", str(self.body)]
+        cases = {"--dryrun": [*whole, "--dryrun"], "--branch": [*whole[:8], *whole[10:]], "--kind": whole[2:]}
+        for named, argv in cases.items():
+            with self.subTest(named=named):
+                (slug, data), = self.recorded(*argv)
+                self.assertEqual(slug, drf.UNPARSED)
+                self.assertIn(named, data["text"])
+
+    def test_a_real_posts_other_refusal_is_not_recorded(self) -> None:
+        self.assertEqual(self.recorded("--kind", "ae", "--repo", REPO, "--issue", "7", "--sha", SHA,
+                                       "--branch", "b"), [])
+
+    def test_the_next_prompt_notice_names_every_problem(self) -> None:
+        (_, data), = self.recorded("--kind", "handoff", "--repo", REPO, "--ack-overlap", " ",
+                                   "--file", "/nonexistent.md", "--dry-run")
+        notice = surface_dry_run_failures._line(data)
+        for part in ("6 problems:", "--issue is required", "--sha is required", "--branch is required",
+                     "must declare --plan-first", "--ack-overlap requires", "--file must name"):
+            self.assertIn(part, notice)
+        self.assertNotIn("Run this first", notice)
 
     def test_a_dry_run_with_no_issue_is_recorded_under_none(self) -> None:
         """Accepted (the handoff, step 5): the session is shown `<repo>#None`."""

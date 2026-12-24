@@ -295,10 +295,12 @@ class ThroughL1PostMain(Base):
 
     def test_a_refusal_after_resolution_records_once(self) -> None:
         result = self.l1_post("--issue", "7", "--kind", "handoff", "--sha", "HEAD", "--branch", "x",
-                              "--file", "/nonexistent.md", "--plan-first", "false", "--dry-run")
+                              "--file", __file__, "--plan-first", "false", "--dry-run")
         self.assertEqual(result.returncode, 1, result.stderr)
         (_, data), = drf.pending(SID)
         self.assertEqual((data["repo"], data["kind"]), (REPO, "handoff"))
+        # The stage it names: apply_project_identity, after resolve_repo (harmonic-forge#1773).
+        self.assertIn("identity: lane 1 has no token", data["text"])
 
 
 class RealStoreGuard(unittest.TestCase):

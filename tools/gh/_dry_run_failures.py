@@ -4,13 +4,15 @@ pass-1 sticky-wicket verdict, issuecomment-7147532424, and the design amendment,
 issuecomment-7147756741).
 
 Identity comes from l1_post, never from argv: `main()` hands its parsed
-Namespace to `bind()` on the `parse_args()` line, and `resolve_repo` /
+Namespace to `bind()` right after parsing, and `resolve_repo` /
 `resolve_sha` write the resolved values back onto it. `run(main, resolve_repo)`
 wraps the entry point; on a non-zero exit of a parsed `--dry-run` it records one
 entry keyed by `(repo, issue, kind)`, the repo always passed through
 `resolve_repo` (idempotent, and its own failure leaves the given value and the
 original exit untouched). An exit before parsing (argparse, exit 2) has no
-Namespace, so it records one `unparsed` entry with the stderr tail, dry run or
+Namespace, and l1_post binds none for a real post whose required flags are
+missing or whose flags are unknown (harmonic-forge#1773), so each records one
+`unparsed` entry with its text, dry run or
 not: nothing was posted, so surfacing it is harmless. Every non-zero exit is
 recorded with its code, `WAIT_EXIT` (3) included, shown as a wait.
 
@@ -39,6 +41,9 @@ WAIT_EXIT = 3  # _carry_forward.WAIT_EXIT: a wait for CI, not a refusal
 NO_SESSION = "no-session"  # gate_receipt.NO_SESSION
 UNPARSED = "unparsed"
 _TAIL_BYTES = 2048
+#: harmonic-forge#1773: what l1_post prints between a refusal's problems and the
+#: command that repairs them.
+COMMAND_LEAD = "\nRun this first, with a value for each <...>:"
 
 _bound = None
 _started: int | None = None
@@ -235,6 +240,10 @@ def run(main, resolve_repo=None) -> None:
 
 
 def _safe_record(text: str, resolve_repo, code: int = 1) -> None:
+    if COMMAND_LEAD in text:
+        # The notice shows about 600 characters: every problem's start, and not
+        # the command, which would push the problems out (harmonic-forge#1773).
+        text = "\n".join(line[:72] for line in text.split(COMMAND_LEAD)[0].splitlines())
     try:
         args = _bound
         if args is None:
