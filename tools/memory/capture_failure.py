@@ -293,9 +293,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--work-discarded", default=None,
                         help="What had to be thrown away, if anything.")
     parser.add_argument("--path", default=None,
-                        help="Log path. Defaults per lane: Lane 3 writes to "
-                             f"{TESTPLAN_ROOT}/{LOG_NAME}, every other lane to "
-                             f"{MEMORY_STORE}/{LOG_NAME}.")
+                        help="Log path. Defaults per lane; the command prints the path "
+                             "it wrote.")
     return parser
 
 

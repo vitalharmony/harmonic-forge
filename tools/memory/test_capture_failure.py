@@ -717,6 +717,16 @@ class TestWhereItWrites(unittest.TestCase):
         self.assert_written("1", self.projects / "operator-memory")
         self.assert_written("3", self.projects / "testplan")
 
+    def test_help_works_with_a_percent_sign_in_the_projects_root(self):
+        root = self.home / "50% work"
+        (root / "operator-memory").mkdir(parents=True)
+        self.declare(f'projects_root = "{root}"\n')
+        self.assert_written("1", root / "operator-memory")
+        done = subprocess.run([sys.executable, m.__file__, "--help"], text=True, check=False,
+                              env={"PATH": os.environ["PATH"], "HOME": str(self.home)},
+                              capture_output=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_no_settings_file_uses_the_state_folder(self):
         self.assert_written("1", self.fallback)
         self.assert_written("3", self.fallback / "lane3")
