@@ -100,6 +100,12 @@ class ManifestCoverage(unittest.TestCase):
             self.assertTrue(deny_check.denied(path), path)
             self.assertTrue(self.glob_hit(path), f"{path} has no glob")
 
+    def test_the_approval_proof_is_denied(self):
+        """harmonic-forge#2132: the mod that says whether a person sent a prompt."""
+        path = "tools/approval/mod/hooks/register.ts"
+        self.assertTrue(any(pattern.search(path) for pattern, _why in deny_check.HIGH_BLAST_PATTERNS))
+        self.assertTrue(self.glob_hit(path))
+
     def test_ordinary_tooling_is_not_denied(self):
         # tools/gh/gh_issue.py and tools/telemetry/emit.py left this list in
         # harmonic-forge#1319: one records the filing route, the other locates,

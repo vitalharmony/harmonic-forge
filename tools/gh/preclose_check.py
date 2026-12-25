@@ -122,6 +122,8 @@ HIGH_BLAST_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(^|/)tools/runner/"), "unattended runner — decides what is proposed for merge"),
     # harmonic-forge#1319: the semantic router decides each issue's path and Tier
     # floor, so a change to it is lane machinery whatever its label says.
+    # harmonic-forge#2132: the mod that says whether a person sent a prompt.
+    (re.compile(r"(^|/)tools/approval/"), "approval proof — decides which prompts count as a person's"),
     (re.compile(r"(^|/)tools/routing/"), "semantic router — decides each issue's path and floor"),
     (re.compile(r"(^|/)tools/gh/_route_snapshot\.py$"), "semantic router — the handoff route snapshot"),
     (re.compile(r"(^|/)tools/gh/gh_issue\.py$"), "semantic router — evaluates and records the filing route"),

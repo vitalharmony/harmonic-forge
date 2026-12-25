@@ -7,7 +7,8 @@
  * Each prompt gets a file of its own in the session's folder: two prompts sent close together
  * overlap, and one shared file would let the second overwrite the first's proof.
  * It grants nothing and drops nothing: a sender this does not know gets no proof, and a failure
- * here logs one debug line and lets the prompt through without one.
+ * here logs one debug line and lets the prompt through without one. A failed write can leave part
+ * of the text, so what it left is removed before the prompt passes.
  */
 import type { Register } from 'claude-code'
 
@@ -20,9 +21,16 @@ export const register: Register = on => {
     let proof = ''
     try {
       const home = await $.env.get('HOME')
+      if (!home) throw new Error('HOME is not set')
       const id = await $.session.id()
-      proof = `${home}/.cache/harmonic-forge/person_prompt/${id}/${crypto.randomUUID()}`
-      await $.fs.write(proof, e.text)
+      const path = `${home}/.cache/harmonic-forge/person_prompt/${id}/${crypto.randomUUID()}`
+      try {
+        await $.fs.write(path, e.text)
+      } catch (error) {
+        await $.fs.remove(path).catch(() => {})
+        throw error
+      }
+      proof = path
     } catch (error) {
       $.ui.log(`no person proof: ${(error as Error).message}`, { to: 'debug' })
     }

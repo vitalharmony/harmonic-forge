@@ -551,7 +551,7 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "tools/approval/mod/hooks/register.ts"
-text = "proof = `${home}/.cache/harmonic-forge/person_prompt/${id}/${crypto.randomUUID()}`"
+text = "const path = `${home}/.cache/harmonic-forge/person_prompt/${id}/${crypto.randomUUID()}`"
 count = 1
 
 [[finding]]

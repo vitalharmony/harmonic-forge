@@ -17,7 +17,7 @@ MOD = HERE / "mod" / "hooks" / "register.ts"
 
 class Contract(unittest.TestCase):
     def test_the_mod_writes_one_file_per_prompt_in_the_readers_folder(self):
-        template = re.search(r"proof = `([^`]+)`", MOD.read_text()).group(1)
+        template = re.search(r"const path = `([^`]+)`", MOD.read_text()).group(1)
         folder, name = template.rsplit("/", 1)
         self.assertEqual(folder.replace("${home}", "/h").replace("${id}", "abc"),
                          str(batch_provenance.proof_folder("abc", home="/h")))
