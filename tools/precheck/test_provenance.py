@@ -32,6 +32,7 @@ import gate  # noqa: E402
 import provenance as P  # noqa: E402
 import record_precheck_outcome as rec  # noqa: E402
 import record_provenance as rp  # noqa: E402
+from test_batch_provenance import _session  # noqa: E402
 
 WOULD = "would-refuse"
 
@@ -1127,10 +1128,13 @@ class PromptRecord(Case):
         self.assertEqual(self.check(POST)[0], "allowed-provenance")
 
     def test_an_enveloped_prompt_is_never_recorded(self) -> None:
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}):
-            self.assertFalse(P.record_prompt(self.payload(f"<task-notification>{SHA}</task-notification>")))
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}):
-            self.assertFalse(P.record_prompt(self.payload(f"use {SHA}")))
+        """Each prompt has its proof, so only the envelope, then only the
+        entrypoint, can keep it out (harmonic-forge#2133)."""
+        enveloped, typed = f"<task-notification>{SHA}</task-notification>", f"use {SHA}"
+        with _session(enveloped.encode()):
+            self.assertFalse(P.record_prompt(self.payload(enveloped)))
+        with _session(typed.encode(), entrypoint="sdk-cli"):
+            self.assertFalse(P.record_prompt(self.payload(typed)))
         self.body(f"at {SHA}\n")
         self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
 

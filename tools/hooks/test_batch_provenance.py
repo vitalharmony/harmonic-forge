@@ -189,44 +189,39 @@ class NonInteractiveEntrypoint(unittest.TestCase):
     line in that body reached `UserPromptSubmit` with no envelope, no
     disclaimer, and (before this fix) no refusal. Reproduced live against
     this exact module before writing these fixtures.
-    """
 
-    def _with_entrypoint(self, value: str | None):
-        env = dict(os.environ)
-        if value is None:
-            env.pop("CLAUDE_CODE_ENTRYPOINT", None)
-        else:
-            env["CLAUDE_CODE_ENTRYPOINT"] = value
-        return mock.patch.dict(os.environ, env, clear=True)
+    Each session holds a proof of the exact line, so only the entrypoint can
+    refuse it (harmonic-forge#2133).
+    """
 
     def test_a_headless_sdk_cli_prompt_authorizes_nothing(self) -> None:
         """The exact live-reproduced vector: no envelope, no disclaimer,
         `CLAUDE_CODE_ENTRYPOINT=sdk-cli`."""
-        with self._with_entrypoint("sdk-cli"):
+        with _session(b"BATCH F74,F326", entrypoint="sdk-cli"):
             self.assertEqual(m.batch_keys("BATCH F74,F326"), [])
 
     def test_the_sdk_cli_refusal_names_the_entrypoint(self) -> None:
-        with self._with_entrypoint("sdk-cli"):
+        with _session(b"BATCH F74", entrypoint="sdk-cli"):
             receipt = m.authorize_batch("BATCH F74")
         self.assertIn("REFUSED", receipt)
         self.assertIn("sdk-cli", receipt)
 
     def test_sdk_py_and_sdk_ts_and_local_agent_and_bench_all_refuse(self) -> None:
         for value in ("sdk-py", "sdk-ts", "local-agent", "bench", "unknown"):
-            with self.subTest(entrypoint=value), self._with_entrypoint(value):
+            with self.subTest(entrypoint=value), _session(b"BATCH F74", entrypoint=value):
                 self.assertEqual(m.batch_keys("BATCH F74"), [],
                                  f"{value!r} must not authorize")
 
     def test_remote_is_treated_as_non_interactive_not_guessed_safe(self) -> None:
         """`remote`'s exact meaning was not resolved live; excluded rather
         than assumed benign -- see the module docstring."""
-        with self._with_entrypoint("remote"):
+        with _session(b"BATCH F74", entrypoint="remote"):
             self.assertEqual(m.batch_keys("BATCH F74"), [])
 
     def test_no_grant_call_results_from_a_headless_prompt(self) -> None:
         import batch_auth as ba
 
-        with self._with_entrypoint("sdk-cli"), \
+        with _session(b"BATCH F74", entrypoint="sdk-cli"), \
              mock.patch.object(ba, "top_up") as top_up:
             m.authorize_batch("BATCH F74")
         top_up.assert_not_called()
