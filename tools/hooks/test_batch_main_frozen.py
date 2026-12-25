@@ -44,8 +44,9 @@ MAIN = "178ba5f76eca2c3f900617af15f503873ef257c0"
 #: pass-2 PATCH the zero-padded close (main asks on it too).
 #: harmonic-forge#1605 added the three leading-repo-flag read rows.
 #: harmonic-forge#2022 added two readable nested `-c` payload rows.
-KEY_COUNT = 208
-KEYS_SHA256 = "dd24d27a8380a83d22f1134eb55b2f5cdf60330a12f04cffc20de826a8555caf"
+#: harmonic-forge#2149 added the release skill's merge line (main asks on it).
+KEY_COUNT = 209
+KEYS_SHA256 = "45e86313a4b16df2e2d5d5ee4839a522b1f774652681ef82b62c368e4e2b6fb6"
 #: No grant, so `decide()` never reads CI (the table's own evaluator does the same).
 NO_STATE = HERE / "testdata" / "no-such-batch-state.json"
 
