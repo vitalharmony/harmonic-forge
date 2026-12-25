@@ -6,9 +6,10 @@ launcher's `manifest_identity.account_for_origin(..., checkout=)`, by
 `tools/lane/ci_plan.resolve_project` (protocol `*_task` keys, in the repo's own
 `mise.toml` trust domain), and by `manifest_invoking`, so the lane posting
 entrypoints (never a hook) can act on an overlay-only repo from inside its own
-checkout. `doctor_repo_checks` also reads it, only to report on it: no gate, hook or
-lookup sees that answer (operator ruling, harmonic-forge#1533). Every other gate, hook, credential slot, gh target, belt workspace and
-prefix map resolves exactly as origin/main did:
+checkout. `doctor_repo_checks` also reads it, only to report on it: no gate,
+hook or lookup sees that answer (operator ruling, harmonic-forge#1533). Every
+other gate, hook, credential slot, gh target, belt workspace and prefix map
+resolves exactly as origin/main did:
 `project_for_path`, `repo_for_path_or_none`, `workspace_for`, `slot_env`,
 `manifest.load()` and every global lookup read `projects.toml` alone. A later
 change that lets the overlay reach one of them breaches this rule; it is not

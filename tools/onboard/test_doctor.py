@@ -22,11 +22,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import doctor_forge_checks as forge_checks  # noqa: E402
-import doctor_repo_checks as repo_checks  # noqa: E402
 import forge_onboard_install as foi  # noqa: E402
 from _scratch_doctor import DoctorCase  # noqa: E402
 
-CHECK_IDS = {row[0] for row in forge_checks.ROOT_CHECKS + repo_checks.CHECKS + forge_checks.CHECKS}
+#: Spelled out, never read from the code: a check dropped there must fail here.
+CHECK_IDS = {
+    "forge_root", "checkout_tag", "checkout_clean", "launchers", "platform", "config", "min_version",
+    "lane_env", "worktrees", "lane_tokens", "newer_tag", "gh_login", "inhibitor", "wsl_mount", "origin",
+    "platform_notes"}
 
 
 class Healthy(DoctorCase):
@@ -259,6 +262,34 @@ class Repo(DoctorCase):
         self.assertIn("lane 1 has no gh token", rows[0]["message"])
         self.assertIn("projects_token.py migrate acme-lane1", rows[0]["fix"])
 
+    def test_a_token_only_in_hosts_yml_is_a_warning(self) -> None:
+        """harmonic-forge#1577: the launcher refuses a lane whose hosts.yml holds the token."""
+        (self.slot("2") / "token").unlink()
+        (self.slot("2") / "hosts.yml").write_text(
+            "github.com:\n    oauth_token: not-a-token\n    user: acme\n", encoding="utf-8")
+        code, report = self.doctor()
+        found = self.only(report, "warnings", "lane_tokens")
+        self.assertEqual(code, 0, report["errors"])
+        self.assertIn("lane 2's gh token is only in", found["message"])
+        self.assertIn("projects_token.py migrate acme-lane2", found["fix"])
+        self.assertNotIn("auth login", found["fix"])
+        self.assertNotIn("not-a-token", json.dumps(report))
+        (self.slot("2") / "token").write_text("\n", encoding="utf-8")  # an empty file is no token
+        self.assertEqual(self.only(self.doctor()[1], "warnings", "lane_tokens"), found)
+
+    def test_a_shared_token_only_in_hosts_yml_is_a_warning(self) -> None:
+        self.register(lane_slots=False)
+        slot = self.slot("1").parent / "acme"
+        slot.mkdir(exist_ok=True)
+        (slot / "token").unlink(missing_ok=True)
+        (slot / "hosts.yml").write_text("github.com:\n    oauth_token: not-a-token\n", encoding="utf-8")
+        _code, report = self.doctor()
+        rows = self.found(report, "lane_tokens")
+        self.assertEqual(len(rows), 2, rows)
+        self.assertIn("lanes 1-3's gh token is only in", rows[0]["message"])
+        self.assertTrue(rows[0]["fix"].endswith("projects_token.py migrate acme"), rows[0]["fix"])
+        self.assertIn("share one gh login", rows[1]["message"])
+
     def test_lanes_on_one_login(self) -> None:
         for slots, start in ((False, "declare [accounts.acme]"), (None, "register acme/app in projects.toml")):
             with self.subTest(slots=slots):
@@ -292,6 +323,7 @@ class EveryCheck(DoctorCase):
         seen = {f["check"] for level in ("errors", "warnings", "info") for f in report[level]}
         # The last three need a root that fails, a drive mount, and no inhibitor at all: unit cases below.
         self.assertEqual(CHECK_IDS - seen - {"forge_root", "wsl_mount", "inhibitor"}, set())
+        self.assertEqual(seen - CHECK_IDS, set())
         rows = [(level[:-1] if level != "info" else level, f) for level in ("errors", "warnings", "info")
                 for f in report[level]]
         text = self.text(cwd=self.lane2, **env).stdout

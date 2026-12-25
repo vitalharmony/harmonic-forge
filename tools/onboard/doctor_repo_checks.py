@@ -118,6 +118,17 @@ def worktrees(ctx: Context) -> Rows:
             yield "error", check.detail, f"correct what the message names, then {ctx.install()}"
 
 
+def _only_in_hosts(slot: str) -> bool:
+    """The slot's token is in hosts.yml and its `token` file is absent or empty.
+    The launcher refuses a lane there (harmonic-forge#1577)."""
+    try:
+        if (Path(slot) / "token").read_text(encoding="utf-8").strip():
+            return False
+    except (OSError, ValueError):
+        pass
+    return bool(manifest_identity._hosts_file_token(Path(slot)))
+
+
 def lane_tokens(ctx: Context) -> Rows:
     project = _project(ctx)
     if project is None:
@@ -130,12 +141,18 @@ def lane_tokens(ctx: Context) -> Rows:
         except ManifestError:
             continue  # `config` reports it
         if mode != "lane":
-            shared.add((mode, account))
+            shared.add((mode, account, slot))
         elif not manifest_identity._hosts_file_token(Path(slot)):
             yield ("warning", f"lane {lane} has no gh token in {slot}; its launcher will refuse",
                    f"GH_CONFIG_DIR={q(slot)} gh auth login --with-token --insecure-storage && "
                    f"{migrate} {q(Path(slot).name)}")
-    for mode, account in sorted(shared):
+        elif _only_in_hosts(slot):
+            yield ("warning", f"lane {lane}'s gh token is only in {slot}/hosts.yml; its launcher will refuse",
+                   f"{migrate} {q(Path(slot).name)}")
+    for mode, account, slot in sorted(shared):
+        if mode == "slot" and _only_in_hosts(slot):
+            yield ("warning", f"lanes 1-3's gh token is only in {slot}/hosts.yml; their launchers will refuse",
+                   f"{migrate} {q(Path(slot).name)}")
         first = f"register {project.repo} in projects.toml with a [[project]] entry, then " if mode == "ambient" else ""
         yield ("warning", f"lanes 1-3 share one gh login ({account})",
                f"{first}declare [accounts.{account}] lane_slots = true in projects.toml and log each lane slot in")
