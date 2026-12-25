@@ -59,13 +59,16 @@ skill.
    Then ask the operator for one `SCAN F milestone=<n>:closed: <reason>` line.
    Under it, run exactly one scan:
    `python3 tools/gh/bounded_scan.py --repo F --scope milestone=<n>:closed`.
-   It prints the snapshot's path. Drop every item that carries `pull_request`,
+   It prints the snapshot's path, and exits 0 even when the list was cut off:
+   if the snapshot's `truncated` is true or it holds no items, stop and ask the
+   operator. Drop every item that carries `pull_request`,
    reconcile the rest with the log, and name each gap to the operator.
 5. **Draft `release-notes/v0.y.0.md`:** a synthesis of that file, not a
    commit-by-commit dump: Highlights, Changes, Fixes, Platform and tooling,
-   Migration notes, each item citing its issues, and two issue counts from
-   step 4's snapshot, never added together: `state_reason` `completed`, and
-   `not_planned`. Model it on the previous release's file. Add a
+   Migration notes, each item citing its issues, and one issue count for
+   each `state_reason` in step 4's snapshot (`completed`, `not_planned`,
+   `duplicate`), which must add up to its items that are not pull requests.
+   Model it on the previous release's file. Add a
    **Consumer changes** section, printed from the same file by
    `python3 skills/release/consumer_check.py notes --log <scratch path>`: it
    reads each `harmonic-forge#N` the log names, by number, and lists the
@@ -79,7 +82,7 @@ skill.
    before step 9.
 6. **README and ROADMAP:** review `README.md` for accuracy against the
    release. In `docs/ROADMAP.md`, add the shipped line (date, notes path, and
-   the same two issue counts as the notes) to the release's existing `## 0.y`
+   the same issue counts as the notes) to the release's existing `## 0.y`
    section. Keep the section:
    `skills/sprint-plan/scripts/drift_check.py` reads milestones with
    `state=all` and fails on a milestone with no ROADMAP section. If
@@ -102,7 +105,16 @@ skill.
    step 1 cleaned) and exits 2 from any other checkout or worktree.
 9. **Commit:** `git add release-notes/v0.y.0.md README.md docs/ROADMAP.md`,
    then `git commit`, in the release worktree.
-10. **HOLD: push.** Ask the operator. Then, in the release worktree,
+10. **HOLD: push.** First prove that nothing merged since step 3:
+   `git fetch origin`, then
+   `git merge-base --is-ancestor origin/main release/0.y.0` must exit 0. If it
+   does not, the tag would carry work the notes never saw: in the release
+   worktree, `git merge origin/main`; fast-forward the live checkout and rerun
+   step 4's log from the live checkout, because the log follows first parents
+   and would omit that work in the release worktree; read each new issue by
+   number, correct the notes, the counts and the ROADMAP line, and start again
+   at step 7.
+   Ask the operator. Then, in the release worktree,
    `git push -u origin release/0.y.0` and open the PR with no closing keyword
    in the body:
    `gh pr create --repo vitalharmony/harmonic-forge --base main --head release/0.y.0 --title "Release v0.y.0 (harmonic-forge#<r>)" --body-file <file>`.
@@ -119,21 +131,29 @@ skill.
     no check runs is not a pass (`rules/testing-gate.md:412-413`). Never merge
     on red or pending.
 12. **HOLD: merge.** Ask the operator, and say that nothing else merges to
-    forge `main` from this merge until step 14 is done. Squash merge, pinning
+    forge `main` from that go until step 14 is done. After the go, run
+    `git fetch origin` and
+    `git merge-base --is-ancestor origin/main release/0.y.0` again. If it does
+    not exit 0, do not merge: do what step 10 says for that case; its push
+    updates the open PR. Otherwise squash merge, pinning
     the head so a moved branch cannot slip in, alone in its own Bash call:
     `gh pr merge <pr> -R vitalharmony/harmonic-forge --squash --match-head-commit <40-hex sha>`.
     Then read the merge commit:
     `gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit --jq .mergeCommit.oid`.
     A batch-merge authorization is the operator's to mint.
 13. **HOLD: tag.** Ask the operator. The merge happened on GitHub, so
-    `git fetch origin` first. Annotated tag on the full merge SHA:
+    `git fetch origin` first. Then
+    `git merge-base --is-ancestor <merge sha>^ release/0.y.0` must exit 0. If
+    it does not, something merged just before the release: do not tag, and ask
+    the operator. Annotated tag on the full merge SHA:
     `git tag -a v0.y.0 <merge sha> -m "v0.y.0"`, then `git push origin v0.y.0`.
 14. **Verify installed, before anything else merges:** in the live checkout,
     `git fetch origin --tags`, then `git merge --ff-only origin/main`. Then
-    `git describe --tags --exact-match` must print `v0.y.0`, and
+    `git describe --tags --exact-match` must print `v0.y.0`,
+    `git status --short` must be empty, and
     `python3 tools/lane/check_installed_lane_sources.py --expected-root tools/lane`
     must exit 0. Without that flag the check only shows that the launchers
-    agree with each other. Post both outputs on `<r>` with
+    agree with each other. Post all three outputs on `<r>` with
     `mise run lane-comment`, first with `--dry-run`, then the same line without
     it. If something merged first, never move the tag: report it and let the
     operator rule on what counts as installed.
@@ -161,8 +181,9 @@ skill.
     1. Ask the operator for one `SCAN F open-issues: <reason>` line. Under
        it, run exactly one unprojected scan:
        `python3 tools/gh/bounded_scan.py --repo F --scope open-issues`.
-    2. It prints the snapshot's path, and it overwrites that snapshot in
-       place, so copy it into
+    2. It prints the snapshot's path. If the snapshot's `truncated` is true or
+       it holds no items, stop this pass and ask the operator. The scan
+       overwrites that snapshot in place, so copy it into
        `~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/` (create
        the folder). Write `ledger.json` there in harmonic-forge#1788's
        shape: `{repo, sha, tag, boundary_kind, review date}`, then one row
