@@ -33,7 +33,7 @@ def _project(ctx: Context):
     try:
         base = manifest.by_repo().get(manifest_git.origin_of(ctx.repo_root))
         return manifest_overlay.path_project(ctx.repo_root, base)
-    except ManifestError:
+    except (ManifestError, UnicodeDecodeError):
         return None
 
 
@@ -61,6 +61,8 @@ def config(ctx: Context) -> Rows:
         base = manifest.load()
     except ManifestError as exc:
         yield "error", str(exc), f"correct {q(str(manifest.manifest_path()))}"
+    except UnicodeDecodeError as exc:  # caught here, not in the loader: a hook that fails on this file must still block
+        yield "error", f"cannot read {manifest.manifest_path()}: {exc}", f"correct {q(str(manifest.manifest_path()))}"
     yield from _instance_rows()
     if ctx.repo_root is None:
         why = f"{ctx.repo} is not inside a git checkout"
