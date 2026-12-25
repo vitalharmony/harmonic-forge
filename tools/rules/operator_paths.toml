@@ -8,8 +8,21 @@ globs = [
     "tools/gh/belt_*",
     "tools/lane/belt_*",
     "tools/gh/watch_lane_posts.py",
-    # memory and telemetry
-    "tools/memory/*",
+    # the operator's memory store: its lint, triage, fold and learning data.
+    # Failure recording, the secret scan and the context budget in the same
+    # folder are core (harmonic-forge#1570).
+    "tools/memory/memory_lint.py",
+    "tools/memory/test_memory_lint.py",
+    "tools/memory/memory_triage.py",
+    "tools/memory/test_memory_triage.py",
+    "tools/memory/fold_due.py",
+    "tools/memory/test_fold_due.py",
+    "tools/memory/session_start_summary.py",
+    "tools/memory/backfill_frontmatter.py",
+    "tools/memory/allow_unpromoted.toml",
+    "tools/memory/feedback_allowlist.txt",
+    "tools/memory/testdata/*",
+    # telemetry
     "tools/telemetry/*",
     # TE runner
     "tools/runner/*",

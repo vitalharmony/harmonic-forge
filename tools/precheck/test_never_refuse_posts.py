@@ -181,7 +181,7 @@ class OutPath(Base):
         (forge / "tools" / "memory" / "capture_failure.py").write_text("", encoding="utf-8")
         self.out = forge / "never-refuse-posts-v1.jsonl"
         fetch = FakeFetch({})
-        with self.assertRaisesRegex(nrp.Refused, r"^--out .* inside a harmonic-forge checkout"):
+        with self.assertRaisesRegex(nrp.Refused, r"^--out .* inside a forge checkout"):
             self.derive(fetch)
         self.assertEqual(fetch.calls, [])
         self.assertFalse(self.out.exists())
@@ -208,7 +208,7 @@ class OutPath(Base):
                              "--out", str(HERE / "never-refuse-posts-v1.jsonl")])
         self.assertEqual(code, 2)
         self.assertIn("refused: --out ", stderr.getvalue())
-        self.assertIn("inside a harmonic-forge checkout", stderr.getvalue())
+        self.assertIn("inside a forge checkout", stderr.getvalue())
 
 
 class StaleCache(Base):
@@ -275,7 +275,7 @@ class CachePath(Base):
         (self.out.parent / nrp.CACHE_DIR).symlink_to(forge / "cache")
         self.receipt("vitalharmony/hrse", 1)
         fetch = FakeFetch({("vitalharmony/hrse", 1): [comment("x", "handoff")]})
-        with self.assertRaisesRegex(nrp.Refused, "cache directory .* inside a harmonic-forge checkout"):
+        with self.assertRaisesRegex(nrp.Refused, "cache directory .* inside a forge checkout"):
             self.derive(fetch)
         self.assertEqual(fetch.calls, [])
         self.assertEqual(list((forge / "cache").iterdir()), [])

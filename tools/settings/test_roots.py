@@ -394,6 +394,9 @@ CONSUMERS = (
              "post_lane_discussion._testplan_root", "test_row_post_lane_testplan_root",
              (("tools/gh/post_lane_discussion.py",
                'return roots.under_projects("testplan", resolved=True)'),)),
+    Consumer("capture_failure log folders (harmonic-forge#1570)",
+             "capture_failure.default_log_path", "test_row_capture_failure_log_folders",
+             (("tools/memory/capture_failure.py", "declared = roots.under_projects(name)"),)),
     Consumer("queue_resume_args.sh", "queue_resume_args.sh", "test_queue_resume_args_expands_and_refuses",
              (("tools/lane/queue_resume_args.sh",
                "mapfile -d '' -t add_dirs < <(rc=0; registry_add_dirs \"codex:$lane\" || rc=$?; "
@@ -412,6 +415,7 @@ ROW_PROBES = {
     "test_row_launcher_codex3": "capture_cell(LANE",
     "test_queue_resume_args_expands_and_refuses": "queue_resume_args.sh",
     "test_row_post_lane_testplan_root": "_testplan_root",
+    "test_row_capture_failure_log_folders": "default_log_path",
 }
 CALL_SITE_RE = r"roots\.(under_projects|projects_root_or_none)|registry_add_dirs"
 
@@ -520,6 +524,20 @@ class TC8ConsumerTable(RootsCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             want = str((self.root / "testplan").resolve()) if state == "set" else "None"
             self.assertEqual(proc.stdout.strip(), want, proc.stderr)
+
+    def test_row_capture_failure_log_folders(self) -> None:
+        (self.root / "operator-memory").mkdir()
+        fallback = Path.home() / ".claude" / "state" / "failures"
+        code = (f"import sys; sys.path.insert(0, {str(TOOLS / 'memory')!r})\n"
+                "import capture_failure as c\n"
+                "print(c.default_log_path('1').parent)\n"
+                "print(c.default_log_path('3').parent)\n")
+        for state in self.states():
+            proc = self.py(code)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            want = ([self.root / "operator-memory", self.root / "testplan"] if state == "set"
+                    else [fallback, fallback / "lane3"])
+            self.assertEqual(proc.stdout.splitlines(), [str(w) for w in want], proc.stderr)
 
     def test_row_stale_worktrees_default_root(self) -> None:
         code = ("import stale_worktrees as s\n"

@@ -778,30 +778,6 @@ count = 1
 
 [[finding]]
 rule = "import"
-path = "tools/precheck/never_refuse_posts.py"
-text = "tools/memory/capture_failure.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/precheck/never_refuse_sample.py"
-text = "tools/memory/capture_failure.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/precheck/never_refuse_sample.py"
-text = "tools/memory/secret_scan.py"
-count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/precheck/replay_harness.py"
-text = "tools/memory/failure_store.py"
-count = 1
-
-[[finding]]
-rule = "import"
 path = "tools/routing/route_store.py"
 text = "tools/telemetry/emit.py"
 count = 1

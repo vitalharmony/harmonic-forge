@@ -148,10 +148,13 @@ whitespace-only `--tool`, `--class` or `--probe` counts as absent.
 ## Where it writes
 
 A parameter with a per-lane default. Lane 3 writes to
-`~/Harmonic_Projects/testplan/protocol-failures.jsonl`, honoring its
+`<projects root>/testplan/protocol-failures.jsonl`, honoring its
 write restriction; every other lane writes to
-`~/Harmonic_Projects/operator-memory/protocol-failures.jsonl`, the store shared
-across all repos and lanes. Override with `--path`. A path inside a
+`<projects root>/operator-memory/protocol-failures.jsonl`, the store shared
+across all repos and lanes. `<projects root>` is `projects_root` in the per-user `instance.toml`. When it is
+not declared, or the folder is not there, the log goes to
+`~/.claude/state/failures/` instead (Lane 3: its `lane3/` subfolder). The
+command prints the path it wrote. Override with `--path`. A path inside a
 harmonic-forge checkout or worktree is refused: harmonic-forge is public, and
 failure data never enters it.
 

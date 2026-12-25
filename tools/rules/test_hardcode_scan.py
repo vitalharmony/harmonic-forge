@@ -542,6 +542,20 @@ class TestF1556Forms(ScratchRepo):
         self.assertNotIn("tools/telemetry/", out)
 
 
+class TestMemoryFolderSides(unittest.TestCase):
+    """harmonic-forge#1570: failure recording is core, the memory store is the operator's."""
+
+    def test_each_file_is_on_its_side(self):
+        globs = hc.load_operator_globs(HERE.parents[1])
+        for name, operator in {"capture_failure.py": False, "secret_scan.py": False,
+                               "failure_store.py": False, "context_budget.py": False,
+                               "store_path.py": False, "memory_lint.py": True,
+                               "memory_triage.py": True, "fold_due.py": True,
+                               "testdata/clean/MEMORY.md": True}.items():
+            with self.subTest(name):
+                self.assertEqual(hc.is_operator(f"tools/memory/{name}", globs), operator)
+
+
 class TestWiring(unittest.TestCase):
     def test_ci_check_runs_scan(self):
         import tomllib

@@ -58,8 +58,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent / "settings"))
+sys.path.insert(0, str(_HERE))
 
+import roots  # noqa: E402
 import secret_scan  # noqa: E402
 
 _ISO = "%Y-%m-%dT%H:%M:%SZ"
@@ -92,14 +95,30 @@ RULE_EXISTED = {
 #: one, so a typo cannot quietly become an unlabelled reference.
 RULE_REF_REQUIRED = {"rule", "scoped_out", "unpromoted", "prose"}
 
-#: Lane 3 may write only here (harmonic-forge#150 / the write-tier rules). Its
-#: default lands inside, so the capture works from Lane 3 without a flag and
-#: without tripping the guard that would otherwise deny it.
-TESTPLAN_ROOT = Path.home() / "Harmonic_Projects" / "testplan"
+#: Forge's own state folder, for an install with no memory store of its own
+#: (harmonic-forge#1570).
+FALLBACK_ROOT = Path.home() / ".claude" / "state" / "failures"
+
+
+def _store_folder(name: str, fallback: Path) -> Path:
+    """`<projects root>/<name>` when the per-user settings declare a projects
+    root and that folder exists, else `fallback`. Never raises, and never names
+    a missing folder: `append` would create it."""
+    declared = roots.under_projects(name)
+    try:
+        return declared if declared is not None and declared.is_dir() else fallback
+    except (OSError, ValueError):
+        return fallback
+
+
+#: Lane 3's own folder (harmonic-forge#150 / the write-tier rules), so the
+#: capture works from Lane 3 without a flag. Its fallback is a folder of its
+#: own too: the two logs are never one file, so no reader counts a record twice.
+TESTPLAN_ROOT = _store_folder("testplan", FALLBACK_ROOT / "lane3")
 
 #: Every other lane writes to the shared memory store, which is common across
 #: all repos and lanes since 2026-09-06.
-MEMORY_STORE = Path.home() / "Harmonic_Projects" / "operator-memory"
+MEMORY_STORE = _store_folder("operator-memory", FALLBACK_ROOT)
 
 LOG_NAME = "protocol-failures.jsonl"
 
@@ -210,7 +229,7 @@ def inside_forge(path: Path) -> bool:
 
 def forge_refusal(path: Path, flag: str) -> str | None:
     if inside_forge(path):
-        return (f"{flag} {path} is inside a harmonic-forge checkout. harmonic-forge "
+        return (f"{flag} {path} is inside a forge checkout. That repo "
                 "is public and failure data never enters it; write under "
                 f"{MEMORY_STORE} or {TESTPLAN_ROOT}.")
     return None
@@ -244,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Free-text account. The narrative, not the fields.")
     parser.add_argument("--lane", default=os.environ.get("LANE"),
                         help="Defaults to $LANE.")
-    parser.add_argument("--repo", default=None, help="e.g. vitalharmony/hrse")
+    parser.add_argument("--repo", default=None, help="e.g. OWNER/REPO")
     parser.add_argument("--issue", default=None, help="Issue number, bare.")
     parser.add_argument("--session", default=os.environ.get("CLAUDE_CODE_SESSION_ID"),
                         help="Session id. Defaults to $CLAUDE_CODE_SESSION_ID; "
@@ -274,9 +293,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--work-discarded", default=None,
                         help="What had to be thrown away, if anything.")
     parser.add_argument("--path", default=None,
-                        help="Log path. Defaults per lane: Lane 3 writes to "
-                             f"{TESTPLAN_ROOT}/{LOG_NAME}, every other lane to "
-                             f"{MEMORY_STORE}/{LOG_NAME}.")
+                        help="Log path. Defaults per lane; the command prints the path "
+                             "it wrote.")
     return parser
 
 

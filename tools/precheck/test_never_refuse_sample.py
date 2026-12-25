@@ -918,7 +918,7 @@ class NoDataInForge(Base):
         out = forge / "data" / "never-refuse-sample-v1.jsonl"
         code, _out, err = self.derive(size=2, out=out)
         self.assertEqual(code, 2)
-        self.assertIn("inside a harmonic-forge checkout", err)
+        self.assertIn("inside a forge checkout", err)
         self.assertFalse((forge / "data").exists())
 
     def test_gitignore_covers_the_sample_name(self):
