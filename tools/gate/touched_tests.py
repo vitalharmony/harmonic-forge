@@ -7,9 +7,10 @@
 - A changed module that other code imports needs the full suite. It names the
   module and one importer, and exits 1, so `local-check` records no receipt.
   It does the same when it cannot tell: no merge base, or a file that does not
-  parse, which counts as an importer.
+  parse, the changed one included.
 - Otherwise it runs the tests that changed, import a changed module, or name a
-  changed file, and exits with their result.
+  changed file, and exits with their result. Its own tests always run: they
+  check the list of shell importers below. A test that no check runs is named.
 
 Imports are read with `ast` from git's own objects, at the merge base and at
 `HEAD`, so a deleted module's old importers count.
@@ -59,15 +60,17 @@ def is_test(path: str) -> bool:
     return name.startswith("test_") and name.endswith(".py")
 
 
+def files_at(root: Path, rev: str) -> dict[str, str]:
+    """Every regular file at `rev`, and its object id. Not a link or a submodule."""
+    entries = git(root, "ls-tree", "-r", "-z", rev).decode(errors="surrogateescape").split("\0")
+    rows = (entry.partition("\t") for entry in entries)
+    return {path: meta.split()[2] for meta, _, path in rows if path and meta.startswith("100")}
+
+
 def python_sources(root: Path, rev: str) -> dict[str, bytes]:
     """Every non-test Python file at `rev`: `.py`, or a Python `#!` line and no suffix."""
-    wanted: list[tuple[str, str]] = []
-    for entry in git(root, "ls-tree", "-r", "-z", rev).decode(errors="surrogateescape").split("\0"):
-        meta, _, path = entry.partition("\t")
-        if not path or not meta.startswith("100") or is_test(path):
-            continue  # not a regular file (a link or a submodule), or a test
-        if Path(path).suffix in ("", ".py"):
-            wanted.append((path, meta.split()[2]))
+    wanted = [(path, oid) for path, oid in files_at(root, rev).items()
+              if not is_test(path) and Path(path).suffix in ("", ".py")]
     out = git(root, "cat-file", "--batch", data="".join(f"{oid}\n" for _, oid in wanted).encode())
     sources, at = {}, 0
     for path, _ in wanted:
@@ -119,22 +122,23 @@ def imports(source: bytes, module: str) -> bool:
 
 
 def shared_module(changed: list[str], trees: list[dict[str, bytes]]) -> tuple[str, str] | None:
-    """(a changed module, a file that imports it), or None."""
+    """(a changed module, a file that imports it), or None. A changed module
+    that does not parse is its own importer. A changed test file can be one too."""
     for module in changed:
-        if not any(module in tree for tree in trees):
-            continue  # not a non-test Python file
+        if not module.endswith(".py") and not any(module in tree for tree in trees):
+            continue  # not a Python file
         if Path(module).stem in SHELL_IMPORTS:
             return module, SHELL_IMPORTS[Path(module).stem]
         for tree in trees:
             for path, source in tree.items():
-                if path != module and imports(source, module):
+                if names_and_strings(source) is None if path == module else imports(source, module):
                     return module, path
     return None
 
 
 def needs(test: Path, changed: list[str], root: Path) -> bool:
     """Is this test file changed, or does it import or name a changed file?"""
-    if str(test.relative_to(root)) in changed:
+    if str(test.relative_to(root)) in changed or test.name == "test_touched_tests.py":
         return True
     read = names_and_strings(test.read_bytes())
     if read is None:
@@ -191,12 +195,15 @@ def main(root: Path = ROOT) -> int:
         return 1
     runner = private_runner(root)
     known = [path.resolve() for path in runner._test_files()]
-    for path in changed:
-        if is_test(path) and (root / path).is_file() and (root / path).resolve() not in known:
-            print(f"touched-tests: {path} is not run here or by `mise run check`; run it yourself")
+    found = [test for test in map((root.resolve()).joinpath, filter(is_test, files_at(root, "HEAD")))
+             if test.is_file() and needs(test, changed, root.resolve())]
+    for test in found:
+        if test.resolve() not in known:
+            print(f"touched-tests: {test.relative_to(root.resolve())} is not run here, by `mise run check` "
+                  "or by CI; run it yourself")
     tests = [test for test in known if needs(test, changed, root.resolve())]
     if not tests:
-        print("touched-tests: no test names these files; CI runs the full suite")
+        print("touched-tests: no test that a check runs names these files")
         return 0
     print(f"touched-tests: running {len(tests)} of {len(known)} test files")
     limit(runner, tests)

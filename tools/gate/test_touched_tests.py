@@ -18,6 +18,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "hooks"))
+import check_receipt  # noqa: E402
 import touched_tests as T  # noqa: E402
 
 #: Stands in for tools/run_tests.py: the names the script replaces, and a main() that uses them.
@@ -134,7 +136,7 @@ class Runs(Repo):
         self.commit()
         code, out = self.run_it()
         self.assertEqual(code, 0, out)
-        self.assertIn("no test names these files", out)
+        self.assertIn("no test that a check runs names these files", out)
 
     def test_no_test_names_the_change(self):
         self.base()
@@ -142,7 +144,7 @@ class Runs(Repo):
         self.commit()
         code, out = self.run_it()
         self.assertEqual((code, "RAN" in out), (0, False), out)
-        self.assertIn("CI runs the full suite", out)
+        self.assertIn("no test that a check runs names these files", out)
 
     def test_a_changed_test_no_check_runs_is_named(self):
         self.base()
@@ -151,6 +153,26 @@ class Runs(Repo):
         code, out = self.run_it()
         self.assertEqual(code, 0, out)
         self.assertIn("tools/elsewhere/test_x.py is not run here", out)
+
+    def test_an_unchanged_test_no_check_runs_is_named(self):
+        self.write("tools/elsewhere/test_x.py", test_file(f"import lone{self.n}"))
+        self.write("tools/elsewhere/test_y.py", test_file())
+        self.base()
+        self.write(f"tools/a/lone{self.n}.py", "X = 2\n")
+        self.commit()
+        code, out = self.run_it()
+        self.assertEqual(code, 0, out)
+        self.assertIn("tools/elsewhere/test_x.py is not run here", out)
+        self.assertNotIn("test_y.py", out)
+
+    def test_its_own_tests_always_run(self):
+        self.write("tools/a/test_touched_tests.py", test_file())
+        self.base()
+        self.write("notes.txt", "two\n")
+        self.commit()
+        with mock.patch.dict(sys.modules):
+            sys.modules.pop("test_touched_tests", None)
+            self.assertIn("RAN test_touched_tests 1\n", self.run_it()[1])
 
     def test_a_test_that_does_not_parse_is_run_and_fails(self):
         self.write(f"tools/b/test_{self.n}_other.py", "def (\n")
@@ -177,7 +199,7 @@ class Runs(Repo):
         self.base()
         self.write(f"tools/a/shared{self.n}.py", "X = 2\n")
         self.commit()
-        os.environ["HF_CHECK_RECEIPT_SOURCE"] = "l1-post-scratch"
+        os.environ[check_receipt.SOURCE_ENV] = check_receipt.L1_POST_SOURCE
         code, out = self.run_it()
         self.assertEqual((code, "RAN" in out), (0, False), out)
         self.assertIn("skipped in l1-post's scratch check", out)
@@ -239,6 +261,19 @@ class Refuses(Repo):
         self.commit()
         self.refused(f"tools/a/lone{self.n}.py", "tools/b/broken.py")
 
+    def test_a_changed_file_that_does_not_parse(self):
+        self.base()
+        self.write(f"tools/a/lone{self.n}.py", "def (\n")
+        self.commit()
+        self.refused(f"tools/a/lone{self.n}.py", f"tools/a/lone{self.n}.py")
+
+    def test_a_test_file_that_other_code_imports(self):
+        self.write("tools/b/table.py", f"import test_{self.n}_other\n")
+        self.base()
+        self.git("mv", f"tools/b/test_{self.n}_other.py", f"tools/b/test_{self.n}_moved.py")
+        self.commit()
+        self.refused(f"tools/b/test_{self.n}_other.py", "tools/b/table.py")
+
     def test_no_merge_base(self):
         self.commit()
         code, out = self.run_it()
@@ -275,7 +310,9 @@ class LiveTree(unittest.TestCase):
                     for name in re.split(r"\s*,\s*", match[1] or match[2] or match[3]):
                         if name in modules:
                             found.setdefault(name, set()).add(path)
-        self.assertEqual(set(found), set(T.SHELL_IMPORTS))
+        self.assertEqual(set(found), set(T.SHELL_IMPORTS),
+                         "update SHELL_IMPORTS in tools/gate/touched_tests.py, then run `mise run check`: "
+                         f"shell code imports {found}")
         for name, path in T.SHELL_IMPORTS.items():
             self.assertIn(path, found[name], name)
 
@@ -287,7 +324,16 @@ class LiveTree(unittest.TestCase):
         steps = re.findall(r"^(?:! .*\|\| )?(?:python3 (tools/[\w/.-]+\.py)|claude plugin test)",
                            tasks["local-check"]["run"], re.M)
         self.assertEqual(steps[0], "tools/gate/touched_tests.py")
+        lines = tasks["local-check"]["run"].splitlines()
+        self.assertEqual(lines[0], "set -e")
+        self.assertEqual(sum(bool(re.fullmatch(r"python3 tools/gate/touched_tests\.py(\s+#.*)?", line))
+                             for line in lines), 1, "a failure of this step must stop the task")
         self.assertNotIn("touched_tests", tasks["check"]["run"] + str(tasks["ci-check"]["run"]))
+
+
+    def test_l1_post_marks_its_scratch_check(self):
+        source = (ROOT / "tools" / "gh" / "l1_post.py").read_text(encoding="utf-8")
+        self.assertIn("check_env[check_receipt.SOURCE_ENV] = check_receipt.L1_POST_SOURCE\n", source)
 
 
 if __name__ == "__main__":
