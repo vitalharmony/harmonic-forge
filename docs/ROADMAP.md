@@ -34,6 +34,9 @@ says why; Code Mode is admitted only after its guard acceptance run. Hard
 predecessor of CymaGraph 3.4 (operator D119): `v0.4.0` is tagged and verified
 installed before hrse 3.4 closes.
 
+**Shipped 2026-12-24** as `v0.4.0` ([release notes](../release-notes/v0.4.0.md)):
+131 issues closed in milestone 0.4 (83 completed, 47 not planned, 1 duplicate).
+
 ## 0.5 — forge adoptable
 
 Thesis: an adopter reaches an enforced setup from the docs alone (epic F1523),
