@@ -4,7 +4,6 @@ Public surface (this docstring is the contract; CI slice 6 imports it):
 
     conditional_get(account, path, counter) -> Response(status, body, cached)
     prune(now=None, max_age=86400)          -> number of entries removed
-    credential_identity(account, counter)   -> the login the cache keys on, or None
 
 `conditional_get` runs one `GET` of `path` (a REST path, query included) through
 `gh-as <account>`, sending `If-None-Match` when an entry exists. Only a real 304
@@ -15,12 +14,16 @@ the cache never masks a failure, so a quota failure can never read as "no work"
 the caller's confirmed-missing path still runs.
 
 The cache lives at `~/.claude/state/belt/etag/<account>/<hash>.json`, beside the
-belt's watermarks, one file per (account, credential login, path with query). The
-key carries the credential because GitHub varies on `Authorization`: an ETag minted
-under one token does not validate under another (measured on harmonic-forge#1393:
-the same URL under a second account has a different ETag and gets a 200, not a
-304), so two lanes with their own tokens hold separate entries. If the login cannot
-be read, the read is unconditional and nothing is cached. Entries are written to a
+belt's watermarks, one file per (account, lane, path with query). GitHub varies on
+`Authorization`: an ETag minted under one token does not validate under another
+(measured on harmonic-forge#1393: the same URL under a second account has a
+different ETag and gets a 200, not a 304). `gh-as` reads with the token of the
+caller's `LANE`, so the key carries the lane and each lane holds its own entries.
+All the lanes' tokens name one login, so a login in the key would not tell them
+apart (harmonic-forge#2161). The key only decides what a read costs: a saved body is
+served only on a 304 to its own ETag under the token in use, so a replaced token
+means one paid read. No credential, and nothing derived from one, is in an entry or
+its name. A failed read changes nothing for the next one. Entries are written to a
 temp file in the same directory and `os.replace`d, so a reader never sees a torn
 file; a corrupt entry is a miss that the next unconditional read rewrites; an
 entry's mtime is touched on every use and `prune` removes entries unused for 24
@@ -45,8 +48,6 @@ from typing import NamedTuple, Optional
 PRUNE_AFTER_SECONDS = 24 * 3600
 _ETAG = re.compile(r"(?im)^etag:\s*(.+?)\s*$")
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
-#: `{account: login or None}` for the life of the process; one `GET /user` per account.
-_IDENTITY: dict[str, Optional[str]] = {}
 
 
 class Response(NamedTuple):
@@ -146,34 +147,24 @@ def gh_as_raw(
     return RawResponse(status, headers, body, proc.stderr, proc.returncode)
 
 
-def credential_identity(account: str, counter: Optional[object] = None) -> Optional[str]:
-    """The login behind `gh-as <account>`, read once per process, or None when it
-    cannot be read (then nothing is cached for the account)."""
-    if account in _IDENTITY:
-        return _IDENTITY[account]
-    login: Optional[str] = None
-    resp = gh_as_raw(account, ["api", "-X", "GET", "user"], counter=counter)
-    if resp.status == 200:
-        try:
-            value = json.loads(resp.body).get("login")
-            login = str(value) if value else None
-        except (ValueError, AttributeError):
-            login = None
-    _IDENTITY[account] = login
-    return login
+def _lane() -> str:
+    """The lane whose token `gh-as` reads with, or "" outside a lane. Read on every call."""
+    lane = os.environ.get("LANE", "")
+    return lane if lane in ("1", "2", "3") else ""
 
 
-def _entry_path(account: str, login: str, path: str) -> Path:
-    digest = hashlib.sha256(f"{account}\0{login}\0{path}".encode()).hexdigest()
+def _entry_path(account: str, lane: str, path: str) -> Path:
+    # The `lane` marker keeps a new name from equaling an old (account, login, path) one.
+    digest = hashlib.sha256(f"{account}\0lane\0{lane}\0{path}".encode()).hexdigest()
     return _account_dir(account) / f"{digest}.json"
 
 
-def _load(entry: Path, path: str, login: str) -> Optional[dict]:
+def _load(entry: Path, path: str, lane: str) -> Optional[dict]:
     try:
         data = json.loads(entry.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if (not isinstance(data, dict) or data.get("path") != path or data.get("login") != login
+    if (not isinstance(data, dict) or data.get("path") != path or data.get("lane") != lane
             or not isinstance(data.get("etag"), str) or not isinstance(data.get("body"), str)
             or not _is_json(data["body"])):
         return None  # a miss: the next unconditional read rewrites it
@@ -188,12 +179,12 @@ def _is_json(text: str) -> bool:
     return True
 
 
-def _store(entry: Path, path: str, login: str, etag: str, body: str) -> None:
+def _store(entry: Path, path: str, lane: str, etag: str, body: str) -> None:
     entry.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=entry.parent, prefix=entry.name + ".")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({"path": path, "login": login, "etag": etag, "body": body}, handle)
+            json.dump({"path": path, "lane": lane, "etag": etag, "body": body}, handle)
         os.replace(tmp, entry)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -209,9 +200,9 @@ def _touch(entry: Path) -> None:
 
 def conditional_get(account: str, path: str, counter: Optional[object] = None) -> Response:
     """One read of `path`, conditional when an entry exists. See the module docstring."""
-    login = credential_identity(account, counter)
-    entry = _entry_path(account, login, path) if login else None
-    cached = _load(entry, path, login) if entry is not None else None
+    lane = _lane()
+    entry = _entry_path(account, lane, path)
+    cached = _load(entry, path, lane)
     argv = ["api", "-X", "GET", path]
     if cached is not None:
         argv += ["-H", f"If-None-Match: {cached['etag']}"]
@@ -223,9 +214,9 @@ def conditional_get(account: str, path: str, counter: Optional[object] = None) -
         return Response(304, cached["body"], True)
     if resp.status == 200:
         etag = _ETAG.search(resp.headers or "")
-        if entry is not None and etag and _is_json(resp.body):
+        if etag and _is_json(resp.body):
             try:
-                _store(entry, path, login, etag.group(1), resp.body)
+                _store(entry, path, lane, etag.group(1), resp.body)
             except OSError as exc:
                 print(f"[_etag_cache] could not store {path}: {exc}", file=sys.stderr)
         return Response(200, resp.body, False)

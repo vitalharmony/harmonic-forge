@@ -14,7 +14,7 @@ core-to-operator import that returns later: that is `hardcode_scan.py --check`'s
 core for a check to call.
 
 Every import and every check runs in its own subprocess (a fresh `sys.modules` and a
-fresh module state such as `_etag_cache._IDENTITY`), with `HOME` set to a new tempdir
+fresh module-level state), with `HOME` set to a new tempdir
 so a patched read can never write the live `~/.claude/state/belt/` caches. A `--child`
 started any other way (by hand, with the real HOME) refuses before it runs an import or
 a check: `_run` names its tempdir in `CHILD_HOME_ENV`, and the child runs only when

@@ -463,9 +463,6 @@ class DiscoverQueueTests(unittest.TestCase):
                 "search/issues", gh_argv,
                 "harmonic-forge#686: no belt path may issue an "
                 f"issue-number-free account-wide scan: {argv}")
-            if "api" in gh_argv and "user" in gh_argv:
-                # harmonic-forge#1393: the cache keys on the credential's login, read once.
-                return _fake_completed('HTTP/2.0 200 OK\r\n\r\n{"login": "vitalharmony"}')
             if "api" in gh_argv and any("/comments" in a for a in gh_argv):
                 # harmonic-forge#570 preclose finding: the comments fetch
                 # must be an explicit GET and must read every page -- assert both
@@ -4447,7 +4444,6 @@ def setUpModule():
     _ETAG_ROOT_PATCHER = patch.object(watch_lane_posts._etag_cache, "cache_root",
                                       return_value=Path(_ETAG_TMP.name))
     _ETAG_ROOT_PATCHER.start()
-    watch_lane_posts._etag_cache._IDENTITY.clear()
 
 
 def tearDownModule():
@@ -4457,7 +4453,6 @@ def tearDownModule():
     _CURRENT_RELEASE_PATCHER.stop()
     _ETAG_ROOT_PATCHER.stop()
     _ETAG_TMP.cleanup()
-    watch_lane_posts._etag_cache._IDENTITY.clear()
     _ISSUE_META_PATCHER.stop()
 
 
