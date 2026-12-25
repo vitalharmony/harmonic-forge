@@ -83,6 +83,12 @@ class Wiring(Workflow):
         self.assertIn("continue-on-error: true", step)
         self.assertIn("timeout-minutes: 2", step)
 
+    def test_the_question_can_reach_github(self):
+        # Without the token every lookup fails quietly, and `main` re-tests everything.
+        step = self.step("id: reuse")
+        self.assertEqual(step[step.index("shell: bash"):step.index("run: |")],
+                         ["shell: bash", "env:", "GH_TOKEN: ${{ github.token }}"])
+
     def test_the_full_check_is_skipped_only_on_a_yes_and_its_failure_counts(self):
         self.assertEqual(self.step("jdx/mise-action@"), ["uses: jdx/mise-action@v4", GUARD])
         self.assertEqual(self.step("mise run ci-check"), ["run: mise run ci-check", GUARD])
