@@ -755,7 +755,7 @@ class TestCoreWithoutTheLearningPieces(TestWhereItWrites):
         shutil.copytree(root / "tools", self.copy / "tools",
                         ignore=shutil.ignore_patterns("__pycache__", "testdata", "test_*"))
         for name in self.LEARNING:
-            (self.copy / name).unlink()
+            (self.copy / name).unlink(missing_ok=True)  # a core-only tree has none of them
 
     def capture(self, lane: str, script: Path | None = None) -> subprocess.CompletedProcess:
         return super().capture(lane, self.copy / "tools" / "memory" / "capture_failure.py")
