@@ -46,7 +46,8 @@ skill.
    must show it open, not in the milestone being closed, and without the
    `tooling-exception` label.
 3. **Branch, in its own worktree:**
-   `git worktree add --no-track ~/Harmonic_Projects/.worktrees/harmonic-forge-release-0.y.0 -b release/0.y.0 origin/main`.
+   `git worktree add --no-track ~/Harmonic_Projects/.worktrees/harmonic-forge-release-0.y.0 -b release/0.y.0 main`.
+   Cut it from the live `main`, which step 4's log reads, never `origin/main`.
    Every edit, the gate, the commit and the push run in that worktree. The live
    checkout stays on `main` throughout: every lane reads forge from it, and the
    belt watcher stops when it leaves `main`.
@@ -60,9 +61,9 @@ skill.
    Under it, run exactly one scan:
    `python3 tools/gh/bounded_scan.py --repo F --scope milestone=<n>:closed`.
    It prints the snapshot's path, and exits 0 even when the list was cut off:
-   if the snapshot's `truncated` is true or it holds no items, stop and ask the
-   operator. Drop every item that carries `pull_request`,
-   reconcile the rest with the log, and name each gap to the operator.
+   drop every item that carries `pull_request`, and if the snapshot's
+   `truncated` is true or no issue is left, stop and ask the operator.
+   Reconcile the issues with the log, and name each gap to the operator.
 5. **Draft `release-notes/v0.y.0.md`:** a synthesis of that file, not a
    commit-by-commit dump: Highlights, Changes, Fixes, Platform and tooling,
    Migration notes, each item citing its issues, and one issue count for
@@ -105,15 +106,15 @@ skill.
    step 1 cleaned) and exits 2 from any other checkout or worktree.
 9. **Commit:** `git add release-notes/v0.y.0.md README.md docs/ROADMAP.md`,
    then `git commit`, in the release worktree.
-10. **HOLD: push.** First prove that nothing merged since step 3:
+10. **HOLD: push.** First prove that the notes cover all of `main`:
    `git fetch origin`, then
    `git merge-base --is-ancestor origin/main release/0.y.0` must exit 0. If it
-   does not, the tag would carry work the notes never saw: in the release
-   worktree, `git merge origin/main`; fast-forward the live checkout and rerun
-   step 4's log from the live checkout, because the log follows first parents
-   and would omit that work in the release worktree; read each new issue by
-   number, correct the notes, the counts and the ROADMAP line, and start again
-   at step 7.
+   does not, correct the notes first and take `main` in last, so a remedy that
+   stops partway still fails this check. Fast-forward the live checkout, keep
+   its `git rev-parse main` as `<notes sha>`, and rerun step 4's log there.
+   Read each new issue by number, correct the notes, the counts and the
+   ROADMAP line, and commit them as in step 9. Only then, in the release
+   worktree, `git merge <notes sha>`, and start again at step 7.
    Ask the operator. Then, in the release worktree,
    `git push -u origin release/0.y.0` and open the PR with no closing keyword
    in the body:
@@ -133,27 +134,30 @@ skill.
 12. **HOLD: merge.** Ask the operator, and say that nothing else merges to
     forge `main` from that go until step 14 is done. After the go, run
     `git fetch origin` and
-    `git merge-base --is-ancestor origin/main release/0.y.0` again. If it does
-    not exit 0, do not merge: do what step 10 says for that case; its push
-    updates the open PR. Otherwise squash merge, pinning
-    the head so a moved branch cannot slip in, alone in its own Bash call:
+    `git merge-base --is-ancestor origin/main <40-hex sha>`, on the PR head
+    step 11 checked and never on the local branch. If it does not exit 0, do
+    not merge: do what step 10 says for that case; its push updates the open
+    PR. Otherwise squash merge, pinning the head so a moved branch cannot
+    slip in, alone in its own Bash call:
     `gh pr merge <pr> -R vitalharmony/harmonic-forge --squash --match-head-commit <40-hex sha>`.
     Then read the merge commit:
     `gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit --jq .mergeCommit.oid`.
     A batch-merge authorization is the operator's to mint.
 13. **HOLD: tag.** Ask the operator. The merge happened on GitHub, so
     `git fetch origin` first. Then
-    `git merge-base --is-ancestor <merge sha>^ release/0.y.0` must exit 0. If
-    it does not, something merged just before the release: do not tag, and ask
-    the operator. Annotated tag on the full merge SHA:
+    `git merge-base --is-ancestor <merge sha>^ <40-hex sha>`, on the head
+    step 12 merged, must exit 0. If it does not, something merged just before
+    the release: do not tag, and ask the operator. Annotated tag on the full merge SHA:
     `git tag -a v0.y.0 <merge sha> -m "v0.y.0"`, then `git push origin v0.y.0`.
 14. **Verify installed, before anything else merges:** in the live checkout,
     `git fetch origin --tags`, then `git merge --ff-only origin/main`. Then
+    `git ls-remote --exit-code --tags origin v0.y.0` must exit 0 (if not, the tag
+    never reached GitHub: go back to step 13's push),
     `git describe --tags --exact-match` must print `v0.y.0`,
     `git status --short` must be empty, and
     `python3 tools/lane/check_installed_lane_sources.py --expected-root tools/lane`
     must exit 0. Without that flag the check only shows that the launchers
-    agree with each other. Post all three outputs on `<r>` with
+    agree with each other. Post all four outputs on `<r>` with
     `mise run lane-comment`, first with `--dry-run`, then the same line without
     it. If something merged first, never move the tag: report it and let the
     operator rule on what counts as installed.

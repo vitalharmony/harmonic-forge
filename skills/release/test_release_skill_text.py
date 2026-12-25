@@ -11,8 +11,8 @@ flag order or path fails.
 
 A rule is pinned as a whole sentence: its condition, place, command and ask
 together (harmonic-forge#2138). That catches a sentence that is removed or
-inverted. It does not catch contradictory prose added elsewhere; only added git,
-scan, merge and close commands are caught, over the whole file.
+inverted. Over the whole file, an added push, tag, switch, checkout or reset, and an
+added scan, PR merge or milestone close, also fail. Nothing else added is caught.
 """
 import re
 import tomllib
@@ -40,8 +40,12 @@ STEP_REFS = {
     "if step 15's read finds": "Next milestone, then close",
     "run step 15's create command": "Next milestone, then close",
     "`state_reason` in step 4's snapshot (": "Notes source",
-    "nothing merged since step 3": "Branch",
     "rerun step 4's log": "Notes source",
+    "which step 4's log reads": "Notes source",
+    "commit them as in step 9": "Commit",
+    "on the PR head step 11 checked": "CI",
+    "on the head step 12 merged": "HOLD: merge",
+    "go back to step 13's push": "HOLD: tag",
     "start again at step 7": "Gate",
     "do what step 10 says": "HOLD: push",
     "until step 14 is done": "Verify installed",
@@ -87,14 +91,16 @@ REQUIRED = {
                                         "before any release work starts",
                                         "must show it open, not in the milestone being closed, "
                                         "and without the `tooling-exception` label."],
-    "Branch": [f"git worktree add --no-track {WORKTREE} -b release/0.y.0 origin/main",
+    "Branch": [f"git worktree add --no-track {WORKTREE} -b release/0.y.0 main",
+               "Cut it from the live `main`, which step 4's log reads, never `origin/main`.",
                "Every edit, the gate, the commit and the push run in that worktree.",
                "The live checkout stays on `main` throughout"],
     "Notes source": [LOG + "--boundary version-minor:. --all --out <scratch path>",
                      "Then ask the operator for one `SCAN F milestone=<n>:closed: <reason>` "
-                     f"line. Under it, run exactly one scan: `{CLOSED_SCAN}`", CUT_SCAN,
-                     "Drop every item that carries `pull_request`, reconcile the rest with "
-                     "the log, and name each gap to the operator."],
+                     f"line. Under it, run exactly one scan: `{CLOSED_SCAN}`",
+                     "drop every item that carries `pull_request`, and if the snapshot's "
+                     "`truncated` is true or no issue is left, stop and ask the operator. "
+                     "Reconcile the issues with the log, and name each gap to the operator."],
     "Draft": ["release-notes/v0.y.0.md", "Consumer changes", CONSUMER_NOTES,
               "Unlinked entries",
               "one issue count for each `state_reason` in step 4's snapshot (`completed`, "
@@ -113,12 +119,15 @@ REQUIRED = {
                        "makes no network call", "exits 2"],
     "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md", "git commit",
                "in the release worktree"],
-    "HOLD: push": ["First prove that nothing merged since step 3: `git fetch origin`, then "
-                   f"{NOTHING_MERGED} must exit 0.",
-                   "in the release worktree, `git merge origin/main`; fast-forward the live "
-                   "checkout and rerun step 4's log from the live checkout",
-                   "correct the notes, the counts and the ROADMAP line, and start again at "
-                   "step 7. Ask the operator. Then, in the release worktree, "
+    "HOLD: push": ["First prove that the notes cover all of `main`: `git fetch origin`, then "
+                   f"{NOTHING_MERGED} must exit 0. If it does not, correct the notes first "
+                   "and take `main` in last,",
+                   "Fast-forward the live checkout, keep its `git rev-parse main` as "
+                   "`<notes sha>`, and rerun step 4's log there. Read each new issue by "
+                   "number, correct the notes, the counts and the ROADMAP line, and commit "
+                   "them as in step 9. Only then, in the release worktree, "
+                   "`git merge <notes sha>`, and start again at step 7. Ask the operator. "
+                   "Then, in the release worktree, "
                    "`git push -u origin release/0.y.0`",
                    "open the PR with no closing keyword in the body",
                    "gh pr create --repo vitalharmony/harmonic-forge --base main "
@@ -137,23 +146,26 @@ REQUIRED = {
                     "--jq .mergeCommit.oid",
                     "Ask the operator, and say that nothing else merges to forge `main` from "
                     "that go until step 14 is done. After the go, run `git fetch origin` and "
-                    f"{NOTHING_MERGED} again. If it does not exit 0, do not merge: do what "
-                    "step 10 says",
+                    "`git merge-base --is-ancestor origin/main <40-hex sha>`, on the PR head "
+                    "step 11 checked and never on the local branch. If it does not exit 0, "
+                    "do not merge: do what step 10 says",
                     "A batch-merge authorization is the operator's to mint."],
     "HOLD: tag": ["Ask the operator. The merge happened on GitHub, so `git fetch origin` "
-                  "first. Then `git merge-base --is-ancestor <merge sha>^ release/0.y.0` must "
-                  "exit 0. If it does not, something merged just before the release: do not "
-                  "tag, and ask the operator.",
+                  "first. Then `git merge-base --is-ancestor <merge sha>^ <40-hex sha>`, on "
+                  "the head step 12 merged, must exit 0. If it does not, something merged "
+                  "just before the release: do not tag, and ask the operator.",
                   "Annotated tag on the full merge SHA: "
                   '`git tag -a v0.y.0 <merge sha> -m "v0.y.0"`',
                   "git push origin v0.y.0"],
     "Verify installed": ["before anything else merges:** in the live checkout, "
                          "`git fetch origin --tags`", "git merge --ff-only origin/main",
+                         "`git ls-remote --exit-code --tags origin v0.y.0` must exit 0 (if not, "
+                         "the tag never reached GitHub: go back to step 13's push), "
                          "`git describe --tags --exact-match` must print `v0.y.0`, "
                          "`git status --short` must be empty, and",
                          "python3 tools/lane/check_installed_lane_sources.py "
                          "--expected-root tools/lane", "must exit 0",
-                         "Post all three outputs on `<r>`", "mise run lane-comment",
+                         "Post all four outputs on `<r>`", "mise run lane-comment",
                          "If something merged first, never move the tag: report it and let the "
                          "operator rule on what counts as installed."],
     "Next milestone, then close": ['select(.title=="0.<y+1>")',
@@ -207,7 +219,7 @@ GH_ALLOWED = [
 ]
 
 
-# Every git command in SKILL.md that can move a branch, a tag or a remote, in order
+# Every push, tag, switch, checkout and reset in SKILL.md, in order
 # (harmonic-forge#2138). Options before the verb count too: `git -C <path> switch`.
 GIT_MOVES = re.compile(r"\bgit(?:\s+(?:-[cC]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+"
                        r"(?:push|tag|switch|checkout|reset)\b[^`]*")
@@ -307,7 +319,7 @@ class ReleaseSkillText(unittest.TestCase):
 
     def test_the_live_checkout_never_leaves_main(self):
         """harmonic-forge#2138 AC2: only step 1 switches, and only to main. The whole file
-        holds exactly the four git commands that move a branch, a tag or a remote."""
+        holds exactly four push, tag, switch, checkout or reset commands."""
         text = _flat(SKILL.read_text(encoding="utf-8"))
         self.assertEqual([m.group(0) for m in GIT_MOVES.finditer(text)], GIT_MOVES_ALLOWED)
 
@@ -368,6 +380,8 @@ class ReleaseSkillText(unittest.TestCase):
                         "git tag -a v0.y.0", "git push origin v0.y.0"):
             head, _ = self.steps[self._at(command)[0]]
             self.assertTrue(head.startswith("HOLD"), f"step naming {command!r} is not a HOLD")
+            body = self._step(head)[1]
+            self.assertLess(body.index("Ask the operator"), body.index(command), head)
         text = _flat(SKILL.read_text(encoding="utf-8"))
         self.assertIn("The **push, the merge and the tag** each stop and ask the operator for a "
                       "go. Nothing in this skill closes an issue: the milestone closes, issues "
