@@ -94,6 +94,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import operator_queue  # noqa: E402
 import tasklist_owed as owed  # noqa: E402
 from turn_question import asks_a_question, last_assistant_text  # noqa: E402
 
@@ -473,6 +474,10 @@ def stop_decide(payload: dict) -> tuple[str, str]:
         return "allow", ""
     transcript = payload.get("transcript_path") or ""
     if asks_a_question(last_assistant_text(transcript or None, payload)):
+        return "allow", ""
+    # harmonic-forge#2140: the operator's waiting input runs only once this turn
+    # ends. No marker is cleared, so the next Stop names the same items.
+    if operator_queue.yielding(payload):
         return "allow", ""
     # harmonic-forge#1445 pass 1 (sticky-wicket PATCH): one block names every
     # reason. A stop chain gets one block (stop_hook_active lets the next Stop

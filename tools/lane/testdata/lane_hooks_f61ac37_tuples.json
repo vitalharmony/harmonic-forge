@@ -331,6 +331,7 @@
   ],
   "lane_only": [
     "block_lane2_status_claims.py",
+    "deny_foreground_slot.py",
     "deny_lane3_ae_self_post.py",
     "grant_ci_plan_override.py",
     "grant_loop_override.py",
@@ -339,6 +340,7 @@
     "record_tasklist_post.py",
     "require_ci_plan.py",
     "tasklist_hold.py",
-    "tier_model_trigger_check.py"
+    "tier_model_trigger_check.py",
+    "yield_to_operator.py"
   ]
 }

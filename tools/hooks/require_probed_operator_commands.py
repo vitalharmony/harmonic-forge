@@ -155,6 +155,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import operator_queue  # noqa: E402
 import tier_model_stop_backstop as backstop  # noqa: E402
 from tier_model_stop_backstop import scan_turn  # noqa: E402
 from turn_question import asks_a_question  # noqa: E402
@@ -964,7 +965,8 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - allow, but leave a trace (AC3)
         _log_error(exc, payload)
         return 0
-    if verdict == "block":
+    # harmonic-forge#2140: waiting operator input lets a lane's turn end.
+    if verdict == "block" and not operator_queue.yielding(payload):
         print(json.dumps({"decision": "block", "reason": reason}))
     return 0
 
