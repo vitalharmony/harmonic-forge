@@ -134,6 +134,22 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual([h for h in in_template if h in post.HANDOFF_HEADINGS],
                          post.HANDOFF_HEADINGS)
 
+    def test_the_template_asks_for_the_developer_docs_and_l1_post_never_refuses_on_them(self) -> None:
+        """harmonic-forge#2139: the section offers both answers, and a handoff posts
+        with it, without it, or with it left unfilled."""
+        template = (Path(__file__).resolve().parent.parent.parent / "templates"
+                    / "lane1-handoff.md").read_text(encoding="utf-8")
+        section = re.search(r"(?ms)^### Developer Docs\s*$\n(.*?)(?=^### )", template)
+        self.assertIsNotNone(section, "templates/lane1-handoff.md has no Developer Docs section")
+        self.assertIn("each developer-doc page", section.group(1))
+        self.assertIn("no adopter-facing change", section.group(1))
+        without = self._with_trace("1. Entry l1_post.py:94, verified-live (read).")
+        self.assertNotIn("Developer Docs", without)
+        post.validate_handoff(without, requires_preflight=False)
+        for answer in ("README.md, Quickstart", "no adopter-facing change", section.group(1)):
+            post.validate_handoff(f"{without}\n### Developer Docs\n{answer}\n",
+                                  requires_preflight=False)
+
     def _refused(self, trace: str) -> str:
         with self.assertRaises(SystemExit) as caught:
             post.validate_handoff(self._with_trace(trace), requires_preflight=False)
