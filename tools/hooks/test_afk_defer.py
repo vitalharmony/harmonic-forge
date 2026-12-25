@@ -19,6 +19,15 @@ def _bash(command, cwd):
             "session_id": "s-1", "cwd": str(cwd)}
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class DeferCase(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

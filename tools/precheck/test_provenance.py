@@ -44,6 +44,15 @@ FORCE_CMD = ("python3 tools/gh/kill_check.py run --repo vitalharmony/harmonic-fo
              "--checks checks.json")
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class Transcript:
     """A synthetic session transcript: assistant tool_use records, their
     results, and user records, appended as the harness would."""
@@ -1095,9 +1104,8 @@ class OverCount(Case):
         self.assertEqual(self.check(POST)[:2], ("allowed-provenance", None))
         self.setUp()
         self.body("Found (mechanism Q).\n")
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}):
-            self.assertTrue(P.record_prompt({"session_id": SESSION, "prompt_id": "p-9",
-                                             "prompt": pad + "see mechanism Q"}))
+        self.assertTrue(P.record_prompt({"session_id": SESSION, "prompt_id": "p-9",
+                                         "prompt": pad + "see mechanism Q"}))
         self.assertEqual(self.check(POST)[:2], ("allowed-provenance", None))
         self.setUp()
         self.body("Found (mechanism Q).\n")
@@ -1114,8 +1122,7 @@ class PromptRecord(Case):
                 "prompt": prompt, "transcript_path": str(self.t.path), "cwd": str(self.cwd)}
 
     def test_a_typed_prompt_is_evidence_before_its_record_is_written(self) -> None:
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}):
-            self.assertTrue(P.record_prompt(self.payload(f"use {SHA}")))
+        self.assertTrue(P.record_prompt(self.payload(f"use {SHA}")))
         self.body(f"at {SHA}\n")
         self.assertEqual(self.check(POST)[0], "allowed-provenance")
 
@@ -1139,8 +1146,7 @@ class PromptRecord(Case):
         no-op hook fails here."""
         hook = FORGE / "tools" / "hooks" / "provenance_prompt.py"
         done = subprocess.run([sys.executable, str(hook)], input=json.dumps(self.payload(f"use {SHA}")),
-                              capture_output=True, text=True, env={**os.environ, "CLAUDE_CODE_ENTRYPOINT": "cli"},
-                              timeout=30, check=False)
+                              capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual((done.returncode, done.stdout), (0, ""))
         self.body(f"at {SHA}\n")
         self.assertEqual(self.check(POST)[:2], ("allowed-provenance", None))

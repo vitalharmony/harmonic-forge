@@ -618,6 +618,10 @@ def toggle(payload: dict, entrypoint: str | None, now: float | None = None,
         except Exception:  # noqa: BLE001
             since = None
         return f"afk is ON since {since or 'unknown'}."
+    from batch_provenance import proof_refusal  # noqa: PLC0415
+    unproved = proof_refusal(prompt)
+    if unproved is not None:
+        return f"afk REFUSED: {unproved}. Nothing was written."
     now = time.time() if now is None else now
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     with Locked():

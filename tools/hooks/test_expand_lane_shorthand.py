@@ -43,6 +43,15 @@ def _run(prompt: str) -> dict | None:
     return json.loads(text) if text else None
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class OverlayArmingDoesNotLeak(unittest.TestCase):
     """harmonic-forge#1663 AC6: `main()` arms `manifest_overlay.refuse_reads`
     for its process; run in-process here, it must leave the flag unset, or every

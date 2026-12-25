@@ -48,6 +48,15 @@ def page_output(status: int, items=None, etag='W/"e1"', link="", remaining=None)
     return head + "\n" + body
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class Runner:
     """Answers each page of a list call from `pages`; records the argv."""
 

@@ -23,6 +23,16 @@ KEY = "F892"
 URL = "https://github.com/vitalharmony/harmonic-forge/issues/892#issuecomment-123"
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    import os  # noqa: PLC0415
+    env = patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class FakeGh:
     """POST returns URL; the refetch returns whatever `fetched` says."""
 

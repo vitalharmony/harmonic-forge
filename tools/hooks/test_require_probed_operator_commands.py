@@ -19,6 +19,15 @@ import tier_model_stop_backstop as backstop  # noqa: E402
 FENCE = "````"
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class Transcript:
     """A synthetic transcript: one user turn, Bash calls, a final text."""
 
@@ -346,6 +355,8 @@ class DirectiveStores(unittest.TestCase):
         (archive / ".hf-telemetry-test-root").write_text("")
         env = mock.patch.dict(os.environ, {
             "LANE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli",
+            # harmonic-forge#2133: as at Stop, no proof exists for this session.
+            "CLAUDE_CODE_SESSION_ID": "no-proof-here",
             "HARMONIC_FORGE_TELEMETRY_ARCHIVE": str(archive),
             "PRECHECK_GATE_DIR": str(self.tmp / "gate")})
         env.start()
@@ -699,7 +710,17 @@ class DirectiveParity(DirectiveStores):
     def written(self, line: str) -> bool:
         """Every grant the prompt hook would write for `line`. A BATCH line is
         granted when its merge slots are written and every IMC key on it gets
-        its waiver record (the label read stubbed as `tooling-exception`)."""
+        its waiver record (the label read stubbed as `tooling-exception`). The
+        prompt hook has the mod's proof; the Stop hook under test has none."""
+        proved = mock.patch("batch_provenance.proof_refusal", return_value=None)
+        proved.start()
+        self.addCleanup(proved.stop)
+        try:
+            return self._written(line)
+        finally:
+            proved.stop()
+
+    def _written(self, line: str) -> bool:
         root = self.stores()
         shorthand.authorize_force(line, SESSION, "1")
         shorthand.authorize_park(line, SESSION, "1")
@@ -715,6 +736,21 @@ class DirectiveParity(DirectiveStores):
         wanted = shorthand.imc_keys(line) or []
         return "REFUSED" not in receipt and all(
             imc_waiver.hook_record_path(k).exists() for k in wanted)
+
+    def test_the_rehearsal_ends_with_the_check(self):
+        """harmonic-forge#2133: a flag left on would let every later line through."""
+        import batch_provenance  # noqa: PLC0415
+        seen = []
+
+        def boom(*_args):
+            seen.append(batch_provenance.REHEARSAL)
+            raise RuntimeError("boom")
+
+        self.assertIsNone(hook.directive_problem("PARK H1", SESSION, "1", hook._authorizers()))
+        self.assertIs(batch_provenance.REHEARSAL, False)
+        with self.assertRaises(RuntimeError):
+            hook.directive_problem("PARK H1", SESSION, "1", (boom,))
+        self.assertEqual((seen, batch_provenance.REHEARSAL), ([True], False))
 
     def test_hook_allows_exactly_what_the_authorizer_grants(self):
         kinds_allowed = set()
@@ -791,7 +827,8 @@ class BatchAndTriggerDirectives(DirectiveStores):
         self.assertIn("cross-account", reason)
         self.assertNotIn("written", reason)  # a dry run never claims a write
         self.assertEqual(self.files(), [])
-        answer = shorthand.authorize_imc("BATCH IMC F1639 K5", SESSION, "1", dry_run=True)
+        with mock.patch("batch_provenance.REHEARSAL", True):
+            answer = shorthand.authorize_imc("BATCH IMC F1639 K5", SESSION, "1", dry_run=True)
         self.assertTrue(answer.receipt.startswith(
             "IMC: would check labels and record F1639"), answer.receipt)
         self.assertNotIn("written", answer.receipt)
@@ -808,7 +845,8 @@ class BatchAndTriggerDirectives(DirectiveStores):
 
     def test_authorize_batch_dry_run_writes_nothing(self):
         """AC1 (reforge kill check 1): the dry run stops before `top_up`."""
-        answer = shorthand.authorize_batch("BATCH F1639", session_id=SESSION, dry_run=True)
+        with mock.patch("batch_provenance.REHEARSAL", True):
+            answer = shorthand.authorize_batch("BATCH F1639", session_id=SESSION, dry_run=True)
         self.assertIs(answer.ok, True)
         self.assertIn("would authorize F1639", answer.receipt)
         self.assertIsNone(shorthand.authorize_batch("no batch here", dry_run=True))

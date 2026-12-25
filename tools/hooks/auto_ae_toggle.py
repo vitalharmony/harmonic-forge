@@ -211,6 +211,10 @@ def toggle(payload: dict, lane: str | None, entrypoint: str | None,
         covered = ", ".join(sorted(current.get("leases_at_set") or {})) or "none"
         return (f"auto-AE is {'ON, covering ' + covered if current.get('on') else 'OFF'}. "
                 f"Live BATCH leases: {', '.join(sorted(_auto_ae.live_leases())) or 'none'}.")
+    from batch_provenance import proof_refusal  # noqa: PLC0415
+    unproved = proof_refusal(prompt)
+    if unproved is not None:
+        return f"auto-AE REFUSED: {unproved}. Nothing was written."
     with _Locked():
         leases = _auto_ae.live_leases()
         if not leases:
