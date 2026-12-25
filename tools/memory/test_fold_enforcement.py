@@ -1,0 +1,193 @@
+"""A fold owed for a repeated, promoted rule records only with an open issue
+named for its most common kind of failure (harmonic-forge#2171).
+
+Every test uses a temp store, repo and marker, and a stand-in issue reader.
+"""
+from __future__ import annotations
+
+import io
+import json
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import fold_due  # noqa: E402
+import fold_enforcement  # noqa: E402
+import test_fold_due  # noqa: E402
+
+RULE = "R-0419"
+
+
+def failure(rule: str = RULE, tool: str | None = "bash-string", cls: str | None = "shell", **more) -> dict:
+    return {"rule_ref": rule, "tool": tool, "class": cls, **more}
+
+
+class Base(test_fold_due.Base):
+    def setUp(self) -> None:
+        super().setUp()
+        for patch in (mock.patch.object(fold_enforcement, "promoted_rules", return_value={RULE, "R-0039"}),
+                      mock.patch.object(fold_enforcement, "_read_issue", self.read_issue)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.verdict, self.reads = ("open", "open"), []
+        self.record(test_fold_due.NOW - timedelta(days=1))
+        self.before = self.marker.read_bytes()
+
+    def read_issue(self, repo: str, number: int) -> tuple[str, str]:
+        self.reads.append((repo, number))
+        return self.verdict
+
+    def log(self, *records: dict) -> None:
+        (self.store / "protocol-failures.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    def run_it(self, *args: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            code = fold_due.main(["--store", str(self.store), "--repo", str(self.repo),
+                                  "--marker", str(self.marker), *args])
+        return code, out.getvalue()
+
+    def refused(self, *args: str) -> str:
+        code, out = self.run_it("--record", *args)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.marker.read_bytes(), self.before)
+        return out
+
+    def records(self, *args: str) -> None:
+        code, out = self.run_it("--record", *args)
+        self.assertEqual(code, 0, out)
+        self.assertNotEqual(self.marker.read_bytes(), self.before)
+
+
+class Refuses(Base):
+    def test_no_issue_named(self) -> None:
+        self.log(failure(), failure())
+        out = self.refused()
+        self.assertIn(f"{RULE} failed again; its most common kind is bash-string/shell, 2 times", out)
+        self.assertIn("--enforcement bash-string/shell=<KEY>", out)
+        self.assertEqual(self.reads, [])
+
+    def test_an_issue_that_is_not_open(self) -> None:
+        self.log(failure(), failure())
+        for verdict in ("closed", "unreadable", "missing", "pr"):
+            with self.subTest(verdict=verdict):
+                self.verdict = (verdict, "detail")
+                self.assertIn(verdict, self.refused("--enforcement", "bash-string/shell=F1234"))
+
+    def test_an_issue_for_another_kind(self) -> None:
+        self.log(failure(), failure())
+        for given in ("preclose_check/args=F1234", "shell=F1234", "F1234"):
+            with self.subTest(given=given):
+                self.assertIn("does not name that kind", self.refused("--enforcement", given))
+        self.assertEqual(self.reads, [])
+
+    def test_a_name_that_is_no_issue_key(self) -> None:
+        self.log(failure(), failure())
+        for key in ("", "1234", "Z9"):
+            with self.subTest(key=key):
+                self.assertIn("not an issue key", self.refused("--enforcement", f"bash-string/shell={key}"))
+
+    def test_an_unreadable_registry(self) -> None:
+        self.log(failure(), failure())
+        fold_enforcement.promoted_rules.side_effect = OSError("boom")
+        self.assertIn("boom", self.refused())
+
+
+class Records(Base):
+    def test_an_open_issue_for_the_top_kind(self) -> None:
+        self.log(failure(), failure())
+        self.records("--enforcement", "bash-string/shell=F1234")
+        self.assertEqual(self.reads, [("vitalharmony/harmonic-forge", 1234)])
+
+    def test_a_rule_outside_the_registry(self) -> None:
+        self.log(failure("R-9999"), failure("R-9999"))
+        self.records()
+
+    def test_no_kind_qualifies(self) -> None:
+        for name, rows in {
+            "one of each kind": [failure(), failure(cls="args")],
+            "no tool": [failure(tool=None), failure(tool=None)],
+            "no class": [failure(cls=""), failure(cls="")],
+            "reasoning": [failure(tool="none", cls="other:reasoning")] * 2,
+            "no rule": [failure(""), failure("")],
+        }.items():
+            with self.subTest(name):
+                self.marker.write_bytes(self.before)
+                self.log(*rows)
+                self.records()
+
+    def test_failures_before_the_last_fold(self) -> None:
+        self.log(failure(), failure())
+        self.record(test_fold_due.NOW)
+        self.before = b""
+        self.records()
+
+    def test_no_marker_or_a_replaced_log(self) -> None:
+        self.log(failure(), failure())
+        self.marker.unlink()
+        self.records()
+        self.log(failure(cls="args"), failure(cls="args"))  # another log of the same length
+        self.before = b""
+        self.records()
+
+    def test_a_failure_logged_during_the_issue_read_counts_next_time(self) -> None:
+        self.log(failure(), failure())
+
+        def read(repo: str, number: int) -> tuple[str, str]:
+            self.log(failure(), failure(), failure(), failure())
+            return "open", "open"
+
+        with mock.patch.object(fold_enforcement, "_read_issue", read):
+            self.records("--enforcement", "bash-string/shell=F1234")
+        self.assertEqual(fold_due.read_marker(self.marker)["failures_offset"], 2)
+        self.assertEqual(self.run_it("--record")[0], 1)
+
+
+class TopKind(Base):
+    def top(self, *records: dict):
+        return fold_enforcement.required(fold_due.failure_events([json.dumps(r) for r in records], 0),
+                                         {RULE, "R-0039"})
+
+    def test_one_event_counts_once_per_kind(self) -> None:
+        split = [failure(session="s", event="e")] * 5
+        self.assertIsNone(self.top(*split))
+        self.assertIsNone(self.top(*split, failure(cls="args")))
+        self.assertEqual(self.top(*split, failure()), (RULE, "bash-string", "shell", 2))
+
+    def test_the_largest_over_every_rule(self) -> None:
+        rows = [failure()] * 2 + [failure("R-0039", "l1_post", "body")] * 3
+        self.assertEqual(self.top(*rows), ("R-0039", "l1_post", "body", 3))
+
+    def test_the_same_kind_under_two_rules_is_two_groups(self) -> None:
+        self.assertEqual(self.top(*[failure()] * 2, *[failure("R-0039")] * 2, *[failure(cls="args")] * 3),
+                         (RULE, "bash-string", "args", 3))
+
+    def test_a_tie_takes_the_name_that_sorts_first(self) -> None:
+        self.assertEqual(self.top(*[failure(cls="shell")] * 2, *[failure(cls="args")] * 2).cls, "args")
+
+    def test_a_reasoning_error_never_hides_a_smaller_kind(self) -> None:
+        rows = [failure(tool="none", cls="other:reasoning")] * 5 + [failure()] * 2
+        self.assertEqual(self.top(*rows).name, "bash-string/shell")
+
+
+class Check(Base):
+    def test_the_check_reads_no_issue_and_does_not_need_the_module(self) -> None:
+        self.log(failure(), failure())
+        with mock.patch.dict(sys.modules, {"fold_enforcement": None}):  # an import of it raises
+            code, out = self.run_it()
+        self.assertEqual((code, self.reads), (0, []), out)
+        self.assertIn(f"memory-fold owed: {RULE} failed again", out)
+
+
+class Live(unittest.TestCase):
+    def test_the_real_registry_holds_the_rule(self) -> None:
+        self.assertIn(RULE, fold_enforcement.promoted_rules())
+
+
+if __name__ == "__main__":
+    unittest.main()

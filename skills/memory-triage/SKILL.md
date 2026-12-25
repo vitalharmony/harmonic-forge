@@ -182,6 +182,12 @@ behind the current task, mention it once, then:
    lint falls back to another directory, which may exist and be empty.
 4. Record the fold so the triggers measure from here:
    `python3 ~/harmonic-forge/tools/memory/fold_due.py --record`.
+   When a rule that already exists failed again, it refuses and prints the
+   rule, the most common kind of failure and its count (harmonic-forge#2171).
+   Lane 1 then finds the open issue for a gate on that kind, or files one
+   under R-0039, and runs the same command with
+   `--enforcement <tool>/<class>=<KEY>`, such as
+   `--enforcement bash-string/shell=F1234`. A closed issue is refused.
 
 ## What this skill does not do
 

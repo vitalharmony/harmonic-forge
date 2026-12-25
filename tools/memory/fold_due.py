@@ -20,7 +20,9 @@ A missing or unreadable marker means "owed: no marker". It prints one line,
 `memory-fold owed: <trigger>`, for the first trigger that fires, and nothing
 otherwise. The check always exits 0: a check that tells Lane 1 about owed work must
 never break the hook that runs it. `--record` exits 1 and writes nothing when
-a measurement fails.
+a measurement fails, or when a promoted rule failed again and no open issue is
+named for its most common kind of failure (`fold_enforcement.py`,
+harmonic-forge#2171).
 """
 from __future__ import annotations
 
@@ -139,8 +141,9 @@ class MeasurementError(RuntimeError):
     failed measurement must never become a 0 baseline)."""
 
 
-def snapshot(store: Path, repo: Path, now: datetime, known: dict | None = None) -> dict:
-    lines = _failure_lines(store)
+def snapshot(store: Path, repo: Path, now: datetime, known: dict | None = None,
+             lines: list[str] | None = None) -> dict:
+    lines = _failure_lines(store) if lines is None else lines
     surfaces: dict[str, dict] = {}
     roots = [Path(v["path"]) for v in (known or {}).values()
              if isinstance(v, dict) and isinstance(v.get("path"), str)]
@@ -187,12 +190,14 @@ def read_marker(path: Path | None = None) -> dict | None:
     return data if ok else None
 
 
-def record(store: Path, repo: Path, now: datetime, path: Path | None = None) -> Path:
-    """Write the snapshot atomically (temp file plus rename)."""
+def record(store: Path, repo: Path, now: datetime, path: Path | None = None,
+           lines: list[str] | None = None) -> Path:
+    """Write the snapshot atomically (temp file plus rename). `lines` is the
+    failure log the caller already read, so a record added since is not skipped."""
     target = path or marker_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     old = read_marker(target)
-    data = snapshot(store, repo, now, old["surface_bytes"] if old else None)
+    data = snapshot(store, repo, now, old["surface_bytes"] if old else None, lines)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".marker-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -212,6 +217,45 @@ def _grew(now_value: int, then_value: int) -> bool:
 KINDS = ("no-marker", "volume", "recurrence", "growth", "fallback")
 
 
+def log_replaced(lines: list[str], marker: dict) -> bool:
+    """Was the failure log truncated or replaced since the marker?"""
+    offset = marker["failures_offset"]
+    return offset > len(lines) or _head_hash(lines, offset) != marker["failures_head"]
+
+
+def failure_events(lines: list[str], offset: int) -> dict[str, dict[tuple, set]]:
+    """Per `rule_ref`, its events from `offset` on, each with the `(tool, class)`
+    kinds its records carry.
+
+    A split event (one slip per record, harmonic-forge#1288) writes several
+    records sharing an explicit `--event` within one session: it counts once.
+    Every other record counts once per line, legacy records included. A turn
+    is not an event: one operator prompt can span unrelated slips."""
+    events: dict[str, dict[tuple, set]] = {}
+    for line_no, line in enumerate(lines[offset:], start=offset):
+        try:
+            data = json.loads(line)
+            ref = data.get("rule_ref")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(ref, str) and ref.strip():
+            session, event = data.get("session"), data.get("event")
+            unit = ("event", str(session), str(event)) if session and event else ("line", line_no)
+            kind = tuple(v.strip() if isinstance(v, str) else "" for v in (data.get("tool"), data.get("class")))
+            events.setdefault(ref.strip(), {}).setdefault(unit, set()).add(kind)
+    return events
+
+
+def enforcement_problem(lines: list[str], marker: dict | None, given: str | None) -> str | None:
+    """Why `--record` must refuse, or None (harmonic-forge#2171)."""
+    if marker is None or log_replaced(lines, marker):
+        return None
+    import fold_enforcement  # noqa: PLC0415 -- never on the check's path
+    kind = fold_enforcement.required(failure_events(lines, marker["failures_offset"]),
+                                     fold_enforcement.promoted_rules())
+    return fold_enforcement.problem(kind, given) if kind else None
+
+
 def owed(store: Path, repo: Path, now: datetime, marker: dict | None) -> list[tuple[str, str]]:
     """Every trigger that fires, as (kind, message), in order. Empty: none owed."""
     if marker is None:
@@ -226,25 +270,8 @@ def owed(store: Path, repo: Path, now: datetime, marker: dict | None) -> list[tu
         fired.append(("volume", f"{new} new feedback memories since the last fold"))
 
     lines = _failure_lines(store)
-    offset = marker["failures_offset"]
-    if offset > len(lines) or _head_hash(lines, offset) != marker["failures_head"]:
-        offset = 0  # the log was truncated or replaced: count all of it
-    # A split event (one slip per record, harmonic-forge#1288) writes several
-    # records sharing an explicit `--event` within one session: it counts once.
-    # Every other record counts once per line, legacy records included. A turn
-    # is not an event: one operator prompt can span unrelated slips.
-    units: dict[str, set] = {}
-    for line_no, line in enumerate(lines[offset:], start=offset):
-        try:
-            data = json.loads(line)
-            ref = data.get("rule_ref")
-        except (ValueError, AttributeError):
-            continue
-        if isinstance(ref, str) and ref.strip():
-            session, event = data.get("session"), data.get("event")
-            unit = ("event", str(session), str(event)) if session and event else ("line", line_no)
-            units.setdefault(ref.strip(), set()).add(unit)
-    counts = {ref: len(seen) for ref, seen in units.items()}
+    offset = 0 if log_replaced(lines, marker) else marker["failures_offset"]
+    counts = {ref: len(units) for ref, units in failure_events(lines, offset).items()}
     recurring = sorted(r for r, n in counts.items() if n >= RECURRENCE_THRESHOLD)
     if recurring:
         fired.append(("recurrence", f"{', '.join(recurring)} failed again since the last fold"))
@@ -270,6 +297,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="Repo whose always-loaded surface is measured (default: cwd).")
     parser.add_argument("--record", action="store_true",
                         help="Record the post-fold snapshot; run at the end of a fold.")
+    parser.add_argument("--enforcement", metavar="TOOL/CLASS=KEY",
+                        help="With --record: the open issue for the kind of failure --record asked about, "
+                             "such as bash-string/shell=F1234.")
     parser.add_argument("--marker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
@@ -278,7 +308,12 @@ def main(argv: list[str] | None = None) -> int:
         now = datetime.now(timezone.utc)
         if args.record:
             try:
-                print(f"memory-fold recorded: {record(store, repo, now, args.marker)}")
+                lines = _failure_lines(store)
+                why = enforcement_problem(lines, read_marker(args.marker), args.enforcement)
+                if why:
+                    print(f"fold_due: not recorded: {why}", file=sys.stderr)
+                    return 1
+                print(f"memory-fold recorded: {record(store, repo, now, args.marker, lines)}")
             except Exception as exc:  # noqa: BLE001 -- any failure: nothing written, exit 1
                 print(f"fold_due: not recorded: {exc!r}", file=sys.stderr)
                 return 1

@@ -17,6 +17,8 @@ globs = [
     "tools/memory/test_memory_triage.py",
     "tools/memory/fold_due.py",
     "tools/memory/test_fold_due.py",
+    "tools/memory/fold_enforcement.py",
+    "tools/memory/test_fold_enforcement.py",
     "tools/memory/session_start_summary.py",
     "tools/memory/backfill_frontmatter.py",
     "tools/memory/allow_unpromoted.toml",
