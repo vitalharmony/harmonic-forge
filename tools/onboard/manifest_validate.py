@@ -21,24 +21,25 @@ if TYPE_CHECKING:
 #: tools/gh/release_milestone.RELEASE_TITLE (tools/onboard does not import tools/gh).
 _VERSION_TITLE = re.compile(r"^\d+(?:\.\d+)*$")
 
-_VERSION = re.compile(r"v(\d{4})\.(0[1-9]|1[0-2])\.(\d+)")
+#: Forge's own release tags, SemVer (docs/ROADMAP.md). `[0-9]`: `\d` matches non-ASCII digits.
+_VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 #: GitHub login grammar, ASCII only (harmonic-forge#1596).
 _LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 
 
 def check_min_version(value: object, label: str, name: str) -> None:
-    """`min_version` is absent or the epic's `vYYYY.MM.N`."""
+    """`min_version` is absent or a forge release tag, `vX.Y.Z`."""
     if value is None:
         return
     if not isinstance(value, str) or not _VERSION.fullmatch(value):
-        raise ManifestError(f"{label}: {name} min_version {value!r} is not vYYYY.MM.N")
+        raise ManifestError(f"{label}: {name} min_version {value!r} is not vX.Y.Z")
 
 
 def parse_version(value: str) -> tuple[int, int, int]:
-    """`(year, month, n)` of a valid `vYYYY.MM.N` (for S10's `doctor`)."""
+    """`(major, minor, patch)` of a valid `vX.Y.Z`, for `doctor`."""
     match = _VERSION.fullmatch(value)
     if match is None:
-        raise ManifestError(f"version {value!r} is not vYYYY.MM.N")
+        raise ManifestError(f"version {value!r} is not vX.Y.Z")
     return int(match.group(1)), int(match.group(2)), int(match.group(3))
 
 

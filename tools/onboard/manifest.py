@@ -63,7 +63,7 @@ class Project:
     onboarded: bool = False
     token_exception: str | None = None  # harmonic-forge#805
     workspace: str | None = None  # harmonic-forge#917
-    min_version: str | None = None  # harmonic-forge#1527: vYYYY.MM.N; S10's doctor enforces it
+    min_version: str | None = None  # harmonic-forge#1527: vX.Y.Z; `doctor` reports it
     protocol: Protocol | None = None
 
     @property

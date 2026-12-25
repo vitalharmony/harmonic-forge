@@ -1,0 +1,148 @@
+"""`doctor`'s checks on the app repo and its config (harmonic-forge#1533).
+
+The overlay's fourth reader, by operator ruling on harmonic-forge#1533: it reads
+an app repo's `.claude/forge.toml` only to report on it, and no gate, hook or
+lookup ever sees the answer. Each check yields `(level, message, fix)`.
+"""
+from __future__ import annotations
+
+import os
+import shlex
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import doctor_forge_checks as forge  # noqa: E402
+import forge_onboard_install as foi  # noqa: E402
+import manifest  # noqa: E402
+import manifest_identity  # noqa: E402
+import manifest_overlay  # noqa: E402
+import manifest_slots  # noqa: E402
+from doctor_forge_checks import Context, Rows, instance, q  # noqa: E402
+from manifest_protocol import ManifestError  # noqa: E402
+from manifest_validate import parse_version  # noqa: E402
+
+LANES = ("1", "2", "3")
+
+
+def _project(ctx: Context):
+    """The app repo's project, or None: nothing registers it, or its config is
+    refused. `config` reports both, so the checks after it stay quiet."""
+    try:
+        return manifest_overlay.project_for_checkout(ctx.repo_root)
+    except ManifestError:
+        return None
+
+
+def _origin(ctx: Context) -> str:
+    return forge.git(ctx.repo_root, "remote", "get-url", "origin").strip()
+
+
+def _instance_rows() -> Rows:
+    path = instance.config_path()
+    try:
+        _path, data = instance._read()
+    except ValueError as exc:
+        yield "error", str(exc), f"correct {q(str(path))}"
+        return
+    for key in sorted(set(data or {}) & set(manifest.Project.__dataclass_fields__)):
+        yield ("error", f"a key in the wrong file: `{key}` belongs in <repo>/.claude/forge.toml, not {path}",
+               f"move {key} from {path} to <repo>/.claude/forge.toml")
+    try:
+        instance.lane_hook_overlay()
+    except ValueError as exc:
+        yield "error", str(exc), f"add lane_hook_overlay = \"none\" to {path}, above any [table]"
+
+
+def config(ctx: Context) -> Rows:
+    base = None
+    try:
+        base = manifest.load()
+    except ManifestError as exc:
+        yield "error", str(exc), f"correct {q(str(manifest.manifest_path()))}"
+    yield from _instance_rows()
+    if ctx.repo_root is None:
+        yield ("error", f"{ctx.repo} is not inside a git checkout",
+               shlex.join(["python3", str(HERE / "doctor.py"), "--repo"]) + " <your app checkout>")
+        return
+    if base is None:
+        return  # every lookup below reads projects.toml first
+    try:
+        project = manifest_overlay.project_for_checkout(ctx.repo_root)
+    except ManifestError as exc:
+        yield "error", str(exc), "correct the file the message names, then rerun doctor"
+        return
+    if project is None:
+        yield ("error", f"{ctx.repo_root} is registered nowhere",
+               "create .claude/forge.toml in the app repo's main checkout with [project] name, prefix, "
+               "repo = \"<origin owner/name>\" and account = \"<owner>\"")
+        return
+    refusals: dict[str, list[str]] = {}
+    for lane in LANES:
+        try:
+            manifest_slots.launch_identity(_origin(ctx), ctx.repo_root, lane)
+        except ManifestError as exc:
+            refusals.setdefault(str(exc), []).append(lane)
+    for message, lanes in refusals.items():
+        yield ("error", f"lane {', '.join(lanes)} would refuse to launch: {message}",
+               "correct the file the message names, then rerun doctor")
+
+
+def min_version(ctx: Context) -> Rows:
+    project = _project(ctx)
+    want = project.min_version if project else None
+    if want is None or (ctx.current and parse_version(ctx.current) >= parse_version(want)):
+        return
+    # On `main`, never `switch`: that would take the checkout off its branch.
+    yield ("error", f"{project.repo} needs forge {want} or later; this checkout holds {ctx.current or 'no release'}",
+           f"git -C {q(str(ctx.root))} pull --ff-only" if ctx.on_main else ctx.switch(want))
+
+
+def lane_env(ctx: Context) -> Rows:
+    name = ctx.repo_root.name
+    if foi._LANE_SUFFIX.fullmatch(name) and not os.environ.get("LANE"):
+        yield "error", f"inside {name} with LANE unset", f"start the session with lane{name.rpartition('-lane')[2]}"
+
+
+def worktrees(ctx: Context) -> Rows:
+    try:
+        plan = foi.plan_worktrees(ctx.repo_root)
+    except foi.InstallError as exc:
+        yield "error", str(exc), f"correct what the message names, then {ctx.install()}"
+        return
+    for path, check in plan:
+        if check is None:
+            yield "error", f"lane worktree missing: {path}", ctx.install()
+        elif check.status == foi.FAIL:
+            yield "error", check.detail, f"correct what the message names, then {ctx.install()}"
+
+
+def lane_tokens(ctx: Context) -> Rows:
+    project = _project(ctx)
+    if project is None:
+        return
+    migrate = shlex.join(["python3", str(ctx.root / "tools" / "gh" / "projects_token.py"), "migrate"])
+    shared = set()
+    for lane in LANES:
+        try:
+            mode, account, slot, _token = manifest_slots.launch_identity(_origin(ctx), ctx.repo_root, lane)
+        except ManifestError:
+            continue  # `config` reports it
+        if mode != "lane":
+            shared.add((mode, account))
+        elif not manifest_identity._hosts_file_token(Path(slot)):
+            yield ("warning", f"lane {lane} has no gh token in {slot}; its launcher will refuse",
+                   f"GH_CONFIG_DIR={q(slot)} gh auth login --with-token --insecure-storage && "
+                   f"{migrate} {q(Path(slot).name)}")
+    for mode, account in sorted(shared):
+        first = f"register {project.repo} in projects.toml with a [[project]] entry, then " if mode == "ambient" else ""
+        yield ("warning", f"lanes 1-3 share one gh login ({account})",
+               f"{first}declare [accounts.{account}] lane_slots = true in projects.toml and log each lane slot in")
+
+
+#: `(check, what it needs, function)`, run after the forge root's own checks.
+CHECKS = (
+    ("config", (), config), ("min_version", ("root", "repo_root"), min_version),
+    ("lane_env", ("repo_root",), lane_env), ("worktrees", ("root", "repo_root"), worktrees),
+    ("lane_tokens", ("root", "repo_root"), lane_tokens))

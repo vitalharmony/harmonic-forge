@@ -8,7 +8,7 @@ restored on cleanup. None reads the live manifest or the repo's own cwd. The
 case numbers are the handoff's TC numbers.
 
 The overlay has three consumers (sticky-wicket R1; the third, `manifest_invoking`, is
-harmonic-forge#1579's): `account_for_origin(checkout=)` and `ci_plan`, which `consumer`
+harmonic-forge#1579's) and one reader that only reports, `doctor` (harmonic-forge#1533): `account_for_origin(checkout=)` and `ci_plan`, which `consumer`
 below drives. Every other path-keyed reader returns its origin/main answer.
 `overlay_only_fixture` and `probe_from` are imported by the BATCH tests (TC17)
 and the gate-equivalence tests in `tools/hooks/test_overlay_never_reaches_a_gate.py`.
@@ -284,13 +284,13 @@ class AC3RegisteredOverlayMerges(OverlayCase):
 
 class AC4MinVersion(OverlayCase):
     def test_tc4_min_version_parsed_and_exposed(self) -> None:
-        repo = self.repo("app", APP_URL, overlay_text(extra='min_version = "v2026.12.1"\n'))
+        repo = self.repo("app", APP_URL, overlay_text(extra='min_version = "v0.4.0"\n'))
         base = self.base()
-        self.assertEqual(mo.project_for_checkout(repo, base).min_version, "v2026.12.1")
-        self.assertEqual(mv.parse_version("v2026.12.1"), (2026, 12, 1))
+        self.assertEqual(mo.project_for_checkout(repo, base).min_version, "v0.4.0")
+        self.assertEqual(mv.parse_version("v0.4.0"), (0, 4, 0))
         listed = self.base(text=FILLER.replace('path = "/nonexistent/forge"',
-                                               'path = "/nonexistent/forge"\nmin_version = "v2026.12.1"'))
-        self.assertEqual(mf.load(listed)[0].min_version, "v2026.12.1")
+                                               'path = "/nonexistent/forge"\nmin_version = "v0.4.0"'))
+        self.assertEqual(mf.load(listed)[0].min_version, "v0.4.0")
 
     def test_tc4_malformed_min_version_raises_in_overlay_and_base(self) -> None:
         repo = self.repo("app", APP_URL, overlay_text(extra='min_version = "2026.12"\n'))
@@ -299,6 +299,12 @@ class AC4MinVersion(OverlayCase):
                                             'path = "/nonexistent/forge"\nmin_version = "2026.12"'))
         with self.assertRaisesRegex(ManifestError, "min_version"):
             mf.load(bad)
+
+    def test_the_version_grammar_is_semver(self) -> None:
+        self.assertEqual(mv.parse_version("v0.10.0"), (0, 10, 0))
+        for bad in ("v0.4", "v00.4.0", "v0.04.0", "0.4.0", "v0.4.0-rc1", "v0.4.0\n", "v\u0660.4.0", "v2026.12.01"):
+            with self.subTest(bad=bad), self.assertRaises(ManifestError):
+                mv.parse_version(bad)
 
 
 class IssueTC4Unreadable(OverlayCase):
@@ -551,12 +557,12 @@ class RegisteredOverlayNeedsOnlyItsRepo(OverlayCase):
     equal", so its overlay needs only `repo`; an overlay-only entry needs all three."""
 
     def test_r2_a_registered_overlay_may_omit_name_and_prefix(self) -> None:
-        repo = self.repo("app", APP_URL, '[project]\nrepo = "acme/app"\nmin_version = "v2026.12.1"\n')
+        repo = self.repo("app", APP_URL, '[project]\nrepo = "acme/app"\nmin_version = "v0.4.0"\n')
         base = self.base(self.registered(repo))
         for project in (mo.project_for_checkout(repo, base), self.consumer(repo, base)):
             with self.subTest(project=project):
                 self.assertEqual((project.name, project.prefix, project.min_version),
-                                 ("app", "Z", "v2026.12.1"))
+                                 ("app", "Z", "v0.4.0"))
         only = self.repo("only", APP_URL, '[project]\nrepo = "acme/app"\nprefix = "Q"\n')
         self.raises(only, self.base(), "missing `name`")
 
@@ -618,7 +624,9 @@ class OverlayHasTwoConsumers(OverlayCase):
         # arm its refusal (pinned in tools/hooks/test_overlay_read_refusal.py).
         self.assertEqual(sorted(found), ["tools/hooks/batch_gate.py",
                                          "tools/hooks/expand_lane_shorthand.py",
-                                         "tools/lane/ci_plan.py", "tools/onboard/manifest_identity.py",
+                                                                                 "tools/lane/ci_plan.py",
+                                         "tools/onboard/doctor_repo_checks.py",
+                                         "tools/onboard/manifest_identity.py",
                                          "tools/onboard/manifest_invoking.py",
                                          "tools/onboard/manifest_overlay.py"])
         import ast  # noqa: PLC0415

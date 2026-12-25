@@ -8,7 +8,8 @@ names the fork. If the overlay reached a close hook's repo resolution, a bare
 issue, skipping the gate. These tests pin that the close hooks' repo and
 credential resolution in such a checkout are exactly what they are with no
 overlay at all, which is origin/main's resolution: the overlay is read by the
-launcher and `ci_plan` only.
+launcher, `ci_plan` and the posting entrypoints, and by `doctor`, which only
+reports it (harmonic-forge#1533).
 """
 from __future__ import annotations
 

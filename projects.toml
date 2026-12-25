@@ -63,8 +63,8 @@
 # onboarded       Whether the 3-lane apparatus is installed. A projected repo is
 #                 false; a real repo that is false is a backlog item.
 # protocol        Repo-specific scalar inputs to the portable lane procedure.
-# min_version     The oldest forge core the repo needs, `vYYYY.MM.N`
-#                 (harmonic-forge#1527). Parsed and exposed; `doctor` enforces it.
+# min_version     The oldest forge core the repo needs, `vX.Y.Z`
+#                 (harmonic-forge#1527). `doctor` reports an install that is older.
 #
 # ## .claude/forge.toml (harmonic-forge#1527)
 #

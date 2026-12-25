@@ -107,7 +107,7 @@ class OverlayStaysOutOfGrantScope(unittest.TestCase):
                                capture_output=True, text=True, check=False, timeout=60)
         return found.stdout.split()
 
-    def test_only_four_production_files_name_the_overlay_resolver(self) -> None:
+    def test_only_these_production_files_name_the_overlay_resolver(self) -> None:
         found = self.grep("-l", "-E", "manifest_overlay|path_project|project_for_checkout", "--",
                           "tools/**/*.py", "skills/**/*.py", ":!**/test_*")
         # harmonic-forge#1663: the two grant-writing hooks name the module only to
@@ -115,6 +115,7 @@ class OverlayStaysOutOfGrantScope(unittest.TestCase):
         self.assertEqual(found, ["tools/hooks/batch_gate.py",
                                  "tools/hooks/expand_lane_shorthand.py",
                                  "tools/lane/ci_plan.py",
+                                 "tools/onboard/doctor_repo_checks.py",
                                  "tools/onboard/manifest_identity.py",
                                  "tools/onboard/manifest_invoking.py",
                                  "tools/onboard/manifest_overlay.py"])
