@@ -450,6 +450,13 @@ class EstimateGateTests(unittest.TestCase):
     """a private-repo incident: handoff posting must hard-fail when the target issue's
     board Estimate is unset, and no-op cleanly on a repo with no board."""
 
+    def setUp(self) -> None:
+        # harmonic-forge#2055: this class covers the GraphQL reads; the REST-first
+        # ones, and the fallback between them, are in test_board_rest.py.
+        off = patch("board_rest.applies", return_value=False)
+        off.start()
+        self.addCleanup(off.stop)
+
     def test_resolve_project_board_keys_on_repo_not_cwd(self) -> None:
         """A cross-repo post keys board identity on the manifest repo row,
         independent of the checkout that launched the command."""

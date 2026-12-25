@@ -748,13 +748,13 @@ def _imc_module():
 
 def read_issue_labels(repo: str, number: int,
                       timeout: int = _FETCH_TIMEOUT_SECONDS) -> tuple[list[str] | None, str]:
-    """One `gh issue view <N> --repo <r> --json labels` read (the handoff's
-    amended AC3 -- the shape `fetch_issue_context` already uses; the gh shim
-    refuses `search/issues` from this caller). `(labels, "")`, or
+    """One `gh api repos/<r>/issues/<N>` read, which spends no GraphQL budget
+    (harmonic-forge#2055: `gh issue view` does, and a drained one stopped 11
+    waivers). The gh shim refuses `search/issues` from this caller. `(labels, "")`, or
     `(None, reason)` on any failure, a shim refusal included."""
     try:
         result = subprocess.run(
-            ["gh", "issue", "view", str(number), "--repo", repo, "--json", "labels"],
+            ["gh", "api", f"repos/{repo}/issues/{number}"],
             capture_output=True, text=True, timeout=timeout, check=False,
             env=_slot_env(repo),  # harmonic-forge#804
         )

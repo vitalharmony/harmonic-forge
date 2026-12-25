@@ -265,16 +265,14 @@ lane's own session, not just inside shared tooling scripts:
 | Delete a branch | `gh api -X DELETE repos/OWNER/REPO/git/refs/heads/BRANCH` (URL-encode slashes) | GraphQL-based deletion |
 <!-- /R-0019 -->
 
-Note on issue creation: `gh_issue.py`'s board-add step still uses GraphQL
-(`gh project item-add`) even after the issue-creation half moves to REST
-— the substitution above only covers the create call itself.
-
-**The one confirmed exception: Projects v2 board operations
-(`item-list`/`item-add`/`item-edit`/`field-list`) have no REST
-equivalent** — these remain GraphQL by necessity, not preference. Keep
-board reconciliation batched and cached (`board_sync.py`'s delta-sync and
-field-ID caching, hrse#386/harmonic-forge#203) rather than trying to
-avoid GraphQL for these calls.
+**Projects v2 boards have REST endpoints for fields and items**
+(`users/OWNER/projectsV2/N/fields`, `.../items`; harmonic-forge#2055). A
+fine-grained token gets 403 on a user-owned board; the projects slot's
+classic token works. `l1_post.py`, `gh_issue.py` and `board_fields.py` use
+REST first on `vitalharmony` boards and fall back to GraphQL. Whole-board
+reads and other accounts' boards stay on GraphQL, so keep those batched and
+cached (`board_sync.py`'s delta-sync and field-ID caching,
+hrse#386/harmonic-forge#203).
 
 <!-- R-0020 -->
 Rate-limit self-check: `gh api rate_limit --jq '.resources.graphql'`

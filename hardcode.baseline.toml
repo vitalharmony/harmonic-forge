@@ -586,6 +586,12 @@ count = 1
 
 [[finding]]
 rule = "import"
+path = "tools/gh/board_rest.py"
+text = "tools/gh/projects_token.py"
+count = 1
+
+[[finding]]
+rule = "import"
 path = "tools/gh/gh_issue.py"
 text = "tools/gh/projects_token.py"
 count = 2

@@ -56,6 +56,13 @@ class BoardCommandTokenTests(unittest.TestCase):
 class ItemListCacheCallSitesTests(unittest.TestCase):
     """#1425 pass 1 survivor 2: every item_list_cache board read is handed board_run."""
 
+    def setUp(self) -> None:
+        # harmonic-forge#2055: this class covers the GraphQL reads; the REST-first
+        # ones, and the fallback between them, are in test_board_rest.py.
+        off = mock.patch("board_rest.applies", return_value=False)
+        off.start()
+        self.addCleanup(off.stop)
+
     def _fake_cache(self, seen):
         class GhItemListError(Exception):
             pass

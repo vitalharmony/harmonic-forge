@@ -160,7 +160,8 @@ class AC2EveryFieldIsAttempted(unittest.TestCase):
     def test_a_failed_status_write_still_attempts_tier_theme_venture(self):
         code, err, fields, tier = self._board(lambda *a, **k: a[3] not in ("Status", "Theme"))
         self.assertEqual(code, 1, err)
-        tier.assert_called_once_with("IT_1", "PVT_1", [], "fast", owner="o")
+        tier.assert_called_once_with("IT_1", "PVT_1", [], "fast", owner="o",
+                                     rest_item=None, resolve_project_id=None)
         self.assertEqual(fields, [("Status", gh_issue.STATUS_OPTION_NAME),
                                   ("Theme", "Tooling"), ("Venture", "Platform")])
         self.assertIn(f"- Status={gh_issue.STATUS_OPTION_NAME}: not written", err)

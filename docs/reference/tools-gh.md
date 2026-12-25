@@ -32,6 +32,7 @@ Tests excluded.
 | [`belt_report.py`](../../tools/gh/belt_report.py) | Read the belt tick log — is the silence real, and what is it costing? |
 | [`block_closing_keywords.py`](../../tools/gh/block_closing_keywords.py) | PreToolUse hook: block GitHub closing keywords in PR bodies/comments. |
 | [`board_fields.py`](../../tools/gh/board_fields.py) | Set Tier, Theme, Venture or Sequence on an issue already on its board (harmonic-forge#989). |
+| [`board_rest.py`](../../tools/gh/board_rest.py) | Projects v2 board reads and writes over REST (harmonic-forge#2055). |
 | [`bounded_scan.py`](../../tools/gh/bounded_scan.py) | The one sanctioned gh scan route (harmonic-forge#1363). |
 | [`candidate_store.py`](../../tools/gh/candidate_store.py) | The belt candidate store's writer, core (harmonic-forge#1593). |
 | [`check_lane3_ready.py`](../../tools/gh/check_lane3_ready.py) | Refuse to start a Lane 3 gate unless the target issue has a durable AE comment followed by a gate-readiness sweep. |

@@ -80,6 +80,8 @@ class FakeGh:
 
     def __call__(self, cmd, check=False, env=None):
         self.calls.append(list(cmd))
+        if any("/projectsV2/" in arg for arg in cmd):  # REST refused: these tests cover the fallback
+            return _done(json.dumps([{"status": "403"}]), returncode=1, stderr="gh: refused")
         if cmd[:3] == ["gh", "api", "graphql"]:
             if cmd[4] == f"query={board_fields._SEQUENCE_FIELD_QUERY}":
                 return _done(self.sequence)
@@ -133,8 +135,8 @@ class _SetHarness(unittest.TestCase):
                 return None if value is None else board_fields._fmt(value)
             return stored.get(field)
 
-        def record_write(item_id, project_id, fields, name, value, *, owner):
-            ok = original(item_id, project_id, fields, name, value, owner=owner)
+        def record_write(item_id, project_id, fields, name, value, **kwargs):
+            ok = original(item_id, project_id, fields, name, value, **kwargs)
             if ok:
                 stored[name] = value
             return ok

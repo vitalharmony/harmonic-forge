@@ -74,8 +74,8 @@ derivable from code or Git.
   (`gh issue view/comment/close/create`, `gh pr create/merge/checks`)
   wherever a REST equivalent exists — see `universal-agent.md`'s "GitHub
   API — Prefer REST over GraphQL" section for the full mapping and why.
-  Projects v2 board operations are the one confirmed GraphQL-only
-  exception.
+  Projects v2 whole-board reads, and boards of other accounts, still use
+  GraphQL.
 <!-- /R-0083 -->
 - For multiline/code-block GitHub comments: see `3-lane-protocol.md`'s
   "GitHub Comment Formatting" section (harmonic-forge#170 dedupe) — the

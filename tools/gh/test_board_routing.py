@@ -66,7 +66,7 @@ class GhIssueCallers(_Lane):
     def test_project_view_and_field_list(self):
         self.answer = json.dumps({"id": "PVT_1", "fields": []})
         with self.patch_subprocess(), mock.patch("sys.stderr"):
-            gh_issue._fetch_project_context("vitalharmony", "1")
+            gh_issue._fetch_project_context("vitalharmony", "1", ["Tier"])
         self.assertGreaterEqual(len(self.calls), 2)
         self.assert_all_projects()
 

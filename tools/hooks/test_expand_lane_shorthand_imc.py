@@ -234,9 +234,9 @@ class Ac3LabelReadTests(ImcFixture):
         with mock.patch.object(m.subprocess, "run", return_value=done) as run:
             labels, _ = m.read_issue_labels("vitalharmony/harmonic-forge", 892)
         self.assertEqual(labels, ["tooling-exception"])
-        self.assertEqual(run.call_args.args[0][:7],
-                         ["gh", "issue", "view", "892", "--repo", "vitalharmony/harmonic-forge",
-                          "--json"])
+        # harmonic-forge#2055: REST, so a drained GraphQL budget cannot stop a waiver.
+        self.assertEqual(run.call_args.args[0],
+                         ["gh", "api", "repos/vitalharmony/harmonic-forge/issues/892"])
 
 
 class Ac8DocTests(unittest.TestCase):

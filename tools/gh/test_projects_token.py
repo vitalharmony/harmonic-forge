@@ -268,7 +268,7 @@ class OwnerPassingCallers(unittest.TestCase):
     def test_set_number_passes_its_owner(self):
         import board_fields  # noqa: PLC0415
         with mock.patch.object(board_fields.gh_issue, "_run_board", return_value=self._ok()) as run:
-            board_fields._set_number("IT_1", "PVT_1", "F_s", 3.0, owner="vitalharmony")
+            board_fields._set_number("IT_1", "PVT_1", {"id": "F_s"}, 3.0, owner="vitalharmony")
         self.assertEqual(run.call_args.args[0][:3], ["gh", "project", "item-edit"])
         self.assertEqual(run.call_args.kwargs.get("owner"), "vitalharmony")
 

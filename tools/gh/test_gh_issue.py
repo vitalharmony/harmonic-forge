@@ -1301,8 +1301,8 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
         with patch("gh_issue._set_single_select", return_value=True) as shared:
             ok = gh_issue._set_tier("IT_1", "PVT_1", fields, "fast", owner="vitalharmony")
         self.assertTrue(ok)
-        shared.assert_called_once_with("IT_1", "PVT_1", fields, "Tier", "fast",
-                                       owner="vitalharmony")
+        shared.assert_called_once_with("IT_1", "PVT_1", fields, "Tier", "fast", owner="vitalharmony",
+                                       rest_item=None, resolve_project_id=None)
 
     def test_case_insensitive_match_still_works_through_the_shared_path(self):
         fields = json.loads(FIELDS_JSON)["fields"]
@@ -1356,7 +1356,7 @@ class TestThemeVentureWriteFailureIsLoud(unittest.TestCase):
         Tier/Theme/Venture, so a blanket True/False return would also flip
         the Status call these tests don't intend to exercise. Status always
         succeeds here; only the named field(s) fail."""
-        def effect(item_id, project_id, fields, field_name, value, *, owner):
+        def effect(item_id, project_id, fields, field_name, value, **kwargs):
             return field_name not in fail_fields
         return effect
 
@@ -2756,7 +2756,7 @@ class TestFilingBoardFields(unittest.TestCase):
         with patch("gh_issue._run_board",
                    side_effect=[_completed('{"id": "P"}'), _completed('{"fields": []}')]) as run_board, \
              contextlib.redirect_stderr(io.StringIO()):
-            gh_issue._fetch_project_context("o", "3")
+            gh_issue._fetch_project_context("o", "3", ["Tier"])
         reads = [c.args[0] for c in run_board.call_args_list if "field-list" in c.args[0]]
         self.assertEqual(reads[0][-2:], ["--limit", str(gh_issue.FILING_FIELD_LIST_LIMIT)])
 
