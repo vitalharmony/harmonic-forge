@@ -242,14 +242,24 @@ class PullRequestTests(unittest.TestCase):
         import batch_auth
         import block_undetermined_phase_close as phase
         self.guard, self.phase, self.auth = bp._merge_hook, phase, batch_auth
-        self.view = {"isDraft": False, "mergeable": "MERGEABLE", "headRefOid": HEAD}
+        self.view = {"state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "headRefOid": HEAD}
         self.labels = {"tooling-exception", "preclose-inspected"}
         self.issues: list[str] | str = ["2134"]
         self.receipt, self.ci = True, ("green", "verify:success", HEAD)
         self.phase_reason = None
-        self.receipts = mock.Mock(side_effect=lambda *a, **k: self.receipt)
+        def receipt(repo, issue, head, pr, **_kw):
+            self.assertEqual((repo, issue, head, pr), (FORGE, "2134", HEAD, "77"))
+            return self.receipt
+
+        def gh(*args, **_kw):
+            """Answers the one PR read. Any other call, a write included, fails."""
+            self.assertEqual(args, ("pr", "view", "77", "--repo", FORGE, "--json",
+                                    "state,isDraft,mergeable,headRefOid"))
+            return self.view and json.dumps(self.view)
+
+        self.receipts = mock.Mock(side_effect=receipt)
         for target, name, value in (
-                (bp, "_gh", lambda *a, **k: self.view and json.dumps(self.view)),
+                (bp, "_gh", gh),
                 (self.guard, "merge_issues", lambda *a: self.issues),
                 (self.guard, "labels_for", lambda *a: self.labels),
                 (self.guard, "_pr_head_sha", lambda *a, **k: HEAD),
@@ -280,6 +290,34 @@ class PullRequestTests(unittest.TestCase):
         self.labels, self.receipt = {"tooling-exception"}, False
         rows, line = self.rows()
         self.assertEqual((rows["preclose guard"], rows["review receipt"]), (bp.UNMET, bp.UNMET))
+        self.assertIsNone(line)
+
+    def test_a_missing_label_with_a_valid_receipt_shows_the_receipt_ok(self) -> None:
+        self.labels = {"tooling-exception"}
+        rows, line = self.rows()
+        self.assertEqual((rows["preclose guard"], rows["review receipt"]), (bp.UNMET, bp.OK))
+        self.assertIsNone(line)
+
+    def test_a_pr_that_is_not_open_gets_one_note_and_no_line(self) -> None:
+        for state in ("MERGED", "CLOSED"):
+            with self.subTest(state):
+                self.view["state"] = state
+                self.assertEqual(self.rows(), ({"pull request": bp.NOTE}, None))
+
+    def test_a_draft_that_conflicts_shows_both(self) -> None:
+        self.view.update(isDraft=True, mergeable="CONFLICTING")
+        rows, line = self.rows()
+        self.assertEqual((rows["draft"], rows["pull request"]), (bp.UNMET, bp.UNMET))
+        self.assertIsNone(line)
+
+    def test_a_guard_checking_another_issue_prints_no_line(self) -> None:
+        """A `feat/99-x` branch whose title names this issue: the guard checks #99."""
+        with mock.patch.object(bp, "_open_prs", return_value=["77"]), \
+                mock.patch.object(bp, "check_pr", return_value=(
+                    [bp.Finding("F2134", "CI", bp.OK, "x")], MERGE_LINE, ["99"])), \
+                mock.patch("batch_context.live_batch_keys", return_value=[]):
+            found, line = bp.check_key("F2134")
+        self.assertEqual({f.guard: f.status for f in found}["guarded issue"], bp.UNKNOWN)
         self.assertIsNone(line)
 
     def test_a_failed_label_read_is_an_unknown_receipt(self) -> None:
@@ -320,10 +358,10 @@ class PullRequestTests(unittest.TestCase):
         self.assertIsNone(line)
 
     def test_draft_and_conflicts_are_unmet(self) -> None:
-        for change in ({"isDraft": True}, {"mergeable": "CONFLICTING"}):
+        for change, row in (({"isDraft": True}, "draft"), ({"mergeable": "CONFLICTING"}, "pull request")):
             with self.subTest(change), mock.patch.dict(self.view, change):
                 rows, line = self.rows()
-                self.assertEqual(rows["pull request"], bp.UNMET)
+                self.assertEqual(rows[row], bp.UNMET)
                 self.assertIsNone(line)
 
     def test_unfinished_ci_is_not_yet_and_red_ci_is_unmet(self) -> None:
@@ -420,9 +458,20 @@ class OpenPrTests(unittest.TestCase):
     def test_a_name_the_guard_refuses_is_still_found(self) -> None:
         self.assertEqual(self.listed((4, "l1/f2134-x", "t (harmonic-forge#2134 AC1)")), ["4"])
 
-    def test_a_pr_that_also_names_another_issue_is_not_claimed(self) -> None:
+    def test_a_pr_that_also_names_another_issue_is_found(self) -> None:
         self.assertEqual(self.listed((5, "l1/f2134-x", "t (harmonic-forge#99)"),
-                                     (6, "l1/h2134-x", "t"), (7, "odd", "after #2134")), [])
+                                     (6, "l1/h2134-x", "t"), (7, "odd", "after #2134")), ["5"])
+
+    def test_the_list_is_read_to_its_cap(self) -> None:
+        """The stub returns only as many rows as were asked for."""
+        rows = [{"number": n, "headRefName": "odd", "title": "t"} for n in range(bp.PR_LIMIT + 1)]
+
+        def gh(*args, **_kw):
+            return json.dumps(rows[:int(args[args.index("--limit") + 1])])
+
+        with mock.patch.object(bp, "_gh", gh):
+            self.assertIsNone(bp._open_prs(FORGE, "2134"))
+        self.assertGreaterEqual(bp.PR_LIMIT, 200)
 
     def test_an_unreadable_or_full_list_is_none(self) -> None:
         with mock.patch.object(bp, "_gh", return_value=None):

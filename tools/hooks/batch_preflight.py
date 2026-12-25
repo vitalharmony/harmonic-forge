@@ -201,8 +201,9 @@ PR_LIMIT = 200
 
 def _open_prs(repo: str, issue: str) -> list[str] | None:
     """The open PRs for `issue`: named by the branch or title suffix the merge
-    guard accepts, or tied to this issue alone by BATCH's looser patterns, which
-    the guard then refuses by name. None: unreadable, or possibly cut short."""
+    guard accepts, or by BATCH's looser patterns, alone or beside another issue.
+    `check_key` then compares what the guard checks with this issue. None:
+    unreadable, or possibly cut short."""
     raw = _gh("pr", "list", "--repo", repo, "--state", "open", "--limit", str(PR_LIMIT),
               "--json", "number,title,headRefName", repo=repo)
     try:
@@ -217,10 +218,9 @@ def _open_prs(repo: str, issue: str) -> list[str] | None:
             keys = {batch_auth._carrier_key(prefix, n, repo)
                     for prefix, n in batch_auth._BRANCH_ISSUE.findall(branch)
                     + batch_auth._TITLE_ISSUE.findall(title)}
-            keys -= {None, batch_auth.issue_key(repo, number)}
             if ((m := _BRANCH_ISSUE.match(branch)) and m.group(1) == issue) \
                     or title.strip().lower().endswith(suffix) \
-                    or keys == {batch_auth.issue_key(repo, issue)}:
+                    or batch_auth.issue_key(repo, issue) in keys:
                 named.append(number)
         return named
     except Exception:  # noqa: BLE001 - unreadable is never "none"
@@ -304,15 +304,18 @@ def check_ci(name: str, repo: str, pr: str, head: str) -> Finding:
 def check_pr(name: str, repo: str, pr: str) -> tuple[list[Finding], str | None, list[str]]:
     """Every merge check for one PR: the findings, the merge line when all of
     them are met, and the issues the merge is gated on."""
-    raw = _gh("pr", "view", pr, "--repo", repo, "--json", "isDraft,mergeable,headRefOid", repo=repo)
+    raw = _gh("pr", "view", pr, "--repo", repo, "--json", "state,isDraft,mergeable,headRefOid",
+              repo=repo)
     try:
         data = json.loads(raw or "")
-        head, draft, mergeable = data["headRefOid"], data["isDraft"], data["mergeable"]
+        state, head, draft, mergeable = (data["state"], data["headRefOid"], data["isDraft"],
+                                         data["mergeable"])
     except (ValueError, KeyError, TypeError):
         return [Finding(name, "pull request", UNKNOWN, f"could not read {repo} PR #{pr}")], None, []
-    if draft:
-        github = Finding(name, "pull request", UNMET, f"PR #{pr} is a draft: gh pr ready {pr} --repo {repo}")
-    elif mergeable == "CONFLICTING":
+    if state != "OPEN":
+        return [Finding(name, "pull request", NOTE,
+                        f"PR #{pr} is {str(state).lower()}, not open: nothing to merge")], None, []
+    if mergeable == "CONFLICTING":
         github = Finding(name, "pull request", UNMET, f"PR #{pr} conflicts with its base branch")
     elif mergeable == "MERGEABLE":
         github = Finding(name, "pull request", OK, f"PR #{pr} at {head[:12]} has no conflicts")
@@ -320,7 +323,9 @@ def check_pr(name: str, repo: str, pr: str) -> tuple[list[Finding], str | None, 
         github = Finding(name, "pull request", NOT_YET,
                          f"GitHub has not worked out whether PR #{pr} conflicts; run this again")
     guards, issues = check_merge_guards(name, repo, pr, head)
-    found = [github, *guards, check_ci(name, repo, pr, head)]
+    drafted = [Finding(name, "draft", UNMET,
+                       f"PR #{pr} is a draft: gh pr ready {pr} --repo {repo}")] if draft else []
+    found = [github, *drafted, *guards, check_ci(name, repo, pr, head)]
     ready = all(f.status == OK for f in found)
     return found, " ".join(merge_command(repo, pr, head)) if ready else None, issues
 
@@ -347,7 +352,12 @@ def check_key(key: str) -> tuple[list[Finding], str | None]:
                                 "no live BATCH: the merge needs the operator's `close` or their approval")
     elif authorization.status == OK:
         authorization.status = NOTE
-    found, line, _issues = check_pr(key, target[0], prs[0])
+    found, line, issues = check_pr(key, target[0], prs[0])
+    if issues and target[1] not in issues:
+        checked = ", ".join(f"#{n}" for n in issues)
+        found.append(Finding(key, "guarded issue", UNKNOWN,
+                             f"the merge guard checks {checked} for PR #{prs[0]}, not #{target[1]}"))
+        line = None
     return [authorization, *found], line
 
 
@@ -378,8 +388,9 @@ def _pr_report(prs: list[tuple[str, str]]) -> str:
         found, line, issues = check_pr(f"PR {pr}", repo, pr)
         key = (issue_key(repo, issues[0]) if issues else None) or "<KEY>"
         out += [f"merge report — {repo} PR #{pr} (harmonic-forge#2134)", "",
-                *(f.line() for f in found), *_merge_lines([line] if line else []), "",
-                f"Fix the UNMET rows now, before the CI wait. After CI, run: {RERUN}{key}"]
+                *(f.line() for f in found), *_merge_lines([line] if line else []), ""]
+        if [f.status for f in found] != [NOTE]:  # a PR that is not open owes nothing
+            out.append(f"Fix the UNMET rows now, before the CI wait. After CI, run: {RERUN}{key}")
     return "\n".join(out)
 
 
