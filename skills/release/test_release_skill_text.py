@@ -59,8 +59,6 @@ STEP_REFS = {
     "with step 2's command": "Milestone empty, read by number",
     "arrived since step 2": "Milestone empty, read by number",
     "step 15's publish is separate": "Next milestone, then close",
-    "with step 15's command": "Next milestone, then close",
-    "and step 15's third proof again": "Next milestone, then close",
 }
 CONSUMER_CHECK = "python3 skills/release/consumer_check.py table"
 CONSUMER_NOTES = "python3 skills/release/consumer_check.py notes --log <scratch path>"
@@ -267,7 +265,8 @@ REQUIRED = {
                                    "If the publish or a proof fails, the tag and the close "
                                    "stand: tell the operator at once, and leave it open in the "
                                    "record, so a resumed session retries it. Clear it only when "
-                                   "all four pass."],
+                                   "all four pass, and report the release done only once it "
+                                   "is cleared."],
     "Refinement pass": ["never blocks the tag",
                         "Under the operator's `SCAN F open-issues` line, run exactly one "
                         f"unprojected scan: `{SCAN}`",
@@ -290,18 +289,7 @@ REQUIRED = {
                               "~/.claude/state/belt/candidates/deferrals/",
                               "Parked handoffs",
                               "`completed` in step 4's snapshot, and read by number any that "
-                              "it lacks.",
-                              "If the operator's rulings move any issue, first write in the "
-                              "record each issue to move with its new milestone, and a second "
-                              "board publish, all as open. Then move them and publish the "
-                              "board once more with step 15's command, at least 30 minutes "
-                              "after the last publish, so the next release's counts are right. "
-                              "A resumed session finishes the listed moves, then publishes. "
-                              "Require that every listed issue's row in the capture shows its "
-                              "new `milestone`, and step 15's third proof again. Clear it only "
-                              "when both pass.",
-                              "The skill reports done only when no publish is still open in "
-                              "the record."],
+                              "it lacks."],
     "Back to main": ["git fetch origin", "git merge --ff-only origin/main",
                      f"git worktree remove {WORKTREE}",
                      "git branch -d release/0.y.0", "git status --short",

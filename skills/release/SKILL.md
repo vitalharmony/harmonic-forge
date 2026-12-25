@@ -275,7 +275,8 @@ a `SCAN` line typed in another session.
 
     If the publish or a proof fails, the tag and the close stand: tell the
     operator at once, and leave it open in the record, so a resumed session retries
-    it. Clear it only when all four pass.
+    it. Clear it only when all four pass, and report the release done only once it
+    is cleared.
 16. **Refinement pass (after the milestone close; never blocks the tag):**
     the tag and the milestone close are already done, so nothing here can
     hold the release. One pass measures the corpus and proposes reductions
@@ -327,15 +328,6 @@ a `SCAN` line typed in another session.
        the trigger, so read each issue's deferral comment by number. Parked
        handoffs: the `0.<y+1>` items in step 16's snapshot, each read by
        number.
-
-    If the operator's rulings move any issue, first write in the record each issue to
-    move with its new milestone, and a second board publish, all as open. Then
-    move them and publish the board once more with step 15's command, at least 30
-    minutes after the last publish, so the next release's counts are right. A
-    resumed session finishes the listed moves, then publishes. Require that every
-    listed issue's row in the capture shows its new `milestone`, and step 15's third
-    proof again. Clear it only when both pass. The skill reports done only when no
-    publish is still open in the record.
 18. **Back to main:** in the live checkout, `git fetch origin`,
     `git merge --ff-only origin/main`, and confirm it is on `main` with
     `git status --short` empty. Then
