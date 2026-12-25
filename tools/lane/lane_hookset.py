@@ -73,10 +73,10 @@ BLOCK_KEYS = frozenset({"matcher", "hooks"})
 # `onFailure` only ever as "block" (harmonic-forge#1608): a failed or timed-out
 # refusal hook then refuses the call; "continue" would let a set relax a guard.
 HANDLER_KEYS = frozenset({"type", "command", "timeout", "onFailure"})
-# The Claude Code hook events (2.1.322). An unknown name is refused rather than
+# The Claude Code hook events (2.1.322; PostToolBatch probed on 2.1.358). An unknown name is refused rather than
 # passed: the CLI ignores an event it does not know, silently.
 KNOWN_EVENTS = frozenset({
-    "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest",
+    "PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "PermissionRequest",
     "UserPromptSubmit", "Stop", "SubagentStart", "SubagentStop", "SessionStart",
     "SessionEnd", "Notification", "PreCompact",
 })

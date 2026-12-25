@@ -53,6 +53,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "settings"))
 
 import instance  # noqa: E402
+import operator_queue  # noqa: E402
 from require_probed_operator_commands import turn_texts  # noqa: E402
 
 ISSUE = "harmonic-forge#1951"
@@ -203,7 +204,8 @@ def main() -> int:
         verdict, reason = decide(payload)
     except Exception:
         return 0
-    if verdict == "block":
+    # harmonic-forge#2140: waiting operator input lets a lane's turn end.
+    if verdict == "block" and not operator_queue.yielding(payload):
         print(json.dumps({"decision": "block", "reason": reason}))
     return 0
 

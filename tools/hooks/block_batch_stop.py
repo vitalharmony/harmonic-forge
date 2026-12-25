@@ -52,6 +52,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import operator_queue  # noqa: E402
 from turn_question import (  # noqa: E402,F401 -- moved to share with enforce_handoff_owed (harmonic-forge#1031)
     _DECISIONS_HEADING_RE,
     _NO_DECISION_RE,
@@ -207,7 +208,8 @@ def main(now: datetime | None = None) -> int:
         verdict, reason = decide(payload, state, now=now)
     except Exception:
         return 0
-    if verdict == "block":
+    # harmonic-forge#2140: waiting operator input lets a lane's turn end.
+    if verdict == "block" and not operator_queue.yielding(payload):
         print(json.dumps({"decision": "block", "reason": reason}))
     return 0
 

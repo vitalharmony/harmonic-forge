@@ -14,7 +14,9 @@
     "tasklist_hold.py",
     "record_tasklist_post.py",
     "tier_model_trigger_check.py",
-    "lane_launch_notice.py"
+    "lane_launch_notice.py",
+    "deny_foreground_slot.py",
+    "yield_to_operator.py"
   ],
   "hooks": {
     "PreToolUse": [
@@ -131,6 +133,12 @@
             "type": "command",
             "command": "f=\"@FORGE_ROOT@/tools/hooks/block_blind_repeat.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 5,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/deny_foreground_slot.py\"",
+            "timeout": 10,
             "onFailure": "block"
           }
         ]
@@ -261,6 +269,17 @@
           {
             "type": "command",
             "command": "f=\"@FORGE_ROOT@/tools/hooks/tasklist_hold.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/yield_to_operator.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 10
           }
         ]
