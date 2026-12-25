@@ -102,9 +102,8 @@ a `SCAN` line typed in another session.
    drop every item that carries `pull_request`, and if the snapshot's
    `truncated` is true or no issue is left, stop and ask the operator.
    All its items, pull requests included, must number the closed count. If they do
-   not, the script served a saved snapshot, which it does for 15 minutes: once
-   those have passed, read the count and scan again. If they still differ, stop and
-   ask the operator.
+   not, stop and ask the operator: the script can serve a snapshot saved up to 15
+   minutes earlier.
    Reconcile the issues with the log. If there is a gap, stop and ask the
    operator about each one.
 5. **Draft `release-notes/v0.y.0.md`:** a synthesis of that file, not a
@@ -329,13 +328,13 @@ a `SCAN` line typed in another session.
        handoffs: the `0.<y+1>` items in step 16's snapshot, each read by
        number.
 
-    After the operator's rulings have moved issues, write a second publish in the
-    record as an open step and publish the board once more
-    with step 15's command, at least 30 minutes after the last publish, so the
-    next release's counts are right. Require its first and third proofs again,
-    against the time of the last move, and that every moved issue's row in the
-    capture shows its new `milestone`: a capture can start before a move and be
-    stamped after it. Clear it only when all three pass. The skill reports done only when no
+    If the operator's rulings move any issue, first write in the record each issue to
+    move with its new milestone, and a second board publish, all as open. Then
+    move them and publish the board once more with step 15's command, at least 30
+    minutes after the last publish, so the next release's counts are right. A
+    resumed session finishes the listed moves, then publishes. Require that every
+    listed issue's row in the capture shows its new `milestone`, and step 15's third
+    proof again. Clear it only when both pass. The skill reports done only when no
     publish is still open in the record.
 18. **Back to main:** in the live checkout, `git fetch origin`,
     `git merge --ff-only origin/main`, and confirm it is on `main` with
