@@ -146,7 +146,9 @@ class HandoffTests(unittest.TestCase):
         without = self._with_trace("1. Entry l1_post.py:94, verified-live (read).")
         self.assertNotIn("Developer Docs", without)
         post.validate_handoff(without, requires_preflight=False)
-        for answer in ("README.md, Quickstart", "no adopter-facing change", section.group(1)):
+        # "" and "{...}" are what `is_substantive` calls unfilled; the template's own text is not.
+        for answer in ("README.md, Quickstart", "no adopter-facing change", section.group(1),
+                       "", "{each developer-doc page | no adopter-facing change}"):
             post.validate_handoff(f"{without}\n### Developer Docs\n{answer}\n",
                                   requires_preflight=False)
 
