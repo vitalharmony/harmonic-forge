@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   verify:
@@ -28,6 +29,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A merge whose code already passed this workflow goes green without
+      # repeating it. New code, or any doubt, runs the full check.
+      - name: Has this exact code already passed?
+        id: reuse
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: fkirc/skip-duplicate-actions@68d9818f695f5790eaca026a4c1531c4985ccc4b # v5.3.3
+
       - uses: jdx/mise-action@v4
+        if: steps.reuse.outputs.should_skip != 'true'
 
       - run: mise run ci-check
+        if: steps.reuse.outputs.should_skip != 'true'
