@@ -8,6 +8,7 @@ code tree under an environment built from nothing. No case prints that environme
 from __future__ import annotations
 
 import ast
+import functools
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+import doctor  # noqa: E402
 import doctor_forge_checks as forge_checks  # noqa: E402
 import forge_onboard_install as foi  # noqa: E402
 from _scratch_doctor import DoctorCase  # noqa: E402
@@ -73,7 +75,7 @@ class Versions(DoctorCase):
         self.git("tag", "-d", "v0.4.0", cwd=self.forge)
         self.overlay(extra='min_version = "v0.5.0"\n')
         fix = self.only(self.doctor()[1], "errors", "min_version")["fix"]
-        self.assertIn("pull --ff-only", fix)
+        self.assertTrue(fix.endswith("pull --ff-only --tags --depth=2147483647"), fix)  # a shallow clone has no tag
         self.assertNotIn("switch", fix)
 
     def test_a_met_min_version_is_quiet_and_compares_as_numbers(self) -> None:
@@ -87,6 +89,8 @@ class Versions(DoctorCase):
         code, report = self.doctor()
         self.assertEqual((code, report["errors"]), (0, []))
         self.assertIn("main channel", self.messages(report, "info"))
+        self.overlay(extra='min_version = "v0.4.0"\n')  # met by the tag behind HEAD
+        self.assertEqual(self.doctor()[1]["errors"], [])
         self.git("switch", "-q", "--detach", cwd=self.forge)
         found = self.only(self.doctor()[1], "errors", "checkout_tag")
         self.assertRegex(found["message"], r"off its tag \(git describe: v0\.4\.0-1-g")
@@ -99,14 +103,14 @@ class Versions(DoctorCase):
         report = self.doctor()[1]
         self.assertIn("main channel", self.messages(report, "info"))
         self.assertEqual(self.found(report, "newer_tag"), [])
-        self.assertIn("pull --ff-only", self.only(report, "errors", "min_version")["fix"])
+        self.assertTrue(self.only(report, "errors", "min_version")["fix"].endswith("pull --ff-only --tags"))
         self.assertNotIn("switch", json.dumps(report))
 
     def test_a_newer_tag_is_a_warning_and_so_is_not_knowing(self) -> None:
-        self.git("tag", "v0.5.0", cwd=self.forge_origin)
+        self.git("tag", "v0.10.0", cwd=self.forge_origin)  # newer as a number, older as text
         code, report = self.doctor()
         self.assertEqual(code, 0)
-        self.assertIn("v0.5.0 is out", self.only(report, "warnings", "newer_tag")["message"])
+        self.assertIn("v0.10.0 is out", self.only(report, "warnings", "newer_tag")["message"])
         shutil.rmtree(self.forge_origin)
         code, report = self.doctor()
         self.assertEqual(code, 0)
@@ -179,7 +183,8 @@ class Machine(DoctorCase):
                 self.assertEqual(code, 1)
                 for word in words:
                     self.assertIn(word, self.only(report, "errors", "platform")["message"])
-                code, report = self.doctor(PATH=path, MISE_TASK_NAME="doctor", MISE_ORIGINAL_CWD=str(self.app))
+                code, report = self.doctor("--repo", ".", cwd=self.forge, PATH=path, MISE_TASK_NAME="doctor",
+                                           MISE_ORIGINAL_CWD=str(self.app))
                 self.assertEqual((code, report["errors"]), (0, []))
                 self.assertIn("not checked", self.messages(report, "info"))
 
@@ -190,6 +195,19 @@ class Machine(DoctorCase):
                               text=True, check=False)
         self.assertEqual((proc.returncode, proc.stderr), (1, ""))
         self.assertEqual([f["check"] for f in json.loads(proc.stdout)["errors"]], ["platform"])
+
+    def test_own_version_timeout_and_macos(self) -> None:
+        with unittest.mock.patch.object(doctor, "MIN_PYTHON", (99, 0)):
+            self.assertEqual(doctor.own_interpreter().level, "error")
+        ctx, real = unittest.mock.Mock(repo=self.app), shutil.which
+        with unittest.mock.patch.object(forge_checks.shutil, "which",
+                                        side_effect=lambda name: None if name == "timeout" else real(name)):
+            self.assertIn(("error", "timeout is not on PATH"), [row[:2] for row in forge_checks.platform(ctx)])
+        with unittest.mock.patch.object(forge_checks, "on_wsl", return_value=False), \
+                unittest.mock.patch.object(forge_checks.sys, "platform", "darwin"):
+            self.assertEqual([row[1] for row in forge_checks.platform_notes(ctx)], ["notes for macOS"])
+        with unittest.mock.patch.object(forge_checks.shutil, "which", return_value=None):
+            self.assertEqual([row[:2] for row in forge_checks.gh_login(ctx)], [("warning", "gh is not on PATH")])
 
     def test_the_first_file_parses_on_an_old_python(self) -> None:
         ast.parse((HERE / "doctor.py").read_text(encoding="utf-8"), feature_version=(3, 8))
@@ -206,21 +224,18 @@ class Repo(DoctorCase):
     def test_tc9_a_key_in_the_wrong_file(self) -> None:
         self.overlay(extra='timezone = "UTC"\n')
         self.assertIn("instance setting", self.only(self.doctor()[1], "errors", "config")["message"])
-        self.overlay()
-        self.instance('min_version = "v0.4.0"\n')
-        found = self.only(self.doctor()[1], "errors", "config")
-        self.assertIn("a key in the wrong file: `min_version`", found["message"])
-        self.assertIn("move min_version", found["fix"])
 
     def test_config_that_does_not_load(self) -> None:
         for name, write, word in (
                 ("projects.toml", lambda: self.manifest.write_text("[[project", encoding="utf-8"), "projects.toml"),
                 ("instance.toml", lambda: self.instance("= broken\n"), "instance.toml"),
                 ("overlay choice", lambda: self.instance("", overlay="sideways"), "lane_hook_overlay"),
+                *((key, functools.partial(self.instance, f"{key} = 3\n"), f"`{key}`")
+                  for key in ("lane3_policy", "codex_hook_paths", "projects_root", "timezone")),
                 ("overlay", lambda: (self.app / ".claude/forge.toml").write_text("[pro", encoding="utf-8"),
                  "forge.toml"),
                 ("unregistered", lambda: (self.register(lane_slots=None),
-                                          (self.app / ".claude/forge.toml").unlink()), "registered nowhere")):
+                                          (self.app / ".claude/forge.toml").unlink()), "no [[project]] entry for acme/app")):
             with self.subTest(case=name):
                 self.write_configs()
                 write()
@@ -238,6 +253,7 @@ class Repo(DoctorCase):
         found = self.only(self.doctor(cwd=self.lane2)[1], "errors", "lane_env")
         self.assertEqual(found["fix"], "start the session with lane2")
         self.assertEqual(self.found(self.doctor(cwd=self.lane2, LANE="2")[1], "lane_env"), [])
+        self.assertEqual(self.doctor("--repo", str(self.lane2))[1]["errors"], [])  # the caller is not inside it
 
     def test_tc11_missing_worktree_dirty_checkout_and_a_check_that_raises(self) -> None:
         self.git("worktree", "remove", "--force", str(self.lane3), cwd=self.app)
@@ -252,6 +268,46 @@ class Repo(DoctorCase):
         self.assertIn("README.md", dirty)
         self.assertNotIn("untracked", dirty)
         self.assertIn("doctor could not run inhibitor", self.only(report, "errors", "inhibitor")["message"])
+
+    def test_the_launchers_and_installers_refusals_are_errors(self) -> None:
+        self.git("worktree", "remove", "--force", str(self.lane3), cwd=self.app)
+        self.lane3.mkdir()
+        (self.lane3 / "x").write_text("x", encoding="utf-8")
+        self.manifest.write_text(self.manifest.read_text(encoding="utf-8").partition("[accounts.acme]")[0],
+                                 encoding="utf-8")
+        report = self.doctor()[1]
+        self.assertIn("lane 1, 2, 3 would refuse to launch", self.only(report, "errors", "config")["message"])
+        self.assertIn(str(self.lane3), self.only(report, "errors", "worktrees")["message"])
+        self.git("remote", "remove", "origin", cwd=self.app)
+        self.instance("lane3_policy = 3\n", overlay="sideways")
+        report = self.doctor()[1]
+        for word in ("`lane3_policy`", "`lane_hook_overlay`", "it has no origin remote"):
+            self.assertIn(word, "\n".join(row["message"] for row in self.found(report, "config")))
+        self.only(report, "errors", "worktrees")
+        self.assertNotIn("could not run", json.dumps(report))
+        (self.app / ".claude" / "forge.toml").unlink()  # and with nothing for the overlay reader to refuse
+        report = self.doctor()[1]
+        self.assertIn("would refuse to launch", "\n".join(row["message"] for row in self.found(report, "config")))
+        self.assertNotIn("could not run", json.dumps(report))
+
+    def test_an_app_registered_at_another_path_is_registered(self) -> None:
+        """The launcher goes by origin."""
+        (self.app / ".claude" / "forge.toml").unlink()
+        self.register(lane_slots=True, path=self.tmp / "elsewhere")
+        (self.slot("1") / "token").unlink()
+        report = self.doctor()[1]
+        self.assertEqual(self.found(report, "config"), [])
+        self.assertIn("lane 1 has no gh token", self.only(report, "warnings", "lane_tokens")["message"])
+
+    def test_a_home_inside_a_git_checkout_hides_nothing(self) -> None:
+        self.git("init", "-q", cwd=self.home)
+        (self.app / ".claude" / "forge.toml").write_text("[pro", encoding="utf-8")
+        rows = "\n".join(row["message"] for row in self.found(self.doctor()[1], "config"))
+        self.assertIn("outside any git checkout", rows)
+        self.assertIn("forge.toml", rows)
+        report = self.doctor(HARMONIC_FORGE_ROOT="")[1]
+        self.assertIn("outside any git checkout", self.only(report, "errors", "forge_root")["message"])
+        self.assertNotIn("could not run", json.dumps(report))
 
     def test_lane_tokens(self) -> None:
         for lane in "13":
@@ -301,6 +357,32 @@ class Repo(DoctorCase):
                 self.assertTrue(found["fix"].startswith(start), found["fix"])
 
 
+class WhereItStarts(DoctorCase):
+    """The answer is about the install and the app, not about where `doctor` was started."""
+
+    def healthy(self, *args: str, **env) -> None:
+        code, report = self.doctor(*args, **env)
+        self.assertEqual((code, report["errors"], report["warnings"]), (0, [], []))
+
+    def test_from_a_per_issue_worktree(self) -> None:
+        impl = self.tmp / ".worktrees" / "app-77-impl"
+        self.git("worktree", "add", "-q", "--detach", str(impl), cwd=self.app)
+        self.healthy(cwd=impl, LANE="2")
+
+    def test_from_a_git_hook_or_alias(self) -> None:
+        inside = self.git("rev-parse", "--absolute-git-dir", cwd=self.lane2).strip()
+        self.healthy(cwd=self.lane2, LANE="2", GIT_DIR=inside, GIT_WORK_TREE=str(self.lane2),
+                     GIT_INDEX_FILE=f"{inside}/index")
+
+    def test_python3_is_the_one_the_app_folder_gets(self) -> None:
+        early = self.stub("early", "python3", f'''case "$(pwd)" in
+"{self.app}") echo 3.10 ;;
+*) exec "{sys.executable}" "$@" ;;
+esac''')
+        report = self.doctor("--repo", str(self.app), cwd=self.forge, PATH=f"{early}:{self.env['PATH']}")[1]
+        self.assertIn("is 3.10", self.only(report, "errors", "platform")["message"])
+
+
 class EveryCheck(DoctorCase):
     """TC7: each id surfaces from a fixture, with a fix, the same in both forms."""
 
@@ -312,17 +394,21 @@ class EveryCheck(DoctorCase):
         (self.bin / "lane1").unlink()
         self.git("worktree", "remove", "--force", str(self.lane3), cwd=self.app)
         self.overlay(extra='min_version = "v0.9.0"\n')
-        self.instance('min_version = "v0.4.0"\n')
+        self.instance("lane3_policy = 3\n")
         self.register(lane_slots=False)
         self.stub("stubs", "gh", "exit 1")
         self.stub("stubs", "systemd-inhibit", "exit 1")
-        self.stub("stubs", "caffeinate", "exit 1")
         early = self.stub("early", "python3", "echo 3.10")
         env = {"PATH": f"{early}:{self.env['PATH']}", "WSL_DISTRO_NAME": "scratch"}
         _code, report = self.doctor(cwd=self.lane2, **env)
         seen = {f["check"] for level in ("errors", "warnings", "info") for f in report[level]}
-        # The last three need a root that fails, a drive mount, and no inhibitor at all: unit cases below.
-        self.assertEqual(CHECK_IDS - seen - {"forge_root", "wsl_mount", "inhibitor"}, set())
+        # The last two need a root that fails and a drive mount: cases below.
+        self.assertEqual(CHECK_IDS - seen - {"forge_root", "wsl_mount"}, set())
+        self.assertNotIn("could not run", json.dumps(report))
+        self.only(report, "warnings", "origin")
+        self.only(report, "warnings", "inhibitor")
+        self.assertEqual(self.only(report, "info", "platform_notes")["fix"],
+                         f"https://github.com/{self.published()}/blob/main/README.md#quickstart")
         self.assertEqual(seen - CHECK_IDS, set())
         rows = [(level[:-1] if level != "info" else level, f) for level in ("errors", "warnings", "info")
                 for f in report[level]]
@@ -336,6 +422,22 @@ class EveryCheck(DoctorCase):
         self.assertEqual(code, 1)
         self.assertIn("instance.toml", self.only(report, "errors", "forge_root")["fix"])
         self.assertNotIn("could not run", json.dumps(report))
+
+    def test_a_check_that_raises_keeps_what_it_found_first(self) -> None:
+        def check(_ctx):
+            yield "warning", "found first", "fix it"
+            raise SystemExit("then this")  # as manifest_identity does
+        first, last = doctor.run_checks(unittest.mock.Mock(repo=Path("/an app")), [("config", (), check)])
+        self.assertEqual((first.level, first.message), ("warning", "found first"))
+        self.assertEqual((last.level, last.message), ("error", "doctor could not run config: SystemExit: then this"))
+        self.assertIn("--repo '/an app'  # and file the traceback", last.fix)
+
+    def test_a_forge_with_no_origin_and_a_staged_rename(self) -> None:
+        self.git("remote", "remove", "origin", cwd=self.forge)
+        self.git("mv", "README.md", "NEW.md", cwd=self.forge)
+        report = self.doctor()[1]
+        self.assertIn("no origin remote", self.only(report, "warnings", "origin")["message"])
+        self.assertTrue(self.only(report, "errors", "checkout_clean")["message"].endswith(": NEW.md"))
 
     def test_a_windows_drive(self) -> None:
         ctx = forge_checks.Context.__new__(forge_checks.Context)

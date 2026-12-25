@@ -78,10 +78,10 @@ class Context:
     """What every check is given. `root` and `repo_root` are None when they could
     not be found; `forge_root` and `config` report why."""
 
-    def __init__(self, repo: Path, bin_dir: Path | None) -> None:
+    def __init__(self, repo: Path) -> None:
         base = Path(os.environ.get("MISE_ORIGINAL_CWD", ".")) if under_mise() else Path(".")
         self.repo = Path(os.path.abspath(base / repo))
-        self.bin_dir = bin_dir or Path.home() / ".local" / "bin"
+        self.bin_dir = Path.home() / ".local" / "bin"
         self.root: Path | None = None
         self.root_error = ""
         try:
@@ -89,7 +89,14 @@ class Context:
         except foi.InstallError as exc:
             self.root_error = str(exc)
         top = fo._git(["rev-parse", "--show-toplevel"], self.repo)
+        #: The app's MAIN checkout. `standing_in` is the checkout `--repo` names, when the caller is inside it.
         self.repo_root = Path(top.stdout.rstrip("\n")) if top.returncode == 0 and top.stdout.strip() else None
+        self.standing_in = (self.repo_root if self.repo_root and base.resolve().is_relative_to(self.repo_root)
+                            else None)
+        try:
+            self.repo_root = self.repo_root and manifest_git.main_checkout(self.repo_root)
+        except ManifestError:
+            pass  # `config` reports it
 
     @functools.cached_property
     def on_main(self) -> bool:
@@ -133,7 +140,8 @@ def on_wsl() -> bool:
 def forge_root(ctx: Context) -> Rows:
     if ctx.root is None:
         yield ("error", ctx.root_error,
-               f"set forge_root in {instance.config_path()} or HARMONIC_FORGE_ROOT to the main forge checkout")
+               "correct the file the message names, or set forge_root in instance.toml or HARMONIC_FORGE_ROOT "
+               "to the main forge checkout")
 
 
 def checkout_tag(ctx: Context) -> Rows:

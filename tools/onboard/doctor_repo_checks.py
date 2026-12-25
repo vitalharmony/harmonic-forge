@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 import doctor_forge_checks as forge  # noqa: E402
 import forge_onboard_install as foi  # noqa: E402
 import manifest  # noqa: E402
+import manifest_git  # noqa: E402
 import manifest_identity  # noqa: E402
 import manifest_overlay  # noqa: E402
 import manifest_slots  # noqa: E402
@@ -30,7 +31,8 @@ def _project(ctx: Context):
     """The app repo's project, or None: nothing registers it, or its config is
     refused. `config` reports both, so the checks after it stay quiet."""
     try:
-        return manifest_overlay.project_for_checkout(ctx.repo_root)
+        base = manifest.by_repo().get(manifest_git.origin_of(ctx.repo_root))
+        return manifest_overlay.path_project(ctx.repo_root, base)
     except ManifestError:
         return None
 
@@ -40,19 +42,17 @@ def _origin(ctx: Context) -> str:
 
 
 def _instance_rows() -> Rows:
-    path = instance.config_path()
     try:
-        _path, data = instance._read()
+        instance._read()
     except ValueError as exc:
-        yield "error", str(exc), f"correct {q(str(path))}"
+        yield "error", str(exc), "correct what the message names"
         return
-    for key in sorted(set(data or {}) & set(manifest.Project.__dataclass_fields__)):
-        yield ("error", f"a key in the wrong file: `{key}` belongs in <repo>/.claude/forge.toml, not {path}",
-               f"move {key} from {path} to <repo>/.claude/forge.toml")
-    try:
-        instance.lane_hook_overlay()
-    except ValueError as exc:
-        yield "error", str(exc), f"add lane_hook_overlay = \"none\" to {path}, above any [table]"
+    for reader in (instance.lane_hook_overlay, instance.lane3_policy, instance.codex_hook_paths,
+                   instance.projects_root, instance.timezone):
+        try:
+            reader()
+        except ValueError as exc:
+            yield "error", str(exc), "correct that key in the file the message names, above any [table]"
 
 
 def config(ctx: Context) -> Rows:
@@ -69,24 +69,20 @@ def config(ctx: Context) -> Rows:
     if base is None:
         return  # every lookup below reads projects.toml first
     try:
-        project = manifest_overlay.project_for_checkout(ctx.repo_root)
+        manifest_overlay.project_for_checkout(ctx.repo_root)
     except ManifestError as exc:
         yield "error", str(exc), "correct the file the message names, then rerun doctor"
-        return
-    if project is None:
-        yield ("error", f"{ctx.repo_root} is registered nowhere",
-               "create .claude/forge.toml in the app repo's main checkout with [project] name, prefix, "
-               "repo = \"<origin owner/name>\" and account = \"<owner>\"")
         return
     refusals: dict[str, list[str]] = {}
     for lane in LANES:
         try:
             manifest_slots.launch_identity(_origin(ctx), ctx.repo_root, lane)
-        except ManifestError as exc:
+        except (ManifestError, RuntimeError) as exc:  # RuntimeError: no origin
             refusals.setdefault(str(exc), []).append(lane)
     for message, lanes in refusals.items():
         yield ("error", f"lane {', '.join(lanes)} would refuse to launch: {message}",
-               "correct the file the message names, then rerun doctor")
+               "correct what the message names; an app no file registers needs .claude/forge.toml in its main "
+               "checkout with [project] name, prefix, repo = \"<origin owner/name>\" and account = \"<owner>\"")
 
 
 def min_version(ctx: Context) -> Rows:
@@ -96,11 +92,13 @@ def min_version(ctx: Context) -> Rows:
         return
     # On `main`, never `switch`: that would take the checkout off its branch.
     yield ("error", f"{project.repo} needs forge {want} or later; this checkout holds {ctx.current or 'no release'}",
-           f"git -C {q(str(ctx.root))} pull --ff-only" if ctx.on_main else ctx.switch(want))
+           # The depth fetches a shallow clone's missing history, and changes nothing in a full one.
+           f"git -C {q(str(ctx.root))} pull --ff-only --tags" + (" --depth=2147483647" if ctx.current is None else "")
+           if ctx.on_main else ctx.switch(want))
 
 
 def lane_env(ctx: Context) -> Rows:
-    name = ctx.repo_root.name
+    name = ctx.standing_in.name
     if foi._LANE_SUFFIX.fullmatch(name) and not os.environ.get("LANE"):
         yield "error", f"inside {name} with LANE unset", f"start the session with lane{name.rpartition('-lane')[2]}"
 
@@ -161,5 +159,5 @@ def lane_tokens(ctx: Context) -> Rows:
 #: `(check, what it needs, function)`, run after the forge root's own checks.
 CHECKS = (
     ("config", (), config), ("min_version", ("root", "repo_root"), min_version),
-    ("lane_env", ("repo_root",), lane_env), ("worktrees", ("root", "repo_root"), worktrees),
+    ("lane_env", ("standing_in",), lane_env), ("worktrees", ("root", "repo_root"), worktrees),
     ("lane_tokens", ("root", "repo_root"), lane_tokens))

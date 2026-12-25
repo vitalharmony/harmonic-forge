@@ -20,6 +20,7 @@ from check_installed_lane_sources import LANES  # noqa: E402
 CODE = ("tools/onboard", "tools/settings", "tools/lane", "tools/gh", "tools/hooks")
 GIT = shutil.which("git")
 SKIP = shutil.ignore_patterns("__pycache__", "testdata", "test_*.py")
+FILLER = '[[project]]\nname = "filler"\nprefix = "F"\nrepo = "filler/filler"\naccount = "filler"\npath = "/filler"\n'
 
 
 class DoctorCase(unittest.TestCase):
@@ -34,13 +35,15 @@ class DoctorCase(unittest.TestCase):
         (self.tmp / "gitconfig").write_text(
             "[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n"
             "[maintenance]\n\tauto = false\n[advice]\n\tdetachedHead = false\n", encoding="utf-8")
-        self.manifest = self.tmp / "projects.toml"
         self.forge, self.forge_origin = self.tmp / "forge", self.tmp / "forge-origin.git"
+        self.manifest = self.forge / "projects.toml"
         self.gh_log = self.tmp / "gh.log"
         self.env = {"HOME": str(self.home), "XDG_CONFIG_HOME": str(self.conf), "GH_ACCT_HOME": str(self.home / "gh"),
                     "PATH": f"{self.bin}:{self.stubs}:/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8",
                     "GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-                    "HARMONIC_FORGE_ROOT": str(self.forge), "FORGE_PROJECTS_MANIFEST": str(self.manifest)}
+                    "HARMONIC_FORGE_ROOT": str(self.forge),
+                    # The launcher ignores the caller's own, so no case may depend on it.
+                    "FORGE_PROJECTS_MANIFEST": str(self.tmp / "callers-own.toml")}
         self.stub("stubs", "gh", f'echo "$*" >> "{self.gh_log}"')
         self.stub("stubs", "python3", f'exec "{sys.executable}" "$@"')
         self.stub("stubs", "systemd-inhibit", "exit 0")
@@ -52,6 +55,7 @@ exec {GIT} "$@"''')
         self.code = self.tmp / "code"
         for part in CODE:
             shutil.copytree(ROOT / part, self.code / part, ignore=SKIP, symlinks=True)
+        (self.code / "projects.toml").write_text(FILLER, encoding="utf-8")  # a second checkout's: never the answer
         self._forge_clone()
         self._app_repo()
         self.write_configs()
@@ -105,13 +109,12 @@ exec {GIT} "$@"''')
             import manifest_identity  # noqa: PLC0415
             return manifest_identity.slot_dir(f"acme-lane{lane}")
 
-    def register(self, *, lane_slots: bool | None) -> None:
+    def register(self, *, lane_slots: bool | None, path: Path | None = None) -> None:
         """projects.toml: an unrelated repo, and the app repo unless `lane_slots` is None."""
-        text = ('[[project]]\nname = "filler"\nprefix = "F"\nrepo = "filler/filler"\naccount = "filler"\n'
-                f'path = "{self.tmp / "filler"}"\n')
+        text = FILLER
         if lane_slots is not None:
             text += (f'[[project]]\nname = "app"\nprefix = "Z"\nrepo = "acme/app"\naccount = "acme"\n'
-                     f'path = "{self.app}"\n[accounts.acme]\nlane_slots = {str(lane_slots).lower()}\n')
+                     f'path = "{path or self.app}"\n[accounts.acme]\nlane_slots = {str(lane_slots).lower()}\n')
         self.manifest.write_text(text, encoding="utf-8")
 
     def instance(self, extra: str, overlay: str = "none") -> None:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`doctor`: is this forge install healthy, seen from one app repo (harmonic-forge#1533).
 
-    python3 <forge>/tools/onboard/doctor.py [--repo DIR] [--json] [--bin-dir DIR]
+    python3 <forge>/tools/onboard/doctor.py [--repo DIR] [--json]
 
 Errors, warnings and info print separately, each finding with a fix. The exit is
 1 when an error is present, else 0. It writes nothing: no fetch, no index
@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import sys
 import traceback
 from pathlib import Path
@@ -63,13 +64,15 @@ def run_checks(ctx, checks) -> list[Finding]:
         if any(getattr(ctx, name) is None for name in needs):
             continue
         try:
-            findings += [Finding(level, check, message, fix) for level, message, fix in function(ctx)]
+            for level, message, fix in function(ctx):  # one at a time: a raise keeps what came before it
+                findings.append(Finding(level, check, message, fix))
         except (Exception, SystemExit) as exc:  # manifest_identity raises SystemExit
             if sys.flags.dev_mode:
                 traceback.print_exc()
             findings.append(Finding(
                 "error", check, "doctor could not run %s: %s: %s" % (check, type(exc).__name__, exc),
-                "rerun with python3 -X dev %s --repo %s and file the traceback" % (HERE / "doctor.py", ctx.repo)))
+                "%s  # and file the traceback" % shlex.join(
+                    ["python3", "-X", "dev", str(HERE / "doctor.py"), "--repo", str(ctx.repo)])))
     return findings
 
 
@@ -97,8 +100,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report the health of this forge install. Writes nothing.")
     parser.add_argument("--repo", type=Path, default=Path("."), help="the app repo to check (default: the cwd)")
     parser.add_argument("--json", action="store_true", help="one JSON object instead of text")
-    parser.add_argument("--bin-dir", type=Path, default=None,
-                        help="where the launchers are linked (default: ~/.local/bin)")
     args = parser.parse_args(argv)
     render = as_json if args.json else as_text
     blocked = own_interpreter()
@@ -107,7 +108,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     import doctor_forge_checks as forge  # noqa: PLC0415 -- these need tomllib
     import doctor_repo_checks as repo  # noqa: PLC0415
-    ctx = forge.Context(args.repo, args.bin_dir)
+    # Every fact is about the install and the app repo, never about where doctor was started. git exports
+    # its variables to a hook or an alias, and the launcher ignores a caller's projects.toml.
+    for name in (*forge.manifest_git._GIT_ENV, "GIT_INDEX_FILE", "FORGE_PROJECTS_MANIFEST"):
+        os.environ.pop(name, None)
+    ctx = forge.Context(args.repo)
+    if ctx.root is not None:
+        os.environ["FORGE_PROJECTS_MANIFEST"] = str(ctx.root / "projects.toml")
+    if ctx.repo_root is not None:  # a version manager's python3 depends on the folder
+        os.chdir(ctx.repo_root)
     findings = run_checks(ctx, forge.ROOT_CHECKS + repo.CHECKS + forge.CHECKS)
     forge.fo._emit(render(findings), sys.stdout)
     return exit_code(findings)
