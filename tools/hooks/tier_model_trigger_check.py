@@ -39,6 +39,8 @@ too, so `vitalharmony/hrse#1830 queued-for-l2` is checked like a trigger.
   "no Tier".
 - Refs past the read cap block a non-high model ("too many issue references
   to check"); on a high model they are listed as unchecked.
+- A prompt that is only one `PARK` line assigns no work: it passes before any
+  Tier is read (harmonic-forge#2170). Any other text beside it is checked.
 - `LANE_MODEL` (launch-time, which an agent cannot set on its own running
   session) skips the check with a visible note.
 
@@ -412,12 +414,23 @@ def _may_clear(refs: list[tuple[str, int]], lookup) -> bool:
     return all(lookup(repo, number)[0] in ("fast", "standard", None) for repo, number in refs)
 
 
+def _only_a_park_line(prompt: str) -> bool:
+    """True when the grant hook would read this prompt as a `PARK` line and it holds
+    nothing else (harmonic-forge#2170). `splitlines` is how that hook reads lines."""
+    head = expand_lane_shorthand.directive_head(prompt)
+    if head is None or not head[1] or not expand_lane_shorthand._PARK_RE.match(head[0]):
+        return False
+    return not any(line.strip() for line in prompt.splitlines()[1:])
+
+
 def run(payload: dict, env: dict | None = None, lookup=None, model=_UNSET) -> dict | None:
     env = os.environ if env is None else env
     if env.get("LANE") not in ("1", "2"):
         return None
     prompt = payload.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
+        return None
+    if _only_a_park_line(prompt):
         return None
     cwd = payload.get("cwd") or os.getcwd()
     refs = collect_refs(prompt, cwd)

@@ -440,6 +440,45 @@ class MainTests(unittest.TestCase):
         self.assertIn("internal error", stderr.getvalue())
 
 
+class ParkLineTests(unittest.TestCase):
+    """harmonic-forge#2170: a prompt that is only a PARK line assigns no work."""
+
+    DEEP = {(HRSE, 3100): "deep"}
+
+    def _blocked(self, prompt):
+        out, _ = run(prompt, "claude-sonnet-5", self.DEEP, lane="1")
+        return bool(out) and out.get("decision") == "block"
+
+    def test_a_lone_park_line_passes_with_no_tier_read(self):
+        def never(repo, number):
+            raise AssertionError("a Tier was read")
+        for prompt in ("PARK H3100", "PARK H3100: moved to 3.2", "PARK H3100\n", "PARK H3100: x\n  \n"):
+            for model in ("claude-sonnet-5", "claude-opus-5", None):
+                with self.subTest(prompt=prompt, model=model):
+                    out = t.run({"prompt": prompt, "cwd": "/cwd"}, env={"LANE": "1"}, lookup=never, model=model)
+                    self.assertIsNone(out)
+
+    def test_text_on_another_line_is_checked(self):
+        for sep in ("\n", "\n\n", "\r\n", "\u2028", "\x0b"):
+            with self.subTest(sep=sep):
+                self.assertTrue(self._blocked(f"PARK H3100{sep}Implement H3100"))
+
+    def test_a_line_the_grant_hook_refuses_for_its_place_is_checked(self):
+        for prompt in ("\nPARK H3100", "\u200b\nPARK H3100"):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(self._blocked(prompt))
+
+    def test_a_line_the_grant_hook_refuses_for_its_form_is_checked(self):
+        for prompt in (" PARK H3100", "park H3100", "PARK H3100 implement it", "> PARK H3100"):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(self._blocked(prompt))
+
+    def test_every_other_line_is_checked(self):
+        for prompt in ("BATCH H3100", "UI H3100: ok", "FORCE H3100: ok", "close H3100", "Implement H3100"):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(self._blocked(prompt))
+
+
 class KenektedTierLookupTests(unittest.TestCase):
     """harmonic-forge#820: a `deep` kenekted issue must be gated like a `deep` hrse issue. The
     board map includes the kenekted repos, and the read runs as THEIR slot against THEIR board
