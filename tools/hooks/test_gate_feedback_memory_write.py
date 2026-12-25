@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -214,7 +215,7 @@ class SharedReader(unittest.TestCase):
     the harness nests the key during a Write the hook saw it top-level in."""
 
     def test_hook_denies_and_lint_reports_each_case(self) -> None:
-        import memory_lint  # tools/memory is on sys.path via the hook module
+        import memory_promotion  # tools/memory is on sys.path via the hook module
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp)
             for name, text in AMBIGUOUS:
@@ -222,12 +223,12 @@ class SharedReader(unittest.TestCase):
                     self.assertIsNotNone(gate.decide(
                         "Write", {"file_path": str(store / name), "content": text}, store, IDS))
                 (store / name).write_text(text)
-            original = memory_lint.FEEDBACK_ALLOWLIST
-            memory_lint.FEEDBACK_ALLOWLIST = store / "no-allowlist.txt"
+            original = memory_promotion.FEEDBACK_ALLOWLIST
+            memory_promotion.FEEDBACK_ALLOWLIST = store / "no-allowlist.txt"
             try:
-                reported = {f.split(":")[0] for f in memory_lint.check_rule_check(store)}
+                reported = {f.split(":")[0] for f in memory_promotion.check_rule_check(store)}
             finally:
-                memory_lint.FEEDBACK_ALLOWLIST = original
+                memory_promotion.FEEDBACK_ALLOWLIST = original
         for name, _text in AMBIGUOUS:
             with self.subTest(case=name, side="lint"):
                 self.assertIn(name, reported)
@@ -237,7 +238,7 @@ class NestedRuleCheckSplit(unittest.TestCase):
     """harmonic-forge#1284 AC4: the one case the hook and Check 9 split on."""
 
     def test_nested_rule_check_hook_denies_lint_accepts(self) -> None:
-        import memory_lint
+        import memory_promotion
         name = "feedback_nested_rc.md"
         text = "---\nname: a\nmetadata:\n  rule_check: none (searched: x)\n---\nbody\n"
         with tempfile.TemporaryDirectory() as tmp:
@@ -245,12 +246,12 @@ class NestedRuleCheckSplit(unittest.TestCase):
             self.assertIsNotNone(gate.decide(
                 "Write", {"file_path": str(store / name), "content": text}, store, IDS))
             (store / name).write_text(text)
-            original = memory_lint.FEEDBACK_ALLOWLIST
-            memory_lint.FEEDBACK_ALLOWLIST = store / "no-allowlist.txt"
+            original = memory_promotion.FEEDBACK_ALLOWLIST
+            memory_promotion.FEEDBACK_ALLOWLIST = store / "no-allowlist.txt"
             try:
-                self.assertEqual(memory_lint.check_rule_check(store), [])
+                self.assertEqual(memory_promotion.check_rule_check(store), [])
             finally:
-                memory_lint.FEEDBACK_ALLOWLIST = original
+                memory_promotion.FEEDBACK_ALLOWLIST = original
 
 
 class NonFeedbackYaml(Decide):
@@ -322,6 +323,39 @@ class Issue1608UnknownUserHome(unittest.TestCase):
             store.mkdir()
             self.assertIsNone(gate.decide("Write", {"file_path": UNKNOWN_HOME, "content": memory(None)},
                                           store, IDS))
+
+
+class ObeysTheDeclaredSide(unittest.TestCase):
+    """harmonic-forge#2158 AC3: this hook acts while learning is on, and does nothing
+    while a valid `lane_hook_overlay` leaves learning out. No file, or one that holds
+    no valid value, leaves it on."""
+
+    def test_acts_unless_a_valid_value_leaves_learning_out(self):
+        for text, acts in ((None, True), ('lane_hook_overlay = "operator"', True),
+                           ('lane_hook_overlay = "learning"', True), ('lane_hook_overlay = "yes"', True),
+                           ("lane_hook_overlay = ", True), ('timezone = "UTC"', True),
+                           ('lane_hook_overlay = "belt"', False), ('lane_hook_overlay = "none"', False)):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as xdg:
+                if text is not None:
+                    config = Path(xdg) / "harmonic-forge"
+                    config.mkdir()
+                    (config / "instance.toml").write_text(text + "\n", encoding="utf-8")
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg}):
+                    self.assertEqual(self._acts(), acts)
+
+    def _acts(self) -> bool:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store"
+            store.mkdir()
+            (Path(tmp) / "settings.json").write_text(json.dumps({"autoMemoryDirectory": str(store)}))
+            result = subprocess.run(
+                [sys.executable, str(HERE / "gate_feedback_memory_write.py")],
+                input=json.dumps({"tool_name": "Write", "tool_input": {
+                    "file_path": str(store / "feedback_x.md"), "content": memory(None)}}),
+                env={**os.environ, "CLAUDE_CONFIG_DIR": tmp}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return '"deny"' in result.stdout
+
 
 
 if __name__ == "__main__":

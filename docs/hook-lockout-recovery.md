@@ -102,7 +102,7 @@ The PreToolUse hooks that keep the guard (harmonic-forge#1613; the test
 | `worktree_busy_guard.py` | 2 | Fails open by design: only its deny path may block |
 | `block_blind_repeat.py` | 2 | Fails open by design: any fault allows |
 | `require_ci_plan.py` | 2 | Fails open by design. Only the guard allows the call when `shell_parse` or `ci_plan` is broken |
-| `gate_feedback_memory_write.py` | 2 | Fails open by design: a crash must not block an unrelated write. Only the guard covers a broken `memory_lint` or `capture_failure` |
+| `gate_feedback_memory_write.py` | 2 | Fails open by design: a crash must not block an unrelated write. Only the guard covers a broken `memory_lint`, `memory_promotion` or `capture_failure` |
 | `afk_defer.py` | 1 | Fails open by design: `batch_auth` still asks. Only the guard covers a broken `afk_toggle` |
 | `enforce_belt_arming.py` | 2 | Fails open by design: a broken guard must not wedge a lane. Only the guard covers a broken `shell_parse` |
 | `auto_ae_toggle.py` | 2 | Its own guard already denies on an error, and it imports only the standard library at load |

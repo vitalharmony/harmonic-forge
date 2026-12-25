@@ -4,7 +4,8 @@
 `tools/lane/lane_hooks.json` is the core set of lane hooks. The lane set is
 that core plus the overlay the per-user `instance.toml` declares
 (`lane_hook_overlay`, harmonic-forge#1525): `"operator"` appends
-`tools/lane/lane_hooks.operator.json` (the belt and memory hooks), `"none"`
+`tools/lane/lane_hooks.operator.json` (the belt and learning hooks), `"belt"` or
+`"learning"` appends only that side of it (harmonic-forge#2158), and `"none"`
 adds nothing. There is no default: an undeclared or unknown overlay refuses,
 so no path builds a core-only set silently. Every Claude `lane1`/`lane2`/`lane3`
 launch passes the set to the session as ONE inline `--settings` JSON value,
@@ -81,11 +82,12 @@ KNOWN_EVENTS = frozenset({
     "SessionEnd", "Notification", "PreCompact",
 })
 SCRIPT_RE = re.compile(r"tools/hooks/([A-Za-z0-9_]+\.py)")
-# The declared overlay maps through this fixed table to a file beside the set,
-# in the same checkout: the declaration never carries a path (harmonic-forge#1525).
-OVERLAY_FILES = {"operator": "lane_hooks.operator.json"}
+# Every declared overlay but "none" reads this one file beside the set, in the same
+# checkout: the declaration never carries a path (harmonic-forge#1525). "belt" and
+# "learning" then keep one side of it (`_one_side`, harmonic-forge#2158).
+OVERLAY_FILE = "lane_hooks.operator.json"
 OVERLAY_CHOICES = instance.OVERLAY_CHOICES
-OVERLAY_KEYS = frozenset({"schema", "lane_only", "hooks"})
+OVERLAY_KEYS = frozenset({"schema", "lane_only", "learning", "hooks"})
 # The frozen pre-split set (f61ac37). The operator overlay must carry every
 # handler of it whose script the core set does not wire, exactly as recorded:
 # an overlay that drops a deny handler refuses rather than builds
@@ -233,7 +235,8 @@ def load_overlay(path: Path, core: dict, *, forge_root: Path) -> dict:
         raise SetError(f"operator hook overlay has unknown top-level key(s) "
                        f"{', '.join(extra)}: {path}")
     try:
-        validate({**data, "disableAllHooks": False}, forge_root=forge_root)
+        validate({**{k: v for k, v in data.items() if k != "learning"}, "disableAllHooks": False},
+                 forge_root=forge_root)
     except SetError as exc:
         raise SetError(f"operator hook overlay {path}: {exc}") from None
     shared = sorted(_scripts(data) & _scripts(core))
@@ -249,7 +252,35 @@ def load_overlay(path: Path, core: dict, *, forge_root: Path) -> dict:
                        f"recorded in {OPERATOR_FIXTURE.name} (every recorded handler whose "
                        f"script the core set does not wire; a core script retired since "
                        f"then needs that record refreshed): {listed}: {path}")
+    learning = data.get("learning")
+    if not isinstance(learning, list) or not learning or not all(isinstance(n, str) for n in learning):
+        raise SetError(f"operator hook overlay: `learning` must be a non-empty list of "
+                       f"script names: {path}")
+    stray = sorted(set(learning) - _scripts(data))
+    if stray:
+        raise SetError(f"operator hook overlay: `learning` names no overlay entry: "
+                       f"{', '.join(stray)}: {path}")
     return data
+
+
+def _one_side(data: dict, overlay: str) -> dict:
+    """The overlay `data` cut to the declared side (harmonic-forge#2158): `"operator"`
+    is all of it, `"learning"` only the scripts its `learning` list names, `"belt"`
+    only the others. A block or event left with no handler is dropped."""
+    if overlay == "operator":
+        return data
+    named = set(data["learning"])
+
+    def kept(script: str) -> bool:
+        return (script in named) == (overlay == "learning")
+
+    hooks: dict = {}
+    for event, blocks in data["hooks"].items():
+        for block in blocks:
+            entries = [h for h in block["hooks"] if all(kept(s) for s in SCRIPT_RE.findall(h["command"]))]
+            if entries:
+                hooks.setdefault(event, []).append({**block, "hooks": entries})
+    return {**data, "hooks": hooks, "lane_only": [n for n in data.get("lane_only") or [] if kept(n)]}
 
 
 def _handler_keys(data: dict) -> list[tuple]:
@@ -292,14 +323,16 @@ def merge(core: dict, overlay: dict, *, forge_root: Path) -> dict:
 
 def load_effective(set_path: Path, overlay: str, *, forge_root: Path) -> dict:
     """The lane set for a declared overlay, rendered for `forge_root`: the core
-    set alone for `"none"`, plus `OVERLAY_FILES[overlay]` beside it otherwise."""
+    set alone for `"none"`, plus the declared side of `OVERLAY_FILE` beside it
+    otherwise. The whole file is checked first, whichever side is declared."""
     if overlay not in OVERLAY_CHOICES:
         raise SetError(f"unknown lane hook overlay {overlay!r}: must be one of "
                        f"{', '.join(OVERLAY_CHOICES)}")
     data = load_set(set_path, forge_root=forge_root, stored=True)
     if overlay != "none":
-        path = Path(set_path).parent / OVERLAY_FILES[overlay]
-        data = merge(data, load_overlay(path, data, forge_root=forge_root), forge_root=forge_root)
+        path = Path(set_path).parent / OVERLAY_FILE
+        side = _one_side(load_overlay(path, data, forge_root=forge_root), overlay)
+        data = merge(data, side, forge_root=forge_root)
     return render_checked(data, forge_root)
 
 
@@ -593,12 +626,14 @@ def _main(argv: list[str] | None = None) -> int:
                           args.manifest, overlay=overlay, written=args.forge_root_as_written)
             if overlay == "none":
                 print(f'lane_hookset: hook overlay "none" (from {config}): core set only '
-                      f'-- the operator hooks (belt, memory) are NOT wired', file=sys.stderr)
+                      f'-- the operator hooks (belt, learning) are NOT wired', file=sys.stderr)
             else:
                 core_n = sum(1 for _ in handlers(load_set(args.set, forge_root=args.forge_root)["hooks"]))
                 total = sum(1 for _ in handlers(value["hooks"]))
+                off = {"belt": "learning", "learning": "belt"}.get(overlay)
                 print(f'lane_hookset: hook overlay "{overlay}" (from {config}): '
-                      f'{core_n} core + {total - core_n} operator handler(s)', file=sys.stderr)
+                      f'{core_n} core + {total - core_n} operator handler(s)'
+                      + (f' -- the {off} hooks are NOT wired' if off else ''), file=sys.stderr)
             print(json.dumps(value, separators=(",", ":")))
             return 0
         if args.cmd == "doubled":

@@ -1169,5 +1169,28 @@ class OneLoopPerClaudeProcess(unittest.TestCase):
         self.assertTrue(old.exists())
 
 
+class ObeysTheDeclaredSide(unittest.TestCase):
+    """harmonic-forge#2158 AC3: this hook acts while belt is on, and does nothing
+    while a valid `lane_hook_overlay` leaves belt out. No file, or one that holds
+    no valid value, leaves it on."""
+
+    def test_acts_unless_a_valid_value_leaves_belt_out(self):
+        for text, acts in ((None, True), ('lane_hook_overlay = "operator"', True),
+                           ('lane_hook_overlay = "belt"', True), ('lane_hook_overlay = "yes"', True),
+                           ("lane_hook_overlay = ", True), ('timezone = "UTC"', True),
+                           ('lane_hook_overlay = "learning"', False), ('lane_hook_overlay = "none"', False)):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as xdg:
+                if text is not None:
+                    config = Path(xdg) / "harmonic-forge"
+                    config.mkdir()
+                    (config / "instance.toml").write_text(text + "\n", encoding="utf-8")
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg}):
+                    self.assertEqual(self._acts(), acts)
+
+    def _acts(self) -> bool:
+        return _decision(_run("Monitor", {"command": INCIDENT_SWEEP, "description": "sweep"})) == "deny"
+
+
+
 if __name__ == "__main__":
     unittest.main()

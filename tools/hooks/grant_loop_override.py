@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from enforce_belt_arming import GRANT_TTL_SECONDS, LANES, write_grant  # noqa: E402
+from enforce_belt_arming import GRANT_TTL_SECONDS, LANES, _belt_off, write_grant  # noqa: E402
 from expand_lane_shorthand import _local_time, _provenance_refusal, directive_lines  # noqa: E402
 
 _ALLOW_LOOP_RE = re.compile(r"^[ \t]*ALLOW LOOP\b(?P<reason>.*)$")
@@ -82,6 +82,8 @@ def handle(payload: dict, lane: str | None, now: float | None = None) -> str | N
 
 
 def main() -> int:
+    if _belt_off():
+        return 0
     try:
         payload = json.load(sys.stdin)
         message = handle(payload, os.environ.get("LANE")) if isinstance(payload, dict) else None

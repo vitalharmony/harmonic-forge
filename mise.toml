@@ -78,7 +78,9 @@ python3 tools/run_tests.py
 # fixtures' absolute `first_seen:` dates cross the 14-day threshold on a future
 # calendar day and turn this gate red with no code change — a time bomb whose
 # expiry is invisible in the diff that plants it.
-python3 tools/memory/memory_lint.py --store tools/memory/testdata/clean --gate --today 2026-09-06
+# harmonic-forge#2158: no per-user settings, so both fixtures run every check
+# on every machine, whatever its own instance.toml switches off.
+XDG_CONFIG_HOME=/nonexistent/memory-lint-fixture python3 tools/memory/memory_lint.py --store tools/memory/testdata/clean --gate --today 2026-09-06
 # `clean` proves Check 8 stays silent on a healthy store; `aging` proves it
 # actually fires — a gate that only ever runs against green data cannot tell you
 # it still works. Exit code pinned to exactly 1: `run()` returns 2 for a MISSING
@@ -86,7 +88,7 @@ python3 tools/memory/memory_lint.py --store tools/memory/testdata/clean --gate -
 # the comment above still claimed the check was proven.
 # `|| rc=$?` is required: this block runs under `errexit`, so an unguarded
 # non-zero exit aborts the task before the assertion can read it.
-rc=0; python3 tools/memory/memory_lint.py --store tools/memory/testdata/aging --gate --today 2026-09-06 >/dev/null || rc=$?
+rc=0; XDG_CONFIG_HOME=/nonexistent/memory-lint-fixture python3 tools/memory/memory_lint.py --store tools/memory/testdata/aging --gate --today 2026-09-06 >/dev/null || rc=$?
 test "$rc" -eq 1 || { echo "memory_lint: the aging fixture must FAIL with exit 1 under --gate (got $rc)"; exit 1; }
 """
 

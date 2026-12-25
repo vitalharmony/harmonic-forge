@@ -40,6 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import memory_lint as lint  # noqa: E402
+import memory_promotion as promotion  # noqa: E402
 import session_start_summary as summary  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -270,7 +271,7 @@ class RuleCheckBypass(unittest.TestCase):
             self._mem(store, "lesson.md")  # typed feedback, other filename
             self._mem(store, "feedback_checked.md", rule_check="none (searched: x)")
             self._mem(store, "project_x.md", mtype="project")
-            findings = lint.check_rule_check(store)
+            findings = promotion.check_rule_check(store)
         named = sorted(f.split(":")[0] for f in findings)
         self.assertEqual(named, ["feedback_new.md", "lesson.md"])
 
@@ -279,7 +280,7 @@ class RuleCheckBypass(unittest.TestCase):
             store = Path(tmp)
             self._mem(store, "feedback_untyped.md", mtype="project")
             (store / "flat.md").write_text("---\nname: flat\ntype: feedback\n---\nbody\n")
-            named = sorted(f.split(":")[0] for f in lint.check_rule_check(store))
+            named = sorted(f.split(":")[0] for f in promotion.check_rule_check(store))
         self.assertEqual(named, ["feedback_untyped.md", "flat.md"])
 
     def test_allowlisted_feedback_is_not_reported(self) -> None:
@@ -288,12 +289,12 @@ class RuleCheckBypass(unittest.TestCase):
             self._mem(store, "feedback_old.md")
             allow = store / "allow.txt"
             allow.write_text("# header\nfeedback_old.md\n")
-            original = lint.FEEDBACK_ALLOWLIST
-            lint.FEEDBACK_ALLOWLIST = allow
+            original = promotion.FEEDBACK_ALLOWLIST
+            promotion.FEEDBACK_ALLOWLIST = allow
             try:
-                self.assertEqual(lint.check_rule_check(store), [])
+                self.assertEqual(promotion.check_rule_check(store), [])
             finally:
-                lint.FEEDBACK_ALLOWLIST = original
+                promotion.FEEDBACK_ALLOWLIST = original
 
 
 class NestedRuleCheck(unittest.TestCase):
@@ -310,12 +311,12 @@ class NestedRuleCheck(unittest.TestCase):
             store = Path(tmp)
             for name, text in files.items():
                 (store / name).write_text(text)
-            original = lint.FEEDBACK_ALLOWLIST
-            lint.FEEDBACK_ALLOWLIST = store / "no-allowlist.txt"
+            original = promotion.FEEDBACK_ALLOWLIST
+            promotion.FEEDBACK_ALLOWLIST = store / "no-allowlist.txt"
             try:
-                return lint.check_rule_check(store)
+                return promotion.check_rule_check(store)
             finally:
-                lint.FEEDBACK_ALLOWLIST = original
+                promotion.FEEDBACK_ALLOWLIST = original
 
     def test_check9_accepts_nested_rule_check(self) -> None:
         self.assertEqual(self._check9({"feedback_nested.md": self.VALID}), [])
@@ -331,10 +332,10 @@ class NestedRuleCheck(unittest.TestCase):
     def test_nested_rule_check_never_reaches_hook_inputs(self) -> None:
         for text in (self.VALID, self.BAD):
             with self.subTest(text=text):
-                gate = lint.GateFrontmatter(text)
+                gate = promotion.GateFrontmatter(text)
                 self.assertIsNone(gate.rule_check)
                 self.assertEqual(gate.errors, [])
-        both = lint.GateFrontmatter(self.BOTH)
+        both = promotion.GateFrontmatter(self.BOTH)
         self.assertEqual(both.rule_check, "none (searched: x)")
         self.assertEqual(both.errors, [])
 
@@ -557,7 +558,7 @@ class AgingCheckTests(unittest.TestCase):
     _TODAY = datetime.date(2026, 9, 6)
 
     def _findings(self, store: Path) -> list[str]:
-        return lint.check_aging(store, today=self._TODAY)
+        return promotion.check_aging(store, today=self._TODAY)
 
     def _named(self, store: Path, filename: str) -> list[str]:
         return [f for f in self._findings(store) if f.startswith(filename)]
@@ -608,7 +609,7 @@ class AgingCheckTests(unittest.TestCase):
         without updating that fixture would have turned the repo's own gate
         red on landing -- the same self-inflicted failure harmonic-forge#494
         hit with its README."""
-        self.assertEqual(lint.check_aging(CLEAN, today=self._TODAY), [])
+        self.assertEqual(promotion.check_aging(CLEAN, today=self._TODAY), [])
         self.assertEqual(lint.run(CLEAN, gate=True, today=self._TODAY), 0)
 
     def test_only_feedback_files_are_aged(self) -> None:
@@ -626,8 +627,8 @@ class AgingCheckTests(unittest.TestCase):
             shutil.copytree(AGING, store, dirs_exist_ok=True)
             allow = Path(tmp) / "allow.toml"
             allow.write_text('feedback_recurred_unpromoted.md = ""\n')
-            with unittest.mock.patch.object(lint, "_ALLOW_UNPROMOTED", allow):
-                found = [f for f in lint.check_aging(store)
+            with unittest.mock.patch.object(promotion, "_ALLOW_UNPROMOTED", allow):
+                found = [f for f in promotion.check_aging(store)
                          if f.startswith("feedback_recurred_unpromoted.md")]
         self.assertEqual(len(found), 1, "empty reason must not exempt")
 
@@ -638,8 +639,8 @@ class AgingCheckTests(unittest.TestCase):
             allow = Path(tmp) / "allow.toml"
             allow.write_text(
                 'feedback_recurred_unpromoted.md = "judgment call, no predicate"\n')
-            with unittest.mock.patch.object(lint, "_ALLOW_UNPROMOTED", allow):
-                found = [f for f in lint.check_aging(store)
+            with unittest.mock.patch.object(promotion, "_ALLOW_UNPROMOTED", allow):
+                found = [f for f in promotion.check_aging(store)
                          if f.startswith("feedback_recurred_unpromoted.md")]
         self.assertEqual(found, [])
 
@@ -659,7 +660,7 @@ class PreCloseRegressionTests(unittest.TestCase):
         change. The gate now pins `--today`; this asserts the flag actually
         governs, so the fixture cannot age out again."""
         self.assertEqual(
-            lint.check_aging(CLEAN, today=datetime.date(2026, 12, 25)), [],
+            promotion.check_aging(CLEAN, today=datetime.date(2026, 12, 25)), [],
             "the clean fixture must stay green at ANY date")
         self.assertEqual(lint.run(CLEAN, gate=True,
                                   today=datetime.date(2030, 1, 1)), 0)
@@ -802,7 +803,7 @@ class NestedAgingTests(unittest.TestCase):
                 "---\nname: feedback_nested\ndescription: d\nmetadata:\n"
                 "  type: feedback\n  first_seen: 2026-09-04\n  instances: 1\n---\n\nbody\n",
                 encoding="utf-8")
-            findings = lint.check_aging(store, today=datetime.date(2026, 9, 6))
+            findings = promotion.check_aging(store, today=datetime.date(2026, 9, 6))
         self.assertEqual([f for f in findings if "missing" in f], [])
         self.assertEqual([f for f in findings if "feedback_nested" in f], [])
 
@@ -816,7 +817,7 @@ class NestedAgingTests(unittest.TestCase):
                 "---\nname: feedback_p\ndescription: d\nmetadata:\n"
                 "  type: feedback\n  first_seen: 2026-09-04\n  instances: 37\n"
                 "  promoted: R-0039\n---\n\nPromoted to R-0039.\n", encoding="utf-8")
-            findings = lint.check_aging(store, today=datetime.date(2026, 11, 7))
+            findings = promotion.check_aging(store, today=datetime.date(2026, 11, 7))
         self.assertEqual([f for f in findings if "feedback_p" in f], [])
 
 
@@ -853,6 +854,51 @@ class NestedBackfillTests(unittest.TestCase):
         row = next(r for r in rows if r["file"] == "feedback_blank.md")
         self.assertIsNone(row["first_seen"])
         self.assertIsNone(row["instances"])
+
+
+class LearningOff(unittest.TestCase):
+    """harmonic-forge#2158 AC5: the storage checks report the same with learning on
+    or off, and only checks 8 and 9 follow the switch."""
+
+    def _report(self, store: Path, value: str) -> tuple[int, list[str]]:
+        with tempfile.TemporaryDirectory() as xdg:
+            config = Path(xdg) / "harmonic-forge"
+            config.mkdir()
+            (config / "instance.toml").write_text(f'lane_hook_overlay = "{value}"\n', encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(HERE / "memory_lint.py"), "--store", str(store), "--gate",
+                 "--today", "2026-09-06"],
+                env={**os.environ, "XDG_CONFIG_HOME": xdg}, capture_output=True, text=True)
+        self.assertEqual(result.stderr, "")
+        return result.returncode, result.stdout.splitlines()
+
+    @staticmethod
+    def _checks(lines: list[str]) -> dict[str, list[str]]:
+        """Each check's status line and the findings under it, by its label."""
+        found: dict[str, list[str]] = {}
+        label = ""
+        for line in lines:
+            if line.startswith("         "):
+                found[label].append(line)
+            elif line.startswith("  ") and "Check " in line:
+                label = line[line.index("Check "):]
+                found[label] = [line]
+        return found
+
+    def test_only_checks_8_and_9_follow_the_switch(self) -> None:
+        for store in (CLEAN, AGING):
+            on = self._checks(self._report(store, "operator")[1])
+            self.assertEqual(sorted(k[:7] for k in on),
+                             ["Check 1", "Check 2", "Check 3", "Check 4", "Check 4", "Check 5",
+                              "Check 6", "Check 6", "Check 7", "Check 8", "Check 9"])
+            for value in ("learning", "belt", "none"):
+                with self.subTest(store=store.name, value=value):
+                    code, lines = self._report(store, value)
+                    learning = value == "learning"
+                    self.assertEqual(self._checks(lines), on if learning else
+                                     {k: v for k, v in on.items() if k[:7] not in ("Check 8", "Check 9")})
+                    self.assertEqual(any("Checks 8 and 9 (promotion) are off" in x for x in lines), not learning)
+                    self.assertEqual(code, 1 if learning and store == AGING else 0)
 
 
 if __name__ == "__main__":

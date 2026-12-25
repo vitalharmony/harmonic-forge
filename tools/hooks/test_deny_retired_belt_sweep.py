@@ -3,10 +3,13 @@
 Run: python3 tools/hooks/test_deny_retired_belt_sweep.py"""
 
 import json
+import os
 import sys
+import tempfile
 import unittest
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -167,6 +170,33 @@ class MainTests(unittest.TestCase):
              patch("sys.stdout", new_callable=StringIO) as out:
             m.main()
         self.assertEqual(json.loads(out.getvalue()), {})
+
+
+class ObeysTheDeclaredSide(unittest.TestCase):
+    """harmonic-forge#2158 AC3: this hook acts while belt is on, and does nothing
+    while a valid `lane_hook_overlay` leaves belt out. No file, or one that holds
+    no valid value, leaves it on."""
+
+    def test_acts_unless_a_valid_value_leaves_belt_out(self):
+        for text, acts in ((None, True), ('lane_hook_overlay = "operator"', True),
+                           ('lane_hook_overlay = "belt"', True), ('lane_hook_overlay = "yes"', True),
+                           ("lane_hook_overlay = ", True), ('timezone = "UTC"', True),
+                           ('lane_hook_overlay = "learning"', False), ('lane_hook_overlay = "none"', False)):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as xdg:
+                if text is not None:
+                    config = Path(xdg) / "harmonic-forge"
+                    config.mkdir()
+                    (config / "instance.toml").write_text(text + "\n", encoding="utf-8")
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg}):
+                    self.assertEqual(self._acts(), acts)
+
+    def _acts(self) -> bool:
+        payload = {"tool_name": "Bash", "tool_input": {"command": "watch_lane_posts.py --sweep-for l1"}}
+        with patch("sys.stdin", StringIO(json.dumps(payload))), \
+             patch("sys.stdout", new_callable=StringIO) as out:
+            m.main()
+        return _is_denied(json.loads(out.getvalue()))
+
 
 
 if __name__ == "__main__":

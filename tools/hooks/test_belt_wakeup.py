@@ -3,6 +3,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -280,6 +281,36 @@ class TestFireLog(unittest.TestCase):
         self.assertTrue(self.path.is_file())
         self.assertEqual(
             json.loads(self.path.read_text().splitlines()[0])["source"], "clear")
+
+
+class ObeysTheDeclaredSide(unittest.TestCase):
+    """harmonic-forge#2158 AC3: this hook acts while belt is on, and does nothing
+    while a valid `lane_hook_overlay` leaves belt out. No file, or one that holds
+    no valid value, leaves it on."""
+
+    def test_acts_unless_a_valid_value_leaves_belt_out(self):
+        for text, acts in ((None, True), ('lane_hook_overlay = "operator"', True),
+                           ('lane_hook_overlay = "belt"', True), ('lane_hook_overlay = "yes"', True),
+                           ("lane_hook_overlay = ", True), ('timezone = "UTC"', True),
+                           ('lane_hook_overlay = "learning"', False), ('lane_hook_overlay = "none"', False)):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as xdg:
+                if text is not None:
+                    config = Path(xdg) / "harmonic-forge"
+                    config.mkdir()
+                    (config / "instance.toml").write_text(text + "\n", encoding="utf-8")
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg}):
+                    self.assertEqual(self._acts(), acts)
+
+    def _acts(self) -> bool:
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run(
+                [sys.executable, str(Path(belt_wakeup.__file__))],
+                input=json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": home}),
+                env={**os.environ, "LANE": "1", "HOME": home, "XDG_STATE_HOME": home},
+                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return "NOT armed" in result.stdout
+
 
 
 if __name__ == "__main__":

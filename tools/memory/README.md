@@ -166,6 +166,10 @@ every test fixture is synthetic. Copying an overlay into
 
 ## Not here
 
+The promotion checks (8 and 9) are in `memory_promotion.py`, which `memory_lint.py`
+runs only while learning is on: `lane_hook_overlay` in `instance.toml` is
+`"operator"` or `"learning"`, or holds no valid value (harmonic-forge#2158).
+
 The lesson-aging check (`first_seen:` / `instances:` / `promoted:` /
 `allow_unpromoted.toml` and the 600-byte pointer rule) is **F500**, not this
 issue. Zero files carry any of those fields today, so the check would gate on

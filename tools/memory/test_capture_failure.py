@@ -742,6 +742,15 @@ class TestWhereItWrites(unittest.TestCase):
         self.declare("projects_root = [")
         self.assert_written("1", self.fallback)
 
+    def test_a_failure_is_recorded_whichever_hooks_are_on(self):
+        """harmonic-forge#2158 AC1: recording is core, so no value switches it off."""
+        folder = self.home / ".config" / "harmonic-forge"
+        folder.mkdir(parents=True)
+        for value in ("operator", "belt", "learning", "none"):
+            with self.subTest(value=value):
+                (folder / "instance.toml").write_text(f'lane_hook_overlay = "{value}"\n', encoding="utf-8")
+                self.assert_written("1", self.fallback)
+
     def test_the_fallback_is_refused_inside_a_forge_checkout(self):
         (self.home / ".git").mkdir()
         (self.home / "tools" / "memory").mkdir(parents=True)
@@ -754,7 +763,8 @@ class TestWhereItWrites(unittest.TestCase):
 class TestCoreWithoutTheLearningPieces(TestWhereItWrites):
     """harmonic-forge#1570 AC2: a copy without them still refuses and records."""
 
-    LEARNING = ("tools/memory/memory_lint.py", "tools/memory/memory_triage.py",
+    LEARNING = ("tools/memory/memory_lint.py", "tools/memory/memory_promotion.py",
+                "tools/memory/memory_triage.py",
                 "tools/memory/fold_due.py", "tools/hooks/gate_feedback_memory_write.py",
                 "tools/hooks/memory_fold_notice.py")
 

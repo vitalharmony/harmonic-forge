@@ -15,9 +15,12 @@ says so; an invalid value is an error, never a silent default. Every current
 timestamp stays UTC: this is for local-time displays and schedules.
 
 `lane_hook_overlay()` reads the second (harmonic-forge#1525): `"operator"`
-merges `tools/lane/lane_hooks.operator.json` into the lane hook set, `"none"`
+merges `tools/lane/lane_hooks.operator.json` into the lane hook set, `"belt"`
+or `"learning"` merges only that side of it (harmonic-forge#2158), and `"none"`
 builds the core set only. It has no default: a missing file, a missing key or
 any other value raises ValueError, so a lane launch refuses rather than guess.
+`side_on()` answers the same question for a hook or the memory lint, and never
+raises: a side is off only when a valid value excludes it.
 
 `forge_root()` and `projects_root()` read two optional absolute paths
 (harmonic-forge#1526), and `resolve_forge_root()` is the one precedence the
@@ -43,7 +46,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_TIMEZONE = "America/Los_Angeles"
 FILE_NAME = "instance.toml"
-OVERLAY_CHOICES = ("operator", "none")
+OVERLAY_CHOICES = ("operator", "belt", "learning", "none")
 
 
 def _inside_a_checkout(path: Path) -> bool:
@@ -156,7 +159,8 @@ def lane_hook_overlay() -> tuple[str, Path]:
     if data is None or "lane_hook_overlay" not in data:
         raise ValueError(
             f"{path}: `lane_hook_overlay` is not declared -- add "
-            f"`lane_hook_overlay = \"operator\"` (the operator's machine) or "
+            f"`lane_hook_overlay = \"operator\"` (belt and learning), \"belt\" or "
+            f"\"learning\" (one of them), or "
             f"`lane_hook_overlay = \"none\"` (core hooks only); the lane hook set "
             f"never guesses (harmonic-forge#1525)")
     value = data["lane_hook_overlay"]
@@ -164,6 +168,18 @@ def lane_hook_overlay() -> tuple[str, Path]:
         raise ValueError(f"{path}: `lane_hook_overlay` must be one of "
                          f"{', '.join(OVERLAY_CHOICES)}; got {value!r}")
     return value, path
+
+
+def side_on(side: str) -> bool:
+    """Whether `side` (`"belt"` or `"learning"`) is on in the declared overlay.
+
+    Off only when a readable, valid value excludes it. A missing file, a missing
+    key or an invalid value leaves it on, so a broken setting never switches a
+    guard off. Never raises (harmonic-forge#2158)."""
+    try:
+        return lane_hook_overlay()[0] in ("operator", side)
+    except Exception:  # noqa: BLE001 -- the lane launch is what refuses a bad value
+        return True
 
 
 def _written_setting(key: str, environ: Mapping[str, str] | None = None) -> str | None:

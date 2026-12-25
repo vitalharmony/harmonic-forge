@@ -16,7 +16,7 @@ gates the CREATION of a feedback memory under the configured store on a
   included (operator ruling 2, 2026-10-13; widened by the sticky-wicket reforge).
 * ambiguous frontmatter (a key twice, a list or commented-out value, a bare
   `none`) in a file that may be a feedback memory (a `feedback_*` name, or the
-  word "feedback" in its frontmatter) -> deny. One strict reader, `memory_lint.GateFrontmatter`, decides
+  word "feedback" in its frontmatter) -> deny. One strict reader, `memory_promotion.GateFrontmatter`, decides
   for both this hook and Check 9.
 * a MultiEdit that creates a file is replayed edit by edit, so the text
   checked is the text written.
@@ -45,6 +45,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "memory"))
 
 import memory_lint  # noqa: E402
+import memory_promotion  # noqa: E402
 from capture_failure import PRECHECK_RULES  # noqa: E402
 
 TOOLS = {"Write", "Edit", "MultiEdit"}
@@ -70,7 +71,7 @@ def rule_ids() -> set[str]:
 
 
 def is_feedback(path: Path, text: str) -> bool:
-    return memory_lint.is_feedback_memory(path.name, text)
+    return memory_promotion.is_feedback_memory(path.name, text)
 
 
 def _in_store(path: Path, store: Path) -> bool:
@@ -184,8 +185,8 @@ def decide(tool: str, tool_input: dict, store: Path, ids: set[str]) -> str | Non
     text = new_text(tool, tool_input, path)
     if text is None:
         return None
-    gate = memory_lint.GateFrontmatter(text)
-    if gate.errors and memory_lint.may_be_feedback(path.name, text):
+    gate = memory_promotion.GateFrontmatter(text)
+    if gate.errors and memory_promotion.may_be_feedback(path.name, text):
         # A file that may be a feedback memory must be readable by the strict
         # grammar; any other memory's YAML is its own business (AC3).
         return _missing("its frontmatter is ambiguous: " + "; ".join(gate.errors))
@@ -212,7 +213,20 @@ def decide(tool: str, tool_input: dict, store: Path, ids: set[str]) -> str | Non
     return None
 
 
+def _learning_off() -> bool:
+    """Whether instance.toml declares learning off (harmonic-forge#2158). Any fault here
+    reads as on, so a broken setting never switches this hook off."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
+        import instance  # noqa: PLC0415
+        return not instance.side_on("learning")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def main() -> int:
+    if _learning_off():
+        return 0
     try:
         payload = json.load(sys.stdin)
         tool = payload.get("tool_name", "")

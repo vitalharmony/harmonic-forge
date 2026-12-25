@@ -5,6 +5,10 @@ description: Classify every feedback memory in the shared store against the rule
 
 # memory-triage
 
+This skill is part of learning. It is meant for an install whose
+`lane_hook_overlay` (in `instance.toml`) is `"operator"` or `"learning"`; with
+learning off, the fold notice that asks for it never appears.
+
 ## Wiring — required once per project
 
 This skill is forge-canonical and **is not distributed by existing**.
