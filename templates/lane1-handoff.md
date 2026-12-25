@@ -162,6 +162,12 @@ candidate passed over is a pitch-inspection finding, and a build-vs-adopt
 choice routes to `product-strategy` (R-0107). `l1_post.py` checks only the
 form; the separator is `—` or `--`.
 
+### Developer Docs
+{each developer-doc page this change makes wrong or incomplete, with the
+section to edit, one per line | no adopter-facing change} — on a
+harmonic-forge issue only; delete this section on any other. Rule: R-0483
+(`rules/universal-lane1.md`).
+
 ### Live Probe
 {none | for each external call this handoff adds or changes (a network
 fetch, an LLM or CLI call, an API or Drive write, a subprocess to an

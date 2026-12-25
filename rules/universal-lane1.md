@@ -442,6 +442,9 @@ scratch file.
 <!-- /R-0099 -->
 A handoff's `Scenario Trace` section (harmonic-forge#920, `3-lane-protocol.md`
 R-0379) walks the issue's own example to the changed code before the handoff posts.
+<!-- R-0483 -->
+A harmonic-forge handoff names, in the template's `Developer Docs` section, each developer-doc page its change makes wrong or incomplete, or says "no adopter-facing change". The same PR edits those pages; for a generated page, running `mise run docs-generate` is the edit (harmonic-forge#2139).
+<!-- /R-0483 -->
 
 <!-- R-0373 -->
 Before filing a Tooling Exception issue with its handoff, split it by mechanism

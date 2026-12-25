@@ -867,6 +867,14 @@ text_sha = "0adc95e9d5828300"
 hooks = []
 
 [[rule]]
+id = "R-0483"
+file = "rules/universal-lane1.md"
+anchor = "lane-1-handoff-artifact"
+statement = "A platform-repo handoff names each developer-doc page its change makes wrong or incomplete, or says no adopter-facing change, and the same PR edits those pages; for a generated page, running mise run docs-generate is the edit."
+text_sha = "6272df79ef8b3b57"
+hooks = []
+
+[[rule]]
 id = "R-0100"
 file = "rules/universal-lane1.md"
 anchor = "lane-1-handoff-artifact"

@@ -534,7 +534,7 @@ count = 1
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "file = \"rules/universal-lane1.md\""
-count = 53
+count = 54
 
 [[finding]]
 rule = "gh-slot"
