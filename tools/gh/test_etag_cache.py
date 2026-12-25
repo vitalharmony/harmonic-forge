@@ -20,10 +20,10 @@ class FakeGitHub:
 
     def __init__(self):
         self.resources = {}
-        self.logins = {"vitalharmony": "vitalharmony", "other": "other"}
         self.requests = []          # (account, path, if_none_match)
         self.fail = {}              # path -> (status line, extra stdout) overrides
         self.raise_on = {}          # path -> exception
+        self.token = lambda: ""     # an ETag validates only under the token that got it
 
     def __call__(self, cmd, **kw):
         assert cmd[0] == "gh-as", cmd
@@ -35,13 +35,11 @@ class FakeGitHub:
         self.requests.append((account, path, inm))
         if path in self.raise_on:
             raise self.raise_on[path]
-        if path == "user":
-            body = json.dumps({"login": self.logins.get(account)}) if self.logins.get(account) else "{}"
-            return self._p(f"HTTP/2.0 200 OK\r\nEtag: W/\"u\"\r\n\r\n{body}", 0)
         if path in self.fail:
             status, body = self.fail[path]
             return self._p(f"HTTP/2.0 {status}\r\n\r\n{body}", 1)
         etag, body = self.resources[path]
+        etag = etag[:-1] + self.token() + '"'
         if inm == etag:
             return self._p("HTTP/2.0 304 Not Modified\r\nEtag: " + etag.replace("W/", "") + "\r\n\r\n", 1)
         hdr = f"HTTP/2.0 200 OK\r\nEtag: {etag}\r\nX-Ratelimit-Used: 5\r\nX-Ratelimit-Reset: 9\r\n\r\n"
@@ -59,8 +57,7 @@ class CacheCase(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
-        _etag_cache._IDENTITY.clear()
-        self.addCleanup(_etag_cache._IDENTITY.clear)
+        os.environ.pop("LANE", None)   # patch.dict above restores it
         self.gh = FakeGitHub()
         sp = mock.patch("belt_mechanics.subprocess.run", side_effect=self.gh)
         sp.start()
@@ -161,39 +158,80 @@ class CacheCase(unittest.TestCase):
             self.assertEqual(self.get(path).status, 304, path)
         self.assertEqual(len(list(_etag_cache.cache_root().rglob("*.json"))), 3)
 
-    def test_the_credential_is_part_of_the_key(self):
+    def test_the_account_is_part_of_the_key(self):
         self.get(account="vitalharmony")
-        self.gh.logins["other"] = "someone-else"
         other = self.get(account="other")
         self.assertEqual(other.status, 200)
-        self.assertIsNone(self.reads()[-1][2], "an entry from another credential must not be replayed")
+        self.assertIsNone(self.reads()[-1][2], "an entry from another account must not be replayed")
 
-    def test_two_logins_on_one_slot_do_not_share_an_entry(self):
+    # harmonic-forge#2161
+    def lane(self, value):
+        return mock.patch.dict(os.environ, {"LANE": value})
+
+    def test_two_lanes_taking_turns_each_keep_their_own_entry(self):
+        self.gh.token = lambda: "-lane" + os.environ["LANE"]
+        seen = []
+        for lane in ("2", "3", "2", "3", "2", "3"):
+            with self.lane(lane):
+                seen.append((lane, self.get().status))
+        self.assertEqual(seen, [("2", 200), ("3", 200), ("2", 304), ("3", 304), ("2", 304), ("3", 304)])
+        stored = {d["lane"]: d["etag"] for d in self.entries()}
+        self.assertEqual(stored, {"2": 'W/"v1-lane2"', "3": 'W/"v1-lane3"'})
+
+    def entries(self):
+        return [json.loads(p.read_text()) for p in _etag_cache.cache_root().rglob("*.json")]
+
+    def test_a_failed_first_round_does_not_stop_later_reads_from_being_saved(self):
+        path = "repos/o/r/issues/1"
+        for lane in ("2", ""):
+            with self.subTest(lane=lane), self.lane(lane):
+                # Every request fails, a login read included.
+                self.gh.raise_on = {p: subprocess.TimeoutExpired("gh", 60) for p in (path, "user")}
+                self.assertIsNone(self.get().status)
+                self.gh.raise_on = {}
+                self.assertEqual([self.get().status, self.get().status], [200, 304])
+
+    def test_a_read_makes_one_request_and_never_asks_who_the_user_is(self):
+        self.gh.resources["user"] = ('W/"u"', '{"login": "vitalharmony"}')
+        for lane in ("1", ""):
+            with self.lane(lane):
+                self.get()
+                self.get()
+        self.assertEqual({r[1] for r in self.gh.requests}, {"repos/o/r/issues/1"})
+        self.assertEqual(len(self.gh.requests), 4)
+
+    def test_outside_a_lane_and_for_another_account_an_unchanged_read_is_free(self):
+        for account in ("vitalharmony", "other"):
+            self.assertEqual([self.get(account=account).status for _ in range(2)], [200, 304], account)
+        with self.lane("9"):  # not a lane: the same entries as outside one
+            self.assertEqual(self.get().status, 304)
+
+    def test_an_entry_in_the_old_format_is_neither_sent_nor_served(self):
+        with self.lane("2"):
+            self.get()
+            entry = next(_etag_cache.cache_root().rglob("*.json"))
+            data = json.loads(entry.read_text())
+            del data["lane"]
+            entry.write_text(json.dumps({**data, "login": "vitalharmony"}))
+            resp = self.get()
+        self.assertEqual((resp.status, resp.cached), (200, False))
+        self.assertIsNone(self.reads()[-1][2])
+
+    def test_an_entry_holds_exactly_four_fields(self):
         self.get()
-        _etag_cache._IDENTITY.clear()
-        self.gh.logins["vitalharmony"] = "renamed-login"
-        self.assertEqual(self.get().status, 200)
+        self.assertEqual([sorted(d) for d in self.entries()], [["body", "etag", "lane", "path"]])
 
-    def test_an_unreadable_login_means_no_cache_at_all(self):
-        self.gh.logins["vitalharmony"] = None
-        self.assertEqual(self.get().status, 200)
-        self.assertEqual(self.get().status, 200)
-        self.assertEqual([r[2] for r in self.reads()], [None, None])
-        self.assertFalse(list(_etag_cache.cache_root().rglob("*.json")))
+    def test_a_replaced_token_costs_one_paid_read(self):
+        self.get()
+        self.gh.token = lambda: "-new"
+        self.assertEqual([self.get().status, self.get().status], [200, 304])
 
     def test_a_response_with_no_etag_is_not_cached(self):
         def no_etag(cmd, **kw):
-            if cmd[-1] == "user":
-                return FakeGitHub._p('HTTP/2.0 200 OK\r\n\r\n{"login": "vitalharmony"}', 0)
             return FakeGitHub._p("HTTP/2.0 200 OK\r\n\r\n[]", 0)
         with mock.patch("belt_mechanics.subprocess.run", side_effect=no_etag):
             self.assertEqual(_etag_cache.conditional_get("vitalharmony", "repos/o/r/x", self.counter).status, 200)
         self.assertFalse(list(_etag_cache.cache_root().rglob("*.json")))
-
-    def test_the_identity_is_read_once_per_process(self):
-        self.get()
-        self.get()
-        self.assertEqual(len([r for r in self.gh.requests if r[1] == "user"]), 1)
 
     # AC6: pruning
     def test_prune_removes_entries_unused_for_a_day_and_keeps_used_ones(self):

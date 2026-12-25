@@ -543,11 +543,8 @@ class OnTheWireTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
-        _etag_cache._IDENTITY.clear()
-        self.addCleanup(_etag_cache._IDENTITY.clear)
         self.addCleanup(watch_lane_posts._end_tick_reads)
         self.gh = FakeGitHub()
-        self.gh.logins["vitalharmony"] = "vitalharmony"
         sp = mock.patch("belt_mechanics.subprocess.run", side_effect=self.gh)
         sp.start()
         self.addCleanup(sp.stop)
@@ -562,7 +559,7 @@ class OnTheWireTests(unittest.TestCase):
         return watch_lane_posts._fetch_comments(REPO, 1, "2026-11-18T00:00:00Z")
 
     def issue_requests(self):
-        return [r for r in self.gh.requests if r[1] != "user"]
+        return list(self.gh.requests)
 
     def test_an_unchanged_thread_costs_only_conditional_reads_and_no_clock_url(self):
         self.tick()                              # primes the cache
