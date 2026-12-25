@@ -100,13 +100,15 @@ derivable from code or Git.
   check total: the running scratch check finishes and the forge check waits.
 <!-- /R-0388 -->
 <!-- R-0389 -->
-- A Tooling Exception branch is pushed only with a passing `mise run check`
-  receipt at the pushed SHA (`.githooks/pre-push`,
-  `tools/hooks/check_receipt.py`, harmonic-forge#975). A refused push means
-  running `check` at that SHA, never bypassing the hook unless the operator
-  explicitly authorizes `--no-verify` for that specific push; a rebase makes a new
-  SHA, which needs its own `check`. The refusal names its own remedy, so it is
-  not a Git failure that R-0085's stop-and-wait applies to.
+- A Tooling Exception branch is pushed only with a passing check receipt at the
+  pushed SHA (`.githooks/pre-push`, `tools/hooks/check_receipt.py`): from
+  `mise run local-check` where the repo has it, else from `mise run check`.
+  `local-check` refuses when other code imports a changed module; run `check`
+  then. The merge still needs the PR's CI green on the exact head commit. A
+  refused push means running that check at that SHA, never bypassing the hook
+  unless the operator explicitly authorizes `--no-verify` for that specific push;
+  a rebase makes a new SHA, which needs its own check. The refusal names its own
+  remedy, so it is not a Git failure that R-0085's stop-and-wait applies to.
 <!-- /R-0389 -->
 <!-- R-0085 -->
 - On one Git/GitHub failure or apparent hang, stop, report the exact

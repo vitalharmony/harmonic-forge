@@ -119,7 +119,7 @@ def decide(payload: dict) -> str | None:
             except Exception:  # noqa: BLE001 -- that ref is left to pre-push
                 continue
             if reason:
-                return f"{reason}. Run `mise run check` in that worktree first (harmonic-forge#1135)."
+                return f"{reason} (harmonic-forge#1135)."
     return None
 
 
