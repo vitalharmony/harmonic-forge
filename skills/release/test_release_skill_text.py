@@ -58,6 +58,8 @@ STEP_REFS = {
     "already landed in step 6": "README and ROADMAP",
     "with step 2's command": "Milestone empty, read by number",
     "arrived since step 2": "Milestone empty, read by number",
+    "step 15's publish is separate": "Next milestone, then close",
+    "with step 15's command": "Next milestone, then close",
 }
 CONSUMER_CHECK = "python3 skills/release/consumer_check.py table"
 CONSUMER_NOTES = "python3 skills/release/consumer_check.py notes --log <scratch path>"
@@ -74,6 +76,7 @@ MILESTONE_READ = ("gh api repos/vitalharmony/harmonic-forge/milestones/<n> "
 NOTHING_MERGED = "`git merge-base --is-ancestor origin/main release/0.y.0`"
 CUT_SCAN = "if the snapshot's `truncated` is true or it holds no items, stop"
 MILESTONE_CLOSE = "gh api -X PATCH repos/vitalharmony/harmonic-forge/milestones/<n> -f state=closed"
+PUBLISH = "mise run sprint-summary-publish"
 LOG = "python3 tools/transaction-log/transaction_log.py --project-root . "
 
 # Step heading prefix -> strings its own body must contain (AC1: each step names its command).
@@ -223,7 +226,26 @@ REQUIRED = {
                                    "that the published count is out of date, and go on. Then "
                                    "close it: "
                                    f"`{MILESTONE_CLOSE}`",
-                                   "r.current_release("],
+                                   "r.current_release(",
+                                   "in `~/Harmonic_Projects/HRSE2`, in the background, "
+                                   f"`{PUBLISH}`.",
+                                   "If it prints `using the latest capture`, it published "
+                                   "nothing, because the last publish was under 30 minutes "
+                                   "ago: run it again once they have passed. Exit 0 is not "
+                                   "proof. Require all four,",
+                                   "docs/metrics/board-snapshots/captured_at.txt` is later than "
+                                   "`gh api repos/vitalharmony/harmonic-forge/milestones/<n> "
+                                   "--jq .closed_at`",
+                                   "every `vitalharmony/harmonic-forge` row whose `milestone` is "
+                                   "`0.y` has `state` and `milestone_state` both `CLOSED`, and "
+                                   "there is at least one such row",
+                                   "that started after the capture finished with `success`",
+                                   "the Forge tab shows `0.y` at 100% done and `0.<y+1>` as "
+                                   "current. If the browser is not signed in, ask the operator "
+                                   "to look; never enter a credential.",
+                                   "If the publish or a proof fails, the tag and the close "
+                                   "stand: tell the operator at once, and write it in the record "
+                                   "as an open step, so a resumed session retries it."],
     "Refinement pass": ["never blocks the tag",
                         "Under the operator's `SCAN F open-issues` line, run exactly one "
                         f"unprojected scan: `{SCAN}`",
@@ -244,7 +266,12 @@ REQUIRED = {
                               "issue numbers in that release's ROADMAP section, in the next PR.",
                               "never above 11",
                               "~/.claude/state/belt/candidates/deferrals/",
-                              "Parked handoffs"],
+                              "Parked handoffs",
+                              "After the operator's rulings have moved issues, publish the "
+                              "board once more with step 15's command, at least 30 minutes "
+                              "after the last publish",
+                              "The skill reports done only when no publish is still open in "
+                              "the record."],
     "Back to main": ["git fetch origin", "git merge --ff-only origin/main",
                      f"git worktree remove {WORKTREE}",
                      "git branch -d release/0.y.0", "git status --short",
@@ -272,6 +299,8 @@ GH_ALLOWED = [
     re.compile(r"gh pr merge <pr> --repo vitalharmony/harmonic-forge --squash "
                r"--match-head-commit <40-hex sha>`"),
     re.compile(r"gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit "),
+    re.compile(r"gh run list -R vitalharmony/hrse --workflow board-dashboard\.yml -L 3 "
+               r"--json createdAt,status,conclusion`"),
 ]
 
 
@@ -399,6 +428,14 @@ class ReleaseSkillText(unittest.TestCase):
         self.assertLess(create, reread)
         self.assertLess(reread, close)
         self.assertIn("open_issues == 0", body[reread:close])
+
+    def test_the_board_is_published_after_the_close(self):
+        """harmonic-forge#2149: 0.4's board showed the closed release as open for hours."""
+        step, offset = self._at(PUBLISH)
+        closed_step, closed_offset = self._at(MILESTONE_CLOSE)
+        self.assertEqual(step, closed_step)
+        self.assertLess(closed_offset, offset)
+        self.assertLess(step, len(self.steps) - 1)
 
     def test_merge_targets_the_release_pr_not_the_milestone(self):
         """`<n>` is the milestone; the PR is `<pr>`, bound at the push hold (preclose F1768 B)."""

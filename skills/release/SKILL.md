@@ -238,6 +238,29 @@ a `SCAN` line typed in another session.
     milestone, so
     `gh api repos/vitalharmony/harmonic-forge/milestones --jq '[.[].title]' | python3 -c 'import sys,json; sys.path.insert(0,"tools/gh"); import release_milestone as r; print(r.current_release(json.load(sys.stdin)))'`
     must print `0.<y+1>`.
+    Then **publish the board**, or it goes on showing the closed release as open:
+    in `~/Harmonic_Projects/HRSE2`, in the background,
+    `mise run sprint-summary-publish`. It needs no extra environment. If it
+    prints `using the latest capture`, it published nothing, because the last
+    publish was under 30 minutes ago: run it again once they have passed. Exit 0
+    is not proof. Require all four, reading the capture after
+    `git -C ~/Harmonic_Projects/HRSE2 fetch origin metrics/board-snapshots`:
+    - `git -C ~/Harmonic_Projects/HRSE2 show FETCH_HEAD:docs/metrics/board-snapshots/captured_at.txt`
+      is later than
+      `gh api repos/vitalharmony/harmonic-forge/milestones/<n> --jq .closed_at`;
+    - in that folder's `<UTC date of the capture>.csv`, every
+      `vitalharmony/harmonic-forge` row whose `milestone` is `0.y` has `state`
+      and `milestone_state` both `CLOSED`, and there is at least one such row;
+    - the newest run in
+      `gh run list -R vitalharmony/hrse --workflow board-dashboard.yml -L 3 --json createdAt,status,conclusion`
+      that started after the capture finished with `success`;
+    - on `board.cymagraph.ai`, the Forge tab shows `0.y` at 100% done and
+      `0.<y+1>` as current. If the browser is not signed in, ask the operator to
+      look; never enter a credential.
+
+    If the publish or a proof fails, the tag and the close stand: tell the
+    operator at once, and write it in the record as an open step, so a resumed
+    session retries it.
 16. **Refinement pass (after the milestone close; never blocks the tag):**
     the tag and the milestone close are already done, so nothing here can
     hold the release. One pass measures the corpus and proposes reductions
@@ -267,8 +290,8 @@ a `SCAN` line typed in another session.
        a numbered decision list, any measure that rose since the last close
        first. Allowed proposals: close as duplicate, fold, cut, the smallest
        milestone move that fixes an inversion, merge directive text, or
-       adopt; at most 10 reductions. Nothing goes into the release notes or
-       onto the board.
+       adopt; at most 10 reductions. The pass's results go into neither the
+       release notes nor the board; step 15's publish is separate.
     5. Review `Later` from the same snapshot (`docs/ROADMAP.md`, Parking):
        list each `Later` item whose trigger has passed or whose reason no
        longer holds, as proposals for the operator to rule on.
@@ -289,6 +312,12 @@ a `SCAN` line typed in another session.
        the trigger, so read each issue's deferral comment by number. Parked
        handoffs: the `0.<y+1>` items in step 16's snapshot, each read by
        number.
+
+    After the operator's rulings have moved issues, publish the board once more
+    with step 15's command, at least 30 minutes after the last publish, so the
+    next release's counts are right. Require its first and third proofs again,
+    against the time of the last move. The skill reports done only when no
+    publish is still open in the record.
 18. **Back to main:** in the live checkout, `git fetch origin`,
     `git merge --ff-only origin/main`, and confirm it is on `main` with
     `git status --short` empty. Then
