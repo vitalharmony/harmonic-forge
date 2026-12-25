@@ -3,11 +3,11 @@ import { expect, test } from 'claude-code/testing'
 const HOME = '/home/someone'
 const ID = 'session-1'
 /** `tools/approval/test_person_proof_contract.py` checks this against the Python reader. */
-const PROOF = '/home/someone/.cache/harmonic-forge/person_prompt/session-1'
+const FOLDER = '/home/someone/.cache/harmonic-forge/person_prompt/session-1/'
 const TEXT = 'BATCH F1\nsecond line '
 
 /** Stubs the engine beneath the mod. `during` is what the disk held while the prompt passed. */
-function harness(on: any, fail: { write?: boolean; remove?: boolean } = {}) {
+function harness(on: any, fail: { write?: boolean; remove?: boolean } = {}, hold?: (text: string) => Promise<void>) {
   const disk: Record<string, string> = {}
   const seen = { disk, during: null as Record<string, string> | null, passed: [] as string[], logs: [] as any[] }
   on('env.get', () => ({ value: HOME }))
@@ -26,7 +26,8 @@ function harness(on: any, fail: { write?: boolean; remove?: boolean } = {}) {
     seen.logs.push({ text: e.text, to: e.to })
     return { value: undefined }
   })
-  on('prompt.submit', (_: unknown, e: any) => {
+  on('prompt.submit', async (_: unknown, e: any) => {
+    if (hold) await hold(e.text)
     seen.during = { ...disk }
     seen.passed.push(e.text)
     return { text: e.text }
@@ -34,14 +35,17 @@ function harness(on: any, fail: { write?: boolean; remove?: boolean } = {}) {
   return seen
 }
 
-const send = ($: any, kind: string | undefined) =>
-  $.prompt.submit({ text: TEXT, wait: false, origin: kind === undefined ? undefined : { kind } })
+const send = ($: any, kind: string | undefined, text = TEXT) =>
+  $.prompt.submit({ text, wait: false, origin: kind === undefined ? undefined : { kind } })
 
 for (const kind of ['composer', 'bridge']) {
   test(`AC1: a ${kind} prompt passes with its exact text on disk, and the proof is gone after`, async ($, on) => {
     const seen = harness(on)
     await send($, kind)
-    expect(seen.during).toEqual({ [PROOF]: TEXT })
+    expect(Object.values(seen.during!)).toEqual([TEXT])
+    const [path] = Object.keys(seen.during!)
+    expect(path!.startsWith(FOLDER)).toBe(true)
+    expect(path!.slice(FOLDER.length)).toMatch(/^[0-9a-f-]{36}$/)
     expect(seen.disk).toEqual({})
     expect(seen.passed).toEqual([TEXT])
   })
@@ -73,4 +77,24 @@ test('AC6: a failed removal still lets the prompt through once', async ($, on) =
   expect(seen.passed).toEqual([TEXT])
   expect(seen.logs.length).toBe(1)
   expect(seen.logs[0].text).toMatch(/^person proof not removed: /)
+})
+
+test('AC1: two prompts in flight at once each keep a proof until their own hooks finish', async ($, on) => {
+  const release: Record<string, () => void> = {}
+  const arrived: Record<string, () => void> = {}
+  const held = (text: string) => new Promise<void>(done => { arrived[text] = done })
+  const [first, second] = [held('BATCH F1'), held('BATCH F2')]
+  const seen = harness(on, {}, text => {
+    arrived[text]!()
+    return new Promise<void>(done => { release[text] = done })
+  })
+  const sent = [send($, 'composer', 'BATCH F1'), send($, 'composer', 'BATCH F2')]
+  await Promise.all([first, second])
+  expect(Object.values(seen.disk).sort()).toEqual(['BATCH F1', 'BATCH F2'])
+  release['BATCH F1']!()
+  await sent[0]
+  expect(Object.values(seen.disk)).toEqual(['BATCH F2'])
+  release['BATCH F2']!()
+  await sent[1]
+  expect(seen.disk).toEqual({})
 })

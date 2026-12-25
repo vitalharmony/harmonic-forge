@@ -138,6 +138,11 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import session_model  # noqa: E402
 
 #: Envelopes the harness itself wraps around text that did not come from the
 #: operator's keyboard. Each is a literal the *harness* writes, not something
@@ -207,6 +212,16 @@ def non_interactive_entrypoint() -> str | None:
     if value is None or value in _INTERACTIVE_ENTRYPOINTS:
         return None
     return value
+
+
+def proof_folder(session_id, home: str | None = None) -> Path | None:
+    """Where `tools/approval/mod` leaves its proofs for a session, one file per prompt in
+    flight, or None for an id that cannot name a folder (harmonic-forge#2132).
+    `tools/approval/test_person_proof_contract.py` holds the two together."""
+    if not isinstance(session_id, str) or not session_model._SESSION_ID_RE.match(session_id):
+        return None
+    root = Path(home) if home is not None else Path.home()
+    return root / ".cache" / "harmonic-forge" / "person_prompt" / session_id
 
 
 def refusal_reason(prompt: str, batch_line_index: int) -> str | None:
