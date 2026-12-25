@@ -21,10 +21,24 @@ is Lane 1 work with its own output and its own findings — a preflight that
 is tell you, in one pass, which of N issues still need one, so the answer is
 known at the top of the run rather than discovered one denial at a time.
 
+## The open pull request (harmonic-forge#2134)
+
+Each merge guard reports only its own refusal, when the merge is tried. For a
+key with an open PR, this asks the preclose and `phase` guards' own functions,
+the BATCH merge path's CI judge and GitHub's merge state, shows everything
+unmet at once, and prints the exact merge line when nothing is. It refuses
+nothing: the guards still decide at the merge.
+
+Run with no arguments and a payload on stdin, it is the PostToolUse entry in
+the lane hook set, whose stored command form takes no arguments. In a Lane 1
+session it then reports on the PR a `gh pr create` just opened, so a missing
+receipt shows before the CI wait. It never fails the call that triggered it.
+
 ## Exit codes
 
 0 — nothing will halt this batch.
-1 — at least one precondition is unmet; the report says which and how to fix it.
+1 — at least one precondition is unmet, or not met yet (CI running); the report
+    says which and how to fix it.
 2 — the run could not happen (no keys, unreadable state, `gh` unavailable).
 
 Three-valued deliberately: a tool returning non-zero for both "found a problem"
@@ -39,6 +53,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,6 +74,8 @@ PRECLOSE_LABEL = "tooling-exception"
 PRECLOSE_SATISFIED_LABEL = "preclose-inspected"
 
 OK, UNMET, UNKNOWN = "ok", "UNMET", "unknown"
+#: Not met yet and nothing to fix (CI running), and a fact that halts nothing.
+NOT_YET, NOTE = "not yet", "note"
 
 
 @dataclass
@@ -69,7 +86,8 @@ class Finding:
     detail: str
 
     def line(self) -> str:
-        mark = {OK: "  ok  ", UNMET: " UNMET", UNKNOWN: "  ??  "}[self.status]
+        mark = {OK: "  ok  ", UNMET: " UNMET", UNKNOWN: "  ??  ",
+                NOT_YET: "not yet", NOTE: " note "}[self.status]
         return f"[{mark}] {self.key:<8} {self.guard:<34} {self.detail}"
 
 
@@ -240,6 +258,207 @@ def check_authorization(key: str) -> Finding:
                    f"will prompt. Send a chat message containing `BATCH {key}`")
 
 
+#: Seconds the CI judge may take, from the call (its own default counts from import).
+CI_SECONDS = 20
+#: The PostToolUse report answers within this; its hook entry's timeout is 60.
+REPORT_SECONDS = 50
+RERUN = f"python3 {Path(__file__).resolve()} --key "
+NOT_CHECKED = ("Not checked here: the route guard, a Lane 3 PASS, the operator's `close`, "
+               "and the consent ticket.")
+
+
+def _open_prs(repo: str, issue: str) -> list[str] | None:
+    """The open PRs for `issue`, by branch name or by the title's
+    `(<repo>#<issue>)` suffix, as the merge guard reads them. None: unreadable."""
+    raw = _gh("pr", "list", "--repo", repo, "--state", "open", "--limit", "200",
+              "--json", "number,title,headRefName", repo=repo)
+    try:
+        prs = json.loads(raw or "")
+        suffix = f"({repo.split('/')[-1]}#{issue})".lower()
+        return [str(pr["number"]) for pr in prs
+                if ((m := _BRANCH_ISSUE.match(pr.get("headRefName") or "")) and m.group(1) == issue)
+                or (pr.get("title") or "").strip().lower().endswith(suffix)]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def merge_command(repo: str, pr: str, head: str) -> list[str]:
+    return ["gh", "pr", "merge", pr, "--repo", repo, "--squash", "--match-head-commit", head]
+
+
+def check_merge_guards(name: str, repo: str, pr: str, head: str) -> tuple[list[Finding], list[str]]:
+    """The preclose and `phase` guards' own answers for merging `pr` at `head`,
+    and the issues the merge is gated on.
+
+    Strict mode is what makes a failed read raise. Without it both guards return
+    None for one, which reads as clear."""
+    found: list[Finding] = []
+    issues: list[str] = []
+
+    def ask(guard: str, question) -> None:
+        try:
+            refusal = question()
+        except Exception as exc:  # noqa: BLE001 - unreadable is never clear
+            found.append(Finding(name, guard, UNKNOWN, f"could not be checked ({exc})"))
+            return
+        found.append(Finding(name, guard, UNMET if refusal else OK, refusal or "allows the merge"))
+
+    def preclose() -> str | None:
+        gated = _merge_hook.merge_issues(repo, pr)
+        if isinstance(gated, list):
+            issues.extend(gated)
+        refused = _merge_hook.decide_targets([(repo, pr, "pr", False)], None,
+                                             lambda _number: [head], strict_repo=True)
+        return refused[0] if refused else None
+
+    def receipt(issue: str) -> str | None:
+        why: list = []
+        if _merge_hook._preclose_receipt_ok(repo, issue, head, pr, why_out=why):
+            return None
+        return _merge_hook._stale_receipt_message(repo, issue, pr, head, why)
+
+    def phase() -> str | None:
+        import block_undetermined_phase_close  # noqa: PLC0415
+        refused = block_undetermined_phase_close.segment_verdict(
+            merge_command(repo, pr, head), None, {}, strict_repo=True)
+        return refused[0] if refused else None
+
+    import close_gate  # noqa: PLC0415
+    with close_gate.strict(None):
+        ask("preclose guard", preclose)
+        for issue in issues:
+            # The guard stops at a missing label, which would hide a missing receipt.
+            try:
+                labels = _merge_hook.labels_for(repo, issue) or set()
+            except Exception:  # noqa: BLE001 - the row above already says unknown
+                continue
+            if PRECLOSE_LABEL in labels and PRECLOSE_SATISFIED_LABEL not in labels:
+                ask("review receipt", lambda issue=issue: receipt(issue))
+        ask("phase guard", phase)
+    return found, issues
+
+
+def check_ci(name: str, repo: str, pr: str, head: str) -> Finding:
+    """CI by the BATCH merge path's own judge. Never `gh pr checks` or
+    `statusCheckRollup`: the Lane 1 token cannot read either on a private repo."""
+    try:
+        import batch_auth  # noqa: PLC0415
+        state, detail, sha = batch_auth.merge_ci_state(
+            repo, pr, run=batch_auth._ci_runner(repo, time.monotonic() + CI_SECONDS))
+    except Exception as exc:  # noqa: BLE001
+        return Finding(name, "CI", UNKNOWN, f"could not be read ({exc})")
+    if sha and sha != head:
+        return Finding(name, "CI", UNKNOWN, "the PR's head moved during this report; run it again")
+    status = {"green": OK, "red": UNMET, "pending": NOT_YET, "absent": NOT_YET}.get(state, UNKNOWN)
+    return Finding(name, "CI", status, f"{state}: {detail}")
+
+
+def check_pr(name: str, repo: str, pr: str) -> tuple[list[Finding], str | None, list[str]]:
+    """Every merge check for one PR: the findings, the merge line when all of
+    them are met, and the issues the merge is gated on."""
+    raw = _gh("pr", "view", pr, "--repo", repo, "--json", "isDraft,mergeable,headRefOid", repo=repo)
+    try:
+        data = json.loads(raw or "")
+        head, draft, mergeable = data["headRefOid"], data["isDraft"], data["mergeable"]
+    except (ValueError, KeyError, TypeError):
+        return [Finding(name, "pull request", UNKNOWN, f"could not read {repo} PR #{pr}")], None, []
+    if draft:
+        github = Finding(name, "pull request", UNMET, f"PR #{pr} is a draft: gh pr ready {pr} --repo {repo}")
+    elif mergeable == "CONFLICTING":
+        github = Finding(name, "pull request", UNMET, f"PR #{pr} conflicts with its base branch")
+    elif mergeable == "MERGEABLE":
+        github = Finding(name, "pull request", OK, f"PR #{pr} at {head[:12]} has no conflicts")
+    else:
+        github = Finding(name, "pull request", NOT_YET,
+                         f"GitHub has not worked out whether PR #{pr} conflicts; run this again")
+    guards, issues = check_merge_guards(name, repo, pr, head)
+    found = [github, *guards, check_ci(name, repo, pr, head)]
+    ready = all(f.status == OK for f in found)
+    return found, " ".join(merge_command(repo, pr, head)) if ready else None, issues
+
+
+def check_key(key: str) -> tuple[list[Finding], str | None]:
+    """The batch checks for one key, with its open PR's in place of the
+    issue-only preclose row, so the receipt is asked about once."""
+    authorization = check_authorization(key)
+    target = resolve_repo(key)
+    prs = _open_prs(*target) if target else []
+    if prs is None or len(prs) != 1:
+        found = [authorization, check_preclose(key)]
+        if prs is None:
+            found.append(Finding(key, "pull request", UNKNOWN, "could not list the open PRs"))
+        elif prs:
+            found.append(Finding(key, "pull request", UNKNOWN,
+                                 f"{len(prs)} open PRs name this issue: {', '.join('#' + p for p in prs)}"))
+        elif target:
+            found.append(Finding(key, "pull request", NOTE, "no open PR yet"))
+        return found, None
+    if authorization.status == UNMET:
+        authorization = Finding(key, "batch authorization", NOTE,
+                                "no live BATCH: the merge needs the operator's `close` or their approval")
+    found, line, _issues = check_pr(key, target[0], prs[0])
+    return [authorization, *found], line
+
+
+def _merge_lines(lines: list[str]) -> list[str]:
+    return ["", "Merge line, to run in its own Bash call:", *(f"  {line}" for line in lines),
+            NOT_CHECKED] if lines else []
+
+
+def _created_prs(payload: dict) -> list[tuple[str, str]]:
+    """`[(repo, pr)]` for each PR this Bash call opened: a `gh pr create`
+    segment says one was asked for, and gh's printed URL says which."""
+    from record_tasklist_post import _PR_URL, _output  # noqa: PLC0415
+    from shell_parse import command_segments, strip_invocation_prefix  # noqa: PLC0415
+    command = (payload.get("tool_input") or {}).get("command") or ""
+    asked = 0
+    for segment in command_segments(command):
+        tokens = strip_invocation_prefix(segment)
+        asked += bool(tokens and Path(tokens[0]).name == "gh" and tokens[1:3] == ["pr", "create"])
+    return list(dict.fromkeys(_PR_URL.findall(_output(payload))))[-asked:] if asked else []
+
+
+def after_bash(raw: str) -> str | None:
+    """The report for the PR this Bash call opened, or None when there is none."""
+    if os.environ.get("LANE") != "1":
+        return None
+    payload = json.loads(raw)
+    if not isinstance(payload, dict) or payload.get("tool_name") not in (None, "Bash"):
+        return None
+    out: list[str] = []
+    for repo, pr in _created_prs(payload):
+        from batch_auth import issue_key  # noqa: PLC0415
+        found, line, issues = check_pr(f"PR {pr}", repo, pr)
+        key = (issue_key(repo, issues[0]) if issues else None) or "<KEY>"
+        out += [f"merge report — {repo} PR #{pr}, just opened (harmonic-forge#2134)", "",
+                *(f.line() for f in found), *_merge_lines([line] if line else []), "",
+                f"Fix the UNMET rows now, before the CI wait. After CI, run: {RERUN}{key}"]
+    return "\n".join(out) or None
+
+
+def _after_bash_main() -> int:
+    """The no-argument entry. A payload on stdin: always 0, and at most one line
+    of JSON, because the triggering call already ran. An empty stdin: `main`'s
+    own no-keys answer."""
+    from hook_watchdog import Watchdog  # noqa: PLC0415
+
+    def show(text: str) -> None:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                 "additionalContext": text}}))
+    unfinished = f"the merge report did not finish; run it yourself: {RERUN}<KEY>"
+    watchdog = Watchdog(REPORT_SECONDS, lambda: show(unfinished)).start()
+    try:
+        raw = sys.stdin.read()
+        if not raw.strip():
+            watchdog.cancel()
+            return main([])
+        text = after_bash(raw)
+    except Exception:  # noqa: BLE001 - never fails the call, never silent
+        text = unfinished
+    watchdog.emit(lambda: show(text) if text else None)
+    return 0
+
+
 #: Guards whose precondition is not per-issue: they depend on how a command is
 #: composed, not on any issue's state, so nothing can be checked in advance.
 #: Listed so the report says so rather than silently omitting them.
@@ -252,39 +471,33 @@ COMPOSITION_GUARDS = (
      "`#502` governs its authorization path"),
 )
 
-#: Check names, resolved at CALL time rather than held as references.
-#:
-#: A tuple of function objects froze its bindings at import, so patching
-#: `batch_preflight.check_preclose` had no effect on what `report()` ran —
-#: caught by this module's own tests, which appeared to pass a clean fixture
-#: while silently exercising the live `gh` path. A frozen reference is also the
-#: reason such a tuple silently ignores a later monkeypatch or subclass.
-CHECK_NAMES = ("check_authorization", "check_preclose")
-
-
 def report(keys: list[str]) -> tuple[str, int]:
-    checks = [globals()[name] for name in CHECK_NAMES]
-    findings = [check(key) for key in keys for check in checks]
+    checked = [check_key(key) for key in keys]
+    findings = [f for found, _line in checked for f in found]
     lines = [f"batch preflight — {len(keys)} issue(s): {', '.join(keys)}", ""]
     lines += [f.line() for f in findings]
 
     unmet = [f for f in findings if f.status == UNMET]
     unknown = [f for f in findings if f.status == UNKNOWN]
+    not_yet = [f for f in findings if f.status == NOT_YET]
 
     lines += ["", "Guards that CANNOT be pre-satisfied — they depend on how each",
               "command is composed, not on issue state:"]
     lines += [f"  - {name}: {why}" for name, why in COMPOSITION_GUARDS]
 
-    lines += ["", f"{len(unmet)} unmet, {len(unknown)} unknown, "
-                  f"{len(findings) - len(unmet) - len(unknown)} ok."]
+    lines += _merge_lines([line for _found, line in checked if line])
+    lines += ["", f"{len(unmet)} unmet, {len(not_yet)} not yet, {len(unknown)} unknown, "
+                  f"{sum(f.status == OK for f in findings)} ok."]
     if unmet:
         lines += ["", "This batch WILL halt. Clear the UNMET rows above first."]
+    elif not_yet:
+        lines += ["", "Not ready yet: run this again once the `not yet` rows can have changed."]
     elif unknown:
         lines += ["", "No known blocker, but some checks could not run — treat "
                       "this as unverified rather than clear."]
     else:
         lines += ["", "Nothing known will halt this batch."]
-    return "\n".join(lines), (1 if unmet else 0)
+    return "\n".join(lines), (1 if unmet or not_yet else 0)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -320,4 +533,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_after_bash_main() if len(sys.argv) == 1 and not sys.stdin.isatty() else main())

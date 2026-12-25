@@ -4,12 +4,14 @@
 Hermetic — `gh` is patched throughout. `#500`'s tests read operator machine
 state and turned CI red on `main` (fixed in #505), and `#502`'s wrote to the
 operator's live authorization store. Neither happens here: nothing in this file
-shells out, and nothing touches the real state file.
+calls `gh`, and nothing touches the real state file.
 """
 from __future__ import annotations
 
 import io
 import json
+import shlex
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -193,6 +195,7 @@ class AuthorizationCheckTests(unittest.TestCase):
 class ReportTests(unittest.TestCase):
     def _report(self, preclose: bp.Finding, live: list[str]) -> tuple[str, int]:
         with mock.patch.object(bp, "check_preclose", return_value=preclose), \
+                mock.patch.object(bp, "_open_prs", return_value=[]), \
                 mock.patch("batch_context.live_batch_keys", return_value=live):
             return bp.report(["F509"])
 
@@ -236,7 +239,7 @@ class ReportTests(unittest.TestCase):
 
         def record(*args: str, **_kw) -> str | None:
             calls.append(args)
-            return issue(["tooling-exception"])
+            return "[]" if args[0] == "pr" else issue(["tooling-exception"])
 
         with mock.patch.object(bp, "_gh", side_effect=record):
             bp.report(["F509"])
@@ -245,8 +248,8 @@ class ReportTests(unittest.TestCase):
         for call in calls:
             self.assertNotIn("edit", call, f"mutating gh call: {call}")
             self.assertNotIn("--add-label", call, f"mutating gh call: {call}")
-            self.assertEqual(call[0], "issue")
-            self.assertEqual(call[1], "view", f"non-read gh verb: {call}")
+            self.assertIn(call[:2], (("issue", "view"), ("pr", "list")),
+                          f"non-read gh verb: {call}")
 
     def test_every_gh_call_the_preflight_makes_is_a_read(self) -> None:
         """The general form of the above: no mutating verb, ever, for any key."""
@@ -287,6 +290,239 @@ class ExitCodeTests(unittest.TestCase):
         code = self._main(["--key", "F509"],
                           report={"return_value": ("x", 1)})
         self.assertEqual(code, 1)
+
+
+FORGE = "vitalharmony/harmonic-forge"
+HEAD = "a" * 40
+MERGE_LINE = f"gh pr merge 77 --repo {FORGE} --squash --match-head-commit {HEAD}"
+
+
+class PullRequestTests(unittest.TestCase):
+    """harmonic-forge#2134. The guards' own decision functions run for real;
+    only their reads are replaced."""
+
+    def setUp(self) -> None:
+        import batch_auth
+        import block_undetermined_phase_close as phase
+        self.guard, self.phase, self.auth = bp._merge_hook, phase, batch_auth
+        self.view = {"isDraft": False, "mergeable": "MERGEABLE", "headRefOid": HEAD}
+        self.labels = {"tooling-exception", "preclose-inspected"}
+        self.issues: list[str] | str = ["2134"]
+        self.receipt, self.ci = True, ("green", "verify:success", HEAD)
+        self.phase_reason = None
+        self.receipts = mock.Mock(side_effect=lambda *a, **k: self.receipt)
+        for target, name, value in (
+                (bp, "_gh", lambda *a, **k: self.view and json.dumps(self.view)),
+                (self.guard, "merge_issues", lambda *a: self.issues),
+                (self.guard, "labels_for", lambda *a: self.labels),
+                (self.guard, "_pr_head_sha", lambda *a, **k: HEAD),
+                (self.guard, "_preclose_receipt_ok", self.receipts),
+                (self.guard, "_stale_receipt_message", lambda *a, **k: "no receipt covers this head"),
+                (phase, "issues_closed_by_pr", lambda *a: {"2134"}),
+                (phase, "_decide", lambda *a: self.phase_reason),
+                (batch_auth, "merge_ci_state", lambda *a, **k: self.ci)):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def rows(self) -> tuple[dict[str, str], str | None]:
+        found, line, _issues = bp.check_pr("F2134", FORGE, "77")
+        return {f.guard: f.status for f in found}, line
+
+    def test_everything_met_prints_a_line_both_guards_allow(self) -> None:
+        rows, line = self.rows()
+        self.assertEqual(set(rows.values()), {bp.OK}, rows)
+        self.assertEqual(line, MERGE_LINE)
+        tokens = shlex.split(line)
+        self.assertIsNone(self.guard.decide_targets(
+            [(FORGE, "77", "pr", False)], None,
+            lambda n: self.guard.merge_head_commits(line, n), strict_repo=True))
+        self.assertIsNone(self.phase.segment_verdict(tokens, None, {}, strict_repo=True))
+
+    def test_a_missing_label_does_not_hide_a_missing_receipt(self) -> None:
+        self.labels, self.receipt = {"tooling-exception"}, False
+        rows, line = self.rows()
+        self.assertEqual((rows["preclose guard"], rows["review receipt"]), (bp.UNMET, bp.UNMET))
+        self.assertIsNone(line)
+
+    def test_an_ordinary_issue_is_not_asked_for_a_receipt(self) -> None:
+        self.labels = {"bug"}
+        self.assertNotIn("review receipt", self.rows()[0])
+        self.receipts.assert_not_called()
+
+    def test_the_receipt_is_asked_for_once(self) -> None:
+        self.rows()
+        self.assertEqual(self.receipts.call_count, 1)
+
+    def test_a_receipt_that_does_not_cover_the_head_is_unmet(self) -> None:
+        """The harmonic-forge#2055 case: labeled, but the reviewed commit is not on GitHub."""
+        self.receipt = False
+        rows, line = self.rows()
+        self.assertEqual(rows["preclose guard"], bp.UNMET)
+        self.assertIsNone(line)
+
+    def test_the_phase_guard_is_asked(self) -> None:
+        self.phase_reason = "no shipped evidence"
+        rows, line = self.rows()
+        self.assertEqual(rows["phase guard"], bp.UNMET)
+        self.assertIsNone(line)
+
+    def test_a_pr_that_names_no_issue_is_unmet(self) -> None:
+        self.issues = self.guard.UNRESOLVED
+        rows, line = self.rows()
+        self.assertEqual(rows["preclose guard"], bp.UNMET)
+        self.assertIsNone(line)
+
+    def test_draft_and_conflicts_are_unmet(self) -> None:
+        for change in ({"isDraft": True}, {"mergeable": "CONFLICTING"}):
+            with self.subTest(change), mock.patch.dict(self.view, change):
+                rows, line = self.rows()
+                self.assertEqual(rows["pull request"], bp.UNMET)
+                self.assertIsNone(line)
+
+    def test_unfinished_ci_is_not_yet_and_red_ci_is_unmet(self) -> None:
+        for state, status in (("pending", bp.NOT_YET), ("absent", bp.NOT_YET), ("red", bp.UNMET),
+                              ("unknown", bp.UNKNOWN), ("something new", bp.UNKNOWN)):
+            with self.subTest(state):
+                self.ci = (state, "x", HEAD)
+                rows, line = self.rows()
+                self.assertEqual(rows["CI"], status)
+                self.assertIsNone(line)
+
+    def test_ci_for_another_head_is_not_this_heads_ci(self) -> None:
+        self.ci = ("green", "x", "b" * 40)
+        self.assertEqual(self.rows()[0]["CI"], bp.UNKNOWN)
+
+    def test_unknown_mergeability_is_not_yet(self) -> None:
+        self.view["mergeable"] = "UNKNOWN"
+        rows, line = self.rows()
+        self.assertEqual(rows["pull request"], bp.NOT_YET)
+        self.assertIsNone(line)
+
+    def test_an_unreadable_pr_is_unknown(self) -> None:
+        self.view = None
+        self.assertEqual(self.rows(), ({"pull request": bp.UNKNOWN}, None))
+
+    def report(self, prs: list[str] | None, live: tuple[str, ...] = ()) -> tuple[str, int]:
+        with mock.patch.object(bp, "_open_prs", return_value=prs), \
+                mock.patch.object(bp, "check_preclose",
+                                  return_value=bp.Finding("F2134", "preclose", bp.OK, "x")), \
+                mock.patch("batch_context.live_batch_keys", return_value=list(live)):
+            return bp.report(["F2134"])
+
+    def test_the_report_prints_the_line_and_what_it_did_not_check(self) -> None:
+        """No BATCH is a note, not a halt: `close` also permits a merge."""
+        text, code = self.report(["77"])
+        self.assertEqual(code, 0)
+        self.assertIn(MERGE_LINE, text)
+        self.assertIn(bp.NOT_CHECKED, text)
+        self.assertNotIn("WILL halt", text)
+
+    def test_the_report_has_no_line_and_exits_one_while_ci_runs(self) -> None:
+        self.ci = ("pending", "x", HEAD)
+        text, code = self.report(["77"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("gh pr merge 77", text)
+        self.assertIn("Not ready yet", text)
+        self.assertNotIn("WILL halt", text)
+
+    def test_two_prs_or_an_unreadable_list_is_unknown(self) -> None:
+        for prs in (["77", "78"], None):
+            with self.subTest(prs):
+                text, _code = self.report(prs, live=("F2134",))
+                self.assertIn("unverified", text)
+                self.assertNotIn("Merge line", text)
+
+
+class FailedReadTests(unittest.TestCase):
+    """harmonic-forge#2134 AC 4: the guards read a failed GitHub call as clear
+    unless they run in strict mode, so the failure is made at the subprocess."""
+
+    def test_a_failed_read_inside_a_guard_is_unknown(self) -> None:
+        failed = mock.Mock(returncode=1, stdout="", stderr="HTTP 502")
+        import block_undetermined_phase_close as phase
+        with mock.patch.object(bp._merge_hook, "_run_gh", return_value=failed), \
+                mock.patch.object(phase, "_run_gh", return_value=failed):
+            found, issues = bp.check_merge_guards("F2134", FORGE, "77", HEAD)
+        self.assertEqual({f.guard: f.status for f in found},
+                         {"preclose guard": bp.UNKNOWN, "phase guard": bp.UNKNOWN})
+        self.assertEqual(issues, [])
+
+
+class OpenPrTests(unittest.TestCase):
+    def test_branch_or_title_names_the_issue(self) -> None:
+        prs = [{"number": 1, "headRefName": "feat/2134-x", "title": "t"},
+               {"number": 2, "headRefName": "odd", "title": "t (harmonic-forge#2134)"},
+               {"number": 3, "headRefName": "feat/21345-x", "title": "t (hrse#2134)"}]
+        with mock.patch.object(bp, "_gh", return_value=json.dumps(prs)):
+            self.assertEqual(bp._open_prs(FORGE, "2134"), ["1", "2"])
+
+    def test_an_unreadable_list_is_none(self) -> None:
+        with mock.patch.object(bp, "_gh", return_value=None):
+            self.assertIsNone(bp._open_prs(FORGE, "2134"))
+
+
+class AfterBashTests(unittest.TestCase):
+    CREATE = "gh pr create --repo vitalharmony/hrse --title 't (hrse#3090)' --body-file /x.md"
+    URL = "https://github.com/vitalharmony/hrse/pull/3095\n"
+
+    def run_hook(self, command: str = CREATE, stdout: str = URL, lane: str | None = "1",
+                 check=None) -> tuple[str, mock.Mock]:
+        check = check or mock.Mock(return_value=(
+            [bp.Finding("PR 3095", "CI", bp.NOT_YET, "pending")], None, ["3090"]))
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                              "tool_response": {"stdout": stdout, "stderr": ""}})
+        out = io.StringIO()
+        with mock.patch.object(bp, "check_pr", check), mock.patch.object(sys, "stdout", out), \
+                mock.patch.object(sys, "stdin", io.StringIO(payload)), \
+                mock.patch.dict(bp.os.environ, {"LANE": lane or ""}):
+            self.assertEqual(bp._after_bash_main(), 0)
+        return out.getvalue(), check
+
+    def test_lane_1_sees_the_report_for_the_pr_it_opened(self) -> None:
+        out, check = self.run_hook()
+        check.assert_called_once_with("PR 3095", "vitalharmony/hrse", "3095")
+        text = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("not yet", text)
+        self.assertIn(f"{bp.RERUN}H3090", text)
+        self.assertTrue(Path(bp.RERUN.split()[1]).is_absolute())
+
+    def test_other_lanes_and_no_lane_see_nothing(self) -> None:
+        for lane in ("2", "3", None):
+            with self.subTest(lane):
+                out, check = self.run_hook(lane=lane)
+                self.assertEqual(out, "")
+                check.assert_not_called()
+
+    def test_other_commands_and_a_failed_create_see_nothing(self) -> None:
+        for command, stdout in (("gh pr view 3095", self.URL), (self.CREATE, "a pull request failed"),
+                                ("echo gh pr create", self.URL)):
+            with self.subTest(command):
+                self.assertEqual(self.run_hook(command, stdout)[0], "")
+
+    def test_a_failure_says_so_and_still_exits_zero(self) -> None:
+        out, _ = self.run_hook(check=mock.Mock(side_effect=RuntimeError("boom")))
+        self.assertIn("did not finish", json.loads(out)["hookSpecificOutput"]["additionalContext"])
+
+    def test_the_stored_command_form_reaches_the_hook_and_no_payload_is_a_usage_error(self) -> None:
+        script = [sys.executable, str(HERE / "batch_preflight.py")]
+        env = {**bp.os.environ, "LANE": "1"}
+        for payload, code, text in (("not json", 0, "did not finish"), ("", 2, "no keys")):
+            with self.subTest(payload):
+                done = subprocess.run(script, input=payload, capture_output=True, text=True,
+                                      timeout=30, env=env)
+                self.assertEqual(done.returncode, code)
+                self.assertIn(text, done.stdout + done.stderr)
+
+    def test_a_slow_read_ends_with_the_same_message(self) -> None:
+        """A real process: the watchdog ends it with os._exit."""
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import batch_preflight as bp\n"
+                "bp.REPORT_SECONDS = 0.2; bp.after_bash = lambda raw: time.sleep(5)\n"
+                "sys.exit(bp._after_bash_main())")
+        done = subprocess.run([sys.executable, "-c", code, str(HERE)], input="{}",
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("did not finish", done.stdout)
 
 
 if __name__ == "__main__":

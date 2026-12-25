@@ -289,7 +289,7 @@ class Build(_Tmp):
                 self.assertNotIn("HOME", handler["command"])
                 self.assertIn("@FORGE_ROOT@/tools/hooks/", handler["command"])
 
-    def test_the_core_set_holds_58_entries(self):
+    def test_the_core_set_holds_59_entries(self):
         # +1: TaskCreate tasklist_hold (harmonic-forge#1477); +1: UserPromptSubmit
         # surface_dry_run_failures (harmonic-forge#1544); -9: the operator
         # overlay (harmonic-forge#1525); +1: PreToolUse worktree_busy_guard
@@ -302,16 +302,18 @@ class Build(_Tmp):
         # provenance_prompt and +2: PostToolUse and PostToolUseFailure
         # record_provenance (harmonic-forge#1293); +1: PreToolUse precheck_lint
         # (harmonic-forge#1292); +2: UserPromptSubmit and SessionStart start_gate
-        # (harmonic-forge#1835); +1: Stop require_local_times (harmonic-forge#1951)
-        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 58)
+        # (harmonic-forge#1835); +1: Stop require_local_times (harmonic-forge#1951); +1:
+        # PostToolUse batch_preflight (harmonic-forge#2134)
+        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 59)
 
-    def test_the_effective_operator_set_holds_68_entries(self):
+    def test_the_effective_operator_set_holds_69_entries(self):
         # +1: PostToolUse CronList enforce_belt_arming (harmonic-forge#1843); -2: the
         # downshift and gate-readiness sweep reminders (harmonic-forge#1777); +3:
         # provenance_prompt and record_provenance (harmonic-forge#1293); +1:
         # precheck_lint (harmonic-forge#1292); +2: start_gate (harmonic-forge#1835); +1: Stop
-        # require_local_times (harmonic-forge#1951)
-        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 68)
+        # require_local_times (harmonic-forge#1951); +1: PostToolUse batch_preflight
+        # (harmonic-forge#2134)
+        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 69)
 
 
 # harmonic-forge#1613: the only form that lets a crash reach `onFailure`. Matched
@@ -955,7 +957,8 @@ class Overlay(_Tmp):
         # one PostToolUse and one PostToolUseFailure row, record_provenance, and
         # harmonic-forge#1292 one PreToolUse row, precheck_lint, and
         # harmonic-forge#1835 one UserPromptSubmit and one SessionStart row, start_gate, and
-        # harmonic-forge#1951 one Stop row, require_local_times, after f61ac37;
+        # harmonic-forge#1951 one Stop row, require_local_times, and
+        # harmonic-forge#2134 one PostToolUse row, batch_preflight, after f61ac37;
         # every other handler is f61ac37's. The fixture was edited by hand for
         # harmonic-forge#1777: its gate-readiness sweep and downshift reminder
         # rows and lane_only name were dropped with the hooks, so no frozen copy
@@ -966,10 +969,10 @@ class Overlay(_Tmp):
                  or "prompt_marker.py" in t[2] or "role_digest.py" in t[2]
                  or "provenance_prompt.py" in t[2] or "record_provenance.py" in t[2]
                  or "precheck_lint.py" in t[2] or "start_gate.py" in t[2]
-                 or "require_local_times.py" in t[2]
+                 or "require_local_times.py" in t[2] or "batch_preflight.py" in t[2]
                  or (t[0], t[1]) == ("PostToolUse", "CronList")]
         self.assertEqual(sorted(t[0] for t in added),
-                         ["PostToolUse", "PostToolUse", "PostToolUseFailure", "PreToolUse", "PreToolUse",
+                         ["PostToolUse", "PostToolUse", "PostToolUse", "PostToolUseFailure", "PreToolUse", "PreToolUse",
                           "SessionStart", "SessionStart", "SessionStart", "SessionStart", "Stop", "UserPromptSubmit",
                           "UserPromptSubmit", "UserPromptSubmit", "UserPromptSubmit"])
         self.assertEqual([t for t in _tuples(data) if t not in added],
@@ -1126,7 +1129,7 @@ class Overlay(_Tmp):
         proc = self.cli("build", "--set", str(SET_FILE))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(_named(json.loads(proc.stdout)) & SIX, SIX)
-        self.assertIn("58 core + 10 operator", proc.stderr)  # +1 Stop require_local_times, harmonic-forge#1951; +1 CronList, harmonic-forge#1843; +3 provenance_prompt/record_provenance, harmonic-forge#1293; -2 core, harmonic-forge#1777; +1 precheck_lint, harmonic-forge#1292; +2 start_gate, harmonic-forge#1835
+        self.assertIn("59 core + 10 operator", proc.stderr)  # +1 PostToolUse batch_preflight, harmonic-forge#2134; +1 Stop require_local_times, harmonic-forge#1951; +1 CronList, harmonic-forge#1843; +3 provenance_prompt/record_provenance, harmonic-forge#1293; -2 core, harmonic-forge#1777; +1 precheck_lint, harmonic-forge#1292; +2 start_gate, harmonic-forge#1835
         self.assertIn(str(config), proc.stderr)
 
 
