@@ -110,8 +110,10 @@ skill.
    `git fetch origin`, then
    `git merge-base --is-ancestor origin/main release/0.y.0` must exit 0. If it
    does not, correct the notes first and take `main` in last, so a remedy that
-   stops partway still fails this check. Fast-forward the live checkout, keep
-   its `git rev-parse main` as `<notes sha>`, and rerun step 4's log there.
+   stops partway still fails this check. A resumed session starts the remedy
+   again from here: it never takes `<notes sha>` from a `main` it did not log.
+   Fast-forward the live checkout, keep its `git rev-parse main` as
+   `<notes sha>`, and rerun step 4's log there.
    Read each new issue by number, correct the notes, the counts and the
    ROADMAP line, and commit them as in step 9. Only then, in the release
    worktree, `git merge <notes sha>`, and start again at step 7.
@@ -151,8 +153,9 @@ skill.
     `git tag -a v0.y.0 <merge sha> -m "v0.y.0"`, then `git push origin v0.y.0`.
 14. **Verify installed, before anything else merges:** in the live checkout,
     `git fetch origin --tags`, then `git merge --ff-only origin/main`. Then
-    `git ls-remote --exit-code --tags origin v0.y.0` must exit 0 (if not, the tag
-    never reached GitHub: go back to step 13's push),
+    `git ls-remote --exit-code --tags origin v0.y.0` must exit 0 (exit 2
+    means the tag never reached GitHub: go back to step 13's push; on any other
+    exit, stop and ask the operator),
     `git describe --tags --exact-match` must print `v0.y.0`,
     `git status --short` must be empty, and
     `python3 tools/lane/check_installed_lane_sources.py --expected-root tools/lane`
