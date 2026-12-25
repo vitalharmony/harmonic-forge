@@ -107,7 +107,7 @@ def raw_entries(target: Path) -> list:
         raw = tomllib.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ManifestError(f"no manifest at {target}") from exc
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ManifestError(f"cannot read {target}: {exc}") from exc
 
     entries = raw.get("project")

@@ -83,7 +83,7 @@ def _read(environ: Mapping[str, str] | None = None) -> tuple[Path, dict | None]:
         raise ValueError(f"{path}: the instance settings path exists but is not a file")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"{path}: cannot read instance settings: {exc}") from exc
     return path, data
 

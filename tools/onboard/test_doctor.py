@@ -51,7 +51,8 @@ class Healthy(DoctorCase):
 
     def test_tc6b_gh_is_asked_only_for_a_token_it_must_not_refresh(self) -> None:
         self.doctor()
-        self.assertEqual(set(self.gh_log.read_text(encoding="utf-8").splitlines()), {"auth token --no-refresh"})
+        self.assertEqual(set(self.gh_log.read_text(encoding="utf-8").splitlines()),
+                         {"auth token --no-refresh telemetry=false"})
 
     def test_tc6c_the_real_gh_shim_leaves_no_bytecode(self) -> None:
         shims = self.tmp / "shims"
@@ -68,7 +69,7 @@ class Versions(DoctorCase):
         found = self.only(report, "errors", "min_version")
         self.assertEqual(code, 1)
         self.assertIn("v0.5.0", found["message"])
-        self.assertIn("switch --detach v0.5.0", found["fix"])
+        self.assertIn("switch --detach v0.5.0  # or any newer release", found["fix"])
 
     def test_tc2b_on_main_with_no_tag_the_fix_is_a_pull(self) -> None:
         self.git("switch", "-q", "main", cwd=self.forge)
@@ -231,7 +232,10 @@ class Repo(DoctorCase):
                 ("instance.toml", lambda: self.instance("= broken\n"), "instance.toml"),
                 ("overlay choice", lambda: self.instance("", overlay="sideways"), "lane_hook_overlay"),
                 *((key, functools.partial(self.instance, f"{key} = 3\n"), f"`{key}`")
-                  for key in ("lane3_policy", "codex_hook_paths", "projects_root", "timezone")),
+                  for key in ("lane3_policy", "codex_hook_paths", "projects_root", "forge_root", "timezone")),
+                *((f"{path.name} not UTF-8", functools.partial(path.write_bytes, b"# caf\xe9\n"), f"{path.name}: "
+                   if path != self.manifest else f"cannot read {path}")
+                  for path in (self.manifest, self.conf / "harmonic-forge" / "instance.toml")),
                 ("overlay", lambda: (self.app / ".claude/forge.toml").write_text("[pro", encoding="utf-8"),
                  "forge.toml"),
                 ("unregistered", lambda: (self.register(lane_slots=None),
@@ -247,7 +251,26 @@ class Repo(DoctorCase):
     def test_an_app_repo_that_is_no_checkout(self) -> None:
         code, report = self.doctor("--repo", str(self.tmp))
         self.assertEqual(code, 1)
-        self.assertIn("not inside a git checkout", self.only(report, "errors", "config")["message"])
+        self.assertIn("not a git repository", self.only(report, "errors", "config")["message"])
+
+    def test_git_refusing_the_app_repo_is_not_called_no_checkout(self) -> None:
+        self.git("config", "--file", str(self.tmp / "gitconfig"), "safe.directory", str(self.forge), cwd=self.tmp)
+        report = self.doctor(GIT_TEST_ASSUME_DIFFERENT_OWNER="1")[1]
+        found = self.only(report, "errors", "config")
+        self.assertIn("dubious ownership", found["message"])
+        self.assertIn("safe.directory", found["message"])
+        self.assertIn("do what git says", found["fix"])
+
+    def test_a_bare_repo_with_worktrees(self) -> None:
+        bare, tree = self.tmp / "layout" / ".bare", self.tmp / "layout" / "app"
+        self.git("clone", "-q", "--bare", str(self.app), str(bare), cwd=self.tmp)
+        self.git("remote", "set-url", "origin", "https://github.com/acme/app.git", cwd=bare)
+        self.git("worktree", "add", "-q", "--detach", str(tree), cwd=bare)
+        self.assertEqual(self.found(self.doctor(cwd=tree)[1], "config"), [])  # projects.toml registers it
+        self.register(lane_slots=None)
+        found = self.only(self.doctor(cwd=tree)[1], "errors", "config")
+        self.assertIn("would refuse to launch", found["message"])
+        self.assertIn("or a [[project]] entry in projects.toml", found["fix"])
 
     def test_tc10_lane_unset_inside_a_lane(self) -> None:
         found = self.only(self.doctor(cwd=self.lane2)[1], "errors", "lane_env")
@@ -382,6 +405,12 @@ class WhereItStarts(DoctorCase):
                                str(self.code / "tools/onboard/doctor.py"), "--json", "--repo", str(self.app)],
                               cwd=gone, env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual((proc.returncode, json.loads(proc.stdout or "{}").get("errors")), (0, []))
+        gone.mkdir()
+        proc = subprocess.run(["sh", "-c", 'rmdir "$PWD" && exec "$@"', "sh", sys.executable,
+                               str(self.code / "tools/onboard/doctor.py"), "--json"],
+                              cwd=gone, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual((proc.returncode, proc.stderr), (1, ""))
+        self.assertIn("doctor could not start", self.only(json.loads(proc.stdout), "errors", "config")["message"])
 
     def test_python3_is_the_one_the_app_folder_gets(self) -> None:
         early = self.stub("early", "python3", f'''case "$(pwd)" in
@@ -445,7 +474,11 @@ class EveryCheck(DoctorCase):
         self.git("remote", "remove", "origin", cwd=self.forge)
         self.git("mv", "README.md", "NEW.md", cwd=self.forge)
         report = self.doctor()[1]
-        self.assertIn("no origin remote", self.only(report, "warnings", "origin")["message"])
+        found = self.only(report, "warnings", "origin")
+        self.assertIn("no origin remote", found["message"])
+        for state in ("missing", "set"):  # the printed fix works from both
+            subprocess.run(["sh", "-c", found["fix"]], env=self.env, check=True, capture_output=True)
+            self.assertEqual(self.found(self.doctor()[1], "origin"), [], state)
         self.assertTrue(self.only(report, "errors", "checkout_clean")["message"].endswith(": NEW.md"))
 
     def test_a_windows_drive(self) -> None:

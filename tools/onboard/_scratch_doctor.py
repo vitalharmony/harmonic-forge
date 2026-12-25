@@ -44,7 +44,7 @@ class DoctorCase(unittest.TestCase):
                     "HARMONIC_FORGE_ROOT": str(self.forge),
                     # The launcher ignores the caller's own, so no case may depend on it.
                     "FORGE_PROJECTS_MANIFEST": str(self.tmp / "callers-own.toml")}
-        self.stub("stubs", "gh", f'echo "$*" >> "{self.gh_log}"')
+        self.stub("stubs", "gh", f'echo "$* telemetry=$GH_TELEMETRY" >> "{self.gh_log}"')
         self.stub("stubs", "python3", f'exec "{sys.executable}" "$@"')
         self.stub("stubs", "systemd-inhibit", "exit 0")
         # The one network call reads the scratch origin; `insteadOf` would change `get-url` too.

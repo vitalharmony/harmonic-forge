@@ -48,7 +48,7 @@ def _instance_rows() -> Rows:
         yield "error", str(exc), "correct what the message names"
         return
     for reader in (instance.lane_hook_overlay, instance.lane3_policy, instance.codex_hook_paths,
-                   instance.projects_root, instance.timezone):
+                   instance.projects_root, instance.forge_root, instance.timezone):
         try:
             reader()
         except ValueError as exc:
@@ -63,16 +63,26 @@ def config(ctx: Context) -> Rows:
         yield "error", str(exc), f"correct {q(str(manifest.manifest_path()))}"
     yield from _instance_rows()
     if ctx.repo_root is None:
-        yield ("error", f"{ctx.repo} is not inside a git checkout",
-               shlex.join(["python3", str(HERE / "doctor.py"), "--repo"]) + " <your app checkout>")
+        why = f"{ctx.repo} is not inside a git checkout"
+        try:
+            forge.git(ctx.repo, "rev-parse", "--show-toplevel")
+        except RuntimeError as exc:
+            why = str(exc)  # git's own reason, and its fix when it has one
+        yield ("error", why, "do what git says, or name your app checkout: "
+               + shlex.join(["python3", str(HERE / "doctor.py"), "--repo"]) + " <your app checkout>")
         return
     if base is None:
         return  # every lookup below reads projects.toml first
     try:
-        manifest_overlay.project_for_checkout(ctx.repo_root)
-    except ManifestError as exc:
-        yield "error", str(exc), "correct the file the message names, then rerun doctor"
-        return
+        manifest_git.main_checkout(ctx.repo_root)
+    except ManifestError:
+        pass  # no main worktree, as in a bare repo: no forge.toml is read there, and launch_identity decides
+    else:
+        try:
+            manifest_overlay.project_for_checkout(ctx.repo_root)
+        except ManifestError as exc:
+            yield "error", str(exc), "correct the file the message names, then rerun doctor"
+            return
     refusals: dict[str, list[str]] = {}
     for lane in LANES:
         try:
@@ -82,7 +92,8 @@ def config(ctx: Context) -> Rows:
     for message, lanes in refusals.items():
         yield ("error", f"lane {', '.join(lanes)} would refuse to launch: {message}",
                "correct what the message names; an app no file registers needs .claude/forge.toml in its main "
-               "checkout with [project] name, prefix, repo = \"<origin owner/name>\" and account = \"<owner>\"")
+               "checkout with [project] name, prefix, repo = \"<origin owner/name>\" and account = \"<owner>\", "
+               "or a [[project]] entry in projects.toml")
 
 
 def min_version(ctx: Context) -> Rows:
@@ -94,7 +105,7 @@ def min_version(ctx: Context) -> Rows:
     yield ("error", f"{project.repo} needs forge {want} or later; this checkout holds {ctx.current or 'no release'}",
            # The depth fetches a shallow clone's missing history, and changes nothing in a full one.
            f"git -C {q(str(ctx.root))} pull --ff-only --tags" + (" --depth=2147483647" if ctx.current is None else "")
-           if ctx.on_main else ctx.switch(want))
+           if ctx.on_main else f"{ctx.switch(want)}  # or any newer release")
 
 
 def lane_env(ctx: Context) -> Rows:

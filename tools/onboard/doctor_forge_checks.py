@@ -243,8 +243,9 @@ def gh_login(_ctx: Context) -> Rows:
         yield "warning", "gh is not on PATH", "install the GitHub CLI, then gh auth login"
         return
     # `--no-refresh`: without it gh may refresh, and store, an expiring token. The token is never read.
+    # Telemetry writes a device-id file on a new HOME.
     proc = run(["gh", "auth", "token", "--no-refresh"], quiet=True, GH_NO_UPDATE_NOTIFIER="1",
-               GH_NO_EXTENSION_UPDATE_NOTIFIER="1", GH_PROMPT_DISABLED="1")
+               GH_NO_EXTENSION_UPDATE_NOTIFIER="1", GH_PROMPT_DISABLED="1", GH_TELEMETRY="false")
     if proc.returncode != 0:
         yield ("warning", f"gh has no login here: {proc.stderr.strip() or f'exit {proc.returncode}'}",
                "gh auth login  # or upgrade gh, if it does not know --no-refresh")
@@ -269,11 +270,12 @@ def wsl_mount(ctx: Context) -> Rows:
 
 def origin(ctx: Context) -> Rows:
     want = published_repo()
-    fix = f"git -C {q(str(ctx.root))} remote set-url origin https://github.com/{want}.git"
+    add, fix = (f"git -C {q(str(ctx.root))} remote {verb} origin https://github.com/{want}.git"
+                for verb in ("add", "set-url"))
     try:
         found = manifest_git.origin_of(ctx.root)
     except ManifestError as exc:
-        yield "warning", str(exc), fix
+        yield "warning", str(exc), f"{add} || {fix}"  # no origin, or an odd one
         return
     if found.casefold() != want.casefold():
         yield "warning", f"origin is {found}, not the published {want}", fix

@@ -7,6 +7,12 @@ Errors, warnings and info print separately, each finding with a fix. The exit is
 1 when an error is present, else 0. It writes nothing: no fetch, no index
 refresh, no gh token refresh, no bytecode.
 
+It reports the checks it lists, so a clean report does not mean a lane will
+launch. The launcher's own environment and agent refusals are out of scope: the
+form of GH_ACCT_HOME, a moved XDG_CONFIG_HOME or CLAUDE_CONFIG_DIR, variables or
+settings that turn hooks off, agent versions, Codex hook registration, who owns
+the Lane 3 policy, and whether a token works. The launcher names each one.
+
 This file imports only what an old Python has. It tests its own interpreter
 first and says so, because the checks modules cannot load without `tomllib`:
 `doctor_forge_checks.py` (the forge checkout and the machine) and
@@ -113,7 +119,13 @@ def main(argv: list[str] | None = None) -> int:
     for name in (*forge.manifest_git._GIT_ENV, "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "FORGE_PROJECTS_MANIFEST"):
         os.environ.pop(name, None)
-    ctx = forge.Context(args.repo)
+    try:
+        ctx = forge.Context(args.repo)
+    except OSError as exc:  # a deleted caller's folder and a relative --repo, or an unreadable one
+        blocked = Finding("error", "config", "doctor could not start: %s" % exc,
+                          "correct what the message names, or cd to your app checkout, then rerun")
+        forge.fo._emit(render([blocked]), sys.stdout)
+        return 1
     if ctx.root is not None:
         os.environ["FORGE_PROJECTS_MANIFEST"] = str(ctx.root / "projects.toml")
     if ctx.repo_root is not None:  # a version manager's python3 depends on the folder
