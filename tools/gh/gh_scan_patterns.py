@@ -42,7 +42,6 @@ each caller.
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import re
 import stat
@@ -50,9 +49,9 @@ import subprocess
 import time
 from pathlib import Path
 
+import gh_budget
+
 _CACHE_DIR = Path(os.path.expanduser("~/.cache/harmonic-forge"))
-_BUDGET_FILE = _CACHE_DIR / "gh_core_budget.json"
-_BUDGET_LOCK_FILE = _CACHE_DIR / "gh_core_budget.json.lock"
 _OVERRIDE_FILE = _CACHE_DIR / "gh_scan_override"
 _OVERRIDE_LOCK_FILE = _CACHE_DIR / "gh_scan_override.lock"
 
@@ -60,6 +59,8 @@ _BUDGET_STALE_SECONDS = 60
 _OVERRIDE_MAX_AGE_SECONDS = 10 * 60
 
 _REAL_GH_PROBE_TARGET = "repos/vitalharmony/harmonic-forge"
+#: Whose budget a call spends when `GH_CONFIG_DIR` names no slot.
+DEFAULT_ACCOUNT = "vitalharmony"
 _REAL_GH_TIMEOUT_SECONDS = 7
 
 _ISSUES_SINGLE_ITEM = re.compile(r"^/?repos/[^/]+/[^/]+/(issues|pulls)/?(\?.*)?$")
@@ -284,22 +285,6 @@ def is_gh_invocation(token: str) -> bool:
         return token == "gh"
 
 
-def _atomic_write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
-
-
-def _read_budget_cache() -> dict | None:
-    try:
-        with open(_BUDGET_FILE) as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError, ValueError):
-        return None
-
-
 def _real_gh_path() -> str:
     """Resolve the real `gh` binary, never this repo's own shim."""
     shim_real = None
@@ -345,8 +330,9 @@ def _probe_env() -> dict[str, str] | None:
         return None  # harmonic-forge#1466: an unknown budget, never a keyring call
 
 
-def _fetch_budget_live() -> tuple[int, float] | None:
-    real_gh = _real_gh_path()
+def _probe(*args: str) -> tuple[int, float] | None:
+    """One real `gh api -i` read: note its headers in the account's record and
+    return `(remaining, reset_epoch)`, or None when they cannot be read."""
     try:
         env = _probe_env()
     except (OSError, ValueError):
@@ -354,13 +340,8 @@ def _fetch_budget_live() -> tuple[int, float] | None:
     if env is None:
         return None  # harmonic-forge#1466: no lane token, so no gh call
     try:
-        result = subprocess.run(
-            [real_gh, "api", "-i", _REAL_GH_PROBE_TARGET],
-            capture_output=True,
-            text=True,
-            timeout=_REAL_GH_TIMEOUT_SECONDS,
-            env=env,
-        )
+        result = subprocess.run([_real_gh_path(), "api", "-i", *args], capture_output=True, text=True,
+                                timeout=_REAL_GH_TIMEOUT_SECONDS, env=env)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
 
@@ -371,83 +352,59 @@ def _fetch_budget_live() -> tuple[int, float] | None:
     reset_match = _RATELIMIT_RESET.search(output)
     if not remaining_match or not reset_match:
         return None
+    gh_budget.note(gh_budget.account(DEFAULT_ACCOUNT), output)
     return int(remaining_match.group(1)), float(reset_match.group(1))
 
 
-def budget() -> tuple[int, float] | None:
-    """`(remaining, reset_epoch)` for the REST core budget, cached for
-    `_BUDGET_STALE_SECONDS`. Returns None only when the headers genuinely
-    can't be parsed (gh binary missing, no network, etc.) -- callers MUST
-    treat None as fail-open, never as fail-closed.
-    """
-    cached = _read_budget_cache()
-    if cached is not None:
-        try:
-            fetched_at = float(cached["fetched_at"])
-            if time.time() - fetched_at < _BUDGET_STALE_SECONDS:
-                return int(cached["remaining"]), float(cached["reset_epoch"])
-        except (KeyError, TypeError, ValueError):
-            pass
+def _fetch_budget_live() -> tuple[int, float] | None:
+    return _probe(_REAL_GH_PROBE_TARGET)
 
-    _CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    lock_fd = os.open(_BUDGET_LOCK_FILE, os.O_CREAT | os.O_RDWR)
+
+def _fetch_graphql_live() -> tuple[int, float] | None:
+    """Cost 1; its `X-Ratelimit-Resource` is `graphql` (probed live)."""
+    return _probe("graphql", "-f", "query={rateLimit{remaining resetAt}}")
+
+
+def _left(resource: str, fetch) -> tuple[int, float] | None:
+    """`(remaining, reset_epoch)` from the account's record (harmonic-forge#2164),
+    or from one `fetch()` when it holds no figure under `_BUDGET_STALE_SECONDS` old."""
+    account = gh_budget.account(DEFAULT_ACCOUNT)
+
+    def recorded() -> tuple[int, float] | None:
+        figure = gh_budget.read(account)[resource]
+        if figure is None or figure["age"] >= _BUDGET_STALE_SECONDS:
+            return None
+        return figure["remaining"], figure["reset"]
+
+    known = recorded()
+    if known is not None:
+        return known
+    path = gh_budget.record_path(account).with_suffix(f".{resource}.probe.lock")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        lock_fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return fetch()  # no lock: two callers may both read, and nothing else changes
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        # Re-check under the lock: another process may have refreshed while
-        # we waited for it.
-        cached = _read_budget_cache()
-        if cached is not None:
-            try:
-                fetched_at = float(cached["fetched_at"])
-                if time.time() - fetched_at < _BUDGET_STALE_SECONDS:
-                    return int(cached["remaining"]), float(cached["reset_epoch"])
-            except (KeyError, TypeError, ValueError):
-                pass
-
-        fetched = _fetch_budget_live()
-        if fetched is None:
-            return None
-        remaining, reset_epoch = fetched
-        try:
-            _atomic_write_json(
-                _BUDGET_FILE,
-                {"remaining": remaining, "reset_epoch": reset_epoch, "fetched_at": time.time()},
-            )
-        except OSError:
-            pass  # an unwritable cache degrades to "uncached", never to an error
-        return remaining, reset_epoch
+        # Again under the lock: another process may have read while we waited.
+        return recorded() or fetch()
     finally:
-        fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
 
 
+def budget() -> tuple[int, float] | None:
+    """`(remaining, reset_epoch)` for the REST core budget. None when it cannot
+    be read (gh missing, no network): callers MUST treat None as fail-open,
+    never as fail-closed.
+    """
+    return _left("core", _fetch_budget_live)
+
+
 def graphql_budget() -> tuple[int, float] | None:
-    """`(remaining, reset_epoch)` for the GraphQL budget (harmonic-forge#1363):
-    one `rateLimit` read, cost 1, whose `X-Ratelimit-Resource` is `graphql`
-    (probed live). Uncached: only `bounded_scan.py` asks, once per run, for its
-    receipt and its refusal message. None when it cannot be read; callers treat
-    that as unknown, never as zero."""
-    try:
-        env = _probe_env()
-    except (OSError, ValueError):
-        return None  # preclose pass 1: an unreadable token file is an unknown budget
-    if env is None:
-        return None  # harmonic-forge#1466: no lane token, so no gh call
-    try:
-        result = subprocess.run(
-            [_real_gh_path(), "api", "-i", "graphql", "-f",
-             "query={rateLimit{remaining resetAt}}"],
-            capture_output=True, text=True, timeout=_REAL_GH_TIMEOUT_SECONDS,
-            env=env,  # harmonic-forge#1463 preclose pass 1
-        )
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return None
-    output = result.stdout or ""
-    remaining_match = _RATELIMIT_REMAINING.search(output)
-    reset_match = _RATELIMIT_RESET.search(output)
-    if not remaining_match or not reset_match:
-        return None
-    return int(remaining_match.group(1)), float(reset_match.group(1))
+    """`(remaining, reset_epoch)` for the GraphQL budget (harmonic-forge#1363).
+    None when it cannot be read; callers treat that as unknown, never as zero."""
+    return _left("graphql", _fetch_graphql_live)
 
 
 def _override_is_fresh_file() -> bool:

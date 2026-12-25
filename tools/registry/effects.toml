@@ -1300,6 +1300,8 @@ path = "tools/gh/deferral_store.py"
 [[library]]
 path = "tools/gh/footer_digest.py"
 [[library]]
+path = "tools/gh/gh_budget.py"
+[[library]]
 path = "tools/gh/gh_scan_patterns.py"
 [[library]]
 path = "tools/gh/issue_thread.py"

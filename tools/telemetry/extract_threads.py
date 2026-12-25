@@ -45,12 +45,14 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 HERE = Path(__file__).resolve().parent
-for _p in (str(HERE), str(HERE.parent / "onboard")):
+for _p in (str(HERE), str(HERE.parent / "onboard"), str(HERE.parent / "gh")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import emit  # noqa: E402
 import eras  # noqa: E402
+import gh_budget  # noqa: E402
+import gh_scan_patterns  # noqa: E402
 import sticky_events  # noqa: E402  (harmonic-forge#1735)
 
 #: path -> list of decoded JSON pages. Injected in tests.
@@ -129,6 +131,8 @@ def rest_get(path: str) -> list[Any]:
             cmd[3:3] = ["-H", f"If-None-Match: {entry['etag']}"]
         result = subprocess.run(cmd, capture_output=True, text=True)
         status, headers, body = _split_response(result.stdout)
+        # Each page's own figure, so the reading after a run is the run's last page.
+        gh_budget.note(gh_budget.account(gh_scan_patterns.DEFAULT_ACCOUNT), result.stdout)
         if status == 304 and entry:
             page, link = entry["page"], headers.get("link") or entry.get("link", "")
             os.utime(cached)  # still in use: keep it out of the 30-day prune
@@ -153,9 +157,10 @@ def rest_get(path: str) -> list[Any]:
 
 
 def core_remaining() -> Optional[int]:
-    result = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core.remaining"],
-                            capture_output=True, text=True)
-    return int(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip().isdigit() else None
+    """From response headers, never `gh api rate_limit`, which is wrong by
+    thousands (harmonic-forge#2164)."""
+    left = gh_scan_patterns.budget()
+    return left[0] if left else None
 
 
 def issues_with_comments(repo: str, get: RestGet, since: Optional[str]) -> list[int]:

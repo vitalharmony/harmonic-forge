@@ -55,6 +55,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+import gh_budget
 from _etag_cache import RawResponse, _strip_headers, gh_as_raw  # noqa: F401  re-exported (harmonic-forge#1590)
 
 __all__ = [
@@ -203,6 +204,7 @@ def gh_as(
     if include:
         headers, body = _strip_headers(proc.stdout)
         if headers is not None:
+            gh_budget.note(account, headers)  # harmonic-forge#2164
             counter.record_headers(account, headers)
     if check and proc.returncode != 0:
         raise GhAsError(

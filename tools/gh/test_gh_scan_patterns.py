@@ -109,85 +109,88 @@ class ScanReason(unittest.TestCase):
                 self.assertIsNone(gsp.scan_reason(argv))
 
 
-class Budget(unittest.TestCase):
-    def setUp(self):
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._patch_cache_dir = mock.patch.object(gsp, "_CACHE_DIR", Path(self._tmpdir.name))
-        self._patch_budget_file = mock.patch.object(
-            gsp, "_BUDGET_FILE", Path(self._tmpdir.name) / "gh_core_budget.json")
-        self._patch_lock_file = mock.patch.object(
-            gsp, "_BUDGET_LOCK_FILE", Path(self._tmpdir.name) / "gh_core_budget.json.lock")
-        self._patch_cache_dir.start()
-        self._patch_budget_file.start()
-        self._patch_lock_file.start()
+def headers(remaining: int, resource: str = "core", reset: float | None = None) -> str:
+    return (f"HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: {remaining}\r\n"
+            f"X-Ratelimit-Reset: {int(reset or time.time() + 1800)}\r\n"
+            f"X-Ratelimit-Resource: {resource}\r\n\r\n")
 
-    def tearDown(self):
-        self._patch_cache_dir.stop()
-        self._patch_budget_file.stop()
-        self._patch_lock_file.stop()
-        self._tmpdir.cleanup()
+
+class Budget(unittest.TestCase):
+    """harmonic-forge#2164: both figures come from the account's record, or one header read."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("GH_CONFIG_DIR", "GH_ACCT_HOME", "LANE", "GH_TOKEN", "GITHUB_TOKEN"):
+            os.environ.pop(name, None)
+        self.calls = []
+
+    def served(self, stdout, returncode=0):
+        def run(argv, **_kwargs):
+            self.calls.append(argv)
+            return mock.Mock(stdout=stdout(argv) if callable(stdout) else stdout, returncode=returncode)
+        return mock.patch.object(gsp.subprocess, "run", side_effect=run)
+
+    def age(self, seconds):
+        path = gsp.gh_budget.record_path("vitalharmony")
+        data = json.loads(path.read_text())
+        for figure in data.values():
+            figure["seen_at"] -= seconds
+        path.write_text(json.dumps(data))
 
     def test_403_response_still_parses_headers(self):
         """A 403 rate-limit response still carries the X-Ratelimit-* headers
         in `gh api -i`'s stdout, regardless of exit code."""
-        fake_result = mock.Mock(
-            stdout=(
-                "HTTP/2.0 403 Forbidden\r\n"
-                "X-Ratelimit-Remaining: 0\r\n"
-                "X-Ratelimit-Reset: 1234567890\r\n"
-                "\r\n{\"message\": \"rate limited\"}"
-            ),
-            returncode=1,
-        )
-        with mock.patch.object(gsp, "_fetch_budget_live", wraps=gsp._fetch_budget_live), \
-             mock.patch("subprocess.run", return_value=fake_result):
-            result = gsp.budget()
-        self.assertEqual(result, (0, 1234567890.0))
+        with self.served(headers(0).replace("200 OK", "403 Forbidden") + '{"message": "rate limited"}', 1):
+            self.assertEqual(gsp.budget()[0], 0)
 
-    def test_stale_cache_triggers_refetch(self):
-        gsp._atomic_write_json(gsp._BUDGET_FILE, {
-            "remaining": 500, "reset_epoch": 111.0, "fetched_at": time.time() - 120,
-        })
-        with mock.patch.object(gsp, "_fetch_budget_live", return_value=(4000, 222.0)) as fetch:
-            result = gsp.budget()
-        fetch.assert_called_once()
-        self.assertEqual(result, (4000, 222.0))
+    def test_the_figure_is_the_header_not_the_endpoint(self):
+        def reply(argv):
+            return '{"resources": {"core": {"remaining": 4975}}}' if "rate_limit" in argv else headers(1862) + "{}"
+        with self.served(reply):
+            self.assertEqual(gsp.budget()[0], 1862)
+        self.assertFalse([argv for argv in self.calls if "rate_limit" in argv])
 
-    def test_fresh_cache_does_not_refetch(self):
-        gsp._atomic_write_json(gsp._BUDGET_FILE, {
-            "remaining": 4000, "reset_epoch": 333.0, "fetched_at": time.time(),
-        })
-        with mock.patch.object(gsp, "_fetch_budget_live") as fetch:
-            result = gsp.budget()
-        fetch.assert_not_called()
-        self.assertEqual(result, (4000, 333.0))
+    def test_a_fresh_figure_costs_no_read(self):
+        for resource, ask in (("core", gsp.budget), ("graphql", gsp.graphql_budget)):
+            with self.subTest(resource):
+                gsp.gh_budget.note("vitalharmony-lane2", headers(4000, resource))
+                with self.served("unused"):
+                    self.assertEqual(ask()[0], 4000)
+        self.assertEqual(self.calls, [])
 
-    def test_lock_contention_second_caller_reads_freshly_written_cache(self):
-        """Simulate two 'processes' racing on a stale/absent cache: the first
-        writes under the lock, the second re-checks under the lock and reads
-        that write instead of re-fetching."""
-        call_count = {"n": 0}
+    def test_a_figure_over_a_minute_old_is_read_again_and_noted(self):
+        gsp.gh_budget.note("vitalharmony", headers(500))
+        self.age(61)
+        with self.served(headers(4000)):
+            self.assertEqual([gsp.budget()[0], gsp.budget()[0]], [4000, 4000])
+        self.assertEqual(len(self.calls), 1)
 
-        def fake_fetch_budget_live():
-            call_count["n"] += 1
-            # The first caller's fetch writes the cache as a side effect of
-            # budget() itself; simulate a second caller entering after that
-            # write has already landed by pre-seeding the cache here.
-            gsp._atomic_write_json(gsp._BUDGET_FILE, {
-                "remaining": 999, "reset_epoch": 444.0, "fetched_at": time.time(),
-            })
-            return 999, 444.0
+    def test_a_caller_that_waited_reads_what_the_first_one_noted(self):
+        """The record is read again under the lock."""
+        real_flock = gsp.fcntl.flock
 
-        with mock.patch.object(gsp, "_fetch_budget_live", side_effect=fake_fetch_budget_live):
-            first = gsp.budget()
-            second = gsp.budget()  # cache is now fresh; must not refetch
-        self.assertEqual(first, (999, 444.0))
-        self.assertEqual(second, (999, 444.0))
-        self.assertEqual(call_count["n"], 1)
+        def noted_meanwhile(fd, how):
+            real_flock(fd, how)
+            if not isinstance(fd, int):
+                return  # gh_budget's own write lock
+            gsp.gh_budget.note("vitalharmony", headers(999))
+        with mock.patch.object(gsp.fcntl, "flock", side_effect=noted_meanwhile), self.served("unused"):
+            self.assertEqual(gsp.budget()[0], 999)
+        self.assertEqual(self.calls, [])
 
-    def test_unparseable_headers_return_none(self):
-        with mock.patch("subprocess.run", return_value=mock.Mock(stdout="garbage", returncode=1)):
-            self.assertIsNone(gsp._fetch_budget_live())
+    def test_unreadable_headers_are_unknown(self):
+        with self.served("garbage", 1):
+            self.assertIsNone(gsp.budget())
+            self.assertIsNone(gsp.graphql_budget())
+
+    def test_a_record_that_cannot_be_written_still_answers(self):
+        (Path(os.environ["HOME"]) / ".claude").write_text("a file, not a folder")
+        with self.served(headers(4000)):
+            self.assertEqual(gsp.budget()[0], 4000)
 
 
 class Override(unittest.TestCase):
@@ -341,7 +344,7 @@ class BudgetProbeWithholdsProjectsToken(unittest.TestCase):
             slot = Path(tmp) / "vitalharmony-projects"
             slot.mkdir()
             (slot / "token").write_text("projtok\n")
-            env = {"GH_ACCT_HOME": tmp, "GH_TOKEN": "projtok", "GITHUB_TOKEN": "projtok", "PATH": os.environ.get("PATH", "")}
+            env = {"HOME": tmp, "GH_ACCT_HOME": tmp, "GH_TOKEN": "projtok", "GITHUB_TOKEN": "projtok", "PATH": os.environ.get("PATH", "")}
             seen = {}
 
             def fake_run(argv, **kwargs):
@@ -373,7 +376,7 @@ class ProbeNeverRunsOnTheKeyring(unittest.TestCase):
         from unittest import mock  # noqa: PLC0415
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "vitalharmony-lane1").mkdir()  # no token file
-            env = {"LANE": "1", "GH_ACCT_HOME": tmp, "GH_CONFIG_DIR": str(Path(tmp) / "vitalharmony-lane1"),
+            env = {"HOME": tmp, "LANE": "1", "GH_ACCT_HOME": tmp, "GH_CONFIG_DIR": str(Path(tmp) / "vitalharmony-lane1"),
                    "PATH": os.environ.get("PATH", "")}
             ran = []
             with mock.patch.dict(os.environ, env, clear=True), \
@@ -405,7 +408,7 @@ class ProbeUnreadableTokenIsUnknown(unittest.TestCase):
             slot = Path(tmp) / "vitalharmony-projects"
             slot.mkdir()
             (slot / "token").write_bytes(b"\xff\xfe\x00bad")
-            env = {"GH_ACCT_HOME": tmp, "GH_TOKEN": "x", "PATH": os.environ.get("PATH", "")}
+            env = {"HOME": tmp, "GH_ACCT_HOME": tmp, "GH_TOKEN": "x", "PATH": os.environ.get("PATH", "")}
             ran = []
 
             def record(*a, **k):
