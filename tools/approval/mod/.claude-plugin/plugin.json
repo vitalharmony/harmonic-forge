@@ -1,0 +1,5 @@
+{
+  "name": "approval-guard",
+  "version": "0.1.0",
+  "description": "Records, while a person's prompt passes through, that a person sent it (harmonic-forge#2132)."
+}
