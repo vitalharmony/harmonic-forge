@@ -108,9 +108,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     import doctor_forge_checks as forge  # noqa: PLC0415 -- these need tomllib
     import doctor_repo_checks as repo  # noqa: PLC0415
-    # Every fact is about the install and the app repo, never about where doctor was started. git exports
-    # its variables to a hook or an alias, and the launcher ignores a caller's projects.toml.
-    for name in (*forge.manifest_git._GIT_ENV, "GIT_INDEX_FILE", "FORGE_PROJECTS_MANIFEST"):
+    # The caller's folder, git variables and projects.toml are not facts about the install. git exports its
+    # variables to a hook or an alias, and the launcher ignores a caller's projects.toml.
+    for name in (*forge.manifest_git._GIT_ENV, "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "FORGE_PROJECTS_MANIFEST"):
         os.environ.pop(name, None)
     ctx = forge.Context(args.repo)
     if ctx.root is not None:

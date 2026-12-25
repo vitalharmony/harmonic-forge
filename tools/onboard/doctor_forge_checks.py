@@ -91,8 +91,11 @@ class Context:
         top = fo._git(["rev-parse", "--show-toplevel"], self.repo)
         #: The app's MAIN checkout. `standing_in` is the checkout `--repo` names, when the caller is inside it.
         self.repo_root = Path(top.stdout.rstrip("\n")) if top.returncode == 0 and top.stdout.strip() else None
-        self.standing_in = (self.repo_root if self.repo_root and base.resolve().is_relative_to(self.repo_root)
-                            else None)
+        try:
+            inside = self.repo_root is not None and base.resolve().is_relative_to(self.repo_root)
+        except OSError:  # the caller's folder was deleted
+            inside = False
+        self.standing_in = self.repo_root if inside else None
         try:
             self.repo_root = self.repo_root and manifest_git.main_checkout(self.repo_root)
         except ManifestError:

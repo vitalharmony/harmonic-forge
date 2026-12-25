@@ -372,7 +372,16 @@ class WhereItStarts(DoctorCase):
     def test_from_a_git_hook_or_alias(self) -> None:
         inside = self.git("rev-parse", "--absolute-git-dir", cwd=self.lane2).strip()
         self.healthy(cwd=self.lane2, LANE="2", GIT_DIR=inside, GIT_WORK_TREE=str(self.lane2),
-                     GIT_INDEX_FILE=f"{inside}/index")
+                     GIT_INDEX_FILE=f"{inside}/index", GIT_OBJECT_DIRECTORY=str(self.app / ".git/objects"),
+                     GIT_ALTERNATE_OBJECT_DIRECTORIES=str(self.app / ".git/objects"))
+
+    def test_from_a_folder_that_was_deleted(self) -> None:
+        gone = self.tmp / "gone"
+        gone.mkdir()
+        proc = subprocess.run(["sh", "-c", 'rmdir "$PWD" && exec "$@"', "sh", sys.executable,
+                               str(self.code / "tools/onboard/doctor.py"), "--json", "--repo", str(self.app)],
+                              cwd=gone, env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual((proc.returncode, json.loads(proc.stdout or "{}").get("errors")), (0, []))
 
     def test_python3_is_the_one_the_app_folder_gets(self) -> None:
         early = self.stub("early", "python3", f'''case "$(pwd)" in
