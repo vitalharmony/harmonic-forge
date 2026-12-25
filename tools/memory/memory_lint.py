@@ -26,12 +26,14 @@ against a frozen fixture and the live store is reported on but never gated.
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import re
 import sys
 from datetime import date
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from store_path import MAX_INDEX_BYTES, resolve_store  # noqa: E402
 
 #: `MEMORY.md` is the index, not a memory; `README.md` documents the store.
 #: Neither carries memory frontmatter and neither is linked from the index, so
@@ -42,43 +44,7 @@ NON_MEMORY_FILES = frozenset({"MEMORY.md", "README.md"})
 #: `MEMORY.md` is loaded into every session's context, so its size is a real
 #: budget rather than a style preference.
 MAX_INDEX_LINES = 200
-MAX_INDEX_BYTES = 25_000
 WARN_FRACTION = 0.80
-
-
-# ---------------------------------------------------------------------------
-# Store resolution
-# ---------------------------------------------------------------------------
-
-def _settings_path() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "settings.json"
-
-
-def resolve_store(repo_root: Path | None = None) -> Path:
-    """`autoMemoryDirectory` if set and present, else the legacy repo-derived path.
-
-    Only the one key is read. The rest of `settings.json` is the operator's and
-    must never be printed — see the module's callers, which print the resolved
-    path and nothing else from this file.
-
-    Project-level settings files are deliberately NOT consulted. The harness
-    itself may merge them; if it ever does so for this key, this resolver will
-    disagree with the harness and that disagreement will be silent. It is
-    recorded here rather than guarded because no project-level file sets the key
-    today, and a guard against a hypothetical is a guard nobody can test.
-    """
-    try:
-        data = json.loads(_settings_path().read_text(encoding="utf-8"))
-        configured = data.get("autoMemoryDirectory")
-    except (FileNotFoundError, PermissionError, OSError, json.JSONDecodeError, ValueError):
-        configured = None
-    if configured:
-        candidate = Path(str(configured)).expanduser()
-        if candidate.is_dir():
-            return candidate
-    root = (repo_root or Path(__file__).resolve().parent.parent.parent)
-    encoded = str(root).replace("/", "-").replace("_", "-")
-    return Path.home() / ".claude" / "projects" / encoded / "memory"
 
 
 def memory_files(store: Path) -> list[Path]:

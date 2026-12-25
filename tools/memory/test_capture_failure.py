@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -199,7 +201,8 @@ class TestPerLaneDefaultPath(unittest.TestCase):
     def test_lane_3_default_is_not_the_memory_store(self):
         """The specific denial: a Lane 3 write there is refused by the guard,
         so a shared default would make the capture unusable from Lane 3 —
-        which is the lane most likely to observe a protocol failure."""
+        which is the lane most likely to observe a protocol failure. It holds
+        for the fallback folders too, so one record is never read twice."""
         self.assertNotEqual(m.default_log_path("3").parent, m.MEMORY_STORE)
 
     def test_an_explicit_path_overrides_the_default(self):
@@ -678,6 +681,112 @@ class TestSecretScan(_Quiet):
         self.assertFalse(self.log.exists())
 
 
+class TestWhereItWrites(unittest.TestCase):
+    """harmonic-forge#1570. The folders resolve at import, so each case runs the
+    recorder in its own process, with a scratch HOME and its own settings."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve() / "home"
+        self.home.mkdir()
+        self.projects = self.home / "code"
+        self.fallback = self.home / ".claude" / "state" / "failures"
+
+    def declare(self, text: str) -> None:
+        folder = self.home / ".config" / "harmonic-forge"
+        folder.mkdir(parents=True)
+        (folder / "instance.toml").write_text(text, encoding="utf-8")
+
+    def capture(self, lane: str, script: Path = Path(m.__file__)) -> subprocess.CompletedProcess:
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "LANE": lane}
+        return subprocess.run([sys.executable, str(script), *MINIMAL], env=env, text=True,
+                              capture_output=True, check=False)
+
+    def assert_written(self, lane: str, folder: Path) -> None:
+        done = self.capture(lane)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([p.parent for p in self.home.rglob(m.LOG_NAME)], [folder])
+        self.assertIn(str(folder / m.LOG_NAME), done.stdout + done.stderr)
+        (folder / m.LOG_NAME).unlink()
+
+    def test_declared_folders_that_exist_are_used(self):
+        self.declare(f'projects_root = "{self.projects}"\n')
+        for name in ("operator-memory", "testplan"):
+            (self.projects / name).mkdir(parents=True)
+        self.assert_written("1", self.projects / "operator-memory")
+        self.assert_written("3", self.projects / "testplan")
+
+    def test_no_settings_file_uses_the_state_folder(self):
+        self.assert_written("1", self.fallback)
+        self.assert_written("3", self.fallback / "lane3")
+
+    def test_a_missing_declared_folder_is_never_created(self):
+        self.projects.mkdir()
+        self.declare(f'projects_root = "{self.projects}"\n')
+        self.assert_written("1", self.fallback)
+        self.assert_written("3", self.fallback / "lane3")
+        self.assertEqual(list(self.projects.iterdir()), [])
+
+    def test_unusable_settings_use_the_state_folder(self):
+        self.declare("projects_root = [")
+        self.assert_written("1", self.fallback)
+
+    def test_the_fallback_is_refused_inside_a_forge_checkout(self):
+        (self.home / ".git").mkdir()
+        (self.home / "tools" / "memory").mkdir(parents=True)
+        (self.home / "tools" / "memory" / "capture_failure.py").touch()
+        done = self.capture("1")
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertEqual(list(self.home.rglob(m.LOG_NAME)), [])
+
+
+class TestCoreWithoutTheLearningPieces(TestWhereItWrites):
+    """harmonic-forge#1570 AC2: a copy without them still refuses and records."""
+
+    LEARNING = ("tools/memory/memory_lint.py", "tools/memory/memory_triage.py",
+                "tools/memory/fold_due.py", "tools/hooks/gate_feedback_memory_write.py",
+                "tools/hooks/memory_fold_notice.py")
+
+    def setUp(self) -> None:
+        super().setUp()
+        root = Path(m.__file__).resolve().parents[2]
+        self.copy = self.home.parent / "copy"
+        shutil.copytree(root / "tools", self.copy / "tools",
+                        ignore=shutil.ignore_patterns("__pycache__", "testdata", "test_*"))
+        for name in self.LEARNING:
+            (self.copy / name).unlink()
+
+    def capture(self, lane: str, script: Path | None = None) -> subprocess.CompletedProcess:
+        return super().capture(lane, self.copy / "tools" / "memory" / "capture_failure.py")
+
+    def test_a_precheck_refusal_is_unchanged(self):
+        call = "python3 tools/gh/kill_check.py run --repo OWNER/REPO --issue 1 --checks c.json"
+        answers = []
+        for tools in (Path(m.__file__).resolve().parents[1], self.copy / "tools"):
+            done = subprocess.run(
+                [sys.executable, str(tools / "precheck" / "gate.py"), "check", "--", call],
+                env={"PATH": os.environ["PATH"], "HOME": str(self.home)}, cwd=self.home, text=True,
+                capture_output=True, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            answers.append(json.loads(done.stdout))
+        self.assertEqual(answers[0]["decision"], "refused")
+        self.assertEqual({k: v for k, v in answers[0].items() if k != "fingerprint"},
+                         {k: v for k, v in answers[1].items() if k != "fingerprint"})
+
+    def test_every_core_reader_of_the_recorder_still_loads(self):
+        for name in ("memory/failure_store", "memory/context_budget", "precheck/gate",
+                     "precheck/never_refuse_posts", "precheck/never_refuse_sample",
+                     "precheck/replay_harness"):
+            with self.subTest(name):
+                folder, module = name.split("/")
+                done = subprocess.run(
+                    [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(self.copy / 'tools' / folder)!r}); import {module}"],
+                    env={"PATH": os.environ["PATH"], "HOME": str(self.home)}, text=True,
+                    capture_output=True, check=False)
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+
 class TestForgeHoldsNoData(_Quiet):
     """AC6: a target inside a harmonic-forge checkout or worktree refuses."""
 
@@ -696,7 +805,7 @@ class TestForgeHoldsNoData(_Quiet):
         with redirect_stderr(err):
             self.assertEqual(m.main([*self.base(), "--path", str(target)]), 2)
         self.assertFalse(target.exists())
-        self.assertIn("harmonic-forge", err.getvalue())
+        self.assertIn("inside a forge checkout", err.getvalue())
 
     def test_path_inside_a_forge_checkout_refuses(self):
         forge = self.fake_forge("forge")

@@ -161,7 +161,7 @@ class Replay(Harness):
         code, _out, err = self.run_score(layers)
         self.assertEqual(code, 2)
         self.assertFalse(self.db.exists())
-        self.assertIn("inside a harmonic-forge checkout", err)
+        self.assertIn("inside a forge checkout", err)
 
 
 # --------------------------------------------------------------------------

@@ -117,11 +117,16 @@ store that is rebuilt, never migrated.
 
 | what | where |
 |---|---|
-| the memory log | `~/Harmonic_Projects/operator-memory/protocol-failures.jsonl` |
-| Lane 3's log | `~/Harmonic_Projects/testplan/protocol-failures.jsonl` |
-| overlays (relabels) | `~/Harmonic_Projects/operator-memory/failure-overlays/*.jsonl` |
-| the store | `~/Harmonic_Projects/operator-memory/failure-store.sqlite` |
+| the memory log | `<projects root>/operator-memory/protocol-failures.jsonl` |
+| Lane 3's log | `<projects root>/testplan/protocol-failures.jsonl` |
+| overlays (relabels) | `<projects root>/operator-memory/failure-overlays/*.jsonl` |
+| the store | `<projects root>/operator-memory/failure-store.sqlite` |
 | the schema | `tools/memory/failure_store.sql` (this repo) |
+
+`<projects root>` is `projects_root` in the per-user `instance.toml`. When it is
+not declared, or the folder is not there, the log goes to
+`~/.claude/state/failures/` instead (Lane 3: its `lane3/` subfolder), with the
+overlays and the store beside it.
 
 Schema: `meta` (the build's fingerprint and counts), `failures` (one row per
 log line, keyed `(log, line)` with `line` the 0-based index), `overlays`, and

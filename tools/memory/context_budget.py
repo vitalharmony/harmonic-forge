@@ -44,7 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from memory_lint import MAX_INDEX_BYTES, resolve_store  # noqa: E402
+from store_path import MAX_INDEX_BYTES, resolve_store  # noqa: E402
 
 #: The default ceiling, in bytes, for the whole always-loaded surface.
 #: Proposed at 60 KB against a measured 77.4 KB: a budget set above what is

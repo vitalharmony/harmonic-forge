@@ -24,8 +24,8 @@ Overlay files apply in name order and rows in file order; the last match wins.
 A row with an empty `key_v1` re-keys nothing and is counted as skipped; an
 absent, null or false `key_v1` is malformed.
 
-The database, the logs and the overlays live in
-~/Harmonic_Projects/operator-memory/. A `--db` inside a harmonic-forge
+The database, the overlays and the logs live where `capture_failure.py` writes:
+the memory store, or forge's state folder when there is none. A `--db` inside a harmonic-forge
 checkout or worktree is refused: harmonic-forge is public and failure data
 never enters it, and so is a `--db` that is a log or overlay path or lacks a
 database suffix (`.sqlite`, `.sqlite3`, `.db`). Exit codes: 0 found or built,

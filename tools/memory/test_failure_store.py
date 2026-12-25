@@ -442,7 +442,7 @@ class ForgeHoldsNoData(Store):
             code = fs.main(["--db", str(db), "--memory-log", str(self.memory), "--testplan-log",
                             str(self.testplan), "--overlays", str(self.overlays), *command])
         self.assertEqual(code, 2)
-        self.assertIn("harmonic-forge", err.getvalue())
+        self.assertIn("inside a forge checkout", err.getvalue())
         self.assertFalse(db.exists())
         self.assertEqual(list(db.parent.glob(db.name + "*")) if db.parent.is_dir() else [], [])
 
