@@ -31,12 +31,12 @@ nothing: the guards still decide at the merge.
 
 Run with no arguments and a payload on stdin, it is the PostToolUse entry in
 the lane hook set, whose stored command form takes no arguments. In a Lane 1
-session it then reports on the PR a `gh pr create` just opened, so a missing
-receipt shows before the CI wait. It never fails the call that triggered it.
+session it then reports on each PR whose link a `gh pr create` command printed,
+so a missing receipt shows before the CI wait. It never fails the call that triggered it.
 
 ## Exit codes
 
-0 — nothing will halt this batch.
+0 — nothing checked is unmet. An `unknown` row still needs a look.
 1 — at least one precondition is unmet, or not met yet (CI running); the report
     says which and how to fix it.
 2 — the run could not happen (no keys, unreadable state, `gh` unavailable).
@@ -123,10 +123,8 @@ def check_preclose(key: str) -> Finding:
 
     Mirrors that hook's own condition — labelled `tooling-exception` and NOT
     labelled `preclose-inspected` — rather than reimplementing its judgement.
-    It checks label presence only, not whether a lane actually reviewed
-    anything, and this deliberately reproduces that same shallowness: a
-    preflight that were stricter than the guard would report halts that will
-    not happen.
+    Label presence only. The receipt needs a PR to be checked against, so
+    `check_merge_guards` asks about it (harmonic-forge#2134).
     """
     target = resolve_repo(key)
     if target is None:
@@ -155,83 +153,14 @@ def check_preclose(key: str) -> Finding:
             f"the close WILL halt. Run preclose-inspection, then: gh issue "
             f"edit {number} --repo {repo} --add-label {PRECLOSE_SATISFIED_LABEL}")
 
-    # harmonic-forge#778 AC4. The label alone says a review happened once,
-    # not which diff -- new commits can land on the merging PR after the
-    # label was added (harmonic-forge#774's exact failure mode). Mirroring
-    # block_missing_preclose_inspection.py's own AC3 SHA-binding check here
-    # means a BATCH halts on this ONCE, up front, rather than N times
-    # mid-run when the merge-time hook denies each stale item in turn --
-    # exactly the "N halts" problem this preflight module exists to prevent
-    # (see the module's own docstring).
-    stale = _stale_preclose_receipt(repo, number)
-    if stale is not None:
-        return Finding(key, "preclose-inspection", UNMET, stale)
-    return Finding(key, "preclose-inspection", OK,
-                   f"{PRECLOSE_SATISFIED_LABEL} present, receipt matches current head")
+    return Finding(key, "preclose-inspection", NOTE,
+                   f"{PRECLOSE_SATISFIED_LABEL} present; the review receipt is checked "
+                   f"only against one open PR")
 
 
 #: Same branch-naming convention `block_missing_preclose_inspection.py`'s
 #: `issues_closed_by_pr` already relies on -- `feat/1476-...`, `fix/1429-...`.
 _BRANCH_ISSUE = re.compile(r"^[a-z]+/(\d+)[-/]")
-
-
-def _stale_preclose_receipt(repo: str, issue: str) -> str | None:
-    """`None` when this issue's merging PR (if any) has a completed
-    receipt naming its current head, or when no open PR is found for it at
-    all (fails open, same as the rest of this module -- an issue with no
-    open PR yet has nothing to be stale about). A message otherwise.
-
-    Preclose finding: when TWO open PRs both match this issue's branch
-    prefix (an abandoned duplicate alongside the real one -- branch
-    hygiene discipline discourages this but nothing here enforces it),
-    this picks whichever `gh pr list` returns first, which need not be the
-    PR a subsequent `gh pr merge <N>` will actually target. This module's
-    own docstring already scopes this: "It reports. It does not satisfy."
-    The real merge-time gate (`block_missing_preclose_inspection.py`)
-    re-resolves per the ACTUAL PR number in the merge command and is what
-    is authoritative -- a preflight miss here means one extra mid-run halt
-    in the rare duplicate-branch case, never a wrongly-authorized merge.
-    """
-    raw = _gh("pr", "list", "--repo", repo, "--state", "open",
-             "--json", "number,headRefName,headRefOid", repo=repo)
-    if raw is None:
-        return None  # fail open: cannot resolve, don't report a false halt
-    try:
-        prs = json.loads(raw)
-    except ValueError:
-        return None
-    pr_number = head_sha = None
-    for pr in prs:
-        match = _BRANCH_ISSUE.match(pr.get("headRefName") or "")
-        if match and match.group(1) == str(issue):
-            pr_number, head_sha = pr.get("number"), pr.get("headRefOid")
-            break
-    if not pr_number or not head_sha:
-        return None
-    # harmonic-forge#834: ask the merge hook itself, so the preflight's answer
-    # is the merge's answer (change-identity acceptance, last completed pass,
-    # and the at-the-cap message that never says "run another pass").
-    # harmonic-forge#1077: the hook's acceptance fails closed on every error,
-    # so an error here is a halt too -- an exception must never read as
-    # "the merge will go through" when the hook would deny it.
-    merge_hook = _merge_hook
-    why_out: list = []
-    try:
-        if merge_hook is None:
-            import block_missing_preclose_inspection as merge_hook  # noqa: PLC0415
-        if merge_hook._preclose_receipt_ok(repo, str(issue), head_sha, str(pr_number),
-                                           why_out=why_out):
-            return None
-    except Exception:
-        pass
-    try:
-        # harmonic-forge#1757 pass-2 PATCH: reuse this decision's reason.
-        message = merge_hook._stale_receipt_message(repo, str(issue), str(pr_number), head_sha,
-                                                    why_out)
-    except Exception:
-        message = (f"No completed pre-close receipt could be confirmed to cover PR "
-                   f"#{pr_number}'s head {str(head_sha)[:12]} (harmonic-forge#1077).")
-    return f"{PRECLOSE_SATISFIED_LABEL} present, but the merge WILL halt. {message}"
 
 
 def check_authorization(key: str) -> Finding:
@@ -252,7 +181,8 @@ def check_authorization(key: str) -> Finding:
         return Finding(key, "batch authorization", UNKNOWN,
                        "could not read the authorization state")
     if key.upper() in live:
-        return Finding(key, "batch authorization", OK, "live")
+        return Finding(key, "batch authorization", OK,
+                       "grant live; whether it covers a given merge is not checked")
     return Finding(key, "batch authorization", UNMET,
                    f"no live authorization — every merge and close for {key} "
                    f"will prompt. Send a chat message containing `BATCH {key}`")
@@ -264,21 +194,36 @@ CI_SECONDS = 20
 REPORT_SECONDS = 50
 RERUN = f"python3 {Path(__file__).resolve()} --key "
 NOT_CHECKED = ("Not checked here: the route guard, a Lane 3 PASS, the operator's `close`, "
-               "and the consent ticket.")
+               "a free merge slot on the BATCH grant, and the consent ticket.")
+#: A list this long may be cut short, so it proves nothing about what it lacks.
+PR_LIMIT = 200
 
 
 def _open_prs(repo: str, issue: str) -> list[str] | None:
-    """The open PRs for `issue`, by branch name or by the title's
-    `(<repo>#<issue>)` suffix, as the merge guard reads them. None: unreadable."""
-    raw = _gh("pr", "list", "--repo", repo, "--state", "open", "--limit", "200",
+    """The open PRs for `issue`: named by the branch or title suffix the merge
+    guard accepts, or tied to this issue alone by BATCH's looser patterns, which
+    the guard then refuses by name. None: unreadable, or possibly cut short."""
+    raw = _gh("pr", "list", "--repo", repo, "--state", "open", "--limit", str(PR_LIMIT),
               "--json", "number,title,headRefName", repo=repo)
     try:
         prs = json.loads(raw or "")
+        if len(prs) >= PR_LIMIT:
+            return None
+        import batch_auth  # noqa: PLC0415
         suffix = f"({repo.split('/')[-1]}#{issue})".lower()
-        return [str(pr["number"]) for pr in prs
-                if ((m := _BRANCH_ISSUE.match(pr.get("headRefName") or "")) and m.group(1) == issue)
-                or (pr.get("title") or "").strip().lower().endswith(suffix)]
-    except (ValueError, KeyError, TypeError, AttributeError):
+        named = []
+        for pr in prs:
+            number, branch, title = str(pr["number"]), pr.get("headRefName") or "", pr.get("title") or ""
+            keys = {batch_auth._carrier_key(prefix, n, repo)
+                    for prefix, n in batch_auth._BRANCH_ISSUE.findall(branch)
+                    + batch_auth._TITLE_ISSUE.findall(title)}
+            keys -= {None, batch_auth.issue_key(repo, number)}
+            if ((m := _BRANCH_ISSUE.match(branch)) and m.group(1) == issue) \
+                    or title.strip().lower().endswith(suffix) \
+                    or keys == {batch_auth.issue_key(repo, issue)}:
+                named.append(number)
+        return named
+    except Exception:  # noqa: BLE001 - unreadable is never "none"
         return None
 
 
@@ -295,13 +240,14 @@ def check_merge_guards(name: str, repo: str, pr: str, head: str) -> tuple[list[F
     found: list[Finding] = []
     issues: list[str] = []
 
-    def ask(guard: str, question) -> None:
+    def ask(guard: str, question) -> bool:
         try:
             refusal = question()
         except Exception as exc:  # noqa: BLE001 - unreadable is never clear
             found.append(Finding(name, guard, UNKNOWN, f"could not be checked ({exc})"))
-            return
+            return False
         found.append(Finding(name, guard, UNMET if refusal else OK, refusal or "allows the merge"))
+        return not refusal
 
     def preclose() -> str | None:
         gated = _merge_hook.merge_issues(repo, pr)
@@ -325,12 +271,14 @@ def check_merge_guards(name: str, repo: str, pr: str, head: str) -> tuple[list[F
 
     import close_gate  # noqa: PLC0415
     with close_gate.strict(None):
-        ask("preclose guard", preclose)
-        for issue in issues:
-            # The guard stops at a missing label, which would hide a missing receipt.
+        # A guard that allows the merge has read the receipt. One that refuses stops
+        # at a missing label, which would hide a missing receipt.
+        for issue in [] if ask("preclose guard", preclose) else issues:
             try:
                 labels = _merge_hook.labels_for(repo, issue) or set()
-            except Exception:  # noqa: BLE001 - the row above already says unknown
+            except Exception as exc:  # noqa: BLE001
+                found.append(Finding(name, "review receipt", UNKNOWN,
+                                     f"could not read #{issue}'s labels ({exc})"))
                 continue
             if PRECLOSE_LABEL in labels and PRECLOSE_SATISFIED_LABEL not in labels:
                 ask("review receipt", lambda issue=issue: receipt(issue))
@@ -391,11 +339,14 @@ def check_key(key: str) -> tuple[list[Finding], str | None]:
             found.append(Finding(key, "pull request", UNKNOWN,
                                  f"{len(prs)} open PRs name this issue: {', '.join('#' + p for p in prs)}"))
         elif target:
-            found.append(Finding(key, "pull request", NOTE, "no open PR yet"))
+            found.append(Finding(key, "pull request", NOTE,
+                                 "no open PR names this issue in its branch or title"))
         return found, None
     if authorization.status == UNMET:
         authorization = Finding(key, "batch authorization", NOTE,
                                 "no live BATCH: the merge needs the operator's `close` or their approval")
+    elif authorization.status == OK:
+        authorization.status = NOTE
     found, line, _issues = check_pr(key, target[0], prs[0])
     return [authorization, *found], line
 
@@ -405,42 +356,47 @@ def _merge_lines(lines: list[str]) -> list[str]:
             NOT_CHECKED] if lines else []
 
 
-def _created_prs(payload: dict) -> list[tuple[str, str]]:
-    """`[(repo, pr)]` for each PR this Bash call opened: a `gh pr create`
-    segment says one was asked for, and gh's printed URL says which."""
+def _printed_prs(raw: str) -> list[tuple[str, str]]:
+    """`[(repo, pr)]` to report on after a Bash call: in Lane 1, every PR link
+    printed by a command that ran `gh pr create`. Comment links do not count."""
+    if os.environ.get("LANE") != "1":
+        return []
     from record_tasklist_post import _PR_URL, _output  # noqa: PLC0415
     from shell_parse import command_segments, strip_invocation_prefix  # noqa: PLC0415
-    command = (payload.get("tool_input") or {}).get("command") or ""
-    asked = 0
-    for segment in command_segments(command):
-        tokens = strip_invocation_prefix(segment)
-        asked += bool(tokens and Path(tokens[0]).name == "gh" and tokens[1:3] == ["pr", "create"])
-    return list(dict.fromkeys(_PR_URL.findall(_output(payload))))[-asked:] if asked else []
-
-
-def after_bash(raw: str) -> str | None:
-    """The report for the PR this Bash call opened, or None when there is none."""
-    if os.environ.get("LANE") != "1":
-        return None
     payload = json.loads(raw)
-    if not isinstance(payload, dict) or payload.get("tool_name") not in (None, "Bash"):
-        return None
+    for segment in command_segments(payload["tool_input"]["command"]):
+        tokens = strip_invocation_prefix(segment)
+        if tokens and Path(tokens[0]).name == "gh" and tokens[1:3] == ["pr", "create"]:
+            return list(dict.fromkeys(re.findall(_PR_URL.pattern + r"(?![\d/#])", _output(payload))))
+    return []
+
+
+def _pr_report(prs: list[tuple[str, str]]) -> str:
+    from batch_auth import issue_key  # noqa: PLC0415
     out: list[str] = []
-    for repo, pr in _created_prs(payload):
-        from batch_auth import issue_key  # noqa: PLC0415
+    for repo, pr in prs:
         found, line, issues = check_pr(f"PR {pr}", repo, pr)
         key = (issue_key(repo, issues[0]) if issues else None) or "<KEY>"
-        out += [f"merge report — {repo} PR #{pr}, just opened (harmonic-forge#2134)", "",
+        out += [f"merge report — {repo} PR #{pr} (harmonic-forge#2134)", "",
                 *(f.line() for f in found), *_merge_lines([line] if line else []), "",
                 f"Fix the UNMET rows now, before the CI wait. After CI, run: {RERUN}{key}"]
-    return "\n".join(out) or None
+    return "\n".join(out)
 
 
 def _after_bash_main() -> int:
     """The no-argument entry. A payload on stdin: always 0, and at most one line
     of JSON, because the triggering call already ran. An empty stdin: `main`'s
     own no-keys answer."""
-    from hook_watchdog import Watchdog  # noqa: PLC0415
+    raw = sys.stdin.read()
+    if not raw.strip():
+        return main([])
+    try:
+        from hook_watchdog import Watchdog  # noqa: PLC0415
+        prs = _printed_prs(raw)
+    except Exception:  # noqa: BLE001 - no PR was found, so no report is owed
+        return 0
+    if not prs:
+        return 0
 
     def show(text: str) -> None:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
@@ -448,14 +404,10 @@ def _after_bash_main() -> int:
     unfinished = f"the merge report did not finish; run it yourself: {RERUN}<KEY>"
     watchdog = Watchdog(REPORT_SECONDS, lambda: show(unfinished)).start()
     try:
-        raw = sys.stdin.read()
-        if not raw.strip():
-            watchdog.cancel()
-            return main([])
-        text = after_bash(raw)
+        text = _pr_report(prs)
     except Exception:  # noqa: BLE001 - never fails the call, never silent
         text = unfinished
-    watchdog.emit(lambda: show(text) if text else None)
+    watchdog.emit(lambda: show(text))
     return 0
 
 
@@ -496,7 +448,7 @@ def report(keys: list[str]) -> tuple[str, int]:
         lines += ["", "No known blocker, but some checks could not run — treat "
                       "this as unverified rather than clear."]
     else:
-        lines += ["", "Nothing known will halt this batch."]
+        lines += ["", "Nothing checked above is unmet."]
     return "\n".join(lines), (1 if unmet or not_yet else 0)
 
 

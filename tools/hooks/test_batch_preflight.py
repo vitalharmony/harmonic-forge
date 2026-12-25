@@ -71,13 +71,10 @@ class PrecloseCheckTests(unittest.TestCase):
         self.assertIn("WILL halt", f.detail)
         self.assertIn("--add-label preclose-inspected", f.detail)
 
-    def test_armed_and_satisfied_is_ok(self) -> None:
-        """harmonic-forge#778 AC4: the label alone isn't the whole check any
-        more, so this isolates the label-only path with `_stale_preclose_
-        receipt` mocked fresh -- the staleness half gets its own tests below."""
-        with mock.patch.object(bp, "_stale_preclose_receipt", return_value=None):
-            f = self._check(issue(["tooling-exception", "preclose-inspected"]))
-        self.assertEqual(f.status, bp.OK)
+    def test_the_label_alone_claims_nothing_about_the_receipt(self) -> None:
+        f = self._check(issue(["tooling-exception", "preclose-inspected"]))
+        self.assertEqual(f.status, bp.NOTE)
+        self.assertIn("only against one open PR", f.detail)
 
     def test_not_armed_is_ok(self) -> None:
         """No `tooling-exception` label means the guard never arms."""
@@ -109,66 +106,6 @@ class PrecloseCheckTests(unittest.TestCase):
             encoding="utf-8")
         self.assertIn("preclose-inspected", source)
         self.assertIn("tooling-exception", source)
-
-
-class StalePrecloseReceiptTests(unittest.TestCase):
-    """harmonic-forge#778 AC4. `_gh` is mocked per-argv here (a `side_effect`
-    dispatching on the command tail) rather than globally, because this
-    function makes a SECOND `gh` call (`pr list`) beyond the label read the
-    rest of this file's tests mock as a single string."""
-
-    def _pr_list(self, prs: list[dict]) -> str:
-        return json.dumps(prs)
-
-    def _check(self, prs_json: str | None, receipt: dict | None) -> str | None:
-        with mock.patch.object(bp, "_gh", return_value=prs_json), \
-             mock.patch("sys.path"), \
-             mock.patch.dict(
-                 sys.modules, {"preclose_check": mock.MagicMock(
-                     find_receipt=mock.Mock(return_value=receipt))}):
-            return bp._stale_preclose_receipt("vitalharmony/hrse", "1476")
-
-    def test_no_open_pr_for_the_issue_is_not_stale(self) -> None:
-        """Nothing merging yet -- nothing to be stale about."""
-        result = self._check(self._pr_list([]), receipt=None)
-        self.assertIsNone(result)
-
-    def test_matching_receipt_is_not_stale(self) -> None:
-        prs = [{"number": 1486, "headRefName": "fix/1476-x", "headRefOid": "deadbeef"}]
-        receipt = {"status": "complete", "reviewed_sha": "deadbeef"}
-        self.assertIsNone(self._check(self._pr_list(prs), receipt))
-
-    def test_missing_receipt_is_stale(self) -> None:
-        prs = [{"number": 1486, "headRefName": "fix/1476-x", "headRefOid": "deadbeef"}]
-        result = self._check(self._pr_list(prs), receipt=None)
-        self.assertIsNotNone(result)
-        self.assertIn("1486", result)
-        self.assertIn("deadbeef"[:12], result)
-
-    def test_receipt_for_an_older_sha_is_stale(self) -> None:
-        prs = [{"number": 1486, "headRefName": "fix/1476-x", "headRefOid": "newsha123"}]
-        receipt = {"status": "complete", "reviewed_sha": "oldsha456"}
-        result = self._check(self._pr_list(prs), receipt)
-        self.assertIsNotNone(result)
-
-    def test_unrelated_open_pr_is_ignored(self) -> None:
-        """A PR for a DIFFERENT issue must not be matched by branch name."""
-        prs = [{"number": 999, "headRefName": "fix/2000-other", "headRefOid": "x"}]
-        self.assertIsNone(self._check(self._pr_list(prs), receipt=None))
-
-    def test_unreadable_pr_list_fails_open(self) -> None:
-        self.assertIsNone(self._check(None, receipt=None))
-
-    def test_check_preclose_reports_stale_as_unmet(self) -> None:
-        with mock.patch.object(bp, "_stale_preclose_receipt",
-                              return_value="stale message naming PR #1486"):
-            f = self._run_check_preclose(issue(["tooling-exception", "preclose-inspected"]))
-        self.assertEqual(f.status, bp.UNMET)
-        self.assertIn("1486", f.detail)
-
-    def _run_check_preclose(self, payload: str) -> bp.Finding:
-        with mock.patch.object(bp, "_gh", return_value=payload):
-            return bp.check_preclose("H1476")
 
 
 class AuthorizationCheckTests(unittest.TestCase):
@@ -203,7 +140,7 @@ class ReportTests(unittest.TestCase):
         text, code = self._report(bp.Finding("F509", "preclose", bp.OK, "fine"),
                                   ["F509"])
         self.assertEqual(code, 0)
-        self.assertIn("Nothing known will halt", text)
+        self.assertIn("Nothing checked above is unmet", text)
 
     def test_an_unmet_row_exits_one(self) -> None:
         text, code = self._report(
@@ -345,6 +282,15 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual((rows["preclose guard"], rows["review receipt"]), (bp.UNMET, bp.UNMET))
         self.assertIsNone(line)
 
+    def test_a_failed_label_read_is_an_unknown_receipt(self) -> None:
+        """The guard refused for the label; the second read then fails."""
+        self.labels = {"tooling-exception"}
+        reads = mock.Mock(side_effect=[self.labels, RuntimeError("HTTP 502")])
+        with mock.patch.object(self.guard, "labels_for", reads):
+            rows, line = self.rows()
+        self.assertEqual((rows["preclose guard"], rows["review receipt"]), (bp.UNMET, bp.UNKNOWN))
+        self.assertIsNone(line)
+
     def test_an_ordinary_issue_is_not_asked_for_a_receipt(self) -> None:
         self.labels = {"bug"}
         self.assertNotIn("review receipt", self.rows()[0])
@@ -418,6 +364,15 @@ class PullRequestTests(unittest.TestCase):
         self.assertIn(bp.NOT_CHECKED, text)
         self.assertNotIn("WILL halt", text)
 
+    def test_neither_batch_state_reads_as_covering_the_merge(self) -> None:
+        for live, says in (((), "no live BATCH"), (("F2134",), "is not checked")):
+            with self.subTest(live):
+                text, _code = self.report(["77"], live)
+                row = next(l for l in text.splitlines() if "batch authorization" in l)
+                self.assertTrue(row.startswith("[ note ]") and says in row, row)
+                self.assertIn("a free merge slot on the BATCH grant", text)
+                self.assertNotIn("Nothing known will halt", text)
+
     def test_the_report_has_no_line_and_exits_one_while_ci_runs(self) -> None:
         self.ci = ("pending", "x", HEAD)
         text, code = self.report(["77"])
@@ -457,9 +412,31 @@ class OpenPrTests(unittest.TestCase):
         with mock.patch.object(bp, "_gh", return_value=json.dumps(prs)):
             self.assertEqual(bp._open_prs(FORGE, "2134"), ["1", "2"])
 
-    def test_an_unreadable_list_is_none(self) -> None:
+    def listed(self, *prs: tuple[int, str, str]) -> list[str] | None:
+        rows = [{"number": n, "headRefName": b, "title": t} for n, b, t in prs]
+        with mock.patch.object(bp, "_gh", return_value=json.dumps(rows)):
+            return bp._open_prs(FORGE, "2134")
+
+    def test_a_name_the_guard_refuses_is_still_found(self) -> None:
+        self.assertEqual(self.listed((4, "l1/f2134-x", "t (harmonic-forge#2134 AC1)")), ["4"])
+
+    def test_a_pr_that_also_names_another_issue_is_not_claimed(self) -> None:
+        self.assertEqual(self.listed((5, "l1/f2134-x", "t (harmonic-forge#99)"),
+                                     (6, "l1/h2134-x", "t"), (7, "odd", "after #2134")), [])
+
+    def test_an_unreadable_or_full_list_is_none(self) -> None:
         with mock.patch.object(bp, "_gh", return_value=None):
             self.assertIsNone(bp._open_prs(FORGE, "2134"))
+        self.assertIsNone(self.listed(*((n, "odd", "t") for n in range(bp.PR_LIMIT))))
+
+    def test_an_unreadable_list_has_no_row_that_vouches_for_the_receipt(self) -> None:
+        both = issue(["tooling-exception", "preclose-inspected"])
+        with mock.patch.object(bp, "_gh", lambda *a, **k: both if a[0] == "issue" else None), \
+                mock.patch("batch_context.live_batch_keys", return_value=[]):
+            found, line = bp.check_key("F2134")
+        self.assertEqual({f.guard: f.status for f in found}["pull request"], bp.UNKNOWN)
+        self.assertNotIn(bp.OK, [f.status for f in found])
+        self.assertIsNone(line)
 
 
 class AfterBashTests(unittest.TestCase):
@@ -496,9 +473,18 @@ class AfterBashTests(unittest.TestCase):
 
     def test_other_commands_and_a_failed_create_see_nothing(self) -> None:
         for command, stdout in (("gh pr view 3095", self.URL), (self.CREATE, "a pull request failed"),
-                                ("echo gh pr create", self.URL)):
+                                ("echo gh pr create", self.URL),
+                                ('n="$(grep -c "don\'t" README.md)"; echo "$n"', "0")):
             with self.subTest(command):
                 self.assertEqual(self.run_hook(command, stdout)[0], "")
+
+    def test_every_printed_pr_is_reported_and_a_comment_link_is_not(self) -> None:
+        other = "https://github.com/vitalharmony/hrse/pull/2100"
+        for extra, prs in ((f"{other}#issuecomment-1\n", ["3095"]), (f"{other}\n", ["3095", "2100"])):
+            with self.subTest(extra):
+                out, check = self.run_hook(self.CREATE + " && gh pr edit 2100", self.URL + extra)
+                self.assertEqual([c.args[2] for c in check.call_args_list], prs)
+                self.assertNotIn("just opened", out)
 
     def test_a_failure_says_so_and_still_exits_zero(self) -> None:
         out, _ = self.run_hook(check=mock.Mock(side_effect=RuntimeError("boom")))
@@ -507,17 +493,19 @@ class AfterBashTests(unittest.TestCase):
     def test_the_stored_command_form_reaches_the_hook_and_no_payload_is_a_usage_error(self) -> None:
         script = [sys.executable, str(HERE / "batch_preflight.py")]
         env = {**bp.os.environ, "LANE": "1"}
-        for payload, code, text in (("not json", 0, "did not finish"), ("", 2, "no keys")):
+        for payload, code, text in (("not json", 0, ""), ("", 2, "no keys")):
             with self.subTest(payload):
                 done = subprocess.run(script, input=payload, capture_output=True, text=True,
                                       timeout=30, env=env)
                 self.assertEqual(done.returncode, code)
                 self.assertIn(text, done.stdout + done.stderr)
+                self.assertEqual(done.stdout, "")
 
     def test_a_slow_read_ends_with_the_same_message(self) -> None:
         """A real process: the watchdog ends it with os._exit."""
         code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import batch_preflight as bp\n"
-                "bp.REPORT_SECONDS = 0.2; bp.after_bash = lambda raw: time.sleep(5)\n"
+                "bp.REPORT_SECONDS = 0.2; bp._printed_prs = lambda raw: [('r', '1')]\n"
+                "bp._pr_report = lambda prs: time.sleep(5)\n"
                 "sys.exit(bp._after_bash_main())")
         done = subprocess.run([sys.executable, "-c", code, str(HERE)], input="{}",
                               capture_output=True, text=True, timeout=30)
