@@ -8,7 +8,7 @@ process; they inherit this one and override only where they genuinely differ.
 
 > *The platform IS the product.*
 
-**Status:** v0.3.0, the first tagged release ([notes](release-notes/v0.3.0.md),
+**Status:** v0.4.0 ([notes](release-notes/v0.4.0.md),
 [roadmap](docs/ROADMAP.md)). The protocol is in daily production use across two
 active projects; distribution tooling and per-project rollout are still landing.
 **License:** [MIT](LICENSE) · **Public by design** — see [Why this repo is public](#why-this-repo-is-public).
@@ -284,7 +284,7 @@ The lines the operator types to steer a lane. This table only indexes them: each
 | `NOW` | Interrupt the work in flight | [`NOW`](rules/lane-shorthand.md#now--interrupt) |
 | `BATCH` + issue keys | Pre-authorize merges for the named issues | [`BATCH`](rules/lane-shorthand.md#batch--pre-authorize-a-multi-issue-merge-pass) |
 | `IMC` + issue keys, on a `BATCH` line | Waive the Tooling Exception review for the named issues | [`IMC`](rules/lane-shorthand.md#imc--per-issue-waiver-of-the-tooling-exception-review) |
-| `FORCE` + issue key (plain, reforge, cluster, route) | Override a preclose refusal | [`FORCE`](rules/lane-shorthand.md#force--the-operators-preclose-override) |
+| `FORCE` + issue key + optional mode | Override one named gate refusal | [`FORCE`](rules/lane-shorthand.md#force--the-operators-preclose-override) |
 | `PARK` + issue key | Let an open issue leave a lane's task list | [`PARK`](rules/lane-shorthand.md#park--the-operator-lets-an-open-issue-leave-a-lanes-task-list) |
 | `RESUME` [+ repo letter] | Restart a session after `/clear`: queue, belt, loop, orphan report | [`RESUME`](rules/lane-shorthand.md#resume--the-operator-restarts-a-session-after-clear) |
 | `SCAN` + repo letter + scope | Allow one bounded GitHub scan | [`SCAN`](rules/lane-shorthand.md#scan--the-operator-allows-one-bounded-gh-scan) |
