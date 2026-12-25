@@ -83,6 +83,7 @@ def handle(payload: dict, lane: str | None, now: float | None = None) -> str | N
 
 def main() -> int:
     if _belt_off():
+        sys.stdin.read()  # the caller is still writing it (harmonic-forge#2158)
         return 0
     try:
         payload = json.load(sys.stdin)

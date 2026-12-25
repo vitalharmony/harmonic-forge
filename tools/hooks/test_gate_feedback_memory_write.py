@@ -31,6 +31,13 @@ def memory(rule_check: str | None, *, mtype: str = "feedback", body: str = "A le
     return "\n".join(lines + ["---", body])
 
 
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class Decide(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -355,7 +362,6 @@ class ObeysTheDeclaredSide(unittest.TestCase):
                 env={**os.environ, "CLAUDE_CONFIG_DIR": tmp}, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         return '"deny"' in result.stdout
-
 
 
 if __name__ == "__main__":

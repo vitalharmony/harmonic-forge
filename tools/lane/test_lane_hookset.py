@@ -1011,6 +1011,20 @@ class Overlay(_Tmp):
                 self.assertEqual(data["lane_only"], [n for n in whole["lane_only"] if n in core | names])
                 self.assertNotIn("learning", data)
 
+    def test_a_hook_that_is_off_still_reads_its_input(self):
+        """Unread, a payload larger than the pipe breaks the caller's write."""
+        self.declare('lane_hook_overlay = "none"\n')
+        payload = json.dumps({"tool_name": "Write", "tool_input": {"content": "x" * 400_000}}).encode()
+        for script in sorted(SIX):
+            with self.subTest(script=script):
+                proc = subprocess.Popen([sys.executable, str(ROOT / "tools" / "hooks" / script)],
+                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=self.cli_env())
+                try:
+                    proc.stdin.write(payload)
+                    proc.stdin.close()
+                finally:
+                    self.assertEqual(proc.wait(timeout=30), 0)
+
     def test_the_whole_overlay_is_checked_whichever_side_is_declared(self):
         overlay = json.loads(OVERLAY_FILE.read_text(encoding="utf-8"))
         dropped = copy.deepcopy(overlay)

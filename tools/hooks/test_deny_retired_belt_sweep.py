@@ -20,6 +20,13 @@ def _is_denied(result: dict) -> bool:
     return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
 
 
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class DecisionTests(unittest.TestCase):
     def test_bare_invocation_is_denied(self):
         result = m.decision("python3 ~/harmonic-forge/tools/gh/watch_lane_posts.py --sweep-for l1")
@@ -196,7 +203,6 @@ class ObeysTheDeclaredSide(unittest.TestCase):
              patch("sys.stdout", new_callable=StringIO) as out:
             m.main()
         return _is_denied(json.loads(out.getvalue()))
-
 
 
 if __name__ == "__main__":

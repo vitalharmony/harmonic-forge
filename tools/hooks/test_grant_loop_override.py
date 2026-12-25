@@ -56,6 +56,13 @@ def _grant(arming, session_id="sess-u"):
     return Path(arming) / f"{session_id}{guard.GRANT_SUFFIX}"
 
 
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class RecordsTheOperatorsGrant(unittest.TestCase):
     def test_a_typed_line_records_a_grant_and_says_so(self):
         with tempfile.TemporaryDirectory() as arming:
@@ -155,7 +162,6 @@ class ObeysTheDeclaredSide(unittest.TestCase):
             out = _submit("ALLOW LOOP", arming)
             self.assertEqual(bool(out), _grant(arming).exists())
             return bool(out)
-
 
 
 if __name__ == "__main__":

@@ -81,6 +81,13 @@ INCIDENT_CRON = {"cron": "*/10 * * * *", "recurring": True,
                  "prompt": "Lane 3 suspenders: proactively find work to do -- run checks A, B, C"}
 
 
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class DeniesTheIncidentArms(unittest.TestCase):
     def test_sweep_monitor_is_denied(self):
         result = _run("Monitor", {"command": INCIDENT_SWEEP, "description": "sweep",
@@ -1189,7 +1196,6 @@ class ObeysTheDeclaredSide(unittest.TestCase):
 
     def _acts(self) -> bool:
         return _decision(_run("Monitor", {"command": INCIDENT_SWEEP, "description": "sweep"})) == "deny"
-
 
 
 if __name__ == "__main__":

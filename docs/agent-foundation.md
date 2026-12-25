@@ -121,7 +121,9 @@ Claude lane launch builds. `"operator"` merges
 it (harmonic-forge#2158); `"none"` builds the core set only. Each of those three
 prints, on every launch, which hooks are not wired. The belt and learning hooks
 also read this value themselves, so a side that is off does nothing in a session
-whose project settings wire them. Only a valid value switches a side off. Read it
+whose project settings wire them. Restart running lane sessions after changing it: a
+loop armed while belt was off is unknown to the belt's duplicate check. Only a valid
+value switches a side off. Read it
 only through `tools/settings/instance.py` `lane_hook_overlay()` or `side_on()`. It has no default: a missing
 file, a missing key or any other value refuses every Claude lane launch, so a
 new adopter declares it before the first launch. The launcher accepts

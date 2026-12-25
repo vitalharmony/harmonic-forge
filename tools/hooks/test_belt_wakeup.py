@@ -16,6 +16,13 @@ import belt_wakeup  # noqa: E402
 from belt_wakeup import build_wakeup, handle  # noqa: E402
 
 
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class TestWakeupStatesTheRole(unittest.TestCase):
     def test_each_lane_gets_its_own_role_line(self):
         for lane in ("1", "2", "3"):
@@ -310,7 +317,6 @@ class ObeysTheDeclaredSide(unittest.TestCase):
                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         return "NOT armed" in result.stdout
-
 
 
 if __name__ == "__main__":

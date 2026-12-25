@@ -22,6 +22,13 @@ import memory_fold_notice as notice  # noqa: E402
 LINE = "memory-fold owed: 7 days since last fold"
 
 
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class Decide(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -163,7 +170,6 @@ class ObeysTheDeclaredSide(unittest.TestCase):
                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         return "memory-fold owed" in result.stdout
-
 
 
 if __name__ == "__main__":

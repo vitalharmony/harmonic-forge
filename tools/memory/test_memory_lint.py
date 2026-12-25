@@ -59,6 +59,13 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = unittest.mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 class StoreResolution(unittest.TestCase):
     """TC1/TC2 — the defect this issue exists to fix."""
 

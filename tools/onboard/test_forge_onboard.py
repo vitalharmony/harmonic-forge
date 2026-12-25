@@ -921,6 +921,15 @@ class SnapshotFloorTests(unittest.TestCase):
         check = self._check(self._without("require_ci_plan.py"))
         self.assertNotIn("non-lane session", check.detail)
 
+    def test_a_lane_only_hook_of_a_side_that_is_off_is_not_owed(self) -> None:
+        """harmonic-forge#2158: turning a side off does not make its class-A hook class B."""
+        for value, script in (("belt", "memory_fold_notice.py"), ("learning", "grant_loop_override.py")):
+            with self.subTest(value=value):
+                _declare_overlay(self.home, value)
+                check = self._check(self._without(script))
+                self.assertNotIn("non-lane session", check.detail)
+                self.assertIn("batch_gate.py", self._check(self._without("batch_gate.py")).detail)
+
     def test_a_shortened_class_b_timeout_fails(self) -> None:
         settings = json.loads(json.dumps(self.settings))
         for block in settings["hooks"]["Stop"]:

@@ -130,6 +130,7 @@ def _belt_off() -> bool:
 
 def main() -> None:
     if _belt_off():
+        sys.stdin.read()  # the caller is still writing it (harmonic-forge#2158)
         print("{}")
         return
     try:

@@ -136,6 +136,7 @@ def _learning_off() -> bool:
 
 def main() -> int:
     if _learning_off():
+        sys.stdin.read()  # the caller is still writing it (harmonic-forge#2158)
         return 0
     try:
         payload = json.load(sys.stdin)
