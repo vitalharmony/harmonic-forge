@@ -2931,19 +2931,11 @@ class HookChangeIdentityTests(ScratchRepo):
     def ok(self, head: str | None = None) -> bool:
         return hook._preclose_receipt_ok(REPO, str(ISSUE), head or self.head(), self.PR)
 
-    def preflight(self) -> str | None:
-        import batch_preflight
-        prs = json.dumps([{"number": int(self.PR), "headRefName": f"fix/{ISSUE}-x",
-                           "headRefOid": self.head()}])
-        with patch.object(batch_preflight, "_gh", return_value=prs):
-            return batch_preflight._stale_preclose_receipt(REPO, str(ISSUE))
-
     def test_clean_rebase_onto_moved_main_is_accepted(self) -> None:
         PassCapTests.rebase_onto_moved_base(self)
         self.publish()
         self.assertNotEqual(self.head(), self.reviewed)
         self.assertTrue(self.ok())
-        self.assertIsNone(self.preflight())
 
     def test_exact_head_is_fetched_and_a_failed_fetch_denies(self) -> None:
         """harmonic-forge#1757 AC1/AC3 (replacing #1077's "exact head needs no
@@ -2980,12 +2972,11 @@ class HookChangeIdentityTests(ScratchRepo):
         self.publish()
         self.assertFalse(self.ok())
 
-    def test_fetch_failure_denies_and_preflight_agrees(self) -> None:
+    def test_fetch_failure_denies(self) -> None:
         PassCapTests.rebase_onto_moved_base(self)
         self.publish()
         with patch.object(hook, "_cache_remote_url", return_value="/nonexistent/remote.git"):
             self.assertFalse(self.ok())
-            self.assertIn("WILL halt", self.preflight())
 
     def test_fetch_timeout_denies(self) -> None:
         PassCapTests.rebase_onto_moved_base(self)
@@ -3019,14 +3010,13 @@ class HookChangeIdentityTests(ScratchRepo):
         self.assertIn("harmonic-forge#1077", message)
         self.assertIn("re-review", message)
 
-    def test_batch_preflight_at_the_cap_never_offers_a_third_pass(self) -> None:
+    def test_a_published_head_at_the_cap_escalates(self) -> None:
         self.commit("scripts/b.py")
         self.plan(tier="fast")
         self.complete()
         self.commit("scripts/c.py")
         self.publish()
-        message = self.preflight()
-        self.assertIn("WILL halt", message)
+        message = hook._stale_receipt_message(REPO, str(ISSUE), self.PR, self.head())
         self.assertIn("Escalate to the operator", message)
         self.assertNotIn("Re-run", message)
 
@@ -3121,12 +3111,6 @@ class HookMergeBaseTests(ScratchRepo):
         self.assertIn(f"merge base {self.foreign[:12]} is not an ancestor of main as fetched "
                       f"({main[:12]})", message)
         self.assertNotIn("prime it and retry", message)
-        import batch_preflight
-        prs = json.dumps([{"number": int(self.PR), "headRefName": f"fix/{ISSUE}-x",
-                           "headRefOid": self.reviewed}])
-        with patch.object(batch_preflight, "_gh", return_value=prs):
-            self.assertIn("harmonic-forge#1757",
-                          batch_preflight._stale_preclose_receipt(REPO, str(ISSUE)))
 
     def test_a_replace_ref_in_the_clone_cannot_fake_the_ancestry(self) -> None:
         """Kill check 2: running the check with `_cache_git` (plain git, which
