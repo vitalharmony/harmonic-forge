@@ -2759,7 +2759,8 @@ class LaneHookSet(unittest.TestCase):
         self.assertIn(f"CLAUDE_CODE_ENABLE_TODO_TOOLS in {path}", cell["stderr"])
 
     def test_an_allowlisted_user_settings_env_key_launches(self):
-        for key in ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "CLAUDE_CODE_ENABLE_TODO_TOOLS"):
+        for key in ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "CLAUDE_CODE_ENABLE_TODO_TOOLS",
+                    "CLAUDE_CODE_PLUGIN_DIRS"):
             with self.subTest(key=key):
                 _, cell = self._settings_env_cell("user", {key: "1"})
                 self.assertTrue(cell["launched"], cell.get("stderr"))
@@ -2898,9 +2899,10 @@ class LaneHookSet(unittest.TestCase):
         self.assertIn('declare -A AGENT_HOOK_SET=(\n  [claude]="lane_hooks.json"\n  [codex]=""', source)
         self.assertIn('[claude]="CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_RESTRICTED '
                       'CLAUDE_CODE_USE_COWORK_PLUGINS"', source)
-        # Operator ruling 2026-11-11: exactly the keys in the user settings that day.
+        # Operator ruling 2026-11-11: exactly the keys in the user settings that day,
+        # plus CLAUDE_CODE_PLUGIN_DIRS, reviewed in harmonic-forge#2132.
         self.assertIn('declare -A AGENT_SETTINGS_ENV_ALLOWED=(\n  [claude]="CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY '
-                      'CLAUDE_CODE_ENABLE_TODO_TOOLS"\n  [codex]=""', source)
+                      'CLAUDE_CODE_ENABLE_TODO_TOOLS CLAUDE_CODE_PLUGIN_DIRS"\n  [codex]=""', source)
 
 
 

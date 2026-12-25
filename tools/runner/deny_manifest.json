@@ -165,6 +165,13 @@
       ]
     },
     {
+      "why": "HIGH_BLAST: approval proof (harmonic-forge#2132)",
+      "globs": [
+        "./**/tools/approval/**"
+      ],
+      "regexes": []
+    },
+    {
       "why": "HIGH_BLAST: semantic router (harmonic-forge#1319)",
       "globs": [
         "./**/tools/routing/**",

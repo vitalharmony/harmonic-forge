@@ -213,8 +213,10 @@ declare -A AGENT_HOOKS_REFUSED_ENV=(
 # only the keys listed here. Seeded by operator ruling 2026-11-11 with exactly
 # the keys in the operator's user settings that day. Adding a key is a review
 # of what it does to hook processes, in its own issue.
+# CLAUDE_CODE_PLUGIN_DIRS (harmonic-forge#2132): names folders of mods to load. It
+# loads `tools/approval/mod` in every session and changes no hook's environment.
 declare -A AGENT_SETTINGS_ENV_ALLOWED=(
-  [claude]="CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY CLAUDE_CODE_ENABLE_TODO_TOOLS"
+  [claude]="CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY CLAUDE_CODE_ENABLE_TODO_TOOLS CLAUDE_CODE_PLUGIN_DIRS"
   [codex]=""
 )
 
