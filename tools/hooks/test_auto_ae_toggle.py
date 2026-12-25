@@ -11,6 +11,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HOOK = HERE / "auto_ae_toggle.py"
+sys.path.insert(0, str(HERE))
+from batch_provenance import proof_folder  # noqa: E402
 
 
 def _prompt(prompt: str, transcript: Path | None = None) -> dict:
@@ -66,9 +68,17 @@ class HookCase(unittest.TestCase):
             "targets": [{"action": "gh pr merge", "consumed": consumed, "consumed_by": None,
                          "repo": None, "pr_number": None}]}}))
 
-    def run_hook(self, payload, lane: str | None = "1", entrypoint: str | None = "cli") -> dict | None:
+    def run_hook(self, payload, lane: str | None = "1", entrypoint: str | None = "cli",
+                 proof: bool = True) -> dict | None:
+        """`proof`: the approval mod's file for this prompt (harmonic-forge#2133)."""
         env = {k: v for k, v in os.environ.items() if k not in ("LANE", "CLAUDE_CODE_ENTRYPOINT")}
         env["HOME"] = str(self.home)
+        env["CLAUDE_CODE_SESSION_ID"] = "s-1"
+        folder = proof_folder("s-1", home=str(self.home))
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "1").unlink(missing_ok=True)
+        if proof and isinstance(payload, dict) and isinstance(payload.get("prompt"), str):
+            (folder / "1").write_bytes(payload["prompt"].encode("utf-8", "surrogatepass"))
         if lane is not None:
             env["LANE"] = lane
         if entrypoint is not None:
@@ -96,6 +106,17 @@ class HookCase(unittest.TestCase):
 
 
 class ToggleTests(HookCase):
+    def test_on_without_a_proof_is_refused_and_off_still_works(self):
+        """harmonic-forge#2133: nothing shows a person sent it."""
+        self.lease()
+        self.assertIn("relaunch the session", self.message("/auto-ae on", proof=False))
+        self.assertFalse(self.is_on())
+        self.message("/auto-ae on")
+        self.assertTrue(self.is_on())
+        self.assertIn("ON", self.message("/auto-ae status", proof=False))
+        self.message("/auto-ae off", proof=False)
+        self.assertFalse(self.is_on())
+
     def test_on_with_a_live_batch_turns_it_on(self):
         self.lease()
         message = self.message("/auto-ae on")

@@ -370,3 +370,13 @@ memory fold's pointer has a rule to name, and one how-to-apply sentence inside t
 preclose PATCH: the exact SCAN line, one per repo, then finish the lookup under the grant). Markers
 are the drift check's grammar and sit on their own lines.
 """
+
+[[increase]]
+date = "2026-12-24"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 1391
+why = """
+Cumulative since the last baseline: 1263 (entry above) plus harmonic-forge#2133 (128): R-0117's one
+sentence that a typed directive counts only with the approval mod's proof that a person sent it. It
+qualifies every directive in this file, so it stays beside them; how it works is in batch_provenance.py.
+"""

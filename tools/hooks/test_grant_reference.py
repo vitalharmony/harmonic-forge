@@ -60,6 +60,15 @@ def _section(key: str) -> str:
     return section
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class ShorthandKeepsTheGrammar(unittest.TestCase):
     """AC2: every named directive still has its Meaning in the always-loaded file."""
 

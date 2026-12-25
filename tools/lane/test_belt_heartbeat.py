@@ -12,6 +12,15 @@ sys.path.insert(0, str(HERE))
 import belt_heartbeat  # noqa: E402
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class HeartbeatTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

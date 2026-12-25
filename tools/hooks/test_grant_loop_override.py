@@ -15,6 +15,7 @@ GUARD = HERE / "enforce_belt_arming.py"
 sys.path.insert(0, str(HERE))
 import enforce_belt_arming as guard  # noqa: E402
 import grant_loop_override as ups  # noqa: E402
+from batch_provenance import proof_folder  # noqa: E402
 
 
 def _env(arming, lane="3"):
@@ -28,11 +29,17 @@ def _env(arming, lane="3"):
     return env
 
 
-def _submit(prompt, arming, session_id="sess-u", lane="3"):
+def _submit(prompt, arming, session_id="sess-u", lane="3", proof=True):
     payload = {"hook_event_name": "UserPromptSubmit", "prompt": prompt,
                "session_id": session_id}
-    result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
-                            env=_env(arming, lane), capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as home:
+        folder = proof_folder("sess-proof", home=home)
+        folder.mkdir(parents=True)
+        if proof:
+            (folder / "1").write_bytes(prompt.encode())
+        env = {**_env(arming, lane), "HOME": home, "CLAUDE_CODE_SESSION_ID": "sess-proof"}
+        result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
+                                env=env, capture_output=True, text=True)
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
 
@@ -58,6 +65,11 @@ class RecordsTheOperatorsGrant(unittest.TestCase):
             grant = json.loads(_grant(arming).read_text())
             self.assertEqual(grant["reason"], "deploy watch for H1834")
             self.assertLess(abs(time.time() - grant["created"]), 30)
+
+    def test_a_line_nobody_is_proved_to_have_sent_records_nothing(self):
+        with tempfile.TemporaryDirectory() as arming:
+            self.assertIn("relaunch the session", json.dumps(_submit("ALLOW LOOP", arming, proof=False)))
+            self.assertFalse(_grant(arming).exists())
 
     def test_bare_directive_with_no_reason(self):
         with tempfile.TemporaryDirectory() as arming:

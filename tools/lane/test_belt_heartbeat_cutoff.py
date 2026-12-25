@@ -17,6 +17,15 @@ import afk_toggle  # noqa: E402
 import belt_heartbeat  # noqa: E402
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class IdleCutoffTests(unittest.TestCase):
     T0 = 1_800_000_000.0  # the afk episode starts here
 

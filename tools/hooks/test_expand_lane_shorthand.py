@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import expand_lane_shorthand as m
+from test_batch_provenance import _session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 from test_manifest_overlay import overlay_only_fixture, probe_from  # noqa: E402
@@ -41,6 +42,15 @@ def _run(prompt: str) -> dict | None:
         m.main()
     text = out.getvalue().strip()
     return json.loads(text) if text else None
+
+
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
 
 
 class OverlayArmingDoesNotLeak(unittest.TestCase):
@@ -821,9 +831,10 @@ class BatchRearmTests(unittest.TestCase):
         import batch_auth as ba
 
         tmp = self._revoked_state()
-        # A line the parser accepts but provenance refuses (an SDK entrypoint).
+        # A line the parser accepts, with its proof, but provenance refuses
+        # (an SDK entrypoint).
         with mock.patch.object(ba, "STATE_PATH", tmp), \
-                mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-py"}):
+                _session(b"BATCH F1", entrypoint="sdk-py"):
             receipt = m.authorize_batch("BATCH F1", state_path=tmp)
         self.assertIn("BATCH REFUSED", receipt)
         self.assertTrue(all(str(t["consumed_by"]).startswith("revoked-")
@@ -1128,8 +1139,8 @@ class ResumeMarker(unittest.TestCase):
         self.assertIn("resume note beta Lane 1", self.resume("RESUME Z"))
 
     def test_a_headless_session_gets_a_refusal_never_the_receipt(self) -> None:
-        os.environ["CLAUDE_CODE_ENTRYPOINT"] = "sdk-py"
-        receipt = self.resume("RESUME Q")
+        with _session(b"RESUME Q", entrypoint="sdk-py"):
+            receipt = self.resume("RESUME Q")
         self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
         self.assertNotIn("belt:", receipt)
 

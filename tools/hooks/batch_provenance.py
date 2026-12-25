@@ -132,6 +132,15 @@ refuses a `CronCreate`, `ScheduleWakeup` or `RemoteTrigger` whose prompt carries
 a grant directive line, so a scheduled delivery can no longer carry one. What
 remains is a cron created before that guard existed, and a schedule written
 outside those three tools.
+
+THE PROOF: WHO SENT IT, SEEN BY A MOD (harmonic-forge#2132, #2133)
+-----------------------------------------------------------------
+A Claude Code mod does see the sender. `tools/approval/mod` writes the text of a
+person's prompt to a file in the session's `proof_folder` while the settings
+hooks run, and removes it afterward. `proof_refusal` accepts a prompt only when
+one of those files holds exactly its text, so a scheduled, looped or mod-sent
+line is refused too. The checks above stay: they name the cause more precisely.
+Codex has no such mod and no `CLAUDE_CODE_ENTRYPOINT`, and is not asked.
 """
 
 from __future__ import annotations
@@ -224,6 +233,34 @@ def proof_folder(session_id, home: str | None = None) -> Path | None:
     return root / ".cache" / "harmonic-forge" / "person_prompt" / session_id
 
 
+#: True only while `require_probed_operator_commands` rehearses a line a lane is
+#: about to hand to the operator: no prompt is in flight, so no proof can exist.
+REHEARSAL = False
+
+
+def proof_refusal(prompt: str) -> str | None:
+    """Why nothing proves a person sent `prompt`, or None (harmonic-forge#2133).
+
+    Bytes, not text mode, which would turn `\r\n` into `\n`. A file that cannot
+    be read or decoded is skipped, so a leftover never blocks a real approval."""
+    if REHEARSAL or os.environ.get("CLAUDE_CODE_ENTRYPOINT") is None:
+        return None
+    folder = proof_folder(os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    try:
+        proofs = list(folder.iterdir()) if folder is not None else []
+    except OSError:
+        proofs = []
+    for proof in proofs:
+        try:
+            if proof.read_bytes().decode("utf-8") == prompt:
+                return None
+        except (OSError, UnicodeDecodeError):
+            continue
+    return ("no proof that a person sent this. The approval guard is not running in "
+            "this session, or something else sent the line. If you typed it, relaunch "
+            "the session and send it again (harmonic-forge#2133)")
+
+
 def refusal_reason(prompt: str, batch_line_index: int) -> str | None:
     """Why this prompt may not mint a BATCH grant, or None if it may.
 
@@ -247,4 +284,4 @@ def refusal_reason(prompt: str, batch_line_index: int) -> str | None:
         return ("the line is introduced by its emitter's own \"not an "
                 "authorization\" disclaimer, so it is a proposal quoted into "
                 "this message, not an instruction (harmonic-forge#589)")
-    return None
+    return proof_refusal(prompt)

@@ -414,8 +414,16 @@ def directive_problem(body: str, session_id: str | None, lane: str | None,
     """Why the prompt hook would not honor `body`, or None. Exactly one
     authorizer may answer, and its answer must be a would-grant; a body none
     answers whose first word is a trigger word (or `Blueprint`) must pass
-    `trigger_problem`."""
-    answers = [run(body, session_id, lane) for run in authorizers]
+    `trigger_problem`.
+
+    A rehearsal: no prompt is in flight at Stop, so the authorizers are not asked
+    for the proof that a person sent the line (harmonic-forge#2133)."""
+    import batch_provenance  # noqa: PLC0415
+    before, batch_provenance.REHEARSAL = batch_provenance.REHEARSAL, True
+    try:
+        answers = [run(body, session_id, lane) for run in authorizers]
+    finally:
+        batch_provenance.REHEARSAL = before
     answers = [a for a in answers if a is not None]
     if len(answers) > 1:
         return "it reads as more than one directive; one directive per block"

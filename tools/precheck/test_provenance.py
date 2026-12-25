@@ -32,6 +32,7 @@ import gate  # noqa: E402
 import provenance as P  # noqa: E402
 import record_precheck_outcome as rec  # noqa: E402
 import record_provenance as rp  # noqa: E402
+from test_batch_provenance import _session  # noqa: E402
 
 WOULD = "would-refuse"
 
@@ -42,6 +43,15 @@ COMMENT = "7000000001"
 POST = "python3 tools/gh/post_comment.py --repo vitalharmony/harmonic-forge --issue 1293 --file body.md"
 FORCE_CMD = ("python3 tools/gh/kill_check.py run --repo vitalharmony/harmonic-forge --issue 1291 "
              "--checks checks.json")
+
+
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
 
 
 class Transcript:
@@ -1095,9 +1105,8 @@ class OverCount(Case):
         self.assertEqual(self.check(POST)[:2], ("allowed-provenance", None))
         self.setUp()
         self.body("Found (mechanism Q).\n")
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}):
-            self.assertTrue(P.record_prompt({"session_id": SESSION, "prompt_id": "p-9",
-                                             "prompt": pad + "see mechanism Q"}))
+        self.assertTrue(P.record_prompt({"session_id": SESSION, "prompt_id": "p-9",
+                                         "prompt": pad + "see mechanism Q"}))
         self.assertEqual(self.check(POST)[:2], ("allowed-provenance", None))
         self.setUp()
         self.body("Found (mechanism Q).\n")
@@ -1114,16 +1123,18 @@ class PromptRecord(Case):
                 "prompt": prompt, "transcript_path": str(self.t.path), "cwd": str(self.cwd)}
 
     def test_a_typed_prompt_is_evidence_before_its_record_is_written(self) -> None:
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}):
-            self.assertTrue(P.record_prompt(self.payload(f"use {SHA}")))
+        self.assertTrue(P.record_prompt(self.payload(f"use {SHA}")))
         self.body(f"at {SHA}\n")
         self.assertEqual(self.check(POST)[0], "allowed-provenance")
 
     def test_an_enveloped_prompt_is_never_recorded(self) -> None:
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}):
-            self.assertFalse(P.record_prompt(self.payload(f"<task-notification>{SHA}</task-notification>")))
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}):
-            self.assertFalse(P.record_prompt(self.payload(f"use {SHA}")))
+        """Each prompt has its proof, so only the envelope, then only the
+        entrypoint, can keep it out (harmonic-forge#2133)."""
+        enveloped, typed = f"<task-notification>{SHA}</task-notification>", f"use {SHA}"
+        with _session(enveloped.encode()):
+            self.assertFalse(P.record_prompt(self.payload(enveloped)))
+        with _session(typed.encode(), entrypoint="sdk-cli"):
+            self.assertFalse(P.record_prompt(self.payload(typed)))
         self.body(f"at {SHA}\n")
         self.assertEqual(self.check(POST)[:2], (WOULD, "unmatched"))
 
@@ -1139,8 +1150,7 @@ class PromptRecord(Case):
         no-op hook fails here."""
         hook = FORGE / "tools" / "hooks" / "provenance_prompt.py"
         done = subprocess.run([sys.executable, str(hook)], input=json.dumps(self.payload(f"use {SHA}")),
-                              capture_output=True, text=True, env={**os.environ, "CLAUDE_CODE_ENTRYPOINT": "cli"},
-                              timeout=30, check=False)
+                              capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual((done.returncode, done.stdout), (0, ""))
         self.body(f"at {SHA}\n")
         self.assertEqual(self.check(POST)[:2], ("allowed-provenance", None))

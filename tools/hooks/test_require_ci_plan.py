@@ -189,10 +189,17 @@ class GuardTests(Fixture):
 
 class OverrideTests(Fixture):
     def submit(self, prompt, lane="2", session="s1"):
+        from batch_provenance import proof_folder  # noqa: PLC0415
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        folder = proof_folder("sess-proof", home=home.name)
+        folder.mkdir(parents=True)
+        (folder / "1").write_bytes(prompt.encode())
         done = subprocess.run(
             [sys.executable, str(GRANT)],
             input=json.dumps({"prompt": prompt, "session_id": session}),
-            env=self.env(lane), capture_output=True, text=True)
+            env={**self.env(lane), "HOME": home.name, "CLAUDE_CODE_SESSION_ID": "sess-proof"},
+            capture_output=True, text=True)
         return json.loads(done.stdout) if done.stdout.strip() else {}
 
     def test_a_typed_allow_edit_line_records_a_grant_the_guard_honors(self):

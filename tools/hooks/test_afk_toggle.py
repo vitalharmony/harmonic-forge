@@ -13,6 +13,15 @@ from unittest import mock
 import afk_toggle
 
 
+def setUpModule() -> None:
+    """Who sent the prompt is not under test here. A Claude session's own
+    entrypoint would ask for a proof (harmonic-forge#2133)."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+
+
 class ToggleCase(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -41,6 +50,22 @@ class ToggleCase(unittest.TestCase):
         self.assertIn("ON since", self.typed("/afk"))
         self.assertIn("OFF", self.typed("/afk off"))
         self.assertFalse(afk_toggle.state_path().exists())
+
+    def test_on_without_a_proof_is_refused_and_off_still_works(self):
+        """harmonic-forge#2133: nothing shows a person sent it."""
+        from batch_provenance import proof_folder  # noqa: PLC0415
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_SESSION_ID": "s"}):
+            self.assertIn("relaunch the session", self.typed("/afk on"))
+            self.assertFalse(afk_toggle.state_path().exists())
+            folder = proof_folder("s")
+            folder.mkdir(parents=True)
+            (folder / "1").write_text("/afk on")
+            self.typed("/afk on")
+            self.assertTrue(afk_toggle.state_path().exists())
+            (folder / "1").unlink()
+            self.assertIn("ON since", self.typed("/afk status"))
+            self.typed("/afk off")
+            self.assertFalse(afk_toggle.state_path().exists())
 
     def test_prose_around_the_command_changes_nothing(self):
         for prompt in ("please /afk on now", "/afk on please", "I typed /afk on", "/afk onn"):
