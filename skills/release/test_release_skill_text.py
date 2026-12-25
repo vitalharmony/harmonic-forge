@@ -27,7 +27,7 @@ STEP_HEAD = re.compile(r"^\s*(\d+)\.\s+\*\*(.+?)\*\*", re.M)
 
 ORDER = ["Clean and current", "Milestone empty, read by number", "Branch",
          "Notes source", "Draft", "README and ROADMAP", "Gate", "Consumer check", "Commit",
-         "HOLD: push", "CI", "HOLD: merge", "HOLD: tag",
+         "Push", "CI", "Merge", "Tag",
          "Verify installed", "Next milestone, then close", "Refinement pass",
          "Open the next release", "Back to main"]
 
@@ -44,11 +44,12 @@ STEP_REFS = {
     "which step 4's log reads": "Notes source",
     "commit them as in step 9": "Commit",
     "on the PR head step 11 checked": "CI",
-    "on the head step 12 merged": "HOLD: merge",
-    "go back to step 13's push": "HOLD: tag",
+    "on the head step 12 merged": "Merge",
+    "go back to step 13's push": "Tag",
     "start again at step 7": "Gate",
-    "do what step 10 says": "HOLD: push",
-    "until step 14 is done": "Verify installed",
+    "do what step 10 says": "Push",
+    "read as in step 11 on": "CI",
+    "From here until step 14 is done": "Verify installed",
     "`completed` in step 4's snapshot": "Notes source",
     "items in step 16's snapshot": "Refinement pass",
     "reads the draft before step 9": "Commit",
@@ -64,6 +65,10 @@ SCAN = "python3 tools/gh/bounded_scan.py --repo F --scope open-issues"
 CLOSED_SCAN = "python3 tools/gh/bounded_scan.py --repo F --scope milestone=<n>:closed"
 WORKTREE = "~/Harmonic_Projects/.worktrees/harmonic-forge-release-0.y.0"
 
+RECORD = "~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/release.md"
+MERGE_LINE = ("gh pr merge <pr> --repo vitalharmony/harmonic-forge --squash "
+              "--match-head-commit <40-hex sha>")
+COUNT_MOVED = "Re-read the milestone. If `closed_issues` is no longer the closed count, "
 MILESTONE_READ = ("gh api repos/vitalharmony/harmonic-forge/milestones/<n> "
                   "--jq '{title,open_issues,closed_issues}'")
 NOTHING_MERGED = "`git merge-base --is-ancestor origin/main release/0.y.0`"
@@ -76,13 +81,25 @@ REQUIRED = {
     "Clean and current": ["git switch main", "git fetch origin",
                           "git merge --ff-only origin/main", "HEAD == origin/main",
                           "then require `HEAD == origin/main` and `git status --short` "
-                          "empty. Stop otherwise."],
+                          "empty. Stop otherwise. From here until step 14 is done, merge "
+                          "nothing else to forge `main`,"],
     "Milestone empty, read by number": [MILESTONE_READ,
                                         "require `open_issues == 0`. If issues remain open, stop "
                                         "and ask the operator. Move only issues the operator "
                                         "names by number,",
-                                        "Then ask the operator for the release's tracking issue "
-                                        "`<r>`",
+                                        "Then choose the release's tracking issue `<r>`: suggest "
+                                        "the next release's epic.",
+                                        "`mise run route show vitalharmony/harmonic-forge#<r>` "
+                                        "must print `path 1` or `no route recorded`. If either "
+                                        "read fails, suggest another issue. Then ask the operator "
+                                        "for everything at once, in one message, each line in its "
+                                        "own block",
+                                        "- `SCAN F milestone=<n>:closed: <reason>` "
+                                        "- `SCAN F open-issues: <reason>` "
+                                        "- `BATCH F<r>`, filled in with the checked issue",
+                                        "The merge gate does not read chat",
+                                        "check it the same way before showing its `BATCH` line.",
+                                        "Ask again only for one that has lapsed.",
                                         "gh issue edit <N> --repo vitalharmony/harmonic-forge --milestone",
                                         "create command first",
                                         "gh api repos/vitalharmony/harmonic-forge/issues/<r> --jq "
@@ -96,30 +113,41 @@ REQUIRED = {
                "Every edit, the gate, the commit and the push run in that worktree.",
                "The live checkout stays on `main` throughout"],
     "Notes source": [LOG + "--boundary version-minor:. --all --out <scratch path>",
-                     "Then ask the operator for one `SCAN F milestone=<n>:closed: <reason>` "
-                     f"line. Under it, run exactly one scan: `{CLOSED_SCAN}`",
+                     "Read the milestone again and keep its `closed_issues` as the closed "
+                     "count. Then, under the operator's `SCAN F milestone=<n>:closed` line, "
+                     f"run exactly one scan: `{CLOSED_SCAN}`",
+                     "The issues are in `pages[].items[]`; there is no top-level `items`",
                      "drop every item that carries `pull_request`, and if the snapshot's "
                      "`truncated` is true or no issue is left, stop and ask the operator. "
-                     "Reconcile the issues with the log, and name each gap to the operator."],
+                     "Reconcile the issues with the log. If there is a gap, stop and ask the "
+                     "operator about each one."],
     "Draft": ["release-notes/v0.y.0.md", "Consumer changes", CONSUMER_NOTES,
               "Unlinked entries",
               "one issue count for each `state_reason` in step 4's snapshot (`completed`, "
               "`not_planned`, `duplicate`), which must add up to its items that are not pull "
-              "requests.", "The operator reads the draft before step 9."],
+              "requests.", "run in the background with its output to a file",
+              "Then stop and ask: the operator reads the draft before step 9."],
     "README and ROADMAP": ["README.md", "docs/ROADMAP.md", "## 0.<y+1>",
                            "the same issue counts as the notes"],
-    "Gate": ["`mise run check`, in the release worktree; it must pass."],
+    "Gate": ["in the release worktree, in the background with its output to a file; it must "
+             "pass. Edit nothing in the worktree while it runs.",
+             "Run `mise run local-check` only when both hold: `git status --short` and "
+             "`git diff --name-only origin/main...HEAD` together list nothing but "
+             "`release-notes/v0.y.0.md`, `README.md` and `docs/ROADMAP.md`; and main's CI, "
+             "read as in step 11 on the SHA `git merge-base HEAD origin/main` prints, is "
+             "green. Otherwise run `mise run check`."],
     "Consumer check": ["from the live checkout", CONSUMER_CHECK, "sync_rules.py --verify --project <path>",
                        "tools/registry/effects.py validate --repo-root <path>",
                        "tools/lane/check_installed_lane_sources.py",
                        "pass / fail / unreachable / n.a.", "never pass",
                        "Show every `fail` or `unreachable` row to the operator as a numbered "
-                       "finding before the push hold; the operator rules on each.",
+                       "finding, then stop and ask for a ruling on each.",
                        "edits no consumer repo",
                        "makes no network call", "exits 2"],
-    "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md", "git commit",
-               "in the release worktree"],
-    "HOLD: push": ["First prove that the notes cover all of `main`: `git fetch origin`, then "
+    "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md",
+               "write the message to a file and run `git commit -F <file>`, in the release "
+               "worktree."],
+    "Push": ["First prove that the notes cover all of `main`: `git fetch origin`, then "
                    f"{NOTHING_MERGED} must exit 0. If it does not, correct the notes first "
                    "and take `main` in last, so a remedy that stops partway still fails this "
                    "check. A resumed session starts the remedy again from here: it never takes "
@@ -128,31 +156,40 @@ REQUIRED = {
                    "`<notes sha>`, and rerun step 4's log there. Read each new issue by "
                    "number, correct the notes, the counts and the ROADMAP line, and commit "
                    "them as in step 9. Only then, in the release worktree, "
-                   "`git merge <notes sha>`, and start again at step 7. Ask the operator. "
-                   "Then, in the release worktree, "
+                   "`git merge <notes sha>`, and start again at step 7. "
+                   "Then re-read the milestone. If `closed_issues` is no longer the closed "
+                   "count, stop and ask the operator which issue it was, correct the notes, "
+                   "the counts and the ROADMAP line, commit them, keep the new count, and run "
+                   "the gate again. Then, in the release worktree, "
                    "`git push -u origin release/0.y.0`",
                    "open the PR with no closing keyword in the body",
                    "gh pr create --repo vitalharmony/harmonic-forge --base main "
                    "--head release/0.y.0 --title \"Release v0.y.0 (harmonic-forge#<r>)\" "
                    "--body-file <file>",
                    "`<pr>`", "Rerun it after CI with `python3 tools/hooks/batch_preflight.py "
-                   "--key F<r>`, and clear anything it names before the merge hold."],
+                   "--key F<r>`, and clear anything it names before the merge. If either "
+                   "report says `no live BATCH`, tell the operator at once, with the "
+                   "filled-in `BATCH F<r>` line; never wait for the merge."],
     "CI": ['gh api "repos/vitalharmony/harmonic-forge/actions/runs?head_sha=<sha>"',
+           "wait in the background with `timeout 2400 gh pr checks <pr> --repo "
+           "vitalharmony/harmonic-forge --watch --interval 30`",
            "full 40-character head SHA",
            "Require at least one run, and every run `status` `completed` with `conclusion` "
            "`success`.",
            "An empty run list counts as pending", "Never merge on red or pending"],
-    "HOLD: merge": ["gh pr merge <pr> -R vitalharmony/harmonic-forge --squash "
-                    "--match-head-commit <40-hex sha>", "alone in its own Bash call",
+    "Merge": [f"`{MERGE_LINE}`", "alone in its own Bash call",
+                    "Keep `--repo`: the merge gate does not accept `-R` under a `BATCH` line.",
+                    "approves within 60 minutes of the prompt; after that, run the same line "
+                    "again.",
                     "gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit "
                     "--jq .mergeCommit.oid",
-                    "Ask the operator, and say that nothing else merges to forge `main` from "
-                    "that go until step 14 is done. After the go, run `git fetch origin` and "
+                    COUNT_MOVED + "do not merge: correct the notes as the push step says, and "
+                    "push again. Then run `git fetch origin` and "
                     "`git merge-base --is-ancestor origin/main <40-hex sha>`, on the PR head "
                     "step 11 checked and never on the local branch. If it does not exit 0, "
                     "do not merge: do what step 10 says",
                     "A batch-merge authorization is the operator's to mint."],
-    "HOLD: tag": ["Ask the operator. The merge happened on GitHub, so `git fetch origin` "
+    "Tag": ["The merge happened on GitHub, so `git fetch origin` "
                   "first. Then `git merge-base --is-ancestor <merge sha>^ <40-hex sha>`, on "
                   "the head step 12 merged, must exit 0. If it does not, something merged "
                   "just before the release: do not tag, and ask the operator.",
@@ -170,17 +207,27 @@ REQUIRED = {
                          "--expected-root tools/lane", "must exit 0",
                          "Post all four outputs on `<r>`", "mise run lane-comment",
                          "If something merged first, never move the tag: report it and let the "
-                         "operator rule on what counts as installed."],
-    "Next milestone, then close": ['select(.title=="0.<y+1>")',
+                         "operator rule on what counts as installed.",
+                         "Then compare the ship date in the notes and `docs/ROADMAP.md` with "
+                         "the tag's own, `git for-each-ref refs/tags/v0.y.0 "
+                         "--format='%(taggerdate:short)'`. If they differ, correct both files "
+                         "in the next PR; never move or remake the tag."],
+    "Next milestone, then close": ["start only once the installed-check comment is posted "
+                                   "and read back.",
+                                   'select(.title=="0.<y+1>")',
                                    "gh api repos/vitalharmony/harmonic-forge/milestones -f title=0.<y+1>",
                                    MILESTONE_READ,
                                    "and require `open_issues == 0`; if an issue arrived since "
-                                   "step 2, stop and ask the operator. Then close it: "
+                                   "step 2, stop and ask the operator. If only "
+                                   "`closed_issues` changed since the merge, tell the operator "
+                                   "that the published count is out of date, and go on. Then "
+                                   "close it: "
                                    f"`{MILESTONE_CLOSE}`",
                                    "r.current_release("],
     "Refinement pass": ["never blocks the tag",
-                        "Ask the operator for one `SCAN F open-issues: <reason>` line. Under "
-                        f"it, run exactly one unprojected scan: `{SCAN}`",
+                        "Under the operator's `SCAN F open-issues` line, run exactly one "
+                        f"unprojected scan: `{SCAN}`",
+                        "the issues are in `pages[].items[]`",
                         CUT_SCAN.replace("if the", "If the") + " this pass and ask the operator",
                         "~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/",
                         "ledger.json", "harmonic-forge#1788",
@@ -189,7 +236,12 @@ REQUIRED = {
                         "at most 10 reductions", 'reported as "late", with no rescan',
                         "Review `Later`", "as proposals for the operator to rule on"],
     "Open the next release": ["The operator rules on both, and nothing is moved or filed "
-                              "without that.", "committed-core issue numbers",
+                              "without that.",
+                              "read the closed release's committed-core issue numbers from its "
+                              "`docs/ROADMAP.md` section, and ask the operator only if they are "
+                              "missing there.",
+                              "Once the operator approves a release's core, record its size and "
+                              "issue numbers in that release's ROADMAP section, in the next PR.",
                               "never above 11",
                               "~/.claude/state/belt/candidates/deferrals/",
                               "Parked handoffs"],
@@ -216,7 +268,8 @@ GH_ALLOWED = [
     GH_API,
     re.compile(r"gh issue edit <N> --repo vitalharmony/harmonic-forge --milestone "),
     re.compile(r"gh pr create --repo vitalharmony/harmonic-forge --base main --head release/0\.y\.0 "),
-    re.compile(r"gh pr merge <pr> -R vitalharmony/harmonic-forge --squash "
+    re.compile(r"gh pr checks <pr> --repo vitalharmony/harmonic-forge --watch --interval 30`"),
+    re.compile(r"gh pr merge <pr> --repo vitalharmony/harmonic-forge --squash "
                r"--match-head-commit <40-hex sha>`"),
     re.compile(r"gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit "),
 ]
@@ -362,13 +415,13 @@ class ReleaseSkillText(unittest.TestCase):
 
     def test_steps_run_in_order(self):
         idx = {p: self._step(p)[0] for p in ("Milestone empty, read by number", "Branch",
-                                             "Notes source", "HOLD: tag",
+                                             "Notes source", "Tag",
                                              "Verify installed",
                                              "Next milestone, then close")}
         self.assertLess(idx["Milestone empty, read by number"], idx["Branch"])
         self.assertLess(idx["Branch"], idx["Notes source"])
-        self.assertLess(idx["Notes source"], idx["HOLD: tag"])
-        self.assertEqual(idx["Verify installed"], idx["HOLD: tag"] + 1)
+        self.assertLess(idx["Notes source"], idx["Tag"])
+        self.assertEqual(idx["Verify installed"], idx["Tag"] + 1)
         self.assertLess(idx["Verify installed"], idx["Next milestone, then close"])
 
     def test_next_milestone_comes_before_the_close(self):
@@ -378,23 +431,52 @@ class ReleaseSkillText(unittest.TestCase):
         self.assertLess(read, close)
         self.assertLess(create, close)
 
-    def test_push_merge_and_tag_are_holds(self):
-        for command in ("git push -u origin release/0.y.0", "gh pr merge <pr>",
-                        "git tag -a v0.y.0", "git push origin v0.y.0"):
-            head, _ = self.steps[self._at(command)[0]]
-            self.assertTrue(head.startswith("HOLD"), f"step naming {command!r} is not a HOLD")
-            body = self._step(head)[1]
-            self.assertLess(body.index("Ask the operator"), body.index(command), head)
+    def test_release_is_the_go_for_push_merge_and_tag(self):
+        """harmonic-forge#2149 AC1: one sentence grants all three, and none asks for a go."""
+        for command, prefix in (("git push -u origin release/0.y.0", "Push"),
+                                ("gh pr merge <pr>", "Merge"),
+                                ("git tag -a v0.y.0", "Tag"), ("git push origin v0.y.0", "Tag")):
+            index, body = self._step(prefix)
+            self.assertEqual(self._at(command)[0], index, command)
+            self.assertNotRegex(body, r"HOLD|Ask the operator(?! which issue)|for a go\b", prefix)
         text = _flat(SKILL.read_text(encoding="utf-8"))
-        self.assertIn("The **push, the merge and the tag** each stop and ask the operator for a "
-                      "go. Nothing in this skill closes an issue: the milestone closes, issues "
-                      "do not.", text)
+        self.assertIn("**`/release 0.y`, typed by the operator, is the go for the push, the "
+                      "merge and the tag**, also in a session that resumes the release. Never "
+                      "ask for any of them again. The skill stops only where a step says to stop "
+                      "and ask: the notes review, a failed check, or a ruling a step needs. "
+                      "Nothing in this skill closes an issue: the milestone closes, issues do "
+                      "not.", text)
 
-    def test_consumer_check_runs_after_the_gate_and_before_the_push_hold(self):
+    def test_the_release_can_resume(self):
+        """harmonic-forge#2149 AC4: one record at a fixed path, and live state wins."""
+        section = re.search(r"^## Record and resuming\n(.*?)(?=^## )",
+                            SKILL.read_text(encoding="utf-8"), re.M | re.S)
+        self.assertIsNotNone(section)
+        body = _flat(section.group(1))
+        for needle in (RECORD, "After every step, write the last step finished, the operator's "
+                       "`/release` line, and each value it produced: `<n>`, `<r>`, the closed "
+                       "count, the worktree, `<notes sha>`, `<pr>`, the head SHA and the merge "
+                       "SHA.",
+                       "check the worktree, the PR, the tag on `origin` and the milestone live, "
+                       "and continue at the first step not done. Live state wins over the "
+                       "record. A check or CI result counts only for the head SHA it ran on. "
+                       "The push step's remedy for a moved `main` always starts again from its "
+                       "beginning."):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, body)
+
+    def test_the_0_4_ship_date_is_the_tag_date(self):
+        """harmonic-forge#2149 AC9: v0.4.0 was tagged 2026-12-25 00:30 PST."""
+        notes = (ROOT / "release-notes" / "v0.4.0.md").read_text(encoding="utf-8")
+        roadmap = (ROOT / "docs" / "ROADMAP.md").read_text(encoding="utf-8")
+        self.assertIn("Released 2026-12-25.", notes)
+        self.assertIn("**Shipped 2026-12-25** as `v0.4.0`", roadmap)
+
+    def test_consumer_check_runs_after_the_gate_and_before_the_push(self):
         """harmonic-forge#1925 AC1."""
         gate, _ = self._step("Gate")
         check, _ = self._step("Consumer check")
-        push, _ = self._step("HOLD: push")
+        push, _ = self._step("Push")
         self.assertEqual(check, gate + 1)
         self.assertLess(check, push)
 

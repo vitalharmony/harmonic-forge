@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Cut a forge 0.y.0 release in order: clean main, milestone empty (read by number), release branch, notes from the transaction log (with the consumer changes it carried), README/ROADMAP, check, the consumer check over every onboarded repo, PR, merge, annotated tag, the installed check, next milestone, milestone close, the corpus refinement pass, then the proposals that open the next release. Runs two bounded scans, each under its own SCAN line from the operator. Use when the operator says to cut a forge release. Holds the push, merge and tag for the operator's word; never closes an issue."
+description: "Cut a forge 0.y.0 release in order: clean main, milestone empty (read by number), release branch, notes from the transaction log (with the consumer changes it carried), README/ROADMAP, check, the consumer check over every onboarded repo, PR, merge, annotated tag, the installed check, next milestone, milestone close, the corpus refinement pass, then the proposals that open the next release. Runs two bounded scans, each under its own SCAN line from the operator. Use when the operator says to cut a forge release. Typing `/release 0.y` approves the push, merge and tag; the skill asks for what it needs once, at the start, can resume after a clear, and never closes an issue."
 ---
 
 # Release (forge)
@@ -16,7 +16,10 @@ not run.
 
 ## Holds
 
-The **push, the merge and the tag** each stop and ask the operator for a go.
+**`/release 0.y`, typed by the operator, is the go for the push, the merge and
+the tag**, also in a session that resumes the release. Never ask for any of them
+again. The skill stops only where a step says to stop and ask: the notes review,
+a failed check, or a ruling a step needs.
 Nothing in this skill closes an issue: the milestone closes, issues do not. Never scan
 issues: find an issue or a milestone by number or name only. There are exactly
 two exceptions, each one `bounded_scan.py` call under its own operator line:
@@ -24,11 +27,28 @@ step 4's notes source (`SCAN F milestone=<n>:closed`) and step 16's refinement
 pass (`SCAN F open-issues`). Scanning stays forbidden everywhere else in this
 skill.
 
+## Record and resuming
+
+The release's record is
+`~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/release.md` (create the
+folder). After every step, write the last step finished, the operator's
+`/release` line, and each value it produced: `<n>`, `<r>`, the closed count, the
+worktree, `<notes sha>`, `<pr>`, the head SHA and the merge SHA. Keep the
+transaction log and a copy of each snapshot in the same folder.
+
+To resume after a clear, read the record, then check the worktree, the PR, the
+tag on `origin` and the milestone live, and continue at the first step not done.
+Live state wins over the record. A check or CI result counts only for the head
+SHA it ran on. The push step's remedy for a moved `main` always starts again from
+its beginning. Ask again only for a `SCAN` or `BATCH` line that has lapsed, or for
+a `SCAN` line typed in another session.
+
 ## Steps
 
 1. **Clean and current:** `git switch main`, `git fetch origin`,
    `git merge --ff-only origin/main`; then require `HEAD == origin/main` and
-   `git status --short` empty. Stop otherwise.
+   `git status --short` empty. Stop otherwise. From here until step 14 is done,
+   merge nothing else to forge `main`, or the live checkout ends up past the tag.
 2. **Milestone empty, read by number:**
    `gh api repos/vitalharmony/harmonic-forge/milestones/<n> --jq '{title,open_issues,closed_issues}'`;
    require `open_issues == 0`. If issues remain open, stop and ask the
@@ -37,14 +57,27 @@ skill.
    then re-read the milestone. `0.<y+1>` is a destination only once it
    exists: if step 15's read finds no `0.<y+1>` milestone, run step 15's
    create command first, then move.
-   Then ask the operator for the release's tracking issue `<r>`, and suggest
-   the next release's epic. It is an existing issue, never filed or closed by
-   this skill. The merge gate denies a PR from a non-bot author whose branch
-   and title name no issue (harmonic-forge#1436), and `release/0.y.0` names
-   none, so the PR title must. Check it before any release work starts:
+   Then choose the release's tracking issue `<r>`: suggest the next release's
+   epic. It is an existing issue, never filed or closed by this skill. The merge
+   gate denies a PR from a non-bot author whose branch and title name no issue
+   (harmonic-forge#1436), and `release/0.y.0` names none, so the PR title must.
+   Check it before any release work starts:
    `gh api repos/vitalharmony/harmonic-forge/issues/<r> --jq '{title,state,milestone:.milestone.title,labels:[.labels[].name]}'`
    must show it open, not in the milestone being closed, and without the
-   `tooling-exception` label.
+   `tooling-exception` label. The route guard can also refuse the merge, so
+   `mise run route show vitalharmony/harmonic-forge#<r>` must print `path 1` or
+   `no route recorded`. If either read fails, suggest another issue.
+   Then ask the operator for everything at once, in one message, each line in its
+   own block because each counts only as the first line of its own message:
+   - `SCAN F milestone=<n>:closed: <reason>`
+   - `SCAN F open-issues: <reason>`
+   - `BATCH F<r>`, filled in with the checked issue
+
+   The merge gate does not read chat: without the `BATCH` line the merge waits on
+   a prompt. If the operator names another issue, check it the same way before
+   showing its `BATCH` line. A `SCAN` line lasts two hours and only in the session
+   it was typed in; a `BATCH` line lasts twelve hours. Ask again only for one that
+   has lapsed.
 3. **Branch, in its own worktree:**
    `git worktree add --no-track ~/Harmonic_Projects/.worktrees/harmonic-forge-release-0.y.0 -b release/0.y.0 main`.
    Cut it from the live `main`, which step 4's log reads, never `origin/main`.
@@ -57,13 +90,16 @@ skill.
    `mise.toml`, and with no reachable tag it raises rather than printing a
    shorter view. `--all` matters: the default caps at 40 entries, and a capped
    source reads identically to a complete one.
-   Then ask the operator for one `SCAN F milestone=<n>:closed: <reason>` line.
-   Under it, run exactly one scan:
+   Read the milestone again and keep its `closed_issues` as the closed count.
+   Then, under the operator's `SCAN F milestone=<n>:closed` line, run exactly one
+   scan:
    `python3 tools/gh/bounded_scan.py --repo F --scope milestone=<n>:closed`.
-   It prints the snapshot's path, and exits 0 even when the list was cut off:
+   It prints the snapshot's path, and exits 0 even when the list was cut off.
+   The issues are in `pages[].items[]`; there is no top-level `items`:
    drop every item that carries `pull_request`, and if the snapshot's
    `truncated` is true or no issue is left, stop and ask the operator.
-   Reconcile the issues with the log, and name each gap to the operator.
+   Reconcile the issues with the log. If there is a gap, stop and ask the
+   operator about each one.
 5. **Draft `release-notes/v0.y.0.md`:** a synthesis of that file, not a
    commit-by-commit dump: Highlights, Changes, Fixes, Platform and tooling,
    Migration notes, each item citing its issues, and one issue count for
@@ -71,16 +107,17 @@ skill.
    `duplicate`), which must add up to its items that are not pull requests.
    Model it on the previous release's file. Add a
    **Consumer changes** section, printed from the same file by
-   `python3 skills/release/consumer_check.py notes --log <scratch path>`: it
-   reads each `harmonic-forge#N` the log names, by number, and lists the
+   `python3 skills/release/consumer_check.py notes --log <scratch path>`, run in
+   the background with its output to a file (it can outlast the default command
+   limit): it reads each `harmonic-forge#N` the log names, by number, and lists the
    consumer issues (`hrse#3049`) that issue's body and comments reference.
    It reads nothing else: check every closed issue by number for other
    reference forms (`H3049`, an issue URL), and read each step-4 gap issue
    (in the milestone, not named by the log) the same way; add what you find
    by hand.
    Keep the section's "Unlinked entries" visible to the operator, and trim a
-   listed issue only on the operator's word. The operator reads the draft
-   before step 9.
+   listed issue only on the operator's word. Then stop and ask: the operator
+   reads the draft before step 9.
 6. **README and ROADMAP:** review `README.md` for accuracy against the
    release. In `docs/ROADMAP.md`, add the shipped line (date, notes path, and
    the same issue counts as the notes) to the release's existing `## 0.y`
@@ -90,7 +127,13 @@ skill.
    `docs/ROADMAP.md` has no `## 0.<y+1>` section, add it here, so it lands
    with this release's commit before step 15 creates the milestone (a section
    with no milestone is report-only in the drift check).
-7. **Gate:** `mise run check`, in the release worktree; it must pass.
+7. **Gate:** in the release worktree, in the background with its output to a
+   file; it must pass. Edit nothing in the worktree while it runs.
+   Run `mise run local-check` only when both hold: `git status --short` and
+   `git diff --name-only origin/main...HEAD` together list nothing but
+   `release-notes/v0.y.0.md`, `README.md` and `docs/ROADMAP.md`; and main's CI,
+   read as in step 11 on the SHA `git merge-base HEAD origin/main` prints, is
+   green. Otherwise run `mise run check`.
 8. **Consumer check, from the live checkout:** every onboarded repo in
    `projects.toml` reads forge live, so confirm each still verifies against this release:
    `python3 skills/release/consumer_check.py table`. It runs
@@ -99,14 +142,15 @@ skill.
    plus `tools/lane/check_installed_lane_sources.py` once, and prints one
    repo × check table of pass / fail / unreachable / n.a. A missing or
    unreadable checkout reads `unreachable`, never pass. Show every `fail` or
-   `unreachable` row to the operator as a numbered finding before the push
-   hold; the operator rules on each. The check edits no consumer repo and
+   `unreachable` row to the operator as a numbered finding, then stop and ask for
+   a ruling on each. The check edits no consumer repo and
    makes no network call, so a cross-account repo is read through its local
    checkout only. It runs only from the manifest's forge checkout (the one
    step 1 cleaned) and exits 2 from any other checkout or worktree.
 9. **Commit:** `git add release-notes/v0.y.0.md README.md docs/ROADMAP.md`,
-   then `git commit`, in the release worktree.
-10. **HOLD: push.** First prove that the notes cover all of `main`:
+   then write the message to a file and run `git commit -F <file>`, in the release
+   worktree. A multi-line `-m` is refused.
+10. **Push.** First prove that the notes cover all of `main`:
    `git fetch origin`, then
    `git merge-base --is-ancestor origin/main release/0.y.0` must exit 0. If it
    does not, correct the notes first and take `main` in last, so a remedy that
@@ -117,7 +161,10 @@ skill.
    Read each new issue by number, correct the notes, the counts and the
    ROADMAP line, and commit them as in step 9. Only then, in the release
    worktree, `git merge <notes sha>`, and start again at step 7.
-   Ask the operator. Then, in the release worktree,
+   Then re-read the milestone. If `closed_issues` is no longer the closed count,
+   stop and ask the operator which issue it was, correct the notes, the counts and
+   the ROADMAP line, commit them, keep the new count, and run the gate again.
+   Then, in the release worktree,
    `git push -u origin release/0.y.0` and open the PR with no closing keyword
    in the body:
    `gh pr create --repo vitalharmony/harmonic-forge --base main --head release/0.y.0 --title "Release v0.y.0 (harmonic-forge#<r>)" --body-file <file>`.
@@ -125,27 +172,33 @@ skill.
    milestone number `<n>`. In a `LANE=1` session the merge report follows
    (harmonic-forge#2134). Rerun it after CI with
    `python3 tools/hooks/batch_preflight.py --key F<r>`, and clear anything it
-   names before the merge hold.
-11. **CI:** wait in the background for the PR's runs on its full
+   names before the merge. If either report says `no live BATCH`, tell the
+   operator at once, with the filled-in `BATCH F<r>` line; never wait for the merge.
+11. **CI:** wait in the background with
+    `timeout 2400 gh pr checks <pr> --repo vitalharmony/harmonic-forge --watch --interval 30`
+    (a bare polling loop is refused). Then read the PR's runs on its full
     40-character head SHA (the endpoint does not match an abbreviated one),
     `gh api "repos/vitalharmony/harmonic-forge/actions/runs?head_sha=<sha>" --jq '.workflow_runs[] | {name,status,conclusion}'`.
     Require at least one run, and every run `status` `completed` with
     `conclusion` `success`. An empty run list counts as pending: a commit with
     no check runs is not a pass (`rules/testing-gate.md:412-413`). Never merge
     on red or pending.
-12. **HOLD: merge.** Ask the operator, and say that nothing else merges to
-    forge `main` from that go until step 14 is done. After the go, run
-    `git fetch origin` and
+12. **Merge.** Re-read the milestone. If `closed_issues` is no longer the closed
+    count, do not merge: correct the notes as the push step says, and push again.
+    Then run `git fetch origin` and
     `git merge-base --is-ancestor origin/main <40-hex sha>`, on the PR head
     step 11 checked and never on the local branch. If it does not exit 0, do
     not merge: do what step 10 says for that case; its push updates the open
     PR. Otherwise squash merge, pinning the head so a moved branch cannot
     slip in, alone in its own Bash call:
-    `gh pr merge <pr> -R vitalharmony/harmonic-forge --squash --match-head-commit <40-hex sha>`.
+    `gh pr merge <pr> --repo vitalharmony/harmonic-forge --squash --match-head-commit <40-hex sha>`.
+    Keep `--repo`: the merge gate does not accept `-R` under a `BATCH` line. If the
+    gate still prompts, the operator approves within 60 minutes of the prompt;
+    after that, run the same line again.
     Then read the merge commit:
     `gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit --jq .mergeCommit.oid`.
     A batch-merge authorization is the operator's to mint.
-13. **HOLD: tag.** Ask the operator. The merge happened on GitHub, so
+13. **Tag.** The merge happened on GitHub, so
     `git fetch origin` first. Then
     `git merge-base --is-ancestor <merge sha>^ <40-hex sha>`, on the head
     step 12 merged, must exit 0. If it does not, something merged just before
@@ -164,7 +217,11 @@ skill.
     `mise run lane-comment`, first with `--dry-run`, then the same line without
     it. If something merged first, never move the tag: report it and let the
     operator rule on what counts as installed.
-15. **Next milestone, then close:** read the next milestone by name,
+    Then compare the ship date in the notes and `docs/ROADMAP.md` with the tag's
+    own, `git for-each-ref refs/tags/v0.y.0 --format='%(taggerdate:short)'`. If they
+    differ, correct both files in the next PR; never move or remake the tag.
+15. **Next milestone, then close:** start only once the installed-check comment is
+    posted and read back. Read the next milestone by name,
     `gh api repos/vitalharmony/harmonic-forge/milestones --jq '.[] | select(.title=="0.<y+1>") | .number'`.
     Create it only if absent,
     `gh api repos/vitalharmony/harmonic-forge/milestones -f title=0.<y+1>`;
@@ -173,7 +230,8 @@ skill.
     re-read the released milestone by number with step 2's command,
     `gh api repos/vitalharmony/harmonic-forge/milestones/<n> --jq '{title,open_issues,closed_issues}'`,
     and require `open_issues == 0`; if an issue arrived since step 2, stop and
-    ask the operator. Then close it:
+    ask the operator. If only `closed_issues` changed since the merge, tell the
+    operator that the published count is out of date, and go on. Then close it:
     `gh api -X PATCH repos/vitalharmony/harmonic-forge/milestones/<n> -f state=closed`.
     Then confirm the lanes' current release moved: forge's
     `active_milestones` is `["@current-release"]`, the lowest open release
@@ -185,11 +243,11 @@ skill.
     hold the release. One pass measures the corpus and proposes reductions
     and justified adoptions, so the measures trend to zero. Until the
     follow-on skill ships it is this by-hand checklist:
-    1. Ask the operator for one `SCAN F open-issues: <reason>` line. Under
-       it, run exactly one unprojected scan:
+    1. Under the operator's `SCAN F open-issues` line, run exactly one
+       unprojected scan:
        `python3 tools/gh/bounded_scan.py --repo F --scope open-issues`.
-    2. It prints the snapshot's path. If the snapshot's `truncated` is true or
-       it holds no items, stop this pass and ask the operator. The scan
+    2. It prints the snapshot's path; the issues are in `pages[].items[]`. If
+       the snapshot's `truncated` is true or it holds no items, stop this pass and ask the operator. The scan
        overwrites that snapshot in place, so copy it into
        `~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/` (create
        the folder). Write `ledger.json` there in harmonic-forge#1788's
@@ -219,10 +277,13 @@ skill.
     as "late", with no rescan.
 17. **Open the next release:** two proposals. The operator rules on both, and
     nothing is moved or filed without that.
-    1. Committed core: ask the operator for the closed release's
-       committed-core issue numbers, and count those with `state_reason`
+    1. Committed core: read the closed release's committed-core issue numbers
+       from its `docs/ROADMAP.md` section, and ask the operator only if they are
+       missing there. Count those with `state_reason`
        `completed` in step 4's snapshot. Propose a core of that size, never
-       above 11, for each remaining planned release.
+       above 11, for each remaining planned release. Once the operator approves
+       a release's core, record its size and issue numbers in that release's
+       ROADMAP section, in the next PR.
     2. What this close or tag releases. Recorded deferrals: the forge files
        in `~/.claude/state/belt/candidates/deferrals/` name the issue and not
        the trigger, so read each issue's deferral comment by number. Parked
