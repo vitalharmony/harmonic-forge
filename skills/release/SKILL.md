@@ -38,7 +38,8 @@ transaction log and a copy of each snapshot in the same folder.
 
 To resume after a clear, read the record, then check the worktree, the PR, the
 tag on `origin` and the milestone live, and continue at the first step not done.
-Live state wins over the record. A check or CI result counts only for the head
+Live state wins over the record, but a closed milestone does not finish its step:
+that step is done only when the record shows no open publish. A check or CI result counts only for the head
 SHA it ran on. The push step's remedy for a moved `main` always starts again from
 its beginning. Ask again only for a `SCAN` or `BATCH` line that has lapsed, or for
 a `SCAN` line typed in another session.
@@ -65,8 +66,10 @@ a `SCAN` line typed in another session.
    `gh api repos/vitalharmony/harmonic-forge/issues/<r> --jq '{title,state,milestone:.milestone.title,labels:[.labels[].name]}'`
    must show it open, not in the milestone being closed, and without the
    `tooling-exception` label. The route guard can also refuse the merge, so
-   `mise run route show vitalharmony/harmonic-forge#<r>` must print `path 1` or
-   `no route recorded`. If either read fails, suggest another issue.
+   `python3 -c 'import sys; sys.path.insert(0,"tools/routing"); import route_store as s; print(sorted({int(e["attrs"]["path"]) for e in s.load("vitalharmony/harmonic-forge#<r>")}))'`
+   must print `[]` or `[1]`. It lists every route recorded for the issue: the guard
+   can compare against an older one that `route show` does not print. If either
+   read fails, suggest another issue.
    Then ask the operator for everything at once, in one message, each line in its
    own block because each counts only as the first line of its own message:
    - `SCAN F milestone=<n>:closed: <reason>`
@@ -98,6 +101,10 @@ a `SCAN` line typed in another session.
    The issues are in `pages[].items[]`; there is no top-level `items`:
    drop every item that carries `pull_request`, and if the snapshot's
    `truncated` is true or no issue is left, stop and ask the operator.
+   All its items, pull requests included, must number the closed count. If they do
+   not, the script served a saved snapshot, which it does for 15 minutes: once
+   those have passed, read the count and scan again. If they still differ, stop and
+   ask the operator.
    Reconcile the issues with the log. If there is a gap, stop and ask the
    operator about each one.
 5. **Draft `release-notes/v0.y.0.md`:** a synthesis of that file, not a
@@ -143,13 +150,15 @@ a `SCAN` line typed in another session.
    repo × check table of pass / fail / unreachable / n.a. A missing or
    unreadable checkout reads `unreachable`, never pass. Show every `fail` or
    `unreachable` row to the operator as a numbered finding, then stop and ask for
-   a ruling on each. The check edits no consumer repo and
+   a ruling on each. If it exits 2 or prints no table, it checked nothing: stop and
+   ask the operator. The check edits no consumer repo and
    makes no network call, so a cross-account repo is read through its local
    checkout only. It runs only from the manifest's forge checkout (the one
    step 1 cleaned) and exits 2 from any other checkout or worktree.
 9. **Commit:** `git add release-notes/v0.y.0.md README.md docs/ROADMAP.md`,
    then write the message to a file and run `git commit -F <file>`, in the release
-   worktree. A multi-line `-m` is refused.
+   worktree. A multi-line `-m` is refused. If a restart from the gate leaves
+   nothing to commit, go on to the push.
 10. **Push.** First prove that the notes cover all of `main`:
    `git fetch origin`, then
    `git merge-base --is-ancestor origin/main release/0.y.0` must exit 0. If it
@@ -159,21 +168,24 @@ a `SCAN` line typed in another session.
    Fast-forward the live checkout, keep its `git rev-parse main` as
    `<notes sha>`, and rerun step 4's log there.
    Read each new issue by number, correct the notes, the counts and the
-   ROADMAP line, and commit them as in step 9. Only then, in the release
+   ROADMAP line, stop and ask the operator to read what changed, and commit them as
+   in step 9. Only then, in the release
    worktree, `git merge <notes sha>`, and start again at step 7.
    Then re-read the milestone. If `closed_issues` is no longer the closed count,
    stop and ask the operator which issue it was, correct the notes, the counts and
-   the ROADMAP line, commit them, keep the new count, and run the gate again.
+   the ROADMAP line, stop and ask the operator to read what changed, commit them, keep the new count, and run the gate again.
    Then, in the release worktree,
    `git push -u origin release/0.y.0` and open the PR with no closing keyword
    in the body:
    `gh pr create --repo vitalharmony/harmonic-forge --base main --head release/0.y.0 --title "Release v0.y.0 (harmonic-forge#<r>)" --body-file <file>`.
    Keep the last path segment of the URL it prints as `<pr>`; it is not the
-   milestone number `<n>`. In a `LANE=1` session the merge report follows
-   (harmonic-forge#2134). Rerun it after CI with
+   milestone number `<n>`. In a `LANE=1` session a merge report follows
+   (harmonic-forge#2134), but it has no line about `BATCH`. Right after the PR opens,
+   and again after CI, run
    `python3 tools/hooks/batch_preflight.py --key F<r>`, and clear anything it
-   names before the merge. If either report says `no live BATCH`, tell the
-   operator at once, with the filled-in `BATCH F<r>` line; never wait for the merge.
+   names before the merge. If it says `no live BATCH` or `no live authorization`,
+   tell the operator at once, with the filled-in `BATCH F<r>` line; never wait for
+   the merge.
 11. **CI:** wait in the background with
     `timeout 2400 gh pr checks <pr> --repo vitalharmony/harmonic-forge --watch --interval 30`
     (a bare polling loop is refused). Then read the PR's runs on its full
@@ -184,8 +196,8 @@ a `SCAN` line typed in another session.
     no check runs is not a pass (`rules/testing-gate.md:412-413`). Never merge
     on red or pending.
 12. **Merge.** Re-read the milestone. If `closed_issues` is no longer the closed
-    count, do not merge: correct the notes as the push step says, and push again.
-    Then run `git fetch origin` and
+    count, do not merge: correct the notes as the push step says, push again, and
+    go back to the CI step for the new head. Otherwise run `git fetch origin` and
     `git merge-base --is-ancestor origin/main <40-hex sha>`, on the PR head
     step 11 checked and never on the local branch. If it does not exit 0, do
     not merge: do what step 10 says for that case; its push updates the open
@@ -202,7 +214,10 @@ a `SCAN` line typed in another session.
     `git fetch origin` first. Then
     `git merge-base --is-ancestor <merge sha>^ <40-hex sha>`, on the head
     step 12 merged, must exit 0. If it does not, something merged just before
-    the release: do not tag, and ask the operator. Annotated tag on the full merge SHA:
+    the release: do not tag, and ask the operator. If
+    `git rev-parse -q --verify "v0.y.0^{commit}"` prints the merge SHA, a cleared
+    session already made the tag: only push it. If it prints another SHA, stop and
+    ask the operator. Annotated tag on the full merge SHA:
     `git tag -a v0.y.0 <merge sha> -m "v0.y.0"`, then `git push origin v0.y.0`.
 14. **Verify installed, before anything else merges:** in the live checkout,
     `git fetch origin --tags`, then `git merge --ff-only origin/main`. Then
@@ -231,7 +246,8 @@ a `SCAN` line typed in another session.
     `gh api repos/vitalharmony/harmonic-forge/milestones/<n> --jq '{title,open_issues,closed_issues}'`,
     and require `open_issues == 0`; if an issue arrived since step 2, stop and
     ask the operator. If only `closed_issues` changed since the merge, tell the
-    operator that the published count is out of date, and go on. Then close it:
+    operator that the published count is out of date, and go on. Write the board
+    publish in the record as an open step, so a clear cannot lose it. Then close it:
     `gh api -X PATCH repos/vitalharmony/harmonic-forge/milestones/<n> -f state=closed`.
     Then confirm the lanes' current release moved: forge's
     `active_milestones` is `["@current-release"]`, the lowest open release
@@ -259,8 +275,8 @@ a `SCAN` line typed in another session.
       look; never enter a credential.
 
     If the publish or a proof fails, the tag and the close stand: tell the
-    operator at once, and write it in the record as an open step, so a resumed
-    session retries it.
+    operator at once, and leave it open in the record, so a resumed session retries
+    it. Clear it only when all four pass.
 16. **Refinement pass (after the milestone close; never blocks the tag):**
     the tag and the milestone close are already done, so nothing here can
     hold the release. One pass measures the corpus and proposes reductions
@@ -303,7 +319,7 @@ a `SCAN` line typed in another session.
     1. Committed core: read the closed release's committed-core issue numbers
        from its `docs/ROADMAP.md` section, and ask the operator only if they are
        missing there. Count those with `state_reason`
-       `completed` in step 4's snapshot. Propose a core of that size, never
+       `completed` in step 4's snapshot, and read by number any that it lacks. Propose a core of that size, never
        above 11, for each remaining planned release. Once the operator approves
        a release's core, record its size and issue numbers in that release's
        ROADMAP section, in the next PR.
@@ -313,10 +329,13 @@ a `SCAN` line typed in another session.
        handoffs: the `0.<y+1>` items in step 16's snapshot, each read by
        number.
 
-    After the operator's rulings have moved issues, publish the board once more
+    After the operator's rulings have moved issues, write a second publish in the
+    record as an open step and publish the board once more
     with step 15's command, at least 30 minutes after the last publish, so the
     next release's counts are right. Require its first and third proofs again,
-    against the time of the last move. The skill reports done only when no
+    against the time of the last move, and that every moved issue's row in the
+    capture shows its new `milestone`: a capture can start before a move and be
+    stamped after it. Clear it only when all three pass. The skill reports done only when no
     publish is still open in the record.
 18. **Back to main:** in the live checkout, `git fetch origin`,
     `git merge --ff-only origin/main`, and confirm it is on `main` with

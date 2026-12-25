@@ -77,6 +77,9 @@ NOTHING_MERGED = "`git merge-base --is-ancestor origin/main release/0.y.0`"
 CUT_SCAN = "if the snapshot's `truncated` is true or it holds no items, stop"
 MILESTONE_CLOSE = "gh api -X PATCH repos/vitalharmony/harmonic-forge/milestones/<n> -f state=closed"
 PUBLISH = "mise run sprint-summary-publish"
+ROUTES = ("python3 -c 'import sys; sys.path.insert(0,\"tools/routing\"); import route_store as s; "
+          "print(sorted({int(e[\"attrs\"][\"path\"]) for e in "
+          "s.load(\"vitalharmony/harmonic-forge#<r>\")}))'")
 LOG = "python3 tools/transaction-log/transaction_log.py --project-root . "
 
 # Step heading prefix -> strings its own body must contain (AC1: each step names its command).
@@ -92,8 +95,8 @@ REQUIRED = {
                                         "names by number,",
                                         "Then choose the release's tracking issue `<r>`: suggest "
                                         "the next release's epic.",
-                                        "`mise run route show vitalharmony/harmonic-forge#<r>` "
-                                        "must print `path 1` or `no route recorded`. If either "
+                                        f"`{ROUTES}` must print `[]` or `[1]`.",
+                                        "If either "
                                         "read fails, suggest another issue. Then ask the operator "
                                         "for everything at once, in one message, each line in its "
                                         "own block",
@@ -122,6 +125,10 @@ REQUIRED = {
                      "The issues are in `pages[].items[]`; there is no top-level `items`",
                      "drop every item that carries `pull_request`, and if the snapshot's "
                      "`truncated` is true or no issue is left, stop and ask the operator. "
+                     "All its items, pull requests included, must number the closed count. If "
+                     "they do not, the script served a saved snapshot, which it does for 15 "
+                     "minutes: once those have passed, read the count and scan again. If they "
+                     "still differ, stop and ask the operator. "
                      "Reconcile the issues with the log. If there is a gap, stop and ask the "
                      "operator about each one."],
     "Draft": ["release-notes/v0.y.0.md", "Consumer changes", CONSUMER_NOTES,
@@ -144,12 +151,14 @@ REQUIRED = {
                        "tools/lane/check_installed_lane_sources.py",
                        "pass / fail / unreachable / n.a.", "never pass",
                        "Show every `fail` or `unreachable` row to the operator as a numbered "
-                       "finding, then stop and ask for a ruling on each.",
+                       "finding, then stop and ask for a ruling on each. If it exits 2 or "
+                       "prints no table, it checked nothing: stop and ask the operator.",
                        "edits no consumer repo",
                        "makes no network call", "exits 2"],
     "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md",
                "write the message to a file and run `git commit -F <file>`, in the release "
-               "worktree."],
+               "worktree.",
+               "If a restart from the gate leaves nothing to commit, go on to the push."],
     "Push": ["First prove that the notes cover all of `main`: `git fetch origin`, then "
                    f"{NOTHING_MERGED} must exit 0. If it does not, correct the notes first "
                    "and take `main` in last, so a remedy that stops partway still fails this "
@@ -157,22 +166,25 @@ REQUIRED = {
                    "`<notes sha>` from a `main` it did not log. "
                    "Fast-forward the live checkout, keep its `git rev-parse main` as "
                    "`<notes sha>`, and rerun step 4's log there. Read each new issue by "
-                   "number, correct the notes, the counts and the ROADMAP line, and commit "
+                   "number, correct the notes, the counts and the ROADMAP line, stop and "
+                   "ask the operator to read what changed, and commit "
                    "them as in step 9. Only then, in the release worktree, "
                    "`git merge <notes sha>`, and start again at step 7. "
                    "Then re-read the milestone. If `closed_issues` is no longer the closed "
                    "count, stop and ask the operator which issue it was, correct the notes, "
-                   "the counts and the ROADMAP line, commit them, keep the new count, and run "
+                   "the counts and the ROADMAP line, stop and ask the operator to read what "
+                   "changed, commit them, keep the new count, and run "
                    "the gate again. Then, in the release worktree, "
                    "`git push -u origin release/0.y.0`",
                    "open the PR with no closing keyword in the body",
                    "gh pr create --repo vitalharmony/harmonic-forge --base main "
                    "--head release/0.y.0 --title \"Release v0.y.0 (harmonic-forge#<r>)\" "
                    "--body-file <file>",
-                   "`<pr>`", "Rerun it after CI with `python3 tools/hooks/batch_preflight.py "
-                   "--key F<r>`, and clear anything it names before the merge. If either "
-                   "report says `no live BATCH`, tell the operator at once, with the "
-                   "filled-in `BATCH F<r>` line; never wait for the merge."],
+                   "`<pr>`", "it has no line about `BATCH`. Right after the PR opens, and "
+                   "again after CI, run `python3 tools/hooks/batch_preflight.py "
+                   "--key F<r>`, and clear anything it names before the merge. If it says "
+                   "`no live BATCH` or `no live authorization`, tell the operator at once, "
+                   "with the filled-in `BATCH F<r>` line; never wait for the merge."],
     "CI": ['gh api "repos/vitalharmony/harmonic-forge/actions/runs?head_sha=<sha>"',
            "wait in the background with `timeout 2400 gh pr checks <pr> --repo "
            "vitalharmony/harmonic-forge --watch --interval 30`",
@@ -186,8 +198,9 @@ REQUIRED = {
                     "again.",
                     "gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit "
                     "--jq .mergeCommit.oid",
-                    COUNT_MOVED + "do not merge: correct the notes as the push step says, and "
-                    "push again. Then run `git fetch origin` and "
+                    COUNT_MOVED + "do not merge: correct the notes as the push step says, "
+                    "push again, and go back to the CI step for the new head. Otherwise run "
+                    "`git fetch origin` and "
                     "`git merge-base --is-ancestor origin/main <40-hex sha>`, on the PR head "
                     "step 11 checked and never on the local branch. If it does not exit 0, "
                     "do not merge: do what step 10 says",
@@ -195,7 +208,10 @@ REQUIRED = {
     "Tag": ["The merge happened on GitHub, so `git fetch origin` "
                   "first. Then `git merge-base --is-ancestor <merge sha>^ <40-hex sha>`, on "
                   "the head step 12 merged, must exit 0. If it does not, something merged "
-                  "just before the release: do not tag, and ask the operator.",
+                  "just before the release: do not tag, and ask the operator. If "
+                  "`git rev-parse -q --verify \"v0.y.0^{commit}\"` prints the merge SHA, a "
+                  "cleared session already made the tag: only push it. If it prints another "
+                  "SHA, stop and ask the operator.",
                   "Annotated tag on the full merge SHA: "
                   '`git tag -a v0.y.0 <merge sha> -m "v0.y.0"`',
                   "git push origin v0.y.0"],
@@ -223,8 +239,9 @@ REQUIRED = {
                                    "and require `open_issues == 0`; if an issue arrived since "
                                    "step 2, stop and ask the operator. If only "
                                    "`closed_issues` changed since the merge, tell the operator "
-                                   "that the published count is out of date, and go on. Then "
-                                   "close it: "
+                                   "that the published count is out of date, and go on. Write "
+                                   "the board publish in the record as an open step, so a clear "
+                                   "cannot lose it. Then close it: "
                                    f"`{MILESTONE_CLOSE}`",
                                    "r.current_release(",
                                    "in `~/Harmonic_Projects/HRSE2`, in the background, "
@@ -239,13 +256,17 @@ REQUIRED = {
                                    "every `vitalharmony/harmonic-forge` row whose `milestone` is "
                                    "`0.y` has `state` and `milestone_state` both `CLOSED`, and "
                                    "there is at least one such row",
+                                   "the newest run in `gh run list -R vitalharmony/hrse "
+                                   "--workflow board-dashboard.yml -L 3 --json "
+                                   "createdAt,status,conclusion` "
                                    "that started after the capture finished with `success`",
                                    "the Forge tab shows `0.y` at 100% done and `0.<y+1>` as "
                                    "current. If the browser is not signed in, ask the operator "
                                    "to look; never enter a credential.",
                                    "If the publish or a proof fails, the tag and the close "
-                                   "stand: tell the operator at once, and write it in the record "
-                                   "as an open step, so a resumed session retries it."],
+                                   "stand: tell the operator at once, and leave it open in the "
+                                   "record, so a resumed session retries it. Clear it only when "
+                                   "all four pass."],
     "Refinement pass": ["never blocks the tag",
                         "Under the operator's `SCAN F open-issues` line, run exactly one "
                         f"unprojected scan: `{SCAN}`",
@@ -267,15 +288,32 @@ REQUIRED = {
                               "never above 11",
                               "~/.claude/state/belt/candidates/deferrals/",
                               "Parked handoffs",
-                              "After the operator's rulings have moved issues, publish the "
+                              "`completed` in step 4's snapshot, and read by number any that "
+                              "it lacks.",
+                              "After the operator's rulings have moved issues, write a second "
+                              "publish in the record as an open step and publish the "
                               "board once more with step 15's command, at least 30 minutes "
-                              "after the last publish",
+                              "after the last publish, so the next release's counts are right. "
+                              "Require its first and third proofs again, against the time of the "
+                              "last move, and that every moved issue's row in the capture shows "
+                              "its new `milestone`",
+                              "Clear it only when all three pass.",
                               "The skill reports done only when no publish is still open in "
                               "the record."],
     "Back to main": ["git fetch origin", "git merge --ff-only origin/main",
                      f"git worktree remove {WORKTREE}",
                      "git branch -d release/0.y.0", "git status --short",
                      "then ask the operator for the forced delete or leave the branch."],
+}
+
+# Every "ask the operator" in the push, merge and tag steps, with the words after it: a
+# failed check or a ruling. An added one, such as a request for a go, fails (AC1).
+ASKS = re.compile(r"ask the operator\b[^.,]*", re.I)
+ASKS_ALLOWED = {
+    "Push": ["ask the operator to read what changed", "ask the operator which issue it was",
+             "ask the operator to read what changed"],
+    "Merge": [],
+    "Tag": ["ask the operator", "ask the operator"],
 }
 
 # Every `gh` invocation in SKILL.md must match one of these (AC3: no step scans issues).
@@ -475,7 +513,8 @@ class ReleaseSkillText(unittest.TestCase):
                                 ("git tag -a v0.y.0", "Tag"), ("git push origin v0.y.0", "Tag")):
             index, body = self._step(prefix)
             self.assertEqual(self._at(command)[0], index, command)
-            self.assertNotRegex(body, r"HOLD|Ask the operator(?! which issue)|for a go\b", prefix)
+            self.assertNotRegex(body, r"HOLD|for a go\b", prefix)
+            self.assertEqual(ASKS.findall(body), ASKS_ALLOWED[prefix], prefix)
         text = _flat(SKILL.read_text(encoding="utf-8"))
         self.assertIn("**`/release 0.y`, typed by the operator, is the go for the push, the "
                       "merge and the tag**, also in a session that resumes the release. Never "
@@ -496,7 +535,9 @@ class ReleaseSkillText(unittest.TestCase):
                        "SHA.",
                        "check the worktree, the PR, the tag on `origin` and the milestone live, "
                        "and continue at the first step not done. Live state wins over the "
-                       "record. A check or CI result counts only for the head SHA it ran on. "
+                       "record, but a closed milestone does not finish its step: that step is "
+                       "done only when the record shows no open publish. "
+                       "A check or CI result counts only for the head SHA it ran on. "
                        "The push step's remedy for a moved `main` always starts again from its "
                        "beginning."):
             with self.subTest(needle=needle):
