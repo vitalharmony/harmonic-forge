@@ -874,6 +874,7 @@
    "gh pr merge 1758 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse --squash",
    "gh pr merge 1799 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/hrse --squash",
    "gh pr merge 2 --repo o/b --match-head-commit ffffffffffffffffffffffffffffffffffffffff",
+   "gh pr merge 2200 --repo vitalharmony/harmonic-forge --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff",
    "gh pr merge 273 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/harmonic-forge --squash",
    "gh pr merge 274 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/harmonic-forge --squash",
    "gh pr merge 3 --repo o/c --match-head-commit ffffffffffffffffffffffffffffffffffffffff",

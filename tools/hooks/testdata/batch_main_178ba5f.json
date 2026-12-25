@@ -1147,6 +1147,14 @@
    "2"
   ]
  },
+ "gh pr merge 2200 --repo vitalharmony/harmonic-forge --squash --match-head-commit ffffffffffffffffffffffffffffffffffffffff": {
+  "decide": "ask",
+  "issue": null,
+  "pr": [
+   "vitalharmony/harmonic-forge",
+   "2200"
+  ]
+ },
  "gh pr merge 273 --match-head-commit ffffffffffffffffffffffffffffffffffffffff --repo vitalharmony/harmonic-forge --squash": {
   "decide": "ask",
   "issue": null,
