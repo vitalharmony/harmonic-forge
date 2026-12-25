@@ -39,8 +39,8 @@ transaction log and a copy of each snapshot in the same folder.
 To resume after a clear, read the record, then check the worktree, the PR, the
 tag on `origin` and the milestone live, and continue at the first step not done.
 Live state wins over the record, but a closed milestone does not finish its step:
-that step is done only when the record shows no open publish. A check or CI result counts only for the head
-SHA it ran on. The push step's remedy for a moved `main` always starts again from
+that step is done only when the record shows its own publish is no longer open.
+A check or CI result counts only for the head SHA it ran on. The push step's remedy for a moved `main` always starts again from
 its beginning. Ask again only for a `SCAN` or `BATCH` line that has lapsed, or for
 a `SCAN` line typed in another session.
 
