@@ -44,6 +44,8 @@ Tests excluded.
 | [`gate_ci.py`](../../tools/gh/gate_ci.py) | A Lane 3 PASS may not outrun the PR's own CI (harmonic-forge#504). |
 | [`gh_budget.py`](../../tools/gh/gh_budget.py) | What is left in an account's two GitHub budgets (harmonic-forge#2164). |
 | [`gh_issue.py`](../../tools/gh/gh_issue.py) | Create a GitHub issue and, if a project board is configured, add it there. |
+| [`gh_read.py`](../../tools/gh/gh_read.py) | One GitHub reader that picks REST or GraphQL by what is left (harmonic-forge#2166). |
+| [`gh_read_graphql.py`](../../tools/gh/gh_read_graphql.py) | The GraphQL side of `gh_read` (harmonic-forge#2166): its queries, and their answers turned into the REST shape that `gh_read` lists. |
 | [`gh_scan_patterns.py`](../../tools/gh/gh_scan_patterns.py) | Shared scan-detection + budget/override state for the REST budget guard (harmonic-forge#650). |
 | [`imc_waiver.py`](../../tools/gh/imc_waiver.py) | The IMC waiver: record it on the issue, and answer whether it exists (harmonic-forge#895, R-0384). |
 | [`issue_thread.py`](../../tools/gh/issue_thread.py) | Core reads of one issue's thread and labels (harmonic-forge#1592). |

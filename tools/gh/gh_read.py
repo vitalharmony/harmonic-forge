@@ -216,8 +216,8 @@ def _board(repo: str, numbers: list[int], fields: list[str]) -> tuple[str, objec
         return out
 
     def other() -> dict:
-        result = gh_issue.rest_runner(
-            ["gh", "api", "graphql", "-f", f"query={graphql.board_query(repo, numbers, fields)}"], owner)
+        query = graphql.board_query(repo, numbers, fields)
+        result = gh_issue.rest_runner(["gh", "api", "graphql", "-f", f"query={query}"], owner)
         if not result.stdout.strip():
             raise Refused(f"exit {result.returncode}: {result.stderr.strip()[:300]}")
         node = graphql.payload_data(account, json.loads(result.stdout))["repository"]
