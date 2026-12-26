@@ -46,6 +46,16 @@
           },
           {
             "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/gh/block_closing_keywords.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/enforce_gate_ci_on_raw_post.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "python3 \"@FORGE_ROOT@/tools/hooks/deny_lane3_ae_self_post.py\"",
             "onFailure": "block"
           },
@@ -261,6 +271,11 @@
             "type": "command",
             "command": "f=\"@FORGE_ROOT@/tools/hooks/batch_preflight.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/batch_consume.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 30
           }
         ]
       },

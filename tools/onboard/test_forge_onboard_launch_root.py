@@ -40,6 +40,8 @@ class LaunchRootRendering(unittest.TestCase):
         self.copy = self.tmp / "forge-copy"
         shutil.copytree(fo._THIS_CHECKOUT / "tools" / "hooks", self.copy / "tools" / "hooks",
                         ignore=shutil.ignore_patterns("__pycache__"))
+        (self.copy / "tools" / "gh").mkdir()
+        shutil.copy(fo._THIS_CHECKOUT / "tools" / "gh" / "block_closing_keywords.py", self.copy / "tools" / "gh")
         self.config = self.home / ".config" / "harmonic-forge" / "instance.toml"
         self.config.parent.mkdir(parents=True)
 
@@ -74,7 +76,7 @@ class LaunchRootRendering(unittest.TestCase):
                 data, error = fo._lane_set()
                 self.assertIsNone(error)
                 commands = [h["command"] for blocks in data["hooks"].values() for b in blocks for h in b["hooks"]]
-                self.assertTrue(all("${HOME}/harmonic-forge/tools/hooks/" in c for c in commands), commands[0])
+                self.assertTrue(all("${HOME}/harmonic-forge/tools/" in c for c in commands), commands[0])
                 check = fo.check_hooks(self.project(f"linked-{label}"))
                 self.assertEqual(check.status, fo.OK, check.detail)
                 self.assertNotIn("runs twice", check.detail)

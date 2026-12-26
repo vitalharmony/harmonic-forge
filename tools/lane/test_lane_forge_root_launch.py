@@ -39,9 +39,10 @@ def _git_state() -> tuple:
 
 
 def _roots(cell: dict) -> set[str]:
-    """Each `--settings` command's script directory."""
+    """Each `--settings` command's script directory, with the one script outside
+    `tools/hooks` (harmonic-forge#2216) counted under the same root."""
     hooks = tll._settings_value(cell)["hooks"]
-    return {h["command"].split('"')[1].rsplit("/", 1)[0]
+    return {h["command"].split('"')[1].replace("/tools/gh/block_closing_keywords.py", "/tools/hooks/x").rsplit("/", 1)[0]
             for blocks in hooks.values() for b in blocks for h in b["hooks"]}
 
 
@@ -76,6 +77,8 @@ class RulesPullAtTheRoot(unittest.TestCase):
             root.mkdir()
             shutil.copytree(WORKTREE / "tools" / "hooks", root / "tools" / "hooks",
                             ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "tools" / "gh").mkdir()
+            shutil.copy(WORKTREE / "tools" / "gh" / "block_closing_keywords.py", root / "tools" / "gh")
             (root / "sync_rules.py").write_text(
                 "from pathlib import Path\n"
                 "Path(__file__).with_name('pulled').write_text('yes')\n")
@@ -106,6 +109,8 @@ class LaunchFolderRefresh(unittest.TestCase):
             root = tree.root / "other-forge"
             shutil.copytree(WORKTREE / "tools" / "hooks", root / "tools" / "hooks",
                             ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "tools" / "gh").mkdir()
+            shutil.copy(WORKTREE / "tools" / "gh" / "block_closing_keywords.py", root / "tools" / "gh")
             (root / "sync_rules.py").write_text(self._STUB.replace("{code}", str(code)))
             folder = tree.main
             delivered = folder / ".claude" / "rules"
@@ -251,6 +256,8 @@ class BuildRefusalNamesTheValueAsWritten(unittest.TestCase):
             fx2 = tree.home / "fx2"
             shutil.copytree(WORKTREE / "tools" / "hooks", fx2 / "tools" / "hooks",
                             ignore=shutil.ignore_patterns("__pycache__"))
+            (fx2 / "tools" / "gh").mkdir()
+            shutil.copy(WORKTREE / "tools" / "gh" / "block_closing_keywords.py", fx2 / "tools" / "gh")
             (fx2 / "tools" / "hooks" / "block_blind_repeat.py").unlink()
             with tree.instance_toml.open("a", encoding="utf-8") as fh:
                 fh.write('forge_root = "~/fx/../fx2"\n')
@@ -270,6 +277,8 @@ class BuildRefusalNamesTheValueAsWritten(unittest.TestCase):
             fx2 = tree.root / "fx2"
             shutil.copytree(WORKTREE / "tools" / "hooks", fx2 / "tools" / "hooks",
                             ignore=shutil.ignore_patterns("__pycache__"))
+            (fx2 / "tools" / "gh").mkdir()
+            shutil.copy(WORKTREE / "tools" / "gh" / "block_closing_keywords.py", fx2 / "tools" / "gh")
             (fx2 / "tools" / "hooks" / "block_blind_repeat.py").unlink()
             home = tree.root / "ho\tme"
             shutil.copytree(tree.home, home, symlinks=True)

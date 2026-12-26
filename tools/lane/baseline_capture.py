@@ -172,7 +172,7 @@ def write_codex_hooks(checkout: Path) -> None:
 
 def link_forge_tools(home: Path, tools: Path) -> Path:
     """Make `<home>/harmonic-forge` a fixture forge root over the checkout under
-    test's `tools/` and return it (harmonic-forge#1307, #1526): `tools/hooks` is
+    test's `tools/` and return it (harmonic-forge#1307, #1526): `tools/hooks` and `tools/gh` are
     copied, since a build refuses a target resolving outside the root (round 1),
     and every other child is linked. Never the checkout itself: the root's
     `sync_rules.py --pull` would run a real `git pull --ff-only` on it."""
@@ -180,8 +180,8 @@ def link_forge_tools(home: Path, tools: Path) -> Path:
     if not (forge / "tools").exists():
         (forge / "tools").mkdir(parents=True)
         for child in tools.resolve().iterdir():
-            if child.name == "hooks":
-                shutil.copytree(child, forge / "tools" / "hooks", ignore=shutil.ignore_patterns("__pycache__"))
+            if child.name in ("hooks", "gh"):
+                shutil.copytree(child, forge / "tools" / child.name, ignore=shutil.ignore_patterns("__pycache__"))
             else:
                 (forge / "tools" / child.name).symlink_to(child)
     return forge

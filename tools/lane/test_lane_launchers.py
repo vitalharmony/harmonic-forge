@@ -82,12 +82,12 @@ def _lane_dir_in_forge(root: Path) -> Path:
     forge = root / "lanedir-forge"
     lane_dir = forge / "tools" / "lane"
     lane_dir.mkdir(parents=True)
-    for copied in ("onboard", "hooks"):  # hooks: every target resolves under the root (#1526)
+    for copied in ("onboard", "hooks", "gh"):  # hooks: every target resolves under the root (#1526)
         shutil.copytree(LANE_DIR.parent / copied, forge / "tools" / copied, ignore=shutil.ignore_patterns("__pycache__"))
     for sibling in LANE_DIR.parent.iterdir():
         # routing is never linked: _place_route_mod writes the mod at
         # lane_dir/../routing, and a link would write through into the checkout.
-        if sibling.is_dir() and sibling.name not in ("lane", "onboard", "hooks", "routing"):
+        if sibling.is_dir() and sibling.name not in ("lane", "onboard", "hooks", "gh", "routing"):
             (forge / "tools" / sibling.name).symlink_to(sibling)
     (forge / "projects.toml").write_text(
         "[[project]]\n"
@@ -148,7 +148,7 @@ class _FixtureTree:
             ignore = shutil.ignore_patterns("__pycache__", ".pytest_cache")
             for entry in tools.iterdir():
                 dest = self.forge / "tools" / entry.name
-                if entry.name in ("lane", "onboard", "hooks"):  # hooks: targets resolve under the root
+                if entry.name in ("lane", "onboard", "hooks", "gh"):  # hooks: targets resolve under the root
                     shutil.copytree(entry, dest, ignore=ignore)
                 else:
                     dest.symlink_to(entry)

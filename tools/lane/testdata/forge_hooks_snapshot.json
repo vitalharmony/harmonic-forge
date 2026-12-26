@@ -396,7 +396,7 @@
       "event": "PreToolUse",
       "matcher": "Bash",
       "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/enforce_gate_ci_on_raw_post.py\"",
-      "reason": "harmonic-forge only: not in the Forge lane hook set, so it stays in forge's settings"
+      "reason": "in the Forge lane hook set since harmonic-forge#2216; forge's settings keep it for a session with no lane"
     },
     {
       "event": "PreToolUse",

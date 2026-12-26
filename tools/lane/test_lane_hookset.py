@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "onboard"))
 import lane_hookset as hs  # noqa: E402
+import required_hooks as rh  # noqa: E402
 
 SET_FILE = HERE / "lane_hooks.json"
 OVERLAY_FILE = HERE / "lane_hooks.operator.json"
@@ -288,9 +291,9 @@ class Build(_Tmp):
         for data in (_set(), overlay):
             for _e, _m, handler in hs.handlers(data["hooks"]):
                 self.assertNotIn("HOME", handler["command"])
-                self.assertIn("@FORGE_ROOT@/tools/hooks/", handler["command"])
+                self.assertRegex(handler["command"], r"@FORGE_ROOT@/tools/(hooks/|gh/block_closing_keywords\.py)")
 
-    def test_the_core_set_holds_62_entries(self):
+    def test_the_core_set_holds_65_entries(self):
         # +1: TaskCreate tasklist_hold (harmonic-forge#1477); +1: UserPromptSubmit
         # surface_dry_run_failures (harmonic-forge#1544); -9: the operator
         # overlay (harmonic-forge#1525); +1: PreToolUse worktree_busy_guard
@@ -306,24 +309,26 @@ class Build(_Tmp):
         # (harmonic-forge#1835); +1: Stop require_local_times (harmonic-forge#1951); +1:
         # PostToolUse batch_preflight (harmonic-forge#2134); +2: PreToolUse
         # deny_foreground_slot and PostToolBatch yield_to_operator (harmonic-forge#2140); +1:
-        # UserPromptSubmit reconcile_tasklist (harmonic-forge#2141)
-        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 62)
+        # UserPromptSubmit reconcile_tasklist (harmonic-forge#2141); +3: block_closing_keywords,
+        # enforce_gate_ci_on_raw_post and batch_consume (harmonic-forge#2216)
+        self.assertEqual(sum(1 for _ in hs.handlers(_set()["hooks"])), 65)
 
-    def test_the_effective_operator_set_holds_72_entries(self):
+    def test_the_effective_operator_set_holds_75_entries(self):
         # +1: PostToolUse CronList enforce_belt_arming (harmonic-forge#1843); -2: the
         # downshift and gate-readiness sweep reminders (harmonic-forge#1777); +3:
         # provenance_prompt and record_provenance (harmonic-forge#1293); +1:
         # precheck_lint (harmonic-forge#1292); +2: start_gate (harmonic-forge#1835); +1: Stop
         # require_local_times (harmonic-forge#1951); +1: PostToolUse batch_preflight
         # (harmonic-forge#2134); +2: deny_foreground_slot and yield_to_operator
-        # (harmonic-forge#2140); +1: reconcile_tasklist (harmonic-forge#2141)
-        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 72)
+        # (harmonic-forge#2140); +1: reconcile_tasklist (harmonic-forge#2141); +3: the
+        # protections of harmonic-forge#2216
+        self.assertEqual(sum(1 for _ in hs.handlers(_effective()["hooks"])), 75)
 
 
 # harmonic-forge#1613: the only form that lets a crash reach `onFailure`. Matched
 # whole, so any wrapper around it (`|| true`, `|| :`, `; exit 0`) counts as guarded.
 PLAIN_FORM = re.compile(
-    r'python3 "(\$\{HOME\}/harmonic-forge|@FORGE_ROOT@)/tools/hooks/[A-Za-z0-9_]+\.py"')
+    r'python3 "(\$\{HOME\}/harmonic-forge|@FORGE_ROOT@)/tools/(hooks/[A-Za-z0-9_]+|gh/block_closing_keywords)\.py"')
 # The PreToolUse hooks still wired as `[ -f … ] && … || true`, with their handler
 # count across the three files.
 STILL_GUARDED = {
@@ -333,7 +338,7 @@ STILL_GUARDED = {
 }
 # harmonic-forge#1292: settings.json and the lane set each gain precheck_lint.py,
 # in addition to block_unbounded_poll.py (retired only by harmonic-forge#1922).
-PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 31, SET_FILE: 31, OVERLAY_FILE: 3}  # +1 set, harmonic-forge#2140
+PRE_TOOL_USE_FILES = {ROOT / ".claude" / "settings.json": 31, SET_FILE: 33, OVERLAY_FILE: 3}  # +1 set, harmonic-forge#2140; +2 set, #2216
 
 
 class OnFailure(_Tmp):
@@ -389,9 +394,84 @@ class OnFailure(_Tmp):
         with mock.patch.dict(os.environ, {"HOME": str(self.fixture_home())}):
             value = hs.build(SET_FILE, ROOT, "test", overlay="operator")
         handlers = [h for block in value["hooks"]["PreToolUse"] for h in block["hooks"]]
-        self.assertEqual(len(handlers), 31 + 3)  # +1 precheck_lint, harmonic-forge#1292; +1 deny_foreground_slot, harmonic-forge#2140
+        self.assertEqual(len(handlers), 33 + 3)  # +1 precheck_lint, harmonic-forge#1292; +1 deny_foreground_slot, harmonic-forge#2140
         for handler in handlers:
             self.assertEqual(handler.get("onFailure"), "block", handler)
+
+
+class Protections(_Tmp):
+    """harmonic-forge#2216: a protection that applies to a lane is in the core
+    set itself, whatever a repo's or the user's own settings also wire."""
+
+    @staticmethod
+    def _rewire(script: str, event: str, matcher: str | None) -> dict:
+        """The core set with `script` taken out of `event`, then registered
+        there again under `matcher` unless that is None."""
+        hooks = _set()["hooks"]
+        moved = []
+        for block in hooks[event]:
+            moved += [h for h in block["hooks"] if f"/{script}" in h["command"]]
+            block["hooks"] = [h for h in block["hooks"] if f"/{script}" not in h["command"]]
+        if matcher is not None:
+            hooks[event].append({"matcher": matcher, "hooks": moved})
+        return hooks
+
+    def test_the_core_set_wires_every_lane_protection(self):
+        self.assertGreater(len(rh.LANE_PROTECTIONS), 0)
+        self.assertEqual(rh.required_hook_gaps(_set()["hooks"], rh.LANE_PROTECTIONS), [])
+
+    def test_removing_any_protection_is_named(self):
+        for script, event, _tools in rh.LANE_PROTECTIONS:
+            with self.subTest(script=script, event=event):
+                self.assertEqual(
+                    rh.required_hook_gaps(self._rewire(script, event, None), rh.LANE_PROTECTIONS),
+                    [f"{script} (not registered under {event})"])
+
+    def test_a_protection_whose_matcher_loses_a_tool_is_named(self):
+        for script, event, tools in rh.LANE_PROTECTIONS:
+            for tool in tools or ():
+                with self.subTest(script=script, event=event, tool=tool):
+                    kept = "|".join(t for t in tools if t != tool) or "NoSuchTool"
+                    self.assertEqual(
+                        rh.required_hook_gaps(self._rewire(script, event, kept), rh.LANE_PROTECTIONS),
+                        [f"{script} (under {event}, matcher does not cover {tool})"])
+
+    def test_the_two_lists_hold_the_21_approved_protections(self):
+        # By name: a count would accept one protection swapped for another hook.
+        self.assertEqual({f"{s}/{e}" for s, e, _t in rh.LANE_PROTECTIONS}, {
+            "auto_ae_toggle.py/PreToolUse", "auto_ae_toggle.py/UserPromptSubmit",
+            "batch_consume.py/PostToolUse", "batch_gate.py/PreToolUse",
+            "block_closing_keywords.py/PreToolUse", "block_data_migration_close.py/PreToolUse",
+            "block_gate_and_write_same_command.py/PreToolUse", "block_irreversible_ops.py/PreToolUse",
+            "block_lane1_status_claims.py/PreToolUse", "block_lane2_status_claims.py/PreToolUse",
+            "block_missing_preclose_inspection.py/PreToolUse", "block_route_tightened_merge.py/PreToolUse",
+            "block_undetermined_phase_close.py/PreToolUse", "deny_cross_session_contact.py/PreToolUse",
+            "deny_lane3_ae_self_post.py/PreToolUse", "enforce_gate_ci_on_raw_post.py/PreToolUse",
+            "lane3_cloud_cli_policy.py/PreToolUse", "precheck_gate.py/PreToolUse",
+            "precheck_store_guard.py/PreToolUse"})
+        self.assertEqual(set(rh.NOT_IN_THE_LANE_SET), {
+            "deny_advisory_subagent_gh_writes.py", "gate_codex_tool.py", "lane3_codex_write_guard.py"})
+
+    def test_the_ones_left_out_exist_and_give_a_reason(self):
+        for script, reason in rh.NOT_IN_THE_LANE_SET.items():
+            with self.subTest(script=script):
+                self.assertTrue((ROOT / "tools" / "hooks" / script).is_file())
+                self.assertTrue(reason)
+                self.assertNotIn(script, _named(_set()))
+
+    def test_only_the_one_script_outside_the_hooks_folder_is_accepted(self):
+        name = "tools/gh/block_closing_keywords.py"
+        self.assertEqual(hs.stored_paths(f'python3 "@FORGE_ROOT@/{name}"'), [name])
+        for other in ("tools/gh/other.py", "tools/gh/gate_ci.py", "tools/gh/block_closing_keywords_py"):
+            with self.subTest(other=other), self.assertRaises(hs.SetError):
+                hs.stored_paths(f'python3 "@FORGE_ROOT@/{other}"')
+
+    def test_a_missing_script_outside_the_hooks_folder_refuses_the_build(self):
+        root = self.tmp / "forge-x"
+        shutil.copytree(ROOT / "tools" / "hooks", root / "tools" / "hooks",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        with self.assertRaisesRegex(hs.SetError, "block_closing_keywords.py"):
+            hs.build(SET_FILE, root, "test", overlay="none")
 
 
 class Policy(_Tmp):
@@ -834,15 +914,16 @@ class Doubled(unittest.TestCase):
                 self.assertEqual(hs.doubled(_set(OP), {"p": self._settings(event, matcher, handler)})[0], [])
 
     def test_doubled_reports_a_user_level_double(self):
-        """Change 6: ~/.claude/settings.json wires two set scripts by absolute
-        path, so both run twice at every lane."""
+        """Change 6: ~/.claude/settings.json wires three set scripts by absolute
+        path, so each runs twice at every lane."""
         user = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
             {"type": "command", "command": "python3 /home/u/harmonic-forge/tools/hooks/batch_gate.py"},
             {"type": "command", "command": "python3 /home/u/harmonic-forge/tools/hooks/block_irreversible_ops.py"},
             {"type": "command", "command": "python3 /home/u/harmonic-forge/tools/gh/block_closing_keywords.py"},
         ]}]}}
         doubles, _ = hs.doubled(_set(OP), {"user": user})
-        self.assertEqual(len(doubles), 2)
+        self.assertEqual(len(doubles), 3)
+        self.assertTrue(any("block_closing_keywords.py" in d for d in doubles))
         self.assertTrue(any("batch_gate.py" in d for d in doubles))
         self.assertTrue(any("block_irreversible_ops.py" in d for d in doubles))
 
@@ -965,7 +1046,9 @@ class Overlay(_Tmp):
         # harmonic-forge#2134 one PostToolUse row, batch_preflight, and
         # harmonic-forge#2140 one PreToolUse row, deny_foreground_slot, and one
         # PostToolBatch row, yield_to_operator, and
-        # harmonic-forge#2141 one UserPromptSubmit row, reconcile_tasklist, after f61ac37;
+        # harmonic-forge#2141 one UserPromptSubmit row, reconcile_tasklist, and
+        # harmonic-forge#2216 two PreToolUse rows, block_closing_keywords and
+        # enforce_gate_ci_on_raw_post, and one PostToolUse row, batch_consume, after f61ac37;
         # every other handler is f61ac37's. The fixture was edited by hand for
         # harmonic-forge#1777: its gate-readiness sweep and downshift reminder
         # rows and lane_only name were dropped with the hooks, so no frozen copy
@@ -978,11 +1061,12 @@ class Overlay(_Tmp):
                  or "precheck_lint.py" in t[2] or "start_gate.py" in t[2]
                  or "require_local_times.py" in t[2] or "batch_preflight.py" in t[2]
                  or "deny_foreground_slot.py" in t[2] or "yield_to_operator.py" in t[2]
-                 or "reconcile_tasklist.py" in t[2]
+                 or "reconcile_tasklist.py" in t[2] or "block_closing_keywords.py" in t[2]
+                 or "enforce_gate_ci_on_raw_post.py" in t[2] or "batch_consume.py" in t[2]
                  or (t[0], t[1]) == ("PostToolUse", "CronList")]
         self.assertEqual(sorted(t[0] for t in added),
-                         ["PostToolBatch", "PostToolUse", "PostToolUse", "PostToolUse", "PostToolUseFailure",
-                          "PreToolUse", "PreToolUse", "PreToolUse",
+                         ["PostToolBatch", "PostToolUse", "PostToolUse", "PostToolUse", "PostToolUse", "PostToolUseFailure",
+                          "PreToolUse", "PreToolUse", "PreToolUse", "PreToolUse", "PreToolUse",
                           "SessionStart", "SessionStart", "SessionStart", "SessionStart", "Stop", "UserPromptSubmit",
                           "UserPromptSubmit", "UserPromptSubmit", "UserPromptSubmit", "UserPromptSubmit"])
         self.assertEqual([t for t in _tuples(data) if t not in added],
@@ -1204,7 +1288,7 @@ class Overlay(_Tmp):
         proc = self.cli("build", "--set", str(SET_FILE))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(_named(json.loads(proc.stdout)) & SIX, SIX)
-        self.assertIn("62 core + 10 operator", proc.stderr)  # +1 reconcile_tasklist, harmonic-forge#2141; +2 deny_foreground_slot/yield_to_operator, harmonic-forge#2140; +1 PostToolUse batch_preflight, harmonic-forge#2134; +1 Stop require_local_times, harmonic-forge#1951; +1 CronList, harmonic-forge#1843; +3 provenance_prompt/record_provenance, harmonic-forge#1293; -2 core, harmonic-forge#1777; +1 precheck_lint, harmonic-forge#1292; +2 start_gate, harmonic-forge#1835
+        self.assertIn("65 core + 10 operator", proc.stderr)  # +1 reconcile_tasklist, harmonic-forge#2141; +2 deny_foreground_slot/yield_to_operator, harmonic-forge#2140; +1 PostToolUse batch_preflight, harmonic-forge#2134; +1 Stop require_local_times, harmonic-forge#1951; +1 CronList, harmonic-forge#1843; +3 provenance_prompt/record_provenance, harmonic-forge#1293; -2 core, harmonic-forge#1777; +1 precheck_lint, harmonic-forge#1292; +2 start_gate, harmonic-forge#1835
         self.assertIn(str(config), proc.stderr)
 
 
