@@ -131,7 +131,7 @@ class Records(Base):
         self.log(failure(), failure())
         self.marker.unlink()
         self.records()
-        self.log(failure(cls="args"), failure(cls="args"))  # another log of the same length
+        self.log(*[failure(cls="args")] * 4)  # another log, with a repeat past the marker's offset
         self.before = b""
         self.records()
 
