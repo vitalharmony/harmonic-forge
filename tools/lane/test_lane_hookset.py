@@ -403,26 +403,55 @@ class Protections(_Tmp):
     """harmonic-forge#2216: a protection that applies to a lane is in the core
     set itself, whatever a repo's or the user's own settings also wire."""
 
+    @staticmethod
+    def _rewire(script: str, event: str, matcher: str | None) -> dict:
+        """The core set with `script` taken out of `event`, then registered
+        there again under `matcher` unless that is None."""
+        hooks = _set()["hooks"]
+        moved = []
+        for block in hooks[event]:
+            moved += [h for h in block["hooks"] if f"/{script}" in h["command"]]
+            block["hooks"] = [h for h in block["hooks"] if f"/{script}" not in h["command"]]
+        if matcher is not None:
+            hooks[event].append({"matcher": matcher, "hooks": moved})
+        return hooks
+
     def test_the_core_set_wires_every_lane_protection(self):
         self.assertGreater(len(rh.LANE_PROTECTIONS), 0)
-        self.assertEqual(rh.missing_protections(_set()["hooks"]), [])
+        self.assertEqual(rh.required_hook_gaps(_set()["hooks"], rh.LANE_PROTECTIONS), [])
 
     def test_removing_any_protection_is_named(self):
-        for script in rh.LANE_PROTECTIONS:
-            with self.subTest(script=script):
-                hooks = _set()["hooks"]
-                for blocks in hooks.values():
-                    for block in blocks:
-                        block["hooks"] = [h for h in block["hooks"] if f"/{script}" not in h["command"]]
-                self.assertEqual(rh.missing_protections(hooks), [script])
+        for script, event, _tools in rh.LANE_PROTECTIONS:
+            with self.subTest(script=script, event=event):
+                self.assertEqual(
+                    rh.required_hook_gaps(self._rewire(script, event, None), rh.LANE_PROTECTIONS),
+                    [f"{script} (not registered under {event})"])
+
+    def test_a_protection_whose_matcher_loses_a_tool_is_named(self):
+        for script, event, tools in rh.LANE_PROTECTIONS:
+            for tool in tools or ():
+                with self.subTest(script=script, event=event, tool=tool):
+                    kept = "|".join(t for t in tools if t != tool) or "NoSuchTool"
+                    self.assertEqual(
+                        rh.required_hook_gaps(self._rewire(script, event, kept), rh.LANE_PROTECTIONS),
+                        [f"{script} (under {event}, matcher does not cover {tool})"])
+
+    def test_every_pretooluse_hook_is_listed_as_wired_or_left_out(self):
+        listed = {s for s, _e, _t in rh.LANE_PROTECTIONS} | set(rh.NOT_IN_THE_LANE_SET)
+        for path in (SET_FILE, OVERLAY_FILE, ROOT / ".claude" / "settings.json"):
+            with self.subTest(path=path.name):
+                hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
+                found = _named({"hooks": {"PreToolUse": hooks["PreToolUse"]}})
+                self.assertTrue(found)
+                self.assertEqual(found - listed, set())
 
     def test_the_ones_left_out_exist_and_give_a_reason(self):
-        self.assertEqual(set(rh.NOT_IN_THE_LANE_SET) & set(rh.LANE_PROTECTIONS), set())
+        self.assertEqual(set(rh.NOT_IN_THE_LANE_SET) & {s for s, _e, _t in rh.LANE_PROTECTIONS}, set())
         for script, reason in rh.NOT_IN_THE_LANE_SET.items():
             with self.subTest(script=script):
                 self.assertTrue((ROOT / "tools" / "hooks" / script).is_file())
                 self.assertTrue(reason)
-                self.assertNotIn(script, _named(_effective()))
+                self.assertNotIn(script, _named(_set()))
 
     def test_only_the_one_script_outside_the_hooks_folder_is_accepted(self):
         name = "tools/gh/block_closing_keywords.py"

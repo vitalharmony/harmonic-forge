@@ -79,13 +79,18 @@ def _covers(matcher: object, tool: str) -> bool:
         return False
 
 
+def _names(command: str, script: str) -> bool:
+    """`command` runs `script` itself, not a script whose name ends with it."""
+    return re.search(rf"(?<!\w){re.escape(script)}", command) is not None
+
+
 def required_hook_gaps(hooks: dict, required: tuple = REQUIRED_HOOKS) -> list[str]:
     """Each requirement `hooks` does not satisfy, as a readable string."""
     gaps: list[str] = []
     for script, event, tools in required:
         blocks = hooks.get(event) if isinstance(hooks.get(event), list) else []
         named = [b for b in blocks if isinstance(b, dict)
-                 and any(isinstance(h, dict) and f"/{script}" in str(h.get("command", ""))
+                 and any(isinstance(h, dict) and _names(str(h.get("command", "")), script)
                          for h in b.get("hooks") or [])]
         if not named:
             gaps.append(f"{script} (not registered under {event})")
