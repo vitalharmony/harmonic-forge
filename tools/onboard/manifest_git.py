@@ -23,13 +23,13 @@ def checkout_root(start: Path) -> Path | None:
     return None
 
 
-def _git_lines(*args: str) -> list[str] | None:
+def _git_lines(*args: str, timeout: float = 10) -> list[str] | None:
     """`git <args>`'s stdout lines with the caller's GIT_* location variables
     removed, or None when git fails."""
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV}
     try:
         result = subprocess.run(["git", *args], capture_output=True, text=True,
-                                timeout=10, env=env)
+                                timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.splitlines() if result.returncode == 0 else None

@@ -278,7 +278,11 @@ def collect_live_issue_refs(prompt: str, doc_text: str) -> list[tuple[str, str]]
     if built is None:
         return []
     pattern, _gloss = built
-    forge = _manifest_scope().forge_project()
+    try:
+        scope = _manifest_scope()
+        forge = scope.forge_project()
+    except Exception:  # noqa: BLE001 -- no manifest module: as with no known forge, drop nothing
+        forge = None
     prefixes = {p: rc for p, rc in parse_repo_prefixes(doc_text).items() if p != "L"}
     seen: list[tuple[str, str]] = []
     in_fence = False
@@ -304,7 +308,7 @@ def collect_live_issue_refs(prompt: str, doc_text: str) -> list[tuple[str, str]]
             # With no known forge account nothing is dropped: the Tier check reads this list.
             on_account = STRIP_MARKDOWN.sub("", account).strip().lower()
             if not (forge is None or on_account.startswith((forge.account or "").lower())
-                    or _manifest_scope().home_project(clean_repo)):
+                    or scope.home_project(clean_repo)):
                 continue
             pair = (clean_repo, number)
             if pair not in seen:
@@ -1669,8 +1673,11 @@ def main() -> None:
     try:
         doc_text = DOC_PATH.read_text(encoding="utf-8")
         expanded = annotate(prompt, doc_text)
-        refs = [ref for ref in collect_live_issue_refs(prompt, doc_text)
-                if _manifest_scope().home_project(ref[0])]
+        refs = collect_live_issue_refs(prompt, doc_text)
+        try:
+            refs = [ref for ref in refs if _manifest_scope().home_project(ref[0])]
+        except Exception:  # noqa: BLE001 -- the expansion still prints; nothing is fetched
+            refs = []
     except Exception:
         # Fail open (AC2): never block the operator's message on a doc
         # or parse problem. The BATCH receipt above survives this.

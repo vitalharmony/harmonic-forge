@@ -143,8 +143,10 @@ class BranchHints(Scratch):
         latin = self.write("")
         latin.write_bytes(b"\xff\xfe\x00")
         for path in (latin, latin.parent / "absent.toml", self.write("[[project\n"),
-                     self.write(home + "path = 5\n"),
-                     self.write(home.replace('"7"', "7"))):
+                     self.write(home + "path = 5\n"), self.write(home + "path = false\n"),
+                     self.write(home.replace('"7"', "7")), self.write(home.replace('"7"', "0")),
+                     self.write(home.replace('board_owner = "acme"', "board_owner = 5")),
+                     self.write(home.replace('board_owner = "acme"', 'board_owner = ["acme"]'))):
             with self.subTest(path=str(path)):
                 self.assertIsNone(ms.branch_hints(path))
                 self.assertIsNone(ms.worktree_target("app", path))
@@ -161,7 +163,8 @@ class BranchHints(Scratch):
                           ("https://github.com/acme/unlisted.git", None)):
             ms.forge_project.cache_clear()
             with self.subTest(url=url), mock.patch.dict("os.environ", FORGE_PROJECTS_MANIFEST=str(path)), \
-                    mock.patch.object(ms.subprocess, "run", return_value=mock.Mock(stdout=url + "\n")):
+                    mock.patch.object(subprocess, "run",
+                                      return_value=mock.Mock(stdout=url + "\n", returncode=0)):
                 found = ms.forge_project()
                 self.assertEqual(found and found.repo, want)
 
@@ -169,8 +172,17 @@ class BranchHints(Scratch):
         for error in (OSError("no git"), subprocess.TimeoutExpired("git", 2),
                       subprocess.CalledProcessError(2, "git")):
             ms.forge_project.cache_clear()
-            with self.subTest(error=error), mock.patch.object(ms.subprocess, "run", side_effect=error):
+            with self.subTest(error=error), mock.patch.object(subprocess, "run", side_effect=error):
                 self.assertIsNone(ms.forge_project())
+
+    def test_forge_is_not_the_repo_an_inherited_git_dir_names(self) -> None:
+        path = self.write(entry("Z", "acme/app", "acme"))
+        other = path.parent / "other"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        subprocess.run(["git", "-C", str(other), "remote", "add", "origin",
+                        "https://github.com/acme/app.git"], check=True)
+        with mock.patch.dict("os.environ", FORGE_PROJECTS_MANIFEST=str(path), GIT_DIR=str(other / ".git")):
+            self.assertIsNone(ms.forge_project())
 
     def test_tc8_an_overlay_changes_nothing_here(self) -> None:
         """An app repo's own `.claude/forge.toml` is never read (R1)."""

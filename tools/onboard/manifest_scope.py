@@ -16,11 +16,11 @@ an unreadable manifest grants nothing. `manifest_error` lets a caller for whom
 """
 from __future__ import annotations
 
-import subprocess
 from functools import lru_cache
 from pathlib import Path
 
 import manifest as _manifest
+from manifest_git import _git_lines
 from manifest_protocol import ManifestError, normalize_repo, origin_repo
 
 
@@ -87,11 +87,12 @@ def branch_hints(manifest: Path | None = None) -> dict[str, _manifest.Project] |
     try:
         hints: dict[str, _manifest.Project] = {}
         for repo, project in _manifest.by_repo(manifest).items():
+            for value in (project.board_owner, project.board_number, project.path):
+                if value is not None and not isinstance(value, str):
+                    raise ManifestError(f"{repo}: board_owner, board_number and path must be text")
             if not (project.board and same_login(repo.split("/")[0], project.account)
                     and same_login(project.board_owner, project.account)):
                 continue
-            if not isinstance(project.board_number, str):
-                raise ManifestError(f"{repo}: board_number must be text")
             _ = project.checkout
             hints.update({project.name.lower(): project, project.prefix.lower(): project})
         return hints
@@ -115,8 +116,7 @@ def forge_project() -> _manifest.Project | None:
     has none, or is not registered. It holds in any checkout, worktree and CI runner."""
     try:
         root = Path(__file__).resolve().parents[2]
-        origin = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"],
-                                capture_output=True, text=True, check=True, timeout=2)
-        return _manifest.by_repo().get(origin_repo(origin.stdout.strip()))
+        origin = _git_lines("-C", str(root), "remote", "get-url", "origin", timeout=2)
+        return _manifest.by_repo().get(origin_repo(origin[0]))
     except Exception:  # noqa: BLE001 -- "cannot tell" is None, and each caller states what that means
         return None

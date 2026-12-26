@@ -80,12 +80,12 @@ class Scratch(unittest.TestCase):
             (path / "mise.toml").write_text(mise, encoding="utf-8")
         return str(path)
 
-    def probe(self, code: str):
-        """The JSON `code` leaves in `out`, from a fresh interpreter."""
+    def probe(self, code: str, first: str = ""):
+        """The JSON `code` leaves in `out`, from a fresh interpreter that runs `first` first."""
         env = {k: v for k, v in os.environ.items() if not k.startswith(("LANE", "GH_"))}
         env.update(FORGE_PROJECTS_MANIFEST=str(self.manifest), HARMONIC_FORGE_TESTING="1",
                    HARMONIC_FORGE_TELEMETRY_STORE=str(self.root / "store"))
-        done = subprocess.run([sys.executable, "-B", "-c", PRELUDE + code + "\nprint(json.dumps(out))"],
+        done = subprocess.run([sys.executable, "-B", "-c", first + PRELUDE + code + "\nprint(json.dumps(out))"],
                               env=env, capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout.strip().splitlines()[-1])
@@ -111,6 +111,13 @@ class AnAdopterCheckout(Scratch):
         path = self.checkout("work", "feat/12-thing", "acme/tool", mise=(
             '[env]\nGH_REPO = "acme/app"\nGH_PROJECT_OWNER = "acme"\nGH_PROJECT_NUMBER = "7"\n'))
         self.assertEqual(self.tier_reads(path)[2], [["acme/app", 12, "7", "acme"]])
+
+    def test_half_a_mise_toml_is_never_mixed_with_origin(self) -> None:
+        for name, half in (("board", 'GH_PROJECT_OWNER = "acme"\nGH_PROJECT_NUMBER = "7"\n'),
+                           ("repo", 'GH_REPO = "acme/app"\n')):
+            with self.subTest(only=name):
+                path = self.checkout(name, "feat/12-thing", "acme/tool", mise="[env]\n" + half)
+                self.assertEqual(self.tier_reads(path)[2], [["acme/tool", 12, "8", "acme"]])
 
     def test_a_branch_hint_names_the_repo_whatever_the_letter_case_of_its_name(self) -> None:
         for branch, want in (("feat/app-12-x", "acme/app"), ("feat/z12-x", "acme/app"),
@@ -147,7 +154,9 @@ class AnUnreadableManifest(Scratch):
         paths.append(self.checkout("any-12-impl", "main"))
         good = self.manifest.read_text(encoding="utf-8")
         for name, data in (("missing", None), ("not UTF-8", b"\xff\xfe\x00"), ("syntax", b"[[project\n"),
-                           ("wrong type", good.replace(f'path = "{self.root / "app"}"', "path = 5").encode())):
+                           ("wrong type", good.replace(f'path = "{self.root / "app"}"', "path = 5").encode()),
+                           ("wrong owner", good.replace('board_owner = "acme"', "board_owner = 5").encode()),
+                           ("wrong board", good.replace('board_number = "7"', "board_number = 0").encode())):
             with self.subTest(manifest=name):
                 self.manifest.unlink(missing_ok=True)
                 if data is not None:
@@ -172,6 +181,22 @@ class AnUnreadableManifest(Scratch):
         self.assertNotIn("decision", out[3])
 
 
+    def test_a_manifest_module_that_cannot_import_blocks_and_still_expands(self) -> None:
+        out = self.probe(
+            "import tier_model_trigger_check as t, expand_lane_shorthand as e\n"
+            f"run = lambda m: t.run({{'prompt': 'Implement H1830', 'cwd': '/'}}, env={{'LANE': '2'}}, model=m)\n"
+            "text = io.StringIO()\n"
+            "with mock.patch.object(sys, 'stdin', io.StringIO(json.dumps({'prompt': 'EOQ L2D H1830'}))), \\\n"
+            "        redirect_stdout(text):\n"
+            "    e.main()\n"
+            f"out = [g.HINTS, run({LOW!r}), run({HIGH!r}), text.getvalue()]",
+            first="import sys; sys.modules['manifest'] = None\n")
+        self.assertIsNone(out[0])
+        self.assertEqual(out[1]["decision"], "block")
+        self.assertNotIn("decision", out[2])
+        self.assertIn("#1830]", out[3])
+
+
 class TheLiveManifest(unittest.TestCase):
     PROMPT = "H11 F12 I13 O14 K15 Y16 D17 P18"
 
@@ -186,7 +211,8 @@ class TheLiveManifest(unittest.TestCase):
             fetched.append(number)
             return "x"
 
-        with mock.patch.object(els, "fetch_issue_context", side_effect=fetch), \
+        with mock.patch.object(els.manifest_overlay, "_REFUSED", None), \
+                mock.patch.object(els, "fetch_issue_context", side_effect=fetch), \
                 mock.patch.object(els, "_MAX_LIVE_FETCHES", 20), \
                 mock.patch.object(els.sys, "stdin", mock.Mock(read=lambda: json.dumps({"prompt": self.PROMPT}))), \
                 mock.patch.object(els, "record_attribution"), mock.patch.object(els, "record_attention"), \
@@ -198,6 +224,13 @@ class TheLiveManifest(unittest.TestCase):
         out = trigger.run({"prompt": "Implement P18", "cwd": "/"}, env={"LANE": "2"},
                           lookup=lambda _repo, _number: ("deep", None), model=LOW)
         self.assertEqual(out["decision"], "block")
+
+    def test_a_reference_on_another_account_is_not_in_the_list(self) -> None:
+        """main() filters again, so only the list itself shows this rule."""
+        doc = els.DOC_PATH.read_text(encoding="utf-8")
+        with mock.patch("manifest_scope.forge_project", return_value=gate.HINTS["f"]):
+            numbers = {number for _repo, number in els.collect_live_issue_refs(self.PROMPT, doc)}
+        self.assertEqual(numbers, {"11", "12", "13", "14", "18"})
 
     def test_no_reference_is_dropped_when_forge_cannot_be_told(self) -> None:
         doc = els.DOC_PATH.read_text(encoding="utf-8")
