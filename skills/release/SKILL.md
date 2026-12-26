@@ -58,8 +58,11 @@ tag on `origin` and the milestone live, and continue at the first step not done.
 Live state wins over the record, but a closed milestone does not finish its step:
 that step is done only when the record shows its own publish is no longer open.
 Nor does a tag on `origin` finish {{step:Tag}}: it is done only when the record says so.
-A check or CI result counts only for the head SHA it ran on. If `main` moved, the release starts again, as {{step:Push}} says. Ask again only for a `SCAN` or `BATCH` line that has lapsed, or for
-a `SCAN` line typed in another session.
+If the record says that the release started again, only the steps it lists since then are
+finished: a {{workspace}} or a PR that is there proves nothing.
+If `main` moved before the release PR merged, the release starts again, as {{step:Push}}
+says. A check or CI result counts only for the head SHA it ran on. Ask again only for a
+`SCAN` or `BATCH` line that has lapsed, or for a `SCAN` line typed in another session.
 
 ## Steps
 

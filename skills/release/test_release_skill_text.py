@@ -339,7 +339,7 @@ OTHER_REQUIRED = [
 ]
 # The step references that no pinned sentence above holds: each names the right step.
 STEP_REFS = [
-    "If `main` moved, the release starts again, as the Push step says.",
+    "If `main` moved before the release PR merged, the release starts again, as the Push step says.",
     "The exceptions are the Notes source step (",
     "if the read in the Next milestone step finds no",
     "read each gap issue from the Notes source step",
@@ -562,8 +562,11 @@ class ReleaseSkillText(unittest.TestCase):
                        "done only when the record shows its own publish is no longer open. "
                        "Nor does a tag on `origin` finish the Tag step: it is done only when the record "
                        "says so. "
-                       "A check or CI result counts only for the head SHA it ran on. "
-                       "If `main` moved, the release starts again, as the Push step says."):
+                       "If the record says that the release started again, only the steps it lists "
+                       "since then are finished: a worktree or a PR that is there proves nothing. "
+                       "If `main` moved before the release PR merged, the release starts again, as "
+                       "the Push step says. "
+                       "A check or CI result counts only for the head SHA it ran on."):
             with self.subTest(needle=needle):
                 self.assertIn(_flat(needle), body)
 

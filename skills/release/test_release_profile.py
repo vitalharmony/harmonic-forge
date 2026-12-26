@@ -78,15 +78,15 @@ class Refused(Case):
     def test_every_pattern_in_the_schema_refuses_something(self):
         """A pattern with no row here fails, so a loosened one cannot pass unseen."""
         steps = [{"at": "at-end", "title": "Ours", "file": "extra.md"}]
-        task = ["true", "mise run check || true", "true; mise run check"]
+        task = ["true", "mise run check || true", "true; mise run check", "mise run check build"]
         rows = {
-            "repos.repo": ["app", "a/b/c"], "name": ["an app"], "prefix": ["ZZ"], "board_tab": [" "],
+            "repos.repo": ["app", "a/b/c", "a b/c"], "name": ["an app"], "prefix": ["ZZ", "z"], "board_tab": [" "],
             "gate": task, "light_gate": task, "board_publish.command": task,
             "board_publish.folder": ["work/app", "~/work/app; ls", "~/work/my app"], "notes_dir": ["/notes", "notes v2"], "steps.file": [" "],
             "notes_source": ["mise run log --out <scratch path>", "mise run log --all-time --out <scratch path>",
                              "mise run log --all", "mise run log --all --out <scratch path> | head"],
             "docs": ["mise.toml", "tools", "docs", "docs/../skills/x.md", "CLAUDE.md",
-                     "src/README.md", "README.md.py"],
+                     "src/README.md", "README.md.py", "docs/my notes.md"],
             "steps.title": ["HOLD: merge", "12. Merge", "Merge - ours", "Merge?", "`Merge`"],
         }
 
