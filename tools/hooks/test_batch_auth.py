@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import shlex
 import subprocess
 import shutil
@@ -1647,6 +1648,39 @@ class TtlTests(unittest.TestCase):
         is running while nobody is watching; the operator stepped away 'a few
         hours' and even a correct authorization would have expired mid-run."""
         self.assertGreaterEqual(ba.DEFAULT_TTL_HOURS, 8.0)
+
+
+class ReleaseMergeTests(StateFixture):
+    """harmonic-forge#2149: `BATCH F<r>` lets the release skill's own merge line through.
+
+    The line is read from the skill, so the skill and the gate cannot drift apart:
+    with `-R` instead of `--repo` the gate asks even under a live grant.
+    """
+
+    def setUp(self):
+        super().setUp()
+        skill = Path(__file__).resolve().parents[2] / "skills" / "release" / "SKILL.md"
+        lines = re.findall(r"`(gh pr merge <pr> [^`]*)`", skill.read_text(encoding="utf-8"))
+        self.assertEqual(len(lines), 1, lines)
+        self.command = lines[0].replace("<pr>", "2200").replace("<40-hex sha>", JUDGED)
+        self.assertNotIn("<", self.command)
+        self.carriers = ("release/0.5.0", "Release v0.5.0 (harmonic-forge#1523)")
+
+    def decide(self):
+        return ba.decide(self.command, state_path=self.state_path)[0]
+
+    def test_a_live_grant_on_the_tracking_issue_allows_it(self):
+        ba.authorize(["F1523"], state_path=self.state_path)
+        self.assertEqual(self.decide(), "allow")
+
+    def test_no_grant_or_another_issues_grant_asks(self):
+        self.assertEqual(self.decide(), "ask")
+        ba.authorize(["F1524"], state_path=self.state_path)
+        self.assertEqual(self.decide(), "ask")
+
+    def test_an_expired_grant_asks(self):
+        ba.authorize(["F1523"], ttl_hours=-1, state_path=self.state_path)
+        self.assertEqual(self.decide(), "ask")
 
 
 class DerivationTests(StateFixture):
