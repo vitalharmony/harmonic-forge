@@ -1656,6 +1656,18 @@ def unreadable_payload(tokens: list[str]) -> bool:
     return False
 
 
+def _release_cover(tokens: list[str], state_path: Path | None):
+    """harmonic-forge#2150: the operator's `/release X.Y` approval, when it covers this
+    merge, else None. Any failure is None, so today's BATCH path decides."""
+    try:
+        import release_grant  # noqa: PLC0415 - it imports this module
+        found = release_grant.match(*classify_pr_merge(tokens), _HOOK_T0 + CI_READ_BUDGET_S,
+                                    state_path)
+        return found if found.state == release_grant.COVERED else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | None:
     """The sole decision for `gh issue close`/`gh pr merge`, any form. See
     module docstring. Returns `("allow", reason)`, `("ask", reason)`, or
@@ -1717,7 +1729,8 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
                 # its deny wins.
                 return _close_decision(command, segments, tokens, state)
 
-            match = _match_pr_merge(tokens, state)
+            release = _release_cover(tokens, state_path)
+            match = None if release else _match_pr_merge(tokens, state)
             reason = _ask_pr_merge_reason(tokens)
             # harmonic-forge#502 AC4: a prompt that does not say WHY is
             # indistinguishable from any other permission prompt. The
@@ -1725,10 +1738,12 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
             # "waiting for my ok to merge/close OR SOMETHING I COULDN'T
             # TELL WHAT." These four states need four different actions,
             # and only the diagnostic makes that self-service.
-            if match is None:
+            if release is None and match is None:
                 return "ask", reason + "\n\n" + _diagnose(tokens, state, now)
-            key, entry, target = match
-            if not _entry_live(entry, now):
+            # The release approval replaces only the BATCH lookup; the CI judge and
+            # the bound form below hold for both.
+            key, entry, target = match or (f"/release {release.version}", None, {})
+            if entry is not None and not _entry_live(entry, now):
                 return "ask", reason + (
                     f"\n\n[BATCH] {key} WAS authorized but EXPIRED at "
                     f"{_local_time(entry.get('expires_at', '?'))}. Re-issue BATCH {key}.")
@@ -1756,6 +1771,10 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
             # or close is confirmed to have actually landed (AC3).
             repo, number = classify_pr_merge(tokens)
             ci, detail, judged = merge_ci_state(repo, number)
+            if release and judged and judged != release.sha:
+                return "ask", reason + (
+                    f"\n\n[BATCH] PR #{number}'s head moved from `{release.sha[:12]}` while it was "
+                    f"checked against {key}. Run the merge again (harmonic-forge#2150).")
             if ci != "green":
                 return "ask", reason + (
                     f"\n\n[BATCH] {key} is authorized, but CI on PR #{number} is {ci} "
@@ -1793,7 +1812,7 @@ def decide(command: str, state_path: Path | None = None) -> tuple[str, str] | No
                        f"not in the one bound form `{CANONICAL_MERGE}`")
                     + f". Re-run it in that form with `--match-head-commit {judged or '<head sha>'}` "
                     "so the merged SHA is the one judged (harmonic-forge#1178).")
-            allow_reason = f"BATCH-authorized ({key})"
+            allow_reason = f"Release-authorized ({key})" if release else f"BATCH-authorized ({key})"
 
         if not covered:
             return None
@@ -1930,6 +1949,11 @@ def consume(command: str, state_path: Path | None = None,
             # waiver, not a BATCH slot; `batch_consume._retire_closed_imc`
             # retires that waiver once the close lands.
             continue
+        try:  # harmonic-forge#2150: beside BATCH's own slot, never instead of it
+            import release_grant  # noqa: PLC0415 - it imports this module
+            release_grant.spend(repo, number, landed, state_path)
+        except Exception:  # noqa: BLE001 - a miss costs nothing: the PR is merged
+            pass
         try:
             # Match, derive and confirm-landed all happen OUTSIDE the lock.
             # `_locked_state`'s own contract forbids holding it across a

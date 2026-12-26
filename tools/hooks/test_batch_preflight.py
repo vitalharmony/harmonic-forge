@@ -267,6 +267,7 @@ class PullRequestTests(unittest.TestCase):
                 (self.guard, "_stale_receipt_message", lambda *a, **k: "no receipt covers this head"),
                 (phase, "issues_closed_by_pr", lambda *a: {"2134"}),
                 (phase, "_decide", lambda *a: self.phase_reason),
+                (batch_auth, "STATE_PATH", Path("/nonexistent/batch.json")),  # never the operator's own approvals
                 (batch_auth, "merge_ci_state", lambda *a, **k: self.ci)):
             patch = mock.patch.object(target, name, value)
             patch.start()
