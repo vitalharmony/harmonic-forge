@@ -944,7 +944,7 @@ hooks = []
 id = "R-0108"
 file = "rules/universal-lane1.md"
 anchor = "advisory-triggers"
-statement = "Use sticky-wicket when R-0236's round count reaches two on one issue (rounds counted exactly as R-0236 counts them), or after two preclose passes on one Tooling Exception issue that both left surviving findings (preclose passes counted by R-0108, not R-0236); a PATCH verdict is applied without asking, and FORCE is requested only after the post-verdict check covers the final head."
+statement = "Use sticky-wicket when R-0236's round count reaches two on one issue, or after two preclose passes (counted by R-0108, not R-0236) on one Tooling Exception issue that both left surviving findings; a PATCH verdict is applied without asking, and FORCE is requested only after the post-verdict check covers the final head."
 text_sha = "083da855a269ca21"
 hooks = []
 
@@ -1763,7 +1763,7 @@ hooks = []
 id = "R-0207"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "B is not a failure verdict and is available on every lane; L3F routes to Lane 1, which posts the rework Lane 2 reimplements, while L3B routes to remediation then a re-run of the same commit. Canonical: Lane 2 takes work only from Lane 1 (a handoff, a rework, a Plan-First ratification); a Lane 3 result of any verdict goes to Lane 1, which decides what Lane 2 does (harmonic-forge#1099)."
+statement = "B is not a failure verdict and is available on every lane; L3F routes to Lane 1, which posts the rework Lane 2 reimplements, while L3B routes to remediation then a re-run of the same commit. Canonical: Lane 2 takes work only from Lane 1 (a handoff, a rework, a Plan-First ratification); a Lane 3 result of any verdict goes to Lane 1, which decides what Lane 2 does."
 text_sha = "c078dfa1c37d93f9"
 hooks = []
 
@@ -1771,7 +1771,7 @@ hooks = []
 id = "R-0208"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "AE must be posted as an actual issue comment, not only said in chat, and AE and its gate-readiness sweep are one atomic action in the same turn with the sweep strictly after; the posted AE is Lane 3's trigger (a belt owes=gate event is that trigger, not a new authority), so Lane 1 does not list a relay to Lane 3 as an operator next action."
+statement = "AE is posted as an issue comment, not only said in chat, and its gate-readiness sweep follows strictly after in the same turn, as one atomic action. The posted AE is Lane 3's trigger (a belt owes=gate event is that trigger, not a new authority), so Lane 1 lists no relay to Lane 3 as an operator next action."
 text_sha = "7d25a19333361631"
 excepted_by = ["R-0374", "R-0378"]
 hooks = []
@@ -1781,7 +1781,7 @@ restates = "R-0125"
 id = "R-0209"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A routine retest after a FAIL does not need a new AE/sweep pair; a ready-for-l3 naming the new SHA carries the original authorization forward, but only when a Lane 3 PASS or FAIL report on the authority's SHA (or on the SHA of a ready-for-l3 that itself carried it) sits between the authority and that ready-for-l3; a BLOCKED report or none does not count, and a Lane 1 retest after the authority ends it (harmonic-forge#1694)."
+statement = "A routine retest after a FAIL needs no new AE/sweep pair: a ready-for-l3 naming the new SHA carries the authorization forward, but only when a Lane 3 PASS or FAIL report on the authority's SHA (or on the SHA of a ready-for-l3 that itself carried it) sits between the authority and that ready-for-l3. BLOCKED or no report does not count, and a Lane 1 retest after the authority ends it."
 text_sha = "34a20febdda27f8b"
 hooks = []
 
@@ -1938,7 +1938,7 @@ hooks = []
 id = "R-0228"
 file = "3-lane-protocol.md"
 anchor = "Tooling Exception — Dev/Test Tooling Skips the Full Loop"
-statement = "Under the exception a single implementer designs and writes the tooling in one pass, with no Lane 1 handoff relayed to another lane, no Lane 2 relay, and no per-round Lane 3 gates; the filing artifact R-0039 requires is still posted. A batch may be delegated to a subagent, which implements/gates/commits/pushes/opens PRs; merge and close stay with the operator's own session regardless."
+statement = "Under the exception a single implementer designs and writes the tooling in one pass: no handoff relayed to another lane, no Lane 2 relay, no per-round Lane 3 gates; the R-0039 filing artifact is still posted. A subagent may implement, gate, commit, push and open PRs for a batch; merge and close stay with the operator's own session."
 text_sha = "00a6dcc742cc8888"
 hooks = []
 
@@ -1946,7 +1946,7 @@ hooks = []
 id = "R-0229"
 file = "3-lane-protocol.md"
 anchor = "Tooling Exception — Dev/Test Tooling Skips the Full Loop"
-statement = "The exception requires one human-reviewed pass before the work becomes irreversible -- before commit for a single implementer, before merge/close for a delegated batch -- checking scope, containment, and honesty. This pass cannot be delegated to the implementing agent, and a delegated batch's completion is verified against live GitHub state, never the subagent's own self-report."
+statement = "The exception requires one human-reviewed pass before the work becomes irreversible (before commit for a single implementer, before merge/close for a delegated batch), checking scope, containment and honesty. The implementing agent never does it, and a delegated batch's completion is verified against live GitHub state, never the subagent's self-report."
 text_sha = "4bea40a3605bf7ba"
 excepted_by = "R-0384"
 hooks = []
@@ -2022,7 +2022,7 @@ hooks = []
 id = "R-0238"
 file = "3-lane-protocol.md"
 anchor = "Pre-Flight Second Read"
-statement = "Lane 1 invokes pitch-inspection before posting a handoff whenever design alternatives are not \"none\", a load-bearing assumption is \"asserted\", the implementation mutates git state or live data, the issue is labeled tooling-exception, External Equivalents is form 1 with no adopt verdict, or External Equivalents claims Not a build while Affected Files add a file; l1_post refuses a Tooling Exception handoff, and a Not a build handoff that adds a file, with no recorded verdict."
+statement = "Lane 1 invokes pitch-inspection before posting a handoff when design alternatives are not \"none\", a load-bearing assumption is \"asserted\", the implementation mutates git state or live data, the issue is labeled tooling-exception, External Equivalents is form 1 with no adopt verdict, or it claims Not a build while Affected Files add a file; l1_post refuses the fourth and sixth with no recorded verdict."
 text_sha = "2861e2c4555781b7"
 hooks = []
 
@@ -2146,7 +2146,7 @@ excepted_by = ["R-0351", "R-0415"]
 id = "R-0330"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "Every protocol status claim (handoff, ready-for-l3, sweep, ae, ae-and-sweep) is posted through `mise run l1-post --kind <kind>`; `lane-comment` stamps kind=discussion and is for ordinary discussion only, and is never a fallback when l1-post errors."
+statement = "Every protocol status claim (handoff, ready-for-l3, sweep, ae, ae-and-sweep) is posted through `mise run l1-post --kind <kind>`; `lane-comment` stamps kind=discussion, is for ordinary discussion only, and is never a fallback when l1-post errors."
 text_sha = "2409f14964cef9b1"
 hooks = []
 
@@ -2316,7 +2316,7 @@ hooks = [{ script = "block_lane2_status_claims.py", events = ["PreToolUse:Bash"]
 id = "R-0351"
 file = "rules/universal-lane1.md"
 anchor = "role-boundary-never-closes"
-statement = "Narrow carve-out to R-0091: Lane 1 only, PASS only, independently-reverified only (a spot-check: gated SHA equals PR head and CI green, plus 1-2 test cases re-run live -- highest-risk and one random; a moved head (unless an l1_post-accepted carry-forward names it and `_carry_forward.py check` exits 0 immediately before the merge; its exit 4 means lane1-rebase and a new carry-forward, harmonic-forge#1036), asserted evidence or a disagreeing spot-check leaves the carve-out; unset/unreadable Tier or data-migration requires every test case re-run; Tier deep spot-checks like every other tier), may merge and close directly, narrating after the fact; Lane 2/3 authority and the data-migration/preclose close-gates are unaffected. Grants decision authority only -- the live batch_gate.py hook still requires a BATCH authorization to execute. The current, authoritative list of every rule it excepts is enforced by tools/rules/check_absolutes.py, not asserted in prose."
+statement = "Narrow carve-out to R-0091, Lane 1 only: after a full Lane 3 PASS it has itself re-verified, Lane 1 may merge and close directly, narrating after the fact. Re-verified means the gated SHA equals the PR head, CI is green, and 1-2 test cases are re-run live (highest-risk and one random), Tier deep included; an unset or unreadable Tier or a data-migration needs every case. Asserted evidence, a disagreeing spot-check or a moved head ends it, the last unless an l1_post-accepted carry-forward names that head and `_carry_forward.py check` exits 0 immediately before the merge (exit 4: lane1-rebase and a new carry-forward). Lane 2/3 authority and the data-migration/preclose close-gates are unaffected, and batch_gate.py still requires a BATCH authorization. tools/rules/check_absolutes.py enforces the list of rules it excepts."
 text_sha = "3aa84259dac12c21"
 hooks = []
 exception_to = ["R-0091", "R-0115", "R-0141", "R-0223", "R-0224", "R-0252", "R-0300", "R-0317"]
@@ -2325,7 +2325,7 @@ exception_to = ["R-0091", "R-0115", "R-0141", "R-0223", "R-0224", "R-0252", "R-0
 id = "R-0415"
 file = "rules/universal-lane1.md"
 anchor = "role-boundary-never-closes"
-statement = "Lane 1 closes a Tooling Exception issue itself, never as an operator decision, once main CI on the merge SHA is green (R-0376), when preclose-inspected is recorded, the R-0229 pass is done or waived by a still-live IMC waiver (an ended one does not count), and every half is merged and deployed; a missing precondition leaves the rule. BATCH grants the merge only, so the close's own prompt is the confirmation, except that batch_auth allows a live-IMC key's verified close (harmonic-forge#1933), which Lane 1 never runs before R-0461's post-merge step reports."
+statement = "Lane 1 closes a Tooling Exception issue itself, never as an operator decision, once main CI on the merge SHA is green, preclose-inspected is recorded, the R-0229 pass is done or waived by a still-live IMC waiver, and every half is merged and deployed; a missing precondition leaves the rule. BATCH grants the merge only, so the close's own prompt is the confirmation, except that batch_auth allows a live-IMC key's verified close, never run before R-0461's post-merge step reports."
 text_sha = "fc2ba5416f36145d"
 hooks = []
 exception_to = ["R-0091", "R-0115", "R-0141", "R-0223", "R-0224", "R-0252", "R-0300", "R-0317"]
@@ -2680,7 +2680,7 @@ hooks = []
 id = "R-0422"
 file = "rules/universal-agent.md"
 anchor = "report-discipline"
-statement = "A message to the operator that says work is done, committed or posted carries, in the same message, the evidence for what it claims: the commit SHA read from `git log` for a commit, the comment id refetched after the post for a post. Without it, the message says what is not yet confirmed."
+statement = "A message to the operator that says work is done, committed or posted carries its evidence in the same message: for a commit, its SHA read from `git log`; for a post, its comment id refetched after posting. Without it, the message says what is not yet confirmed."
 text_sha = "028b29e794098cb6"
 hooks = []
 
@@ -2736,7 +2736,7 @@ hooks = []
 id = "R-0401"
 file = "rules/universal-lane1.md"
 anchor = "post-merge-deploy"
-statement = "After a clean Lane 1 review of an `L2D`, Lane 1 rebases if needed (a conflict-free rebase only; a conflicted one goes to R-0390's rework), pushes the reviewed L2D's SHA or that clean rebase of it, opens the PR for it and posts `ready-for-l3` in one pass, with the PR number in the post. It never asks first (operator ruling 2026-10-16)."
+statement = "After a clean Lane 1 review of an `L2D`, Lane 1 rebases if needed (a conflict-free rebase only; a conflicted one goes to R-0390's rework), pushes the reviewed L2D's SHA or that clean rebase of it, opens the PR for it and posts `ready-for-l3` in one pass, with the PR number in the post. It never asks first."
 text_sha = "403276185dd977e2"
 hooks = []
 
@@ -2858,7 +2858,7 @@ hooks = [
 id = "R-0419"
 file = "rules/universal-lane1.md"
 anchor = "verification-standard"
-statement = "Before a gated or irreversible step, Lane 1 confirms each of its requirements with a read-only probe; an unconfirmable requirement means the step does not run, and a refusal from an unprobed step is captured as a protocol failure, except a precheck gate refusal under R-0432's exception, which the gate's own log records."
+statement = "Before a gated or irreversible step, Lane 1 confirms each of its requirements with a read-only probe. If one cannot be confirmed, the step does not run. A refusal from an unprobed step is captured as a protocol failure, except as R-0432 excepts a precheck gate refusal."
 text_sha = "6ddbfc1d18db2a72"
 hooks = [
   { script = "precheck_gate.py", events = ["PreToolUse"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },
@@ -2959,7 +2959,7 @@ hooks = []
 id = "R-0432"
 file = "rules/universal-agent.md"
 anchor = "protocol-failures-are-captured-at-once"
-statement = "The moment a protocol failure is noticed, or the operator names one (a hook denial counts, except a precheck gate refusal whose reason begins 'precheck gate (harmonic-forge#1291):', which the gate has already logged: the session runs the printed precheck form and then the pre-checked call, capturing nothing and asking nothing; any other hook denial, a failing precheck form, a second gate refusal of a call whose precheck form passed, or a refusal cleared any other way is captured), the session invokes the protocol-failure skill in the same turn without asking first, and records only through that skill's own command, never a capture_failure.py call composed outside it (harmonic-forge#1390, harmonic-forge#1766)."
+statement = "The moment a protocol failure is noticed, or the operator names one, the session invokes the protocol-failure skill in the same turn without asking first, and records only through that skill's own command. Any hook denial counts, except a precheck gate refusal (its reason begins 'precheck gate (harmonic-forge#1291):'), already logged: run the printed precheck form, then the pre-checked call, capturing nothing, asking nothing. A failing precheck form, a second gate refusal of a call whose form passed, or a refusal cleared any other way is captured."
 text_sha = "12577ab85c8d21b3"
 hooks = []
 
@@ -3048,7 +3048,7 @@ exception_to = ["R-0039"]
 id = "R-0441"
 file = "rules/universal-agent.md"
 anchor = "verification-gate"
-statement = "A precheck-gated call's real run is its own Bash call repeating the precheck's literal arguments in the same order, with no variable or command substitution and no chaining, run as soon as the clean precheck is read, before any bound state has moved, and inside the 30-minute receipt ceiling; a refused real run means rerunning the precheck, and an ID R-0386 requires fetched that is an argument of the gated call is read in its own call just before the precheck and typed literally into both calls, while an ID cited only in a post body keeps R-0386's same-command fetch (harmonic-forge#1664)."
+statement = "A precheck-gated call's real run is its own Bash call with the precheck's literal arguments in the same order, no variable, command substitution or chaining, run as soon as the clean precheck is read, before any bound state moves and within 30 minutes; a refused real run means rerunning the precheck. An ID R-0386 requires fetched that is an argument is read in its own call just before the precheck and typed literally into both calls; one cited only in a post body keeps R-0386's same-command fetch."
 text_sha = "8bd1cb49d98039a0"
 hooks = []
 exception_to = ["R-0386"]
@@ -3317,6 +3317,14 @@ file = "rules/universal-agent.md"
 anchor = "report-discipline"
 statement = "Every clock time in a message to the operator is given in the operator's configured timezone (read through tools/settings/instance.py timezone()), converted from the stored UTC value, never as a raw Z time (harmonic-forge#1986)."
 text_sha = "31ee7d8604325bfb"
+hooks = []
+
+[[rule]]
+id = "R-0484"
+file = "rules/universal-agent.md"
+anchor = "report-discipline"
+statement = "Questions to the operator are numbered from Q1. A clear or a new session restarts at Q1; a compaction continues. A number is never reused, and an open question keeps its number."
+text_sha = "cb042ccbab425d84"
 hooks = []
 
 [[rule]]

@@ -902,6 +902,9 @@ A research or review deliverable never ships with an unread-sources list: access
 <!-- R-0478 -->
 Every clock time in a message to the operator is given in the operator's configured timezone (read through `tools/settings/instance.py` `timezone()`), converted from the stored UTC value, never as a raw `Z` time.
 <!-- /R-0478 -->
+<!-- R-0484 -->
+Questions to the operator are numbered Q1, Q2 and up. After a clear, or in a new session, numbering restarts at Q1; after a compaction it continues, and it runs on from one message to the next. A number is never reused, and an open question keeps its number. The prefix is Q, never D, which is a repo letter. A resume note never carries a next question number.
+<!-- /R-0484 -->
 
 ## SURGICAL CHANGES (KARPATHY PRINCIPLE)
 
