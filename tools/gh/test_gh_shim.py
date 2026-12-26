@@ -20,6 +20,16 @@ _SHIM_PATH = Path(__file__).parent / "gh_shim"
 _INSTALLER = Path(__file__).parent / "install_gh_shim.sh"
 
 
+sys.path.insert(0, str(Path(__file__).parent))
+import gh_scan_patterns as real_patterns  # noqa: E402
+
+
+def _classify_for_real(fake) -> None:
+    """The budget table is not what these stubs replace (harmonic-forge#2165)."""
+    fake.budgets_spent.side_effect = real_patterns.budgets_spent
+    fake.is_budget_read.side_effect = real_patterns.is_budget_read
+
+
 def _load_shim():
     # gh_shim has no .py extension (it's installed as a bare executable), so
     # spec_from_file_location can't infer a loader from the suffix -- supply
@@ -66,7 +76,7 @@ class RealGhResolution(unittest.TestCase):
 
 class Refusal(unittest.TestCase):
     def _run_main_with(self, argv, scan_reason=None, override=False, budget_result=(4000, 1.0),
-                       consume_side_effect=None):
+                       consume_side_effect=None, graphql_result="same", background=False):
         shim = _load_shim()
         fake_patterns = mock.Mock()
         fake_patterns.scan_reason.return_value = scan_reason
@@ -74,10 +84,14 @@ class Refusal(unittest.TestCase):
         if consume_side_effect is not None:
             fake_patterns.consume_override.side_effect = consume_side_effect
         fake_patterns.budget.return_value = budget_result
+        fake_patterns.graphql_budget.return_value = budget_result if graphql_result == "same" else graphql_result
+        _classify_for_real(fake_patterns)
         self.patterns = fake_patterns
         # harmonic-forge#1511: pinned, so a lane shell's GH_CONFIG_DIR never decides it.
         pinned = {k: v for k, v in os.environ.items()
-                  if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "GH_ACCT_HOME")}
+                  if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "GH_ACCT_HOME", "GH_SHIM_BACKGROUND")}
+        if background:
+            pinned["GH_SHIM_BACKGROUND"] = "1"
         with mock.patch.dict(os.environ, pinned, clear=True), \
              mock.patch.object(sys, "argv", ["gh", *argv]), \
              mock.patch.object(shim, "_resolve_real_gh", return_value="/usr/bin/gh"), \
@@ -114,7 +128,7 @@ class Refusal(unittest.TestCase):
         self.assertNotIn("refused", err.getvalue())
 
     def test_a_budget_floor_refusal_spends_the_override_and_runs(self):
-        code, execv = self._run_main_with(["issue", "view", "1"], override=True, budget_result=(500, 1.0))
+        code, execv = self._run_main_with(["issue", "view", "1"], override=True, budget_result=(150, 1.0))
         self.assertIsNone(code)
         execv.assert_called_once()
         self.patterns.consume_override.assert_called_once()
@@ -124,7 +138,7 @@ class Refusal(unittest.TestCase):
         # override and a low budget. The scan check spends it and the call runs
         # there, never reaching the floor, where it would find none (#650).
         code, execv = self._run_main_with(["issue", "list"], scan_reason="scan!",
-                                          budget_result=(500, 1.0),
+                                          budget_result=(150, 1.0),
                                           consume_side_effect=[True, False])
         self.assertIsNone(code)
         execv.assert_called_once()
@@ -132,7 +146,7 @@ class Refusal(unittest.TestCase):
         self.patterns.budget.assert_not_called()
 
     def test_a_budget_floor_refusal_without_an_override_still_refuses(self):
-        code, execv = self._run_main_with(["issue", "view", "1"], override=False, budget_result=(500, 1.0))
+        code, execv = self._run_main_with(["issue", "view", "1"], override=False, budget_result=(150, 1.0))
         self.assertEqual(code, 3)
         execv.assert_not_called()
 
@@ -157,13 +171,13 @@ class Refusal(unittest.TestCase):
             execv.assert_not_called()
 
     def test_the_budget_floor_still_fires_for_a_sanctioned_caller(self):
-        code, execv = self._with_caller("item_list_cache", budget_result=(500, 1.0))
+        code, execv = self._with_caller("item_list_cache", budget_result=(150, 1.0))
         self.assertEqual(code, 3)
         execv.assert_not_called()
 
     def test_low_budget_refuses_with_exit_3(self):
         code, execv = self._run_main_with(["pr", "view", "5"], scan_reason=None,
-                                           budget_result=(500, 1.0))
+                                           budget_result=(150, 1.0))
         self.assertEqual(code, 3)
         execv.assert_not_called()
 
@@ -192,7 +206,7 @@ class Refusal(unittest.TestCase):
         every lane post, so a low REST budget must not block it -- or a low
         budget would block every post at its first line."""
         code, execv = self._run_main_with(["api", "user", "--jq", ".login"],
-                                           scan_reason=None, budget_result=(500, 1.0))
+                                           scan_reason=None, budget_result=(150, 1.0))
         self.assertIsNone(code)
         execv.assert_called_once()
 
@@ -217,9 +231,59 @@ class Refusal(unittest.TestCase):
     def test_a_lookalike_api_user_call_is_not_exempt(self):
         """Only the exact probe is exempt: other `api user` shapes still pay."""
         code, execv = self._run_main_with(["api", "user", "--jq", ".email"],
-                                           scan_reason=None, budget_result=(500, 1.0))
+                                           scan_reason=None, budget_result=(150, 1.0))
         self.assertEqual(code, 3)
         execv.assert_not_called()
+
+    # harmonic-forge#2165: a floor for each budget, and a higher one for background callers.
+    REST, GRAPHQL, BOTH = ["run", "list"], ["issue", "view", "1"], ["pr", "diff", "5"]
+
+    def _runs(self, argv, rest, graphql, **kw):
+        code, execv = self._run_main_with(argv, budget_result=rest, graphql_result=graphql, **kw)
+        self.assertEqual(execv.called, code is None)
+        return code is None
+
+    def test_a_low_budget_stops_only_the_calls_that_spend_it(self):
+        low, healthy = (150, 1.0), (4000, 1.0)
+        for argv, on_low_rest, on_low_graphql in ((self.REST, False, True), (self.GRAPHQL, True, False),
+                                                  (self.BOTH, False, False), (["not-a-command"], False, False)):
+            with self.subTest(argv=argv):
+                self.assertEqual(self._runs(argv, low, healthy), on_low_rest)
+                self.assertEqual(self._runs(argv, healthy, low), on_low_graphql)
+
+    def test_a_background_caller_stops_first(self):
+        for argv in (self.REST, self.GRAPHQL):
+            for left, interactive, background in ((1000, True, True), (999, True, False),
+                                                  (200, True, False), (199, False, False)):
+                with self.subTest(argv=argv, left=left):
+                    figure = (left, 1.0)
+                    self.assertEqual(self._runs(argv, figure, figure), interactive)
+                    self.assertEqual(self._runs(argv, figure, figure, background=True), background)
+
+    def test_reading_the_budget_is_never_refused(self):
+        for argv in (["api", "rate_limit"], ["api", "/rate_limit", "--jq", ".resources"],
+                     ["api", "-i", "repos/vitalharmony/harmonic-forge"],
+                     ["api", "-i", "graphql", "-f", "query={rateLimit{remaining resetAt}}"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(self._runs(argv, (0, 1.0), (0, 1.0), background=True))
+
+    def test_an_unknown_budget_lets_the_call_through(self):
+        for argv in (self.REST, self.GRAPHQL, self.BOTH):
+            self.assertTrue(self._runs(argv, None, None, background=True), argv)
+
+    def test_the_refusal_names_the_budget_what_is_left_and_the_local_reset(self):
+        for argv, name in ((self.REST, "REST"), (self.GRAPHQL, "GraphQL")):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as err, \
+                 mock.patch.dict(sys.modules, {"instance": mock.Mock(local_time=lambda m: f"LOCAL {m:%H:%M}")}):
+                self.assertFalse(self._runs(argv, (150, 60.0), (150, 60.0)))
+            self.assertIn(f"{name} budget low: 150 calls left, under the 200", err.getvalue())
+            self.assertIn("resets LOCAL 00:01", err.getvalue())
+
+    def test_a_reset_time_that_cannot_be_formatted_still_refuses(self):
+        with mock.patch.dict(sys.modules, {"instance": None}), \
+             mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertFalse(self._runs(self.REST, (150, 60.0), (150, 60.0)))
+        self.assertIn("resets 00:01 UTC", err.getvalue())
 
     def test_internal_exception_fails_open(self):
         """A bug in the shim must never brick `gh` entirely."""
@@ -286,6 +350,8 @@ class LaneSlotToken(unittest.TestCase):
             seen["exec"] = os.environ.get("GH_TOKEN")
 
         fake_patterns.budget.side_effect = budget
+        fake_patterns.graphql_budget.side_effect = budget
+        _classify_for_real(fake_patterns)
         with mock.patch.dict(os.environ, self._env(env), clear=True), \
              mock.patch.object(sys, "argv", ["gh", *argv]), \
              mock.patch.object(shim, "_resolve_real_gh", return_value="/usr/bin/gh"), \

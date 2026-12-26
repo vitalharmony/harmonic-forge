@@ -2408,6 +2408,20 @@ class SweepForFlagIsUnrecognizedTests(unittest.TestCase):
     Check C sweep) now fail identically, with argparse's own generic
     "unrecognized arguments" -- never a message that echoes the token."""
 
+    def test_the_belt_and_the_timers_are_background_callers(self):
+        """harmonic-forge#2165: the marker is set before the belt's first `gh` call,
+        and in each timer unit whose job calls `gh`."""
+        seen = []
+        with patch.dict(os.environ), \
+             patch("watch_lane_posts._main", side_effect=lambda: seen.append(os.environ.get("GH_SHIM_BACKGROUND")) or 0):
+            os.environ.pop("GH_SHIM_BACKGROUND", None)
+            watch_lane_posts.main()
+        self.assertEqual(seen, ["1"])
+        tools = Path(watch_lane_posts.__file__).resolve().parents[1]
+        for unit in ("telemetry/systemd/forge-ci-history", "telemetry/systemd/forge-thread-extract",
+                     "worktree/systemd/forge-worktree-gc"):
+            self.assertIn("\nEnvironment=GH_SHIM_BACKGROUND=1\n", (tools / f"{unit}.service").read_text(), unit)
+
     def test_sweep_for_l1_is_unrecognized(self):
         with patch.object(sys, "argv", ["watch_lane_posts.py", "--sweep-for", "l1",
                                         "--repo", "o/r", "--watch", "l2"]), \

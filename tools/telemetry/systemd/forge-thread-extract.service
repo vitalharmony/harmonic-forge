@@ -3,6 +3,8 @@ Description=Harmonic Forge: extract lane markers from issue threads into telemet
 
 [Service]
 Type=oneshot
+# harmonic-forge#2165: the gh shim stops a background caller first when a budget runs low.
+Environment=GH_SHIM_BACKGROUND=1
 ExecStart=/usr/bin/python3 %h/harmonic-forge/tools/telemetry/thread_extract_job.py
 StandardOutput=append:%h/Harmonic_Projects/logs/forge-thread-extract.log
 StandardError=append:%h/Harmonic_Projects/logs/forge-thread-extract.log

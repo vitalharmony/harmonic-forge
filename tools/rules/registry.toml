@@ -2416,8 +2416,8 @@ hooks = ["tools/hooks/block_undetermined_phase_close.py"]
 id = "R-0363"
 file = "rules/universal-agent.md"
 anchor = "github-api-rest-core-budget"
-statement = "The REST core budget is enforced by two independent layers -- the ~/.local/bin/gh shim and the guard_gh_rest_budget.py PreToolUse hook, sharing gh_scan_patterns.py and one one-shot operator override -- not by prose; a direct requests/urllib call to api.github.com is intercepted by neither and is banned outright."
-text_sha = "cfd23520469570f1"
+statement = "The REST core and GraphQL budgets are enforced by two independent layers -- the ~/.local/bin/gh shim and the guard_gh_rest_budget.py PreToolUse hook, sharing gh_scan_patterns.py and one one-shot operator override -- not by prose; a direct requests/urllib call to api.github.com is intercepted by neither and is banned outright."
+text_sha = "3170f478643a7ff1"
 hooks = ["tools/gh/gh_shim", "tools/hooks/guard_gh_rest_budget.py"]
 
 [[rule]]

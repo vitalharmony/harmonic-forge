@@ -59,6 +59,7 @@ _BUDGET_STALE_SECONDS = 60
 _OVERRIDE_MAX_AGE_SECONDS = 10 * 60
 
 _REAL_GH_PROBE_TARGET = "repos/vitalharmony/harmonic-forge"
+_GRAPHQL_PROBE_QUERY = "query={rateLimit{remaining resetAt}}"
 #: The record for calls made with no slot in `GH_CONFIG_DIR`. Which login they
 #: spend is not known here, so they never share a named account's record.
 NO_SLOT = "no-slot"
@@ -185,6 +186,48 @@ def _pages_explicitly(argv: list[str], path: str) -> bool:
         if value is not None and re.match(r"(per_page|page)=", value):
             return True
     return False
+
+
+CORE, GRAPHQL = gh_budget.RESOURCES
+_BOTH = frozenset(gh_budget.RESOURCES)
+#: harmonic-forge#2165: what each gh 2.103.3 command spends, by command or by
+#: command and subcommand. Every read below was measured by its
+#: `X-Ratelimit-Resource` header (`GH_DEBUG=api`). The writes (`issue close`,
+#: `comment`, `create`, `edit`, `reopen`, and `pr comment`) are GraphQL
+#: mutations in gh's source. `pr diff`, `release view`, `pr create` and
+#: `pr merge` need both, as does every command not named here.
+_SPENDS = {
+    **dict.fromkeys(("run", "workflow", "cache", "secret", "variable", "ssh-key"), frozenset({CORE})),
+    **dict.fromkeys(("project", "issue close", "issue comment", "issue create", "issue edit",
+                     "issue list", "issue reopen", "issue status", "issue view", "label list",
+                     "org list", "pr checks", "pr comment", "pr list", "pr status", "pr view",
+                     "release list", "repo list", "repo view", "ruleset list"), frozenset({GRAPHQL})),
+}
+
+
+def _api_endpoints(positional: list[str]) -> list[str]:
+    return [p.removeprefix("https://api.github.com").strip("/") for p in positional[1:]]
+
+
+def budgets_spent(argv: list[str]) -> frozenset[str]:
+    """The GitHub budgets this `gh` call spends: `core` (REST), `graphql`, or
+    both. A command the table does not name returns both (harmonic-forge#2165)."""
+    _method, positional = _split_argv(argv)
+    if positional[:1] == ["api"]:
+        return frozenset({GRAPHQL if "graphql" in _api_endpoints(positional) else CORE})
+    return _SPENDS.get(" ".join(positional[:2])) or _SPENDS.get(" ".join(positional[:1])) or _BOTH
+
+
+def is_budget_read(argv: list[str]) -> bool:
+    """`gh api rate_limit`, or one of this module's two probes: a call that only
+    reads what is left, which no floor may refuse (harmonic-forge#2165)."""
+    _method, positional = _split_argv(argv)
+    if positional[:1] != ["api"]:
+        return False
+    endpoint = _api_endpoints(positional)[:1]
+    return (endpoint == ["rate_limit"]
+            or (endpoint == [_REAL_GH_PROBE_TARGET] and "-i" in argv)
+            or (endpoint == ["graphql"] and _GRAPHQL_PROBE_QUERY in argv))
 
 
 def scan_reason(argv: list[str]) -> str | None:
@@ -360,7 +403,7 @@ def _fetch_budget_live() -> tuple[int, float] | None:
 
 def _fetch_graphql_live() -> tuple[int, float] | None:
     """Cost 1; its `X-Ratelimit-Resource` is `graphql` (probed live)."""
-    return _probe("graphql", "graphql", "-f", "query={rateLimit{remaining resetAt}}")
+    return _probe("graphql", "graphql", "-f", _GRAPHQL_PROBE_QUERY)
 
 
 def _left(resource: str, fetch) -> tuple[int, float] | None:
