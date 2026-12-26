@@ -53,7 +53,7 @@ class Verify(Base):
     def test_te_branch_without_receipt_is_refused(self):
         with mock.patch.object(C, "labels", return_value=["tooling-exception"]):
             self.assertEqual(C.verify(SSH, [line("fix/975-x")]), 1)
-        self.assertIn("no passing 'mise run check' receipt", self.stderr.getvalue())
+        self.assertIn("no passing `mise run local-check` or `mise run check` receipt", self.stderr.getvalue())
 
     def test_te_branch_with_receipt_passes_across_url_forms(self):
         self.receipt()  # recorded from an https origin, pushed over ssh

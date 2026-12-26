@@ -241,7 +241,7 @@ def push_refusal(slug: str, branch: str, sha: str,
     if receipt_path(slug, sha).exists():
         return None
     return (f"{branch}@{sha[:12]} is a Tooling Exception branch with no "
-            "passing 'mise run check' receipt; run it, then push")
+            "passing `mise run local-check` or `mise run check` receipt; run one, then push")
 
 
 def _refuses(slug: str, line: str, cache: dict[str, list[str] | None]) -> bool:

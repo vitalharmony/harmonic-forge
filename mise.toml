@@ -143,11 +143,12 @@ python3 tools/hooks/check_receipt.py record --repo-root . --head "$head"
 """
 
 [tasks.local-check]
-description = "The machine-local steps of `check` only (harmonic-forge#1343), the ones CI cannot run; records a `local-check` receipt that pre-push accepts for a Tooling Exception branch. CI stays the merge gate."
+description = "The push check for a Tooling Exception branch: the tests for the files it changed (harmonic-forge#2147), then the machine-local steps of `check` that CI cannot run (harmonic-forge#1343). Refuses when a changed module is imported by other code: run `check` then. Records a `local-check` receipt that pre-push accepts for a Tooling Exception branch. CI stays the merge gate."
 run = """
 set -e
 wroot=$(git rev-parse --show-toplevel); lock=$(python3 tools/worktree/busy_lock.py path --root "$wroot") || lock=; fd=; if [ -n "$lock" ] && mkdir -p "$(dirname "$lock")" && command exec 9>"$lock"; then fd=9; fi; begun=$(python3 tools/worktree/busy_lock.py begin --root "$wroot" --fd "$fd" --pid $$); eval "$begun"  # worktree-busy lock (harmonic-forge#1560)
 head=$(git rev-parse HEAD)
+python3 tools/gate/touched_tests.py  # harmonic-forge#2147: a shared module needs `check`; else run the touched files' tests
 python3 tools/lane/check_installed_lane_sources.py --bin-dir "$HOME/.local/bin" --skip-if-absent
 ! command -v claude > /dev/null || claude plugin test tools/routing/mod
 ! command -v claude > /dev/null || claude plugin test tools/approval/mod
