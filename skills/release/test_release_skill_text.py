@@ -340,7 +340,8 @@ OTHER_REQUIRED = [
 # The step references that no pinned sentence above holds: each names the right step.
 STEP_REFS = [
     "If the release PR is merged, the Merge step and every step before it are finished: read the PR's",
-    "If `main` moved before the release PR merged, the release starts again, as the Push step says.",
+    "If `main` moved once the Branch step was done and before the release PR merged, "
+    "the release starts again, as the Push step says.",
     "The exceptions are the Notes source step (",
     "if the read in the Next milestone step finds no",
     "read each gap issue from the Notes source step",
@@ -567,8 +568,8 @@ class ReleaseSkillText(unittest.TestCase):
                        "read the PR's head SHA and merge commit if the record lacks them. "
                        "Until then, if the record says that the release started again, only the steps it lists "
                        "since then are finished: a worktree or a PR that is there proves nothing. "
-                       "If `main` moved before the release PR merged, the release starts again, as "
-                       "the Push step says. "
+                       "If `main` moved once the Branch step was done and before the release PR merged, "
+                       "the release starts again, as the Push step says. "
                        "A check or CI result counts only for the head SHA it ran on."):
             with self.subTest(needle=needle):
                 self.assertIn(_flat(needle), body)
