@@ -9,10 +9,10 @@ version-shaped milestone has no `## <version>` section here
 
 | Item | Rule |
 |---|---|
-| Versioning | SemVer `x.y.z`. A minor is a forge release and may break contracts; a patch is optional. |
-| Numbering | After `0.9` comes `1.0`, and after `1.9` comes `2.0`: `y` never goes past 9, so releases sort in order everywhere. `1.0` is only the next number and promises no stability. |
+| Versioning | SemVer `X.Y.Z`. A minor is a forge release and may break contracts; a patch is optional. |
+| Numbering | After `0.9` comes `1.0`, and after `1.9` comes `2.0`: `Y` never goes past 9, so releases sort in order everywhere. `1.0` is only the next number and promises no stability. |
 | Milestones | Bare numbers (`0.3`, `1.0`) plus one parking milestone, `Later`. The lowest open number is the current release (R-0404). |
-| Version source | The annotated tag `vx.y.0`. No `VERSION` file, no per-commit bump. |
+| Version source | The annotated tag `vX.Y.0`. No `VERSION` file, no per-commit bump. |
 | Coupling to CymaGraph | None. Forge's series is independent of hrse's (operator decision 184). |
 | Cadence | A thesis per release, a soft box of 3 to 4 weeks. Unfinished issues move to the next milestone or `Later` at close. |
 | Parking | `Later` holds real work not yet placed in a release. A filing into it owes no handoff and posts an R-0352 deferral (`--deferral-trigger`, `--deferral-owner`). It is reviewed at every release close. A filing into a future numbered release may instead keep its handoff owed with `--parked-with-handoff "<reason>"`, the handoff's `--milestone-ack` (harmonic-forge#1749). |

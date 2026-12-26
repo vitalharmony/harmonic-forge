@@ -37,7 +37,7 @@
 #                 ground that feeds the products and belongs to none of them,
 #                 so it is its own venture, not CymaGraph work.
 # milestones      Whether the repo carries release milestones. harmonic-forge
-#                 carries its own SemVer `0.y` series plus `Later` (operator
+#                 carries its own SemVer `X.Y` series plus `Later` (operator
 #                 decision 184, harmonic-forge#1382), independent of CymaGraph's
 #                 releases; see forge docs/ROADMAP.md. Inert until the milestones
 #                 exist on GitHub: every gate reads the open milestones live.
@@ -248,7 +248,7 @@ account = "vitalharmony"
 board_owner = "vitalharmony"
 board_number = "3"
 milestones = true
-active_milestones = ["@current-release"]  # harmonic-forge#1382 C1: forge's lowest open 0.y milestone (no edit per release); `Later` is parking
+active_milestones = ["@current-release"]  # harmonic-forge#1382 C1: forge's lowest open X.Y milestone (no edit per release); `Later` is parking
 onboarded = true
 token_exception = "fine-grained PATs cannot access user-owned Projects v2 (GitHub-documented limitation; verified 403 in harmonic-forge#805 issuecomment-5883764727). Revisit if the boards move to an organization."
 
