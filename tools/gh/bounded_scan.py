@@ -178,7 +178,7 @@ def run(args: argparse.Namespace, runner=subprocess.run, now: float | None = Non
         return refuse(f"no live SCAN grant for {repo} {scope} in this session; "
                       f"the operator types, as the prompt's first line: {line}")
     record["reason"] = grant.get("reason")
-    rest, graphql = gh_scan_patterns.budget(), gh_scan_patterns.graphql_budget()
+    rest, graphql = gh_scan_patterns.budget(), gh_scan_patterns.graphql_budget(fresh=True)
     record["rest_before"] = rest[0] if rest else None
     record["graphql_before"] = graphql[0] if graphql else None
     fields = parse_fields(args.fields)
@@ -257,9 +257,9 @@ def run(args: argparse.Namespace, runner=subprocess.run, now: float | None = Non
     tmp.write_text(json.dumps(snap), encoding="utf-8")
     tmp.replace(snap_path)
     # Preclose pass 2: the after-reading is the last response's own
-    # x-ratelimit-remaining, never the 60 s budget cache.
+    # x-ratelimit-remaining, never the 60 s budget record.
     record.update(outcome="ok", rest_after=remaining,
-                  graphql_after=(gql_after[0] if (gql_after := gh_scan_patterns.graphql_budget())
+                  graphql_after=(gql_after[0] if (gql_after := gh_scan_patterns.graphql_budget(fresh=True))
                                  else None),
                   items=sum(len(p["items"]) for p in new_pages))
     _receipt(record)

@@ -310,6 +310,16 @@ class Scan(Base):
         receipt = self.receipts()[-1]
         self.assertEqual((receipt["rest_before"], receipt["rest_after"]), (4000, 3988))
 
+    def test_4e2_both_graphql_readings_are_fresh(self):
+        """harmonic-forge#2164: a figure from the record would charge the scan with other sessions' use."""
+        self.grant()
+        live = iter([(4198, 0.0), (4197, 0.0)])
+        with mock.patch.object(bs.gh_scan_patterns, "graphql_budget",
+                               side_effect=lambda fresh=False: next(live) if fresh else (4799, 0.0)):
+            self.run_scan(Runner({1: (200, [], "")}))
+        receipt = self.receipts()[-1]
+        self.assertEqual((receipt["graphql_before"], receipt["graphql_after"]), (4198, 4197))
+
     def test_4f_a_refusal_receipt_carries_after_budgets(self):
         self.run_scan(Runner({}))
         receipt = self.receipts()[-1]
