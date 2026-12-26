@@ -190,6 +190,8 @@ git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge
 # 2. Wire a project into it
 cd /path/to/your-project
 python3 ~/harmonic-forge/sync_rules.py --project .
+# Register the repo, link the lane launchers and create its lane worktrees. PREFIX: one letter for its issues
+python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX
 # Check the install at any time: prints each problem with its fix, writes nothing
 python3 ~/harmonic-forge/tools/onboard/doctor.py
 

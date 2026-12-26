@@ -154,6 +154,12 @@ count = 1
 
 [[finding]]
 rule = "forge-root"
+path = "tools/onboard/app_install.py"
+text = "`$HARMONIC_FORGE_ROOT`, or `~/harmonic-forge` when that is not set. Read both"
+count = 1
+
+[[finding]]
+rule = "forge-root"
 path = "tools/precheck/gate_report.py"
 text = "CAPTURE = \"python3 ~/harmonic-forge/tools/memory/capture_failure.py\""
 count = 1
@@ -1680,6 +1686,12 @@ count = 1
 rule = "project-name"
 path = "tools/lane/policies/claude-lane3.json"
 text = "{\"permissions\":{\"allow\":[\"Bash(/usr/local/libexec/hrse-gate-run:*)\"]}}"
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/onboard/app_install.py"
+text = "`$HARMONIC_FORGE_ROOT`, or `~/harmonic-forge` when that is not set. Read both"
 count = 1
 
 [[finding]]
