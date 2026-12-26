@@ -4,7 +4,10 @@ harmonic-forge bootstrapper.
 
 Wires a project's .claude/rules/, .claude/agents/, and .claude/skills/ into
 this platform repo's universal sources via symlinks, so every project always
-reads the current platform content rather than a stale copy.
+reads the current platform content rather than a stale copy. The exception is a
+rule with `paths:` frontmatter, which is written as a copy: Claude Code does not
+load a linked one whose target is outside the project (harmonic-forge#2199). A
+sync refreshes the copy, and `--verify` fails on a stale one.
 
 Usage:
     python3 ~/harmonic-forge/sync_rules.py --project /path/to/project
@@ -12,7 +15,7 @@ Usage:
     python3 ~/harmonic-forge/sync_rules.py --verify --project /path/to/project
     python3 ~/harmonic-forge/sync_rules.py --pull
 
-The symlinks this writes are gitignored in every consuming repo, so they travel
+The links and copies this writes are gitignored in every consuming repo, so they travel
 with no branch, clone, or worktree. That is deliberate -- machine-specific
 absolute paths must not be committed -- but it means the linked state is not
 recoverable from the repo, and for a long time nothing recorded what SHOULD be
@@ -22,6 +25,7 @@ record (harmonic-forge#540/#541).
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import shutil
@@ -60,6 +64,11 @@ UNIVERSAL_RULE_FILES = [
     # session has to choose to go read is a table it will guess instead.
     "lane-shorthand.md",
 ]
+
+# The last line of a rule this script wrote as a copy (harmonic-forge#2199). Only
+# a file that ends with it is ever rewritten or replaced.
+COPY_TRAILER = "<!-- Written by harmonic-forge sync_rules.py. Edits here are overwritten. -->"
+_RULE_MARKER = re.compile(r"<!-- /?R-\d{4} -->")
 
 # hrse#678's precedent (a real vertical package, on disk, inert until
 # explicitly switched on) is "on disk, inert by default" — NOT "distributed
@@ -216,6 +225,89 @@ def _verify_dir(source_dir: Path, target_dir: Path, filenames: list[str]) -> boo
             print(f"[BROKEN] {target} points to a missing file.", file=sys.stderr)
             all_good = False
     return all_good
+
+
+def has_paths(source: Path) -> bool:
+    """Whether a rule's frontmatter has a `paths:` key."""
+    lines = source.read_text(encoding="utf-8").splitlines() if source.is_file() else []
+    if lines[:1] != ["---"] or "---" not in lines[1:]:
+        return False
+    return any(line.startswith("paths:") for line in lines[1:lines.index("---", 1)])
+
+
+def _is_copied(source: Path, project_root: Path) -> bool:
+    """A rule with `paths:` is a copy, except in the checkout that holds it."""
+    return has_paths(source) and not source.resolve().is_relative_to(project_root.resolve())
+
+
+def rendered_copy(source: Path) -> str:
+    """The text a copied rule holds. The `R-` marker lines are left out: a
+    project's own rule check reads every real file in its rules folder."""
+    lines = [line for line in source.read_text(encoding="utf-8").splitlines()
+             if not _RULE_MARKER.fullmatch(line.strip())]
+    return "\n".join([*lines, "", COPY_TRAILER, ""])
+
+
+def _read_copy(target: Path) -> str | None:
+    """The text of a copy this script wrote, or None for anything else."""
+    try:
+        text = None if target.is_symlink() else target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return text if text is not None and text.rstrip("\n").endswith("\n" + COPY_TRAILER) else None
+
+
+def _link_rules(project_root: Path) -> bool:
+    """Delivers every universal rule: a copy when `_is_copied`, a link otherwise."""
+    target_dir = project_root / ".claude" / "rules"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    ok, linked = True, []
+    for filename in UNIVERSAL_RULE_FILES:
+        source, target = RULES_DIR / filename, target_dir / filename
+        written = _read_copy(target)
+        if not _is_copied(source, project_root):
+            if written is not None and source.exists():
+                target.unlink()  # the rule lost its `paths:`; the link replaces the copy
+            linked.append(filename)
+            continue
+        wanted = rendered_copy(source)
+        if written == wanted:
+            print(f"[OK] {target} is a current copy.")
+            continue
+        if written is None and target.exists() and not target.is_symlink():
+            print(f"[SKIP] {target} exists as a real file this script did not write. "
+                  f"Remove or back it up manually, then re-run.", file=sys.stderr)
+            ok = False
+            continue
+        # Renamed into place, so a session never reads half a file. The name does
+        # not end in .md, so no rule reader picks up one a crash left behind.
+        partial = target_dir / f".{filename}.{os.getpid()}.tmp"
+        partial.write_text(wanted, encoding="utf-8")
+        partial.replace(target)
+        print(f"[COPY] {target} <- {source}")
+    return _link_dir(RULES_DIR, target_dir, linked, "rule") and ok
+
+
+def _verify_rules(project_root: Path) -> bool:
+    """Confirms every universal rule is delivered as `_link_rules` would. Writes nothing."""
+    target_dir = project_root / ".claude" / "rules"
+    ok, linked = True, []
+    for filename in UNIVERSAL_RULE_FILES:
+        source, target = RULES_DIR / filename, target_dir / filename
+        if not _is_copied(source, project_root):
+            linked.append(filename)
+            continue
+        if target.is_symlink():
+            why = "is a symlink, and Claude Code does not load a linked rule that has `paths:`"
+        elif not target.exists():
+            why = "is missing"
+        elif _read_copy(target) != rendered_copy(source):
+            why = f"differs from what a sync would write from {source}"
+        else:
+            continue
+        print(f"[BROKEN] {target} {why}. Run sync_rules.py --project {project_root}.", file=sys.stderr)
+        ok = False
+    return _verify_dir(RULES_DIR, target_dir, linked) and ok
 
 
 def _only_ignored_leftovers(path: Path) -> bool:
@@ -385,9 +477,10 @@ def undeclared_platform_skills(target_dir: Path, declared: list[str]) -> list[st
 
 
 def link_project(project_root: Path, skill_names: list[str] | None = None) -> bool:
-    """Symlinks project .claude/rules/, .claude/agents/, and .claude/skills/
-    (opted-in only) to platform sources."""
-    rules_ok = _link_dir(RULES_DIR, project_root / ".claude" / "rules", UNIVERSAL_RULE_FILES, "rule")
+    """Delivers project .claude/rules/, .claude/agents/, and .claude/skills/
+    (opted-in only) from platform sources: links, and copies of the rules with
+    `paths:`."""
+    rules_ok = _link_rules(project_root)
     agent_files = _universal_agent_files()
     agents_ok = _link_dir(AGENTS_DIR, project_root / ".claude" / "agents", agent_files, "agent")
     skills_ok = _link_skill_dir(
@@ -397,10 +490,9 @@ def link_project(project_root: Path, skill_names: list[str] | None = None) -> bo
 
 
 def verify_links(project_root: Path, skill_names: list[str] | None = None) -> bool:
-    """Confirms every expected rule, agent, and (opted-in) skill symlink
-    resolves to the platform source."""
-    rules_ok = _verify_dir(
-        RULES_DIR, project_root / ".claude" / "rules", UNIVERSAL_RULE_FILES)
+    """Confirms every expected rule, agent, and (opted-in) skill matches the
+    platform source."""
+    rules_ok = _verify_rules(project_root)
     agents_ok = _verify_dir(
         AGENTS_DIR, project_root / ".claude" / "agents", _universal_agent_files())
     skills_ok = _verify_skill_dir(project_root / ".claude" / "skills", skill_names or [])

@@ -90,6 +90,50 @@ class RulesPullAtTheRoot(unittest.TestCase):
             self.assertEqual(_roots(cell), {f"{root}/tools/hooks"})
 
 
+class LaunchFolderRefresh(unittest.TestCase):
+    """harmonic-forge#2199 AC7: after the pull, the launch folder's own rules are
+    synced from the root; a failure prints one line and the launch goes on."""
+
+    _STUB = ("import sys\nfrom pathlib import Path\n"
+             "here = Path(__file__)\n"
+             "with here.with_name('calls').open('a') as fh:\n"
+             "    fh.write(' '.join(sys.argv[1:]) + ' ' + str(Path.cwd()) + '\\n')\n"
+             "print('noise')\n"
+             "sys.exit({code} if '--project' in sys.argv else 0)\n")
+
+    def _launch(self, code: int = 0, rules: bool = True, own: bool = False) -> tuple[dict, list[str], Path]:
+        with tll._FixtureTree() as tree:
+            root = tree.root / "other-forge"
+            shutil.copytree(WORKTREE / "tools" / "hooks", root / "tools" / "hooks",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "sync_rules.py").write_text(self._STUB.replace("{code}", str(code)))
+            folder = tree.main
+            if rules:
+                (folder / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
+            if own:
+                (folder / "sync_rules.py").write_text("")
+            cell = tree.run("1", [], LANE_CLI="claude", HARMONIC_FORGE_ROOT=str(root))
+            self.assertTrue(cell["launched"], cell.get("stderr"))
+            self.assertEqual((folder / ".claude" / "rules").exists(), rules)
+            return cell, (root / "calls").read_text().splitlines(), folder
+
+    def test_the_launch_folder_is_synced_after_the_pull(self):
+        cell, calls, folder = self._launch()
+        self.assertEqual(calls, [f"--pull {folder}", f"--project . {folder}"])
+        self.assertNotIn("were not refreshed", cell["stderr"])
+
+    def test_a_folder_with_no_rules_and_a_forge_checkout_are_left_alone(self):
+        for options in ({"rules": False}, {"own": True}):
+            with self.subTest(options):
+                _cell, calls, folder = self._launch(**options)
+                self.assertEqual(calls, [f"--pull {folder}"])
+
+    def test_a_failed_refresh_prints_a_line_and_the_launch_goes_on(self):
+        cell, calls, folder = self._launch(code=1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(cell["stderr"].count(f"the rules in {folder}/.claude/rules were not refreshed"), 1)
+
+
 class RootRefusalLaunch(unittest.TestCase):
     """Round 1 survivor 3: a root that does not resolve refuses the launch at
     `_lane_forge_root.sh`'s own refusal line, before the pull or the build."""

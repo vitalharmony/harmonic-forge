@@ -297,10 +297,11 @@ class DriftPlacesTests(unittest.TestCase):
     def test_issue_case_4_readme_names_the_real_counts(self):
         readme = (FORGE_ROOT / "README.md").read_text(encoding="utf-8")
         blocks = {m.group(1): m.group(0) for m in BLOCK.finditer(readme)}
-        self.assertIn(f"links {len(sync_rules.UNIVERSAL_RULE_FILES)} universal rule files",
+        self.assertIn(f"delivers {len(sync_rules.UNIVERSAL_RULE_FILES)} universal rule files",
                       blocks["rule-files"])
         for name in sync_rules.UNIVERSAL_RULE_FILES:
-            self.assertIn(name, blocks["rule-files"])
+            how = "link" if name == "lane-shorthand.md" else "copy"
+            self.assertIn(f"(rules/{name}) ({how})", blocks["rule-files"])
         agents = sync_rules._universal_agent_files()
         self.assertIn(f"{len(agents)} universal subagents", blocks["agents"])
         for name in agents:
@@ -348,7 +349,7 @@ class ReforgePassTwoFixes(unittest.TestCase):
 
     def test_a_hand_edit_inside_a_marked_block_is_stale(self):
         for rel, old, new in (
-                ("README.md", "links 3 universal rule files", "links 7 universal rule files"),
+                ("README.md", "delivers 3 universal rule files", "links 7 universal rule files"),
                 ("harmonic-forge.md", "runs `git -C <its own checkout> pull --ff-only`",
                  "runs `git clone`")):
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:

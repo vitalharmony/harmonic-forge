@@ -57,7 +57,7 @@ hooks actually key on.
 spec. A rule fixed once is fixed everywhere on the next pull.
 
 <!-- generated:rule-files -->
-`sync_rules.py` links 3 universal rule files from `rules/` into every project's `.claude/rules/`: [`backend-python.md`](rules/backend-python.md), [`frontend-typescript.md`](rules/frontend-typescript.md), [`lane-shorthand.md`](rules/lane-shorthand.md).
+`sync_rules.py` delivers 3 universal rule files from `rules/` into every project's `.claude/rules/`: [`backend-python.md`](rules/backend-python.md) (copy), [`frontend-typescript.md`](rules/frontend-typescript.md) (copy), [`lane-shorthand.md`](rules/lane-shorthand.md) (link). A rule with `paths:` is a copy, because Claude Code does not load a linked one.
 <!-- /generated -->
 
 Every rule has a stable ID in the [rule index](docs/reference/rules.md). Override
@@ -131,7 +131,7 @@ Each project keeps its own sovereignty and layers on top:
 {project}/
 ├── CLAUDE.md                  # project context + pointer back here
 └── .claude/
-    ├── rules/   → symlinks into harmonic-forge/rules/
+    ├── rules/   → from harmonic-forge/rules/ (symlinks; a rule with `paths:` is a copy)
     ├── agents/  → symlinks into harmonic-forge/agents/   (all, automatically)
     └── skills/  → symlinks into harmonic-forge/skills/   (opt-in only)
 ```

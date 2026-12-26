@@ -19,7 +19,10 @@ test discovered two directories down.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -111,10 +114,8 @@ class VerifyProjectTests(unittest.TestCase):
 
     def _link_rules_and_agents(self) -> None:
         """Everything except skills, so a skill finding is isolated."""
-        for name in sync_rules.UNIVERSAL_RULE_FILES:
-            target = self.claude / "rules" / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.symlink_to(sync_rules.RULES_DIR / name)
+        with contextlib.redirect_stdout(io.StringIO()):
+            sync_rules._link_rules(self.project)
         for name in sync_rules._universal_agent_files():
             target = self.claude / "agents" / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -385,10 +386,7 @@ class CliSurfaceTests(unittest.TestCase):
         # Non-zero, because the manifest genuinely could not be read...
         self.assertEqual(code, sync_rules.EXIT_CANNOT_RUN)
         # ...but the rules and agents are linked regardless.
-        for name in sync_rules.UNIVERSAL_RULE_FILES:
-            link = self.project / ".claude" / "rules" / name
-            self.assertTrue(link.is_symlink(), f"{name} not linked")
-            self.assertEqual(link.resolve(), (sync_rules.RULES_DIR / name).resolve())
+        self.assertTrue(sync_rules._verify_rules(self.project))
         for name in sync_rules._universal_agent_files():
             self.assertTrue((self.project / ".claude" / "agents" / name).is_symlink())
 
@@ -546,6 +544,130 @@ class SiblingCheckoutLinkTests(unittest.TestCase):
             self.target.symlink_to(renamed, target_is_directory=True)
             self.assertTrue(self._link())
         self.assertTrue(self._points_into(self.platform))
+
+
+class RuleDeliveryTests(unittest.TestCase):
+    """harmonic-forge#2199: a rule with `paths:` is a copy, so Claude Code loads it."""
+
+    COPIED = ("backend-python.md", "frontend-typescript.md")
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.project = Path(self._tmp.name) / "app"
+        self.rules = self.project / ".claude" / "rules"
+        self.rules.mkdir(parents=True)
+
+    def _sync(self) -> tuple[bool, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            ok = sync_rules._link_rules(self.project)
+        return ok, out.getvalue()
+
+    def _verify(self) -> tuple[bool, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            ok = sync_rules._verify_rules(self.project)
+        return ok, err.getvalue()
+
+    def _platform(self, root: Path, text: str) -> None:
+        """Point the script at a platform whose one rule holds `text`."""
+        from unittest.mock import patch
+        (root / "rules").mkdir(parents=True, exist_ok=True)
+        (root / "rules" / "r.md").write_text(text, encoding="utf-8")
+        for name, value in (("RULES_DIR", root / "rules"), ("UNIVERSAL_RULE_FILES", ["r.md"])):
+            patcher = patch.object(sync_rules, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_a_rule_with_paths_is_a_copy_and_one_without_is_a_link(self) -> None:
+        self.assertTrue(self._sync()[0])
+        self.assertTrue((self.rules / "lane-shorthand.md").is_symlink())
+        for name in self.COPIED:
+            with self.subTest(name=name):
+                copy = self.rules / name
+                self.assertFalse(copy.is_symlink())
+                text = copy.read_text(encoding="utf-8")
+                self.assertTrue(text.startswith("---\npaths:\n"))
+                self.assertTrue(text.endswith("\n<!-- Written by harmonic-forge sync_rules.py. "
+                                              "Edits here are overwritten. -->\n"))
+                self.assertNotRegex(text, r"R-\d{4}")
+        self.assertEqual(sorted(p.name for p in self.rules.iterdir()),
+                         sorted(sync_rules.UNIVERSAL_RULE_FILES))
+        self.assertTrue(self._verify()[0])
+
+    def test_an_old_link_is_replaced_by_the_copy_and_the_source_is_untouched(self) -> None:
+        source = sync_rules.RULES_DIR / "backend-python.md"
+        before = source.read_bytes()
+        (self.rules / "backend-python.md").symlink_to(source)
+        ok, err = self._verify()
+        self.assertFalse(ok)
+        self.assertIn("backend-python.md is a symlink", err)
+        self.assertTrue(self._sync()[0])
+        self.assertFalse((self.rules / "backend-python.md").is_symlink())
+        self.assertEqual(source.read_bytes(), before)
+
+    def test_a_stale_or_missing_copy_fails_verify_and_a_sync_repairs_it(self) -> None:
+        self._sync()
+        copy = self.rules / "backend-python.md"
+        current = copy.read_text(encoding="utf-8")
+        copy.write_text("an old line\n" + current, encoding="utf-8")
+        ok, err = self._verify()
+        self.assertFalse(ok)
+        self.assertIn("backend-python.md differs", err)
+        self.assertIn("sync_rules.py --project", err)
+        self._sync()
+        self.assertEqual(copy.read_text(encoding="utf-8"), current)
+        copy.unlink()
+        ok, err = self._verify()
+        self.assertFalse(ok)
+        self.assertIn("backend-python.md is missing", err)
+        self.assertFalse(copy.exists())
+
+    def test_a_current_copy_is_not_rewritten(self) -> None:
+        self._sync()
+        copy = self.rules / "backend-python.md"
+        before = copy.stat().st_ino, copy.stat().st_mtime_ns
+        self._sync()
+        self.assertEqual((copy.stat().st_ino, copy.stat().st_mtime_ns), before)
+
+    def test_a_file_the_project_wrote_is_reported_and_kept(self) -> None:
+        mine = self.rules / "backend-python.md"
+        mine.write_text("---\npaths:\n---\nmine\n", encoding="utf-8")
+        ok, out = self._sync()
+        self.assertFalse(ok)
+        self.assertIn("backend-python.md exists as a real file", out)
+        self.assertEqual(mine.read_text(encoding="utf-8"), "---\npaths:\n---\nmine\n")
+        self.assertFalse(self._verify()[0])
+
+    def test_the_checkout_that_holds_the_rules_keeps_its_links(self) -> None:
+        self._platform(self.project, "---\npaths:\n  - \"*.py\"\n---\nbody\n")
+        (self.rules / "r.md").symlink_to("../../rules/r.md")
+        self.assertTrue(self._sync()[0])
+        self.assertEqual(str((self.rules / "r.md").readlink()), "../../rules/r.md")
+        self.assertTrue(self._verify()[0])
+
+    def test_a_rule_that_loses_or_gains_paths_changes_form(self) -> None:
+        platform = Path(self._tmp.name) / "platform"
+        scoped = "---\npaths:\n  - \"*.py\"\n---\nbody\n"
+        self._platform(platform, scoped)
+        self._sync()
+        self.assertFalse((self.rules / "r.md").is_symlink())
+        (platform / "rules" / "r.md").write_text("paths: named in the body only\n", encoding="utf-8")
+        self.assertFalse(self._verify()[0])
+        self.assertTrue(self._sync()[0])
+        self.assertTrue((self.rules / "r.md").is_symlink())
+        (platform / "rules" / "r.md").write_text(scoped, encoding="utf-8")
+        self._sync()
+        self.assertFalse((self.rules / "r.md").is_symlink())
+
+    def test_a_projects_own_rule_check_ignores_the_copies(self) -> None:
+        """AC6: `check_rule_drift.py` skips links and reads every real file."""
+        sys.path.insert(0, str(_ROOT / "tools" / "rules"))
+        self.addCleanup(sys.path.remove, str(_ROOT / "tools" / "rules"))
+        import check_rule_drift as drift
+        self._sync()
+        self.assertEqual(drift.collect_source_spans(self.project, (".claude/rules/*.md",)), {})
 
 
 if __name__ == "__main__":

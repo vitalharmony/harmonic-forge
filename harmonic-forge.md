@@ -214,7 +214,9 @@ machine into the platform, and again whenever platform rules change.
 <!-- /generated -->
 
 1. Creates symlinks from the project's `.claude/rules/` to the platform's
-   universal rule files, **and** from `.claude/agents/` to every
+   universal rule files (one with `paths:` frontmatter is written as a copy,
+   since Claude Code does not load a linked one, and each sync and lane launch
+   refreshes it; harmonic-forge#2199), **and** from `.claude/agents/` to every
    auto-discovered agent in `harmonic-forge/agents/` (no separate list to
    maintain — anything placed in `agents/` is definitionally universal,
    see the `agents/` note above).
