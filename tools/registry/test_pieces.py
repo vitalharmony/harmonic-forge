@@ -169,17 +169,29 @@ class Refused(Case):
         project = P.contracts.OWN_PROJECT
         self.rule(project, "registered repo", name=project)
 
-    def test_a_need_that_is_a_registered_repo(self):
-        projects = tomllib.loads((P.FORGE_ROOT / "projects.toml").read_text(encoding="utf-8"))["project"]
-        for project in projects:
-            if "repo" not in project:  # a project whose repo does not exist yet
-                continue
-            own = project["repo"].rpartition("/")[2]
-            for value in (project["name"], project["repo"], own, own.upper(), f"{own} "):
-                with self.subTest(value=value):
-                    self.rule("sample-rule", "`needs` names a registered repo", needs=[f"fact:{value}"])
-            with self.subTest(name=own):
-                self.rule("registered repo", name=own.lower())
+    def test_every_form_of_a_registered_repo(self):
+        """From a fixture, so that no legal change to projects.toml can fail this test."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sample.md").write_text("x", encoding="utf-8")
+            (root / "projects.toml").write_text(
+                '[[project]]\nname = "alias"\nrepo = "acme/Own-Name"\n[[project]]\nname = "no-repo"\n', encoding="utf-8")
+
+            def found(**fields) -> list[str]:
+                manifest = {"schema": 1, "side": "operator", "piece": [{**RULE, "file": "sample.md", **fields}]}
+                return P.problems({OPERATOR: manifest}, root)
+
+            self.assertEqual(found(needs=["fact:other"]), [])
+            for value in ("alias", "acme/Own-Name", "Own-Name", "OWN-NAME", "Own-Name ", "no-repo"):
+                with self.subTest(need=value):
+                    problems = found(needs=[f"fact:{value}"])
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn("sample-rule: `needs` names a registered repo", problems[0])
+            for name in ("alias", "own-name", "no-repo"):
+                with self.subTest(name=name):
+                    problems = found(name=name)
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn(f"{name}: `name` names a registered repo", problems[0])
 
     def test_a_reason_may_mention_a_repo(self):
         manifests = _manifests()
