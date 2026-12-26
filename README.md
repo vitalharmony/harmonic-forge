@@ -231,7 +231,7 @@ Then follow [one small ticket through the lanes](docs/first-ticket.md), and read
 
 **Onboarding a repo for Lane 3.** A repo's lane facts live in its
 [`projects.toml`](projects.toml) `[project.protocol]` table, whose header
-documents every key. The Lane 3 keys:
+documents every key. The Lane 3 keys, and one for Lane 1:
 
 | Key | Required | Set it when |
 |---|---|---|
@@ -239,6 +239,7 @@ documents every key. The Lane 3 keys:
 | `lane3_begin_task` / `lane3_end_task` | yes | always; the mise tasks that open and close a Lane 3 session |
 | `lane3_env_task` | no | Lane 3's worktree owns its own env files instead of linking the main checkout's |
 | `lane3_preflight_task` | no | `lane3_begin_task` refuses on state checkable without side effects (pins, leases, ports); the gate-readiness sweep runs it and refuses if Lane 3's worktree lacks it (R-0434) |
+| `lane1_raw_post_comment` | no | Lane 1 must post through its wrappers, so raw `post-comment` calls are refused |
 
 `forge-onboard` reports any declared task missing from the repo's `mise.toml`.
 
