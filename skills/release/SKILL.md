@@ -108,10 +108,10 @@ A check or CI result counts only for the head SHA it ran on. Ask again only for 
 1. **Branch:** {{variant:branch}}
 1. **Notes source, strictly before the tag:** run the command directly,
    `{{notes_source}}`,
-   the view since the prior release's tag. The first line of its output must name the
-   prior release; if it names anything else, or the command fails, stop and ask the
-   operator. `--all` matters: the default caps at 40 entries, and a capped source
-   reads identically to a complete one.
+   the view since the prior release's tag.{{variant:restarted_log}}
+   The first line of its output must name the prior release; if it names anything
+   else, or the command fails, stop and ask the operator. `--all` matters: the
+   default caps at 40 entries, and a capped source reads identically to a complete one.
    Read the milestone again and keep its `closed_issues` as the closed count.
    Then, under the operator's `SCAN {{prefix}} milestone=<n>:closed` line, run exactly one
    scan{{variant:each_scan}}:

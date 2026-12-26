@@ -45,10 +45,14 @@ VARIANTS: dict[str, dict[str, str]] = {
    worktree is already there: run `git merge main` in it instead.""",
         "branch": """before any edit, `git switch -c release/{{version}}.0`.
    Edits on `main` are blocked (harmonic-forge#384). If the release started again,
-   the branch is already there: `git switch release/{{version}}.0`, then `git merge main`.
-   In that case run the log of {{step:Notes source}} on `main`: `git switch main`, run
-   it, then `git switch release/{{version}}.0`. On the branch the log shows only the
-   merge, not the changes that it brought from `main`.""",
+   the branch is already there: `git switch release/{{version}}.0`, then `git merge main`.""",
+    },
+    "restarted_log": {
+        "worktree": "",
+        "branch": """
+   If the release started again, run it on `main`: `git switch main`, the command, then
+   `git switch release/{{version}}.0`. On the branch the log shows only the merge, not
+   the changes that it brought from `main`.""",
     },
     "back_to_main": {
         "worktree": """in the live checkout, `git fetch origin`,
@@ -173,7 +177,7 @@ def facts(profile: dict, version: str) -> dict[str, str]:
     if "light_gate" in profile:
         out["light_gate"] = profile["light_gate"]
     chosen = {
-        "branch": profile["workspace"],
+        "branch": profile["workspace"], "restarted_log": profile["workspace"],
         "back_to_main": profile["workspace"],
         "gate": "light" if "light_gate" in profile else "full",
         **{name: "several" if len(repos) > 1 else "one"

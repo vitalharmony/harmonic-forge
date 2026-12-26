@@ -324,10 +324,10 @@ OTHER_GIT_MOVES = ["git switch main", "git switch -c release/0.y.0",
 # The sentences that only a branch workspace, a full gate or several repos print.
 OTHER_REQUIRED = [
     "**Branch:** before any edit, `git switch -c release/0.y.0`. Edits on `main` are blocked",
-    "If the release started again, the branch is already there: `git switch release/0.y.0`, then `git merge main`. "
-    "In that case run the log of the Notes source step on `main`: `git switch main`, run it, then "
-    "`git switch release/0.y.0`. On the branch the log shows only the merge, not the changes that it brought from "
-    "`main`.",
+    "If the release started again, the branch is already there: `git switch release/0.y.0`, then `git merge main`. ",
+    "the view since the prior release's tag. If the release started again, run it on `main`: `git switch main`, "
+    "the command, then `git switch release/0.y.0`. On the branch the log shows only the merge, not the changes "
+    "that it brought from `main`.",
     "**Back to main:** `git switch main`, `git fetch origin`, `git merge --ff-only origin/main`, and confirm "
     "`git status --short` is empty. Then `git branch -d release/0.y.0`.",
     "Edit nothing in the branch while it runs. Run `mise run verify`.",
