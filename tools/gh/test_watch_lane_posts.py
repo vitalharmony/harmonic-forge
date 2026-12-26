@@ -2420,7 +2420,12 @@ class SweepForFlagIsUnrecognizedTests(unittest.TestCase):
         tools = Path(watch_lane_posts.__file__).resolve().parents[1]
         for unit in ("telemetry/systemd/forge-ci-history", "telemetry/systemd/forge-thread-extract",
                      "worktree/systemd/forge-worktree-gc"):
-            self.assertIn("\nEnvironment=GH_SHIM_BACKGROUND=1\n", (tools / f"{unit}.service").read_text(), unit)
+            text = (tools / f"{unit}.service").read_text()
+            self.assertIn("\nEnvironment=GH_SHIM_BACKGROUND=1\n", text, unit)
+            # The shim reads the marker, so it must be the first `gh`. The thread extractor
+            # reads it itself: telemetry/test_extract_threads.py.
+            if "thread-extract" not in unit:
+                self.assertIn("\nEnvironment=PATH=%h/.local/bin:", text, unit)
 
     def test_sweep_for_l1_is_unrecognized(self):
         with patch.object(sys, "argv", ["watch_lane_posts.py", "--sweep-for", "l1",

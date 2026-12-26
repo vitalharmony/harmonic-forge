@@ -117,8 +117,8 @@ endpoint's body for either number.
 - **REST (`.resources.core`)**: issue/comment reads and writes
   (`gh api repos/{owner}/{repo}/issues ...`). Per-request cost, cheap and
   predictable. Check remaining headroom via the `X-Ratelimit-*` response
-  headers on any real REST call (`gh api --include ...`), not
-  `/rate_limit`'s `core` field.
+  headers of `gh api --include repos/vitalharmony/harmonic-forge`, which the
+  shim never refuses, not `/rate_limit`'s `core` field.
 - **GraphQL (`.resources.graphql`)**: `gh project *` — Status/Priority/
   Sequence/Estimate field reads and writes. **Cost-based, not
   per-request** — GitHub bills by query complexity/node count, confirmed

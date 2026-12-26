@@ -319,10 +319,9 @@ def _exec_real_gh(real_gh: str, argv: list[str]) -> None:
 
 
 #: harmonic-forge#2165: a call is refused when a budget it spends has fewer calls
-#: left than this. A belt or timer sets `GH_SHIM_BACKGROUND=1` and stops first, so
-#: the last calls of the hour stay with the lanes' own posts and closes.
+#: left than this. A belt or timer sets `GH_SHIM_BACKGROUND=1` and stops first, at
+#: `gh_scan_patterns.BACKGROUND_FLOOR`.
 INTERACTIVE_FLOOR = 200
-BACKGROUND_FLOOR = 1000
 
 
 def _reset_time(reset_epoch: float) -> str:
@@ -341,7 +340,7 @@ def _under_floor(patterns, argv: list[str]) -> str | None:
     if argv[:1] in (["auth"], ["--version"]) or patterns.is_budget_read(argv):
         return None
     background = os.environ.get("GH_SHIM_BACKGROUND") == "1"
-    floor = BACKGROUND_FLOOR if background else INTERACTIVE_FLOOR
+    floor = patterns.BACKGROUND_FLOOR if background else INTERACTIVE_FLOOR
     spent = patterns.budgets_spent(argv)
     for resource, name, read in (("core", "REST", patterns.budget),
                                  ("graphql", "GraphQL", patterns.graphql_budget)):

@@ -7,11 +7,13 @@ actually exec'ing a real `gh`.
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import pwd
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -28,6 +30,7 @@ def _classify_for_real(fake) -> None:
     """The budget table is not what these stubs replace (harmonic-forge#2165)."""
     fake.budgets_spent.side_effect = real_patterns.budgets_spent
     fake.is_budget_read.side_effect = real_patterns.is_budget_read
+    fake.BACKGROUND_FLOOR = real_patterns.BACKGROUND_FLOOR
 
 
 def _load_shim():
@@ -188,18 +191,11 @@ class Refusal(unittest.TestCase):
         execv.assert_called_once()
 
     def test_auth_commands_skip_the_budget_check(self):
-        shim = _load_shim()
-        fake_patterns = mock.Mock()
-        fake_patterns.scan_reason.return_value = None
-        fake_patterns.consume_override.return_value = False
-        with mock.patch.dict(os.environ, _pinned_env(), clear=True), \
-             mock.patch.object(sys, "argv", ["gh", "auth", "status"]), \
-             mock.patch.object(shim, "_resolve_real_gh", return_value="/usr/bin/gh"), \
-             mock.patch.dict(sys.modules, {"gh_scan_patterns": fake_patterns}), \
-             mock.patch("os.execv") as fake_execv:
-            shim.main()
-        fake_patterns.budget.assert_not_called()
-        fake_execv.assert_called_once()
+        for argv in (["auth", "status"], ["--version"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(self._runs(argv, (0, 1.0), (0, 1.0), background=True))
+                self.patterns.budget.assert_not_called()
+                self.patterns.graphql_budget.assert_not_called()
 
     def test_the_identity_probe_is_exempt_from_the_budget_floor(self):
         """harmonic-forge#804: the per-project identity assertion runs before
@@ -263,7 +259,9 @@ class Refusal(unittest.TestCase):
     def test_reading_the_budget_is_never_refused(self):
         for argv in (["api", "rate_limit"], ["api", "/rate_limit", "--jq", ".resources"],
                      ["api", "-i", "repos/vitalharmony/harmonic-forge"],
-                     ["api", "-i", "graphql", "-f", "query={rateLimit{remaining resetAt}}"]):
+                     ["api", "--include", "repos/vitalharmony/harmonic-forge"],
+                     ["api", "-i", "graphql", "-f", "query={rateLimit{remaining resetAt}}"],
+                     ["api", "graphql", "-f", "query=query { rateLimit { remaining resetAt } }"]):
             with self.subTest(argv=argv):
                 self.assertTrue(self._runs(argv, (0, 1.0), (0, 1.0), background=True))
 
@@ -278,6 +276,26 @@ class Refusal(unittest.TestCase):
                 self.assertFalse(self._runs(argv, (150, 60.0), (150, 60.0)))
             self.assertIn(f"{name} budget low: 150 calls left, under the 200", err.getvalue())
             self.assertIn("resets LOCAL 00:01", err.getvalue())
+
+    def test_the_real_shim_gives_the_reset_in_the_operators_time(self):
+        """The shim as a process, with a stand-in gh: nothing here replaces its imports."""
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            gh = home / "bin" / "gh"
+            record = home / ".claude/state/gh_budget/no-slot.json"
+            settings = home / ".config/harmonic-forge/instance.toml"
+            for path in (gh, record, settings):
+                path.parent.mkdir(parents=True)
+            gh.write_text("#!/bin/sh\necho STAND-IN RAN\n")
+            gh.chmod(0o755)
+            settings.write_text('timezone = "America/Los_Angeles"\n')
+            now = time.time()
+            figure = {"remaining": 150, "limit": 5000, "reset": now + 600, "seen_at": now}
+            record.write_text(json.dumps({"core": figure, "graphql": figure}))
+            done = subprocess.run([sys.executable, str(_SHIM_PATH), *self.REST], capture_output=True, text=True,
+                                  env={"HOME": tmp, "PATH": f"{gh.parent}:/usr/bin:/bin"}, timeout=30)
+        self.assertEqual((done.returncode, done.stdout), (3, ""), done.stderr)
+        self.assertRegex(done.stderr, r"REST budget low: 150 calls left.*resets .*\d:\d\d [AP]M P[SD]T \(\d\d:\d\dZ\)")
 
     def test_a_reset_time_that_cannot_be_formatted_still_refuses(self):
         with mock.patch.dict(sys.modules, {"instance": None}), \
