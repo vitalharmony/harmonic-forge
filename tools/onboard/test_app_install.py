@@ -98,11 +98,13 @@ class Fresh(InstallCase):
         self.assertEqual(self.tree(), before)
         self.assertNotIn("Commit these", out)
 
-    def test_a_second_run_with_other_values_is_refused(self) -> None:
+    def test_a_second_run_with_other_values_leaves_the_file_and_says_so(self) -> None:
         self.installs("--prefix", "Z")
-        self.installs("--prefix", "Z", "--name", "app")  # the same values change nothing
-        self.refuses("--prefix", "Q", says="another prefix")
-        self.refuses("--prefix", "Z", "--name", "other", says="another name")
+        before = self.tree()
+        for flags in (("--prefix", "Z", "--name", "app"), ("--prefix", "Q"), ("--prefix", "Z", "--name", "other")):
+            with self.subTest(flags=flags):
+                self.assertIn("already there, not read or changed", self.installs(*flags))
+                self.assertEqual(self.tree(), before)
         self.refuses("--migrate", says="no entry for acme/app to migrate")
 
     def test_from_a_lane_worktree_it_writes_to_the_main_checkout(self) -> None:
@@ -342,19 +344,30 @@ class Migration(InstallCase):
     def test_nothing_to_migrate_and_another_folders_entry_are_refused(self) -> None:
         self.refuses("--migrate", says="no entry for acme/app to migrate")
         self.app_entry(path=self.tmp / "other")
-        for flags in (("--migrate",), (), ("--prefix", "Z")):  # forge covers only the folder the entry names
-            self.refuses(*flags, says="registers acme/app at")
+        for there in (False, True):  # a clone of a migrated repo brings its forge.toml along
+            if there:
+                self.config.parent.mkdir(exist_ok=True)
+                self.config.write_text('[project]\nrepo = "acme/app"\n', encoding="utf-8")
+            for flags in (("--migrate",), (), ("--prefix", "Z")):  # forge covers only the folder the entry names
+                with self.subTest(there=there, flags=flags):
+                    self.refuses(*flags, says="registers acme/app at")
 
-    def test_a_second_migration_never_leaves_an_old_value_in_force(self) -> None:
+    def test_a_file_that_is_there_is_never_changed_or_vouched_for(self) -> None:
         self.app_entry(extra="milestones = true\n")
-        self.run_it("--migrate")
-        self.assertIn("with every value of the projects.toml entry", self.run_it("--migrate").stdout)
-        text = self.manifest.read_text(encoding="utf-8")
-        self.manifest.write_text(text.replace("milestones = true", "milestones = false"), encoding="utf-8")
-        self.refuses("--migrate", says="another milestones")
-        self.manifest.write_text(text.replace("milestones = true\n", ""), encoding="utf-8")
-        self.refuses("--migrate", says="holds milestones, which the projects.toml entry does not")
-        self.assertIn("already there", self.run_it().stdout)  # a key of the repo's own is allowed
+        self.config.parent.mkdir(exist_ok=True)
+        for content, code in (('[project]\nrepo = "acme/app"\nmin_version = "v0.4.0"\n', 0),  # the loader fills the rest
+                              ('[project]\nprefix = "Q\n', 1)):  # not TOML: `doctor` names the file
+            for flags in ((), ("--prefix", "Z"), ("--migrate",)):
+                with self.subTest(content=content, flags=flags):
+                    self.config.write_text(content, encoding="utf-8")
+                    proc = self.run_it(*flags)
+                    out = proc.stdout
+                    self.assertEqual((proc.returncode, proc.stderr), (code, ""), out)
+                    self.assertEqual(self.config.read_text(encoding="utf-8"), content)
+                    self.assertIn("already there, not read or changed", out)
+                    self.assertNotIn("every value", out)
+                    if code:
+                        self.assertIn(f"cannot read {self.config}", out)
 
     def test_a_flag_that_differs_from_the_entry_is_refused(self) -> None:
         self.app_entry()

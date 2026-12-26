@@ -17,8 +17,8 @@ is worked out before the first write, so a refusal (exit 2) leaves the repo as
 it was. Exit 1 means at least one file is in place and a later write, an install
 step or `doctor` failed.
 
-An existing `.claude/forge.toml` is only compared with what the caller asked for:
-a different value is refused, never overwritten. `doctor` judges the file itself.
+An existing `.claude/forge.toml` is left alone: not read, compared or changed.
+`doctor` judges it.
 """
 from __future__ import annotations
 
@@ -143,51 +143,26 @@ def _new_project(main: Path, repo: str, name: str | None, prefix: str | None) ->
     return project
 
 
-def _require_same(main: Path, wanted: dict, whole: bool = False) -> None:
-    """Refuses when the `forge.toml` already there holds another value than `wanted`,
-    or, with `whole`, a key that `wanted` lacks: that key would stay in force."""
-    try:
-        found = tomllib.loads((main / CONFIG).read_text(encoding="utf-8")).get("project")
-    except (OSError, ValueError):
-        return  # `doctor` reports a file it cannot read
-    found = found if isinstance(found, dict) else {}
-    differs = sorted(key for key, value in wanted.items() if found.get(key) != value)
-    if differs:
-        raise Refused(f"{main / CONFIG} is already there with another {', '.join(differs)}; "
-                      "edit it by hand, or delete it and rerun")
-    extra = sorted(set(found) - set(wanted)) if whole else []
-    if extra:
-        raise Refused(f"{main / CONFIG} holds {', '.join(extra)}, which the projects.toml entry does not; "
-                      "remove it there or add it to the entry, then rerun")
-
-
 def plan_config(main: Path, repo: str, args: argparse.Namespace) -> tuple[bytes | None, str]:
     """`(content, "")`, or `(None, why nothing is written)`."""
-    there = os.path.lexists(main / CONFIG)
-    if there and not args.migrate:
-        _require_same(main, {k: v for k, v in (("name", args.name), ("prefix", args.prefix)) if v})
-        return None, "already there"
     projects = manifest.load()
-    index = next((i for i, p in enumerate(projects) if p.repo == repo), None)
-    if index is None:
-        if args.migrate:
-            raise Refused(f"projects.toml has no entry for {repo} to migrate; drop --migrate and pass --prefix")
-        project = _new_project(main, repo, args.name, args.prefix)
-    else:
-        entry = manifest.raw_entries(manifest.manifest_path())[index]  # `load` keeps this order
-        for key, asked in (("name", args.name), ("prefix", args.prefix)):
-            if asked and asked != entry[key]:
-                raise Refused(f"projects.toml registers {repo} with the {key} {entry[key]!r}, not {asked!r}; "
-                              f"drop --{key}, or change the entry")
-        project = {k: v for k, v in entry.items() if k not in NOT_MIGRATED}
-        if there:
-            _require_same(main, project, whole=True)
-            return None, "already there, with every value of the projects.toml entry"
-        if not args.migrate:
-            _require_own_checkout(main, repo, projects)
-            return None, "not written: projects.toml registers this repo (--migrate copies that entry here)"
     _require_own_checkout(main, repo, projects)
-    return render(project), ""
+    index = next((i for i, p in enumerate(projects) if p.repo == repo), None)
+    entry = None if index is None else manifest.raw_entries(manifest.manifest_path())[index]  # `load` keeps this order
+    if entry is None and args.migrate:
+        raise Refused(f"projects.toml has no entry for {repo} to migrate; drop --migrate and pass --prefix")
+    for key, asked in (("name", args.name), ("prefix", args.prefix)):
+        if entry is not None and asked and asked != entry[key]:
+            raise Refused(f"projects.toml registers {repo} with the {key} {entry[key]!r}, not {asked!r}; "
+                          f"drop --{key}, or change the entry")
+    if os.path.lexists(main / CONFIG):
+        return None, ("already there, not read or changed; --name, --prefix and --migrate "
+                      "only set a new file, so edit this one by hand")
+    if entry is None:
+        return render(_new_project(main, repo, args.name, args.prefix)), ""
+    if not args.migrate:
+        return None, "not written: projects.toml registers this repo (--migrate copies that entry here)"
+    return render({k: v for k, v in entry.items() if k not in NOT_MIGRATED}), ""
 
 
 # --- The rules pointer and the adapter slot --------------------------------
