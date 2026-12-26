@@ -4,6 +4,10 @@
     "grant_loop_override.py",
     "memory_fold_notice.py"
   ],
+  "learning": [
+    "gate_feedback_memory_write.py",
+    "memory_fold_notice.py"
+  ],
   "hooks": {
     "PreToolUse": [
       {

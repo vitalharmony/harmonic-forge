@@ -988,10 +988,75 @@ class Overlay(_Tmp):
         snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
         self.assertEqual(hs.snapshot_gaps(data, snapshot), [])
 
+    # harmonic-forge#2158 AC3
+    def test_each_value_wires_exactly_the_side_it_names(self):
+        belt = {"enforce_belt_arming.py", "deny_retired_belt_sweep.py", "grant_loop_override.py",
+                "belt_wakeup.py"}
+        learning = {"gate_feedback_memory_write.py", "memory_fold_notice.py"}
+        self.assertEqual(belt | learning, SIX)
+        whole = hs.load_effective(SET_FILE, "operator", forge_root=ROOT)
+        # AC2: "operator" is the core's blocks, then the overlay file's, in file order.
+        core_set, overlay = (hs.render(json.loads(p.read_text(encoding="utf-8")), hs.spelling(ROOT))
+                             for p in (SET_FILE, OVERLAY_FILE))
+        self.assertEqual(whole["hooks"], {e: core_set["hooks"].get(e, []) + overlay["hooks"].get(e, [])
+                                          for e in {**core_set["hooks"], **overlay["hooks"]}})
+        core = _named(_set())
+        for value, names in (("operator", SIX), ("belt", belt), ("learning", learning), ("none", set())):
+            with self.subTest(value=value):
+                data = hs.load_effective(SET_FILE, value, forge_root=ROOT)
+                # Every handler of the named side, with its event, matcher and timeout, and no other.
+                self.assertEqual(_tuples(data), [t for t in _tuples(whole)
+                                                 if set(hs.SCRIPT_RE.findall(t[2])) <= core | names])
+                self.assertEqual(_named(data) - core, names)
+                self.assertEqual(data["lane_only"], [n for n in whole["lane_only"] if n in core | names])
+                self.assertNotIn("learning", data)
+
+    def test_a_hook_that_is_off_still_reads_its_input(self):
+        """Unread, a payload larger than the pipe breaks the caller's write."""
+        self.declare('lane_hook_overlay = "none"\n')
+        payload = json.dumps({"tool_name": "Write", "tool_input": {"content": "x" * 400_000}}).encode()
+        for script in sorted(SIX):
+            with self.subTest(script=script):
+                proc = subprocess.Popen([sys.executable, str(ROOT / "tools" / "hooks" / script)],
+                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=self.cli_env())
+                try:
+                    proc.stdin.write(payload)
+                    proc.stdin.close()
+                finally:
+                    self.assertEqual(proc.wait(timeout=30), 0)
+
+    def test_the_whole_overlay_is_checked_whichever_side_is_declared(self):
+        overlay = json.loads(OVERLAY_FILE.read_text(encoding="utf-8"))
+        dropped = copy.deepcopy(overlay)
+        dropped["hooks"]["PreToolUse"] = [b for b in dropped["hooks"]["PreToolUse"]
+                                          if not any("gate_feedback_memory_write.py" in h["command"]
+                                                     for h in b["hooks"])]
+        cases = [("a learning hook dropped", dropped, "missing 1 operator handler")]
+        for bad in (None, [], "memory_fold_notice.py", [1]):
+            cases.append((f"learning={bad!r}", {**overlay, "learning": bad}, "non-empty list"))
+        cases.append(("no learning key", {k: v for k, v in overlay.items() if k != "learning"}, "non-empty list"))
+        cases.append(("learning names nothing", {**overlay, "learning": ["memory_fold_notice.py", "x.py"]},
+                      "names no overlay entry: x.py"))
+        for name, data, reason in cases:
+            path = self._pair(_set(), data)
+            for value in ("operator", "belt", "learning"):
+                with self.subTest(case=name, value=value), self.assertRaisesRegex(hs.SetError, reason):
+                    hs.load_effective(path, value, forge_root=ROOT)
+            self.assertEqual(hs.load_effective(path, "none", forge_root=ROOT), _set(hs.spelling(ROOT)))
+
+    def test_one_side_builds_and_names_the_side_that_is_off(self):
+        for value, off in (("belt", "learning"), ("learning", "belt")):
+            with self.subTest(value=value):
+                config = self.declare(f'lane_hook_overlay = "{value}"\n')
+                proc = self.cli("build", "--set", str(SET_FILE))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn(f"the {off} hooks are NOT wired", proc.stderr)
+                self.assertIn(str(config), proc.stderr)
+
     def test_none_is_the_core_set_and_unknown_refuses(self):
         self.assertEqual(hs.load_effective(SET_FILE, "none", forge_root=ROOT), _set(hs.spelling(ROOT)))
         for bad in ("yes", "", "Operator", None, True):
-            with self.subTest(bad=bad), self.assertRaisesRegex(hs.SetError, "operator, none"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(hs.SetError, "operator, belt, learning, none"):
                 hs.load_effective(SET_FILE, bad, forge_root=ROOT)
 
     def test_merge_appends_overlay_blocks_after_core_blocks(self):
@@ -1005,8 +1070,8 @@ class Overlay(_Tmp):
     def test_an_undeclared_or_unknown_overlay_refuses_the_cli_build(self):
         for text, reason in ((None, "not declared"),
                              ('timezone = "America/Los_Angeles"\n', "not declared"),
-                             ('lane_hook_overlay = "yes"\n', "operator, none"),
-                             ("lane_hook_overlay = true\n", "operator, none")):
+                             ('lane_hook_overlay = "yes"\n', "operator, belt, learning, none"),
+                             ("lane_hook_overlay = true\n", "operator, belt, learning, none")):
             with self.subTest(text=text):
                 config = self.declare(text)
                 proc = self.cli("build", "--set", str(SET_FILE))

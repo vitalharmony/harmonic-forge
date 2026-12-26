@@ -116,10 +116,15 @@ lane_hook_overlay = "operator"
 
 `lane_hook_overlay` (harmonic-forge#1525) chooses the lane hook set every
 Claude lane launch builds. `"operator"` merges
-`tools/lane/lane_hooks.operator.json` (the belt and memory hooks) into the core
-`tools/lane/lane_hooks.json`; `"none"` builds the core set only and prints, on
-every launch, that the operator hooks are not wired. Read it only through
-`tools/settings/instance.py` `lane_hook_overlay()`. It has no default: a missing
+`tools/lane/lane_hooks.operator.json` (the belt and learning hooks) into the core
+`tools/lane/lane_hooks.json`; `"belt"` or `"learning"` merges only that side of
+it (harmonic-forge#2158); `"none"` builds the core set only. Each of those three
+prints, on every launch, which hooks are not wired. The belt and learning hooks
+also read this value themselves, so a side that is off does nothing in a session
+whose project settings wire them. Restart running lane sessions after changing it: a
+loop armed while belt was off is unknown to the belt's duplicate check. Only a valid
+value switches a side off. Read it
+only through `tools/settings/instance.py` `lane_hook_overlay()` or `side_on()`. It has no default: a missing
 file, a missing key or any other value refuses every Claude lane launch, so a
 new adopter declares it before the first launch. The launcher accepts
 `XDG_CONFIG_HOME` only as `$HOME/.config` (or unset, empty or relative), so the

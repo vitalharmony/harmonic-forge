@@ -19,6 +19,7 @@ replacement.
 import json
 import re
 import sys
+from pathlib import Path
 
 #: The retired flag's literal spelling -- necessary but not sufficient on its
 #: own (see `_SCRIPT_INVOCATION` below); not anchored to the start, so
@@ -116,7 +117,22 @@ _FIELD_BY_TOOL = {
 }
 
 
+def _belt_off() -> bool:
+    """Whether instance.toml declares belt off (harmonic-forge#2158). Any fault here
+    reads as on, so a broken setting never switches this hook off."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
+        import instance  # noqa: PLC0415
+        return not instance.side_on("belt")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def main() -> None:
+    if _belt_off():
+        sys.stdin.read()  # the caller is still writing it (harmonic-forge#2158)
+        print("{}")
+        return
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):

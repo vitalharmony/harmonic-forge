@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -19,6 +20,13 @@ sys.path.insert(0, str(HERE))
 import memory_fold_notice as notice  # noqa: E402
 
 LINE = "memory-fold owed: 7 days since last fold"
+
+
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class Decide(unittest.TestCase):
@@ -129,6 +137,39 @@ class Main(unittest.TestCase):
                                 input=json.dumps({"prompt": "hi"}), capture_output=True,
                                 text=True, env=env, timeout=30)
         self.assertEqual((result.returncode, result.stdout), (0, ""))
+
+
+class ObeysTheDeclaredSide(unittest.TestCase):
+    """harmonic-forge#2158 AC3: this hook acts while learning is on, and does nothing
+    while a valid `lane_hook_overlay` leaves learning out. No file, or one that holds
+    no valid value, leaves it on."""
+
+    def test_acts_unless_a_valid_value_leaves_learning_out(self):
+        for text, acts in ((None, True), ('lane_hook_overlay = "operator"', True),
+                           ('lane_hook_overlay = "learning"', True), ('lane_hook_overlay = "yes"', True),
+                           ("lane_hook_overlay = ", True), ('timezone = "UTC"', True),
+                           ('lane_hook_overlay = "belt"', False), ('lane_hook_overlay = "none"', False)):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as xdg:
+                if text is not None:
+                    config = Path(xdg) / "harmonic-forge"
+                    config.mkdir()
+                    (config / "instance.toml").write_text(text + "\n", encoding="utf-8")
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg}):
+                    self.assertEqual(self._acts(), acts)
+
+    def _acts(self) -> bool:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store"
+            store.mkdir()
+            (store / "MEMORY.md").write_text("# Memory Index\n")
+            (Path(tmp) / "settings.json").write_text(json.dumps({"autoMemoryDirectory": str(store)}))
+            result = subprocess.run(
+                [sys.executable, str(HERE / "memory_fold_notice.py")],
+                input=json.dumps({"prompt": "hi", "cwd": tmp}),
+                env={**os.environ, "LANE": "1", "CLAUDE_CONFIG_DIR": tmp, "XDG_CACHE_HOME": tmp},
+                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return "memory-fold owed" in result.stdout
 
 
 if __name__ == "__main__":

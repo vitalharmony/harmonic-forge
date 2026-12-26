@@ -569,11 +569,11 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("syntax_banner", 'echo "[CHECK] Syntax-clean: tools/*.py, sync_rules.py"'),
     ("run_tests", "python3 tools/run_tests.py"),
     ("memory_lint_clean",
-     "python3 tools/memory/memory_lint.py --store tools/memory/testdata/clean --gate "
-     "--today 2026-09-06"),
+     "XDG_CONFIG_HOME=/nonexistent/memory-lint-fixture python3 tools/memory/memory_lint.py "
+     "--store tools/memory/testdata/clean --gate --today 2026-09-06"),
     ("memory_lint_aging",
-     "rc=0; python3 tools/memory/memory_lint.py --store tools/memory/testdata/aging --gate "
-     "--today 2026-09-06 >/dev/null || rc=$?\n"
+     "rc=0; XDG_CONFIG_HOME=/nonexistent/memory-lint-fixture python3 tools/memory/memory_lint.py "
+     "--store tools/memory/testdata/aging --gate --today 2026-09-06 >/dev/null || rc=$?\n"
      'test "$rc" -eq 1 || { echo "memory_lint: the aging fixture must FAIL with exit 1 under '
      '--gate (got $rc)"; exit 1; }'),
     ("check_installed_lane_sources",

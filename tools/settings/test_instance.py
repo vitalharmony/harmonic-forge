@@ -178,7 +178,7 @@ class LaneHookOverlay(unittest.TestCase):
         return message
 
     def test_each_declared_value_is_returned_with_its_path(self):
-        for value in ("operator", "none"):
+        for value in ("operator", "belt", "learning", "none"):
             with self.subTest(value=value):
                 self._write(f'lane_hook_overlay = "{value}"\n')
                 self.assertEqual(I.lane_hook_overlay(), (value, self.path))
@@ -199,7 +199,22 @@ class LaneHookOverlay(unittest.TestCase):
             with self.subTest(literal=literal):
                 self._write(f"lane_hook_overlay = {literal}\n")
                 message = self._refusal()
-                self.assertIn("must be one of operator, none", message)
+                self.assertIn("must be one of operator, belt, learning, none", message)
+
+    def test_a_side_is_off_only_when_a_valid_value_leaves_it_out(self):
+        """harmonic-forge#2158: a broken or missing setting never reads as off."""
+        for text, belt, learning in (
+                (None, True, True), ('lane_hook_overlay = "operator"', True, True),
+                ('lane_hook_overlay = "belt"', True, False), ('lane_hook_overlay = "learning"', False, True),
+                ('lane_hook_overlay = "none"', False, False), ('lane_hook_overlay = "Belt"', True, True),
+                ('lane_hook_overlay = ["none"]', True, True), ("lane_hook_overlay = ", True, True)):
+            with self.subTest(text=text):
+                if text is not None:
+                    self._write(text + "\n")
+                self.assertEqual((I.side_on("belt"), I.side_on("learning")), (belt, learning))
+        self.path.unlink()
+        self.path.mkdir()
+        self.assertEqual((I.side_on("belt"), I.side_on("learning")), (True, True))
 
     def test_the_path_errors_timezone_raises_also_refuse_the_overlay(self):
         self.path.mkdir(parents=True)

@@ -708,7 +708,12 @@ def _lane_set() -> tuple[dict, str | None]:
     try:
         overlay, _config = instance.lane_hook_overlay()
         set_path, root, _source, _written = instance.launch_view(platform_source())
-        return hookset.load_effective(set_path, overlay, forge_root=root), None
+        data = hookset.load_effective(set_path, overlay, forge_root=root)
+        try:  # lane-only belongs to the hook, whichever side is declared (harmonic-forge#2158)
+            whole = hookset.load_effective(set_path, "operator", forge_root=root)
+        except ValueError:  # only under "none", which launches without a usable overlay file
+            return data, None
+        return {**data, "lane_only": whole["lane_only"]}, None
     except (ValueError, ManifestError) as exc:  # SetError is a ValueError
         return {}, str(exc)
 

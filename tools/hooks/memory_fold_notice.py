@@ -123,7 +123,21 @@ def decide(payload: dict, env: dict, now: float, line_fn=fold_line,
     return ({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, key)
 
 
+def _learning_off() -> bool:
+    """Whether instance.toml declares learning off (harmonic-forge#2158). Any fault here
+    reads as on, so a broken setting never switches this hook off."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
+        import instance  # noqa: PLC0415
+        return not instance.side_on("learning")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def main() -> int:
+    if _learning_off():
+        sys.stdin.read()  # the caller is still writing it (harmonic-forge#2158)
+        return 0
     try:
         payload = json.load(sys.stdin)
         now = time.time()

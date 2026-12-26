@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 HOOK = HERE / "grant_loop_override.py"
@@ -53,6 +54,13 @@ def _tool(tool_name, tool_input, arming, session_id="sess-u"):
 
 def _grant(arming, session_id="sess-u"):
     return Path(arming) / f"{session_id}{guard.GRANT_SUFFIX}"
+
+
+def setUpModule():
+    """Read no per-user settings, as under the test runner (harmonic-forge#2158)."""
+    patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/nonexistent/test-run-xdg-config"})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class RecordsTheOperatorsGrant(unittest.TestCase):
@@ -129,6 +137,31 @@ class ReusesTheBatchProvenance(unittest.TestCase):
         import expand_lane_shorthand
         self.assertIs(ups._provenance_refusal, expand_lane_shorthand._provenance_refusal)
         self.assertIs(ups.directive_lines, expand_lane_shorthand.directive_lines)
+
+
+class ObeysTheDeclaredSide(unittest.TestCase):
+    """harmonic-forge#2158 AC3: this hook acts while belt is on, and does nothing
+    while a valid `lane_hook_overlay` leaves belt out. No file, or one that holds
+    no valid value, leaves it on."""
+
+    def test_acts_unless_a_valid_value_leaves_belt_out(self):
+        for text, acts in ((None, True), ('lane_hook_overlay = "operator"', True),
+                           ('lane_hook_overlay = "belt"', True), ('lane_hook_overlay = "yes"', True),
+                           ("lane_hook_overlay = ", True), ('timezone = "UTC"', True),
+                           ('lane_hook_overlay = "learning"', False), ('lane_hook_overlay = "none"', False)):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as xdg:
+                if text is not None:
+                    config = Path(xdg) / "harmonic-forge"
+                    config.mkdir()
+                    (config / "instance.toml").write_text(text + "\n", encoding="utf-8")
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg}):
+                    self.assertEqual(self._acts(), acts)
+
+    def _acts(self) -> bool:
+        with tempfile.TemporaryDirectory() as arming:
+            out = _submit("ALLOW LOOP", arming)
+            self.assertEqual(bool(out), _grant(arming).exists())
+            return bool(out)
 
 
 if __name__ == "__main__":
