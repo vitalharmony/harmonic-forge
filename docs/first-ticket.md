@@ -6,8 +6,8 @@ can stop the work. It states no rules. Each step links to the section of the
 [3-lane protocol](../3-lane-protocol.md) or its rules that does, and that section decides.
 
 You need the [Quickstart](../README.md#quickstart) done, and one session for each lane.
-The Quickstart installs the launchers and creates the folders for Lanes 2 and 3. `doctor`
-reports anything still missing and prints its fix. The
+The Quickstart installs the launchers and creates the folders for Lanes 2 and 3. If one is
+missing, `doctor` reports it and prints its fix. The
 [launchers](../3-lane-protocol.md#per-lane-working-directories--git-worktree)
 `lane1`, `lane2` and `lane3` start them, each in its own folder. Each folder needs its own
 links, as the Quickstart says.
