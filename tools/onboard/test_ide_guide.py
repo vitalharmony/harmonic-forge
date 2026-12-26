@@ -80,7 +80,21 @@ class Guide(unittest.TestCase):
                 for part in ("Open your project's folder", "type `lane1`", "[the check](#the-check)",
                              "**Settings:**", "**Know this:**"):
                     self.assertIn(part, body)
-        self.assertIn("gh pr create --repo scratch-owner/scratch-repo", section("The check"))
+        self.assertIn('gh pr create --repo scratch-owner/scratch-repo --title test --body "Closes #1"',
+                      section("The check"))
+        self.assertIn("a refusal alone does not show that you are in a lane", flat(section("The check")))
+
+    def test_the_launchers_hooks_are_claimed_for_claude_code_only(self) -> None:
+        body = flat(section("What is enforced, and what is advice"))
+        self.assertIn("in a Claude Code lane, the hooks that the launcher locks in", body)
+        self.assertIn("For Codex the launcher locks in none.", body)
+        registry = text(ROOT / "tools" / "lane" / "_agent_registry.sh")
+        self.assertRegex(registry, r'AGENT_HOOK_SET=\(\n  \[claude\]="lane_hooks.json"\n  \[codex\]=""\n')
+
+    def test_the_approvals_sentence_follows_the_table(self) -> None:
+        self.assertIn("in a terminal that the table calls tested, typed approval lines work",
+                      flat(section("What is enforced, and what is advice")))
+        self.assertNotRegex(text(), r"(two|both)\s+tested")
 
     def test_the_five_moments_are_in_order(self) -> None:
         self.assertEqual(re.findall(r"^\d\. \*\*(.+?)\.\*\*", section("Five moments in a lane"), re.M),
@@ -93,7 +107,16 @@ class Guide(unittest.TestCase):
 
 class Retest(unittest.TestCase):
     def test_a_skipped_retest_changes_the_label(self) -> None:
-        self.assertIn('A surface with no retest gets the label "Untested"', flat(text(ROOT / STEP)))
+        self.assertIn('A surface with no retest gets the label "Untested" and an empty last cell',
+                      flat(text(ROOT / STEP)))
+
+    def test_a_retest_covers_what_the_label_claims(self) -> None:
+        self.assertIn("all five: a lane starts, it answers a message, a hook refuses the page's check, a typed "
+                      "approval line is accepted, and a question waits for its answer", flat(text(ROOT / STEP)))
+
+    def test_a_skipped_surface_is_asked_about_again(self) -> None:
+        self.assertIn("each Claude Code terminal in the support table of `docs/ide.md`, whatever its label says now",
+                      flat(text(ROOT / STEP)))
 
     def test_the_release_profile_has_the_step_and_the_page(self) -> None:
         profile = json.loads(text(ROOT / ".claude" / "release.config.json"))

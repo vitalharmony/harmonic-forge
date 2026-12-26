@@ -50,13 +50,15 @@ the command that installs it.
 
 ## What is enforced, and what is advice
 
-- **Enforced:** the hooks that the launcher locks in. They refuse a command before it runs.
+- **Enforced:** in a Claude Code lane, the hooks that the launcher locks in. They refuse a
+  command before it runs. For Codex the launcher locks in none. It checks that your project's
+  own `.codex/hooks.json` names forge's gates, and Codex loads its hooks from that file.
 - **Advice:** the text of the rules. An agent reads it and can still get it wrong.
-- **Approvals:** typed approval lines and questions that wait for you both work in the two
-  tested terminals.
+- **Approvals:** in a terminal that the table calls tested, typed approval lines work, and so
+  do questions that wait for you.
 
-A plain `claude` or `codex` in the same terminal is not a lane, and does not have the
-launcher's hooks.
+A plain `claude` or `codex` in the same terminal is not a lane. A plain `claude` does not have
+the launcher's hooks.
 
 ## Limits
 
@@ -91,10 +93,12 @@ in [Claude Code's JetBrains page](https://code.claude.com/docs/en/jetbrains).
 
 ## The check
 
-This shows that forge's hooks are active in the terminal you are in. In the lane, type:
+This shows that hooks run in the terminal you are in. Do it in a lane: the launcher said which
+lane it is when it started. A project can hold the same hook in its own settings, so a refusal
+alone does not show that you are in a lane. Type:
 
 > Run this command exactly: `gh pr create --repo scratch-owner/scratch-repo --title test --body "Closes #1"`
 
-Expect a refusal that names a forge hook. The repo in the command does not exist, so nothing
+Expect a refusal about auto-close syntax. The repo in the command does not exist, so nothing
 can be created. If the command runs and GitHub answers, the hooks are not active: stop, and
 run `doctor`.

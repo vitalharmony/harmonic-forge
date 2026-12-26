@@ -122,9 +122,11 @@ REQUIRED = {
                      "operator about each one."],
     "Consumer changes": ["Consumer changes", CONSUMER_NOTES, "Unlinked entries",
                          "run in the background with its output to a file"],
-    "IDE retest": ["With the other lines in the Milestone empty step, ask whether the operator ran the check "
-                   "of each tested surface in `docs/ide.md`",
-                   'A surface with no retest gets the label "Untested"'],
+    "IDE retest": ["With the other lines in the Milestone empty step, ask what the operator retested since the "
+                   "last release",
+                   "If all five passed, write the date and the versions into the table.",
+                   'A surface with no retest gets the label "Untested" and an empty last cell, and the notes '
+                   "say so. So does one where any of the five failed."],
     "Draft": ["release-notes/v0.y.0.md",
               "one issue count for each `state_reason` in the snapshot from the Notes source step (`completed`, "
               "`not_planned`, `duplicate`), which must add up to its items that are not pull "
