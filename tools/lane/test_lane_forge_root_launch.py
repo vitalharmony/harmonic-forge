@@ -109,6 +109,8 @@ class LaunchFolderRefresh(unittest.TestCase):
             root = tree.root / "other-forge"
             shutil.copytree(WORKTREE / "tools" / "hooks", root / "tools" / "hooks",
                             ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "tools" / "gh").mkdir()
+            shutil.copy(WORKTREE / "tools" / "gh" / "block_closing_keywords.py", root / "tools" / "gh")
             (root / "sync_rules.py").write_text(self._STUB.replace("{code}", str(code)))
             folder = tree.main
             delivered = folder / ".claude" / "rules"
