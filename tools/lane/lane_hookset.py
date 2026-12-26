@@ -81,7 +81,8 @@ KNOWN_EVENTS = frozenset({
     "UserPromptSubmit", "Stop", "SubagentStart", "SubagentStop", "SessionStart",
     "SessionEnd", "Notification", "PreCompact",
 })
-SCRIPT_RE = re.compile(r"tools/hooks/([A-Za-z0-9_]+\.py)")
+# A hooks-folder script, or the one a set names outside it (harmonic-forge#2216).
+SCRIPT_RE = re.compile(r"tools/(?:hooks/|gh/(?=block_closing_keywords\.py))([A-Za-z0-9_]+\.py)")
 # Every declared overlay but "none" reads this one file beside the set, in the same
 # checkout: the declaration never carries a path (harmonic-forge#1525). "belt" and
 # "learning" then keep one side of it (`_one_side`, harmonic-forge#2158).

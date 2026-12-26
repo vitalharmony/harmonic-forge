@@ -13,6 +13,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,8 @@ class _Tmp(unittest.TestCase):
         """A forge checkout at `where`: this checkout's hooks and lane sets."""
         shutil.copytree(ROOT / "tools" / "hooks", where / "tools" / "hooks",
                         ignore=shutil.ignore_patterns("__pycache__"))
+        (where / "tools" / "gh").mkdir()
+        shutil.copy(ROOT / "tools" / "gh" / "block_closing_keywords.py", where / "tools" / "gh")
         for name in ("lane_hooks.json", "lane_hooks.operator.json"):
             (where / "tools" / "lane").mkdir(parents=True, exist_ok=True)
             shutil.copy(HERE / name, where / "tools" / "lane" / name)
@@ -79,13 +82,13 @@ class OutsideHome(_Tmp):
         # -2: downshift and sweep reminders (harmonic-forge#1777); +1: provenance_prompt
         # and +2: record_provenance PostToolUse and PostToolUseFailure (harmonic-forge#1293)
         # +1: require_local_times Stop hook (harmonic-forge#1951)
-        for data, count in ((core, 62), (effective, 72)):  # +1 reconcile_tasklist, harmonic-forge#2141; +2 deny_foreground_slot/yield_to_operator, harmonic-forge#2140; +2 start_gate, harmonic-forge#1835; +1 precheck_lint, harmonic-forge#1292
+        for data, count in ((core, 65), (effective, 75)):  # +3 harmonic-forge#2216; +1 reconcile_tasklist, harmonic-forge#2141; +2 deny_foreground_slot/yield_to_operator, harmonic-forge#2140; +2 start_gate, harmonic-forge#1835; +1 precheck_lint, harmonic-forge#1292
             commands = _commands(data)
             self.assertEqual(len(commands), count)
             for command in commands:
                 with self.subTest(command=command):
                     self.assertTrue(_target(command).is_file(), command)
-                    self.assertTrue(command.split('"')[1].startswith(f"{forge}/tools/hooks/"), command)
+                    self.assertRegex(command.split('"')[1], re.escape(f"{forge}/") + r"tools/(hooks/|gh/block_closing_keywords\.py)")
 
 
 class Spelling(_Tmp):
@@ -96,7 +99,7 @@ class Spelling(_Tmp):
         self.link("harmonic-forge", forge)
         self.assertEqual(hs.spelling(forge), OP)
         for command in _commands(hs.load_set(forge / "tools" / "lane" / "lane_hooks.json", forge_root=forge)):
-            self.assertIn(f"{OP}/tools/hooks/", command)
+            self.assertRegex(command, re.escape(f"{OP}/") + r"tools/(hooks/|gh/block_closing_keywords\.py)")
         self.link("aaa", forge)
         self.assertEqual(hs.spelling(forge), "${HOME}/aaa")
 
@@ -136,7 +139,7 @@ class Spelling(_Tmp):
     def test_render_replaces_only_the_placeholder_and_copies(self):
         stored = json.loads(SET_FILE.read_text(encoding="utf-8"))
         rendered = hs.render(stored, "/r")
-        self.assertTrue(all(c.count("/r/tools/hooks/") == c.count("tools/hooks/") for c in _commands(rendered)))
+        self.assertTrue(all(c.count("/r/tools/") == c.count("tools/") for c in _commands(rendered)))
         self.assertTrue(all(hs.PLACEHOLDER in c for c in _commands(stored)))
         self.assertEqual(json.dumps(rendered).replace("/r/tools", "@FORGE_ROOT@/tools"), json.dumps(stored))
 
@@ -151,7 +154,7 @@ class OperatorLayout(_Tmp):
         for data in (hs.load_set(SET_FILE, forge_root=ROOT),
                      hs.load_effective(SET_FILE, "operator", forge_root=ROOT)):
             self.assertEqual(hs.doubled(data, {"forge": settings})[0], [])
-            self.assertTrue(all(f"{OP}/tools/hooks/" in c for c in _commands(data)))
+            self.assertTrue(all(re.search(re.escape(f"{OP}/") + r"tools/(hooks/|gh/block_closing_keywords\.py)", c) for c in _commands(data)))
 
 
 class BuildRefuses(_Tmp):
