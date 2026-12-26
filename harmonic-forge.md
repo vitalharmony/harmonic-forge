@@ -236,8 +236,8 @@ machine into the platform, and again whenever platform rules change.
 # One-time setup (from any project root)
 python3 ~/harmonic-forge/sync_rules.py --project .
 
-# Name the platform skills this project uses, then link them
-echo 'skills = ["verification-gate"]' > .claude/platform-skills.toml
+# Name the platform skills this project uses (a list already there stays), then link them
+[ -f .claude/platform-skills.toml ] || echo 'skills = ["verification-gate"]' > .claude/platform-skills.toml
 python3 ~/harmonic-forge/sync_rules.py --project .
 
 # Pull latest platform rules (run at session start or after platform updates),

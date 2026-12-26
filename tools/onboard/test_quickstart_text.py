@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import re
-import sys
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from doctor import MIN_PYTHON  # noqa: E402
-from doctor_forge_checks import MIN_BASH  # noqa: E402
-
 PAGE = ROOT / "docs" / "first-ticket.md"
+NAMES = "[ -f .claude/platform-skills.toml ] || echo 'skills = [\"verification-gate\"]' > .claude/platform-skills.toml"
 CLONE = "git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge"
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
@@ -41,7 +38,7 @@ class Quickstart(unittest.TestCase):
         self.assertEqual(commands, [
             CLONE, "cd /path/to/your-project", f"{sync} --project .",
             "python3 ~/harmonic-forge/tools/onboard/doctor.py",
-            "echo 'skills = [\"verification-gate\"]' > .claude/platform-skills.toml",
+            NAMES,
             f"{sync} --project .", f"{sync} --project . --verify",
             f"{sync} --pull", f"{sync} --project ."])
 
@@ -56,9 +53,37 @@ class Quickstart(unittest.TestCase):
         registry = (ROOT / "tools/lane/_agent_registry.sh").read_text(encoding="utf-8")
         floors = dict(re.findall(r'\[(\w+)\]="([^"]+)"', re.search(
             r"AGENT_VERSION_MIN=\((.*?)\n\)", registry, re.S).group(1)))
-        self.assertIn("| %d.%d or later | the hooks" % MIN_PYTHON, text)
-        self.assertIn("| %d.%d or later | the lane launchers" % MIN_BASH, text)
+        # Every floor the onboarding code checks, so a new one fails here until it has a row.
+        minimums = {}
+        for path in (ROOT / "tools/onboard").glob("*.py"):
+            if not path.name.startswith("test_"):
+                minimums.update(re.findall(r"^MIN_(\w+) = \((\d+, \d+)\)", path.read_text(encoding="utf-8"), re.M))
+        self.assertEqual(set(minimums), {"PYTHON", "BASH", "GIT"})
+        for name, row in (("PYTHON", "`python3`, first on `PATH`"), ("BASH", "`bash`, first on `PATH`"),
+                          ("GIT", "`git`")):
+            self.assertIn(f"| {row} | {minimums[name].replace(', ', '.')} or later |", text)
         self.assertIn(f"Claude Code {floors['claude']} or later, Codex {floors['codex']} or later", text)
+
+    def test_every_tool_has_a_row(self) -> None:
+        rows = re.findall(r"^\| (.+?) \| .+? \| .+? \|$", quickstart(), re.M)[1:]
+        self.assertEqual([re.sub(r"[`\[\]]|\(http\S+\)|,.*| \(.*", "", row).split(":")[0] for row in rows],
+                         ["git", "python3", "mise", "bash", "GNU coreutils", "GitHub CLI", "An agent CLI"])
+
+    def test_an_existing_list_of_skills_is_kept(self) -> None:
+        self.assertIn(NAMES, (ROOT / "harmonic-forge.md").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / ".claude" / "platform-skills.toml"
+            target.parent.mkdir()
+            for before, after in ((None, 'skills = ["verification-gate"]\n'), ("skills = []\n", "skills = []\n")):
+                target.unlink(missing_ok=True)
+                if before:
+                    target.write_text(before, encoding="utf-8")
+                subprocess.run(["bash", "-ec", NAMES], cwd=tmp, check=True)
+                self.assertEqual(target.read_text(encoding="utf-8"), after)
+
+    def test_only_the_list_is_committed(self) -> None:
+        self.assertIn("commit only `.claude/platform-skills.toml`", quickstart())
+        self.assertIn("do not commit them", quickstart())
 
     def test_it_leads_to_the_first_ticket_page(self) -> None:
         self.assertIn("](docs/first-ticket.md)", quickstart())
@@ -67,6 +92,11 @@ class Quickstart(unittest.TestCase):
 
 
 class FirstTicket(unittest.TestCase):
+    def test_it_names_what_the_reader_still_owes(self) -> None:
+        text = " ".join(PAGE.read_text(encoding="utf-8").split())
+        self.assertIn("The Quickstart does not install the launchers.", text)
+        self.assertIn("separately authorize the run", text)
+
     def test_every_link_leads_somewhere(self) -> None:
         links = LINK.findall(PAGE.read_text(encoding="utf-8"))
         self.assertGreater(len(links), 10)

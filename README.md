@@ -187,8 +187,9 @@ and documented in `3-lane-protocol.md` — not an ad-hoc bypass.
 
 | Tool | Version | Without it |
 |---|---|---|
-| `git` | any | step 1 cannot clone, and `--pull` cannot refresh |
-| `python3`, first on `PATH` | 3.12 or later | the hooks do not run |
+| `git` | 2.36 or later | step 1 cannot clone, and the lane installer refuses |
+| `python3`, first on `PATH` | 3.12 or later | `doctor` reports an error, and some platform tools fail |
+| [`mise`](https://mise.jdx.dev) | any | the protocol's `mise run` commands do not run |
 | `bash`, first on `PATH` | 4.3 or later | the lane launchers do not run |
 | GNU coreutils (`timeout`, `readlink -f`) | any | the lane launchers do not run |
 | [GitHub CLI](https://cli.github.com) (`gh`), logged in | any | no lane can read or post to an issue |
@@ -207,7 +208,8 @@ python3 ~/harmonic-forge/sync_rules.py --project .
 python3 ~/harmonic-forge/tools/onboard/doctor.py
 
 # 3. Name the platform skills this project uses, link them, and check the result
-echo 'skills = ["verification-gate"]' > .claude/platform-skills.toml
+#    (a list that is already there stays as it is: add a name to it by hand)
+[ -f .claude/platform-skills.toml ] || echo 'skills = ["verification-gate"]' > .claude/platform-skills.toml
 python3 ~/harmonic-forge/sync_rules.py --project .
 python3 ~/harmonic-forge/sync_rules.py --project . --verify
 
@@ -216,9 +218,10 @@ python3 ~/harmonic-forge/sync_rules.py --pull
 python3 ~/harmonic-forge/sync_rules.py --project .
 ```
 
-Commit `.claude/platform-skills.toml`: it travels with the repo, so every clone links
-the same skills. The `verification-gate` skill runs only once the project has a
-`.claude/verification-gate.config.json` that names its own check commands
+Of the files these steps create, commit only `.claude/platform-skills.toml`: it travels
+with the repo, so every clone links the same skills. The links beside it point into this
+machine's checkout, so do not commit them. The `verification-gate` skill runs only once
+the project has a `.claude/verification-gate.config.json` that names its own check commands
 ([schema](skills/verification-gate/schema/verification-gate.config.schema.json)).
 
 Then follow [one small ticket through the lanes](docs/first-ticket.md), and read
