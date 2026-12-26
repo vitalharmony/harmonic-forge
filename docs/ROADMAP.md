@@ -9,9 +9,10 @@ version-shaped milestone has no `## <version>` section here
 
 | Item | Rule |
 |---|---|
-| Versioning | SemVer `0.y.z`. A minor is a forge release and may break contracts; a patch is optional. |
-| Milestones | Bare numbers (`0.3`, `0.4`) plus one parking milestone, `Later`. The lowest open number is the current release (R-0404). |
-| Version source | The annotated tag `v0.y.0`. No `VERSION` file, no per-commit bump. |
+| Versioning | SemVer `x.y.z`. A minor is a forge release and may break contracts; a patch is optional. |
+| Numbering | After `0.9` comes `1.0`, and after `1.9` comes `2.0`: `y` never goes past 9, so releases sort in order everywhere. `1.0` is only the next number and promises no stability. |
+| Milestones | Bare numbers (`0.3`, `1.0`) plus one parking milestone, `Later`. The lowest open number is the current release (R-0404). |
+| Version source | The annotated tag `vx.y.0`. No `VERSION` file, no per-commit bump. |
 | Coupling to CymaGraph | None. Forge's series is independent of hrse's (operator decision 184). |
 | Cadence | A thesis per release, a soft box of 3 to 4 weeks. Unfinished issues move to the next milestone or `Later` at close. |
 | Parking | `Later` holds real work not yet placed in a release. A filing into it owes no handoff and posts an R-0352 deferral (`--deferral-trigger`, `--deferral-owner`). It is reviewed at every release close. A filing into a future numbered release may instead keep its handoff owed with `--parked-with-handoff "<reason>"`, the handoff's `--milestone-ack` (harmonic-forge#1749). |
@@ -66,12 +67,12 @@ heavy job, a GitHub budget that holds, the unattended TE runner.
 Thesis: optional capabilities plug into a core that runs without them. Harmonic
 Forge Learning is the first.
 
-## 0.10 — gates hold in edge cases
+## 1.0 — gates hold in edge cases
 
 Thesis: the known edge cases in the merge gate, hooks and command parser are
 closed. A person sees what they approved, and every refusal has a code.
 
-## 0.11 — other agents, IDEs and teams
+## 1.1 — other agents, IDEs and teams
 
 Thesis: forge's lanes work with other coding agents and from the IDE a developer
 already has (epic F2180), and a team can take it on.
