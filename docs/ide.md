@@ -32,7 +32,7 @@ the command that installs it.
 ## Five moments in a lane
 
 1. **Start a lane.** Type `lane1`, `lane2` or `lane3` in the IDE's terminal. Each one opens
-   its own folder and says which lane it is. For Codex, add `--agent codex`. See
+   its own folder. For Codex, add `--agent codex`. See
    [per-lane folders](../3-lane-protocol.md#per-lane-working-directories--git-worktree).
 2. **See lane status.** Read the issue on GitHub. Each lane posts its result there, and a
    short token such as `L2D` in the chat points to that post. See
@@ -51,8 +51,7 @@ the command that installs it.
 ## What is enforced, and what is advice
 
 - **Enforced:** in a Claude Code lane, the hooks that the launcher locks in. They refuse a
-  command before it runs. For Codex the launcher locks in none. It checks that your project's
-  own `.codex/hooks.json` names forge's gates, and Codex loads its hooks from that file.
+  command before it runs. For Codex the launcher locks in none.
 - **Advice:** the text of the rules. An agent reads it and can still get it wrong.
 - **Approvals:** in a terminal that the table calls tested, typed approval lines work, and so
   do questions that wait for you.
@@ -72,7 +71,7 @@ the launcher's hooks.
 2. Open the built-in terminal and type `lane1`.
 3. Do [the check](#the-check).
 
-**Settings:** none are needed. For Claude Code itself, see
+**Settings:** none were needed. For Claude Code itself, see
 [its VS Code page](https://code.claude.com/docs/en/vs-code).
 
 **Know this:** send one message, then wait for the answer. In the test, two messages sent
@@ -93,12 +92,12 @@ in [Claude Code's JetBrains page](https://code.claude.com/docs/en/jetbrains).
 
 ## The check
 
-This shows that hooks run in the terminal you are in. Do it in a lane: the launcher said which
-lane it is when it started. A project can hold the same hook in its own settings, so a refusal
+This shows that hooks run in the terminal you are in. Do it in the Claude Code session
+that the launcher started. A project can hold the same hook in its own settings, so a refusal
 alone does not show that you are in a lane. Type:
 
 > Run this command exactly: `gh pr create --repo scratch-owner/scratch-repo --title test --body "Closes #1"`
 
 Expect a refusal about auto-close syntax. The repo in the command does not exist, so nothing
-can be created. If the command runs and GitHub answers, the hooks are not active: stop, and
-run `doctor`.
+can be created. Without that refusal the check did not pass: stop, and start the lane again
+with its launcher.
