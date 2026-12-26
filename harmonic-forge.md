@@ -204,8 +204,8 @@ harmonic-forge/rules/universal-*.md
 
 ## 4. `sync_rules.py` Bootstrapper
 
-**Purpose:** any developer on any project runs this once to wire their local
-machine into the platform, and again whenever platform rules change.
+**Purpose:** links one checkout of a project to the platform. Run it in each
+clone and worktree, and again whenever platform rules change.
 
 **What it does:**
 
@@ -233,15 +233,11 @@ machine into the platform, and again whenever platform rules change.
 
 **Usage:**
 ```bash
-# One-time setup (from any project root)
-python3 ~/harmonic-forge/sync_rules.py --project .
-
-# Name the platform skills this project uses (a list already there stays), then link them
-[ -f .claude/platform-skills.toml ] || echo 'skills = ["verification-gate"]' > .claude/platform-skills.toml
+# Link a checkout (once in each clone and worktree)
 python3 ~/harmonic-forge/sync_rules.py --project .
 
 # Pull latest platform rules (run at session start or after platform updates),
-# then relink this project
+# then relink this checkout
 python3 ~/harmonic-forge/sync_rules.py --pull
 python3 ~/harmonic-forge/sync_rules.py --project .
 ```

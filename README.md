@@ -190,12 +190,13 @@ and documented in `3-lane-protocol.md` — not an ad-hoc bypass.
 | `git` | 2.36 or later | step 1 cannot clone, and the lane installer refuses |
 | `python3`, first on `PATH` | 3.12 or later | `doctor` reports an error, and some platform tools fail |
 | [`mise`](https://mise.jdx.dev) | any | the protocol's `mise run` commands do not run |
-| `bash`, first on `PATH` | 4.3 or later | the lane launchers do not run |
+| `bash`, first on `PATH` | 4.4 or later | the lane launchers do not run |
 | GNU coreutils (`timeout`, `readlink -f`) | any | the lane launchers do not run |
 | [GitHub CLI](https://cli.github.com) (`gh`), logged in | any | no lane can read or post to an issue |
 | An agent CLI: Claude Code or Codex | Claude Code 2.1.328 or later, Codex 0.157 or later | a launcher refuses to start a lane |
 
-Run steps 2 to 4 in one shell, in your project's directory.
+Steps 2 and 3 are for a checkout that was never linked to the platform. Run steps 2 to 4
+in one shell, in your project's directory.
 
 ```bash
 # 1. Clone the platform (public, no credentials needed)
@@ -213,15 +214,16 @@ python3 ~/harmonic-forge/tools/onboard/doctor.py
 python3 ~/harmonic-forge/sync_rules.py --project .
 python3 ~/harmonic-forge/sync_rules.py --project . --verify
 
-# 4. Refresh later: the first command updates the platform, the second relinks this project
+# 4. Refresh later: the first command updates the platform, the second relinks this checkout
 python3 ~/harmonic-forge/sync_rules.py --pull
 python3 ~/harmonic-forge/sync_rules.py --project .
 ```
 
-Of the files these steps create, commit only `.claude/platform-skills.toml`: it travels
-with the repo, so every clone links the same skills. The links beside it point into this
-machine's checkout, so do not commit them. The `verification-gate` skill runs only once
-the project has a `.claude/verification-gate.config.json` that names its own check commands
+Of the files these steps create, commit only `.claude/platform-skills.toml`. The links
+beside it point into this machine's checkout, so do not commit them. Git does not carry
+the links: run `sync_rules.py --project .` in every clone and worktree, each lane's
+folder included. The `verification-gate` skill runs only once the project has a
+`.claude/verification-gate.config.json` that names its own check commands
 ([schema](skills/verification-gate/schema/verification-gate.config.schema.json)).
 
 Then follow [one small ticket through the lanes](docs/first-ticket.md), and read

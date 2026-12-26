@@ -59,9 +59,11 @@ class Quickstart(unittest.TestCase):
             if not path.name.startswith("test_"):
                 minimums.update(re.findall(r"^MIN_(\w+) = \((\d+, \d+)\)", path.read_text(encoding="utf-8"), re.M))
         self.assertEqual(set(minimums), {"PYTHON", "BASH", "GIT"})
-        for name, row in (("PYTHON", "`python3`, first on `PATH`"), ("BASH", "`bash`, first on `PATH`"),
-                          ("GIT", "`git`")):
+        for name, row in (("PYTHON", "`python3`, first on `PATH`"), ("GIT", "`git`")):
             self.assertIn(f"| {row} | {minimums[name].replace(', ', '.')} or later |", text)
+        # The launchers' `mapfile -d` needs bash 4.4; harmonic-forge#1534 corrects MIN_BASH.
+        self.assertIn("mapfile -d", (ROOT / "tools/lane/_lane_forge_root.sh").read_text(encoding="utf-8"))
+        self.assertIn("| `bash`, first on `PATH` | 4.4 or later |", text)
         self.assertIn(f"Claude Code {floors['claude']} or later, Codex {floors['codex']} or later", text)
 
     def test_every_tool_has_a_row(self) -> None:
@@ -70,7 +72,6 @@ class Quickstart(unittest.TestCase):
                          ["git", "python3", "mise", "bash", "GNU coreutils", "GitHub CLI", "An agent CLI"])
 
     def test_an_existing_list_of_skills_is_kept(self) -> None:
-        self.assertIn(NAMES, (ROOT / "harmonic-forge.md").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / ".claude" / "platform-skills.toml"
             target.parent.mkdir()
@@ -84,6 +85,13 @@ class Quickstart(unittest.TestCase):
     def test_only_the_list_is_committed(self) -> None:
         self.assertIn("commit only `.claude/platform-skills.toml`", quickstart())
         self.assertIn("do not commit them", quickstart())
+
+    def test_each_checkout_is_linked_on_its_own(self) -> None:
+        text = " ".join(quickstart().split())
+        self.assertIn("run `sync_rules.py --project .` in every clone and worktree, each lane's folder included", text)
+        self.assertIn("Steps 2 and 3 are for a checkout that was never linked", text)
+        page = " ".join(PAGE.read_text(encoding="utf-8").split())
+        self.assertIn("Each folder needs its own links", page)
 
     def test_it_leads_to_the_first_ticket_page(self) -> None:
         self.assertIn("](docs/first-ticket.md)", quickstart())

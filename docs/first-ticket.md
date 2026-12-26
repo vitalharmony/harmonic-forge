@@ -9,7 +9,8 @@ You need the [Quickstart](../README.md#quickstart) done, and one session for eac
 The Quickstart does not install the launchers. `doctor` reports each missing one and
 prints the command that installs it. The
 [launchers](../3-lane-protocol.md#per-lane-working-directories--git-worktree)
-`lane1`, `lane2` and `lane3` start them, each in its own folder.
+`lane1`, `lane2` and `lane3` start them, each in its own folder. Each folder needs its own
+links, as the Quickstart says.
 
 | Step | Who acts | What appears on the issue | What can stop it |
 |---|---|---|---|
