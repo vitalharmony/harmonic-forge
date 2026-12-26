@@ -77,7 +77,7 @@ def account_for_origin(url: str, path: Path | None = None, *, checkout: Path | N
 
     On a base miss, `checkout`'s main-checkout overlay may register this exact
     key (harmonic-forge#1527). This is the launcher's call, one of the overlay's
-    three consumers (R1). Here only it and `apply_project_identity` (posting
+    three acting consumers (R1). Here only it and `apply_project_identity` (posting
     entrypoints, harmonic-forge#1579) reach one; no gate, hook or slot does."""
     key = origin_repo(url)
     project = by_repo(path).get(key)

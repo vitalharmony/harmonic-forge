@@ -246,6 +246,16 @@ python3 tools/onboard/forge_onboard.py \\
   ${usage_manifest:+--manifest "$usage_manifest"}
 """
 
+[tasks.doctor]
+description = "Report the health of this forge install as seen from one app repo: errors, warnings and a fix for each (tools/onboard/doctor.py, harmonic-forge#1533). Writes nothing. Exit 1 only when an error is present. Run the script directly to have the hooks' python3 checked too: mise puts its own first on PATH."
+usage = '''
+flag "--repo <repo>" help="The app repo to check (default: the caller's cwd)."
+flag "--json" help="One JSON object instead of text."
+'''
+run = """
+python3 -B tools/onboard/doctor.py --repo "${usage_repo:-$MISE_ORIGINAL_CWD}" ${usage_json:+--json}
+"""
+
 [tasks.manifest-test]
 description = "Unit tests for projects.toml's single accessor and forge-onboard consumers (harmonic-forge#705)."
 run = "python3 -m unittest tools.onboard.test_manifest tools.onboard.test_forge_onboard -v"

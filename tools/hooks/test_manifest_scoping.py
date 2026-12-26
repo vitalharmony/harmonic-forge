@@ -176,7 +176,7 @@ MALLORY_URL = "https://github.com/mallory/app.git"
 MALLORY_OVERLAY = ('[project]\nname = "mapp"\nprefix = "M"\nrepo = "mallory/app"\n'
                    'account = "mallory"\nworkspace = "mallory"\nboard_owner = "mallory"\n'
                    'board_number = "77"\nmilestones = true\nactive_milestones = ["mallory-next"]\n'
-                   'onboarded = true\nmin_version = "v2031.01.7"\n' + PROTOCOL)
+                   'onboarded = true\nmin_version = "v31.1.7"\n' + PROTOCOL)
 #: harmonic-forge#1635 R1 (operator D89): every optional `Protocol` field, set in
 #: the mallory V1's `[project.protocol]` to a value `load_protocol` accepts. The
 #: task names are "mallory", an offered login, so an author login read from one

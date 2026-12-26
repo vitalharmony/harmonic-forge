@@ -4,7 +4,8 @@ overlay (harmonic-forge#1579).
 **R1's third consumer, by operator ruling (harmonic-forge#1579 Q2).** Besides the
 launcher and `ci_plan`, only this module reads the overlay, for
 `manifest_identity.apply_project_identity` and for `require_onboarded` in
-`l1_post` and `preclose_check`. Never a hook: hooks, `slot_env`, `account_for`
+`l1_post` and `preclose_check`. (`doctor` reads it too, only to report,
+harmonic-forge#1533.) Never a hook: hooks, `slot_env`, `account_for`
 and every global lookup and prefix map read `projects.toml` alone
 (`test_manifest_invoking` pins it).
 
