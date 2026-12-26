@@ -78,9 +78,9 @@ precedence between platform rules and a project's own files is stated in
 ### Skills that are opt-in
 `skills/` holds distributable Claude Code skill directories. Unlike agents,
 **nothing here distributes just by existing** — a skill's description is
-surfaced and directly invocable the moment it's linked, so projects opt in
-explicitly via `UNIVERSAL_SKILL_DIRS` or `--skill`. Every skill is listed in the
-[agent and skill catalogue](docs/reference/agents-and-skills.md).
+surfaced and directly invocable the moment it's linked, so a project opts in by
+naming each skill in its own `.claude/platform-skills.toml`. Every skill is listed
+in the [agent and skill catalogue](docs/reference/agents-and-skills.md).
 
 ### Enforcement that isn't prose
 Prose rules proved insufficient on their own, repeatedly, so the constraints
@@ -183,6 +183,21 @@ and documented in `3-lane-protocol.md` — not an ad-hoc bypass.
 
 ## Quickstart
 
+**What you need first:**
+
+| Tool | Version | Without it |
+|---|---|---|
+| `git` | 2.36 or later | step 1 cannot clone, and the lane installer refuses |
+| `python3`, first on `PATH` | 3.12 or later | `doctor` reports an error, and some platform tools fail |
+| [`mise`](https://mise.jdx.dev) | any | the protocol's `mise run` commands do not run |
+| `bash`, first on `PATH` | 4.4 or later | the lane launchers do not run |
+| GNU coreutils (`timeout`, `readlink -f`) | any | the lane launchers do not run |
+| [GitHub CLI](https://cli.github.com) (`gh`), logged in | any | no lane can read or post to an issue |
+| An agent CLI: Claude Code or Codex | Claude Code 2.1.328 or later, Codex 0.157 or later | a launcher refuses to start a lane |
+
+Steps 2 and 3 are for a checkout that was never linked to the platform. Run steps 2 to 4
+in one shell, in your project's directory.
+
 ```bash
 # 1. Clone the platform (public, no credentials needed)
 git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge
@@ -193,14 +208,26 @@ python3 ~/harmonic-forge/sync_rules.py --project .
 # Check the install at any time: prints each problem with its fix, writes nothing
 python3 ~/harmonic-forge/tools/onboard/doctor.py
 
-# 3. Opt into a platform skill
-python3 ~/harmonic-forge/sync_rules.py --project . --skill impl-worktree
+# 3. Name the platform skills this project uses, link them, and check the result
+#    (a list that is already there stays as it is: add a name to it by hand)
+[ -f .claude/platform-skills.toml ] || echo 'skills = ["verification-gate"]' > .claude/platform-skills.toml
+python3 ~/harmonic-forge/sync_rules.py --project .
+python3 ~/harmonic-forge/sync_rules.py --project . --verify
 
-# 4. Refresh when platform rules change
+# 4. Refresh later: the first command updates the platform, the second relinks this checkout
 python3 ~/harmonic-forge/sync_rules.py --pull
+python3 ~/harmonic-forge/sync_rules.py --project .
 ```
 
-Then read [`3-lane-protocol.md`](3-lane-protocol.md) before pulling a first ticket.
+Of the files these steps create, commit only `.claude/platform-skills.toml`. The links
+beside it point into this machine's checkout, so do not commit them. Git does not carry
+the links: run `sync_rules.py --project .` in every clone and worktree, each lane's
+folder included. The `verification-gate` skill runs only once the project has a
+`.claude/verification-gate.config.json` that names its own check commands
+([schema](skills/verification-gate/schema/verification-gate.config.schema.json)).
+
+Then follow [one small ticket through the lanes](docs/first-ticket.md), and read
+[`3-lane-protocol.md`](3-lane-protocol.md) before pulling your own.
 
 **Onboarding a repo for Lane 3.** A repo's lane facts live in its
 [`projects.toml`](projects.toml) `[project.protocol]` table, whose header
