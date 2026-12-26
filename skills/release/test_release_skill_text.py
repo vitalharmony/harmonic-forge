@@ -40,7 +40,8 @@ with mock.patch.multiple(release_profile, VERSION=re.compile("0.y"), next_versio
 STEP_HEAD = re.compile(r"^\s*(\d+)\.\s+\*\*(.+?)\*\*", re.M)
 
 ORDER = ["Clean and current", "Milestone empty, read by number", "Branch",
-         "Notes source", "Consumer changes", "Draft", "README and ROADMAP", "Gate", "Consumer check", "Commit",
+         "Notes source", "Consumer changes", "IDE retest", "Draft", "README and ROADMAP", "Gate",
+         "Consumer check", "Commit",
          "Push", "CI", "Merge", "Tag",
          "Verify installed", "Next milestone, then close", "Refinement pass",
          "Open the next release", "Back to main"]
@@ -121,6 +122,12 @@ REQUIRED = {
                      "operator about each one."],
     "Consumer changes": ["Consumer changes", CONSUMER_NOTES, "Unlinked entries",
                          "run in the background with its output to a file"],
+    "IDE retest": ["With the other lines in the Milestone empty step, ask what the operator retested since the "
+                   "last release",
+                   "If all five passed, write the date and the versions into the table.",
+                   'A surface with no retest gets the label "Untested" and an empty last cell, and the notes '
+                   "say so. One where any of the five failed gets \"Not supported:\" and what failed, with the "
+                   "same empty cell and note."],
     "Draft": ["release-notes/v0.y.0.md",
               "one issue count for each `state_reason` in the snapshot from the Notes source step (`completed`, "
               "`not_planned`, `duplicate`), which must add up to its items that are not pull "
@@ -132,7 +139,7 @@ REQUIRED = {
              "pass. Edit nothing in the worktree while it runs.",
              "Run `mise run local-check` only when both hold: `git status --short` and "
              "`git diff --name-only origin/main...HEAD` together list nothing but "
-             "`release-notes/v0.y.0.md`, `README.md` and `docs/ROADMAP.md`; and main's CI, "
+             "`release-notes/v0.y.0.md`, `README.md`, `docs/ROADMAP.md` and `docs/ide.md`; and main's CI, "
              "read as in the CI step on the SHA `git merge-base HEAD origin/main` prints, is "
              "green. Otherwise run `mise run check`."],
     "Consumer check": ["from the live checkout", CONSUMER_CHECK, "sync_rules.py --verify --project <path>",

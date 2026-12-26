@@ -251,8 +251,8 @@ class Joined(Case):
         code, out, err = self.read("0.5", root=ROOT)
         self.assertEqual(code, 0, err)
         self.assertEqual(titles(out), [
-            "Clean and current", "Milestone empty", "Branch", "Notes source", "Consumer changes", "Draft",
-            "README and ROADMAP", "Gate", "Consumer check", "Commit", "Push", "CI", "Merge", "Tag",
+            "Clean and current", "Milestone empty", "Branch", "Notes source", "Consumer changes",
+            "IDE retest", "Draft", "README and ROADMAP", "Gate", "Consumer check", "Commit", "Push", "CI", "Merge", "Tag",
             "Verify installed", "Next milestone", "Refinement pass", "Open the next release", "Back to main"])
 
     def test_the_schema_is_what_is_checked(self):
