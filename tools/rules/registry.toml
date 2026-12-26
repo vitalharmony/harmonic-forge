@@ -3065,9 +3065,9 @@ hooks = []
 id = "R-0443"
 file = "3-lane-protocol.md"
 anchor = "Long waits run in the background"
-statement = "In addition to R-0413, a task-list entry is deleted in the same turn it is completed, whether after tasklist_hold.py rule 1's closed rename or under a PARK grant, and a non-issue entry is deleted when its work is done; the list shows open work only (harmonic-forge#1716)."
-text_sha = "33faf193a3cad978"
-hooks = []
+statement = "In addition to R-0413, a task-list entry is deleted in the same turn it is completed, whether after tasklist_hold.py rule 1's closed rename or under a PARK grant, and a non-issue entry is deleted when its work is done; the list shows open work only; on each loop tick reconcile_tasklist.py names a completed entry still on the list, and Stop holds the turn until it is deleted (harmonic-forge#1716, harmonic-forge#2141)."
+text_sha = "510e83183ff7a24b"
+hooks = ["tools/hooks/reconcile_tasklist.py", "tools/hooks/tasklist_hold.py"]
 
 [[rule]]
 id = "R-0444"

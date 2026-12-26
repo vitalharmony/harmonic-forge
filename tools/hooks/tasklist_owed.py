@@ -15,6 +15,11 @@ issue key, holding `{key, kind, ts}`. Reforge epoch 4: a marker is cleared only 
 `tasklist_hold.py`'s PostToolUse hook, when a successful TaskCreate or TaskUpdate
 gives an entry carrying the key its subject; nothing compares task files to it.
 
+`<session>/completed-<taskId>.json`, holding `{task, kind, ts}`, says that a
+completed entry is still on the list (harmonic-forge#2141). It has no `key`, so
+`markers()` never returns it and a subject rewrite never clears it: only
+`completed_markers()` reads it, and `stop_decide` clears it.
+
 A flock on the session's task directory serializes the PreToolUse sibling check,
 and `<session>/.pending/<taskId>` records an entry whose removal was allowed on the
 strength of a sibling until that update reports back, so a parallel call never
@@ -40,6 +45,7 @@ TASKS_DIR = Path.home() / ".claude" / "tasks"
 PRUNE_AFTER_DAYS = 7
 OPEN_STATUSES = ("pending", "in_progress")
 KEY_RE = re.compile(r"^([HFIOPKYD])(\d+)\b")
+_TASK_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def session_id() -> str:
@@ -161,22 +167,31 @@ def record(key: str, kind: str, session: str | None = None,
         # only litter the store (and is what a test run, which unsets the
         # session id in run_tests.py, would otherwise do).
         return False
+    # One marker per key, always overwritten; the latest wins.
+    return _write(session, key, {"key": key, "kind": kind}, now)
+
+
+def _write(session: str, name: str, marker: dict, now: float | None) -> bool:
+    """The write is atomic: a killed hook leaves the old marker or the new one,
+    never a truncated file read as no marker."""
     try:
-        path = _dir(session) / f"{key}.json"
+        path = _dir(session) / f"{name}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        # One marker per key, always overwritten; the latest wins.
-        # The write is atomic: a killed hook leaves the old marker or the new
-        # one, never a truncated file read as no marker.
         tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({
-            "key": key, "kind": kind,
-            "ts": now if now is not None else time.time(),
-        }), encoding="utf-8")
+        tmp.write_text(json.dumps({**marker, "ts": now if now is not None else time.time()}),
+                       encoding="utf-8")
         os.replace(tmp, path)
     except OSError:
         return False
     prune(now)
     return True
+
+
+def record_completed(session: str, task_id: str, now: float | None = None) -> bool:
+    """Record that completed entry `task_id` is still on the list. Never raises."""
+    if _refuses_real_store() or not session or not _TASK_ID_RE.fullmatch(task_id):
+        return False
+    return _write(session, f"completed-{task_id}", {"task": task_id, "kind": "completed"}, now)
 
 
 def record_post(repo: str, issue: int | str, kind: str) -> None:
@@ -230,8 +245,17 @@ def record_if_stale(repo: str, issue: int | str, kind: str, created_at: str,
 
 
 def markers(session: str) -> list[dict]:
+    return _read_markers(session, "*.json", "key")
+
+
+def completed_markers(session: str) -> list[dict]:
+    """The `record_completed` markers, which `markers` leaves out."""
+    return _read_markers(session, "completed-*.json", "task")
+
+
+def _read_markers(session: str, pattern: str, field: str) -> list[dict]:
     try:
-        files = sorted(_dir(session).glob("*.json"))
+        files = sorted(_dir(session).glob(pattern))
     except OSError:
         return []
     found = []
@@ -240,7 +264,7 @@ def markers(session: str) -> list[dict]:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(data, dict) and data.get("key"):
+        if isinstance(data, dict) and data.get(field):
             found.append(data)
     return found
 
@@ -314,6 +338,10 @@ def clear(session: str, key: str) -> None:
         (_dir(session) / f"{key}.json").unlink()
     except OSError:
         pass
+
+
+def clear_completed(session: str, task_id: str) -> None:
+    clear(session, f"completed-{task_id}")
 
 
 def prune(now: float | None = None) -> None:

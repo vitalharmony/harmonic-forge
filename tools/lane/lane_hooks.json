@@ -16,7 +16,8 @@
     "tier_model_trigger_check.py",
     "lane_launch_notice.py",
     "deny_foreground_slot.py",
-    "yield_to_operator.py"
+    "yield_to_operator.py",
+    "reconcile_tasklist.py"
   ],
   "hooks": {
     "PreToolUse": [
@@ -327,6 +328,11 @@
             "type": "command",
             "command": "f=\"@FORGE_ROOT@/tools/hooks/start_gate.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/reconcile_tasklist.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 25
           }
         ]
       },
