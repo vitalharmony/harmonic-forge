@@ -94,7 +94,8 @@ class EveryDefectInOneRun(DryRun):
 
     def test_tc6_an_exception_on_a_parking_milestone_is_one_defect(self):
         code, _, err = self.run_main(self.plain(
-            "--milestone", "Later", "--handoff-exception", "deferred-design-record",
+            "--milestone", "Later", "--parent", "none",
+            "--handoff-exception", "deferred-design-record",
             "--handoff-exception-reason", "a design record", drop=("--milestone",)))
         self.assert_one_each(self.defects(code, err), "is a parking milestone")
 

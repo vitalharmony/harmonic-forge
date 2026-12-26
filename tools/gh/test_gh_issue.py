@@ -341,6 +341,7 @@ class TestMilestoneCliGate(unittest.TestCase):
     def _main(self, argv, milestones):
         with patch.object(sys, "argv", argv), \
              patch("gh_issue.fetch_milestones", return_value=milestones), \
+             patch("gh_issue.release_lines", return_value="2.7: a thesis"), \
              patch("gh_issue.create_issue", return_value=None) as created:
             try:
                 gh_issue.main()
@@ -386,7 +387,7 @@ class TestMilestoneCliGate(unittest.TestCase):
     def test_later_sentinel_is_accepted(self):
         _, created = self._main(
             ["gh_issue.py", "--repo", "vitalharmony/hrse", "--title", "t",
-             "--milestone", "Later", "--deferral-trigger", "3.3 planning",
+             "--milestone", "Later", "--parent", "none", "--deferral-trigger", "3.3 planning",
              "--deferral-owner", "operator"],
             {"2.7": 1, "Later": 5},
         )
@@ -396,6 +397,7 @@ class TestMilestoneCliGate(unittest.TestCase):
 FORGE = "vitalharmony/harmonic-forge"
 FORGE_MILESTONES = {"0.3": 1, "Later": 2}
 DEFER = ["--deferral-trigger", "0.4 planning", "--deferral-owner", "operator"]
+TO_LATER = ["--milestone", "Later", "--parent", "none"]
 
 
 class TestDeferExisting(unittest.TestCase):
@@ -782,7 +784,7 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
 
     def test_later_with_deferral_posts_it_then_clears_the_obligation(self):
         code, created, record, discharge, posts, _ = self._main(
-            ["--repo", FORGE, "--milestone", "Later"] + DEFER, FORGE_MILESTONES)
+            ["--repo", FORGE, *TO_LATER] + DEFER, FORGE_MILESTONES)
         self.assertEqual(code, 0)
         created.assert_called_once()
         record.assert_called_once()
@@ -796,7 +798,7 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
         """Preclose pass 1 survivor 3: a parking filing with --no-prior-owner
         posts the override comment and the deferral comment."""
         code, created, _record, discharge, posts, err = self._main(
-            ["--repo", FORGE, "--milestone", "Later", "--no-prior-owner", "r"] + DEFER,
+            ["--repo", FORGE, *TO_LATER, "--no-prior-owner", "r"] + DEFER,
             FORGE_MILESTONES)
         self.assertEqual(code, 0, err)
         created.assert_called_once()
@@ -808,29 +810,29 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
 
     def test_later_without_deferral_is_refused_naming_the_flag(self):
         code, created, *_rest, err = self._main(
-            ["--repo", FORGE, "--milestone", "Later"], FORGE_MILESTONES)
+            ["--repo", FORGE, *TO_LATER], FORGE_MILESTONES)
         self.assertNotEqual(code, 0)
         created.assert_not_called()
-        self.assertIn("--deferral-trigger", err)
+        self.assertIn("Pick one route: --deferral-trigger", err)
 
     def test_a_half_deferral_is_refused(self):
         code, created, *_rest = self._main(
-            ["--repo", FORGE, "--milestone", "Later",
+            ["--repo", FORGE, *TO_LATER,
              "--deferral-trigger", "x"], FORGE_MILESTONES)
         self.assertNotEqual(code, 0)
         created.assert_not_called()
 
     def test_parking_with_handoff_exception_is_refused(self):
         code, created, *_rest, err = self._main(
-            ["--repo", FORGE, "--milestone", "Later", "--handoff-exception",
-             "parent-epic", "--handoff-exception-reason", "r"], FORGE_MILESTONES)
+            ["--repo", FORGE, "--milestone", "0.4", "--handoff-exception",
+             "parent-epic", "--handoff-exception-reason", "r"], {**FORGE_MILESTONES, "0.4": 3})
         self.assertNotEqual(code, 0)
         created.assert_not_called()
         self.assertIn("not --handoff-exception", err)
 
     def test_a_failed_deferral_post_leaves_the_obligation_standing(self):
         code, _created, record, discharge, *_ = self._main(
-            ["--repo", FORGE, "--milestone", "Later"] + DEFER,
+            ["--repo", FORGE, *TO_LATER] + DEFER,
             FORGE_MILESTONES, post_rc=1)
         self.assertEqual(code, 1)
         record.assert_called_once()
@@ -840,7 +842,7 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
         """Cluster verdict C2: the obligation carries the deferral route, and the
         failure names the --defer-existing retry, never a second filing."""
         code, _created, record, _discharge, _posts, err = self._main(
-            ["--repo", FORGE, "--milestone", "Later"] + DEFER, FORGE_MILESTONES, post_rc=1)
+            ["--repo", FORGE, *TO_LATER] + DEFER, FORGE_MILESTONES, post_rc=1)
         self.assertEqual(code, 1)
         route = record.call_args.kwargs["route"]
         self.assertEqual((route["kind"], route["milestone"], route["owner"]),
@@ -883,10 +885,114 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
     def test_hrse_later_needs_a_deferral_too(self):
         """Operator ruling: the rule applies to every milestone-carrying repo."""
         code, created, *_rest = self._main(
-            ["--repo", "vitalharmony/hrse", "--milestone", "Later"],
+            ["--repo", "vitalharmony/hrse", *TO_LATER],
             {"3.2": 1, "Later": 4})
         self.assertNotEqual(code, 0)
         created.assert_not_called()
+
+
+class TestLaterIsAnIntakeTray(unittest.TestCase):
+    """harmonic-forge#2151 (R-0485): `Later` never takes an epic or a child of one,
+    and every refusal lists the open releases with their theses."""
+
+    MILESTONES = {"0.10": 4, "Later": 2, "0.9": 3, "0.3": 1}
+    LISTED = "0.3: gates\n0.9: modules\n0.10"
+
+    def _main(self, *argv, milestones=None, descriptions_rc=0):
+        def run(cmd, check=False):
+            if cmd[2].endswith("/milestones"):
+                return _completed("Later\tnot placed\n0.9\tmodules\n0.10\t\n0.3\tgates\n",
+                                  returncode=descriptions_rc)
+            return _completed("")
+
+        with patch.object(sys, "argv", ["gh_issue.py", "--title", "t", "--repo", FORGE, *argv]), \
+             patch("gh_issue.fetch_milestones",
+                   return_value=self.MILESTONES if milestones is None else milestones), \
+             patch("gh_issue.apply_project_identity"), \
+             patch("gh_issue.create_issue",
+                   return_value="https://github.com/o/r/issues/42") as created, \
+             patch("gh_issue._route_at_filing", return_value=None), \
+             patch("gh_issue.resolve_board_for_repo", return_value=(None, None)), \
+             patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue.handoff_owed.record"), \
+             patch("gh_issue.handoff_owed.discharge", return_value=1), \
+             contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                code = gh_issue.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, created, err.getvalue()
+
+    def _refused(self, needle, *argv):
+        code, created, err = self._main(*argv)
+        self.assertEqual(code, 2, err)
+        created.assert_not_called()
+        self.assertIn(needle, err)
+        self.assertIn(self.LISTED, err)
+        self.assertNotIn("not placed", err)
+        return err
+
+    def test_an_epic_label_is_refused_beside_a_valid_deferral(self):
+        for label in ("epic", "tooling,Epic"):
+            with self.subTest(label=label):
+                self._refused("an epic never goes into 'Later'",
+                              *TO_LATER, *DEFER, "--labels", label)
+
+    def test_the_parent_epic_exception_is_refused(self):
+        self._refused("an epic never goes into 'Later'", *TO_LATER,
+                      "--handoff-exception", "parent-epic", "--handoff-exception-reason", "r")
+
+    def test_a_label_that_only_contains_the_word_is_no_epic(self):
+        code, created, err = self._main(*TO_LATER, *DEFER, "--labels", "epicenter")
+        self.assertEqual(code, 0, err)
+        created.assert_called_once()
+
+    def test_a_child_of_an_epic_is_refused(self):
+        self._refused("a child of an epic never goes into 'Later'",
+                      "--milestone", "Later", "--parent", "2153", *DEFER)
+
+    def test_later_without_parent_is_refused(self):
+        err = self._refused("--parent none", "--milestone", "Later", *DEFER)
+        self.assertIn("what is missing", err)
+        self.assertIn("who decides", err)
+
+    def test_parent_none_and_the_deferral_pair_file_it(self):
+        code, created, err = self._main(*TO_LATER, *DEFER)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(created.call_args.args[4], 2)
+
+    def test_parent_has_no_use_in_a_numbered_release(self):
+        code, created, err = self._main("--milestone", "0.3", "--parent", "2153")
+        self.assertEqual(code, 2, err)
+        created.assert_not_called()
+        self.assertIn("--parent applies only to --milestone Later", err)
+
+    def test_a_repo_with_no_milestones_still_files(self):
+        code, created, err = self._main("--milestone", "Later", milestones={})
+        self.assertEqual(code, 0, err)
+        created.assert_called_once()
+
+    def test_a_missing_or_unknown_milestone_lists_the_releases_and_never_later(self):
+        err = self._refused("--milestone is required")
+        self.assertNotIn("Later", err)
+        self._refused("is not an open milestone", "--milestone", "9.9")
+
+    def test_theses_that_cannot_be_read_leave_the_titles(self):
+        code, created, err = self._main(descriptions_rc=1)
+        self.assertEqual(code, 2, err)
+        created.assert_not_called()
+        self.assertIn("Open releases:\n0.3\n0.9\n0.10", err)
+
+    def test_the_help_never_recommends_later(self):
+        with patch.object(sys, "argv", ["gh_issue.py", "--help"]), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            with self.assertRaises(SystemExit):
+                gh_issue.main()
+        text = " ".join(out.getvalue().split())
+        self.assertNotIn("Use 'Later'", text)
+        self.assertNotIn("not yet placed", text)
+        self.assertIn("Every issue goes into a numbered release", text)
 
 
 class TestPostCreateFailureTable(unittest.TestCase):
@@ -896,7 +1002,7 @@ class TestPostCreateFailureTable(unittest.TestCase):
     `test_every_post_create_step_has_a_row` fails for a new step with no row."""
 
     BOARD_ARGS = ["--tier", "fast", "--theme", "Tooling", "--venture", "Platform"]
-    PARKING = ["--repo", FORGE, "--milestone", "Later"] + DEFER
+    PARKING = ["--repo", FORGE, *TO_LATER] + DEFER
     EXCEPTION = ["--repo", FORGE, "--milestone", "0.3", "--handoff-exception",
                  "parent-epic", "--handoff-exception-reason", "children carry it"]
     OVERRIDE = ["--repo", FORGE, "--milestone", "0.3", "--no-prior-owner", "r"]
@@ -2888,7 +2994,7 @@ class TestParkedWithHandoff(unittest.TestCase):
         self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
 
     def test_c_later_is_refused(self):
-        out = self._refused(["--title", "t", "--milestone", "Later", "--parked-with-handoff", "r"])
+        out = self._refused(["--title", "t", *TO_LATER, "--parked-with-handoff", "r"])
         self.assertIn("refuses 'Later': it is not a numbered release", out)
 
     def test_c_a_non_release_title_is_refused(self):

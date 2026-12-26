@@ -46,10 +46,11 @@ elsewhere. There is no `transaction-log.md` (harmonic-forge#883).
 
 **Its own release series.** `harmonic-forge`'s work is pulled by multiple
 ventures and belongs to no single venture's release, so it carries its own
-SemVer `0.y` milestones plus `Later`, independent of CymaGraph's series
+numbered SemVer milestones, independent of CymaGraph's series
 (operator decision 184, harmonic-forge#1382). Once those milestones exist,
-`--milestone` is required on every new issue, as in `hrse`. Filing into
-`Later` (any open milestone that is not the current release) owes no handoff
+`--milestone` is required on every new issue, as in `hrse`, and names a
+numbered release; `Later` is only an intake tray (R-0485). Filing into any
+open milestone that is not the current release owes no handoff
 and requires `--deferral-trigger` and `--deferral-owner`, posted as the R-0352
 deferral comment. A filing into a future numbered release may instead keep
 its handoff owed with `--parked-with-handoff "<reason>"`, which that handoff

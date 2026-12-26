@@ -9,7 +9,10 @@ Regression coverage for two things found live during the REST migration:
     as "issues" missing from the doc.
 """
 
+import contextlib
 import importlib.util
+import io
+import subprocess
 import tempfile
 import json
 import unittest
@@ -30,6 +33,107 @@ def load(name: str):
 drift_check = load("drift_check")
 
 
+def row(number, milestone=None, labels=(), children=0, parent=None, blocked=0,
+        repo="vitalharmony/harmonic-forge"):
+    """One line of `open_issues`."""
+    api = f"https://api.github.com/repos/{repo}/issues/"
+    return {"number": number, "title": f"issue {number}", "url": f"{api}{number}",
+            "milestone": milestone, "labels": list(labels), "children": children,
+            "parent": f"{api}{parent}" if parent else None, "blocked": blocked}
+
+
+class PlacementTests(unittest.TestCase):
+    """harmonic-forge#2151 (R-0485): epics in `Later`, and inverted releases."""
+
+    REPO = "vitalharmony/harmonic-forge"
+
+    def _numbers(self, rows):
+        return [found["number"] for found, _why in drift_check.epics_in_later(rows)]
+
+    def test_an_epic_in_later_is_found_by_label_and_by_sub_issues(self):
+        self.assertEqual(self._numbers([
+            row(1, "Later", labels=["Epic"]), row(2, "Later", children=3),
+            row(3, "Later"), row(4, "0.5", labels=["epic"], children=2)]), [1, 2])
+
+    def test_a_child_of_an_open_epic_in_later_is_found(self):
+        self.assertEqual(self._numbers([
+            row(10, "0.9", children=1), row(11, "Later", parent=10),
+            row(12, "Later", parent=99), row(13, "0.9", parent=10)]), [11])
+
+    def _blockers(self, rows, *blockers, returncode=0):
+        """Run the report with `blockers` as (number, state, milestone, repo) rows,
+        applying the one filter jq would."""
+        def run(cmd, **kwargs):
+            self.assertTrue(cmd[2].endswith("/dependencies/blocked_by"), cmd)
+            self.assertTrue(kwargs["check"])
+            if returncode:
+                raise subprocess.CalledProcessError(returncode, cmd)
+            keep = (lambda state: state == "open") if '.state == "open"' in cmd[-1] else bool
+            return MagicMock(returncode=0, stdout="\n".join(
+                json.dumps({"number": n, "milestone": title,
+                            "url": f"https://api.github.com/repos/{repo}/issues/{n}"})
+                for n, state, title, repo in blockers if keep(state)))
+        with patch("subprocess.run", side_effect=run) as ran:
+            found, skipped = drift_check.placed_before_blocker(self.REPO, rows)
+        return [(r["number"], n, title) for r, n, title in found], skipped, ran.call_count
+
+    def test_an_issue_before_its_open_blocker_is_reported(self):
+        found, skipped, _ = self._blockers(
+            [row(1, "0.9", blocked=1)], (2, "open", "0.10", self.REPO))
+        self.assertEqual((found, skipped), ([(1, 2, "0.10")], 0))
+
+    def test_a_blocker_in_an_earlier_or_the_same_release_is_not(self):
+        found, _, _ = self._blockers([row(1, "0.10", blocked=2)],
+                                     (2, "open", "0.9", self.REPO), (3, "open", "0.10", self.REPO))
+        self.assertEqual(found, [])
+
+    def test_a_blocker_in_later_is_reported(self):
+        found, _, _ = self._blockers([row(1, "0.5", blocked=1)], (2, "open", "Later", self.REPO))
+        self.assertEqual(found, [(1, 2, "Later")])
+
+    def test_a_closed_blocker_is_not_counted(self):
+        found, skipped, _ = self._blockers(
+            [row(1, "0.5", blocked=1)],
+            (2, "open", "0.5", self.REPO), (3, "closed", "0.9", self.REPO))
+        self.assertEqual((found, skipped), ([], 0))
+
+    def test_a_blocker_that_cannot_be_compared_is_counted(self):
+        found, skipped, _ = self._blockers(
+            [row(1, "0.5", blocked=3)], (2, "open", "3.4", "vitalharmony/hrse"),
+            (3, "open", None, self.REPO), (4, "open", "Platform", self.REPO))
+        self.assertEqual((found, skipped), ([], 3))
+
+    def test_only_a_blocked_issue_in_a_release_is_read(self):
+        _, _, reads = self._blockers([row(1, "0.5"), row(2, "Later", blocked=1),
+                                      row(3, "Platform", blocked=1), row(4, None, blocked=1)])
+        self.assertEqual(reads, 0)
+
+    def test_a_failed_read_raises(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self._blockers([row(1, "0.5", blocked=1)], returncode=1)
+
+    def test_main_reports_both_and_exits_one(self):
+        rows = [row(1, "Later", children=2), row(2, "0.5", blocked=1)]
+        quiet = {"closed_issues": set(), "load_baseline": [], "stale_closed_mentions": [],
+                 "milestone_roadmap_drift": ([], []), "stranded_work": ([], []),
+                 "stale_open_prs": [], "validate_baseline": []}
+        for found, code in ((rows, 1), ([row(3, "0.5")], 0)):
+            with self.subTest(code=code), contextlib.ExitStack() as stack:
+                for name, value in quiet.items():
+                    stack.enter_context(patch.object(drift_check, name, return_value=value))
+                stack.enter_context(patch.object(drift_check._home, "repo_names",
+                                                 return_value=[self.REPO]))
+                stack.enter_context(patch.object(drift_check, "open_issues", return_value=found))
+                stack.enter_context(patch("subprocess.run", return_value=MagicMock(
+                    stdout=json.dumps({"number": 9, "milestone": "0.9",
+                                       "url": f"https://api.github.com/repos/{self.REPO}/issues/9"}))))
+                out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                self.assertEqual(drift_check.main(), code)
+            text = out.getvalue()
+            self.assertEqual("EPIC IN LATER: 1" in text, code == 1, text)
+            self.assertEqual("#2 is in 0.5, but its open blocker #9 is in 0.9" in text, code == 1, text)
+
+
 class IssueFetchTests(unittest.TestCase):
     def _mock_result(self, numbers_and_pr_flags):
         # `--jq` runs inside the real `gh` process, not in this mock -- this
@@ -39,7 +143,7 @@ class IssueFetchTests(unittest.TestCase):
         # contains the `pull_request == null` filter (test below) and that
         # subprocess.run's parsed stdout is handled correctly once jq has
         # already done its job -- hence pre-filtering here.
-        lines = "\n".join(str(n) for n, is_pr in numbers_and_pr_flags if not is_pr)
+        lines = "\n".join(json.dumps(row(n)) for n, is_pr in numbers_and_pr_flags if not is_pr)
         return MagicMock(returncode=0, stdout=lines + "\n" if lines else "", stderr="")
 
     def test_uses_paginate_not_limited_default(self):
@@ -66,7 +170,7 @@ class IssueFetchTests(unittest.TestCase):
         with patch("subprocess.run", return_value=self._mock_result([(1, False)])) as mock_run:
             drift_check.open_issues("vitalharmony/hrse")
             open_args = mock_run.call_args.args[0]
-        with patch("subprocess.run", return_value=self._mock_result([(1, False)])) as mock_run:
+        with patch("subprocess.run", return_value=MagicMock(returncode=0, stdout="1\n")) as mock_run:
             drift_check.closed_issues("vitalharmony/hrse")
             closed_args = mock_run.call_args.args[0]
         self.assertIn("state=open", open_args)

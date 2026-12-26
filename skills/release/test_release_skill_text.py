@@ -93,7 +93,8 @@ REQUIRED = {
                                         "The merge gate does not read chat",
                                         "check it the same way before showing its `BATCH` line.",
                                         "Ask again only for one that has lapsed.",
-                                        "gh issue edit <N> --repo vitalharmony/harmonic-forge --milestone",
+                                        "gh issue edit <N> --repo vitalharmony/harmonic-forge --milestone 0.<y+1>`, "
+                                        "or another numbered release the operator names,",
                                         "create command first",
                                         "gh api repos/vitalharmony/harmonic-forge/issues/<r> --jq "
                                         "'{title,state,milestone:.milestone.title,"
