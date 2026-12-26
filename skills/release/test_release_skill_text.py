@@ -72,7 +72,8 @@ REQUIRED = {
     "Clean and current": ["git switch main", "git fetch origin",
                           "git merge --ff-only origin/main", "HEAD == origin/main",
                           "then require `HEAD == origin/main` and `git status --short` "
-                          "empty. Stop otherwise. From here until the Next milestone step begins, merge "
+                          "empty. Stop otherwise. Then run the skill's `read` command again and continue in "
+                          "the new text with the next step. From here until the Next milestone step begins, merge "
                           "nothing else to the `main` of `vitalharmony/harmonic-forge`:"],
     "Milestone empty, read by number": [MILESTONE_READ,
                                         "require `open_issues == 0`. If issues remain open, stop "
@@ -151,8 +152,11 @@ REQUIRED = {
                    "and take `main` in last, so a remedy that stops partway still fails this "
                    "check. A resumed session starts the remedy again from here: it never takes "
                    "`<notes sha>` from a `main` it did not log. "
-                   "Fast-forward the live checkout, keep its `git rev-parse main` as "
-                   "`<notes sha>`, and rerun the log from the Notes source step there. Read each new issue by "
+                   "Fast-forward the live checkout and keep its `git rev-parse main` as "
+                   "`<notes sha>`. Run the skill's `read` command again and follow the new text from here. "
+                   "Then rerun the log from the Notes source step there. "
+                   "Run every added step between the Notes source step and the Draft step again on the new "
+                   "log, unless its own file says that it happens once. Read each new issue by "
                    "number, correct the notes, the counts and the ROADMAP line, stop and "
                    "ask the operator to read what changed, and commit "
                    "them as in the Commit step. Only then, in the release worktree, "
@@ -327,8 +331,9 @@ OTHER_GIT_MOVES = ["git switch main", "git switch -c release/0.y.0", "git switch
 OTHER_REQUIRED = [
     "**Branch:** before any edit, `git switch -c release/0.y.0`. Edits on `main` are blocked",
     "Commit, as in the Commit step, any correction that an earlier start of this remedy left uncommitted; the "
-    "operator still reads it below. Then `git switch main`, `git merge --ff-only origin/main`, keep `git rev-parse "
-    "main` as `<notes sha>`, rerun the log from the Notes source step, then `git switch release/0.y.0`.",
+    "operator still reads it below. Then `git switch main`, `git merge --ff-only origin/main`, and keep `git rev-parse "
+    "main` as `<notes sha>`. Run the skill's `read` command again and follow the new text from here. Rerun the log "
+    "from the Notes source step, then `git switch release/0.y.0`.",
     "**Back to main:** `git switch main`, `git fetch origin`, `git merge --ff-only origin/main`, and confirm "
     "`git status --short` is empty. Then `git branch -d release/0.y.0`.",
     "Edit nothing in the branch while it runs. Run `mise run verify`.",
@@ -351,6 +356,7 @@ STEP_REFS = [
     "ROADMAP section already landed in the README and ROADMAP step",
     "with the command from the Milestone empty step,",
     "the publish in the Next milestone step is separate",
+    "Nor does a tag on `origin` finish the Tag step:",
     "items in the snapshot from the Refinement pass step",
 ]
 # The commands that scan, merge or close: how often each may appear in the whole file.
@@ -562,6 +568,8 @@ class ReleaseSkillText(unittest.TestCase):
                        "and continue at the first step not done. Live state wins over the "
                        "record, but a closed milestone does not finish its step: that step is "
                        "done only when the record shows its own publish is no longer open. "
+                       "Nor does a tag on `origin` finish the Tag step: it is done only when the record "
+                       "says so. "
                        "A check or CI result counts only for the head SHA it ran on. "
                        "The push step's remedy for a moved `main` always starts again from its "
                        "beginning."):
@@ -619,7 +627,8 @@ class ReleaseSkillText(unittest.TestCase):
         """harmonic-forge#2172: the template is never followed as it stands."""
         top = _flat(SKILL.read_text(encoding="utf-8").split(release_profile.TEMPLATE_MARK)[0])
         for phrase in ("**never follow this file directly.**",
-                       "python3 ~/harmonic-forge/skills/release/release_profile.py read --project-root ",
+                       "`python3 ~/harmonic-forge/skills/release/release_profile.py read --project-root "
+                       "<this repo's main checkout> --version <X.Y> > <scratch path>`",
                        "If it exits 1, stop and tell the operator what it printed; never fall back to "
                        "another repo's profile."):
             self.assertIn(phrase, top)

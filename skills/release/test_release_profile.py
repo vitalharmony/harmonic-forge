@@ -78,13 +78,15 @@ class Refused(Case):
     def test_every_pattern_in_the_schema_refuses_something(self):
         """A pattern with no row here fails, so a loosened one cannot pass unseen."""
         steps = [{"at": "at-end", "title": "Ours", "file": "extra.md"}]
+        task = ["true", "mise run check || true", "true; mise run check"]
         rows = {
-            "repos.repo": ["app"], "name": ["an app"], "prefix": ["ZZ"], "board_tab": [" "],
-            "gate": ["true"], "light_gate": ["true"], "board_publish.command": ["true"],
-            "board_publish.folder": ["work/app"], "notes_dir": ["/notes"], "steps.file": [" "],
+            "repos.repo": ["app", "a/b/c"], "name": ["an app"], "prefix": ["ZZ"], "board_tab": [" "],
+            "gate": task, "light_gate": task, "board_publish.command": task,
+            "board_publish.folder": ["work/app", "~/work/app; ls"], "notes_dir": ["/notes", "notes v2"], "steps.file": [" "],
             "notes_source": ["mise run log --out <scratch path>", "mise run log --all-time --out <scratch path>",
-                             "mise run log --all"],
-            "docs": ["mise.toml", "tools", "docs", "docs/../skills/x.md", "CLAUDE.md"],
+                             "mise run log --all", "mise run log --all --out <scratch path> | head"],
+            "docs": ["mise.toml", "tools", "docs", "docs/../skills/x.md", "CLAUDE.md",
+                     "src/README.md", "README.md.py"],
             "steps.title": ["HOLD: merge", "12. Merge", "Merge - ours", "Merge?", "`Merge`"],
         }
 

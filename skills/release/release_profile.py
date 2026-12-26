@@ -46,12 +46,14 @@ VARIANTS: dict[str, dict[str, str]] = {
    Edits on `main` are blocked (harmonic-forge#384).""",
     },
     "remedy_log": {
-        "worktree": """Fast-forward the live checkout, keep its `git rev-parse main` as
-   `<notes sha>`, and rerun the log from {{step:Notes source}} there.""",
+        "worktree": """Fast-forward the live checkout and keep its `git rev-parse main` as
+   `<notes sha>`. Run the skill's `read` command again and follow the new text from
+   here. Then rerun the log from {{step:Notes source}} there.""",
         "branch": """Commit, as in {{step:Commit}}, any correction that an earlier start of
    this remedy left uncommitted; the operator still reads it below. Then
    `git switch main`, `git merge --ff-only origin/main`,
-   keep `git rev-parse main` as `<notes sha>`, rerun the log from {{step:Notes source}},
+   and keep `git rev-parse main` as `<notes sha>`. Run the skill's `read` command
+   again and follow the new text from here. Rerun the log from {{step:Notes source}},
    then `git switch release/{{version}}.0`.""",
     },
     "back_to_main": {

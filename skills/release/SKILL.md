@@ -57,6 +57,7 @@ never reuse an old copy of this file. Read the record, then check the {{workspac
 tag on `origin` and the milestone live, and continue at the first step not done.
 Live state wins over the record, but a closed milestone does not finish its step:
 that step is done only when the record shows its own publish is no longer open.
+Nor does a tag on `origin` finish {{step:Tag}}: it is done only when the record says so.
 A check or CI result counts only for the head SHA it ran on. The push step's remedy for a moved `main` always starts again from
 its beginning. Ask again only for a `SCAN` or `BATCH` line that has lapsed, or for
 a `SCAN` line typed in another session.
@@ -65,7 +66,8 @@ a `SCAN` line typed in another session.
 
 1. **Clean and current:** `git switch main`, `git fetch origin`,
    `git merge --ff-only origin/main`; then require `HEAD == origin/main` and
-   `git status --short` empty. Stop otherwise. From here until {{step:Next milestone}}
+   `git status --short` empty. Stop otherwise. Then run the skill's `read` command
+   again and continue in the new text with the next step. From here until {{step:Next milestone}}
    begins, merge nothing else to the `main` of `{{repo}}`: it would leave the branch,
    the notes and the count out of date.
 1. **Milestone empty, read by number:**
@@ -153,7 +155,8 @@ a `SCAN` line typed in another session.
    stops partway still fails this check. A resumed session starts the remedy
    again from here: it never takes `<notes sha>` from a `main` it did not log.
    {{variant:remedy_log}}
-   Read each new issue by number, correct the notes, the counts and the
+   Run every added step between {{step:Notes source}} and {{step:Draft}} again on the new
+   log, unless its own file says that it happens once. Read each new issue by number, correct the notes, the counts and the
    ROADMAP line, stop and ask the operator to read what changed, and commit them as
    in {{step:Commit}}. Only then, in the {{workplace}},
    `git merge <notes sha>`, and start again at {{step:Gate}}. Every added
