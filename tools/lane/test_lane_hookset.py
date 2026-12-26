@@ -437,10 +437,20 @@ class Protections(_Tmp):
                         [f"{script} (under {event}, matcher does not cover {tool})"])
 
     def test_the_two_lists_hold_the_21_approved_protections(self):
-        wired = {s for s, _e, _t in rh.LANE_PROTECTIONS}
-        self.assertEqual(wired & set(rh.NOT_IN_THE_LANE_SET), set())
-        self.assertEqual(len(wired | set(rh.NOT_IN_THE_LANE_SET)), 21)
-        self.assertEqual(len(rh.LANE_PROTECTIONS), 19)  # auto_ae_toggle has two events
+        # By name: a count would accept one protection swapped for another hook.
+        self.assertEqual({f"{s}/{e}" for s, e, _t in rh.LANE_PROTECTIONS}, {
+            "auto_ae_toggle.py/PreToolUse", "auto_ae_toggle.py/UserPromptSubmit",
+            "batch_consume.py/PostToolUse", "batch_gate.py/PreToolUse",
+            "block_closing_keywords.py/PreToolUse", "block_data_migration_close.py/PreToolUse",
+            "block_gate_and_write_same_command.py/PreToolUse", "block_irreversible_ops.py/PreToolUse",
+            "block_lane1_status_claims.py/PreToolUse", "block_lane2_status_claims.py/PreToolUse",
+            "block_missing_preclose_inspection.py/PreToolUse", "block_route_tightened_merge.py/PreToolUse",
+            "block_undetermined_phase_close.py/PreToolUse", "deny_cross_session_contact.py/PreToolUse",
+            "deny_lane3_ae_self_post.py/PreToolUse", "enforce_gate_ci_on_raw_post.py/PreToolUse",
+            "lane3_cloud_cli_policy.py/PreToolUse", "precheck_gate.py/PreToolUse",
+            "precheck_store_guard.py/PreToolUse"})
+        self.assertEqual(set(rh.NOT_IN_THE_LANE_SET), {
+            "deny_advisory_subagent_gh_writes.py", "gate_codex_tool.py", "lane3_codex_write_guard.py"})
 
     def test_the_ones_left_out_exist_and_give_a_reason(self):
         for script, reason in rh.NOT_IN_THE_LANE_SET.items():
