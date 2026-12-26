@@ -221,10 +221,11 @@ python3 ~/harmonic-forge/sync_rules.py --pull
 python3 ~/harmonic-forge/sync_rules.py --project .
 ```
 
-Of the files these steps create, commit only `.claude/platform-skills.toml`. The links
-beside it point into this machine's checkout, so do not commit them. Git does not carry
-the links: run `sync_rules.py --project .` in every clone and worktree, each lane's
-folder included. The `verification-gate` skill runs only once the project has a
+Of the files these steps create or change, commit only `.claude/platform-skills.toml` and
+those the installer names after `Commit these to the repo`. The links beside them point into
+this machine's checkout, so do not commit them. Git does not carry the links: run
+`sync_rules.py --project .` in every clone and worktree, each lane's folder included. The
+`verification-gate` skill runs only once the project has a
 `.claude/verification-gate.config.json` that names its own check commands
 ([schema](skills/verification-gate/schema/verification-gate.config.schema.json)).
 
