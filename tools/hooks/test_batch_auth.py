@@ -34,6 +34,8 @@ import batch_auth as ba  # noqa: E402
 
 sys.path.insert(0, str(HOOK_DIR.parent / "onboard"))
 from test_manifest_overlay import overlay_only_fixture, probe_from  # noqa: E402
+sys.path.insert(0, str(HOOK_DIR.parents[1] / "skills" / "release"))
+import release_profile  # noqa: E402
 
 
 def consume_ok(command, state_path):
@@ -1659,8 +1661,8 @@ class ReleaseMergeTests(StateFixture):
 
     def setUp(self):
         super().setUp()
-        skill = Path(__file__).resolve().parents[2] / "skills" / "release" / "SKILL.md"
-        lines = re.findall(r"`(gh pr merge <pr> [^`]*)`", skill.read_text(encoding="utf-8"))
+        text = release_profile.join(HOOK_DIR.parents[1], "0.5")  # as a session reads it
+        lines = re.findall(r"`(gh pr merge <pr> [^`]*)`", text)
         self.assertEqual(len(lines), 1, lines)
         self.command = lines[0].replace("<pr>", "2200").replace("<40-hex sha>", JUDGED)
         self.assertNotIn("<", self.command)
