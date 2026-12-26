@@ -171,6 +171,8 @@ class Refusals(InstallCase):
     def test_a_new_repo_needs_a_prefix(self) -> None:
         self.refuses(says="pass --prefix")
         self.refuses("--prefix", "ZZ", says="single letter")
+        for letter in "Ll":
+            self.refuses("--prefix", letter, says="never L")
 
     def test_a_taken_prefix_or_name_is_refused_in_any_case(self) -> None:
         self.refuses("--prefix", "f", says="already uses the prefix 'f'")
@@ -186,7 +188,10 @@ class Refusals(InstallCase):
         self.refuses("--prefix", "Z", says="origin has no main branch")
 
     def test_no_checkout_no_origin_and_no_main_worktree(self) -> None:
-        self.refuses("--prefix", "Z", "--repo", str(self.home), says="not inside a git checkout")
+        self.refuses("--prefix", "Z", "--repo", str(self.home), says="not a folder inside a git checkout")
+        (self.app / "README.md").write_text("# App\n", encoding="utf-8")
+        for wrong in ("other-app", "README.md"):  # never the repo around it
+            self.refuses("--prefix", "Z", "--repo", wrong, says="not a folder inside a git checkout")
         bare = self.tmp / "bare-tree"
         self.git("worktree", "add", "-q", "--detach", str(bare), cwd=self.app_origin)
         self.refuses("--prefix", "Z", "--repo", str(bare), says="names no main worktree")
@@ -244,6 +249,18 @@ class Entrypoints(InstallCase):
             data = (self.app / name).read_bytes()
             self.assertTrue(data.startswith(start), data)
             self.assertEqual(data.count(POINTER.encode()), 1)
+
+    def test_the_entrypoints_in_the_claude_folder_are_found(self) -> None:
+        (self.app / ".claude").mkdir()
+        (self.app / ".claude/AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+        self.installs("--prefix", "Z")
+        # A new CLAUDE.md at the root would stop Claude Code reading the repo's own file.
+        self.assertFalse((self.app / "CLAUDE.md").exists())
+        for name in (".claude/CLAUDE.md", "AGENTS.md"):
+            (self.app / name).write_text("# Mine\n", encoding="utf-8")
+        self.installs()
+        for name in (".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md"):
+            self.assertEqual((self.app / name).read_text(encoding="utf-8").count(POINTER), 1, name)
 
     def test_two_names_for_one_file_are_edited_once(self) -> None:
         (self.app / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")

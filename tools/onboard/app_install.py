@@ -17,7 +17,7 @@ is worked out before the first write, so a refusal (exit 2) leaves the repo as
 it was. Exit 1 means at least one file is in place and a later write, an install
 step or `doctor` failed.
 
-An existing `.claude/forge.toml` is never read here: `manifest_overlay.py` limits
+An existing `.claude/forge.toml` is never read here: the overlay loader limits
 who may read one, and `doctor`, which may, judges it at the end.
 """
 from __future__ import annotations
@@ -42,9 +42,9 @@ from manifest_protocol import ManifestError  # noqa: E402
 
 CONFIG = Path(".claude") / "forge.toml"
 SLOT = Path(".claude") / "gate-adapter.json"
-ENTRYPOINTS = ("CLAUDE.md", "AGENTS.md")
+ENTRYPOINTS = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md")
 SLOT_SCHEMA = HERE.parents[1] / "schemas" / "gate-adapter.schema.json"
-#: What `manifest_overlay` refuses in a `forge.toml`.
+#: What the overlay loader refuses in a `forge.toml`.
 NOT_MIGRATED = ("path", "worktree_dir", "token_exception")
 #: An entrypoint holding this text already points at the rules.
 POINTER = b"rules/universal-agent.md"
@@ -80,9 +80,9 @@ def settle_environment() -> None:
 
 def find_repo(start: Path) -> tuple[Path, str]:
     """`(main checkout, owner/name)` for the repo `start` is in."""
-    root = manifest_git.checkout_root(start)
+    root = manifest_git.checkout_root(start) if start.is_dir() else None
     if root is None:
-        raise Refused(f"{start} is not inside a git checkout; cd to your app repo, or pass --repo")
+        raise Refused(f"{start} is not a folder inside a git checkout; cd to your app repo, or pass --repo")
     main = manifest_git.main_checkout(root)
     return main, manifest_git.origin_of(main)
 

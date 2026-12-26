@@ -51,10 +51,11 @@ def validate(projects: list[Project], target: Path | str) -> None:
             raise ManifestError(
                 f"{target}: {project.name} onboarded must be boolean")
         # harmonic-forge#1596: one ASCII letter (`ı` is alpha), unique in any case.
-        if not isinstance(project.prefix, str) or not re.fullmatch(r"[A-Za-z]", project.prefix):
+        # Never L (harmonic-forge#1535, rules/lane-shorthand.md).
+        if not isinstance(project.prefix, str) or not re.fullmatch(r"[A-KM-Za-km-z]", project.prefix):
             raise ManifestError(
                 f"{target}: {project.name} prefix {project.prefix!r} must be a "
-                "single letter, ASCII A-Z")
+                "single letter, ASCII A-Z, and never L: L2 means Lane 2")
         clash = seen_prefix.get(project.prefix.upper())
         if clash:
             raise ManifestError(
