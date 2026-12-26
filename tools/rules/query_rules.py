@@ -27,8 +27,8 @@ manifest, and an unreadable one is a `manifest (unreadable: ...)` line, exit 1.
 Two hooks are easy to miss and are why this scans frontmatter and
 `tools/gh/` too, not just `tools/hooks/` in one settings file:
 
-* `tools/gh/block_closing_keywords.py` — wired only in the user-global
-  `~/.claude/settings.json`, and lives outside `tools/hooks/`.
+* `tools/gh/block_closing_keywords.py` — wired in the lane hook set and the
+  user-global `~/.claude/settings.json`, and lives outside `tools/hooks/`.
 * `tools/hooks/deny_advisory_subagent_gh_writes.py` — wired only in agent
   frontmatter (`pitch-inspection`, `preclose-inspection`,
   `product-strategy`, `sticky-wicket`).

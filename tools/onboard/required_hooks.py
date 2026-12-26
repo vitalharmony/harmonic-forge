@@ -25,6 +25,41 @@ REQUIRED_HOOKS: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("grant_ci_plan_override.py", "UserPromptSubmit", None),
 )
 
+# Every protection that applies to a lane (harmonic-forge#2216). The core lane set
+# itself must wire each one: a copy in one repo's settings covers no other repo.
+LANE_PROTECTIONS: tuple[str, ...] = (
+    "block_irreversible_ops.py",
+    "batch_gate.py",
+    "batch_consume.py",
+    "block_closing_keywords.py",
+    "block_data_migration_close.py",
+    "block_undetermined_phase_close.py",
+    "block_missing_preclose_inspection.py",
+    "block_route_tightened_merge.py",
+    "block_gate_and_write_same_command.py",
+    "block_lane1_status_claims.py",
+    "block_lane2_status_claims.py",
+    "deny_lane3_ae_self_post.py",
+    "enforce_gate_ci_on_raw_post.py",
+    "auto_ae_toggle.py",
+    "precheck_gate.py",
+    "precheck_store_guard.py",
+    "lane3_cloud_cli_policy.py",
+    "deny_cross_session_contact.py",
+)
+# The protections the lane set leaves out, each with its reason.
+NOT_IN_THE_LANE_SET: dict[str, str] = {
+    "deny_advisory_subagent_gh_writes.py": "wired in the advisory agents' own files",
+    "gate_codex_tool.py": "Codex only",
+    "lane3_codex_write_guard.py": "Codex only",
+}
+
+
+def missing_protections(hooks: dict) -> list[str]:
+    """Each of `LANE_PROTECTIONS` that no handler in `hooks` runs."""
+    commands = [str(h.get("command", "")) for blocks in hooks.values() for b in blocks for h in b.get("hooks") or []]
+    return [s for s in LANE_PROTECTIONS if not any(f"/{s}\"" in c for c in commands)]
+
 
 def _covers(matcher: object, tool: str) -> bool:
     if matcher in (None, "", "*"):

@@ -433,7 +433,7 @@ report is worse than none.
 (harmonic-forge#565).** `gh issue comment --body`/`--body-file` and
 `tools/gh/post_comment.py`/`mise run post-comment` (bare, `gh-as`-wrapped,
 and `mise r`-aliased) are now checked too, by a `PreToolUse` hook
-(`tools/hooks/enforce_gate_ci_on_raw_post.py`, registered in this repo's own
+(`tools/hooks/enforce_gate_ci_on_raw_post.py`, in the lane hook set and in this repo's own
 `.claude/settings.json` and `.codex/hooks.json`) that reuses the same
 `gate_ci.looks_like_a_gate_report()`/`check_gate_result()` this section
 already names — body recognition, not a per-tool `--kind` flag, exactly as

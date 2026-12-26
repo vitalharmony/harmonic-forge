@@ -1,7 +1,9 @@
 """How the lane hook set names the forge root (harmonic-forge#1526).
 
 The stored set (`lane_hooks.json`, `lane_hooks.operator.json`) names every
-script as `@FORGE_ROOT@/tools/hooks/<name>.py`, never a home-relative path.
+script as `@FORGE_ROOT@/tools/hooks/<name>.py`, or the one script outside that
+folder, `tools/gh/block_closing_keywords.py` (harmonic-forge#2216), never as a
+home-relative path.
 `lane_hookset.py` renders the placeholder for one resolved root:
 
   * `${HOME}/<name>` when a direct child `<name>` of `$HOME` resolves to the
@@ -17,7 +19,7 @@ script as `@FORGE_ROOT@/tools/hooks/<name>.py`, never a home-relative path.
 
 Containment (harmonic-forge#1526 sticky-wicket A1, A2): a stored command is
 never parsed as shell text. It must fullmatch one of the two `TEMPLATES`,
-whose only variable is the script name, so the shell's reading of it is known
+whose only variable is the script path, so the shell's reading of it is known
 by construction. `render_checked` expands each rendered path the way the shell
 does (`${HOME}` from `HOME`, never the account record) and refuses unless its
 strict realpath is a regular file under the strict realpath of the root. A
@@ -36,10 +38,12 @@ import stat
 from pathlib import Path
 
 PLACEHOLDER = "@FORGE_ROOT@"
+# The scripts a set may name: one hooks-folder file, or this one by its full name.
+_SCRIPT = r"(?P<p>tools/hooks/[A-Za-z0-9_]+\.py|tools/gh/block_closing_keywords\.py)"
 # The two stored command shapes (sticky-wicket A1). Nothing else is accepted.
 TEMPLATES = tuple(re.compile(t) for t in (
-    r'python3 "@FORGE_ROOT@/tools/hooks/(?P<n>[A-Za-z0-9_]+)\.py"',
-    r'f="@FORGE_ROOT@/tools/hooks/(?P<n>[A-Za-z0-9_]+)\.py"; \[ -f "\$f" \] && python3 "\$f" \|\| true'))
+    rf'python3 "@FORGE_ROOT@/{_SCRIPT}"',
+    rf'f="@FORGE_ROOT@/{_SCRIPT}"; \[ -f "\$f" \] && python3 "\$f" \|\| true'))
 HOME_NAME_RE = re.compile(r"[A-Za-z0-9._@+-]+")
 ABSOLUTE_RE = re.compile(r"/[A-Za-z0-9._/@+-]+")
 # A command recorded before #1526 named its script under a `$HOME` child.
@@ -62,13 +66,14 @@ def shell_home() -> Path:
 
 
 def stored_paths(command: str) -> list[str]:
-    """`[tools/hooks/<name>.py]` for a stored command that fullmatches one of
-    `TEMPLATES`; any other text raises."""
+    """The script path in a stored command that fullmatches one of `TEMPLATES`,
+    as a one-item list; any other text raises."""
     for template in TEMPLATES:
         if (match := template.fullmatch(command)):
-            return [f"tools/hooks/{match.group('n')}.py"]
+            return [match.group("p")]
     raise SetError(f"command does not name a forge hook script as {PLACEHOLDER}/tools/"
-                   f"hooks/<name>.py in one of the two stored command templates: {command}")
+                   f"hooks/<name>.py (or tools/gh/block_closing_keywords.py) in one of the two "
+                   f"stored command templates: {command}")
 
 
 def render_checked(data: dict, root: Path) -> dict:
