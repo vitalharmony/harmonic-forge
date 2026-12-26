@@ -39,7 +39,10 @@ class Case(unittest.TestCase):
         self.outside.mkdir()
         manifest = self.root / "projects.toml"
         manifest.write_text(
-            self.entry("Z", "guarded") + "lane1_raw_post_comment = true\n" + self.entry("Q", "app"),
+            self.entry("Z", "guarded") + "lane1_raw_post_comment = true\n" + self.entry("Q", "app")
+            # Forge's own entry has no key, as in the live file: a hook that takes it as
+            # the default repo allows the post, and TC1 sees it.
+            + self.entry("X", "harmonic-forge").replace("acme", "vitalharmony"),
             encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "LANE")}
         env.update(FORGE_PROJECTS_MANIFEST=str(manifest), LANE="1")
