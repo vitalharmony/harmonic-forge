@@ -480,6 +480,8 @@ class BudgetsSpent(unittest.TestCase):
         for argv in ([*rest, "-X", "PATCH", "-f", "a=b"], ["api", "-i", "-X", "DELETE", rest[-1]],
                      ["api", "--include", "-X", "PATCH", rest[-1], "-F", "a=b"], ["api", rest[-1]],
                      ["api", "-i", "repos/o/r/issues/1"],
+                     ["api", "--include", "repos/vitalharmony/harmonic-forge"],
+                     ["api", "graphql", "-f", "query={rateLimit{remaining resetAt}}"],
                      [*graphql, "query={rateLimit{remaining} viewer{login}}"],
                      [*graphql, "query=mutation{a}", "-f", "query={rateLimit{remaining resetAt}}"]):
             with self.subTest(argv=argv):
