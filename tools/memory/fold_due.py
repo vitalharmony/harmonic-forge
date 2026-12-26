@@ -318,8 +318,11 @@ def main(argv: list[str] | None = None) -> int:
         now = datetime.now(timezone.utc)
         if args.record:
             try:
+                marker = read_marker(args.marker)
                 lines = _read_failure_log(store)  # an unreadable log records nothing
-                why = enforcement_problem(lines, read_marker(args.marker), args.enforcement)
+                why = enforcement_problem(lines, marker, args.enforcement)
+                if not why and read_marker(args.marker) != marker:
+                    why = "another session recorded a fold meanwhile; run --record again"
                 if why:
                     print(f"fold_due: not recorded: {why}", file=sys.stderr)
                     return 1

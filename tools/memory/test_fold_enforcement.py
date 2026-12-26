@@ -1,12 +1,14 @@
 """A fold owed for a repeated, promoted rule records only with an open issue
 named for its most common kind of failure (harmonic-forge#2171).
 
-Every test uses a temp store, repo and marker, and a stand-in issue reader.
+Every test uses a temp store, repo and marker. `RealReader` runs the real issue
+reader against a stand-in `gh`; the others use a stand-in reader.
 """
 from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -21,6 +23,7 @@ import fold_enforcement  # noqa: E402
 import test_fold_due  # noqa: E402
 
 RULE = "R-0419"
+REAL_READ = fold_enforcement._read_issue
 
 
 def failure(rule: str = RULE, tool: str | None = "bash-string", cls: str | None = "shell", **more) -> dict:
@@ -159,6 +162,69 @@ class Records(Base):
         self.assertEqual(self.run_it("--record")[0], 1)
 
 
+class Race(Base):
+    def test_a_fold_recorded_during_the_issue_read_is_kept(self) -> None:
+        self.log(failure(), failure())
+
+        def read(repo, number):
+            self.log(*[failure()] * 4)
+            self.record(test_fold_due.NOW)
+            self.before = self.marker.read_bytes()
+            return "open", "open"
+
+        with mock.patch.object(fold_enforcement, "_read_issue", read):
+            self.assertIn("another session", self.refused("--enforcement", "bash-string/shell=F1234"))
+        self.records()
+
+    def test_a_fold_recorded_during_the_log_read_is_kept(self) -> None:
+        self.log(failure(), failure())
+        real = fold_due._read_failure_log
+
+        def read(store):
+            lines = real(store)
+            self.log(*[failure()] * 4)
+            with mock.patch.object(fold_due, "_read_failure_log", real):
+                self.record(test_fold_due.NOW)
+            self.before = self.marker.read_bytes()
+            return lines
+
+        with mock.patch.object(fold_due, "_read_failure_log", read):
+            self.assertIn("another session", self.refused("--enforcement", "bash-string/shell=F1234"))
+
+
+class RealReader(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        bin_ = self.store.parent / "bin"
+        bin_.mkdir()
+        self.calls, self.answer = bin_ / "calls", bin_ / "answer"
+        gh = bin_ / "gh"
+        gh.write_text(f'#!/bin/sh\necho "$*" >> "{self.calls}"\ncat "{self.answer}"\n')
+        gh.chmod(0o755)
+        for patch in (mock.patch.object(fold_enforcement, "_read_issue", REAL_READ),
+                      mock.patch.dict(os.environ, {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.log(failure(), failure())
+
+    def say(self, state: str) -> None:
+        self.answer.write_text(json.dumps({
+            "state": state, "login": "vitalharmony", "is_pr": False,
+            "repository_url": "https://api.github.com/repos/vitalharmony/harmonic-forge"}))
+
+    def test_closed_refuses_and_open_records(self) -> None:
+        self.say("closed")
+        self.assertIn("closed", self.refused("--enforcement", "bash-string/shell=F1234"))
+        self.say("open")
+        self.records("--enforcement", "bash-string/shell=F1234")
+        self.assertIn("repos/vitalharmony/harmonic-forge/issues/1234 ", self.calls.read_text())
+
+    def test_the_check_reads_no_issue(self) -> None:
+        self.say("open")
+        self.assertEqual(self.run_it("--enforcement", "bash-string/shell=F1234")[0], 0)
+        self.assertFalse(self.calls.exists())
+
+
 class TopKind(Base):
     def top(self, *records: dict):
         return fold_enforcement.required(fold_due.failure_events([json.dumps(r) for r in records], 0),
@@ -187,11 +253,11 @@ class TopKind(Base):
 
 
 class Check(Base):
-    def test_the_check_reads_no_issue_and_does_not_need_the_module(self) -> None:
+    def test_the_check_does_not_need_the_module(self) -> None:
         self.log(failure(), failure())
         with mock.patch.dict(sys.modules, {"fold_enforcement": None}):  # an import of it raises
             code, out = self.run_it()
-        self.assertEqual((code, self.reads), (0, []), out)
+        self.assertEqual(code, 0, out)
         self.assertIn(f"memory-fold owed: {RULE} failed again", out)
 
 
