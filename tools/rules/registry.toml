@@ -936,8 +936,8 @@ hooks = [
 id = "R-0107"
 file = "rules/universal-lane1.md"
 anchor = "advisory-triggers"
-statement = "Use product-strategy for high-judgment product/architecture decisions, build-vs-adopt choices, positioning, or genuinely ambiguous scope."
-text_sha = "bee28bfb9062ab0d"
+statement = "Use product-strategy for high-judgment product/architecture decisions, build-vs-adopt choices, positioning, or genuinely ambiguous scope; prior art and every adopt search include a systematic search of public GitHub repositories (WebSearch limited to `github.com`, never `gh search`)."
+text_sha = "3508bef58c0d8d47"
 hooks = []
 
 [[rule]]

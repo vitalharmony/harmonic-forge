@@ -562,6 +562,9 @@ The advisory roles are read-only advice, never implementation authority.
   A Lane 1 handoff's External Equivalents field (harmonic-forge#1693) is
   this trigger's enforcement: it makes the build-vs-adopt choice explicit;
   `l1_post.py` checks its form, and pitch-inspection re-reads it when it runs.
+  Prior art and every adopt search include a systematic search of public
+  GitHub repositories (WebSearch limited to `github.com`, never `gh search`);
+  known names or a general web search do not replace it.
 <!-- /R-0107 -->
 <!-- R-0108 -->
 - `sticky-wicket` — when R-0236's round count reaches two on one issue
