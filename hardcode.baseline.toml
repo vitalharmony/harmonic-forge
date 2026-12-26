@@ -1043,6 +1043,12 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "sync_rules.py"
+text = "COPY_TRAILER = \"<!-- Written by harmonic-forge sync_rules.py. Edits here are overwritten. -->\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "sync_rules.py"
 text = "parser = argparse.ArgumentParser(description=\"harmonic-forge sync bootstrapper\")"
 count = 1
 
