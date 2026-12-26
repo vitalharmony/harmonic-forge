@@ -16,6 +16,7 @@ an unreadable manifest grants nothing. `manifest_error` lets a caller for whom
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 import manifest as _manifest
@@ -50,6 +51,16 @@ def manifest_error(manifest: Path | None = None) -> str | None:
     return None
 
 
+@lru_cache(maxsize=None)
+def _projects_once(manifest: Path) -> dict[str, _manifest.Project]:
+    """`by_repo`, read once per process; empty when it cannot be read. A hook asks
+    once per command segment, and a long command must not outrun its time limit."""
+    try:
+        return _manifest.by_repo(manifest)
+    except (ManifestError, OSError):
+        return {}
+
+
 def raw_post_guarded(repo: str | None, manifest: Path | None = None) -> bool:
     """Whether Lane 1's raw `post-comment` is refused for `repo` (harmonic-forge#1597):
     False only for a registered repo whose protocol table leaves
@@ -58,7 +69,7 @@ def raw_post_guarded(repo: str | None, manifest: Path | None = None) -> bool:
     if repo is None:
         return True
     try:
-        project = _manifest.by_repo(manifest).get(normalize_repo(repo))
-    except (ManifestError, OSError):
+        project = _projects_once(manifest or _manifest.manifest_path()).get(normalize_repo(repo))
+    except ManifestError:
         return True
     return project is None or project.protocol is None or project.protocol.lane1_raw_post_comment

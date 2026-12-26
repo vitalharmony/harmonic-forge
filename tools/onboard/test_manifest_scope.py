@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -81,6 +82,17 @@ class RawPostGuarded(Scratch):
         with self.assertRaisesRegex(ManifestError, "lane1_raw_post_comment must be boolean"):
             manifest.load(path)
         self.assertTrue(ms.raw_post_guarded("acme/on", path))
+
+    def test_the_manifest_is_read_once_however_many_repos_are_asked_about(self) -> None:
+        """One command can hold thousands of posts, each to its own repo; a second
+        read per post would outrun Codex's 5-second hook limit."""
+        good = self.write(entry("Q", "acme/off", "acme") + PROTOCOL)
+        for path, guarded in ((good, False), (self.write("[[project\n"), True)):
+            with self.subTest(guarded=guarded), \
+                    mock.patch.object(manifest, "by_repo", side_effect=manifest.by_repo) as read:
+                self.assertEqual({ms.raw_post_guarded("acme/off", path) for _ in range(3)}, {guarded})
+                self.assertTrue(all(ms.raw_post_guarded(f"acme/n{n}", path) for n in range(20)))
+                self.assertEqual(read.call_count, 1)
 
     def test_the_live_manifest_guards_hrse_and_not_forge(self) -> None:
         by_prefix = {p.prefix: p.repo for p in manifest.load() if p.repo}
