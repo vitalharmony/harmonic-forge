@@ -15,6 +15,9 @@ import app_install  # noqa: E402
 
 PAGE = ROOT / "docs" / "first-ticket.md"
 NAMES = "[ -f .claude/platform-skills.toml ] || echo 'skills = [\"verification-gate\"]' > .claude/platform-skills.toml"
+SETTINGS = ("mkdir -p ~/.config/harmonic-forge",
+            "[ -f ~/.config/harmonic-forge/instance.toml ] || echo 'lane_hook_overlay = \"none\"' "
+            "> ~/.config/harmonic-forge/instance.toml")
 CLONE = "git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge"
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
@@ -40,7 +43,7 @@ class Quickstart(unittest.TestCase):
         commands = [line for line in steps.splitlines() if line and not line.startswith("#")]
         sync = "python3 ~/harmonic-forge/sync_rules.py"
         self.assertEqual(commands, [
-            CLONE, "cd /path/to/your-project", f"{sync} --project .",
+            CLONE, "cd /path/to/your-project", f"{sync} --project .", *SETTINGS,
             "python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX",
             "python3 ~/harmonic-forge/tools/onboard/doctor.py",
             NAMES,
@@ -93,6 +96,7 @@ class Quickstart(unittest.TestCase):
                       "and each `CLAUDE.md` or `AGENTS.md` that the installer added a section to", text)
         self.assertEqual({Path(name).name for name in app_install.ENTRYPOINTS}, {"CLAUDE.md", "AGENTS.md"})
         self.assertIn("do not commit them", text)
+        self.assertIn("Push them to `main` before the first ticket: the lane worktrees come from `origin/main`.", text)
 
     def test_each_checkout_is_linked_on_its_own(self) -> None:
         text = " ".join(quickstart().split())

@@ -206,6 +206,9 @@ git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge
 # 2. Wire a project into it
 cd /path/to/your-project
 python3 ~/harmonic-forge/sync_rules.py --project .
+# Lanes run the core hooks only; a settings file that is already there stays as it is
+mkdir -p ~/.config/harmonic-forge
+[ -f ~/.config/harmonic-forge/instance.toml ] || echo 'lane_hook_overlay = "none"' > ~/.config/harmonic-forge/instance.toml
 # Register the repo, link the lane launchers and create its lane worktrees. PREFIX: one letter for its issues, not L
 python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX
 # Check the install at any time: prints each problem with its fix, writes nothing
@@ -224,7 +227,8 @@ python3 ~/harmonic-forge/sync_rules.py --project .
 
 Of the files these steps create or change, commit only `.claude/platform-skills.toml`,
 `.claude/forge.toml`, `.claude/gate-adapter.json` and each `CLAUDE.md` or `AGENTS.md` that the
-installer added a section to (if yours is a link to another file, that file). The links
+installer added a section to (if yours is a link to another file, that file). Push them to
+`main` before the first ticket: the lane worktrees come from `origin/main`. The links
 these steps create point into this machine's checkout, so do not commit them. Git does not carry
 them: run `sync_rules.py --project .` in every clone and worktree, each lane's folder included. The
 `verification-gate` skill runs only once the project has a

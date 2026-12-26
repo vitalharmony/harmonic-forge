@@ -21,6 +21,7 @@ import app_install  # noqa: E402
 import manifest  # noqa: E402
 import manifest_overlay  # noqa: E402
 from _scratch_doctor import DoctorCase  # noqa: E402
+from test_quickstart_text import SETTINGS  # noqa: E402
 
 SCHEMA = ROOT / "schemas" / "gate-adapter.schema.json"
 POINTER = "rules/universal-agent.md"
@@ -128,6 +129,17 @@ class Fresh(InstallCase):
         proc = self.run_it("--prefix", "Z")
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertTrue(self.config.is_file())
+
+    def test_the_quickstarts_settings_lines_let_the_install_pass(self) -> None:
+        settings = self.conf / "harmonic-forge" / "instance.toml"
+        settings.unlink()
+        settings.parent.rmdir()
+        self.assertEqual(self.run_it("--prefix", "Z").returncode, 1)  # the gap the lines close
+        for text in ('lane_hook_overlay = "none"\n', 'lane_hook_overlay = "none"\n# mine\n'):
+            subprocess.run(["bash", "-ec", "\n".join(SETTINGS)], cwd=self.app, env=self.env, check=True)
+            self.installs()
+            settings.write_text(settings.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+        self.assertEqual(settings.read_text(encoding="utf-8"), 'lane_hook_overlay = "none"\n# mine\n# mine\n')
 
     def test_a_failed_install_step_is_exit_1_though_doctor_passes(self) -> None:
         self.installs("--prefix", "Z")
