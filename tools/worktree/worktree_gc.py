@@ -81,7 +81,8 @@ def regenerable(root: Path, rel: str, main: Path | None) -> bool:
             return True
     if parts and parts[-1] == ".mise.local.toml":
         return True
-    if parts[:-1] == (".claude", "rules") and sync_rules._read_copy(root / rel) is not None:
+    if (parts[:-1] == (".claude", "rules") and parts[-1] in sync_rules.UNIVERSAL_RULE_FILES
+            and sync_rules._read_copy(root / rel) is not None):
         return True  # a sync writes it again (harmonic-forge#2199)
     if main is None:
         return False
