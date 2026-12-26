@@ -118,6 +118,11 @@ class Triggers(Base):
         self._write([{"rule_ref": "R-0419", "session": None, "event": "e1"}] * 2)
         self.assertTrue(any("R-0419 failed again" in f for f in self.owed(marker)))
 
+    def test_failures_a_hook_caught_still_make_a_fold_owed(self) -> None:
+        marker = self.record(NOW - timedelta(days=1))
+        self._write([{"rule_ref": "R-0419", "caught_by": "hook"}] * 2)
+        self.assertTrue(any("R-0419 failed again" in f for f in self.owed(marker)))
+
     def test_none_or_empty_rule_ref_never_recurs(self) -> None:
         marker = self.record(NOW - timedelta(days=1))
         lines = [{"rule_ref": None}] * 3 + [{"rule_ref": ""}] * 3

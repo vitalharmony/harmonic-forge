@@ -1,5 +1,5 @@
 """A fold owed for a repeated, promoted rule records only with an open issue
-named for its most common kind of failure (harmonic-forge#2171).
+named for its most common kind that no hook caught (harmonic-forge#2171).
 
 Every test uses a temp store, repo and marker. `RealReader` runs the real issue
 reader against a stand-in `gh`; the others use a stand-in reader.
@@ -71,7 +71,8 @@ class Refuses(Base):
     def test_no_issue_named(self) -> None:
         self.log(failure(), failure())
         out = self.refused()
-        self.assertIn(f"{RULE} failed again; its most common kind is bash-string/shell, 2 times", out)
+        self.assertIn(f"{RULE} failed again; its most common kind that no hook caught is "
+                      "bash-string/shell, 2 times", out)
         self.assertIn("--enforcement bash-string/shell=<KEY>", out)
         self.assertEqual(self.reads, [])
 
@@ -160,6 +161,32 @@ class Records(Base):
             self.records("--enforcement", "bash-string/shell=F1234")
         self.assertEqual(fold_due.read_marker(self.marker)["failures_offset"], 2)
         self.assertEqual(self.run_it("--record")[0], 1)
+
+
+class HookCaught(Base):
+    """A failure a hook caught asks for no new gate (harmonic-forge#2198)."""
+
+    def test_two_a_hook_caught_record_with_no_issue(self) -> None:
+        self.log(*[failure(caught_by="hook")] * 2)
+        self.records()
+
+    def test_two_caught_any_other_way_need_an_issue(self) -> None:
+        for more in ({"caught_by": v} for v in ("gate", "self", "self_late", "operator",
+                                                "another_lane", None)):
+            with self.subTest(more):
+                self.log(*[failure(**more)] * 2)
+                self.assertIn("bash-string/shell, 2 times", self.refused())
+        self.log(failure(), failure())  # no such key at all
+        self.assertIn("bash-string/shell, 2 times", self.refused())
+
+    def test_a_smaller_kind_no_hook_caught_is_the_one_named(self) -> None:
+        self.log(*[failure(caught_by="hook")] * 3, *[failure(cls="args", caught_by="self")] * 2)
+        self.assertIn("bash-string/args, 2 times", self.refused())
+
+    def test_an_event_with_one_record_no_hook_caught_counts_once(self) -> None:
+        split = [failure(session="s", event="e", caught_by=by) for by in ("hook", "operator")]
+        self.log(*split, failure(caught_by="operator"))
+        self.assertIn("bash-string/shell, 2 times", self.refused())
 
 
 class Race(Base):
