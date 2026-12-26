@@ -149,7 +149,7 @@ harmonic-forge/
 │   ├── decisions/                  # platform ADRs (ADR-NNN-*.md, sequential)
 │   ├── operator-diffs.md           # HITL-facing "what's different from the norm" notes
 │   └── onboarding-*.md             # per-developer onboarding addenda
-└── sync_rules.py                   # bootstrapper — symlink setup for
+└── sync_rules.py                   # bootstrapper — link and copy setup for
                                      # rules/ (UNIVERSAL_RULE_FILES list), agents/
                                      # (auto-discovered, every *.md in agents/), and
                                      # skills/ (UNIVERSAL_SKILL_DIRS list + --skill,
@@ -176,8 +176,8 @@ where its positioning commitments (if any) are documented.
 {project}/
 ├── CLAUDE.md                       # project-specific overrides + pointer to harmonic-forge
 ├── .claude/rules/                  # path-scoped rules (fire on matching files)
-│   ├── backend-python.md           # → symlink to harmonic-forge/rules/backend-python.md
-│   └── frontend-typescript.md      # → symlink to harmonic-forge/rules/frontend-typescript.md
+│   ├── backend-python.md           # → copy of harmonic-forge/rules/backend-python.md
+│   └── frontend-typescript.md      # → copy of harmonic-forge/rules/frontend-typescript.md
 ├── .claude/agents/                 # universal subagents, symlinked by sync_rules.py
 │   ├── sticky-wicket.md            # → harmonic-forge/agents/sticky-wicket.md
 │   └── pitch-inspection.md         # → harmonic-forge/agents/pitch-inspection.md
@@ -227,8 +227,8 @@ machine into the platform, and again whenever platform rules change.
    in `skills/` distributes just by existing — a skill's `description` is
    surfaced in every session's skill listing and is directly invocable the
    moment it's linked, with no activation gate the way a vertical package has.
-3. Verifies symlink integrity (rules, agents, and any opted-in skills) and
-   reports any broken links.
+3. Verifies the links and copies (rules, agents, and any opted-in skills) and
+   reports any that are broken or stale.
 4. Prints a checklist of manual steps remaining (e.g. project-level
    `CLAUDE.md` setup).
 

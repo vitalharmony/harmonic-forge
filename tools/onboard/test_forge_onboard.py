@@ -261,6 +261,13 @@ class VerifyTests(Base):
         link.symlink_to(self.root / "gone.md")
         self.assertEqual(self.statuses(self.project(repo))["directives"], fo.FAIL)
 
+    def test_a_dangling_link_of_the_projects_own_fails_and_is_named(self) -> None:
+        repo = self.make_repo("own-dangle")
+        self.assertEqual(self.statuses(self.project(repo))["directives"], fo.OK)
+        (repo / ".claude" / "rules" / "linked.md").symlink_to(self.root / "gone.md")
+        got = fo.check_directives(self.project(repo))
+        self.assertEqual((got.status, got.detail), (fo.FAIL, "dangling: linked.md"))
+
     def test_a_stale_or_missing_rule_copy_fails_and_is_named(self) -> None:
         repo = self.make_repo("stale")
         copy = repo / ".claude" / "rules" / "backend-python.md"

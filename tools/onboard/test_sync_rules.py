@@ -658,10 +658,30 @@ class RuleDeliveryTests(unittest.TestCase):
 
     def test_the_checkout_that_holds_the_rules_keeps_its_links(self) -> None:
         self._platform(self.project, "---\npaths:\n  - \"*.py\"\n---\nbody\n")
+        (self.project / "sync_rules.py").write_text("", encoding="utf-8")
         (self.rules / "r.md").symlink_to("../../rules/r.md")
         self.assertTrue(self._sync()[0])
         self.assertEqual(str((self.rules / "r.md").readlink()), "../../rules/r.md")
         self.assertTrue(self._verify()[0])
+
+    def test_another_checkouts_script_gives_a_forge_worktree_links(self) -> None:
+        (self.project / "sync_rules.py").write_text("", encoding="utf-8")
+        self.assertTrue(self._sync()[0])
+        self.assertTrue(all(p.is_symlink() for p in self.rules.iterdir()))
+        self.assertTrue(self._verify()[0])
+
+    def test_a_write_that_fails_leaves_no_file_behind(self) -> None:
+        from unittest.mock import patch
+
+        def full(path: Path, *_args, **_kwargs) -> None:
+            path.touch()
+            raise OSError(28, "No space left on device")
+
+        for method in ("write_text", "replace"):
+            with self.subTest(method=method):
+                with patch.object(Path, method, full), self.assertRaises(OSError):
+                    self._sync()
+                self.assertEqual(list(self.rules.iterdir()), [])
 
     def test_a_rule_that_loses_or_gains_paths_changes_form(self) -> None:
         platform = Path(self._tmp.name) / "platform"

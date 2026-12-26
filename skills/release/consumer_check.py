@@ -1,8 +1,8 @@
 """The release skill's consumer check and its "Consumer changes" notes section
 (harmonic-forge#1925).
 
-Consumers read forge live: rules and skills are symlinks into the forge
-checkout, and hooks and tools run from it. So a forge release reaches every
+Consumers read forge live: rules and skills are links into the forge
+checkout (a rule with `paths:` is a copy that a sync refreshes), and hooks and tools run from it. So a forge release reaches every
 onboarded repo in `projects.toml` at once, and the release close confirms that
 each one still verifies against it.
 

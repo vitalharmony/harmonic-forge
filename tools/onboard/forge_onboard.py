@@ -578,6 +578,11 @@ def check_directives(project: Project) -> Check:
             return Check("directives", FAIL,
                          "platform repo, dangling agent link(s): " + ", ".join(sorted(strays)))
         return Check("directives", SKIP, "platform repo — it is the source")
+    rules = project.checkout / ".claude" / "rules"
+    dangling = [p.name for p in rules.iterdir()
+                if p.is_symlink() and not p.resolve().exists()] if rules.is_dir() else []
+    if dangling:
+        return Check("directives", FAIL, "dangling: " + ", ".join(sorted(dangling)))
     captured = io.StringIO()
     try:
         with contextlib.redirect_stderr(captured):

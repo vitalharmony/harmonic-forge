@@ -236,8 +236,8 @@ def has_paths(source: Path) -> bool:
 
 
 def _is_copied(source: Path, project_root: Path) -> bool:
-    """A rule with `paths:` is a copy, except in the checkout that holds it."""
-    return has_paths(source) and not source.resolve().is_relative_to(project_root.resolve())
+    """A rule with `paths:` is a copy, except in a forge checkout, whichever checkout's script runs."""
+    return has_paths(source) and not (project_root / "sync_rules.py").is_file()
 
 
 def rendered_copy(source: Path) -> str:
@@ -283,8 +283,11 @@ def _link_rules(project_root: Path) -> bool:
         # Renamed into place, so a session never reads half a file. The name does
         # not end in .md, so no rule reader picks up one a crash left behind.
         partial = target_dir / f".{filename}.{os.getpid()}.tmp"
-        partial.write_text(wanted, encoding="utf-8")
-        partial.replace(target)
+        try:
+            partial.write_text(wanted, encoding="utf-8")
+            partial.replace(target)
+        finally:
+            partial.unlink(missing_ok=True)  # a failed write leaves nothing behind
         print(f"[COPY] {target} <- {source}")
     return _link_dir(RULES_DIR, target_dir, linked, "rule") and ok
 
