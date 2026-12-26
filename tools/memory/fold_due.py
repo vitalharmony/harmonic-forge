@@ -21,7 +21,7 @@ A missing or unreadable marker means "owed: no marker". It prints one line,
 otherwise. The check always exits 0: a check that tells Lane 1 about owed work must
 never break the hook that runs it. `--record` exits 1 and writes nothing when
 a measurement fails, or when a promoted rule failed again and no open issue is
-named for its most common kind of failure (`fold_enforcement.py`,
+named for its most common kind that no hook caught (`fold_enforcement.py`,
 harmonic-forge#2171).
 """
 from __future__ import annotations
@@ -233,7 +233,9 @@ def log_replaced(lines: list[str], marker: dict) -> bool:
 
 def failure_events(lines: list[str], offset: int) -> dict[str, dict[tuple, set]]:
     """Per `rule_ref`, its events from `offset` on, each with the `(tool, class)`
-    kinds its records carry.
+    kinds its records carry. A record a hook caught adds its event but no kind
+    (harmonic-forge#2198): the gate for that kind exists and worked. The event
+    still counts toward a fold being owed.
 
     A split event (one slip per record, harmonic-forge#1288) writes several
     records sharing an explicit `--event` within one session: it counts once.
@@ -250,7 +252,9 @@ def failure_events(lines: list[str], offset: int) -> dict[str, dict[tuple, set]]
             session, event = data.get("session"), data.get("event")
             unit = ("event", str(session), str(event)) if session and event else ("line", line_no)
             kind = tuple(v.strip() if isinstance(v, str) else "" for v in (data.get("tool"), data.get("class")))
-            events.setdefault(ref.strip(), {}).setdefault(unit, set()).add(kind)
+            kinds = events.setdefault(ref.strip(), {}).setdefault(unit, set())
+            if data.get("caught_by") != "hook":
+                kinds.add(kind)
     return events
 
 
@@ -308,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--record", action="store_true",
                         help="Record the post-fold snapshot; run at the end of a fold.")
     parser.add_argument("--enforcement", metavar="TOOL/CLASS=KEY",
-                        help="With --record: the open issue for the kind of failure --record asked about, "
+                        help="With --record: the open issue for the kind no hook caught that --record asked about, "
                              "such as bash-string/shell=F1234.")
     parser.add_argument("--marker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)

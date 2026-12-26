@@ -150,12 +150,13 @@ service that already provides the behavior, each with its verdict}
 Then one of two labeled forms, each label on a line of its own
 (harmonic-forge#1693; `l1_post.py` refuses a field with neither, or both):
 Candidate: {<name> — <adopt | adopt-and-extend | reject> — <why>, one line per candidate}
-Search: {what was searched: package registries, OSS products in the category, hosted services}
+Search: {the public GitHub repository queries run on the web, plus package registries, OSS products and hosted services}
 — or —
 Not a build: {why: a fix or edit inside an existing owner; no new component,
 service, library-shaped module or UI system}
 Consumers and Equivalents asks whether our own code already does this; this
-field asks whether anyone else's does. Search the package registries (PyPI,
+field asks whether anyone else's does. Search public GitHub repositories
+(WebSearch limited to `github.com`, never `gh search`), the package registries (PyPI,
 npm, pub.dev, crates.io as the stack calls for), the OSS products in the
 category and the hosted services before designing a build. An `adopt`
 candidate passed over is a pitch-inspection finding, and a build-vs-adopt

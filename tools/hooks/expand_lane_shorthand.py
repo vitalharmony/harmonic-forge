@@ -1234,6 +1234,10 @@ _RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
 #: a go-ahead never draws a refusal; reforge pass 2 #1: a malformed uppercase
 #: line never ends in silence).
 _RESUME_ANY_RE = re.compile(rf"^[\s{_ZERO_WIDTH}]*RESUME\b")
+#: Ends every accepted receipt (harmonic-forge#2195): R-0419 and R-0432, restated
+#: where the operator used to type it. A refusal never carries it.
+_RESUME_REMINDER = ("Precheck everything, always. Try-fail is not acceptable. "
+                    "Log every protocol failure when it happens.")
 
 
 def _resume_projects() -> dict:
@@ -1284,9 +1288,11 @@ def _authorize_resume(prompt, lane, dry_run=False):
     if not lane:
         # The letter picks the note in every lane (harmonic-forge#1949 reforge pass 1 #3).
         mine = f" for {project.name}" if project else ""
-        return f"RESUME: resume note no-lane (the latest no-lane note{mine}); no belt."
+        return (f"RESUME: resume note no-lane (the latest no-lane note{mine}); no belt. "
+                f"{_RESUME_REMINDER}")
     note = f"{project.name if project else 'this checkout'} Lane {lane}"
-    return f"RESUME: resume note {note}; belt: run belt-and-suspenders per its skill."
+    return (f"RESUME: resume note {note}; belt: run belt-and-suspenders per its skill. "
+            f"{_RESUME_REMINDER}")
 
 
 def authorize_scan(prompt: str, session_id: str | None, now=None, dry_run: bool = False):

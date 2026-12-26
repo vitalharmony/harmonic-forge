@@ -253,8 +253,9 @@ store.
 ## `RESUME` — the operator restarts a session after `/clear`
 
 <!-- R-0472 -->
-The hook writes nothing. Its receipt names the resume note and carries no
-belt command, and this section is the only copy of the steps, run in order:
+The hook writes nothing. Its receipt names the resume note, carries no belt
+command and ends with a reminder of R-0419 and R-0432, which it does not
+change. This section is the only copy of the steps, run in order:
 
 1. Read `~/Harmonic_Projects/operator-memory/MEMORY.md` and the latest resume
    note for this lane and repo (with no LANE, the latest no-lane note for the
