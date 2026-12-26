@@ -172,6 +172,8 @@ class Refused(Case):
     def test_a_need_that_is_a_registered_repo(self):
         projects = tomllib.loads((P.FORGE_ROOT / "projects.toml").read_text(encoding="utf-8"))["project"]
         for project in projects:
+            if "repo" not in project:  # a project whose repo does not exist yet
+                continue
             own = project["repo"].rpartition("/")[2]
             for value in (project["name"], project["repo"], own, own.upper(), f"{own} "):
                 with self.subTest(value=value):
