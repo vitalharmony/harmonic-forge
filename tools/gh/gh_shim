@@ -318,6 +318,40 @@ def _exec_real_gh(real_gh: str, argv: list[str]) -> None:
     os.execv(real_gh, [real_gh, *argv])
 
 
+#: harmonic-forge#2165: a call is refused when a budget it spends has fewer calls
+#: left than this. A belt or timer sets `GH_SHIM_BACKGROUND=1` and stops first, at
+#: `gh_scan_patterns.BACKGROUND_FLOOR`.
+INTERACTIVE_FLOOR = 200
+
+
+def _reset_time(reset_epoch: float) -> str:
+    moment = datetime.fromtimestamp(reset_epoch, tz=timezone.utc)
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(_self_realpath())), "settings"))
+        import instance  # noqa: PLC0415
+        return instance.local_time(moment)
+    except Exception:  # noqa: BLE001 -- a time that cannot be formatted must not lift the floor
+        return moment.strftime("%H:%M UTC")
+
+
+def _under_floor(patterns, argv: list[str]) -> str | None:
+    """Why this call may not run now, or None. It checks only the budgets the
+    call spends. A budget nobody can read is unknown, and the call goes ahead."""
+    if argv[:1] in (["auth"], ["--version"]) or patterns.is_budget_read(argv):
+        return None
+    background = os.environ.get("GH_SHIM_BACKGROUND") == "1"
+    floor = patterns.BACKGROUND_FLOOR if background else INTERACTIVE_FLOOR
+    spent = patterns.budgets_spent(argv)
+    for resource, name, read in (("core", "REST", patterns.budget),
+                                 ("graphql", "GraphQL", patterns.graphql_budget)):
+        left = read() if resource in spent else None
+        if left is not None and left[0] < floor:
+            return (f"{name} budget low: {left[0]} calls left, under the {floor} kept for "
+                    f"{'interactive work' if background else 'the rest of the hour'}; "
+                    f"resets {_reset_time(left[1])}")
+    return None
+
+
 def main() -> None:
     argv = sys.argv[1:]
     # harmonic-forge#1521: first, so the slot-token step, the close/merge gate, the budget
@@ -386,28 +420,13 @@ def main() -> None:
             )
             sys.exit(3)
 
-        is_internal_budget_probe = (
-            len(argv) >= 2 and argv[0] == "api" and argv[1] == "repos/vitalharmony/harmonic-forge"
-            and "-i" in argv
-        )
-        is_auth_or_version = bool(argv) and (argv[0] == "auth" or argv[0] == "--version")
-
-        if not is_auth_or_version and not is_internal_budget_probe:
-            result = gh_scan_patterns.budget()
-            if result is not None:
-                remaining, reset_epoch = result
-                if remaining < 1000:
-                    if gh_scan_patterns.consume_override():  # harmonic-forge#1939
-                        _exec_real_gh(real_gh, argv)
-                        return  # pragma: no cover -- execv never returns for real
-                    reset_str = datetime.fromtimestamp(reset_epoch, tz=timezone.utc).strftime("%H:%M")
-                    print(
-                        f"gh-shim: refused, REST core budget low: {remaining} remaining, "
-                        f"resets {reset_str} UTC",
-                        file=sys.stderr,
-                    )
-                    sys.exit(3)
-                # result is None: fail open, budget genuinely unknowable.
+        low = _under_floor(gh_scan_patterns, argv)
+        if low is not None:
+            if gh_scan_patterns.consume_override():  # harmonic-forge#1939
+                _exec_real_gh(real_gh, argv)
+                return  # pragma: no cover -- execv never returns for real
+            print(f"gh-shim: refused, {low}", file=sys.stderr)
+            sys.exit(3)
     except SystemExit:
         raise
     except Exception as exc:  # pragma: no cover - fail-open is the point

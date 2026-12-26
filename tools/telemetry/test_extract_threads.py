@@ -257,6 +257,34 @@ class RestGetTests(unittest.TestCase):
         with self.assertRaises(xt.GraphQLRefused):
             xt.rest_get("graphql")
 
+    def test_a_background_run_stops_under_the_floor(self):
+        """harmonic-forge#2165: before `gh` runs, and only for a marked caller."""
+        ok = SimpleNamespace(returncode=0, stdout="HTTP/2.0 200 OK\r\n\r\n[7]", stderr="")
+        for left, marker, runs in ((999, "1", False), (1000, "1", True), (999, "", True), (None, "1", True)):
+            figure = left if left is None else {"remaining": left, "reset": time.time() + 600}
+            with self.subTest(left=left, marker=marker), mock.patch.dict(os.environ, {"GH_SHIM_BACKGROUND": marker}), \
+                    mock.patch.object(xt.gh_budget, "read", return_value={"core": figure, "graphql": None}) as read, \
+                    mock.patch.object(xt.gh_budget, "note"), \
+                    mock.patch.object(xt.subprocess, "run", return_value=ok) as run:
+                if runs:
+                    self.assertEqual(xt.rest_get("r"), [[7]])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "REST budget low: 999 calls left, under the 1000"):
+                        xt.rest_get("r")
+                self.assertEqual(run.called, runs)
+                read.assert_called_with("slot")
+
+    def test_a_background_run_stops_between_pages(self):
+        page = 'HTTP/2.0 200 OK\r\nLink: <https://api.github.com/r?page=2>; rel="next"\r\n\r\n[1]'
+        run = mock.Mock(side_effect=[SimpleNamespace(returncode=0, stdout=page, stderr="")])  # one page: a second call fails
+        figures = [{"core": {"remaining": left, "reset": time.time() + 600}} for left in (1000, 999)]
+        with mock.patch.dict(os.environ, {"GH_SHIM_BACKGROUND": "1"}), mock.patch.object(xt.gh_budget, "note"), \
+                mock.patch.object(xt.gh_budget, "read", side_effect=figures), \
+                mock.patch.object(xt.subprocess, "run", run), self.assertRaises(RuntimeError) as stopped:
+            xt.rest_get("r")
+        run.assert_called_once()
+        self.assertLess(len(str(stopped.exception)), 200)  # what a run's summary keeps
+
     def test_etag_304_serves_cache_and_follows_next_link(self):
         ok1 = 'HTTP/2.0 200 OK\r\nEtag: "a"\r\nLink: <https://api.github.com/r?page=2>; rel="next"\r\n\r\n[1]'
         ok2 = 'HTTP/2.0 200 OK\r\nEtag: "b"\r\n\r\n[2]'

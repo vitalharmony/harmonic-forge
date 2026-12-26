@@ -52,4 +52,6 @@ globs = [
     "tools/hooks/memory_fold_notice.py",
     # lane hook overlay
     "tools/lane/lane_hooks.operator.json",
+    # operator piece manifest
+    "tools/registry/pieces.operator.toml",
 ]
