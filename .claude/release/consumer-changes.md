@@ -1,5 +1,3 @@
-From here until {{step:Verify installed}} is done,
-merge nothing else to forge `main`, or the live checkout ends up past the tag.
 The log's command reads no boundary from `mise.toml`.
 Print a **Consumer changes** section for the notes from the same log, with
 `python3 skills/release/consumer_check.py notes --log <scratch path>`, run in

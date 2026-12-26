@@ -1,8 +1,8 @@
 """harmonic-forge#1768: the forge release skill states its steps in order.
 
 The text under test is the shared template joined with forge's profile
-(harmonic-forge#2172), for release 0.5. The needles below keep `0.y` and `0.<y+1>`;
-`_flat` turns them into 0.5 and 0.6.
+(harmonic-forge#2172), for a release named `0.y`: a version written into the template
+cannot pass for a filled-in one.
 
 Every ordering assertion is by numbered-step index, never by the first
 occurrence of a word: several steps mention the tag.
@@ -23,14 +23,19 @@ import sys
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "skills" / "release" / "SKILL.md"
 MANIFEST = ROOT / ".claude" / "platform-skills.toml"
 sys.path.insert(0, str(SKILL.parent))
 import release_profile  # noqa: E402
+from test_release_profile import OTHER  # noqa: E402
 
-TEXT = release_profile.join(ROOT, "0.5")
+with mock.patch.multiple(release_profile, VERSION=re.compile("0.y"), next_version=lambda _: "0.<y+1>"):
+    TEXT = release_profile.join(ROOT, "0.y")
+    with mock.patch.object(release_profile, "load", return_value=OTHER):
+        OTHER_TEXT = release_profile.join(ROOT, "0.y")
 
 STEP_HEAD = re.compile(r"^\s*(\d+)\.\s+\*\*(.+?)\*\*", re.M)
 
@@ -67,7 +72,8 @@ REQUIRED = {
     "Clean and current": ["git switch main", "git fetch origin",
                           "git merge --ff-only origin/main", "HEAD == origin/main",
                           "then require `HEAD == origin/main` and `git status --short` "
-                          "empty. Stop otherwise."],
+                          "empty. Stop otherwise. From here until the Next milestone step begins, merge "
+                          "nothing else to the `main` of `vitalharmony/harmonic-forge`:"],
     "Milestone empty, read by number": [MILESTONE_READ,
                                         "require `open_issues == 0`. If issues remain open, stop "
                                         "and ask the operator. Move only issues the operator "
@@ -98,7 +104,8 @@ REQUIRED = {
                "Every edit, the gate, the commit and the push run in that worktree.",
                "The live checkout stays on `main` throughout"],
     "Notes source": [LOG + "--boundary version-minor:. --all --out <scratch path>",
-                     "With no reachable tag it raises rather than printing a shorter view.",
+                     "The first line of its output must name the prior release; if it names anything "
+                     "else, or the command fails, stop and ask the operator.",
                      "Read the milestone again and keep its `closed_issues` as the closed "
                      "count. Then, under the operator's `SCAN F milestone=<n>:closed` line, "
                      f"run exactly one scan: `{CLOSED_SCAN}`",
@@ -110,8 +117,7 @@ REQUIRED = {
                      "saved up to 15 minutes earlier. "
                      "Reconcile the issues with the log. If there is a gap, stop and ask the "
                      "operator about each one."],
-    "Consumer changes": ["From here until the Verify installed step is done, merge nothing else to "
-                         "forge `main`,", "Consumer changes", CONSUMER_NOTES, "Unlinked entries",
+    "Consumer changes": ["Consumer changes", CONSUMER_NOTES, "Unlinked entries",
                          "run in the background with its output to a file"],
     "Draft": ["release-notes/v0.y.0.md",
               "one issue count for each `state_reason` in the snapshot from the Notes source step (`completed`, "
@@ -151,7 +157,8 @@ REQUIRED = {
                    "ask the operator to read what changed, and commit "
                    "them as in the Commit step. Only then, in the release worktree, "
                    "`git merge <notes sha>`, and start again at the Gate step. "
-                   "An added step that runs again this way first checks whether its work is already done. "
+                   "Every added step from there on runs again too, whatever the record says; only a step "
+                   "whose own file says that it happens once may find it done. "
                    "Then re-read the milestone. If `closed_issues` is no longer the closed "
                    "count, stop and ask the operator which issue it was, correct the notes, "
                    "the counts and the ROADMAP line, stop and ask the operator to read what "
@@ -297,7 +304,7 @@ GH_API_METHODS = {
 GH_ALLOWED = [
     GH_API,
     re.compile(r"gh issue edit <N> --repo vitalharmony/harmonic-forge --milestone "),
-    re.compile(r"gh pr create --repo vitalharmony/harmonic-forge --base main --head release/0\.5\.0 "),
+    re.compile(r"gh pr create --repo vitalharmony/harmonic-forge --base main --head release/0\.y\.0 "),
     re.compile(r"gh pr checks <pr> --repo vitalharmony/harmonic-forge --watch --interval 30`"),
     re.compile(r"gh pr merge <pr> --repo vitalharmony/harmonic-forge --squash "
                r"--match-head-commit <40-hex sha>`"),
@@ -311,8 +318,41 @@ GH_ALLOWED = [
 # (harmonic-forge#2138). Options before the verb count too: `git -C <path> switch`.
 GIT_MOVES = re.compile(r"\bgit(?:\s+(?:-[cC]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+"
                        r"(?:push|tag|switch|checkout|reset)\b[^`]*")
-GIT_MOVES_ALLOWED = ["git switch main", "git push -u origin release/0.5.0",
-                     'git tag -a v0.5.0 <merge sha> -m "v0.5.0"', "git push origin v0.5.0"]
+GIT_MOVES_ALLOWED = ["git switch main", "git push -u origin release/0.y.0",
+                     'git tag -a v0.y.0 <merge sha> -m "v0.y.0"', "git push origin v0.y.0"]
+#: The same for a repo with a branch workspace.
+OTHER_GIT_MOVES = ["git switch main", "git switch -c release/0.y.0", "git switch main",
+                   "git switch release/0.y.0", *GIT_MOVES_ALLOWED[1:], "git switch main"]
+# The sentences that only a branch workspace, a full gate or several repos print.
+OTHER_REQUIRED = [
+    "**Branch:** before any edit, `git switch -c release/0.y.0`. Edits on `main` are blocked",
+    "Commit, as in the Commit step, any correction that an earlier start of this remedy left uncommitted; the "
+    "operator still reads it below. Then `git switch main`, `git merge --ff-only origin/main`, keep `git rev-parse "
+    "main` as `<notes sha>`, rerun the log from the Notes source step, then `git switch release/0.y.0`.",
+    "**Back to main:** `git switch main`, `git fetch origin`, `git merge --ff-only origin/main`, and confirm "
+    "`git status --short` is empty. Then `git branch -d release/0.y.0`.",
+    "Edit nothing in the branch while it runs. Run `mise run verify`.",
+    "`git add notes/v0.y.0.md README.md docs/ROADMAP.md docs/PLAN.md`",
+    "Do the same for `acme/infra`: each has its own `<n>` and closed count, and every milestone read, count and "
+    "move in this file covers it too.",
+    "- `SCAN Z milestone=<n>:closed: <reason>`, and the same line for `acme/infra`, each with its own prefix letter "
+    "and milestone number",
+    "run exactly one scan for each repo, each under its own line and with its own letter:",
+    "Create, re-read and close the milestone in `acme/infra` the same way, before the publish; the proofs below "
+    "cover their rows too.",
+]
+# The step references that no pinned sentence above holds: each names the right step.
+STEP_REFS = [
+    "The exceptions are the Notes source step (",
+    "if the read in the Next milestone step finds no",
+    "read each gap issue from the Notes source step",
+    "before the Next milestone step creates the milestone",
+    "the one the Clean and current step cleaned",
+    "ROADMAP section already landed in the README and ROADMAP step",
+    "with the command from the Milestone empty step,",
+    "the publish in the Next milestone step is separate",
+    "items in the snapshot from the Refinement pass step",
+]
 # The commands that scan, merge or close: how often each may appear in the whole file.
 ONLY = {"bounded_scan": 3, "gh pr merge": 1, "state=closed": 1}
 
@@ -333,7 +373,7 @@ def _api_method(call: str) -> str:
 
 
 def _flat(text: str) -> str:
-    return re.sub(r"\s+", " ", text).replace("0.<y+1>", "0.6").replace("0.y", "0.5")
+    return re.sub(r"\s+", " ", text)
 
 
 def _steps() -> list[tuple[str, str]]:
@@ -408,13 +448,31 @@ class ReleaseSkillText(unittest.TestCase):
     def test_the_live_checkout_never_leaves_main(self):
         """harmonic-forge#2138 AC2: only step 1 switches, and only to main. The whole file
         holds exactly four push, tag, switch, checkout or reset commands."""
+        for text, allowed in ((TEXT, GIT_MOVES_ALLOWED), (OTHER_TEXT, OTHER_GIT_MOVES)):
+            self.assertEqual([m.group(0) for m in GIT_MOVES.finditer(_flat(text))], allowed)
+
+    def test_the_other_variants_keep_their_sentences(self):
+        """harmonic-forge#2172: forge prints none of these."""
+        for needle in OTHER_REQUIRED:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, _flat(OTHER_TEXT))
+
+    def test_every_step_reference_names_the_right_step(self):
+        """The join checks that a title exists; this pins which one. An unlisted reference fails."""
         text = _flat(TEXT)
-        self.assertEqual([m.group(0) for m in GIT_MOVES.finditer(text)], GIT_MOVES_ALLOWED)
+        for needle in STEP_REFS:
+            self.assertIn(needle, text)
+        pinned = [_flat(n) for n in (*STEP_REFS, *sum(REQUIRED.values(), []))]
+        held = {i for needle in pinned for m in re.finditer(re.escape(needle), text) for i in range(*m.span())}
+        heads = "|".join({re.split("[,(:.`]", head)[0].strip() for head, _ in self.steps})
+        loose = [text[max(0, m.start() - 50):m.end()] for m in re.finditer(rf"\bthe (?:{heads}) step\b", text)
+                 if not held.issuperset(range(*m.span()))]
+        self.assertEqual(loose, [], "a step reference no pin holds")
 
     def test_no_scan_merge_or_close_is_added_anywhere(self):
         """Over the whole file, not only the numbered steps (harmonic-forge#2138)."""
-        text = _flat(TEXT)
-        self.assertEqual({command: text.count(command) for command in ONLY}, ONLY)
+        for text, only in ((TEXT, ONLY), (OTHER_TEXT, {**ONLY, "bounded_scan": 2})):
+            self.assertEqual({command: _flat(text).count(command) for command in only}, only)
 
     def test_notes_never_read_the_mise_boundary(self):
         """Notes call version-minor directly, never via mise.toml (preclose F1768 P3)."""
@@ -425,7 +483,7 @@ class ReleaseSkillText(unittest.TestCase):
     def test_milestone_is_re_read_just_before_the_close(self):
         """Emptiness is re-checked right before the PATCH, not only at step 2 (preclose F1768 P5)."""
         _, body = self._step("Next milestone, then close")
-        create = body.index("milestones -f title=0.6")
+        create = body.index("milestones -f title=0.<y+1>")
         reread = body.index(_flat(MILESTONE_READ))
         close = body.index(MILESTONE_CLOSE)
         self.assertLess(create, reread)
@@ -451,7 +509,7 @@ class ReleaseSkillText(unittest.TestCase):
         commit, _ = self._step("Commit")
         self.assertLess(roadmap, commit)
         for head, body in self.steps[commit + 1:]:
-            self.assertNotRegex(body, r"(?i)add[^.]*`## 0\.<y\+1>`", head)
+            self.assertNotRegex(_flat(body), r"(?i)add[^.]*`## 0\.<y\+1>`", head)
 
     def test_steps_run_in_order(self):
         idx = {p: self._step(p)[0] for p in ("Milestone empty, read by number", "Branch",

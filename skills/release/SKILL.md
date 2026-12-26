@@ -65,7 +65,9 @@ a `SCAN` line typed in another session.
 
 1. **Clean and current:** `git switch main`, `git fetch origin`,
    `git merge --ff-only origin/main`; then require `HEAD == origin/main` and
-   `git status --short` empty. Stop otherwise.
+   `git status --short` empty. Stop otherwise. From here until {{step:Next milestone}}
+   begins, merge nothing else to the `main` of `{{repo}}`: it would leave the branch,
+   the notes and the count out of date.
 1. **Milestone empty, read by number:**
    `gh api repos/{{repo}}/milestones/<n> --jq '{title,open_issues,closed_issues}'`;
    require `open_issues == 0`.{{variant:each_milestone}} If issues remain open, stop and ask the
@@ -100,9 +102,10 @@ a `SCAN` line typed in another session.
 1. **Branch:** {{variant:branch}}
 1. **Notes source, strictly before the tag:** run the command directly,
    `{{notes_source}}`,
-   the view since the prior release's tag. With no reachable tag it raises rather
-   than printing a shorter view. `--all` matters: the default caps at 40
-   entries, and a capped source reads identically to a complete one.
+   the view since the prior release's tag. The first line of its output must name the
+   prior release; if it names anything else, or the command fails, stop and ask the
+   operator. `--all` matters: the default caps at 40 entries, and a capped source
+   reads identically to a complete one.
    Read the milestone again and keep its `closed_issues` as the closed count.
    Then, under the operator's `SCAN {{prefix}} milestone=<n>:closed` line, run exactly one
    scan{{variant:each_scan}}:
@@ -153,8 +156,9 @@ a `SCAN` line typed in another session.
    Read each new issue by number, correct the notes, the counts and the
    ROADMAP line, stop and ask the operator to read what changed, and commit them as
    in {{step:Commit}}. Only then, in the {{workplace}},
-   `git merge <notes sha>`, and start again at {{step:Gate}}. An added step
-   that runs again this way first checks whether its work is already done.
+   `git merge <notes sha>`, and start again at {{step:Gate}}. Every added
+   step from there on runs again too, whatever the record says; only a step whose own
+   file says that it happens once may find it done.
    Then re-read the milestone. If `closed_issues` is no longer the closed count,
    stop and ask the operator which issue it was, correct the notes, the counts and
    the ROADMAP line, stop and ask the operator to read what changed, commit them, keep the new count, and run the gate again.

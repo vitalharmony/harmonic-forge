@@ -31,8 +31,6 @@ VERSION = re.compile(r"(?:0\.[1-9]|[1-9]\d*\.\d)")
 STEP = re.compile(r"^1\. \*\*(.+?)\*\*", re.M)
 POINT = re.compile(r"^<!-- at: ([\w-]+) -->\n", re.M)
 FIELD = re.compile(r"\{\{(.*?)\}\}")
-#: A heading, or a line that opens with bold text, in an added step's file.
-HEADING = re.compile(r"^\s*(?:#+\s+(.+?)\s*#*\s*$|(?:(?:\d+[.)]|[-*+])\s+)?(?:\*\*|__)(.+?)(?:\*\*|__))", re.M)
 TYPES = {"object": dict, "array": list, "string": str}
 
 #: One fixed text per value, for each place where a fact changes whole sentences.
@@ -50,7 +48,9 @@ VARIANTS: dict[str, dict[str, str]] = {
     "remedy_log": {
         "worktree": """Fast-forward the live checkout, keep its `git rev-parse main` as
    `<notes sha>`, and rerun the log from {{step:Notes source}} there.""",
-        "branch": """With nothing uncommitted, `git switch main`, `git merge --ff-only origin/main`,
+        "branch": """Commit, as in {{step:Commit}}, any correction that an earlier start of
+   this remedy left uncommitted; the operator still reads it below. Then
+   `git switch main`, `git merge --ff-only origin/main`,
    keep `git rev-parse main` as `<notes sha>`, rerun the log from {{step:Notes source}},
    then `git switch release/{{version}}.0`.""",
     },
@@ -104,7 +104,7 @@ def _schema_error(value: object, spec: dict, at: str = "profile") -> str | None:
     """The first mismatch, for the JSON Schema words the schema file uses."""
     kind = spec.get("type")
     if kind and not isinstance(value, TYPES[kind]):
-        return f"{at} must be a JSON {kind}"
+        return f"{at} must be a JSON {kind}, with no key given twice"
     if "enum" in spec and value not in spec["enum"]:
         return f"{at} must be one of {', '.join(spec['enum'])}"
     if "pattern" in spec and not re.search(spec["pattern"], value):
@@ -133,7 +133,9 @@ def _schema_error(value: object, spec: dict, at: str = "profile") -> str | None:
 def load(root: Path) -> dict:
     path = root / PROFILE
     try:
-        profile = json.loads(path.read_text(encoding="utf-8"))
+        # A key given twice makes its object None, so the schema refuses it.
+        profile = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=lambda pairs: (
+            dict(pairs) if len(dict(pairs)) == len(pairs) else None))
     except FileNotFoundError:
         raise ProfileError(f"no release profile at {path}") from None
     except (OSError, ValueError) as exc:
@@ -184,7 +186,7 @@ def facts(profile: dict, version: str) -> dict[str, str]:
     return out | {f"variant:{name}": VARIANTS[name][value] for name, value in chosen.items()}
 
 
-def _added(profile: dict, root: Path, shared: set[str]) -> dict[str, list[str]]:
+def _added(profile: dict, root: Path, taken: set[str]) -> dict[str, list[str]]:
     """The profile's own steps, as step blocks by insertion point."""
     blocks: dict[str, list[str]] = {}
     for step in profile.get("steps", []):
@@ -195,14 +197,13 @@ def _added(profile: dict, root: Path, shared: set[str]) -> dict[str, list[str]]:
             body = path.read_text(encoding="utf-8").strip()
         except (OSError, ValueError) as exc:
             raise ProfileError(f"cannot read step file {step['file']}: {exc}") from None
-        inside = [head or bold for head, bold in HEADING.findall(body)]
-        for title in (step["title"], *inside):
-            if key(title) in shared:
-                raise ProfileError(f"step {step['title']!r} uses the shared step title {title!r}")
-        if STEP.search(body) or POINT.search(body):
-            raise ProfileError(f"step file {step['file']} holds a step or point marker of its own")
+        if not body or "<!--" in body:
+            raise ProfileError(f"step file {step['file']} is empty or holds a comment")
+        if key(step["title"]) in taken:
+            raise ProfileError(f"step {step['title']!r} uses the title of another step")
+        taken.add(key(step["title"]))
         lines = body.splitlines()
-        indented = "\n".join([lines[0], *(f"   {line}" if line else "" for line in lines[1:])]) if lines else ""
+        indented = "\n".join([lines[0], *(f"   {line}" if line else "" for line in lines[1:])])
         blocks.setdefault(step["at"], []).append(f"1. **{step['title']}:** {indented}\n")
     return blocks
 
@@ -212,8 +213,8 @@ def _fill(text: str, values: dict[str, str], titles: list[str]) -> str:
         name = match.group(1)
         if name.startswith("step:"):
             title = name.removeprefix("step:")
-            if titles.count(key(title)) != 1:
-                raise ProfileError(f"the text refers to a step {title!r} that does not exist exactly once")
+            if key(title) not in titles:
+                raise ProfileError(f"the text refers to a step {title!r} that does not exist")
             return f"the {title} step"
         if name not in values:
             raise ProfileError(f"the text names a fact {name!r} that has no value")
@@ -244,7 +245,11 @@ def join(root: Path, version: str) -> str:
     added = _added(profile, root, shared)
     joined = POINT.sub(lambda m: "".join(added.get(m.group(1), [])), template)
     titles = [key(title) for title in STEP.findall(joined)]
-    return _number(_fill(joined, facts(profile, version), titles)).lstrip("\n")
+    text = _fill(joined, facts(profile, version), titles)
+    if "{{" in text:
+        left = text[text.index("{{"):][:60].splitlines()[0]
+        raise ProfileError(f"the text holds a '{{{{' that was not filled in: {left}")
+    return _number(text).lstrip("\n")
 
 
 def main(argv: list[str] | None = None) -> int:
