@@ -539,6 +539,17 @@ class KillCheckTests(_RepoFixture):
                 head="HEAD", checks=str(self.checks_file), timeout=300)), 0)
         self.assertEqual(kill.read_receipt("vitalharmony/harmonic-forge", 846)["status"], "pass")
 
+    def test_only_forge_gets_the_import_root(self) -> None:
+        """harmonic-forge#1598: forge is the repo this checkout's own `origin` names."""
+        (self.repo / "root_check.py").write_text(
+            "import os\nfrom f import f\n"
+            "assert os.environ.get('HARMONIC_FORGE_ROOT') != os.getcwd()\n"
+            "assert f() == 1\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "root check")
+        self.write_checks(test=["python3", "root_check.py"])
+        self.assertEqual(self.execute(), 0)
+
     def test_unrelated_head_does_not_inherit_passing_receipt(self) -> None:
         self.assertEqual(self.execute(), 0)
         (self.repo / "other.txt").write_text("unrelated\n")

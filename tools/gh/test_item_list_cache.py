@@ -293,19 +293,19 @@ class FullScanCooldown(unittest.TestCase):
         cache.fetch_full_board("1", owner="acme", run=run, ttl=0, cache_dir=self.dir, force=True)
         # force=True on the first call writes nothing; seed the marker the way a
         # cached scan would.
-        (self.dir / "vitalharmony_1_5000.json").write_text("[]")
+        (self.dir / "acme_1_5000.json").write_text("[]")
         with self.assertRaises(cache.FullScanTooSoon):
             cache.fetch_full_board("1", owner="acme", run=run, ttl=0, cache_dir=self.dir)
 
     def test_force_overrides_the_cooldown(self):
-        (self.dir / "vitalharmony_1_5000.json").write_text("[]")
+        (self.dir / "acme_1_5000.json").write_text("[]")
         run = self._run_ok()
         cache.fetch_full_board("1", owner="acme", run=run, ttl=0, cache_dir=self.dir, force=True)
 
     def test_the_refusal_names_the_cheaper_alternatives(self):
         """A guard that only says no sends the caller looking for a way around
         it. This one has to name the path it is protecting."""
-        (self.dir / "vitalharmony_1_5000.json").write_text("[]")
+        (self.dir / "acme_1_5000.json").write_text("[]")
         with self.assertRaises(cache.FullScanTooSoon) as caught:
             cache.fetch_full_board("1", owner="acme", run=self._run_ok(), ttl=0, cache_dir=self.dir)
         message = str(caught.exception)
@@ -320,8 +320,8 @@ class CurrencyCheck(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
-        self.cache_file = self.dir / "vitalharmony_1_5000.json"
-        self.stamp = self.dir / "vitalharmony_1_5000.currency.json"
+        self.cache_file = self.dir / "acme_1_5000.json"
+        self.stamp = self.dir / "acme_1_5000.currency.json"
 
     def _currency(self, updated="2026-09-05T01:02:45Z", count=905):
         return MagicMock(returncode=0, stdout=json.dumps(

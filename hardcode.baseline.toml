@@ -820,18 +820,6 @@ count = 1
 
 [[finding]]
 rule = "org"
-path = "tools/gh/item_list_cache.py"
-text = "PROJECT_OWNER = \"vitalharmony\""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/gh/kill_check.py"
-text = "if repo == \"vitalharmony/harmonic-forge\":"
-count = 1
-
-[[finding]]
-rule = "org"
 path = "tools/gh/l1_post.py"
 text = "\"vitalharmony/cymagraph-infra\": \"I\","
 count = 1
@@ -904,30 +892,6 @@ count = 1
 
 [[finding]]
 rule = "org"
-path = "tools/hooks/expand_lane_shorthand.py"
-text = "if not STRIP_MARKDOWN.sub(\"\", account).strip().lower().startswith(\"vitalharmony\"):"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"forge\": (\"vitalharmony/harmonic-forge\", \"3\"), \"f\": (\"vitalharmony/harmonic-forge\", \"3\"),"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"harmonic-forge\": (\"vitalharmony/harmonic-forge\", \"3\"),"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"hrse\": (\"vitalharmony/hrse\", \"1\"), \"h\": (\"vitalharmony/hrse\", \"1\"),"
-count = 1
-
-[[finding]]
-rule = "org"
 path = "tools/hooks/tasklist_hold.py"
 text = "raise RuntimeError(f\"{key} is on the harmonicarchitect account; its state is \""
 count = 1
@@ -972,18 +936,6 @@ count = 21
 rule = "org"
 path = "tools/routing/create_path_field.py"
 text = "parser.add_argument(\"--board\", required=True, help=\"OWNER/N, for example vitalharmony/3\")"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/routing/gates.py"
-text = "HOME_OWNER = \"vitalharmony\""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/routing/gates.py"
-text = "HRSE_REPO = \"vitalharmony/hrse\""
 count = 1
 
 [[finding]]
@@ -1134,18 +1086,6 @@ count = 1
 rule = "project-name"
 path = "tools/gh/gh_issue.py"
 text = "parser.add_argument(\"--repo\", required=True, help=\"Target repo, e.g. vitalharmony/hrse (no default — must be explicit)\")"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/item_list_cache.py"
-text = "_CACHE_DIR = Path(tempfile.gettempdir()) / \"harmonic-forge-gh-item-list-cache\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/kill_check.py"
-text = "if repo == \"vitalharmony/harmonic-forge\":"
 count = 1
 
 [[finding]]
@@ -1486,42 +1426,6 @@ count = 1
 
 [[finding]]
 rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"forge\": (\"vitalharmony/harmonic-forge\", \"3\"), \"f\": (\"vitalharmony/harmonic-forge\", \"3\"),"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"harmonic-forge\": (\"vitalharmony/harmonic-forge\", \"3\"),"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"hrse\": (\"vitalharmony/hrse\", \"1\"), \"h\": (\"vitalharmony/hrse\", \"1\"),"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "_CACHE_DIR = Path(tempfile.gettempdir()) / \"harmonic-forge-gh-item-list-cache\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "r\"^[\\w.-]+/(?P<hint>hrse|harmonic-forge|forge|h|f)-?(?P<number>\\d+)-\""
-count = 2
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "return (int(worktree.group(\"number\")), \"hrse\") if worktree else None"
-count = 1
-
-[[finding]]
-rule = "project-name"
 path = "tools/hooks/require_ci_plan.py"
 text = "f\" python3 ~/harmonic-forge/tools/lane/ci_plan.py --session {session_id} [path ...]\\n\""
 count = 1
@@ -1728,24 +1632,6 @@ count = 1
 rule = "project-name"
 path = "tools/registry/effects.toml"
 text = "\"tools/gh/fixtures/spec_structure/hrse_spec_6807970485.md\","
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/routing/gates.py"
-text = "HRSE_REPO = \"vitalharmony/hrse\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/routing/gates.py"
-text = "if repo == HRSE_REPO:"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/routing/gates.py"
-text = "return Route(1, \"hrse-product\", f\"hrse product code: {product[0]}\")"
 count = 1
 
 [[finding]]

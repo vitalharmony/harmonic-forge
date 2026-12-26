@@ -75,8 +75,7 @@ try:
 except ImportError:
     _item_list_cache = None
 
-# harmonic-forge#1598: hints, worktree names and boards come from `projects.toml`. Read once.
-# None means it could not be read: every target then resolves, and its Tier is LOOKUP_FAILED.
+# harmonic-forge#1598: from `projects.toml`. None: unreadable, so every Tier is LOOKUP_FAILED.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 try:
     import manifest_scope
@@ -104,18 +103,12 @@ ESCALATING_TIERS = frozenset({"deep"})
 # within about two minutes, long enough to absorb dozens of Edit/Write
 # calls in a normal burst.
 #
-# Known tradeoff (harmonic-forge#202's own guarantee, narrowed slightly):
-# a mid-lane re-estimation that crosses the >= 8 threshold can be silently
-# missed by the gate for up to this TTL after the board write. Accepted as
-# the cost of the burst-collapse -- fail-open already tolerates larger,
-# unbounded gaps (missing gh entirely), so a bounded ~2min window is a
-# strict improvement, not a new class of risk.
+# Known tradeoff (harmonic-forge#202): a mid-lane re-estimation that crosses the
+# threshold can be missed for up to this TTL after the board write. Fail-open already
+# tolerates larger, unbounded gaps (missing gh entirely), so ~2min is no new risk.
 #
-# harmonic-forge#219: the actual fetch/cache-file mechanics now live in
-# tools/gh/item_list_cache.py, shared with board_sync.py/board_drift_check.py/
-# l1_post.py (previously 4 independent duplicate implementations). This
-# module keeps its own cache directory/TTL constants and fail-open wrapper
-# unchanged -- only the fetch internals moved.
+# The fetch and cache-file mechanics live in tools/gh/item_list_cache.py
+# (harmonic-forge#219); this module keeps its own TTL and fail-open wrapper.
 _CACHE_DIR = Path(tempfile.gettempdir()) / "forge-gh-item-list-cache"
 _CACHE_TTL = 120
 
@@ -493,8 +486,7 @@ def resolve_tier(cwd: str, issue_number: int, repo_hint: str | None = None,
     if hinted:
         repo, (owner, number) = hinted.repo, hinted.board
     else:
-        # `mise.toml` first, so every checkout it names keeps its answer; then the home
-        # repo that `origin` names (harmonic-forge#1598), which needs no `mise.toml`.
+        # `mise.toml` first; then the home repo that `origin` names (harmonic-forge#1598).
         board, repo = resolve_project_board(cwd), resolve_repo(cwd)
         if not (board and repo):
             home = manifest_scope.home_project(_origin_repo(cwd) or "")
