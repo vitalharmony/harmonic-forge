@@ -339,7 +339,7 @@ OTHER_REQUIRED = [
 ]
 # The step references that no pinned sentence above holds: each names the right step.
 STEP_REFS = [
-    "If the release PR is merged, the Merge step and every step before it are finished.",
+    "If the release PR is merged, the Merge step and every step before it are finished: read the PR's",
     "If `main` moved before the release PR merged, the release starts again, as the Push step says.",
     "The exceptions are the Notes source step (",
     "if the read in the Next milestone step finds no",
@@ -563,7 +563,8 @@ class ReleaseSkillText(unittest.TestCase):
                        "done only when the record shows its own publish is no longer open. "
                        "Nor does a tag on `origin` finish the Tag step: it is done only when the record "
                        "says so. "
-                       "If the release PR is merged, the Merge step and every step before it are finished. "
+                       "If the release PR is merged, the Merge step and every step before it are finished: "
+                       "read the PR's head SHA and merge commit if the record lacks them. "
                        "Until then, if the record says that the release started again, only the steps it lists "
                        "since then are finished: a worktree or a PR that is there proves nothing. "
                        "If `main` moved before the release PR merged, the release starts again, as "
@@ -604,7 +605,8 @@ class ReleaseSkillText(unittest.TestCase):
         self.assertIn("Never scan issues", holds)
         self.assertIn("The exceptions are the Notes source step (`SCAN F milestone=<n>:closed`), and an "
                       "added step that names its own `SCAN` line; each is one `bounded_scan.py` call "
-                      "under its own operator line.", holds)
+                      "under its own operator line, and a release that starts again runs it again "
+                      "under the same line.", holds)
         self.assertIn("Scanning stays forbidden everywhere else in this skill.", holds)
         for head, body in self.steps:
             allowed = head.startswith(("Notes source", "Refinement pass"))

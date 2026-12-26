@@ -41,7 +41,7 @@ Nothing in this skill closes an issue: the milestone closes, issues do not. Neve
 issues: find an issue or a milestone by number or name only. The exceptions are
 {{step:Notes source}} (`SCAN {{prefix}} milestone=<n>:closed`), and an added step that
 names its own `SCAN` line; each is one `bounded_scan.py` call under its own operator
-line. Scanning stays forbidden everywhere else in this skill.
+line, and a release that starts again runs it again under the same line. Scanning stays forbidden everywhere else in this skill.
 
 ## Record and resuming
 
@@ -58,7 +58,8 @@ tag on `origin` and the milestone live, and continue at the first step not done.
 Live state wins over the record, but a closed milestone does not finish its step:
 that step is done only when the record shows its own publish is no longer open.
 Nor does a tag on `origin` finish {{step:Tag}}: it is done only when the record says so.
-If the release PR is merged, {{step:Merge}} and every step before it are finished. Until then, if the
+If the release PR is merged, {{step:Merge}} and every step before it are finished: read the PR's
+head SHA and merge commit if the record lacks them. Until then, if the
 record says that the release started again, only the steps it lists since then are
 finished: a {{workspace}} or a PR that is there proves nothing.
 If `main` moved before the release PR merged, the release starts again, as {{step:Push}}
