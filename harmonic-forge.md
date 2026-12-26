@@ -220,8 +220,9 @@ machine into the platform, and again whenever platform rules change.
    see the `agents/` note above).
 2. Symlinks whole skill directories (`harmonic-forge#169`) from
    `harmonic-forge/skills/<name>/` into the project's `.claude/skills/<name>/`
-   — but only for names in `UNIVERSAL_SKILL_DIRS` (empty by default) or passed
-   explicitly via a repeatable `--skill <name>` flag. Unlike `agents/`, nothing
+   — but only for names in the project's `.claude/platform-skills.toml`, in
+   `UNIVERSAL_SKILL_DIRS` (empty by default), or passed with the repeatable
+   `--skill <name>` flag, which does not travel with a clone. Unlike `agents/`, nothing
    in `skills/` distributes just by existing — a skill's `description` is
    surfaced in every session's skill listing and is directly invocable the
    moment it's linked, with no activation gate the way a vertical package has.
@@ -235,11 +236,14 @@ machine into the platform, and again whenever platform rules change.
 # One-time setup (from any project root)
 python3 ~/harmonic-forge/sync_rules.py --project .
 
-# Opt into a specific platform skill too
-python3 ~/harmonic-forge/sync_rules.py --project . --skill impl-worktree
+# Name the platform skills this project uses, then link them
+echo 'skills = ["verification-gate"]' > .claude/platform-skills.toml
+python3 ~/harmonic-forge/sync_rules.py --project .
 
-# Pull latest platform rules (run at session start or after platform updates)
+# Pull latest platform rules (run at session start or after platform updates),
+# then relink this project
 python3 ~/harmonic-forge/sync_rules.py --pull
+python3 ~/harmonic-forge/sync_rules.py --project .
 ```
 
 **Platform:** macOS and Linux. Symlinks work natively on both. Windows is
