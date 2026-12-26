@@ -41,7 +41,8 @@ def account_name(slot: str) -> str:
 
 
 def account(default: str) -> str:
-    """The account this process's `gh` calls spend: the slot in `GH_CONFIG_DIR`, else `default`."""
+    """The account this process's `gh` calls spend: the slot in `GH_CONFIG_DIR`, else `default`,
+    which must not be a real account's name."""
     return account_name(Path(os.environ.get("GH_CONFIG_DIR") or default).name)
 
 

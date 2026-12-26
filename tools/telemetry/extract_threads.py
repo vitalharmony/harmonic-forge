@@ -132,7 +132,7 @@ def rest_get(path: str) -> list[Any]:
         result = subprocess.run(cmd, capture_output=True, text=True)
         status, headers, body = _split_response(result.stdout)
         # Each page's own figure, so the reading after a run is the run's last page.
-        gh_budget.note(gh_budget.account(gh_scan_patterns.DEFAULT_ACCOUNT), result.stdout)
+        gh_budget.note(gh_budget.account(gh_scan_patterns.NO_SLOT), result.stdout)
         if status == 304 and entry:
             page, link = entry["page"], headers.get("link") or entry.get("link", "")
             os.utime(cached)  # still in use: keep it out of the 30-day prune

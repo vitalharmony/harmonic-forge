@@ -59,15 +59,13 @@ _BUDGET_STALE_SECONDS = 60
 _OVERRIDE_MAX_AGE_SECONDS = 10 * 60
 
 _REAL_GH_PROBE_TARGET = "repos/vitalharmony/harmonic-forge"
-#: Whose budget a call spends when `GH_CONFIG_DIR` names no slot.
-DEFAULT_ACCOUNT = "vitalharmony"
+#: The record for calls made with no slot in `GH_CONFIG_DIR`. Which login they
+#: spend is not known here, so they never share a named account's record.
+NO_SLOT = "no-slot"
 _REAL_GH_TIMEOUT_SECONDS = 7
 
 _ISSUES_SINGLE_ITEM = re.compile(r"^/?repos/[^/]+/[^/]+/(issues|pulls)/?(\?.*)?$")
 _ISSUES_COMMENTS_LIST = re.compile(r"^/?repos/[^/]+/[^/]+/issues/comments/?(\?.*)?$")
-
-_RATELIMIT_REMAINING = re.compile(r"(?im)^X-Ratelimit-Remaining:\s*(\d+)\s*$")
-_RATELIMIT_RESET = re.compile(r"(?im)^X-Ratelimit-Reset:\s*(\d+)\s*$")
 
 #: gh flags that consume the NEXT token as their value, when given as a
 #: separate token (`-X GET`, not `-XGET`/`--method=GET`). Anything not in
@@ -330,9 +328,10 @@ def _probe_env() -> dict[str, str] | None:
         return None  # harmonic-forge#1466: an unknown budget, never a keyring call
 
 
-def _probe(*args: str) -> tuple[int, float] | None:
+def _probe(resource: str, *args: str) -> tuple[int, float] | None:
     """One real `gh api -i` read: note its headers in the account's record and
-    return `(remaining, reset_epoch)`, or None when they cannot be read."""
+    return `(remaining, reset_epoch)` for `resource`, or None when they cannot
+    be read, are another budget's, or name a reset time that has passed."""
     try:
         env = _probe_env()
     except (OSError, ValueError):
@@ -348,27 +347,26 @@ def _probe(*args: str) -> tuple[int, float] | None:
     # A 403 rate-limit response still carries these headers in its `-i`
     # output, regardless of exit code -- parse stdout unconditionally.
     output = result.stdout or ""
-    remaining_match = _RATELIMIT_REMAINING.search(output)
-    reset_match = _RATELIMIT_RESET.search(output)
-    if not remaining_match or not reset_match:
+    gh_budget.note(gh_budget.account(NO_SLOT), output)
+    found, figure = gh_budget.parse(output) or ("", {})
+    if found != resource or figure["reset"] <= time.time():
         return None
-    gh_budget.note(gh_budget.account(DEFAULT_ACCOUNT), output)
-    return int(remaining_match.group(1)), float(reset_match.group(1))
+    return figure["remaining"], float(figure["reset"])
 
 
 def _fetch_budget_live() -> tuple[int, float] | None:
-    return _probe(_REAL_GH_PROBE_TARGET)
+    return _probe("core", _REAL_GH_PROBE_TARGET)
 
 
 def _fetch_graphql_live() -> tuple[int, float] | None:
     """Cost 1; its `X-Ratelimit-Resource` is `graphql` (probed live)."""
-    return _probe("graphql", "-f", "query={rateLimit{remaining resetAt}}")
+    return _probe("graphql", "graphql", "-f", "query={rateLimit{remaining resetAt}}")
 
 
 def _left(resource: str, fetch) -> tuple[int, float] | None:
     """`(remaining, reset_epoch)` from the account's record (harmonic-forge#2164),
     or from one `fetch()` when it holds no figure under `_BUDGET_STALE_SECONDS` old."""
-    account = gh_budget.account(DEFAULT_ACCOUNT)
+    account = gh_budget.account(NO_SLOT)
 
     def recorded() -> tuple[int, float] | None:
         figure = gh_budget.read(account)[resource]
@@ -401,9 +399,12 @@ def budget() -> tuple[int, float] | None:
     return _left("core", _fetch_budget_live)
 
 
-def graphql_budget() -> tuple[int, float] | None:
+def graphql_budget(fresh: bool = False) -> tuple[int, float] | None:
     """`(remaining, reset_epoch)` for the GraphQL budget (harmonic-forge#1363).
-    None when it cannot be read; callers treat that as unknown, never as zero."""
+    None when it cannot be read; callers treat that as unknown, never as zero.
+    `fresh` reads GitHub now: a before-and-after pair cannot come from the record."""
+    if fresh:
+        return _fetch_graphql_live()
     return _left("graphql", _fetch_graphql_live)
 
 

@@ -126,6 +126,7 @@ class Budget(unittest.TestCase):
         self.addCleanup(env.stop)
         for name in ("GH_CONFIG_DIR", "GH_ACCT_HOME", "LANE", "GH_TOKEN", "GITHUB_TOKEN"):
             os.environ.pop(name, None)
+        os.environ["GH_CONFIG_DIR"] = "/any/vitalharmony"
         self.calls = []
 
     def served(self, stdout, returncode=0):
@@ -181,6 +182,18 @@ class Budget(unittest.TestCase):
         with mock.patch.object(gsp.fcntl, "flock", side_effect=noted_meanwhile), self.served("unused"):
             self.assertEqual(gsp.budget()[0], 999)
         self.assertEqual(self.calls, [])
+
+    def test_a_live_answer_that_is_not_current_is_unknown(self):
+        for name, text in (("a passed reset", headers(0, reset=time.time() - 5)),
+                           ("the other budget", headers(7, "graphql"))):
+            with self.subTest(name), self.served(text):
+                self.assertIsNone(gsp._fetch_budget_live())
+
+    def test_a_fresh_graphql_reading_is_never_the_record(self):
+        gsp.gh_budget.note("vitalharmony", headers(4800, "graphql"))
+        with self.served(headers(3000, "graphql")):
+            self.assertEqual(gsp.graphql_budget()[0], 4800)
+            self.assertEqual(gsp.graphql_budget(fresh=True)[0], 3000)
 
     def test_unreadable_headers_are_unknown(self):
         with self.served("garbage", 1):

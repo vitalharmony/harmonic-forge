@@ -134,6 +134,22 @@ class Writers(Case):
             belt_mechanics.gh_as("harmonicarchitect", ["api", "repos/o/r"], counter=belt_mechanics.CallCounter())
         self.assertEqual((self.left("harmonicarchitect"), self.left()), (1234, None))
 
+    def test_a_belt_call_that_asks_for_headers_itself_is_noted(self):
+        """`watch_lane_posts._http_status` passes its own `--include`."""
+        for flag in ("--include", "-i"):
+            with self.subTest(flag), self.answer(belt_mechanics):
+                B.note(ME, headers(4000))
+                out = belt_mechanics.gh_as(ME, ["api", flag, "repos/o/r"], counter=belt_mechanics.CallCounter())
+                self.assertEqual(self.left(), 1234)
+                self.assertTrue(out.startswith("HTTP/"), "the caller asked for the headers")
+
+    def test_a_call_with_no_slot_never_writes_a_named_accounts_record(self):
+        with self.answer(gh_scan_patterns):
+            self.assertEqual(gh_scan_patterns.budget()[0], 1234)
+        self.assertIsNone(self.left())
+        B.note(ME, headers(4000))
+        self.assertEqual(gh_scan_patterns.budget()[0], 1234, "it read a named account's figure")
+
     def test_the_thread_extractor_reads_its_own_last_page(self):
         os.environ["GH_CONFIG_DIR"] = "/any/harmonicarchitect"
         with self.answer(extract_threads):
