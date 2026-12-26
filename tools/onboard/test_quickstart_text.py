@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "onboard"))
+import app_install  # noqa: E402
+
 PAGE = ROOT / "docs" / "first-ticket.md"
 NAMES = "[ -f .claude/platform-skills.toml ] || echo 'skills = [\"verification-gate\"]' > .claude/platform-skills.toml"
+SETTINGS = ("mkdir -p ~/.config/harmonic-forge",
+            "[ -f ~/.config/harmonic-forge/instance.toml ] || echo 'lane_hook_overlay = \"none\"' "
+            "> ~/.config/harmonic-forge/instance.toml")
 CLONE = "git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge"
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
@@ -36,7 +43,8 @@ class Quickstart(unittest.TestCase):
         commands = [line for line in steps.splitlines() if line and not line.startswith("#")]
         sync = "python3 ~/harmonic-forge/sync_rules.py"
         self.assertEqual(commands, [
-            CLONE, "cd /path/to/your-project", f"{sync} --project .",
+            CLONE, "cd /path/to/your-project", f"{sync} --project .", *SETTINGS,
+            "python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX",
             "python3 ~/harmonic-forge/tools/onboard/doctor.py",
             NAMES,
             f"{sync} --project .", f"{sync} --project . --verify",
@@ -82,9 +90,13 @@ class Quickstart(unittest.TestCase):
                 subprocess.run(["bash", "-ec", NAMES], cwd=tmp, check=True)
                 self.assertEqual(target.read_text(encoding="utf-8"), after)
 
-    def test_only_the_list_is_committed(self) -> None:
-        self.assertIn("commit only `.claude/platform-skills.toml`", quickstart())
-        self.assertIn("do not commit them", quickstart())
+    def test_only_the_list_and_the_installers_files_are_committed(self) -> None:
+        text = " ".join(quickstart().split())
+        self.assertIn(f"commit only `.claude/platform-skills.toml`, `{app_install.CONFIG}`, `{app_install.SLOT}` "
+                      "and each `CLAUDE.md` or `AGENTS.md` that the installer added a section to", text)
+        self.assertEqual({Path(name).name for name in app_install.ENTRYPOINTS}, {"CLAUDE.md", "AGENTS.md"})
+        self.assertIn("do not commit them", text)
+        self.assertIn("Push them to `main` before the first ticket: the lane worktrees come from `origin/main`.", text)
 
     def test_each_checkout_is_linked_on_its_own(self) -> None:
         text = " ".join(quickstart().split())
@@ -102,7 +114,7 @@ class Quickstart(unittest.TestCase):
 class FirstTicket(unittest.TestCase):
     def test_it_names_what_the_reader_still_owes(self) -> None:
         text = " ".join(PAGE.read_text(encoding="utf-8").split())
-        self.assertIn("The Quickstart does not install the launchers.", text)
+        self.assertIn("The Quickstart installs the launchers and creates the folders for Lanes 2 and 3.", text)
         self.assertIn("separately authorize the run", text)
 
     def test_every_link_leads_somewhere(self) -> None:
