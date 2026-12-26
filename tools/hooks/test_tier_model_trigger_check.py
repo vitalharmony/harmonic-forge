@@ -452,11 +452,16 @@ class ParkLineTests(unittest.TestCase):
     def test_a_lone_park_line_passes_with_no_tier_read(self):
         def never(repo, number):
             raise AssertionError("a Tier was read")
-        for prompt in ("PARK H3100", "PARK H3100: moved to 3.2", "PARK H3100\n", "PARK H3100: x\n  \n"):
+        for prompt in ("PARK H3100", "PARK h3100", "PARK H3100: moved to 3.2", "PARK H3100\n", "PARK H3100: x\n  \n"):
             for model in ("claude-sonnet-5", "claude-opus-5", None):
-                with self.subTest(prompt=prompt, model=model):
-                    out = t.run({"prompt": prompt, "cwd": "/cwd"}, env={"LANE": "1"}, lookup=never, model=model)
-                    self.assertIsNone(out)
+                for env in ({"LANE": "1"}, {"LANE": "2"}, {"LANE": "2", "LANE_ROUTE_MOD": "1"}):
+                    with self.subTest(prompt=prompt, model=model, env=env), \
+                            patch.object(t.route_floor_marker, "exists", return_value=True), \
+                            patch.object(t.route_floor_marker, "clear") as clear:
+                        out = t.run({"prompt": prompt, "cwd": "/cwd", "session_id": "s"}, env=env,
+                                    lookup=never, model=model)
+                        self.assertIsNone(out)
+                        clear.assert_not_called()
 
     def test_text_on_another_line_is_checked(self):
         for sep in ("\n", "\n\n", "\r\n", "\u2028", "\x0b"):
@@ -471,6 +476,12 @@ class ParkLineTests(unittest.TestCase):
     def test_a_line_the_grant_hook_refuses_for_its_form_is_checked(self):
         for prompt in (" PARK H3100", "park H3100", "PARK H3100 implement it", "> PARK H3100"):
             with self.subTest(prompt=prompt):
+                self.assertTrue(self._blocked(prompt))
+
+    def test_a_line_the_grant_hook_refuses_for_its_key_is_checked(self):
+        for prompt in ("PARK H03100", "PARK Z123: note H3100"):
+            with self.subTest(prompt=prompt):
+                self.assertIn("REFUSED", str(t.expand_lane_shorthand.authorize_park(prompt, "s", "1", dry_run=True)))
                 self.assertTrue(self._blocked(prompt))
 
     def test_every_other_line_is_checked(self):

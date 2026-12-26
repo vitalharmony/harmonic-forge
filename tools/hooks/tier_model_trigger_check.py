@@ -65,6 +65,7 @@ import expand_lane_shorthand  # noqa: E402
 import model_tier_gate  # noqa: E402
 import route_floor_marker  # noqa: E402
 import session_model  # noqa: E402
+import tasklist_owed  # noqa: E402
 
 _MAX_TIER_READS = 6
 # Per board read. `_MAX_TIER_READS * _READ_TIMEOUT_SECONDS` stays under the
@@ -415,11 +416,16 @@ def _may_clear(refs: list[tuple[str, int]], lookup) -> bool:
 
 
 def _only_a_park_line(prompt: str) -> bool:
-    """True when the grant hook would read this prompt as a `PARK` line and it holds
-    nothing else, before it or after it (harmonic-forge#2170). `splitlines` is how that
-    hook reads lines."""
+    """True when the grant hook would read this prompt as a `PARK` line for a key it
+    accepts, and it holds nothing else, before it or after it (harmonic-forge#2170).
+    `splitlines` is how that hook reads lines. Who sent the line is not checked: it
+    assigns no work."""
     head = expand_lane_shorthand.directive_head(prompt)
-    if head is None or not expand_lane_shorthand._PARK_RE.match(head[0]):
+    park = expand_lane_shorthand._PARK_RE.match(head[0]) if head else None
+    if park is None:
+        return False
+    key = park.group(1).upper()
+    if key[1] == "0" or not tasklist_owed.KEY_RE.match(key):
         return False
     return not any(line.strip() for line in prompt.splitlines()[1:])
 
