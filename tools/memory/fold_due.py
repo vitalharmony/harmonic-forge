@@ -61,9 +61,17 @@ def _failures_path(store: Path) -> Path:
     return store / "protocol-failures.jsonl"
 
 
-def _failure_lines(store: Path) -> list[str]:
+def _read_failure_log(store: Path) -> list[str]:
+    """The log's lines, none when there is no log. Raises when one cannot be read."""
     try:
         return _failures_path(store).read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+
+
+def _failure_lines(store: Path) -> list[str]:
+    try:
+        return _read_failure_log(store)
     except OSError:
         return []
 
@@ -250,9 +258,11 @@ def enforcement_problem(lines: list[str], marker: dict | None, given: str | None
     """Why `--record` must refuse, or None (harmonic-forge#2171)."""
     if marker is None or log_replaced(lines, marker):
         return None
+    events = failure_events(lines, marker["failures_offset"])
+    if not any(len(units) >= RECURRENCE_THRESHOLD for units in events.values()):
+        return None  # no rule failed again: the registry is not needed
     import fold_enforcement  # noqa: PLC0415 -- never on the check's path
-    kind = fold_enforcement.required(failure_events(lines, marker["failures_offset"]),
-                                     fold_enforcement.promoted_rules())
+    kind = fold_enforcement.required(events, fold_enforcement.promoted_rules())
     return fold_enforcement.problem(kind, given) if kind else None
 
 
@@ -308,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
         now = datetime.now(timezone.utc)
         if args.record:
             try:
-                lines = _failure_lines(store)
+                lines = _read_failure_log(store)  # an unreadable log records nothing
                 why = enforcement_problem(lines, read_marker(args.marker), args.enforcement)
                 if why:
                     print(f"fold_due: not recorded: {why}", file=sys.stderr)

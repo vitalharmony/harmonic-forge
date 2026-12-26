@@ -97,6 +97,12 @@ class Refuses(Base):
         fold_enforcement.promoted_rules.side_effect = OSError("boom")
         self.assertIn("boom", self.refused())
 
+    def test_an_unreadable_log(self) -> None:
+        log = self.store / "protocol-failures.jsonl"
+        log.unlink(missing_ok=True)
+        log.mkdir()  # reading it raises for every user, root included
+        self.assertIn("IsADirectoryError", self.refused())
+
 
 class Records(Base):
     def test_an_open_issue_for_the_top_kind(self) -> None:
@@ -106,6 +112,11 @@ class Records(Base):
 
     def test_a_rule_outside_the_registry(self) -> None:
         self.log(failure("R-9999"), failure("R-9999"))
+        self.records()
+
+    def test_no_rule_failed_again_with_an_unreadable_registry(self) -> None:
+        self.log(failure())
+        fold_enforcement.promoted_rules.side_effect = OSError("boom")
         self.records()
 
     def test_no_kind_qualifies(self) -> None:
