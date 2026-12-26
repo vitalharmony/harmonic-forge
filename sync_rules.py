@@ -274,7 +274,8 @@ def _link_rules(project_root: Path) -> bool:
         if written == wanted:
             print(f"[OK] {target} is a current copy.")
             continue
-        if written is None and target.exists() and not target.is_symlink():
+        # Read again: another sync may have put its copy here since the first read.
+        if target.exists() and not target.is_symlink() and _read_copy(target) is None:
             print(f"[SKIP] {target} exists as a real file this script did not write. "
                   f"Remove or back it up manually, then re-run.", file=sys.stderr)
             ok = False

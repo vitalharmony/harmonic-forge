@@ -33,8 +33,10 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import contextlib
 import errno
 import functools
+import io
 import json
 import os
 import re
@@ -576,17 +578,15 @@ def check_directives(project: Project) -> Check:
             return Check("directives", FAIL,
                          "platform repo, dangling agent link(s): " + ", ".join(sorted(strays)))
         return Check("directives", SKIP, "platform repo — it is the source")
-    rules = project.checkout / ".claude" / "rules"
-    if not rules.is_dir():
-        return Check("directives", FAIL, "no .claude/rules/")
-    links = [p for p in rules.iterdir() if p.is_symlink()]
-    if not links:
-        return Check("directives", FAIL,
-                     ".claude/rules/ has no symlinks — sync_rules.py never ran")
-    dangling = [p.name for p in links if not p.resolve().exists()]
-    if dangling:
-        return Check("directives", FAIL, "dangling: " + ", ".join(sorted(dangling)))
-    return Check("directives", OK, f"{len(links)} linked rule file(s)")
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(captured):
+            delivered = forge_onboard_skills.load_sync_rules(platform_source())._verify_rules(project.checkout)
+    except Exception as exc:  # noqa: BLE001 -- reported, never swallowed
+        return Check("directives", FAIL, f"cannot check the rules: {exc}")
+    if not delivered:
+        return Check("directives", FAIL, captured.getvalue().splitlines()[0])
+    return Check("directives", OK, "every platform rule is delivered")
 
 
 def check_entrypoint(project: Project) -> Check:

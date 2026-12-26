@@ -640,6 +640,22 @@ class RuleDeliveryTests(unittest.TestCase):
         self.assertEqual(mine.read_text(encoding="utf-8"), "---\npaths:\n---\nmine\n")
         self.assertFalse(self._verify()[0])
 
+    def test_a_copy_that_another_sync_wrote_meanwhile_is_not_foreign(self) -> None:
+        from unittest.mock import patch
+        self._sync()
+        real, first = sync_rules._read_copy, set()
+
+        def read(target: Path) -> str | None:
+            if target in first:
+                return real(target)
+            first.add(target)
+            return None  # this sync looked before the other one's copy was in place
+
+        with patch.object(sync_rules, "_read_copy", read):
+            ok, out = self._sync()
+        self.assertTrue(ok, out)
+        self.assertTrue(self._verify()[0])
+
     def test_the_checkout_that_holds_the_rules_keeps_its_links(self) -> None:
         self._platform(self.project, "---\npaths:\n  - \"*.py\"\n---\nbody\n")
         (self.rules / "r.md").symlink_to("../../rules/r.md")

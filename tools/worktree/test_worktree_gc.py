@@ -402,6 +402,19 @@ class RegenerableTests(unittest.TestCase):
             os.symlink(root, alias)
             self.assertFalse(gc.regenerable(root, "only.txt", alias))
 
+    def test_an_old_rule_copy_is_regenerable_and_a_projects_own_rule_is_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, main = Path(tmp) / "w", Path(tmp) / "m"
+            for base, text in ((root, "old"), (main, "new")):
+                (base / ".claude" / "rules").mkdir(parents=True)
+                (base / ".claude" / "rules" / "a.md").write_text(f"{text}\n\n{gc.sync_rules.COPY_TRAILER}\n")
+                (base / ".claude" / "rules" / "mine.md").write_text(text)
+                (base / "a.md").write_text(f"{text}\n\n{gc.sync_rules.COPY_TRAILER}\n")
+            for beside in (main, None):
+                self.assertTrue(gc.regenerable(root, ".claude/rules/a.md", beside))
+                self.assertFalse(gc.regenerable(root, ".claude/rules/mine.md", beside))
+                self.assertFalse(gc.regenerable(root, "a.md", beside))
+
     def test_definition(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, main = Path(tmp) / "w", Path(tmp) / "m"
