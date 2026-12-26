@@ -60,8 +60,6 @@ _OVERRIDE_MAX_AGE_SECONDS = 10 * 60
 
 _REAL_GH_PROBE_TARGET = "repos/vitalharmony/harmonic-forge"
 _GRAPHQL_PROBE_QUERY = "query={rateLimit{remaining resetAt}}"
-#: A GraphQL query that asks for nothing but the budget, in any spacing.
-_RATE_LIMIT_ONLY = re.compile(r"query=\s*(query\s*)?\{\s*rateLimit\s*\{[\w\s]*\}\s*\}\s*")
 #: harmonic-forge#2165: a caller marked `GH_SHIM_BACKGROUND=1` stops when a budget
 #: it spends has fewer calls left than this, so the last calls stay with the lanes.
 BACKGROUND_FLOOR = 1000
@@ -226,16 +224,12 @@ def budgets_spent(argv: list[str]) -> frozenset[str]:
 
 
 def is_budget_read(argv: list[str]) -> bool:
-    """`gh api rate_limit`, this module's REST probe, or a GraphQL query for the
-    budget alone: a call that only reads what is left, which no floor may refuse
-    (harmonic-forge#2165)."""
+    """`gh api rate_limit`, or one of this module's two probes exactly as `_probe`
+    runs it: a call that only reads what is left, which no floor may refuse. Any
+    other spelling is refused like the call it is (harmonic-forge#2165)."""
     _method, positional = _split_argv(argv)
-    if positional[:1] != ["api"]:
-        return False
-    endpoint = _api_endpoints(positional)[:1]
-    return (endpoint == ["rate_limit"]
-            or (endpoint == [_REAL_GH_PROBE_TARGET] and not {"-i", "--include"}.isdisjoint(argv))
-            or (endpoint == ["graphql"] and any(map(_RATE_LIMIT_ONLY.fullmatch, argv))))
+    return (positional[:1] == ["api"] and _api_endpoints(positional)[:1] == ["rate_limit"]
+            or argv in (["api", "-i", _REAL_GH_PROBE_TARGET], ["api", "-i", "graphql", "-f", _GRAPHQL_PROBE_QUERY]))
 
 
 def scan_reason(argv: list[str]) -> str | None:

@@ -2410,7 +2410,7 @@ class SweepForFlagIsUnrecognizedTests(unittest.TestCase):
 
     def test_the_belt_and_the_timers_are_background_callers(self):
         """harmonic-forge#2165: the marker is set before the belt's first `gh` call,
-        and in each timer unit whose job calls `gh`."""
+        and in every unit whose PATH puts the shim first."""
         seen = []
         with patch.dict(os.environ), \
              patch("watch_lane_posts._main", side_effect=lambda: seen.append(os.environ.get("GH_SHIM_BACKGROUND")) or 0):
@@ -2418,14 +2418,13 @@ class SweepForFlagIsUnrecognizedTests(unittest.TestCase):
             watch_lane_posts.main()
         self.assertEqual(seen, ["1"])
         tools = Path(watch_lane_posts.__file__).resolve().parents[1]
-        for unit in ("telemetry/systemd/forge-ci-history", "telemetry/systemd/forge-thread-extract",
-                     "worktree/systemd/forge-worktree-gc"):
-            text = (tools / f"{unit}.service").read_text()
-            self.assertIn("\nEnvironment=GH_SHIM_BACKGROUND=1\n", text, unit)
-            # The shim reads the marker, so it must be the first `gh`. The thread extractor
-            # reads it itself: telemetry/test_extract_threads.py.
-            if "thread-extract" not in unit:
-                self.assertIn("\nEnvironment=PATH=%h/.local/bin:", text, unit)
+        units = {path.stem: path.read_text() for path in tools.glob("*/systemd/*.service")}
+        shimmed = {name for name, text in units.items() if "\nEnvironment=PATH=%h/.local/bin:" in text}
+        self.assertLessEqual({"forge-ci-history", "forge-worktree-gc", "forge-te-runner"}, shimmed)
+        # The thread extractor runs the real `gh` and reads the marker itself:
+        # telemetry/test_extract_threads.py.
+        for name in shimmed | {"forge-thread-extract"}:
+            self.assertIn("\nEnvironment=GH_SHIM_BACKGROUND=1\n", units[name], name)
 
     def test_sweep_for_l1_is_unrecognized(self):
         with patch.object(sys, "argv", ["watch_lane_posts.py", "--sweep-for", "l1",

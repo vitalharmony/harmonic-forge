@@ -276,7 +276,7 @@ class RestGetTests(unittest.TestCase):
 
     def test_a_background_run_stops_between_pages(self):
         page = 'HTTP/2.0 200 OK\r\nLink: <https://api.github.com/r?page=2>; rel="next"\r\n\r\n[1]'
-        run = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout=page, stderr=""))
+        run = mock.Mock(side_effect=[SimpleNamespace(returncode=0, stdout=page, stderr="")])  # one page: a second call fails
         figures = [{"core": {"remaining": left, "reset": time.time() + 600}} for left in (1000, 999)]
         with mock.patch.dict(os.environ, {"GH_SHIM_BACKGROUND": "1"}), mock.patch.object(xt.gh_budget, "note"), \
                 mock.patch.object(xt.gh_budget, "read", side_effect=figures), \

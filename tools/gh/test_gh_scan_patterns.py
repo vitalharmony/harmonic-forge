@@ -3,6 +3,7 @@ lock-contention behavior, and the one-shot override.
 """
 import json
 import os
+import shlex
 import sys
 import tempfile
 import time
@@ -468,15 +469,21 @@ class BudgetsSpent(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(gsp.is_budget_read(command.split()), expected)
 
-    def test_a_query_for_the_budget_alone_is_a_budget_read(self):
-        for query, expected in (("{rateLimit{remaining resetAt}}", True), ("query { rateLimit { remaining resetAt } }", True),
-                                ("{\n  rateLimit {\n    remaining\n  }\n}\n", True),
-                                ("{rateLimit{remaining} viewer{login}}", False),
-                                ("{viewer{login} rateLimit{remaining}}", False)):
-            with self.subTest(query=query):
-                self.assertEqual(gsp.is_budget_read(["api", "graphql", "-f", f"query={query}"]), expected)
-        self.assertTrue(gsp.is_budget_read(["api", "--include", "repos/vitalharmony/harmonic-forge"]))
-        self.assertFalse(gsp.is_budget_read(["api", "--include", "repos/o/r/issues/1"]))
+    def test_only_the_two_exact_probes_and_rate_limit_are_budget_reads(self):
+        rest, graphql = ["api", "-i", "repos/vitalharmony/harmonic-forge"], ["api", "-i", "graphql", "-f"]
+        readme = (Path(gsp.__file__).parent / "README.md").read_text()
+        for command in ("gh api -i repos/vitalharmony/harmonic-forge",
+                        "gh api -i graphql -f 'query={rateLimit{remaining resetAt}}'"):
+            with self.subTest(command=command):
+                self.assertIn(f"`{command}`", readme)
+                self.assertTrue(gsp.is_budget_read(shlex.split(command)[1:]))
+        for argv in ([*rest, "-X", "PATCH", "-f", "a=b"], ["api", "-i", "-X", "DELETE", rest[-1]],
+                     ["api", "--include", "-X", "PATCH", rest[-1], "-F", "a=b"], ["api", rest[-1]],
+                     ["api", "-i", "repos/o/r/issues/1"],
+                     [*graphql, "query={rateLimit{remaining} viewer{login}}"],
+                     [*graphql, "query=mutation{a}", "-f", "query={rateLimit{remaining resetAt}}"]):
+            with self.subTest(argv=argv):
+                self.assertFalse(gsp.is_budget_read(argv))
 
     def test_both_probes_are_budget_reads(self):
         ran = []

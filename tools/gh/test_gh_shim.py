@@ -259,9 +259,7 @@ class Refusal(unittest.TestCase):
     def test_reading_the_budget_is_never_refused(self):
         for argv in (["api", "rate_limit"], ["api", "/rate_limit", "--jq", ".resources"],
                      ["api", "-i", "repos/vitalharmony/harmonic-forge"],
-                     ["api", "--include", "repos/vitalharmony/harmonic-forge"],
-                     ["api", "-i", "graphql", "-f", "query={rateLimit{remaining resetAt}}"],
-                     ["api", "graphql", "-f", "query=query { rateLimit { remaining resetAt } }"]):
+                     ["api", "-i", "graphql", "-f", "query={rateLimit{remaining resetAt}}"]):
             with self.subTest(argv=argv):
                 self.assertTrue(self._runs(argv, (0, 1.0), (0, 1.0), background=True))
 
