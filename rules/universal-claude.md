@@ -103,8 +103,9 @@ derivable from code or Git.
 - A Tooling Exception branch is pushed only with a passing check receipt at the
   pushed SHA (`.githooks/pre-push`, `tools/hooks/check_receipt.py`): from
   `mise run local-check` where the repo has it, else from `mise run check`.
-  `local-check` refuses when other code imports a changed module; run `check`
-  then. The merge still needs the PR's CI green on the exact head commit. A
+  `local-check` runs the changed files' tests, and refuses when other code
+  imports a changed module or when it cannot tell; run `check` then. The merge
+  still needs the PR's CI green on the exact head commit. A
   refused push means running that check at that SHA, never bypassing the hook
   unless the operator explicitly authorizes `--no-verify` for that specific push;
   a rebase makes a new SHA, which needs its own check. The refusal names its own

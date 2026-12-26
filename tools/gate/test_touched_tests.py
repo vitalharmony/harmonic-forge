@@ -130,6 +130,14 @@ class Runs(Repo):
         self.commit()
         self.assertIn(f"RAN test_{self.n}_other 1\n", self.run_it()[1])
 
+    def test_a_test_that_names_a_changed_module_without_its_suffix_runs(self):
+        self.write(f"tools/b/test_{self.n}_other.py", test_file(f"HOOKS = {{'lone{self.n}': 1}}"))
+        self.write(f"tools/b/test_{self.n}_prose.py", test_file(f"P = 'see lone{self.n} for more'"))
+        self.base()
+        self.write(f"tools/a/lone{self.n}.py", "X = 2\n")
+        self.commit()
+        self.assertIn(f"RAN test_{self.n}_lone test_{self.n}_other 2\n", self.run_it()[1])
+
     def test_a_deleted_test_is_not_run(self):
         self.base()
         (self.root / f"tools/b/test_{self.n}_other.py").unlink()
@@ -241,6 +249,7 @@ class Refuses(Repo):
 
     def test_an_importer_that_loads_it_by_name_or_path(self):
         for text in (f"import importlib\nimportlib.import_module('lone{self.n}')\n",
+                     f"import importlib.util\nP = 'tools/a/lone{self.n}.py'\n",
                      f"from importlib import util\nP = 'tools/a/lone{self.n}.py'\n",
                      f"__import__('lone{self.n}')\n"):
             with self.subTest(text=text):
@@ -262,10 +271,30 @@ class Refuses(Repo):
         self.refused(f"tools/a/lone{self.n}.py", "tools/b/broken.py")
 
     def test_a_changed_file_that_does_not_parse(self):
+        self.write("tools/a/script", "#!/usr/bin/env python3\n")
         self.base()
-        self.write(f"tools/a/lone{self.n}.py", "def (\n")
+        for path, text in ((f"tools/a/lone{self.n}.py", "def (\n"),
+                           (f"tools/b/test_{self.n}_other.py", "def (\n"),
+                           ("tools/elsewhere/test_x.py", "def (\n"),
+                           ("tools/a/script", "#!/usr/bin/env python3\ndef (\n")):
+            with self.subTest(path=path):
+                self.git("checkout", "-q", "--detach", "origin/main")
+                self.write(path, text)
+                self.commit()
+                code, out = self.run_it()
+                self.assertEqual((code, "RAN" in out), (1, False), out)
+                self.assertIn(f"{path} does not parse; run `mise run check`", out)
+
+    def test_the_command_exits_with_the_refusal(self):
+        script = self.root / "tools" / "gate" / "touched_tests.py"
+        script.parent.mkdir()
+        script.write_bytes(Path(T.__file__).read_bytes())
+        self.base()
+        self.write(f"tools/a/shared{self.n}.py", "X = 2\n")
         self.commit()
-        self.refused(f"tools/a/lone{self.n}.py", f"tools/a/lone{self.n}.py")
+        done = subprocess.run([sys.executable, str(script)], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(f"tools/a/shared{self.n}.py changed", done.stderr)
 
     def test_a_test_file_that_other_code_imports(self):
         self.write("tools/b/table.py", f"import test_{self.n}_other\n")
@@ -315,6 +344,9 @@ class LiveTree(unittest.TestCase):
                          f"shell code imports {found}")
         for name, path in T.SHELL_IMPORTS.items():
             self.assertIn(path, found[name], name)
+
+    def test_the_step_does_not_import_its_own_test(self):
+        self.assertFalse(T.imports(Path(T.__file__).read_bytes(), "tools/gate/test_touched_tests.py"))
 
     def test_lane_queue_run_is_read_as_python(self):
         self.assertIn("tools/lane/lane-queue-run", T.python_sources(ROOT, "HEAD"))

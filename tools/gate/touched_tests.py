@@ -8,16 +8,19 @@
   module and one importer, and exits 1, so `local-check` records no receipt.
   It does the same when it cannot tell: no merge base, or a file that does not
   parse, the changed one included.
-- Otherwise it runs the tests that changed, import a changed module, or name a
-  changed file, and exits with their result. Its own tests always run: they
-  check the list of shell importers below. A test that no check runs is named.
+- Otherwise it runs the tests a change needs, and exits with their result. A
+  test is needed if it changed, imports a changed module, holds a changed
+  file's name in a string, or holds a string equal to a changed module's name
+  without `.py`. Its own tests always run: they check the list of shell
+  importers below. A test that no check runs is named.
 
 Imports are read with `ast` from git's own objects, at the merge base and at
 `HEAD`, so a deleted module's old importers count.
 
 Not covered, by design: a tool that runs a script by path does not import it,
-and checks that read the whole repo can still fail in CI. CI runs everything,
-and a merge needs it green.
+a test that refers to a script in any other way is not found (an import inside
+a code string, for one), and checks that read the whole repo can still fail in
+CI. CI runs everything, and a merge needs it green.
 """
 from __future__ import annotations
 
@@ -33,7 +36,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 #: Modules imported by Python inside a shell script or a mise task, which `ast`
-#: cannot read. `test_touched_tests.py` keeps this equal to what they import.
+#: cannot read. `test_touched_tests.py` keeps this equal to what they import, in
+#: the plain forms it reads: `import a, b`, `from a import b`, `__import__("a")`.
+#: It does not see a dotted module, a name after `as`, or a test module.
 SHELL_IMPORTS = {
     "emit": "tools/telemetry/transcript_backup.sh",
     "instance": "mise.toml",
@@ -122,8 +127,7 @@ def imports(source: bytes, module: str) -> bool:
 
 
 def shared_module(changed: list[str], trees: list[dict[str, bytes]]) -> tuple[str, str] | None:
-    """(a changed module, a file that imports it), or None. A changed module
-    that does not parse is its own importer. A changed test file can be one too."""
+    """(a changed module, a file that imports it), or None. The module can be a test file."""
     for module in changed:
         if not module.endswith(".py") and not any(module in tree for tree in trees):
             continue  # not a Python file
@@ -131,20 +135,21 @@ def shared_module(changed: list[str], trees: list[dict[str, bytes]]) -> tuple[st
             return module, SHELL_IMPORTS[Path(module).stem]
         for tree in trees:
             for path, source in tree.items():
-                if names_and_strings(source) is None if path == module else imports(source, module):
+                if path != module and imports(source, module):
                     return module, path
     return None
 
 
 def needs(test: Path, changed: list[str], root: Path) -> bool:
     """Is this test file changed, or does it import or name a changed file?"""
-    if str(test.relative_to(root)) in changed or test.name == "test_touched_tests.py":
+    # Built, not written out: the whole name in a string here would read as loading that test.
+    if str(test.relative_to(root)) in changed or test.name == f"test_{Path(__file__).name}":
         return True
     read = names_and_strings(test.read_bytes())
     if read is None:
         return True
     names, strings, _ = read
-    return any((path.endswith(".py") and Path(path).stem in names)
+    return any((path.endswith(".py") and Path(path).stem in names | strings)
                or any(Path(path).name in text for text in strings) for path in changed)
 
 
@@ -187,7 +192,12 @@ def main(root: Path = ROOT) -> int:
         base = git(root, "merge-base", "origin/main", "HEAD").decode().strip()
         listed = git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD")
         changed = [path for path in listed.decode(errors="surrogateescape").split("\0") if path]
-        hit = shared_module(changed, [python_sources(root, "HEAD"), python_sources(root, base)])
+        head = python_sources(root, "HEAD")
+        for path in changed:
+            if (path.endswith(".py") or path in head) and (root / path).is_file() \
+                    and names_and_strings((root / path).read_bytes()) is None:
+                raise NeedsFullCheck(f"{path} does not parse")
+        hit = shared_module(changed, [head, python_sources(root, base)])
         if hit:
             raise NeedsFullCheck(f"{hit[0]} changed, and {hit[1]} imports it (or cannot be parsed)")
     except NeedsFullCheck as why:

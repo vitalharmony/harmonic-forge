@@ -2624,8 +2624,8 @@ hooks = []
 id = "R-0389"
 file = "rules/universal-claude.md"
 anchor = "tool-use-safeguards"
-statement = "A Tooling Exception branch is pushed only with a passing receipt at the pushed SHA, from mise run local-check where the repo has it (it refuses when other code imports a changed module), else from mise run check; the merge still needs the PR's CI green on the exact head commit; a refused push means running that check at that SHA, never bypassing the hook unless the operator explicitly authorizes --no-verify for that push."
-text_sha = "96a7eee726df1aa6"
+statement = "A Tooling Exception branch is pushed only with a passing receipt at the pushed SHA, from mise run local-check where the repo has it (it runs the changed files' tests, and refuses when other code imports a changed module or when it cannot tell), else from mise run check; the merge still needs the PR's CI green on the exact head commit; a refused push means running that check at that SHA, never bypassing the hook unless the operator explicitly authorizes --no-verify for that push."
+text_sha = "736f279632abbdde"
 hooks = []
 
 [[rule]]
