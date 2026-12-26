@@ -227,7 +227,8 @@ folder included. The `verification-gate` skill runs only once the project has a
 ([schema](skills/verification-gate/schema/verification-gate.config.schema.json)).
 
 Then follow [one small ticket through the lanes](docs/first-ticket.md), and read
-[`3-lane-protocol.md`](3-lane-protocol.md) before pulling your own.
+[`3-lane-protocol.md`](3-lane-protocol.md) before pulling your own. To run the lanes in
+VS Code or a JetBrains IDE, read [the IDE guide](docs/ide.md).
 
 **Onboarding a repo for Lane 3.** A repo's lane facts live in its
 [`projects.toml`](projects.toml) `[project.protocol]` table, whose header
