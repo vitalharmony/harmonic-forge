@@ -46,7 +46,9 @@ VARIANTS: dict[str, dict[str, str]] = {
         "branch": """before any edit, `git switch -c release/{{version}}.0`.
    Edits on `main` are blocked (harmonic-forge#384). If the release started again,
    the branch is already there: `git switch release/{{version}}.0`, then `git merge main`.
-   The release's own commits in the log are not changes to note.""",
+   In that case run the log of {{step:Notes source}} on `main`: `git switch main`, run
+   it, then `git switch release/{{version}}.0`. On the branch the log shows only the
+   merge, not the changes that it brought from `main`.""",
     },
     "back_to_main": {
         "worktree": """in the live checkout, `git fetch origin`,
