@@ -60,3 +60,18 @@ Shippable core: the internal half plus the self-check deployed (operator D122).
 
 Thesis: one lane-status store if the spike passes, admission that covers every
 heavy job, a GitHub budget that holds, the unattended TE runner.
+
+## 0.9 — modules
+
+Thesis: optional capabilities plug into a core that runs without them. Harmonic
+Forge Learning is the first.
+
+## 0.10 — gates hold in edge cases
+
+Thesis: the known edge cases in the merge gate, hooks and command parser are
+closed. A person sees what they approved, and every refusal has a code.
+
+## 0.11 — other agents, IDEs and teams
+
+Thesis: forge's lanes work with other coding agents and from the IDE a developer
+already has (epic F2180), and a team can take it on.
