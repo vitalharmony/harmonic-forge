@@ -82,7 +82,7 @@ class Refused(Case):
         rows = {
             "repos.repo": ["app", "a/b/c"], "name": ["an app"], "prefix": ["ZZ"], "board_tab": [" "],
             "gate": task, "light_gate": task, "board_publish.command": task,
-            "board_publish.folder": ["work/app", "~/work/app; ls"], "notes_dir": ["/notes", "notes v2"], "steps.file": [" "],
+            "board_publish.folder": ["work/app", "~/work/app; ls", "~/work/my app"], "notes_dir": ["/notes", "notes v2"], "steps.file": [" "],
             "notes_source": ["mise run log --out <scratch path>", "mise run log --all-time --out <scratch path>",
                              "mise run log --all", "mise run log --all --out <scratch path> | head"],
             "docs": ["mise.toml", "tools", "docs", "docs/../skills/x.md", "CLAUDE.md",
