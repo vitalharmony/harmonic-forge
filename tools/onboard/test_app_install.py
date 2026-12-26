@@ -98,6 +98,13 @@ class Fresh(InstallCase):
         self.assertEqual(self.tree(), before)
         self.assertNotIn("Commit these", out)
 
+    def test_a_second_run_with_other_values_is_refused(self) -> None:
+        self.installs("--prefix", "Z")
+        self.installs("--prefix", "Z", "--name", "app")  # the same values change nothing
+        self.refuses("--prefix", "Q", says="another prefix")
+        self.refuses("--prefix", "Z", "--name", "other", says="another name")
+        self.refuses("--migrate", says="no entry for acme/app to migrate")
+
     def test_from_a_lane_worktree_it_writes_to_the_main_checkout(self) -> None:
         self.git("worktree", "add", "-q", "--detach", str(self.lane2), cwd=self.app)
         self.installs("--prefix", "Z", cwd=self.lane2, LANE="2")
@@ -110,6 +117,9 @@ class Fresh(InstallCase):
                          f'path = "{self.app}"\n', encoding="utf-8")
         self.installs("--prefix", "Z", GIT_DIR=str(self.forge / ".git"), GIT_INDEX_FILE=str(self.tmp / "none"))
         self.assertTrue(self.config.is_file())
+        self.assertFalse((self.tmp / "none").exists())
+        for lane in (self.lane2, self.lane3):  # a leaked index leaves every file staged as deleted
+            self.assertEqual(self.git("status", "--short", cwd=lane), "")
 
     def test_a_failed_doctor_is_exit_1_with_the_files_in_place(self) -> None:
         self.instance("", overlay="")
@@ -228,6 +238,9 @@ class Refusals(InstallCase):
         self.adapter.parent.mkdir()
         self.adapter.symlink_to("gone.json")
         self.refuses("--prefix", "Z", says="a link to nothing")
+        self.adapter.unlink()
+        self.adapter.write_text('{"residue_sweep": ', encoding="utf-8")
+        self.refuses("--prefix", "Z", says="is not valid JSON")
 
 
 class Entrypoints(InstallCase):
@@ -240,6 +253,13 @@ class Entrypoints(InstallCase):
         (self.app / "CLAUDE.md").write_text(text, encoding="utf-8")
         self.assertIn("CLAUDE.md: rules pointer already there", self.installs("--prefix", "Z"))
         self.assertEqual((self.app / "CLAUDE.md").read_text(encoding="utf-8"), text)
+
+    def test_a_pointer_that_another_run_just_added_is_not_repeated(self) -> None:
+        entry = self.app / "CLAUDE.md"
+        entry.write_bytes(b"# Mine\n")
+        for _ in range(2):  # two runs that both planned before either wrote
+            app_install.append(entry, b"\n" + app_install.SECTION)
+        self.assertEqual(entry.read_bytes(), b"# Mine\n\n" + app_install.SECTION)
 
     def test_each_entrypoint_keeps_its_text_and_gains_one_section(self) -> None:
         (self.app / "CLAUDE.md").write_bytes(b"# Mine\nno newline \xff")  # not UTF-8, and still kept
@@ -270,6 +290,7 @@ class Entrypoints(InstallCase):
         self.assertTrue((self.app / "CLAUDE.md").is_symlink())
         # Adding exactly the files the command names leaves nothing changed behind.
         named = re.search(r"^Commit these to the repo: (.+)$", out, re.MULTILINE).group(1).split()
+        self.assertEqual(len(named), len(set(named)), named)
         self.git("add", *named, cwd=self.app)
         self.assertEqual(self.git("diff", "--name-only", cwd=self.app).strip(), "")
         self.assertEqual((self.app / "AGENTS.md").read_text(encoding="utf-8").count("## Harmonic Forge"), 1)
@@ -321,7 +342,16 @@ class Migration(InstallCase):
     def test_nothing_to_migrate_and_another_folders_entry_are_refused(self) -> None:
         self.refuses("--migrate", says="no entry for acme/app to migrate")
         self.app_entry(path=self.tmp / "other")
-        self.refuses("--migrate", says="registers acme/app at")
+        for flags in (("--migrate",), (), ("--prefix", "Z")):  # forge covers only the folder the entry names
+            self.refuses(*flags, says="registers acme/app at")
+
+    def test_a_second_migration_never_leaves_an_old_value_in_force(self) -> None:
+        self.app_entry(extra="milestones = true\n")
+        self.run_it("--migrate")
+        self.assertIn("with every value of the projects.toml entry", self.run_it("--migrate").stdout)
+        text = self.manifest.read_text(encoding="utf-8")
+        self.manifest.write_text(text.replace("milestones = true", "milestones = false"), encoding="utf-8")
+        self.refuses("--migrate", says="another milestones")
 
     def test_the_keys_left_behind_are_the_ones_the_loader_refuses(self) -> None:
         self.assertEqual(sorted(LEFT_BEHIND),

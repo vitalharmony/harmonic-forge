@@ -17,8 +17,8 @@ is worked out before the first write, so a refusal (exit 2) leaves the repo as
 it was. Exit 1 means at least one file is in place and a later write, an install
 step or `doctor` failed.
 
-An existing `.claude/forge.toml` is never read here: the overlay loader limits
-who may read one, and `doctor`, which may, judges it at the end.
+An existing `.claude/forge.toml` is only compared with what the caller asked for:
+a different value is refused, never overwritten. `doctor` judges the file itself.
 """
 from __future__ import annotations
 
@@ -121,7 +121,7 @@ def _require_own_checkout(main: Path, repo: str, projects: list[manifest.Project
     for p in projects:
         if (p.repo == repo) != (p.checkout == main):
             raise Refused(f"projects.toml registers {p.repo} at {p.checkout}, and this is {repo} at {main}; "
-                          "a forge.toml here would be refused")
+                          "forge covers a repo only in the folder its entry names")
 
 
 def _new_project(main: Path, repo: str, name: str | None, prefix: str | None) -> dict:
@@ -143,9 +143,24 @@ def _new_project(main: Path, repo: str, name: str | None, prefix: str | None) ->
     return project
 
 
+def _require_same(main: Path, wanted: dict) -> None:
+    """Refuses when the `forge.toml` already there holds another value than `wanted`."""
+    try:
+        found = tomllib.loads((main / CONFIG).read_text(encoding="utf-8")).get("project")
+    except (OSError, ValueError):
+        return  # `doctor` reports a file it cannot read
+    found = found if isinstance(found, dict) else {}
+    differs = sorted(key for key, value in wanted.items() if found.get(key) != value)
+    if differs:
+        raise Refused(f"{main / CONFIG} is already there with another {', '.join(differs)}; "
+                      "edit it by hand, or delete it and rerun")
+
+
 def plan_config(main: Path, repo: str, args: argparse.Namespace) -> tuple[bytes | None, str]:
     """`(content, "")`, or `(None, why nothing is written)`."""
-    if os.path.lexists(main / CONFIG):
+    there = os.path.lexists(main / CONFIG)
+    if there and not args.migrate:
+        _require_same(main, {k: v for k, v in (("name", args.name), ("prefix", args.prefix)) if v})
         return None, "already there"
     projects = manifest.load()
     index = next((i for i, p in enumerate(projects) if p.repo == repo), None)
@@ -156,7 +171,11 @@ def plan_config(main: Path, repo: str, args: argparse.Namespace) -> tuple[bytes 
     elif args.migrate:
         entry = manifest.raw_entries(manifest.manifest_path())[index]  # `load` keeps this order
         project = {k: v for k, v in entry.items() if k not in NOT_MIGRATED}
+        if there:
+            _require_same(main, project)
+            return None, "already there, with every value of the projects.toml entry"
     else:
+        _require_own_checkout(main, repo, projects)
         return None, "not written: projects.toml registers this repo (--migrate copies that entry here)"
     _require_own_checkout(main, repo, projects)
     return render(project), ""
@@ -195,6 +214,10 @@ def plan_pointers(main: Path) -> tuple[list[tuple[Path, bytes]], list[str]]:
 def plan_slot(main: Path, repo: str) -> tuple[bytes | None, str]:
     """`(content, "")`, or `(None, why nothing is written)`."""
     if (main / SLOT).is_file():
+        try:
+            json.loads((main / SLOT).read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise Refused(f"{main / SLOT} is not valid JSON ({exc}); correct or remove it, then rerun") from None
         return None, "already there"
     if os.path.lexists(main / SLOT):
         raise Refused(f"{main / SLOT} is not a file, or is a link to nothing; remove it, then rerun")
@@ -231,6 +254,8 @@ def append(path: Path, section: bytes) -> None:
     size = path.stat().st_size if path.exists() else None
     if size is None:
         return create(path, section)
+    if POINTER in path.read_bytes():  # another run added it since the plan
+        return
     try:
         with open(path, "ab") as handle:
             handle.write(section)
@@ -288,7 +313,8 @@ def run(args: argparse.Namespace) -> int:
     for name in pointed:
         say(f"{name}: rules pointer already there")
     if config is not None and args.migrate:
-        say("Keep this repo's entry in projects.toml: the lanes still read it there.")
+        say("Keep this repo's entry in projects.toml: the lanes still need it. Where the two differ, "
+            "forge.toml wins, so make each later change in both.")
     if written:
         say(f"Commit these to the repo: {' '.join(written)}")
     if failure is not None:
