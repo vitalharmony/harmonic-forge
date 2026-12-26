@@ -93,6 +93,61 @@ class RulesPullAtTheRoot(unittest.TestCase):
             self.assertEqual(_roots(cell), {f"{root}/tools/hooks"})
 
 
+class LaunchFolderRefresh(unittest.TestCase):
+    """harmonic-forge#2199 AC7: after the pull, the launch folder's own rules are
+    synced from the root; a failure prints one line and the launch goes on."""
+
+    _STUB = ("import sys\nfrom pathlib import Path\n"
+             "here = Path(__file__)\n"
+             "with here.with_name('calls').open('a') as fh:\n"
+             "    fh.write(' '.join(sys.argv[1:]) + ' ' + str(Path.cwd()) + '\\n')\n"
+             "print('noise', file=sys.stderr)\n"
+             "sys.exit({code} if '--project' in sys.argv else 0)\n")
+
+    def _launch(self, code: int = 0, rules: str = "linked", own: bool = False) -> tuple[dict, list[str], Path]:
+        with tll._FixtureTree() as tree:
+            root = tree.root / "other-forge"
+            shutil.copytree(WORKTREE / "tools" / "hooks", root / "tools" / "hooks",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "sync_rules.py").write_text(self._STUB.replace("{code}", str(code)))
+            folder = tree.main
+            delivered = folder / ".claude" / "rules"
+            for base in (root, tree.root / "main-forge"):
+                (base / "rules").mkdir(parents=True)
+                (base / "rules" / "lane-shorthand.md").write_text("r")
+            if rules != "none":
+                delivered.mkdir(parents=True, exist_ok=True)
+                (delivered / "mine.md").write_text("mine")
+            if rules in ("linked", "other root"):
+                base = root if rules == "linked" else tree.root / "main-forge"
+                (delivered / "lane-shorthand.md").symlink_to(base / "rules" / "lane-shorthand.md")
+            if own:
+                (folder / "sync_rules.py").write_text("")
+            cell = tree.run("1", [], LANE_CLI="claude", HARMONIC_FORGE_ROOT=str(root))
+            self.assertTrue(cell["launched"], cell.get("stderr"))
+            self.assertEqual(delivered.exists(), rules != "none")
+            return cell, (root / "calls").read_text().splitlines(), folder
+
+    def test_the_launch_folder_is_synced_after_the_pull(self):
+        cell, calls, folder = self._launch()
+        self.assertEqual(calls, [f"--pull {folder}", f"--project . {folder}"])
+        self.assertNotIn("did not finish cleanly", cell["stderr"])
+
+    def test_only_a_folder_that_this_root_serves_is_synced(self):
+        """Not one with no rules, one that was never synced, one that another
+        forge root serves, or a forge checkout."""
+        for options in ({"rules": "none"}, {"rules": "never synced"}, {"rules": "other root"}, {"own": True}):
+            with self.subTest(options):
+                _cell, calls, folder = self._launch(**options)
+                self.assertEqual(calls, [f"--pull {folder}"])
+
+    def test_a_failed_refresh_prints_a_line_and_the_launch_goes_on(self):
+        cell, calls, folder = self._launch(code=1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(cell["stderr"].count(f"the platform sync of {folder} did not finish cleanly"), 1)
+        self.assertEqual(cell["stderr"].count("noise"), 1)  # the pull's; the sync's own output is silenced
+
+
 class RootRefusalLaunch(unittest.TestCase):
     """Round 1 survivor 3: a root that does not resolve refuses the launch at
     `_lane_forge_root.sh`'s own refusal line, before the pull or the build."""

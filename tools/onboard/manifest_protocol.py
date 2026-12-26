@@ -82,6 +82,9 @@ class Protocol:
     #: and runs `fetch_task` (`{run_id}` is the only placeholder) to fetch the
     #: rendered files.
     rebase_visual_baselines: dict[str, str] | None = None
+    #: harmonic-forge#1597. True: Lane 1's raw `mise run post-comment` and
+    #: `post_comment.py` are refused for this repo.
+    lane1_raw_post_comment: bool = False
 
     def worktree_names(self, checkout: str) -> list[str]:
         lanes = (2, 3) if self.runs_lane3 else (2,)
@@ -154,6 +157,9 @@ def load_protocol(raw: object, target: Path, project: str) -> Protocol | None:
     if not isinstance(protocol.runs_lane3, bool):
         raise ManifestError(
             f"{target}: {project} protocol.runs_lane3 must be boolean")
+    if not isinstance(protocol.lane1_raw_post_comment, bool):
+        raise ManifestError(
+            f"{target}: {project} protocol.lane1_raw_post_comment must be boolean")
     names = protocol.worktree_names("checkout")
     if len(names) != len(set(names)) or any("/" in name or not name for name in names):
         raise ManifestError(

@@ -50,6 +50,11 @@ class TestGraphQLDetection(unittest.TestCase):
         for sub in ("search", "issue", "pr", "project"):
             self.assertTrue(_is_graphql([sub, "list"]), sub)
 
+    def test_a_run_read_is_rest(self):
+        """harmonic-forge#2165: measured; the belt's own older table called it GraphQL."""
+        self.assertFalse(_is_graphql(["run", "list"]))
+        self.assertFalse(_is_graphql([]))
+
     def test_counter_separates_them(self):
         c = CallCounter()
         c.record(["api", "repos/o/r/issues"])

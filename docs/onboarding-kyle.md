@@ -81,17 +81,15 @@ surprised by them:
 ## Setup Steps
 
 1. `git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge/`
-2. Clone/pull the HRSE2 repo. `.claude/rules/backend-python.md` and
-   `frontend-typescript.md` are now symlinks (issue #6 migration landed) —
-   **but right after your clone, they'll point at Marc's machine**
-   (`/home/mmangus/harmonic-forge/...`), because that's the absolute path baked
-   into the symlink when it was committed. This is expected, not broken.
+2. Clone/pull the HRSE2 repo. The platform's rule files in `.claude/rules/` are
+   not committed there, so a fresh clone does not have them yet.
 3. Immediately run, from the HRSE2 repo root:
    `python3 ~/harmonic-forge/sync_rules.py --project .`
-   This detects the symlinks point somewhere other than your own
-   `~/harmonic-forge` checkout and relinks them to your machine. Confirm with:
-   `readlink .claude/rules/backend-python.md` — it should print a path under
-   *your* home directory, not `/home/mmangus/...`.
+   This links them to your own `~/harmonic-forge` checkout. It writes
+   `backend-python.md` and `frontend-typescript.md` as copies, because Claude Code
+   does not load a linked rule that has `paths:`. Confirm with:
+   `python3 ~/harmonic-forge/sync_rules.py --verify --project .` — it should
+   report no `[BROKEN]` line.
 4. Follow `setup/first_time_setup.md` in the HRSE2 repo for environment
    setup (backend `.venv`, frontend `npm install`, `.env`).
 5. Read `README.md` and `hrse.md` in the HRSE2 repo for the domain/graph

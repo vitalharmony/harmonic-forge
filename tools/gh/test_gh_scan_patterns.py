@@ -3,6 +3,7 @@ lock-contention behavior, and the one-shot override.
 """
 import json
 import os
+import shlex
 import sys
 import tempfile
 import time
@@ -432,6 +433,67 @@ class ProbeUnreadableTokenIsUnknown(unittest.TestCase):
                 self.assertIsNone(gsp._fetch_budget_live())
                 self.assertIsNone(gsp.graphql_budget())
             self.assertEqual(ran, [], "an undecodable projects token file outside a lane must not run gh")
+
+
+class BudgetsSpent(unittest.TestCase):
+    """harmonic-forge#2165: which budget a command spends, in every form it has."""
+    REST, GRAPHQL = frozenset({"core"}), frozenset({"graphql"})
+
+    def _all(self, expected, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(gsp.budgets_spent(command.split()), expected)
+
+    def test_rest_only(self):
+        self._all(self.REST, "run list -R o/r", "workflow list", "secret list", "variable list", "cache list", "ssh-key list",
+                  "api repos/o/r/issues/1", "api -X PATCH repos/o/r/issues/1 -f state=x",
+                  "api repos/o/graphql/issues/1")
+
+    def test_graphql_only(self):
+        self._all(self.GRAPHQL, "issue view 5", "issue -R o/r close 5", "issue comment 5 --body-file f",
+                  "pr view 5", "pr checks 5 --watch", "project view 3", "project item-add 3", "release list",
+                  "api graphql -f query=q", "api -f query=q /graphql",
+                  "api https://api.github.com/graphql")
+
+    def test_a_mixed_or_unnamed_command_needs_both(self):
+        self._all(self.REST | self.GRAPHQL, "pr merge 5 --squash", "pr diff 5", "pr create --title t",
+                  "release view v1", "run view 5", "run watch 5", "workflow run ci.yml", "workflow view ci.yml",
+                  "secret set S", "variable set V", "repo view o/r", "issue develop 5", "my-extension run", "search issues x", "")
+
+    def test_only_a_read_of_the_budget_is_a_budget_read(self):
+        for command, expected in (("api rate_limit", True), ("api -i /rate_limit", True),
+                                  ("api -i repos/vitalharmony/harmonic-forge", True),
+                                  ("api repos/vitalharmony/harmonic-forge", False),
+                                  ("api -i repos/o/r/issues/1", False), ("api graphql -f query=q", False),
+                                  ("issue view rate_limit", False), ("api repos/o/r/rate_limit", False), ("", False)):
+            with self.subTest(command=command):
+                self.assertEqual(gsp.is_budget_read(command.split()), expected)
+
+    def test_only_the_two_exact_probes_and_rate_limit_are_budget_reads(self):
+        rest, graphql = ["api", "-i", "repos/vitalharmony/harmonic-forge"], ["api", "-i", "graphql", "-f"]
+        readme = (Path(gsp.__file__).parent / "README.md").read_text()
+        for command in ("gh api -i repos/vitalharmony/harmonic-forge",
+                        "gh api -i graphql -f 'query={rateLimit{remaining resetAt}}'"):
+            with self.subTest(command=command):
+                self.assertIn(f"`{command}`", readme)
+                self.assertTrue(gsp.is_budget_read(shlex.split(command)[1:]))
+        for argv in ([*rest, "-X", "PATCH", "-f", "a=b"], ["api", "-i", "-X", "DELETE", rest[-1]],
+                     ["api", "--include", "-X", "PATCH", rest[-1], "-F", "a=b"], ["api", rest[-1]],
+                     ["api", "-i", "repos/o/r/issues/1"],
+                     ["api", "--include", "repos/vitalharmony/harmonic-forge"],
+                     ["api", "graphql", "-f", "query={rateLimit{remaining resetAt}}"],
+                     [*graphql, "query={rateLimit{remaining} viewer{login}}"],
+                     [*graphql, "query=mutation{a}", "-f", "query={rateLimit{remaining resetAt}}"]):
+            with self.subTest(argv=argv):
+                self.assertFalse(gsp.is_budget_read(argv))
+
+    def test_both_probes_are_budget_reads(self):
+        ran = []
+        with mock.patch.object(gsp.subprocess, "run", side_effect=lambda cmd, **_k: ran.append(cmd) or mock.Mock(stdout="")), \
+                mock.patch.object(gsp, "_probe_env", return_value={}), mock.patch.object(gsp.gh_budget, "note"):
+            gsp._fetch_budget_live()
+            gsp._fetch_graphql_live()
+        self.assertEqual([gsp.is_budget_read(cmd[1:]) for cmd in ran], [True, True])
 
 
 if __name__ == "__main__":

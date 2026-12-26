@@ -1,0 +1,6 @@
+# The operator-only piece manifest (harmonic-forge#2217), in the format
+# `tools/registry/pieces.py` holds. It is empty until the operator hooks are
+# declared; only this manifest may be.
+schema = 1
+side = "operator"
+piece = []

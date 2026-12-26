@@ -256,9 +256,11 @@ def block_tools_gh() -> str:
 def block_rule_files() -> str:
     names = sync_rules.UNIVERSAL_RULE_FILES
     rules = sync_rules.RULES_DIR.relative_to(sync_rules.PLATFORM_ROOT).as_posix()
-    listed = ", ".join(f"[`{n}`]({rules}/{n})" for n in names)
-    return (f"`sync_rules.py` links {len(names)} universal rule files from `{rules}/` into "
-            f"every project's `.claude/rules/`: {listed}.")
+    listed = ", ".join(f"[`{n}`]({rules}/{n}) ({'copy' if sync_rules.has_paths(sync_rules.RULES_DIR / n) else 'link'})"
+                       for n in names)
+    return (f"`sync_rules.py` delivers {len(names)} universal rule files from `{rules}/` into "
+            f"every project's `.claude/rules/`: {listed}. A rule with `paths:` is a copy, because "
+            "Claude Code does not load a linked one.")
 
 
 def block_agents() -> str:

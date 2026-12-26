@@ -41,11 +41,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 HERE = Path(__file__).resolve().parent
-for _p in (str(HERE), str(HERE.parent / "onboard"), str(HERE.parent / "gh")):
+for _p in (str(HERE), str(HERE.parent / "onboard"), str(HERE.parent / "gh"), str(HERE.parent / "settings")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -53,6 +54,7 @@ import emit  # noqa: E402
 import eras  # noqa: E402
 import gh_budget  # noqa: E402
 import gh_scan_patterns  # noqa: E402
+import instance  # noqa: E402
 import sticky_events  # noqa: E402  (harmonic-forge#1735)
 
 #: path -> list of decoded JSON pages. Injected in tests.
@@ -117,6 +119,14 @@ def rest_get(path: str) -> list[Any]:
     pages, url = [], path
     scope = os.environ.get("GH_CONFIG_DIR", "")
     while url:
+        # harmonic-forge#2165: the shim refuses this job's list calls as scans, so the
+        # timer runs the real gh and the background floor is checked here.
+        left = gh_budget.read(gh_budget.account(gh_scan_patterns.NO_SLOT))["core"]
+        if (os.environ.get("GH_SHIM_BACKGROUND") == "1" and left
+                and left["remaining"] < gh_scan_patterns.BACKGROUND_FLOOR):
+            raise RuntimeError(f"REST budget low: {left['remaining']} calls left, under the "
+                               f"{gh_scan_patterns.BACKGROUND_FLOOR} kept for interactive work; resets "
+                               f"{instance.local_time(datetime.fromtimestamp(left['reset'], timezone.utc))}")
         key = hashlib.sha256(f"{scope}\x1f{url}".encode()).hexdigest()
         cached = _cache_dir() / f"{key}.json"
         try:

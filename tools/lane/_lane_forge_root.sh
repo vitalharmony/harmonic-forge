@@ -58,4 +58,13 @@ fi
 if ! timeout 30 python3 "$_lane_forge_root/sync_rules.py" --pull >&2; then
   echo "${_lane_name:-lane launcher}: sync_rules.py --pull failed or timed out -- continuing with the current $_lane_forge_root checkout" >&2
 fi
+# The launch folder's own copies and links (harmonic-forge#2199): a rule with
+# `paths:` is a copy, which the pull above leaves stale. Only a folder whose
+# links already come from this forge root: a root set for one session never
+# moves them, and a folder that was never synced gets nothing. A forge checkout
+# reads its own files. Never stops the launch.
+if [ .claude/rules/lane-shorthand.md -ef "$_lane_forge_root/rules/lane-shorthand.md" ] && [ ! -e sync_rules.py ]; then
+  timeout 30 python3 "$_lane_forge_root/sync_rules.py" --project . >/dev/null 2>&1 \
+    || echo "${_lane_name:-lane launcher}: the platform sync of $PWD did not finish cleanly -- to see why, run: python3 $_lane_forge_root/sync_rules.py --project $PWD" >&2
+fi
 unset _lane_root_out

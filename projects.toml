@@ -154,6 +154,8 @@
 #                       main's side on a conflict, pushes, dispatches `workflow`
 #                       for the pushed SHA, and fetches with `fetch_task`
 #                       (`{run_id}` its only placeholder).
+#   lane1_raw_post_comment  Optional (harmonic-forge#1597). `true` refuses Lane
+#                       1's raw `post-comment` for the repo. Default false.
 #   ci_parity_task      Optional (harmonic-forge#802). A repo's CI standard is
 #                       `verify` -> `mise run ci-check`; a repo whose CI
 #                       instead mirrors `check`'s commands against its own
@@ -229,6 +231,7 @@ lane3_env_task = "lane3-env-provision"
 # lease and port ownership, so the sweep must run this task and refuses if
 # Lane 3's worktree lacks it (R-0434).
 lane3_preflight_task = "lane3-preflight"
+lane1_raw_post_comment = true  # hrse#457, harmonic-forge#1597
 # harmonic-forge#1057: wholly generated files lane1-rebase regenerates on a
 # conflict. Only files generated in full: README.md (generated blocks inside
 # hand-written prose) and context-budget.baseline.toml (hand-written
