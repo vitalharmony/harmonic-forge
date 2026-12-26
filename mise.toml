@@ -37,7 +37,7 @@ description = "Verify the installed lane1/lane2/lane3 commands all resolve to th
 run = "python3 tools/lane/check_installed_lane_sources.py --bin-dir \"$HOME/.local/bin\""
 
 [tasks.precheck]
-description = "The seconds-long static gates (harmonic-forge#1761): the effects-registry validate, the four rules scripts, the contract index and the generated-docs gates (harmonic-forge#1950). ci-check and check both depend on it, so a failure here stops either one before its busy lock, heavy slot and test suite."
+description = "The seconds-long static gates (harmonic-forge#1761): the effects-registry validate, the four rules scripts, the contract index, the piece manifests and the generated-docs gates (harmonic-forge#1950). ci-check and check both depend on it, so a failure here stops either one before its busy lock, heavy slot and test suite."
 run = """
 set -e
 # harmonic-forge#1761: every script under the declared roots has a registry entry.
@@ -52,6 +52,8 @@ python3 tools/rules/hardcode_scan.py --check || { echo "[PRECHECK] FAILED: hardc
 python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_gh_recognizers.py; the full check did not run" >&2; exit 1; }
 # harmonic-forge#1501: the contract index is valid and docs/CONTRACTS.md is a fresh render.
 test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }
+# harmonic-forge#2217: the piece manifests are valid.
+test ! -f tools/registry/pieces.py || python3 tools/registry/pieces.py validate || { echo "[PRECHECK] FAILED: pieces.py validate; the full check did not run" >&2; exit 1; }
 # harmonic-forge#1950: the generated reference blocks are a fresh render, and the
 # adopter docs name only rule IDs, paths, skills, agents, tasks and flags that exist.
 test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }
