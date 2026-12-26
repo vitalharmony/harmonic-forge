@@ -40,7 +40,7 @@ class Gates(unittest.TestCase):
                          labels=["tooling-exception"]), 1, "cross-account")
 
     def test_hrse_product(self):
-        self.check(Scope(HRSE, {HRSE: ["backend/app/x.py"]}, labels=["tooling-exception"]), 1, "hrse-product")
+        self.check(Scope(HRSE, {HRSE: ["backend/app/x.py"]}, labels=["tooling-exception"]), 1, "product")
 
     def test_authorization_is_deep(self):
         route = evaluate(Scope(FORGE, {FORGE: ["tools/gh/x.py"]}, threat_model="hostile-author"))
@@ -50,7 +50,7 @@ class Gates(unittest.TestCase):
         route = evaluate(Scope(FORGE, {FORGE: ["tools/hooks/x.py"], HRSE: ["backend/app/x.py"]},
                                threat_model="hostile-author"))
         self.assertEqual((route.path, route.gate_id, route.tier_floor, route.floor_gate),
-                         (1, "hrse-product", "deep", "authorization"))
+                         (1, "product", "deep", "authorization"))
 
     def test_f1267_a_hostile_scope_is_floored_whichever_gate_returns_first(self):
         for name, scope in (
@@ -69,7 +69,7 @@ class Gates(unittest.TestCase):
         for threat in ("good-faith. **Blocked by:** none.", "good-faith (it only ever raises the model)"):
             with self.subTest(threat=threat):
                 route = evaluate(Scope(HRSE, {HRSE: ["backend/app/x.py"]}, threat_model=threat))
-                self.assertEqual((route.path, route.gate_id, route.tier_floor), (1, "hrse-product", None))
+                self.assertEqual((route.path, route.gate_id, route.tier_floor), (1, "product", None))
                 route = evaluate(Scope(FORGE, {FORGE: ["tools/hooks/x.py"]}, threat_model=threat))
                 self.assertEqual((route.path, route.gate_id, route.tier_floor), (2, "authorization", None))
 
@@ -103,7 +103,7 @@ class Gates(unittest.TestCase):
 
     def test_first_match_wins(self):
         # gate 2 (hrse product) before gate 4 (lane machinery) on one half
-        self.check(Scope(HRSE, {HRSE: [".claude/settings.json", "frontend/src/x.tsx"]}), 1, "hrse-product")
+        self.check(Scope(HRSE, {HRSE: [".claude/settings.json", "frontend/src/x.tsx"]}), 1, "product")
 
     def test_empty_scope_fails_closed(self):
         self.check(Scope(FORGE), 1, "no-scope")
@@ -115,7 +115,7 @@ class Halves(unittest.TestCase):
 
     def test_hrse_backend_half_pulls_to_path_1(self):
         route = evaluate(Scope(FORGE, {FORGE: ["tools/gh/x.py"], HRSE: ["backend/app/x.py"]}))
-        self.assertEqual((route.path, route.gate_id), (1, "hrse-product"))
+        self.assertEqual((route.path, route.gate_id), (1, "product"))
 
     def test_two_tooling_halves_stay_path_2(self):
         route = evaluate(Scope(FORGE, {FORGE: ["tools/hooks/x.py"], HRSE: ["scripts/x.py"]},
@@ -124,7 +124,7 @@ class Halves(unittest.TestCase):
 
     def test_half_matching_lane_machinery_and_backend_is_path_1(self):
         route = evaluate(Scope(HRSE, {HRSE: ["backend/app/x.py", ".claude/settings.json"]}))
-        self.assertEqual((route.path, route.gate_id), (1, "hrse-product"))
+        self.assertEqual((route.path, route.gate_id), (1, "product"))
 
     def test_half_with_no_files_is_ignored_and_empty_is_path_1(self):
         route = evaluate(Scope(FORGE, {FORGE: [], HRSE: []}))
@@ -172,7 +172,7 @@ class FailClosedEdges(unittest.TestCase):
                                         runner_eligible=True)).path, 1)
         route = evaluate(Scope("vitalharmony/HRSE", {"vitalharmony/HRSE": ["backend/app/x.py"]},
                                labels=["tooling-exception"]))
-        self.assertEqual((route.path, route.gate_id), (1, "hrse-product"))
+        self.assertEqual((route.path, route.gate_id), (1, "product"))
 
     def test_threat_spelling_is_folded(self):
         for spelling in ("Hostile-Author", "hostile_author", " HOSTILE AUTHOR "):
@@ -192,7 +192,7 @@ class FailClosedEdges(unittest.TestCase):
 
     def test_dot_prefixed_product_path(self):
         route = evaluate(Scope(HRSE, {HRSE: ["./backend/app/x.py"]}, runner_eligible=True))
-        self.assertEqual((route.path, route.gate_id), (1, "hrse-product"))
+        self.assertEqual((route.path, route.gate_id), (1, "product"))
 
     def test_empty_half_beside_runner_half_is_path_1(self):
         route = evaluate(Scope(FORGE, {FORGE: ["tools/telemetry/x.py"], HRSE: []}, runner_eligible=True))
@@ -259,8 +259,8 @@ class Store(unittest.TestCase):
 
     def test_stricter_evaluation_beats_looser_override(self):
         route_store.record(self.key, gates.Route(2, "override", "r"), "override", "override")
-        route_store.record(self.key, gates.Route(1, "hrse-product", "r"), "hrse-product", "pre-merge")
-        self.assertEqual(route_store.current(self.key)["attrs"]["gate_id"], "hrse-product")
+        route_store.record(self.key, gates.Route(1, "product", "r"), "product", "pre-merge")
+        self.assertEqual(route_store.current(self.key)["attrs"]["gate_id"], "product")
 
     def test_late_looser_writer_cannot_replace_tightening(self):
         """Pass-1 #5: an override holds whatever is appended after it."""
@@ -353,7 +353,7 @@ class Store(unittest.TestCase):
 
     def test_recheck_tightens(self):
         route_store.record(self.key, gates.Route(2, "te-label", "r"), "te-label", "filing")
-        route_store.record(self.key, gates.Route(1, "hrse-product", "r"), "hrse-product", "pre-merge")
+        route_store.record(self.key, gates.Route(1, "product", "r"), "product", "pre-merge")
         self.assertEqual(route_store.current(self.key)["attrs"]["path"], 1)
 
     def test_route_set_override_and_show(self):
@@ -374,7 +374,7 @@ class Store(unittest.TestCase):
 
     def test_route_set_refuses_loosening(self):
         """AC5: route set only tightens."""
-        route_store.record(self.key, gates.Route(1, "hrse-product", "r"), "hrse-product", "filing")
+        route_store.record(self.key, gates.Route(1, "product", "r"), "product", "filing")
         with redirect_stderr(io.StringIO()) as err:
             self.assertEqual(route_cli.cmd_set(self.key, 3, "faster"), 1)
         self.assertIn("refused", err.getvalue())
@@ -438,12 +438,12 @@ class Store(unittest.TestCase):
 
     def test_f1318_record_floor_keeps_path_gate_and_checkpoint(self):
         route_store.record(self.key, gates.Route(2, "te-label", "labelled"), "evaluator", "handoff")
-        route_store.record(self.key, gates.Route(1, "hrse-product", "diff"), "evaluator", "pre-merge")
+        route_store.record(self.key, gates.Route(1, "product", "diff"), "evaluator", "pre-merge")
         route_store.record_floor(self.key, "deep", "correction-rework", decider="l1-post")
         attrs = route_store.current(self.key)["attrs"]
         self.assertEqual((attrs["path"], attrs["gate_id"], attrs["reason"], attrs["checkpoint"],
                           attrs["tier_floor"], attrs["floor_gate"]),
-                         (1, "hrse-product", "diff", "pre-merge", "deep", "correction-rework"))
+                         (1, "product", "diff", "pre-merge", "deep", "correction-rework"))
         self.assertEqual(route_store.evaluated_path(self.key), 1)
 
     def test_f1318_the_first_floor_wins(self):

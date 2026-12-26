@@ -75,6 +75,15 @@ try:
 except ImportError:
     _item_list_cache = None
 
+# harmonic-forge#1598: hints, worktree names and boards come from `projects.toml`. Read once.
+# None means it could not be read: every target then resolves, and its Tier is LOOKUP_FAILED.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
+try:
+    import manifest_scope
+    HINTS = manifest_scope.branch_hints()
+except Exception:
+    HINTS = None
+
 # harmonic-forge#257: which Tier values require the high-tier model. Defined
 # locally rather than imported from item_list_cache, because this hook must keep
 # working when that module is not importable — the `except ImportError` above is
@@ -107,7 +116,7 @@ ESCALATING_TIERS = frozenset({"deep"})
 # l1_post.py (previously 4 independent duplicate implementations). This
 # module keeps its own cache directory/TTL constants and fail-open wrapper
 # unchanged -- only the fetch internals moved.
-_CACHE_DIR = Path(tempfile.gettempdir()) / "harmonic-forge-gh-item-list-cache"
+_CACHE_DIR = Path(tempfile.gettempdir()) / "forge-gh-item-list-cache"
 _CACHE_TTL = 120
 
 # Both agents' high tiers are FAMILY allowlists; versions float.
@@ -139,30 +148,22 @@ CODEX_HIGH_FAMILIES = frozenset({"sol", "astra"})
 # maintain -- the same staleness this issue was filed for.
 
 BRANCH_ISSUE_RE = re.compile(r"^[\w.-]+/[a-zA-Z]?(\d+)-")
-HINTED_BRANCH_ISSUE_RE = re.compile(
-    r"^[\w.-]+/(?P<hint>hrse|harmonic-forge|forge|h|f)-?(?P<number>\d+)-"
-)
+HINTED_TARGETS = {hint: (p.repo, p.board_number) for hint, p in (HINTS or {}).items()}
+#: Longest hint first. With no hints at all, no branch has one; with an unreadable
+#: manifest any word may be one, so no branch main gates goes unnamed.
+_HINT_WORDS = "[A-Za-z][\\w.-]*?" if HINTS is None else (
+    "|".join(sorted(map(re.escape, HINTS), key=len, reverse=True)) or "(?!)")
+HINTED_BRANCH_ISSUE_RE = re.compile(rf"^[\w.-]+/(?P<hint>{_HINT_WORDS})-?(?P<number>\d+)-")
 #: The gate's detached-HEAD fallback (a conflicted rebase leaves a Lane 2
 #: worktree with no branch). A miss here SKIPS the gate, so this pattern has no
-#: root: it matches every absolute `.../hrse2-N-impl` directory, whatever
-#: `projects_root` says or whether it is set (harmonic-forge#1529 reforge).
-#: Every path main matched (`/tmp/...` or the operator's home worktree root,
-#: either one realpath-ed) gives the identical answer, so this is a pointwise
-#: superset of main in every config state, with no config branch to regress --
-#: anchoring to configured roots could only ever match fewer paths than main in
-#: some state. The extra matches add nothing a hostile author lacks on main,
-#: which already accepts any `/tmp/hrse2-N-impl`. Residual: a non-worktree
-#: directory named `hrse2-N-impl` reached through this fallback is gated as
-#: hrse N, which fails closed.
+#: root: it matches `<checkout folder>-N-impl` under any parent, whatever
+#: `projects_root` says (harmonic-forge#1529 reforge), and the folder name is then
+#: looked up. A directory of that name that is no worktree is gated too: fail closed.
 #: DOTALL: `.` must span a newline in an ancestor name, or that path would miss.
-#: `[a-z]?`: a letter-suffixed reforge worktree (`hrse2-7b-impl`) is hrse 7, as
+#: `[a-z]?`: a letter-suffixed reforge worktree (`app-7b-impl`) is issue 7, as
 #: worktree_issue's `_IMPL_DIR_RE` already reads it.
-WORKTREE_ISSUE_RE = re.compile(r"^/(?:.*/)?hrse2-(?P<number>\d+)[a-z]?-impl$", re.DOTALL)
-HINTED_TARGETS = {
-    "hrse": ("vitalharmony/hrse", "1"), "h": ("vitalharmony/hrse", "1"),
-    "harmonic-forge": ("vitalharmony/harmonic-forge", "3"),
-    "forge": ("vitalharmony/harmonic-forge", "3"), "f": ("vitalharmony/harmonic-forge", "3"),
-}
+WORKTREE_ISSUE_RE = re.compile(
+    r"^/(?:.*/)?(?P<dir>[^/]+)-(?P<number>\d+)[a-z]?-impl$", re.DOTALL)
 
 
 def _run(cmd: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
@@ -221,7 +222,10 @@ def resolve_issue_target(cwd: str) -> tuple[int, str | None] | None:
         if m:
             return int(m.group(1)), None
     worktree = WORKTREE_ISSUE_RE.match(os.path.realpath(cwd))
-    return (int(worktree.group("number")), "hrse") if worktree else None
+    if not worktree:
+        return None
+    hint = manifest_scope.worktree_target(worktree.group("dir")) if HINTS is not None else None
+    return (int(worktree.group("number")), hint) if hint or HINTS is None else None
 
 
 def resolve_issue_number(cwd: str) -> int | None:
@@ -368,6 +372,13 @@ def resolve_repo(cwd: str) -> str | None:
         return None
 
 
+def _origin_repo(cwd: str) -> str | None:
+    """`owner/name` from the checkout's `origin`, None when it names no GitHub repo."""
+    origin = _run(["git", "-C", cwd, "remote", "get-url", "origin"])
+    found = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", origin.stdout.strip())
+    return found.group(1) if origin.returncode == 0 and found else None
+
+
 class _TierLookupFailed:
     """harmonic-forge#656 AC6: the board read itself failed (rate limit, 403,
     timeout) -- distinct from "the issue has no Tier" (None).
@@ -473,22 +484,23 @@ def resolve_tier(cwd: str, issue_number: int, repo_hint: str | None = None,
 
     Returns None when the issue carries no tier or when the board or repo
     cannot be resolved -- both keep meaning allow. Returns LOOKUP_FAILED when
-    the read itself failed (harmonic-forge#656 AC6); `_main` denies on that
-    unless the session is already on a high-tier model.
+    the read itself failed (harmonic-forge#656 AC6), or `projects.toml` did;
+    `_main` denies on that unless the session is already on a high-tier model.
     """
-    hinted_target = HINTED_TARGETS.get(repo_hint or "")
-    if hinted_target:
-        repo, number = hinted_target
-        # Both hinted boards are owned by their repo's owner (harmonic-forge#992:
-        # the per-issue read matches the board owner as well as its number).
-        owner = repo.split("/", 1)[0]
+    if HINTS is None:
+        return LOOKUP_FAILED
+    hinted = HINTS.get(repo_hint or "")
+    if hinted:
+        repo, (owner, number) = hinted.repo, hinted.board
     else:
-        board = resolve_project_board(cwd)
-        if board is None:
-            return None
-        repo = resolve_repo(cwd)
-        if repo is None:
-            return None
+        # `mise.toml` first, so every checkout it names keeps its answer; then the home
+        # repo that `origin` names (harmonic-forge#1598), which needs no `mise.toml`.
+        board, repo = resolve_project_board(cwd), resolve_repo(cwd)
+        if not (board and repo):
+            home = manifest_scope.home_project(_origin_repo(cwd) or "")
+            if home is None or home.board is None:
+                return None
+            board, repo = home.board, home.repo
         owner, number = board
     tier = read_tier(repo, issue_number, number, run=timed_run, ttl=ttl, owner=owner)[0]
     # A branch naming a number GitHub has no issue for carries no Tier: the
@@ -558,11 +570,7 @@ def resolve_route_floor(cwd: str, issue_number: int, repo_hint: str | None = Non
             sys.path.insert(0, routing)
         import route_store
         hinted = HINTED_TARGETS.get(repo_hint or "")
-        repo = hinted[0] if hinted else resolve_repo(cwd)
-        if not repo:
-            origin = _run(["git", "-C", cwd, "remote", "get-url", "origin"])
-            found = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", origin.stdout.strip())
-            repo = found.group(1) if origin.returncode == 0 and found else None
+        repo = hinted[0] if hinted else resolve_repo(cwd) or _origin_repo(cwd)
         if not repo:
             return None
         event = route_store.current(f"{repo}#{issue_number}")
