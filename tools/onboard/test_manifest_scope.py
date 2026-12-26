@@ -6,6 +6,7 @@ checked-in `projects.toml` on purpose (AC4: the operator's repos are unchanged).
 """
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ sys.path.insert(0, str(HERE))
 import manifest  # noqa: E402
 import manifest_scope as ms  # noqa: E402
 from manifest_protocol import ManifestError  # noqa: E402
+from test_manifest_overlay import PROTOCOL  # noqa: E402
 
 
 def entry(prefix: str, repo: str, account: str | None, name: str | None = None) -> str:
@@ -60,6 +62,36 @@ class HomeProject(Scratch):
                 self.assertIsNone(ms.home_project("acme/app", path))
                 self.assertIn("ManifestError", ms.manifest_error(path))
         self.assertIsNone(ms.manifest_error(self.write(entry("Z", "acme/app", "acme"))))
+
+
+class RawPostGuarded(Scratch):
+    """harmonic-forge#1597: only a registered repo without the key is unguarded."""
+
+    def test_the_key_decides_and_every_doubt_is_guarded(self) -> None:
+        path = self.write(entry("Z", "acme/on", "acme") + PROTOCOL + "lane1_raw_post_comment = true\n"
+                          + entry("Q", "acme/off", "acme") + PROTOCOL + entry("X", "acme/bare", "acme"))
+        self.assertFalse(ms.raw_post_guarded("acme/off", path))
+        for repo in ("acme/on", "acme/bare", "acme/unlisted", "not a repo", "$X", "", None):
+            with self.subTest(repo=repo):
+                self.assertTrue(ms.raw_post_guarded(repo, path))
+        self.assertTrue(ms.raw_post_guarded("acme/off", path.parent / "absent.toml"))
+
+    def test_a_non_boolean_key_is_a_manifest_error(self) -> None:
+        path = self.write(entry("Z", "acme/on", "acme") + PROTOCOL + 'lane1_raw_post_comment = "yes"\n')
+        with self.assertRaisesRegex(ManifestError, "lane1_raw_post_comment must be boolean"):
+            manifest.load(path)
+        self.assertTrue(ms.raw_post_guarded("acme/on", path))
+
+    def test_the_live_manifest_guards_hrse_and_not_forge(self) -> None:
+        by_prefix = {p.prefix: p.repo for p in manifest.load() if p.repo}
+        self.assertEqual([k for k in by_prefix if ms.raw_post_guarded(by_prefix[k])], ["H"])
+
+    def test_the_module_imports_no_path_keyed_or_overlay_module(self) -> None:
+        source = Path(ms.__file__).read_text(encoding="utf-8")
+        imported = {name for node in ast.walk(ast.parse(source)) for name in (
+            [alias.name for alias in node.names] if isinstance(node, ast.Import)
+            else [node.module] if isinstance(node, ast.ImportFrom) else [])}
+        self.assertEqual(imported & {"manifest_identity", "manifest_overlay"}, set())
 
 
 class LivePartition(unittest.TestCase):

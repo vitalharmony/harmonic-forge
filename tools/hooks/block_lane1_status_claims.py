@@ -131,7 +131,6 @@ _closing_spec.loader.exec_module(_closing_keywords)
 CLOSING_KEYWORD = _closing_keywords.CLOSING_KEYWORD
 CLOSING_KEYWORD_URL = _closing_keywords.CLOSING_KEYWORD_URL
 
-HRSE_REPO = "vitalharmony/hrse"
 REPO_SETTING = re.compile(r'(?m)^\s*GH_REPO\s*=\s*"([^"]+)"\s*$')
 LANE3_ONLY_TASKS = {"gate-checkout", "gate-restart", "gate-e2e"}
 LANE3_MARKER_MAX_AGE_SECONDS = 12 * 60 * 60
@@ -305,8 +304,9 @@ def command_repo(
     args: list[str],
     cwd: Path | None = None,
     prefer_cwd: bool = False,
-) -> tuple[list[str], str]:
-    """Return command args and the repo resolved from flags or environment."""
+) -> tuple[list[str], str | None]:
+    """Return command args and the repo from flags, environment or the nearest
+    mise.toml. None when nothing names one (harmonic-forge#1597)."""
     repo: str | None = None
     while args and "=" in args[0] and not args[0].startswith("="):
         name, value = args[0].split("=", 1)
@@ -323,7 +323,19 @@ def command_repo(
     cwd_repo = repo_from_cwd(cwd) if cwd is not None else None
     if prefer_cwd and cwd_repo and repo is None:
         repo = cwd_repo
-    return args, repo or os.environ.get("GH_REPO") or cwd_repo or HRSE_REPO
+    return args, repo or os.environ.get("GH_REPO") or cwd_repo
+
+
+def _raw_post_guarded(repo: str | None) -> bool:
+    """`manifest_scope.raw_post_guarded`; any failure reads as guarded. The cwd is
+    never looked up in projects.toml: a `cd` this hook cannot follow would then
+    allow a post to a guarded repo (harmonic-forge#1597)."""
+    try:
+        sys.path.append(str(Path(__file__).resolve().parents[1] / "onboard"))
+        import manifest_scope  # noqa: PLC0415
+        return manifest_scope.raw_post_guarded(repo)
+    except Exception:  # noqa: BLE001 -- fail closed
+        return True
 
 
 def is_direct_transport(
@@ -383,7 +395,7 @@ def _direct_transport_scan(
     if len(args) >= 3 and args[:3] == ["gh", "issue", "edit"]:
         return any(item in {"--body", "--body-file"} for item in args[3:])
     if len(args) >= 3 and args[:3] == ["mise", "run", "post-comment"]:
-        return repo == HRSE_REPO
+        return _raw_post_guarded(repo)
     if len(args) >= 2 and args[:2] == ["gh", "api"]:
         endpoint = next((item.lstrip("/") for item in args[2:] if "/issues/" in item), "")
         is_issue_comment = bool(re.fullmatch(
@@ -396,7 +408,7 @@ def _direct_transport_scan(
     is_post_comment_script = bool(args and Path(args[0]).name == "post_comment.py") or (
         len(args) >= 2 and args[0].startswith("python") and Path(args[1]).name == "post_comment.py"
     )
-    return is_post_comment_script and repo == HRSE_REPO
+    return is_post_comment_script and _raw_post_guarded(repo)
 
 
 _BULK_COMMENTS_URL_RE = re.compile(r"/issues/\d+/comments(?:$|[/?])")

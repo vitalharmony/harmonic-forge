@@ -549,24 +549,6 @@ text = "statement = \"Each repo has a dedicated git worktree per lane; Lane 2 al
 count = 1
 
 [[finding]]
-rule = "project-name"
-path = "tools/approval/mod/hooks/register.ts"
-text = "const path = `${home}/.cache/harmonic-forge/person_prompt/${id}/${crypto.randomUUID()}`"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/batch_provenance.py"
-text = "return root / \".cache\" / \"harmonic-forge\" / \"person_prompt\" / session_id"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "statement = \"A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical sprint-plan drift_check through HRSE2's .claude/skills link, never the vendored .agents copy, fixes the drift on a docs branch, and publishes the board as the skill's final step directs (R-0402), unless the operator asked for --no-summary.\""
-count = 1
-
-[[finding]]
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "statement = \"Every lane session reads this file in full, and `universal-lane1/claude/agent.md`, before its first protocol action. A protocol question is never answered from a pointer or from memory.\""
@@ -922,12 +904,6 @@ count = 1
 
 [[finding]]
 rule = "org"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "HRSE_REPO = \"vitalharmony/hrse\""
-count = 1
-
-[[finding]]
-rule = "org"
 path = "tools/hooks/expand_lane_shorthand.py"
 text = "if not STRIP_MARKDOWN.sub(\"\", account).strip().lower().startswith(\"vitalharmony\"):"
 count = 1
@@ -1062,6 +1038,12 @@ count = 1
 rule = "project-name"
 path = "sync_rules.py"
 text = "print(f\"\\n[OK] {project_root} is linked to harmonic-forge {summary}.\")"
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/approval/mod/hooks/register.ts"
+text = "const path = `${home}/.cache/harmonic-forge/person_prompt/${id}/${crypto.randomUUID()}`"
 count = 1
 
 [[finding]]
@@ -1414,6 +1396,12 @@ count = 1
 
 [[finding]]
 rule = "project-name"
+path = "tools/hooks/batch_provenance.py"
+text = "return root / \".cache\" / \"harmonic-forge\" / \"person_prompt\" / session_id"
+count = 1
+
+[[finding]]
+rule = "project-name"
 path = "tools/hooks/block_lane1_status_claims.py"
 text = "\"Restart it via harmonic-forge's `lane3` script if you \""
 count = 1
@@ -1422,30 +1410,6 @@ count = 1
 rule = "project-name"
 path = "tools/hooks/block_lane1_status_claims.py"
 text = "\"Use `python3 ~/harmonic-forge/tools/gh/fetch_lane1_context.py --repo \""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "HRSE_REPO = \"vitalharmony/hrse\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "return args, repo or os.environ.get(\"GH_REPO\") or cwd_repo or HRSE_REPO"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "return is_post_comment_script and repo == HRSE_REPO"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "return repo == HRSE_REPO"
 count = 1
 
 [[finding]]
@@ -1829,6 +1793,18 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "tools/rules/registry.toml"
+text = "statement = \"A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and L3B for a missing grant is posted only on that refusal (harmonic-forge#1986).\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/rules/registry.toml"
+text = "statement = \"A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical sprint-plan drift_check through HRSE2's .claude/skills link, never the vendored .agents copy, fixes the drift on a docs branch, and publishes the board as the skill's final step directs (R-0402), unless the operator asked for --no-summary.\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/rules/registry.toml"
 text = "{ script = \"auto_ae_toggle.py\", events = [\"UserPromptSubmit\", \"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"harmonic-forge/.codex/hooks.json\", \"HRSE2/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
 count = 1
 
@@ -2118,10 +2094,4 @@ count = 1
 rule = "timezone"
 path = "tools/settings/instance.py"
 text = "DEFAULT_TIMEZONE = \"America/Los_Angeles\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "statement = \"A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and L3B for a missing grant is posted only on that refusal (harmonic-forge#1986).\""
 count = 1
