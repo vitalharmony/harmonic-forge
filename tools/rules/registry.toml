@@ -3323,8 +3323,8 @@ hooks = []
 id = "R-0484"
 file = "rules/universal-agent.md"
 anchor = "report-discipline"
-statement = "Questions to the operator are numbered from Q1. A clear or a new session restarts at Q1; a compaction continues. A number is never reused, and an open question keeps its number."
-text_sha = "cb042ccbab425d84"
+statement = "Questions to the operator are numbered from Q1. A clear or a new session restarts at Q1 and re-asks open questions under new numbers. Until then, no number is reused or changed."
+text_sha = "941cfc8e40650935"
 hooks = []
 
 [[rule]]

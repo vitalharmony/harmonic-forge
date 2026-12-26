@@ -3,4 +3,4 @@
 # sha256(text_sha + "\n" + statement); test_role_digest.py fails when it drifts.
 R-0419 edae4616
 R-0441 bc02e150
-R-0484 c9692f7a
+R-0484 20a52bf5

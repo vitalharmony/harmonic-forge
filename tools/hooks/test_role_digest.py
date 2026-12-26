@@ -117,8 +117,8 @@ class ListedOnce(unittest.TestCase):
     """harmonic-forge#2196 AC1, AC2: how questions are numbered, and that a failure is
     logged when it is noticed (R-0432), each reach every role exactly once."""
 
-    TEXTS = ("- Questions to the operator are numbered from Q1. A clear or a new session restarts at Q1; "
-             "a compaction continues.",
+    TEXTS = ("- Questions to the operator are numbered from Q1. A clear or a new session restarts at Q1 "
+             "and re-asks open questions under new numbers. Until then, no number is reused or changed.",
              "- The moment a protocol failure is noticed, or the operator names one, ")
 
     def test_each_is_there_once_for_every_role_and_source(self):
