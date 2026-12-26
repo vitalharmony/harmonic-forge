@@ -105,6 +105,26 @@ A project without a board simply omits `GH_PROJECT_OWNER`/
 `GH_PROJECT_NUMBER` — `gh_issue.py` prints a notice and skips that step
 rather than failing.
 
+## Reading from GitHub: `gh_read.py` (harmonic-forge#2166)
+
+A script or a session that needs one of these reads uses `gh_read.py` and never picks a
+side itself. It reads from REST or GraphQL, whichever has the larger share of its hourly
+budget left, and tries the other side once when the first gives no answer. The output is
+the same from both.
+
+```bash
+python3 ~/harmonic-forge/tools/gh/gh_read.py issue      --repo OWNER/REPO 123
+python3 ~/harmonic-forge/tools/gh/gh_read.py comments   --repo OWNER/REPO 123
+python3 ~/harmonic-forge/tools/gh/gh_read.py threads    --repo OWNER/REPO 123 124 125
+python3 ~/harmonic-forge/tools/gh/gh_read.py milestones --repo OWNER/REPO
+python3 ~/harmonic-forge/tools/gh/gh_read.py pull       --repo OWNER/REPO 130
+python3 ~/harmonic-forge/tools/gh/gh_read.py board      --repo OWNER/REPO 123 --field Status
+```
+
+It names every issue, never searches, and exits 1 with no JSON when both sides failed. The
+repo must be one that forge knows. Python callers import the functions of the same names.
+Closes, merges and posts keep their own commands.
+
 ## GraphQL vs REST quota (harmonic-forge#203)
 
 `gh`'s API access splits across **two separate 5000/hr quotas**. Draining
