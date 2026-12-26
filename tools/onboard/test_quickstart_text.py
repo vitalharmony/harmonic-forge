@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "onboard"))
+import app_install  # noqa: E402
+
 PAGE = ROOT / "docs" / "first-ticket.md"
 NAMES = "[ -f .claude/platform-skills.toml ] || echo 'skills = [\"verification-gate\"]' > .claude/platform-skills.toml"
 CLONE = "git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge"
@@ -85,9 +89,9 @@ class Quickstart(unittest.TestCase):
 
     def test_only_the_list_and_the_installers_files_are_committed(self) -> None:
         text = " ".join(quickstart().split())
-        self.assertIn("commit only `.claude/platform-skills.toml` and those the installer names "
-                      "after `Commit these to the repo`", text)
-        self.assertIn("Commit these to the repo: ", (ROOT / "tools/onboard/app_install.py").read_text(encoding="utf-8"))
+        self.assertIn(f"commit only `.claude/platform-skills.toml`, `{app_install.CONFIG}`, `{app_install.SLOT}` "
+                      "and each `CLAUDE.md` or `AGENTS.md` that the installer added a section to", text)
+        self.assertEqual({Path(name).name for name in app_install.ENTRYPOINTS}, {"CLAUDE.md", "AGENTS.md"})
         self.assertIn("do not commit them", text)
 
     def test_each_checkout_is_linked_on_its_own(self) -> None:
