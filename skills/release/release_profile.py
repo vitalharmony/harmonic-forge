@@ -41,20 +41,12 @@ VARIANTS: dict[str, dict[str, str]] = {
    Cut it from the live `main`, which the log in {{step:Notes source}} reads, never `origin/main`.
    Every edit, the gate, the commit and the push run in that worktree. The live
    checkout stays on `main` throughout: every lane reads this repo from it, and the
-   belt watcher stops when it leaves `main`.""",
+   belt watcher stops when it leaves `main`. If the release started again, the
+   worktree is already there: run `git merge main` in it instead.""",
         "branch": """before any edit, `git switch -c release/{{version}}.0`.
-   Edits on `main` are blocked (harmonic-forge#384).""",
-    },
-    "remedy_log": {
-        "worktree": """Fast-forward the live checkout and keep its `git rev-parse main` as
-   `<notes sha>`. Run the skill's `read` command again and follow the new text from
-   here. Then rerun the log from {{step:Notes source}} there.""",
-        "branch": """Commit, as in {{step:Commit}}, any correction that an earlier start of
-   this remedy left uncommitted; the operator still reads it below. Then
-   `git switch main`, `git merge --ff-only origin/main`,
-   and keep `git rev-parse main` as `<notes sha>`. Run the skill's `read` command
-   again and follow the new text from here. Rerun the log from {{step:Notes source}},
-   then `git switch release/{{version}}.0`.""",
+   Edits on `main` are blocked (harmonic-forge#384). If the release started again,
+   the branch is already there: `git switch release/{{version}}.0`, then `git merge main`.
+   The release's own commits in the log are not changes to note.""",
     },
     "back_to_main": {
         "worktree": """in the live checkout, `git fetch origin`,
@@ -179,7 +171,7 @@ def facts(profile: dict, version: str) -> dict[str, str]:
     if "light_gate" in profile:
         out["light_gate"] = profile["light_gate"]
     chosen = {
-        "branch": profile["workspace"], "remedy_log": profile["workspace"],
+        "branch": profile["workspace"],
         "back_to_main": profile["workspace"],
         "gate": "light" if "light_gate" in profile else "full",
         **{name: "several" if len(repos) > 1 else "one"

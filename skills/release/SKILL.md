@@ -49,7 +49,7 @@ The release's record is
 `~/Harmonic_Projects/reports/release-reviews/{{name}}-v{{version}}.0/release.md` (create the
 folder). After every step, write the last step finished, by its title, the operator's
 `/release` line, and each value it produced: `<n>`, `<r>`, the closed count, the
-{{workspace}}, `<notes sha>`, `<pr>`, the head SHA and the merge SHA. Keep the
+{{workspace}}, `<pr>`, the head SHA and the merge SHA. Keep the
 transaction log and a copy of each snapshot in the same folder.
 
 To resume after a clear or a compaction, run the skill's `read` command again and
@@ -58,8 +58,7 @@ tag on `origin` and the milestone live, and continue at the first step not done.
 Live state wins over the record, but a closed milestone does not finish its step:
 that step is done only when the record shows its own publish is no longer open.
 Nor does a tag on `origin` finish {{step:Tag}}: it is done only when the record says so.
-A check or CI result counts only for the head SHA it ran on. The push step's remedy for a moved `main` always starts again from
-its beginning. Ask again only for a `SCAN` or `BATCH` line that has lapsed, or for
+A check or CI result counts only for the head SHA it ran on. If `main` moved, the release starts again, as {{step:Push}} says. Ask again only for a `SCAN` or `BATCH` line that has lapsed, or for
 a `SCAN` line typed in another session.
 
 ## Steps
@@ -151,23 +150,18 @@ a `SCAN` line typed in another session.
 1. **Push.** First prove that the notes cover all of `main`:
    `git fetch origin`, then
    `git merge-base --is-ancestor origin/main release/{{version}}.0` must exit 0. If it
-   does not, correct the notes first and take `main` in last, so a remedy that
-   stops partway still fails this check. A resumed session starts the remedy
-   again from here: it never takes `<notes sha>` from a `main` it did not log.
-   {{variant:remedy_log}}
-   Run every added step between {{step:Notes source}} and {{step:Draft}} again on the new
-   log, unless its own file says that it happens once. Read each new issue by number, correct the notes, the counts and the
-   ROADMAP line, stop and ask the operator to read what changed, and commit them as
-   in {{step:Commit}}. Only then, in the {{workplace}},
-   `git merge <notes sha>`, and start again at {{step:Gate}}. Every added
-   step from there on runs again too, whatever the record says; only a step whose own
-   file says that it happens once may find it done.
-   Then re-read the milestone. If `closed_issues` is no longer the closed count,
+   does not, `main` moved, and the release starts again. Commit, as in {{step:Commit}},
+   what the {{workspace}} holds. Write in the record that the release started again and
+   that no step is finished; keep `<r>` and `<pr>`. Then go back to {{step:Clean and current}} and do every
+   step again in order, the added ones too, whatever an added step says about being
+   done already. Correct the notes and the documents that are there; the
+   operator reads the notes again, and the push updates an open PR.
+   Once it exits 0, re-read the milestone. If `closed_issues` is no longer the closed count,
    stop and ask the operator which issue it was, correct the notes, the counts and
    the ROADMAP line, stop and ask the operator to read what changed, commit them, keep the new count, and run the gate again.
    Then, in the {{workplace}},
-   `git push -u origin release/{{version}}.0` and open the PR with no closing keyword
-   in the body:
+   `git push -u origin release/{{version}}.0` and, unless it is already open, open the PR
+   with no closing keyword in the body:
    `gh pr create --repo {{repo}} --base main --head release/{{version}}.0 --title "Release v{{version}}.0 ({{repo_name}}#<r>)" --body-file <file>`.
    Keep the last path segment of the URL it prints as `<pr>`; it is not the
    milestone number `<n>`. In a `LANE=1` session a merge report follows

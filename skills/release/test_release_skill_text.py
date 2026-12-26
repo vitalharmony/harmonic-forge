@@ -103,7 +103,8 @@ REQUIRED = {
     "Branch": [f"git worktree add --no-track {WORKTREE} -b release/0.y.0 main",
                "Cut it from the live `main`, which the log in the Notes source step reads, never `origin/main`.",
                "Every edit, the gate, the commit and the push run in that worktree.",
-               "The live checkout stays on `main` throughout"],
+               "The live checkout stays on `main` throughout",
+               "If the release started again, the worktree is already there: run `git merge main` in it instead."],
     "Notes source": [LOG + "--boundary version-minor:. --all --out <scratch path>",
                      "The first line of its output must name the prior release; if it names anything "
                      "else, or the command fails, stop and ask the operator.",
@@ -148,28 +149,20 @@ REQUIRED = {
                "worktree.",
                "If there is nothing to commit because the work is already committed, go on to the push."],
     "Push": ["First prove that the notes cover all of `main`: `git fetch origin`, then "
-                   f"{NOTHING_MERGED} must exit 0. If it does not, correct the notes first "
-                   "and take `main` in last, so a remedy that stops partway still fails this "
-                   "check. A resumed session starts the remedy again from here: it never takes "
-                   "`<notes sha>` from a `main` it did not log. "
-                   "Fast-forward the live checkout and keep its `git rev-parse main` as "
-                   "`<notes sha>`. Run the skill's `read` command again and follow the new text from here. "
-                   "Then rerun the log from the Notes source step there. "
-                   "Run every added step between the Notes source step and the Draft step again on the new "
-                   "log, unless its own file says that it happens once. Read each new issue by "
-                   "number, correct the notes, the counts and the ROADMAP line, stop and "
-                   "ask the operator to read what changed, and commit "
-                   "them as in the Commit step. Only then, in the release worktree, "
-                   "`git merge <notes sha>`, and start again at the Gate step. "
-                   "Every added step from there on runs again too, whatever the record says; only a step "
-                   "whose own file says that it happens once may find it done. "
-                   "Then re-read the milestone. If `closed_issues` is no longer the closed "
+                   f"{NOTHING_MERGED} must exit 0. If it does not, `main` moved, and "
+                   "the release starts again. Commit, as in the Commit step, what the worktree holds. "
+                   "Write in the record that the release started again and that no step is finished; keep "
+                   "`<r>` and `<pr>`. Then go back to the Clean and current step and do every step again "
+                   "in order, the added ones too, whatever an added step says about being done already. "
+                   "Correct the notes and the documents that are there; the operator reads the notes "
+                   "again, and the push updates an open PR. "
+                   "Once it exits 0, re-read the milestone. If `closed_issues` is no longer the closed "
                    "count, stop and ask the operator which issue it was, correct the notes, "
                    "the counts and the ROADMAP line, stop and ask the operator to read what "
                    "changed, commit them, keep the new count, and run "
                    "the gate again. Then, in the release worktree, "
                    "`git push -u origin release/0.y.0`",
-                   "open the PR with no closing keyword in the body",
+                   "unless it is already open, open the PR with no closing keyword in the body",
                    "gh pr create --repo vitalharmony/harmonic-forge --base main "
                    "--head release/0.y.0 --title \"Release v0.y.0 (harmonic-forge#<r>)\" "
                    "--body-file <file>",
@@ -325,15 +318,13 @@ GIT_MOVES = re.compile(r"\bgit(?:\s+(?:-[cC]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+"
 GIT_MOVES_ALLOWED = ["git switch main", "git push -u origin release/0.y.0",
                      'git tag -a v0.y.0 <merge sha> -m "v0.y.0"', "git push origin v0.y.0"]
 #: The same for a repo with a branch workspace.
-OTHER_GIT_MOVES = ["git switch main", "git switch -c release/0.y.0", "git switch main",
+OTHER_GIT_MOVES = ["git switch main", "git switch -c release/0.y.0",
                    "git switch release/0.y.0", *GIT_MOVES_ALLOWED[1:], "git switch main"]
 # The sentences that only a branch workspace, a full gate or several repos print.
 OTHER_REQUIRED = [
     "**Branch:** before any edit, `git switch -c release/0.y.0`. Edits on `main` are blocked",
-    "Commit, as in the Commit step, any correction that an earlier start of this remedy left uncommitted; the "
-    "operator still reads it below. Then `git switch main`, `git merge --ff-only origin/main`, and keep `git rev-parse "
-    "main` as `<notes sha>`. Run the skill's `read` command again and follow the new text from here. Rerun the log "
-    "from the Notes source step, then `git switch release/0.y.0`.",
+    "If the release started again, the branch is already there: `git switch release/0.y.0`, then `git merge main`. "
+    "The release's own commits in the log are not changes to note.",
     "**Back to main:** `git switch main`, `git fetch origin`, `git merge --ff-only origin/main`, and confirm "
     "`git status --short` is empty. Then `git branch -d release/0.y.0`.",
     "Edit nothing in the branch while it runs. Run `mise run verify`.",
@@ -348,6 +339,7 @@ OTHER_REQUIRED = [
 ]
 # The step references that no pinned sentence above holds: each names the right step.
 STEP_REFS = [
+    "If `main` moved, the release starts again, as the Push step says.",
     "The exceptions are the Notes source step (",
     "if the read in the Next milestone step finds no",
     "read each gap issue from the Notes source step",
@@ -562,7 +554,7 @@ class ReleaseSkillText(unittest.TestCase):
         for needle in (RECORD, "run the skill's `read` command again and never reuse an old copy of this file.",
                        "After every step, write the last step finished, by its title, the operator's "
                        "`/release` line, and each value it produced: `<n>`, `<r>`, the closed "
-                       "count, the worktree, `<notes sha>`, `<pr>`, the head SHA and the merge "
+                       "count, the worktree, `<pr>`, the head SHA and the merge "
                        "SHA.",
                        "check the worktree, the PR, the tag on `origin` and the milestone live, "
                        "and continue at the first step not done. Live state wins over the "
@@ -571,8 +563,7 @@ class ReleaseSkillText(unittest.TestCase):
                        "Nor does a tag on `origin` finish the Tag step: it is done only when the record "
                        "says so. "
                        "A check or CI result counts only for the head SHA it ran on. "
-                       "The push step's remedy for a moved `main` always starts again from its "
-                       "beginning."):
+                       "If `main` moved, the release starts again, as the Push step says."):
             with self.subTest(needle=needle):
                 self.assertIn(_flat(needle), body)
 
