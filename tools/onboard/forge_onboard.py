@@ -409,20 +409,23 @@ def check_gate_adapter(project: Project) -> Check:
     no declaration is indistinguishable from an oversight, which is this
     issue's own complaint one level up. So a `runs_lane3 = true` repo must
     carry either the manifest or an explicit `needs_gate_adapter = false`, and
-    a repo with neither fails. An empty manifest would be worse than either --
-    it asserts adapters were considered while declaring nothing.
+    a repo with neither fails. A manifest that declares nothing counts as absent.
     """
     if project.protocol is None or not project.protocol.runs_lane3:
         return Check("gate adapter", SKIP, "no Lane 3")
     if project.checkout is None:
         return Check("gate adapter", SKIP, "no checkout")
     manifest_file = project.checkout / ".claude" / "gate-adapter.json"
-    if manifest_file.is_file():
+    try:
+        declared = set(json.loads(manifest_file.read_text(encoding="utf-8"))) - {"$schema"}
+    except (OSError, ValueError, TypeError):
+        declared = set()
+    if declared:
         return Check("gate adapter", OK, "declared in .claude/gate-adapter.json")
     if project.protocol.needs_gate_adapter is False:
         return Check("gate adapter", OK, "declared unnecessary for this repo")
     return Check("gate adapter", FAIL,
-                 "runs_lane3 = true but no .claude/gate-adapter.json and no "
+                 "runs_lane3 = true but .claude/gate-adapter.json declares no adapter and there is no "
                  "needs_gate_adapter = false declaration")
 
 

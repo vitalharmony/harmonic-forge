@@ -2033,9 +2033,14 @@ class GateAdapterDeclarationTests(Base):
         repo = self.make_repo()
         adapter = repo / ".claude" / "gate-adapter.json"
         adapter.parent.mkdir(parents=True, exist_ok=True)
-        adapter.write_text("{}", encoding="utf-8")
         project = self.project(repo, protocol=self._protocol())
+        adapter.write_text('{"tier_w_message": {"text": "t"}}', encoding="utf-8")
         self.assertEqual(fo.check_gate_adapter(project).status, fo.OK)
+        # harmonic-forge#1535: app_install writes a slot holding only `$schema`.
+        for silent in ('{"$schema": "s"}', "{}", "{"):
+            with self.subTest(silent=silent):
+                adapter.write_text(silent, encoding="utf-8")
+                self.assertEqual(fo.check_gate_adapter(project).status, fo.FAIL)
 
     def test_a_non_lane3_repo_is_skipped_not_failed(self) -> None:
         project = self.project(self.make_repo(), protocol=self._protocol(runs_lane3=False))

@@ -14,8 +14,8 @@ changes nothing.
 
 It creates files and appends to entrypoints. It overwrites nothing. Everything
 is worked out before the first write, so a refusal (exit 2) leaves the repo as
-it was. Exit 1 means the files are in place and an install step or `doctor`
-reported a failure.
+it was. Exit 1 means at least one file is in place and a later write, an install
+step or `doctor` failed.
 
 An existing `.claude/forge.toml` is never read here: `manifest_overlay.py` limits
 who may read one, and `doctor`, which may, judges it at the end.
@@ -50,9 +50,11 @@ NOT_MIGRATED = ("path", "worktree_dir", "token_exception")
 POINTER = b"rules/universal-agent.md"
 SECTION = b"""## Harmonic Forge
 
-This repo follows the rules in the Harmonic Forge checkout, which is at
-`$HARMONIC_FORGE_ROOT`, or `~/harmonic-forge` when that is not set. Read both
-files there before you start work:
+This repo follows the rules in the Harmonic Forge checkout. It is at
+`$HARMONIC_FORGE_ROOT`, else at `forge_root` in
+`~/.config/harmonic-forge/instance.toml`, else it is the checkout the `lane1`
+command links into, usually `~/harmonic-forge`. Read both files there before you
+start work:
 
 - `rules/universal-agent.md`: the rules every agent follows
 - `3-lane-protocol.md`: how an issue moves through the three lanes
@@ -104,14 +106,14 @@ def _toml_table(name: str, table: dict) -> list[str]:
 
 def render(project: dict) -> bytes:
     """`forge.toml` holding exactly `project`, proved by reading it back."""
-    text = "\n".join(_toml_table("project", project)) + "\n"
     try:
-        same = tomllib.loads(text) == {"project": project}
-    except tomllib.TOMLDecodeError:
+        content = ("\n".join(_toml_table("project", project)) + "\n").encode("utf-8")
+        same = tomllib.loads(content.decode("utf-8")) == {"project": project}
+    except (ValueError, RecursionError):  # not UTF-8, not TOML, or too big or deep to print
         same = False
     if not same:
-        raise Refused(f"cannot write these values as TOML: {project!r}")
-    return text.encode("utf-8")
+        raise Refused(f"cannot write these values as TOML, for the project named {project.get('name')!r}")
+    return content
 
 
 def _require_own_checkout(main: Path, repo: str, projects: list[manifest.Project]) -> None:
@@ -180,9 +182,11 @@ def plan_pointers(main: Path) -> tuple[list[tuple[Path, bytes]], list[str]]:
         data = path.read_bytes()
         if POINTER in data:
             pointed.append(name)
+        elif not os.access(path, os.W_OK):
+            raise Refused(f"{path} is read-only; make it writable, then rerun")
         else:
             gap = b"" if not data else b"\n" if data.endswith(b"\n") else b"\n\n"
-            owed.append((path, gap + SECTION))
+            owed.append((path.resolve(), gap + SECTION))  # git tracks the file, not a link to it
     if not seen:
         owed.append((main / ENTRYPOINTS[0], SECTION))
     return owed, pointed
@@ -190,8 +194,10 @@ def plan_pointers(main: Path) -> tuple[list[tuple[Path, bytes]], list[str]]:
 
 def plan_slot(main: Path, repo: str) -> tuple[bytes | None, str]:
     """`(content, "")`, or `(None, why nothing is written)`."""
-    if os.path.lexists(main / SLOT):
+    if (main / SLOT).is_file():
         return None, "already there"
+    if os.path.lexists(main / SLOT):
+        raise Refused(f"{main / SLOT} is not a file, or is a link to nothing; remove it, then rerun")
     project = manifest.by_repo().get(repo)
     if project is not None and project.protocol is not None and project.protocol.runs_lane3:
         return None, ("not written: projects.toml says this repo runs Lane 3, so it declares its own adapter "
@@ -209,9 +215,28 @@ def _require_real_claude_dir(main: Path) -> None:
 # --- The run ---------------------------------------------------------------
 
 def create(path: Path, content: bytes) -> None:
+    """A new file, whole or not there."""
     path.parent.mkdir(exist_ok=True)
-    with open(path, "xb") as handle:  # x: a file that appeared since the plan is not overwritten
-        handle.write(content)
+    handle = open(path, "xb")  # x: a file that appeared since the plan is not overwritten
+    try:
+        with handle:
+            handle.write(content)
+    except OSError:
+        path.unlink()
+        raise
+
+
+def append(path: Path, section: bytes) -> None:
+    """`section` at the end of the file, whole or not there."""
+    size = path.stat().st_size if path.exists() else None
+    if size is None:
+        return create(path, section)
+    try:
+        with open(path, "ab") as handle:
+            handle.write(section)
+    except OSError:
+        os.truncate(path, size)
+        raise
 
 
 def install_lanes(main: Path) -> int:
@@ -219,7 +244,8 @@ def install_lanes(main: Path) -> int:
     try:
         checks, code = foi.install(main)
     except foi.InstallError as exc:  # the dry run passed, then the machine or origin changed
-        say(f"launchers and worktrees: FAILED: {exc}")
+        reason = str(exc).removesuffix(" -- nothing was written")  # this command wrote files
+        say(f"launchers and worktrees: FAILED: {reason}")
         return 1
     for check in checks:
         say(check.line())
@@ -243,23 +269,31 @@ def run(args: argparse.Namespace) -> int:
     foi.install(main, dry_run=True)  # its refusals come before the first write
 
     say(f"{repo} at {main}")
-    written = []
-    for relative, content, note in ((CONFIG, config, config_note), (SLOT, slot, slot_note)):
-        if content is not None:
-            create(main / relative, content)
-            written.append(str(relative))
-        say(f"{relative}: {note or 'written'}")
-    for path, section in pointers:
-        with open(path, "ab") as handle:
-            handle.write(section)
-        written.append(path.name)
-        say(f"{path.name}: rules pointer written")
+    written: list[str] = []
+    failure = None
+    try:
+        for relative, content, note in ((CONFIG, config, config_note), (SLOT, slot, slot_note)):
+            if content is not None:
+                create(main / relative, content)
+                written.append(str(relative))
+            say(f"{relative}: {note or 'written'}")
+        for path, section in pointers:
+            append(path, section)
+            written.append(str(path.relative_to(main)))
+            say(f"{written[-1]}: rules pointer written")
+    except OSError as exc:
+        if not written:
+            raise
+        failure = exc
     for name in pointed:
         say(f"{name}: rules pointer already there")
     if config is not None and args.migrate:
         say("Keep this repo's entry in projects.toml: the lanes still read it there.")
     if written:
         say(f"Commit these to the repo: {' '.join(written)}")
+    if failure is not None:
+        say(f"FAILED: {failure}; fix that, then rerun")
+        return 1
     failed = install_lanes(main)
     return 1 if run_doctor(main) or failed else 0
 

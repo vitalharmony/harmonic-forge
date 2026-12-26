@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import resource
 import subprocess
 import sys
 import tomllib
@@ -42,17 +43,22 @@ class InstallCase(DoctorCase):
         for link in self.bin.iterdir():
             link.unlink()
 
-    def run_it(self, *args: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess:
+    def run_it(self, *args: str | bytes, cwd: Path | None = None, largest: int | None = None,
+               **env: str) -> subprocess.CompletedProcess:
+        """`largest`: a write past this many bytes in one file fails, as a full disk's does."""
+        def limit() -> None:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (largest, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
         return subprocess.run([sys.executable, str(self.code / "tools/onboard/app_install.py"), *args],
                               cwd=cwd or self.app, env={**self.env, **env}, capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL, check=False)
+                              stdin=subprocess.DEVNULL, check=False,
+                              preexec_fn=None if largest is None else limit)
 
     def installs(self, *args: str, **kwargs) -> str:
         proc = self.run_it(*args, **kwargs)
         self.assertEqual((proc.returncode, proc.stderr), (0, ""), proc.stdout)
         return proc.stdout
 
-    def refuses(self, *args: str, says: str, **kwargs) -> None:
+    def refuses(self, *args: str | bytes, says: str, **kwargs) -> None:
         """Exit 2, one line naming why, and not one byte changed."""
         before = self.tree()
         proc = self.run_it(*args, **kwargs)
@@ -120,6 +126,46 @@ class Fresh(InstallCase):
         (self.bin / "lane1").write_text("mine\n", encoding="utf-8")
         self.assertEqual(self.run_it().returncode, 1)
 
+    def test_a_failed_fetch_does_not_claim_nothing_was_written(self) -> None:
+        stub = self.stubs / "git"  # `ls-remote` still answers, so the dry run passes
+        text = stub.read_text(encoding="utf-8")
+        self.assertEqual(text.count('case "$*" in'), 1)
+        stub.write_text(text.replace('case "$*" in', 'case "$*" in\n*"fetch "*) echo early EOF >&2; exit 128;;'),
+                        encoding="utf-8")
+        proc = self.run_it("--prefix", "Z")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("launchers and worktrees: FAILED: git fetch", proc.stdout)
+        self.assertNotIn("nothing was written", proc.stdout)
+
+
+class FailedWrites(InstallCase):
+    """A write that fails leaves whole files only, and a rerun finishes the job."""
+
+    def fails(self, largest: int, committed: str) -> None:
+        proc = self.run_it("--prefix", "Z", largest=largest)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(f"Commit these to the repo: {committed}\n", proc.stdout)
+        self.assertIn("FAILED: ", proc.stdout)
+
+    def test_the_first_write_failing_is_exit_2_with_no_file(self) -> None:
+        proc = self.run_it("--prefix", "Z", largest=10)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertFalse(self.config.exists())
+
+    def test_a_cut_off_slot_is_removed_and_the_rerun_writes_it(self) -> None:
+        self.fails(80, ".claude/forge.toml")
+        self.assertFalse(self.adapter.exists())
+        self.installs()
+        self.assertIn("$schema", json.loads(self.adapter.read_text(encoding="utf-8")))
+
+    def test_a_cut_off_pointer_leaves_the_entrypoint_as_it_was(self) -> None:
+        entry = self.app / "CLAUDE.md"
+        entry.write_text("# Mine\n" * 20, encoding="utf-8")
+        self.fails(300, ".claude/forge.toml .claude/gate-adapter.json")
+        self.assertEqual(entry.read_text(encoding="utf-8"), "# Mine\n" * 20)
+        self.installs()
+        self.assertEqual(entry.read_text(encoding="utf-8").count("## Harmonic Forge"), 1)
+
 
 class Refusals(InstallCase):
     def test_a_new_repo_needs_a_prefix(self) -> None:
@@ -159,10 +205,31 @@ class Refusals(InstallCase):
         self.refuses("--prefix", "Z", says="registers filler/filler at")
 
     def test_a_value_toml_cannot_hold_is_refused(self) -> None:
-        self.refuses("--prefix", "Z", "--name", "a\x7fb", says="cannot write these values as TOML")
+        for name in ("a\x7fb", b"a\xffb"):
+            self.refuses("--prefix", "Z", "--name", name, says="cannot write these values as TOML")
+        deep: dict = {}
+        for _ in range(1100):
+            deep = {"n": deep}
+        for value in (1 << 16000, deep):
+            with self.assertRaises(app_install.Refused):
+                app_install.render({"name": "app", "value": value})
+
+    def test_a_read_only_entrypoint_is_refused_before_any_write(self) -> None:
+        (self.app / "CLAUDE.md").write_text("# Mine\n", encoding="utf-8")
+        (self.app / "CLAUDE.md").chmod(0o444)
+        self.refuses("--prefix", "Z", says="is read-only")
+
+    def test_a_slot_that_is_a_link_to_nothing_is_refused(self) -> None:
+        self.adapter.parent.mkdir()
+        self.adapter.symlink_to("gone.json")
+        self.refuses("--prefix", "Z", says="a link to nothing")
 
 
 class Entrypoints(InstallCase):
+    def test_the_pointer_names_every_place_a_forge_root_comes_from(self) -> None:
+        for place in (b"$HARMONIC_FORGE_ROOT", b"`forge_root`", b"instance.toml", b"`lane1`"):
+            self.assertIn(place, app_install.SECTION)
+
     def test_a_pointer_already_there_is_not_repeated(self) -> None:
         text = f"# Mine\n\nSee `harmonic-forge/{POINTER}`."
         (self.app / "CLAUDE.md").write_text(text, encoding="utf-8")
@@ -181,8 +248,13 @@ class Entrypoints(InstallCase):
     def test_two_names_for_one_file_are_edited_once(self) -> None:
         (self.app / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
         (self.app / "CLAUDE.md").symlink_to("AGENTS.md")
-        self.installs("--prefix", "Z")
+        self.git("add", "-A", cwd=self.app)
+        out = self.installs("--prefix", "Z")
         self.assertTrue((self.app / "CLAUDE.md").is_symlink())
+        # Adding exactly the files the command names leaves nothing changed behind.
+        named = re.search(r"^Commit these to the repo: (.+)$", out, re.MULTILINE).group(1).split()
+        self.git("add", *named, cwd=self.app)
+        self.assertEqual(self.git("diff", "--name-only", cwd=self.app).strip(), "")
         self.assertEqual((self.app / "AGENTS.md").read_text(encoding="utf-8").count("## Harmonic Forge"), 1)
 
     def test_a_link_out_of_the_repo_is_refused(self) -> None:

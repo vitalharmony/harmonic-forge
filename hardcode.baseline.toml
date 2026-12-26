@@ -155,7 +155,7 @@ count = 1
 [[finding]]
 rule = "forge-root"
 path = "tools/onboard/app_install.py"
-text = "`$HARMONIC_FORGE_ROOT`, or `~/harmonic-forge` when that is not set. Read both"
+text = "command links into, usually `~/harmonic-forge`. Read both files there before you"
 count = 1
 
 [[finding]]
@@ -1691,7 +1691,13 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "tools/onboard/app_install.py"
-text = "`$HARMONIC_FORGE_ROOT`, or `~/harmonic-forge` when that is not set. Read both"
+text = "`~/.config/harmonic-forge/instance.toml`, else it is the checkout the `lane1`"
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/onboard/app_install.py"
+text = "command links into, usually `~/harmonic-forge`. Read both files there before you"
 count = 1
 
 [[finding]]
