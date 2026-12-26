@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""A fold owed because a promoted rule failed again names an open issue
+(harmonic-forge#2171).
+
+The rule already exists, so sorting memory files changes nothing: the failure
+needs a gate, and the gate needs an issue. `fold_due.py --record` asks this
+module which kind of failure was most common, and refuses until the operator's
+log of it has an open issue. A kind is the `tool` and `class` a record carries.
+
+Imported only by `--record`: the check that says a fold is owed makes no
+network call and must not depend on this file.
+"""
+from __future__ import annotations
+
+import sys
+import tomllib
+from pathlib import Path
+from typing import NamedTuple
+
+_HERE = Path(__file__).resolve().parent
+REGISTRY = _HERE.parent / "rules" / "registry.toml"
+#: Fewer events than this is not a repeated failure.
+THRESHOLD = 2
+
+
+class Kind(NamedTuple):
+    rule: str
+    tool: str
+    cls: str
+    count: int
+
+    @property
+    def name(self) -> str:
+        return f"{self.tool}/{self.cls}"
+
+
+def promoted_rules(path: Path = REGISTRY) -> set[str]:
+    """Every rule id in the registry. Raises when it cannot be read."""
+    rows = tomllib.loads(path.read_text(encoding="utf-8"))["rule"]
+    return {str(row["id"]) for row in rows}
+
+
+def required(events: dict[str, dict], registry: set[str]) -> Kind | None:
+    """The most common kind of failure among the promoted rules that failed
+    again, or None. `events` is `fold_due.failure_events`' result. A tie takes
+    the name that sorts first."""
+    from capture_failure import NO_TOOL, REASONING_CLASS  # noqa: PLC0415
+    found: list[Kind] = []
+    for rule, units in events.items():
+        if rule not in registry or len(units) < THRESHOLD:
+            continue
+        counts: dict[tuple[str, str], int] = {}
+        for kinds in units.values():
+            for kind in kinds:  # a set: one event counts once per kind
+                counts[kind] = counts.get(kind, 0) + 1
+        found += [Kind(rule, tool, cls, n) for (tool, cls), n in counts.items()
+                  if tool and cls and (tool, cls) != (NO_TOOL, REASONING_CLASS) and n >= THRESHOLD]
+    return min(found, key=lambda k: (-k.count, k.rule, k.tool, k.cls)) if found else None
+
+
+def _read_issue(repo: str, number: int) -> tuple[str, str]:
+    from ui_grant import read_target  # noqa: PLC0415
+    return read_target(repo, number)
+
+
+def problem(kind: Kind, given: str | None) -> str | None:
+    """Why the fold cannot be recorded, or None when `given` names an open issue
+    for `kind`. `given` is `<tool>/<class>=<KEY>`."""
+    row = f"{kind.rule} failed again; its most common kind is {kind.name}, {kind.count} times"
+    ask = (f"{row}. File an issue for a gate on it, or find the open one, then record with "
+           f"--enforcement {kind.name}=<KEY>")
+    if not given:
+        return ask
+    name, equals, key = given.rpartition("=")
+    if not equals or name.strip() != kind.name:
+        return f"--enforcement {given!r} does not name that kind. {ask}"
+    gh = str(_HERE.parent / "gh")
+    if gh not in sys.path:
+        sys.path.insert(0, gh)
+    from imc_waiver import key_target  # noqa: PLC0415
+    target = key_target(key)
+    if target is None:
+        return f"{key.strip()!r} is not an issue key such as F1234. {ask}"
+    verdict, detail = _read_issue(*target)
+    if verdict != "open":
+        return f"{key.strip()} is not an open issue ({verdict}: {detail}). {ask}"
+    return None
