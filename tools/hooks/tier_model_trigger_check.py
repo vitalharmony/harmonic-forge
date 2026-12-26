@@ -39,6 +39,8 @@ too, so `vitalharmony/hrse#1830 queued-for-l2` is checked like a trigger.
   "no Tier".
 - Refs past the read cap block a non-high model ("too many issue references
   to check"); on a high model they are listed as unchecked.
+- A prompt that is only one `PARK` line assigns no work: it passes before any
+  Tier is read (harmonic-forge#2170). Any other text beside it is checked.
 - `LANE_MODEL` (launch-time, which an agent cannot set on its own running
   session) skips the check with a visible note.
 
@@ -63,6 +65,7 @@ import expand_lane_shorthand  # noqa: E402
 import model_tier_gate  # noqa: E402
 import route_floor_marker  # noqa: E402
 import session_model  # noqa: E402
+import tasklist_owed  # noqa: E402
 
 _MAX_TIER_READS = 6
 # Per board read. `_MAX_TIER_READS * _READ_TIMEOUT_SECONDS` stays under the
@@ -412,12 +415,29 @@ def _may_clear(refs: list[tuple[str, int]], lookup) -> bool:
     return all(lookup(repo, number)[0] in ("fast", "standard", None) for repo, number in refs)
 
 
+def _only_a_park_line(prompt: str) -> bool:
+    """True when the grant hook would read this prompt as a `PARK` line for a key it
+    accepts, and it holds nothing else, before it or after it (harmonic-forge#2170).
+    `splitlines` is how that hook reads lines. Who sent the line is not checked: it
+    assigns no work."""
+    head = expand_lane_shorthand.directive_head(prompt)
+    park = expand_lane_shorthand._PARK_RE.match(head[0]) if head else None
+    if park is None:
+        return False
+    key = park.group(1).upper()
+    if key[1] == "0" or not tasklist_owed.KEY_RE.match(key):
+        return False
+    return not any(line.strip() for line in prompt.splitlines()[1:])
+
+
 def run(payload: dict, env: dict | None = None, lookup=None, model=_UNSET) -> dict | None:
     env = os.environ if env is None else env
     if env.get("LANE") not in ("1", "2"):
         return None
     prompt = payload.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
+        return None
+    if _only_a_park_line(prompt):
         return None
     cwd = payload.get("cwd") or os.getcwd()
     refs = collect_refs(prompt, cwd)
