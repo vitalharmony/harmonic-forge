@@ -46,7 +46,7 @@ elsewhere. There is no `transaction-log.md` (harmonic-forge#883).
 
 **Its own release series.** `harmonic-forge`'s work is pulled by multiple
 ventures and belongs to no single venture's release, so it carries its own
-SemVer `0.y` milestones plus `Later`, independent of CymaGraph's series
+SemVer `X.Y` milestones plus `Later`, independent of CymaGraph's series
 (operator decision 184, harmonic-forge#1382). Once those milestones exist,
 `--milestone` is required on every new issue, as in `hrse`. Filing into
 `Later` (any open milestone that is not the current release) owes no handoff
