@@ -41,9 +41,9 @@ def _matches(pattern: re.Pattern[str], value) -> bool:
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
-def _whole(value, least: int) -> bool:
+def _count(value) -> bool:
     # A TOML boolean is a Python int, so the type is compared exactly.
-    return type(value) is int and value >= least
+    return type(value) is int and value >= 1
 
 
 def _text(value) -> bool:
@@ -54,8 +54,7 @@ def _text(value) -> bool:
 TYPES = {
     "text": (_text, "a non-empty string"),
     "bool": (lambda v: isinstance(v, bool), "true or false"),
-    "whole": (lambda v: _whole(v, 0), "a whole number"),
-    "count": (lambda v: _whole(v, 1), "a whole number above 0"),
+    "count": (_count, "a whole number above 0"),
     "date": (lambda v: type(v) is datetime.date, "a date such as 2026-12-26"),
     "name": (lambda v: _matches(_NAME, v), "lowercase letters, digits, `-` and `_`"),
     "kind": (lambda v: v in KINDS, f"one of {', '.join(KINDS)}"),
@@ -78,7 +77,7 @@ FIELDS = {
     "wiring": ("tables", False),
 }
 WIRING_FIELDS = {
-    "event": ("text", True), "order": ("whole", True), "guarded": ("bool", True),
+    "event": ("text", True), "order": ("count", True), "guarded": ("bool", True),
     "matcher": ("text", False), "timeout": ("count", False),
 }
 RETIRED_FIELDS = {"name": ("name", True), "date": ("date", True)}
@@ -109,11 +108,13 @@ def _tables(value) -> list[dict] | None:
 
 
 def _registered(root: Path) -> set[str]:
-    """Every `name` and `repo` in the root's projects.toml."""
+    """Every `name` and `repo` in the root's projects.toml, and each repo without its
+    owner, in lower case."""
     projects = _tables(load(root / PROJECTS).get("project", []))
     if projects is None:
         raise ManifestError(f"{PROJECTS}: `project` must be an array of tables ([[project]])")
-    return {p[key] for p in projects for key in ("name", "repo") if _text(p.get(key))}
+    named = {p[key].casefold() for p in projects for key in ("name", "repo") if _text(p.get(key))}
+    return named | {n.rpartition("/")[2] for n in named}
 
 
 def _unknown(table: dict, allowed, label: str) -> list[str]:
@@ -204,8 +205,13 @@ def problems(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
                 rows.append((f"{file}: {name}", data.get("side"), entry))
 
     retired_names = {e["name"] for _label, _side, e in retired if _text(e.get("name"))}
+    dated: dict[str, str] = {}
     for label, _side, entry in retired:
         found += _field_problems(entry, RETIRED_FIELDS, label)
+        if _text(entry.get("name")):
+            if entry["name"] in dated:
+                found.append(f"{label}: retired twice, also {dated[entry['name']]}")
+            dated.setdefault(entry["name"], label)
     names: dict[str, str] = {}
     orders: dict[tuple, str] = {}
     for label, side, piece in pieces:
@@ -219,7 +225,7 @@ def problems(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
                 found.append(f"{label}: a retired name is never reused")
         for wiring in _tables(piece.get("wiring")) or []:
             event, order = wiring.get("event"), wiring.get("order")
-            if _text(event) and _whole(order, 0) and isinstance(side, str):
+            if _text(event) and _count(order) and isinstance(side, str):
                 if (side, event, order) in orders:
                     found.append(f"{label}: its `order` in {event} is taken by {orders[side, event, order]}")
                 orders.setdefault((side, event, order), label)
@@ -227,7 +233,7 @@ def problems(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
         needs = entry.get("needs") if isinstance(entry.get("needs"), list) else []
         values = [("name", entry.get("name"))] + [("needs", n) for n in needs]
         for field, value in values:
-            if isinstance(value, str) and {value, value.partition(":")[2]} & registered:
+            if isinstance(value, str) and {v.strip().casefold() for v in (value, value.partition(":")[2])} & registered:
                 found.append(f"{label}: `{field}` names a registered repo; no manifest names one")
     return [_one_line(p) for p in found]
 

@@ -6,6 +6,7 @@ import contextlib
 import copy
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -74,6 +75,9 @@ class Shipped(unittest.TestCase):
                  if line.startswith("test ! -f tools/registry/pieces.py || python3 tools/registry/pieces.py validate ||")]
         self.assertEqual(len(lines), 1)
         self.assertIn("[PRECHECK] FAILED: pieces.py validate; the full check did not run", lines[0])
+        run = subprocess.run(["bash", "-c", f"set -e\npython3() {{ return 1; }}\n{lines[0]}\necho went on"],
+                             cwd=P.FORGE_ROOT, capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
         self.assertIn("precheck", tasks["check"]["depends"])
 
     def test_the_operator_manifest_is_an_operator_path(self):
@@ -88,17 +92,17 @@ class Shipped(unittest.TestCase):
             forms[f'f="@FORGE_ROOT@/{file}"; [ -f "$f" ] && python3 "$f" || true'] = (file, True)
         hooks = json.loads((P.FORGE_ROOT / "tools/lane/lane_hooks.json").read_text(encoding="utf-8"))["hooks"]
         for event, blocks in hooks.items():
-            for block in blocks:
-                for handler in block["hooks"]:
-                    if any(file in handler["command"] for file in DELIVERED):
-                        live.setdefault(event, []).append(
-                            (block.get("matcher"), handler.get("timeout"), *forms[handler["command"]]))
+            handlers = [(block, handler) for block in blocks for handler in block["hooks"]]
+            for order, (block, handler) in enumerate(handlers, 1):
+                if any(file in handler["command"] for file in DELIVERED):
+                    live.setdefault(event, []).append(
+                        (order, block.get("matcher"), handler.get("timeout"), *forms[handler["command"]]))
         declared: dict[str, list] = {}
         wirings = [(w, p["file"]) for p in _manifests()[CORE]["piece"] if p["file"] in DELIVERED
                    for w in p.get("wiring", [])]
         for wiring, file in sorted(wirings, key=lambda pair: pair[0]["order"]):
             declared.setdefault(wiring["event"], []).append(
-                (wiring.get("matcher"), wiring.get("timeout"), file, wiring["guarded"]))
+                (wiring["order"], wiring.get("matcher"), wiring.get("timeout"), file, wiring["guarded"]))
         self.assertEqual(sum(map(len, live.values())), 3)
         self.assertEqual(declared, live)
 
@@ -122,7 +126,9 @@ class Refused(Case):
         self.rule("sample-rule", "unknown field(s) repo", repo="x")
 
     def test_a_missing_required_field(self):
-        self.rule("sample-rule", "missing required field `level`", drop="level")
+        for field in ("kind", "file", "level", "codex"):
+            with self.subTest(field=field):
+                self.rule("sample-rule", f"missing required field `{field}`", drop=field)
 
     def test_a_missing_name_is_named_by_its_place(self):
         self.rule("piece 1", "missing required field `name`", drop="name")
@@ -142,6 +148,12 @@ class Refused(Case):
         manifests[OPERATOR]["piece"] = [RULE]
         self.one(manifests, OPERATOR, "sample-rule", "retired name")
 
+    def test_one_name_retired_twice(self):
+        manifests = _manifests()
+        manifests[CORE]["retired"] = tomllib.loads('[[r]]\nname = "old-rule"\ndate = 2026-12-26')["r"]
+        manifests[OPERATOR]["retired"] = tomllib.loads('[[r]]\nname = "old-rule"\ndate = 2026-12-27')["r"]
+        self.one(manifests, OPERATOR, "old-rule", "retired twice", CORE)
+
     def test_a_missing_file(self):
         self.rule("sample-rule", "no_such_rule.md", file="rules/no_such_rule.md")
 
@@ -159,9 +171,13 @@ class Refused(Case):
 
     def test_a_need_that_is_a_registered_repo(self):
         projects = tomllib.loads((P.FORGE_ROOT / "projects.toml").read_text(encoding="utf-8"))["project"]
-        for value in (projects[0]["name"], projects[0]["repo"]):
-            with self.subTest(value=value):
-                self.rule("sample-rule", "`needs` names a registered repo", needs=[f"fact:{value}"])
+        for project in projects:
+            own = project["repo"].rpartition("/")[2]
+            for value in (project["name"], project["repo"], own, own.upper(), f"{own} "):
+                with self.subTest(value=value):
+                    self.rule("sample-rule", "`needs` names a registered repo", needs=[f"fact:{value}"])
+            with self.subTest(name=own):
+                self.rule("registered repo", name=own.lower())
 
     def test_a_reason_may_mention_a_repo(self):
         manifests = _manifests()
@@ -216,7 +232,7 @@ class Wiring(Case):
     def test_the_fields_of_a_wiring(self):
         for field in ("event", "order", "guarded"):
             self.hook("wiring 1", f"missing required field `{field}`", drop=field)
-        for field, value in (("event", 3), ("order", True), ("order", -1), ("guarded", 1), ("matcher", ""),
+        for field, value in (("event", 3), ("order", True), ("order", 0), ("guarded", 1), ("matcher", ""),
                              ("timeout", True), ("timeout", 0)):
             with self.subTest(field=field, value=value):
                 self.hook("wiring 1", f"`{field}` must be", **{field: value})
