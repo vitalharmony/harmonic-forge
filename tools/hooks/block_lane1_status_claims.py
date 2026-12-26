@@ -664,8 +664,8 @@ def lane2_write_in_main_checkout(file_path: str, cwd: Path) -> bool:
 
     Checks both the lexically-normalized path and the symlink-resolved
     path: a project's main checkout can contain real symlinks out to
-    ~/harmonic-forge (e.g. HRSE2's `.claude/rules/backend-python.md` and
-    siblings) — resolving only the symlinked form would let a LANE=2
+    ~/harmonic-forge (e.g. HRSE2's `.claude/rules/lane-shorthand.md` and
+    its agents) — resolving only the symlinked form would let a LANE=2
     session edit those platform-rule files through an in-checkout path
     undetected. Fails open (returns False, i.e. allows) on any path it
     cannot resolve, or if cwd isn't inside a git repo at all — this is a
@@ -745,7 +745,7 @@ def write_on_main_branch(file_path: str, cwd: Path) -> bool:
     # `lane2_write_in_main_checkout` above and for the identical reason
     # (harmonic-forge#384 preclose review, live-reproduced): a project's
     # checkout can contain real symlinks out to another repo entirely --
-    # HRSE2's `.claude/rules/backend-python.md` and siblings point at
+    # HRSE2's `.claude/rules/lane-shorthand.md` and its agents point at
     # ~/harmonic-forge. Checking only the lexical form lets an Edit/Write
     # through a symlink whose OWN directory sits in a feature-branch (or
     # untracked-there) checkout silently modify a tracked file in a

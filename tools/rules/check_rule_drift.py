@@ -148,9 +148,9 @@ def collect_source_spans(root: Path, globs: tuple[str, ...] = _ANNOTATED_GLOBS) 
     found: dict[str, tuple[Path, str]] = {}
     for pattern in globs:
         for path in sorted(root.glob(pattern)):
-            # Skip symlinks. HRSE2's `.claude/rules/` contains three symlinks
-            # into `harmonic-forge/rules/` (backend-python.md,
-            # frontend-typescript.md, lane-shorthand.md); those files are
+            # Skip symlinks. HRSE2's `.claude/rules/` links into
+            # `harmonic-forge/rules/` (lane-shorthand.md; a rule with `paths:` is
+            # a copy with no markers, harmonic-forge#2199); those files are
             # annotated in FORGE's registry, so following the link makes their
             # IDs look like orphans here. harmonic-forge#447 always intended to
             # skip them -- it only passed because forge's own annotation had
