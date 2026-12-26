@@ -192,8 +192,8 @@ def _board_owners() -> dict[str, str]:
 
 
 def _boards() -> dict[str, str]:
-    """`{owner/name: board_number}` from `projects.toml`; empty when it cannot
-    load, which `lookup_tier` reports as a failed read (harmonic-forge#1598).
+    """`{owner/name: board_number}` from `projects.toml`, else the gate's
+    hinted targets (the home repos) if the manifest cannot load.
 
     Every repo with a board is included, whatever its account (harmonic-forge#820): the read for
     a repo runs as THAT repo's own slot (`lookup_tier`), so a kenekted issue's Tier is read as
@@ -204,7 +204,8 @@ def _boards() -> dict[str, str]:
 
         return {repo.lower(): board[1] for repo, board in repo_boards().items()}
     except Exception:  # noqa: BLE001
-        return {}
+        return {repo.lower(): number
+                for repo, number in model_tier_gate.HINTED_TARGETS.values()}
 
 
 def _timed_run(cmd: list[str], env: dict | None = None) -> subprocess.CompletedProcess:

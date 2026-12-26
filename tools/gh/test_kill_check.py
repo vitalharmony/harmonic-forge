@@ -524,8 +524,7 @@ class KillCheckTests(_RepoFixture):
                          ["killed", "vacuous"])
 
     def test_forge_import_root_points_to_mutated_scratch(self) -> None:
-        git(self.repo, "remote", "set-url", "origin",
-            "https://github.com/vitalharmony/harmonic-forge.git")
+        """Forge is stubbed as `REPO`, so a literal forge name in kill_check fails here."""
         (self.repo / "forge_check.py").write_text(
             "import os\nfrom f import f\n"
             "assert os.environ['HARMONIC_FORGE_ROOT'] == os.getcwd()\n"
@@ -533,11 +532,9 @@ class KillCheckTests(_RepoFixture):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "forge check")
         self.write_checks(test=["python3", "forge_check.py"])
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(kill.run(argparse.Namespace(
-                repo="vitalharmony/harmonic-forge", issue=846, base="origin/main",
-                head="HEAD", checks=str(self.checks_file), timeout=300)), 0)
-        self.assertEqual(kill.read_receipt("vitalharmony/harmonic-forge", 846)["status"], "pass")
+        with patch.object(kill.manifest_scope, "forge_project", return_value=argparse.Namespace(repo=REPO)):
+            self.assertEqual(self.execute(), 0)
+        self.assertEqual(self.receipt()["status"], "pass")
 
     def test_only_forge_gets_the_import_root(self) -> None:
         """harmonic-forge#1598: forge is the repo this checkout's own `origin` names."""

@@ -100,11 +100,11 @@ def branch_hints(manifest: Path | None = None) -> dict[str, _manifest.Project] |
         return None
 
 
-def worktree_target(folder: str, manifest: Path | None = None) -> str | None:
-    """The branch hint of the project whose checkout folder is named `folder`, in any
-    letter case, else None. By name only: a lookup by path would need a root, and a
-    root that does not match skips the Tier gate (harmonic-forge#1529)."""
-    for project in (branch_hints(manifest) or {}).values():
+def worktree_target(folder: str, hints: dict[str, _manifest.Project]) -> str | None:
+    """The branch hint of the project in `hints` whose checkout folder is named `folder`,
+    in any letter case, else None. By name only: a lookup by path would need a root, and
+    a root that does not match skips the Tier gate (harmonic-forge#1529)."""
+    for project in hints.values():
         if project.checkout and project.checkout.name.lower() == folder.lower():
             return project.name.lower()
     return None

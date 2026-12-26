@@ -180,6 +180,14 @@ class AnUnreadableManifest(Scratch):
         self.assertEqual(out[2]["decision"], "block")
         self.assertNotIn("decision", out[3])
 
+    def test_a_manifest_that_goes_after_the_first_read_changes_no_answer(self) -> None:
+        path = self.checkout("work", "feat/12-thing", "Acme/App")
+        out = self.probe(
+            "import tier_model_trigger_check as t\n"
+            "os.unlink(os.environ['FORGE_PROJECTS_MANIFEST'])\n"
+            f"out = [g.resolve_issue_target('/srv/app-12-impl'), g.resolve_tier({path!r}, 12), "
+            "t.lookup_tier('acme/app', 12, t._boards())[0], calls]")
+        self.assertEqual(out, [[12, "app"], "deep", "deep", [["acme/app", 12, "7", "acme"]] * 2])
 
     def test_a_manifest_module_that_cannot_import_blocks_and_still_expands(self) -> None:
         out = self.probe(

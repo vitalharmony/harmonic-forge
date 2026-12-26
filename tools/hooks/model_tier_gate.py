@@ -149,8 +149,7 @@ _HINT_WORDS = "[A-Za-z][\\w.-]*?" if HINTS is None else (
 HINTED_BRANCH_ISSUE_RE = re.compile(rf"^[\w.-]+/(?P<hint>{_HINT_WORDS})-?(?P<number>\d+)-")
 #: The gate's detached-HEAD fallback (a conflicted rebase leaves a Lane 2
 #: worktree with no branch). A miss here SKIPS the gate, so this pattern has no
-#: root: it matches `<checkout folder>-N-impl` under any parent, whatever
-#: `projects_root` says (harmonic-forge#1529 reforge), and the folder name is then
+#: root (harmonic-forge#1529 reforge): any parent matches, and the folder name is then
 #: looked up. A directory of that name that is no worktree is gated too: fail closed.
 #: DOTALL: `.` must span a newline in an ancestor name, or that path would miss.
 #: `[a-z]?`: a letter-suffixed reforge worktree (`app-7b-impl`) is issue 7, as
@@ -217,7 +216,7 @@ def resolve_issue_target(cwd: str) -> tuple[int, str | None] | None:
     worktree = WORKTREE_ISSUE_RE.match(os.path.realpath(cwd))
     if not worktree:
         return None
-    hint = manifest_scope.worktree_target(worktree.group("dir")) if HINTS is not None else None
+    hint = manifest_scope.worktree_target(worktree.group("dir"), HINTS) if HINTS is not None else None
     return (int(worktree.group("number")), hint) if hint or HINTS is None else None
 
 
@@ -489,7 +488,8 @@ def resolve_tier(cwd: str, issue_number: int, repo_hint: str | None = None,
         # `mise.toml` first; then the home repo that `origin` names (harmonic-forge#1598).
         board, repo = resolve_project_board(cwd), resolve_repo(cwd)
         if not (board and repo):
-            home = manifest_scope.home_project(_origin_repo(cwd) or "")
+            origin = (_origin_repo(cwd) or "").lower()
+            home = next((p for p in HINTS.values() if p.repo == origin), manifest_scope.home_project(origin))
             if home is None or home.board is None:
                 return None
             board, repo = home.board, home.repo

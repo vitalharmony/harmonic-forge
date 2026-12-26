@@ -149,12 +149,11 @@ class BranchHints(Scratch):
                      self.write(home.replace('board_owner = "acme"', 'board_owner = ["acme"]'))):
             with self.subTest(path=str(path)):
                 self.assertIsNone(ms.branch_hints(path))
-                self.assertIsNone(ms.worktree_target("app", path))
 
     def test_a_worktree_folder_is_looked_up_by_the_checkout_folder_name(self) -> None:
         path = self.write(entry("Z", "acme/app", "acme", "App") + self.BOARD + 'path = "/srv/The App"\n')
-        self.assertEqual(ms.worktree_target("the app", path), "app")
-        self.assertIsNone(ms.worktree_target("app", path))
+        self.assertEqual(ms.worktree_target("the app", ms.branch_hints(path)), "app")
+        self.assertIsNone(ms.worktree_target("app", ms.branch_hints(path)))
 
     def test_forge_is_the_entry_of_this_checkouts_own_origin(self) -> None:
         path = self.write(entry("Z", "acme/app", "acme"))
