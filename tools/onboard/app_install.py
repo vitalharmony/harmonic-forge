@@ -143,8 +143,9 @@ def _new_project(main: Path, repo: str, name: str | None, prefix: str | None) ->
     return project
 
 
-def _require_same(main: Path, wanted: dict) -> None:
-    """Refuses when the `forge.toml` already there holds another value than `wanted`."""
+def _require_same(main: Path, wanted: dict, whole: bool = False) -> None:
+    """Refuses when the `forge.toml` already there holds another value than `wanted`,
+    or, with `whole`, a key that `wanted` lacks: that key would stay in force."""
     try:
         found = tomllib.loads((main / CONFIG).read_text(encoding="utf-8")).get("project")
     except (OSError, ValueError):
@@ -154,6 +155,10 @@ def _require_same(main: Path, wanted: dict) -> None:
     if differs:
         raise Refused(f"{main / CONFIG} is already there with another {', '.join(differs)}; "
                       "edit it by hand, or delete it and rerun")
+    extra = sorted(set(found) - set(wanted)) if whole else []
+    if extra:
+        raise Refused(f"{main / CONFIG} holds {', '.join(extra)}, which the projects.toml entry does not; "
+                      "remove it there or add it to the entry, then rerun")
 
 
 def plan_config(main: Path, repo: str, args: argparse.Namespace) -> tuple[bytes | None, str]:
@@ -168,15 +173,19 @@ def plan_config(main: Path, repo: str, args: argparse.Namespace) -> tuple[bytes 
         if args.migrate:
             raise Refused(f"projects.toml has no entry for {repo} to migrate; drop --migrate and pass --prefix")
         project = _new_project(main, repo, args.name, args.prefix)
-    elif args.migrate:
+    else:
         entry = manifest.raw_entries(manifest.manifest_path())[index]  # `load` keeps this order
+        for key, asked in (("name", args.name), ("prefix", args.prefix)):
+            if asked and asked != entry[key]:
+                raise Refused(f"projects.toml registers {repo} with the {key} {entry[key]!r}, not {asked!r}; "
+                              f"drop --{key}, or change the entry")
         project = {k: v for k, v in entry.items() if k not in NOT_MIGRATED}
         if there:
-            _require_same(main, project)
+            _require_same(main, project, whole=True)
             return None, "already there, with every value of the projects.toml entry"
-    else:
-        _require_own_checkout(main, repo, projects)
-        return None, "not written: projects.toml registers this repo (--migrate copies that entry here)"
+        if not args.migrate:
+            _require_own_checkout(main, repo, projects)
+            return None, "not written: projects.toml registers this repo (--migrate copies that entry here)"
     _require_own_checkout(main, repo, projects)
     return render(project), ""
 
@@ -223,7 +232,7 @@ def plan_slot(main: Path, repo: str) -> tuple[bytes | None, str]:
         raise Refused(f"{main / SLOT} is not a file, or is a link to nothing; remove it, then rerun")
     project = manifest.by_repo().get(repo)
     if project is not None and project.protocol is not None and project.protocol.runs_lane3:
-        return None, ("not written: projects.toml says this repo runs Lane 3, so it declares its own adapter "
+        return None, ("not written: projects.toml says this repo runs Lane 3, so it must declare its own adapter "
                       "or needs_gate_adapter = false")
     schema = json.loads(SLOT_SCHEMA.read_text(encoding="utf-8"))["$id"]
     return (json.dumps({"$schema": schema}, indent=2) + "\n").encode("utf-8"), ""

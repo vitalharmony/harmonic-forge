@@ -330,7 +330,7 @@ class Migration(InstallCase):
                          {"project": {k: v for k, v in entry.items() if k not in LEFT_BEHIND}})
         self.assertEqual(manifest_overlay.project_for_checkout(self.app, self.manifest), base)
         self.assertFalse(self.adapter.exists())  # it runs Lane 3
-        self.assertIn("it declares its own adapter", out)
+        self.assertIn("it must declare its own adapter", out)
 
     def test_a_registered_repo_is_left_to_projects_toml_without_the_flag(self) -> None:
         self.app_entry()
@@ -352,6 +352,18 @@ class Migration(InstallCase):
         text = self.manifest.read_text(encoding="utf-8")
         self.manifest.write_text(text.replace("milestones = true", "milestones = false"), encoding="utf-8")
         self.refuses("--migrate", says="another milestones")
+        self.manifest.write_text(text.replace("milestones = true\n", ""), encoding="utf-8")
+        self.refuses("--migrate", says="holds milestones, which the projects.toml entry does not")
+        self.assertIn("already there", self.run_it().stdout)  # a key of the repo's own is allowed
+
+    def test_a_flag_that_differs_from_the_entry_is_refused(self) -> None:
+        self.app_entry()
+        for flags, says in ((("--prefix", "Q"), "the prefix 'Z', not 'Q'"), (("--name", "other"), ", not 'other'")):
+            for migrate in ((), ("--migrate",)):
+                with self.subTest(flags=flags, migrate=migrate):
+                    self.refuses(*flags, *migrate, says=says)
+        self.run_it("--migrate", "--prefix", "Z")
+        self.refuses("--migrate", "--prefix", "Q", says="the prefix 'Z', not 'Q'")
 
     def test_the_keys_left_behind_are_the_ones_the_loader_refuses(self) -> None:
         self.assertEqual(sorted(LEFT_BEHIND),
