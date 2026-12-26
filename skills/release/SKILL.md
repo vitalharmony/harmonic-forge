@@ -62,8 +62,7 @@ If the release PR is merged, {{step:Merge}} and every step before it are finishe
 head SHA and merge commit if the record lacks them. Until then, if the
 record says that the release started again, only the steps it lists since then are
 finished: a {{workspace}} or a PR that is there proves nothing.
-If `main` moved once {{step:Branch}} was done and before the release PR merged, the release
-starts again, as {{step:Push}} says. A check or CI result counts only for the head SHA it ran on. Ask again only for a
+A check or CI result counts only for the head SHA it ran on. Ask again only for a
 `SCAN` or `BATCH` line that has lapsed, or for a `SCAN` line typed in another session.
 
 ## Steps
