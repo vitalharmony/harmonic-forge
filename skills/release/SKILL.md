@@ -58,7 +58,8 @@ tag on `origin` and the milestone live, and continue at the first step not done.
 Live state wins over the record, but a closed milestone does not finish its step:
 that step is done only when the record shows its own publish is no longer open.
 Nor does a tag on `origin` finish {{step:Tag}}: it is done only when the record says so.
-If the record says that the release started again, only the steps it lists since then are
+If the release PR is merged, {{step:Merge}} and every step before it are finished. Until then, if the
+record says that the release started again, only the steps it lists since then are
 finished: a {{workspace}} or a PR that is there proves nothing.
 If `main` moved before the release PR merged, the release starts again, as {{step:Push}}
 says. A check or CI result counts only for the head SHA it ran on. Ask again only for a
@@ -66,7 +67,8 @@ says. A check or CI result counts only for the head SHA it ran on. Ask again onl
 
 ## Steps
 
-1. **Clean and current:** `git switch main`, `git fetch origin`,
+1. **Clean and current:** in the repo's main checkout, `git switch main`,
+   `git fetch origin`,
    `git merge --ff-only origin/main`; then require `HEAD == origin/main` and
    `git status --short` empty. Stop otherwise. Then run the skill's `read` command
    again and continue in the new text with the next step. From here until {{step:Next milestone}}

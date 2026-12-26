@@ -80,7 +80,7 @@ class Refused(Case):
         steps = [{"at": "at-end", "title": "Ours", "file": "extra.md"}]
         task = ["true", "mise run check || true", "true; mise run check", "mise run check build"]
         rows = {
-            "repos.repo": ["app", "a/b/c", "a b/c"], "name": ["an app"], "prefix": ["ZZ", "z"], "board_tab": [" "],
+            "repos.repo": ["app", "a/b/c", "a b/c"], "name": ["an app"], "prefix": ["ZZ", "z", "1"], "board_tab": [" "],
             "gate": task, "light_gate": task, "board_publish.command": task,
             "board_publish.folder": ["work/app", "~/work/app; ls", "~/work/my app"], "notes_dir": ["/notes", "notes v2"], "steps.file": [" "],
             "notes_source": ["mise run log --out <scratch path>", "mise run log --all-time --out <scratch path>",

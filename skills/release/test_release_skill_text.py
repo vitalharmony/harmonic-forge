@@ -69,7 +69,7 @@ LOG = "python3 tools/transaction-log/transaction_log.py --project-root . "
 
 # Step heading prefix -> strings its own body must contain (AC1: each step names its command).
 REQUIRED = {
-    "Clean and current": ["git switch main", "git fetch origin",
+    "Clean and current": ["in the repo's main checkout,", "git switch main", "git fetch origin",
                           "git merge --ff-only origin/main", "HEAD == origin/main",
                           "then require `HEAD == origin/main` and `git status --short` "
                           "empty. Stop otherwise. Then run the skill's `read` command again and continue in "
@@ -339,6 +339,7 @@ OTHER_REQUIRED = [
 ]
 # The step references that no pinned sentence above holds: each names the right step.
 STEP_REFS = [
+    "If the release PR is merged, the Merge step and every step before it are finished.",
     "If `main` moved before the release PR merged, the release starts again, as the Push step says.",
     "The exceptions are the Notes source step (",
     "if the read in the Next milestone step finds no",
@@ -562,7 +563,8 @@ class ReleaseSkillText(unittest.TestCase):
                        "done only when the record shows its own publish is no longer open. "
                        "Nor does a tag on `origin` finish the Tag step: it is done only when the record "
                        "says so. "
-                       "If the record says that the release started again, only the steps it lists "
+                       "If the release PR is merged, the Merge step and every step before it are finished. "
+                       "Until then, if the record says that the release started again, only the steps it lists "
                        "since then are finished: a worktree or a PR that is there proves nothing. "
                        "If `main` moved before the release PR merged, the release starts again, as "
                        "the Push step says. "
