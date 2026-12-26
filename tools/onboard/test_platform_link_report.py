@@ -130,6 +130,17 @@ class ReportTests(unittest.TestCase):
             code, _ = self._run()
         self.assertEqual(code, 1)
 
+    def test_behind_still_fails_on_a_stale_rule_copy(self) -> None:
+        """harmonic-forge#2199: with no manifest, this is the only check that reads the copies."""
+        self._link_rules_and_agents()
+        copy = self.claude / "rules" / "backend-python.md"
+        copy.write_text("old\n" + copy.read_text(encoding="utf-8"), encoding="utf-8")
+        with mock.patch.object(reporter, "_default_branch_has_manifest",
+                               return_value=True):
+            code, err = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn("backend-python.md differs", err)
+
     def test_broken_manifest_is_fatal_even_when_behind(self) -> None:
         """BEHIND is for an ABSENT manifest, never an unreadable one."""
         target = sync_rules.manifest_path(self.project)
