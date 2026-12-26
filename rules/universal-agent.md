@@ -305,8 +305,9 @@ history already established for the GraphQL quota:
   PATH. It refuses (exit 3) any scan-shaped invocation — `gh issue list`,
   `gh pr list`, `gh search ...`, a full-issue/PR-list or repo-wide-comment
   REST `api` call, a GraphQL `search(...)` query, or `gh project
-  item-list` — and separately refuses any `gh` call at all once the REST
-  core budget drops under 1000 remaining. It sees every invocation
+  item-list` — and separately refuses a call when a budget that call spends
+  (REST, GraphQL or both) is under its floor: 200 left, or 1000 for a belt or
+  timer, which sets `GH_SHIM_BACKGROUND=1`. It sees every invocation
   regardless of whether it was typed directly or run from inside a
   script's `subprocess` call.
 - **`tools/hooks/guard_gh_rest_budget.py`, a `PreToolUse` hook.** It denies

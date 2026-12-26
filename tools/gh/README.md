@@ -117,8 +117,8 @@ endpoint's body for either number.
 - **REST (`.resources.core`)**: issue/comment reads and writes
   (`gh api repos/{owner}/{repo}/issues ...`). Per-request cost, cheap and
   predictable. Check remaining headroom via the `X-Ratelimit-*` response
-  headers on any real REST call (`gh api --include ...`), not
-  `/rate_limit`'s `core` field.
+  headers of `gh api -i repos/vitalharmony/harmonic-forge`, not `/rate_limit`'s
+  `core` field. The shim never refuses that exact command.
 - **GraphQL (`.resources.graphql`)**: `gh project *` — Status/Priority/
   Sequence/Estimate field reads and writes. **Cost-based, not
   per-request** — GitHub bills by query complexity/node count, confirmed
@@ -129,8 +129,8 @@ endpoint's body for either number.
   `board_fields.py` use them first on `vitalharmony` boards, through
   `board_rest.py`, and fall back to GraphQL (harmonic-forge#2055). Prefer GraphQL's own
   purpose-built `rateLimit` field over `/rate_limit`'s `graphql` value
-  (`gh api graphql -f query='query { rateLimit { remaining resetAt } }'`,
-  harmonic-forge#222) — both agree with header ground truth for this
+  (`gh api -i graphql -f 'query={rateLimit{remaining resetAt}}'`, a command the
+  shim never refuses in exactly this form, harmonic-forge#222) — both agree with header ground truth for this
   bucket specifically (unlike `core`, see above), but `rateLimit`
   doesn't cost a separate REST call and is confirmed live not to consume
   real quota itself.

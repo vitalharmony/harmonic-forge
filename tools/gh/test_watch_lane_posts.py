@@ -2408,6 +2408,24 @@ class SweepForFlagIsUnrecognizedTests(unittest.TestCase):
     Check C sweep) now fail identically, with argparse's own generic
     "unrecognized arguments" -- never a message that echoes the token."""
 
+    def test_the_belt_and_the_timers_are_background_callers(self):
+        """harmonic-forge#2165: the marker is set before the belt's first `gh` call,
+        and in every unit whose PATH puts the shim first."""
+        seen = []
+        with patch.dict(os.environ), \
+             patch("watch_lane_posts._main", side_effect=lambda: seen.append(os.environ.get("GH_SHIM_BACKGROUND")) or 0):
+            os.environ.pop("GH_SHIM_BACKGROUND", None)
+            watch_lane_posts.main()
+        self.assertEqual(seen, ["1"])
+        tools = Path(watch_lane_posts.__file__).resolve().parents[1]
+        units = {path.stem: path.read_text() for path in tools.glob("*/systemd/*.service")}
+        shimmed = {name for name, text in units.items() if "\nEnvironment=PATH=%h/.local/bin:" in text}
+        self.assertLessEqual({"forge-ci-history", "forge-worktree-gc", "forge-te-runner"}, shimmed)
+        # The thread extractor runs the real `gh` and reads the marker itself:
+        # telemetry/test_extract_threads.py.
+        for name in shimmed | {"forge-thread-extract"}:
+            self.assertIn("\nEnvironment=GH_SHIM_BACKGROUND=1\n", units[name], name)
+
     def test_sweep_for_l1_is_unrecognized(self):
         with patch.object(sys, "argv", ["watch_lane_posts.py", "--sweep-for", "l1",
                                         "--repo", "o/r", "--watch", "l2"]), \
