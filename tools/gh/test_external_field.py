@@ -101,8 +101,8 @@ class FormTests(unittest.TestCase):
 
     # preclose pass 1 survivor 1: unfilled template spans and punctuation-only values
     def test_the_templates_unfilled_search_refuses(self) -> None:
-        msg = self.refused("Candidate: pkg — adopt — fits\nSearch: {what was searched: package "
-                           "registries, OSS products in the category, hosted services}")
+        msg = self.refused("Candidate: pkg — adopt — fits\nSearch: {the public GitHub repository queries "
+                           "run on the web, plus package registries, OSS products and hosted services}")
         self.assertIn("placeholder", msg)
 
     def test_the_templates_unfilled_not_a_build_refuses(self) -> None:
@@ -157,6 +157,49 @@ class FormTests(unittest.TestCase):
         self.assertIsNone(self.check(f"- Candidate: pkg — adopt — fits\n  - {SEARCH}"))
         self.assertIsNone(self.check(f"  1. candidate: pkg — reject — no\n* {SEARCH}"))
         self.assertIsNone(self.check("* Not a build: a fix."))
+
+
+
+class GitHubSearchTests(unittest.TestCase):
+    """Every text that asks for an adopt search names public GitHub repositories (harmonic-forge#2197).
+
+    Each clause is pinned by the words around it, so losing one never hides behind another.
+    """
+
+    ROOT = Path(__file__).resolve().parents[2]
+    WHERE = "public GitHub repositories (WebSearch limited to `github.com`, never `gh search`)"
+
+    def says(self, name: str, *clauses: str) -> None:
+        text = " ".join((self.ROOT / name).read_text(encoding="utf-8").split())
+        for clause in clauses:
+            with self.subTest(file=name, clause=clause[:50]):
+                self.assertEqual(text.count(clause), 1)
+
+    def test_the_rule(self) -> None:
+        text = (self.ROOT / "rules/universal-lane1.md").read_text(encoding="utf-8")
+        span = " ".join(text.split("<!-- R-0107 -->")[1].split("<!-- /R-0107 -->")[0].split())
+        self.assertIn(f"Prior art and every adopt search include a systematic search of {self.WHERE}; "
+                      "known names or a general web search do not replace it.", span)
+
+    def test_the_rules_summary(self) -> None:
+        self.says("tools/rules/registry.toml",
+                  f"prior art and every adopt search include a systematic search of {self.WHERE}")
+
+    def test_pitch_inspection(self) -> None:
+        self.says("agents/pitch-inspection.md",
+                  f"a field where no `Search:` line names a search of {self.WHERE} is a finding",
+                  f"your own search includes {self.WHERE}",
+                  f"found by a search that includes {self.WHERE}")
+
+    def test_the_other_agents(self) -> None:
+        self.says("agents/product-strategy.md",
+                  f"A build-vs-adopt call includes a search of {self.WHERE}, and your answer lists the queries.")
+        self.says("agents/sticky-wicket.md", f"A search for prior art includes {self.WHERE}.")
+
+    def test_the_handoff_template(self) -> None:
+        self.says("templates/lane1-handoff.md",
+                  "Search: {the public GitHub repository queries run on the web, plus",
+                  f"Search {self.WHERE}, the package registries")
 
 
 if __name__ == "__main__":
