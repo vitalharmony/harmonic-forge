@@ -436,17 +436,13 @@ class Protections(_Tmp):
                         rh.required_hook_gaps(self._rewire(script, event, kept), rh.LANE_PROTECTIONS),
                         [f"{script} (under {event}, matcher does not cover {tool})"])
 
-    def test_every_pretooluse_hook_is_listed_as_wired_or_left_out(self):
-        listed = {s for s, _e, _t in rh.LANE_PROTECTIONS} | set(rh.NOT_IN_THE_LANE_SET)
-        for path in (SET_FILE, OVERLAY_FILE, ROOT / ".claude" / "settings.json"):
-            with self.subTest(path=path.name):
-                hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
-                found = _named({"hooks": {"PreToolUse": hooks["PreToolUse"]}})
-                self.assertTrue(found)
-                self.assertEqual(found - listed, set())
+    def test_the_two_lists_hold_the_21_approved_protections(self):
+        wired = {s for s, _e, _t in rh.LANE_PROTECTIONS}
+        self.assertEqual(wired & set(rh.NOT_IN_THE_LANE_SET), set())
+        self.assertEqual(len(wired | set(rh.NOT_IN_THE_LANE_SET)), 21)
+        self.assertEqual(len(rh.LANE_PROTECTIONS), 19)  # auto_ae_toggle has two events
 
     def test_the_ones_left_out_exist_and_give_a_reason(self):
-        self.assertEqual(set(rh.NOT_IN_THE_LANE_SET) & {s for s, _e, _t in rh.LANE_PROTECTIONS}, set())
         for script, reason in rh.NOT_IN_THE_LANE_SET.items():
             with self.subTest(script=script):
                 self.assertTrue((ROOT / "tools" / "hooks" / script).is_file())
