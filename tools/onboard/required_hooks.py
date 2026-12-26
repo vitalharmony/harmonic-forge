@@ -25,40 +25,49 @@ REQUIRED_HOOKS: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("grant_ci_plan_override.py", "UserPromptSubmit", None),
 )
 
-# Every protection that applies to a lane (harmonic-forge#2216). The core lane set
-# itself must wire each one: a copy in one repo's settings covers no other repo.
-LANE_PROTECTIONS: tuple[str, ...] = (
-    "block_irreversible_ops.py",
-    "batch_gate.py",
-    "batch_consume.py",
-    "block_closing_keywords.py",
-    "block_data_migration_close.py",
-    "block_undetermined_phase_close.py",
-    "block_missing_preclose_inspection.py",
-    "block_route_tightened_merge.py",
-    "block_gate_and_write_same_command.py",
-    "block_lane1_status_claims.py",
-    "block_lane2_status_claims.py",
-    "deny_lane3_ae_self_post.py",
-    "enforce_gate_ci_on_raw_post.py",
-    "auto_ae_toggle.py",
-    "precheck_gate.py",
-    "precheck_store_guard.py",
-    "lane3_cloud_cli_policy.py",
-    "deny_cross_session_contact.py",
+# Every protection that applies to a lane (harmonic-forge#2216), in the shape of
+# REQUIRED_HOOKS above: every PreToolUse hook of the core lane set, and the two
+# hooks on other events that those rely on. The core set itself must wire each
+# one: a copy in one repo's settings covers no other repo.
+_EDITS = ("Edit", "Write")
+_ALL_EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+_SCHEDULERS = ("Monitor", "CronCreate", "ScheduleWakeup", "RemoteTrigger")
+LANE_PROTECTIONS: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
+    *((script, "PreToolUse", ("Bash",)) for script in (
+        "batch_gate.py", "block_blind_repeat.py", "block_closing_keywords.py",
+        "block_data_migration_close.py", "block_gate_and_write_same_command.py",
+        "block_inline_prose.py", "block_irreversible_ops.py", "block_lane2_status_claims.py",
+        "block_missing_preclose_inspection.py", "block_raw_board_scan.py",
+        "block_route_tightened_merge.py", "block_stale_script_execution.py",
+        "block_unbounded_poll.py", "block_undetermined_phase_close.py",
+        "deny_foreground_slot.py", "deny_lane3_ae_self_post.py",
+        "enforce_gate_ci_on_raw_post.py", "lane3_cloud_cli_policy.py", "mypy_cwd_trap.py",
+        "precheck_gate.py", "precheck_lint.py")),
+    ("block_lane1_status_claims.py", "PreToolUse", ("Bash", *_EDITS)),
+    ("model_tier_gate.py", "PreToolUse", ("Bash", *_EDITS)),
+    ("compaction_reload_probe.py", "PreToolUse", ("Bash", "Read")),
+    ("precheck_store_guard.py", "PreToolUse", ("Bash", *_ALL_EDITS)),
+    ("worktree_busy_guard.py", "PreToolUse", ("Bash", *_ALL_EDITS)),
+    ("auto_ae_toggle.py", "PreToolUse", ("Bash", *_ALL_EDITS, *_SCHEDULERS)),
+    ("deny_cross_session_contact.py", "PreToolUse", ("SendMessage",)),
+    ("tasklist_hold.py", "PreToolUse", ("TaskCreate", "TaskUpdate")),
+    REQUIRED_HOOKS[0],  # require_ci_plan
+    ("batch_consume.py", "PostToolUse", ("Bash",)),
+    ("auto_ae_toggle.py", "UserPromptSubmit", None),
 )
-# The protections the lane set leaves out, each with its reason.
+# The protections the core set leaves out, each with its reason.
 NOT_IN_THE_LANE_SET: dict[str, str] = {
     "deny_advisory_subagent_gh_writes.py": "wired in the advisory agents' own files",
     "gate_codex_tool.py": "Codex only",
     "lane3_codex_write_guard.py": "Codex only",
+    "enforce_belt_arming.py": "in the operator overlay",
+    "deny_retired_belt_sweep.py": "in the operator overlay",
+    "gate_feedback_memory_write.py": "in the operator overlay",
+    "afk_defer.py": "afk mode belongs to the session the operator types in, so its repo's settings wire it",
+    "block_unchecked_push.py": "the pre-push hook refuses the same push in every checkout that has it",
+    "guard_gh_rest_budget.py": "harmonic-forge's settings only; elsewhere the gh shim refuses the scans, "
+                               "and nothing refuses a self-made scan override",
 }
-
-
-def missing_protections(hooks: dict) -> list[str]:
-    """Each of `LANE_PROTECTIONS` that no handler in `hooks` runs."""
-    commands = [str(h.get("command", "")) for blocks in hooks.values() for b in blocks for h in b.get("hooks") or []]
-    return [s for s in LANE_PROTECTIONS if not any(f"/{s}\"" in c for c in commands)]
 
 
 def _covers(matcher: object, tool: str) -> bool:
@@ -70,13 +79,13 @@ def _covers(matcher: object, tool: str) -> bool:
         return False
 
 
-def required_hook_gaps(hooks: dict) -> list[str]:
+def required_hook_gaps(hooks: dict, required: tuple = REQUIRED_HOOKS) -> list[str]:
     """Each requirement `hooks` does not satisfy, as a readable string."""
     gaps: list[str] = []
-    for script, event, tools in REQUIRED_HOOKS:
+    for script, event, tools in required:
         blocks = hooks.get(event) if isinstance(hooks.get(event), list) else []
         named = [b for b in blocks if isinstance(b, dict)
-                 and any(isinstance(h, dict) and script in str(h.get("command", ""))
+                 and any(isinstance(h, dict) and f"/{script}" in str(h.get("command", ""))
                          for h in b.get("hooks") or [])]
         if not named:
             gaps.append(f"{script} (not registered under {event})")
