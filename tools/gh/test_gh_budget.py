@@ -150,12 +150,60 @@ class Writers(Case):
         B.note(ME, headers(4000))
         self.assertEqual(gh_scan_patterns.budget()[0], 1234, "it read a named account's figure")
 
-    def test_the_thread_extractor_reads_its_own_last_page(self):
+    def test_a_page_the_thread_extractor_reads_is_noted(self):
         os.environ["GH_CONFIG_DIR"] = "/any/harmonicarchitect"
         with self.answer(extract_threads):
             extract_threads.rest_get("repos/o/r/issues")
-            self.assertEqual(extract_threads.core_remaining(), 1234)
-        self.assertEqual((len(self.calls), self.left()), (1, None))
+        self.assertEqual((self.left("harmonicarchitect"), self.left()), (1234, None))
+
+
+class ExtractorCost(Case):
+    """Outside a lane, only the `gh` shim adds a token: a call to the real `gh` gets no headers."""
+
+    def setUp(self):
+        super().setUp()
+        self.remaining, self.fail, self.calls = 4200, False, []
+        os.environ["GH_CONFIG_DIR"] = f"/any/{ME}"
+        run = mock.patch.object(extract_threads.subprocess, "run", side_effect=self.gh)
+        run.start()
+        self.addCleanup(run.stop)
+
+    def gh(self, argv, **_kwargs):
+        self.calls.append(argv)
+        if argv[0] != "gh" or self.fail:
+            return mock.Mock(stdout="", stderr="no token", returncode=4)
+        if any("If-None-Match" in a for a in argv):
+            return mock.Mock(stdout=headers(self.remaining).replace("200 OK", "304 Not Modified"),
+                             stderr="", returncode=1)
+        self.remaining -= 1
+        return mock.Mock(stdout=headers(self.remaining).replace("\r\n\r\n", '\r\nEtag: "x"\r\n\r\n') + "[]",
+                         stderr="", returncode=0)
+
+    def cost(self):
+        before = extract_threads.core_remaining()
+        for page in range(3):
+            extract_threads.rest_get(f"repos/o/r/issues/{page}/comments")
+        return before - extract_threads.core_remaining()
+
+    def test_the_cost_is_the_pages_read(self):
+        self.assertEqual(self.cost(), 3)
+        self.assertFalse([argv for argv in self.calls if "rate_limit" in argv])
+
+    def test_a_saved_figure_never_enters_the_cost(self):
+        B.note(ME, headers(4799))
+        self.assertEqual(self.cost(), 3)
+
+    def test_a_failed_reading_is_unknown(self):
+        self.fail = True
+        with mock.patch.object(B.time, "time", return_value=time.time() - 5):
+            B.note(ME, headers(4799))
+        self.assertIsNone(extract_threads.core_remaining())
+
+    def test_a_reading_that_was_not_stored_is_unknown(self):
+        with mock.patch.object(B.time, "time", return_value=time.time() - 5):
+            B.note(ME, headers(4799))
+        with mock.patch.object(B, "note"):
+            self.assertIsNone(extract_threads.core_remaining())
 
 
 if __name__ == "__main__":

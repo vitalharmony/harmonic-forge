@@ -178,7 +178,7 @@ def run(args: argparse.Namespace, runner=subprocess.run, now: float | None = Non
         return refuse(f"no live SCAN grant for {repo} {scope} in this session; "
                       f"the operator types, as the prompt's first line: {line}")
     record["reason"] = grant.get("reason")
-    rest, graphql = gh_scan_patterns.budget(), gh_scan_patterns.graphql_budget()
+    rest, graphql = gh_scan_patterns.budget(), gh_scan_patterns.graphql_budget(fresh=True)
     record["rest_before"] = rest[0] if rest else None
     record["graphql_before"] = graphql[0] if graphql else None
     fields = parse_fields(args.fields)
