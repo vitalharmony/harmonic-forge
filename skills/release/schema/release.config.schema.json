@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "release profile",
+  "description": "One repo's facts for the shared release skill (harmonic-forge#2172). It can add steps; no key removes or replaces a shared one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repos", "name", "prefix", "board_tab", "workspace", "gate", "notes_source", "notes_dir", "docs", "board_publish"],
+  "properties": {
+    "repos": {
+      "description": "The first is the one released. Every one has the release's milestone.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repo"],
+        "properties": {"repo": {"type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$"}}
+      }
+    },
+    "name": {"description": "Used in the record's folder.", "type": "string", "pattern": "^[\\w-]+$"},
+    "prefix": {"description": "The letter in SCAN and BATCH lines.", "type": "string", "pattern": "^[A-Z]$"},
+    "board_tab": {"type": "string", "pattern": "\\S"},
+    "workspace": {"type": "string", "enum": ["worktree", "branch"]},
+    "gate": {"type": "string", "pattern": "^mise run [\\w:-]+$"},
+    "light_gate": {"description": "Optional: for a release that changes only its notes and documents.", "type": "string", "pattern": "^mise run [\\w:-]+$"},
+    "notes_source": {"description": "The transaction-log command.", "type": "string", "pattern": "--all\\b.*--out <scratch path>"},
+    "notes_dir": {"type": "string", "pattern": "^[\\w-][\\w./-]*$"},
+    "docs": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[\\w-][\\w./-]*$"}},
+    "board_publish": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "folder"],
+      "properties": {
+        "command": {"type": "string", "pattern": "^mise run [\\w:-]+$"},
+        "folder": {"type": "string", "pattern": "^~?/[\\w./-]+$"}
+      }
+    },
+    "steps": {
+      "description": "The repo's own steps, joined in this order at each point.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "title", "file"],
+        "properties": {
+          "at": {"type": "string", "enum": ["before-gate", "before-push", "after-tag", "after-milestone-close", "at-end"]},
+          "title": {"type": "string", "pattern": "^\\w[^*{}]*$"},
+          "file": {"type": "string", "pattern": "\\S"}
+        }
+      }
+    }
+  }
+}
