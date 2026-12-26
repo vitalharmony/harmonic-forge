@@ -416,9 +416,10 @@ def _may_clear(refs: list[tuple[str, int]], lookup) -> bool:
 
 def _only_a_park_line(prompt: str) -> bool:
     """True when the grant hook would read this prompt as a `PARK` line and it holds
-    nothing else (harmonic-forge#2170). `splitlines` is how that hook reads lines."""
+    nothing else, before it or after it (harmonic-forge#2170). `splitlines` is how that
+    hook reads lines."""
     head = expand_lane_shorthand.directive_head(prompt)
-    if head is None or not head[1] or not expand_lane_shorthand._PARK_RE.match(head[0]):
+    if head is None or not expand_lane_shorthand._PARK_RE.match(head[0]):
         return False
     return not any(line.strip() for line in prompt.splitlines()[1:])
 
