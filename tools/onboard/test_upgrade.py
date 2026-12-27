@@ -103,9 +103,41 @@ class Moves(UpgradeCase):
 
     def test_the_current_release_is_nothing_to_do(self) -> None:
         before = self.tree()
-        proc = self.upgrade(OLD)
+        proc = self.upgrade(OLD, "--verify-only")
         self.assertEqual((proc.returncode, proc.stdout), (0, f"already at {OLD}\n"), proc.stderr)
         self.assertEqual(self.tree(), before)
+
+    def test_a_second_run_finishes_what_the_first_could_not(self) -> None:
+        link = self.bin / "lane1"
+        link.unlink()
+        link.write_text("the adopter's own\n", encoding="utf-8")
+        for _ in range(2):  # nothing repaired yet: still a failure the second time
+            proc = self.upgrade()
+            self.assertEqual((proc.returncode, self.at()), (1, NEW), proc.stdout + proc.stderr)
+        link.unlink()
+        proc = self.upgrade()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f"already at {NEW}\n", proc.stdout)
+        self.assertIn(f"doctor of {NEW}\nErrors (0)", proc.stdout)
+        self.assertEqual(link.resolve(), (self.forge / "tools/lane/lane1").resolve())
+
+    def test_a_branch_named_like_the_release_is_not_taken(self) -> None:
+        self.git("branch", NEW, BARE, cwd=self.forge)
+        proc = self.upgrade()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.at(), NEW)
+
+    def test_a_failing_checkout_hook_does_not_hide_the_move(self) -> None:
+        hook = self.forge / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho hook-problem >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        proc = self.upgrade()
+        self.assertEqual((self.at(), self.record.read_text(encoding="utf-8")), (NEW, f"{OLD}\n"))
+        self.assertIn("hook-problem", proc.stderr)
+        self.assertIn(f"the checkout did move to {NEW}", proc.stderr)
+        self.assertIn(f"doctor of {NEW}\n", proc.stdout)
+        self.assertTrue(proc.stdout.splitlines()[-1].startswith("to go back: "))
 
     def test_a_relative_repo_under_mise_is_the_callers(self) -> None:
         proc = self.upgrade("--repo", "app", cwd=self.forge, MISE_TASK_NAME="upgrade",
@@ -149,6 +181,8 @@ class Refusals(UpgradeCase):
     def test_a_commit_with_no_release_tag(self) -> None:
         self.commit(self.forge, "local work")
         self.assertIn("no release tag", self.refused())
+        self.git("tag", "v0.9.1", cwd=self.forge)
+        self.assertIn("v0.9.1, which origin has not released", self.refused())
 
     def test_a_repo_that_is_not_an_app_checkout(self) -> None:
         plain = self.tmp / "plain"

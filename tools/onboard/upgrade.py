@@ -8,7 +8,8 @@ detached at a release tag with no tracked changes. After the switch it relinks
 the launchers for the app repo DIR and runs `doctor` there, both from the new
 version and in new processes, because this one still holds the old modules. The
 tag it left is written to `forge-previous-tag` in the forge's git folder, and the
-last line names the command that goes back to it.
+last line names the command that goes back to it. At the target already, it relinks
+and runs `doctor` again, which finishes a run that stopped after the switch.
 
 `--verify-only` reads origin's tags and writes nothing. Exit 0 is done or nothing
 to do, 1 a git, installer or doctor failure, 2 a refusal with HEAD where it was.
@@ -68,8 +69,9 @@ def refuse_checkout(forge, ctx, known: list[str]) -> None:
     if on is not None:
         raise Refused(f"{ctx.root} is on branch {on}, not at a release tag. To follow releases, first run: "
                       f"{ctx.switch(known[-1])}")
-    if ctx.head_tag is None:
-        raise Refused(f"{ctx.root} is detached at a commit with no release tag. To go to a release, first run: "
+    if ctx.head_tag not in known:
+        at = f"{ctx.head_tag}, which origin has not released" if ctx.head_tag else "a commit with no release tag"
+        raise Refused(f"{ctx.root} is detached at {at}. To go to a release, first run: "
                       f"{ctx.switch(known[-1])}")
     for _level, message, _fix in forge.checkout_clean(ctx):
         raise Refused(f"{message}. Commit or stash them first")
@@ -93,20 +95,18 @@ def changes(forge, ctx, target: str) -> list[str]:
     return [f"{head}:", *(f"  {line}" for line in subjects.splitlines())]
 
 
-def move(forge, root: Path, current: str, target: str) -> None:
-    """Record `current`, then switch. A failed switch leaves the record as it was."""
+def move(forge, root: Path, current: str, target: str, say) -> None:
+    """Switch, then record `current`. HEAD decides whether it moved: git also fails when
+    only a post-checkout hook did. The full ref name keeps a branch of that name out."""
     folder = git(forge, root, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n")
-    record = Path(folder) / RECORD
-    before = record.read_bytes() if record.exists() else None
-    record.write_text(current + "\n", encoding="utf-8")
     try:
-        git(forge, root, "switch", "--detach", target)
-    except Failed:
-        if before is None:
-            record.unlink()
-        else:
-            record.write_bytes(before)
-        raise
+        git(forge, root, "switch", "--detach", f"refs/tags/{target}")
+    except Failed as exc:
+        head, wanted = (git(forge, root, "rev-parse", name) for name in ("HEAD", f"refs/tags/{target}^{{commit}}"))
+        if head != wanted:
+            raise
+        say(f"upgrade: {exc}\nupgrade: the checkout did move to {target}; going on", sys.stderr)
+    (Path(folder) / RECORD).write_text(current + "\n", encoding="utf-8")
 
 
 def finish(ctx) -> bool:
@@ -132,7 +132,7 @@ def upgrade(forge, ctx, tag: str | None, verify_only: bool, say) -> int:
     current, target = ctx.head_tag, pick(forge, tag, known)
     if target == current:
         say(f"already at {current}")
-        return 0
+        return 0 if verify_only or finish(ctx) else 1
     if not verify_only:
         git(forge, ctx.root, "fetch", "--tags", "origin")
     say(f"current: {current}\ntarget: {target}")
@@ -146,7 +146,7 @@ def upgrade(forge, ctx, tag: str | None, verify_only: bool, say) -> int:
     say("\n".join(changes(forge, ctx, target)))
     if verify_only:
         return 0
-    move(forge, ctx.root, current, target)
+    move(forge, ctx.root, current, target, say)
     say(f"now at {target}")
     passed = finish(ctx)
     say("to go back: " + shlex.join(["python3", str(ctx.root / SCRIPT), current, "--repo", str(ctx.repo)]))
