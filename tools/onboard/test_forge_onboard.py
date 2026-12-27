@@ -491,16 +491,18 @@ class ApplyTests(Base):
         """harmonic-forge#2218: run from the registered root, for this repo only;
         exit 3 (this checkout may not sync) is a failure here."""
         repo = self.make_repo("hooked")
+        root = self.make_repo("registered")
         for code, status, detail in ((0, fo.OK, "synced"), (3, fo.FAIL, "why not")):
             def run(cmd, code=code):
                 return (code, "why not") if "sync_pieces.py" in str(cmd[1]) else (0, "")
-            with mock.patch.object(fo, "_run", side_effect=run) as calls:
+            with mock.patch.object(fo, "_run", side_effect=run) as calls, \
+                    mock.patch.object(fo, "platform_source", return_value=root):
                 checks = fo.apply(self.project(repo))
             [check] = [c for c in checks if c.name == "session hooks"]
             self.assertEqual((check.status, check.detail), (status, detail))
             self.assertEqual([c.args[0][1:] for c in calls.call_args_list
                               if "sync_pieces.py" in str(c.args[0][1])],
-                             [[str(fo.platform_source() / "tools/onboard/sync_pieces.py"),
+                             [[str(root / "tools/onboard/sync_pieces.py"),
                                "--project", str(repo)]])
 
     def test_apply_skips_a_repo_with_no_checkout(self) -> None:

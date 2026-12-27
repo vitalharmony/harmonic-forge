@@ -13,9 +13,11 @@ two settings files runs once, so a repo that already names one is not a special 
 It runs only from the registered forge root, on `main` or a tag: from a feature
 worktree it would push unmerged pieces everywhere. It validates every manifest
 before it opens a repo, and it never writes a file that git tracks or does not ignore.
+It rewrites a settings file whole, so one that Python cannot write back as it was, a
+repeated key for example, is skipped and named.
 
 Exit: 0 done; 1 a file was skipped for an error, or the lock was held; 2 a manifest
-is invalid; 3 this checkout may not sync.
+is invalid, or git cannot say where the forge root is; 3 this checkout may not sync.
 """
 from __future__ import annotations
 
@@ -36,7 +38,6 @@ FORGE_ROOT = Path(__file__).resolve().parents[2]
 for _folder in ("onboard", "registry", "lane"):
     sys.path.insert(0, str(FORGE_ROOT / "tools" / _folder))
 
-import forge_onboard  # noqa: E402
 import hookset_root  # noqa: E402
 import manifest  # noqa: E402
 import pieces  # noqa: E402
@@ -56,19 +57,19 @@ class Skip(Exception):
 
 
 class Invalid(Exception):
-    """A manifest cannot be used, so nothing is written anywhere."""
+    """A manifest cannot be used, or git cannot answer: nothing is written anywhere."""
 
 
 def may_sync() -> str | None:
     """Why this checkout may not sync, or None when it may."""
-    source = forge_onboard.platform_source()
-    # platform_source() falls back to its own checkout when none is registered.
-    if source not in [p.checkout for p in manifest.load()]:
-        return "no forge checkout is registered in projects.toml"
-    if source.resolve() != FORGE_ROOT:
-        return f"runs only from the registered forge root, {source}"
-    if (_git_lines("-C", str(FORGE_ROOT), "symbolic-ref", "-q", "HEAD") != ["refs/heads/main"]
-            and not _git_lines("-C", str(FORGE_ROOT), "describe", "--exact-match", "--tags", "HEAD")):
+    if FORGE_ROOT not in [p.checkout for p in manifest.load()]:
+        return f"{FORGE_ROOT} is not the forge root that projects.toml registers"
+    # Both succeed with another answer when it is not so, and fail only when git does.
+    branch = _git_lines("-C", str(FORGE_ROOT), "rev-parse", "--symbolic-full-name", "HEAD")
+    tags = _git_lines("-C", str(FORGE_ROOT), "tag", "--points-at", "HEAD")
+    if branch is None or tags is None:
+        raise Invalid(f"git cannot say which branch or tag {FORGE_ROOT} is at")
+    if branch != ["refs/heads/main"] and not tags:
         return f"{FORGE_ROOT} is not on main or at a tag"
     return None
 
@@ -154,12 +155,14 @@ def _write_temp(temp: Path, data: bytes, mode: int) -> None:
 
 def _git_dir(checkout: Path) -> Path:
     """`checkout`'s own git folder, once git confirms the file is safe to write."""
-    top = _git_lines("-C", str(checkout), "rev-parse", "--show-toplevel", "--absolute-git-dir")
-    if top is None or len(top) != 2 or Path(top[0]).resolve() != checkout.resolve():
-        raise Skip("it is not a git checkout")
     folder = checkout / ".claude"
     if os.path.lexists(folder) and (folder.is_symlink() or not folder.is_dir()):
         raise Skip("`.claude` is not a real folder")
+    # Asked from `.claude`, so that a repo of its own in there answers for itself.
+    top = _git_lines("-C", str(folder if folder.exists() else checkout),
+                     "rev-parse", "--show-toplevel", "--absolute-git-dir")
+    if top is None or len(top) != 2 or Path(top[0]).resolve() != checkout.resolve():
+        raise Skip("the file is not in a git checkout of this folder")
     if _git_lines("-C", str(checkout), "ls-files", "--", SETTINGS) != []:
         raise Skip("git tracks it")
     if _git_lines("-C", str(checkout), "check-ignore", "-q", "--", SETTINGS) is None:
@@ -182,6 +185,9 @@ def sync_checkout(checkout: Path, blocks: dict[str, list[dict]], own: re.Pattern
         result = merged(settings, blocks, own)
         if result == settings:
             return "unchanged"
+        same = json.dumps(settings, indent=2, ensure_ascii=False).encode("utf-8")
+        if before and b"".join(before[0].split()) != b"".join(same.split()):
+            raise Skip("Python cannot write it back as it is (a repeated key, or an escaped character)")
         data = (json.dumps(result, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         try:
             _write_temp(temp, data, before[1] if before else 0o644)
@@ -220,13 +226,16 @@ def sync(projects: list[manifest.Project], blocks: dict[str, list[dict]],
     """Every checkout of `projects`; one failure never stops the rest. The exit code."""
     code = 0
     for project in projects:
-        if project.checkout is None or not project.checkout.exists():
-            print(f"sync_pieces: {project.name}: no checkout on this machine")
+        if project.checkout is None:
             continue
-        for checkout in (project.checkout, *(w for w in project.worktrees if w.exists())):
+        for checkout in (project.checkout, *project.worktrees):
             try:
-                print(f"sync_pieces: {checkout / SETTINGS}: {sync_checkout(checkout, blocks, own)}")
-            except (Skip, OSError, ValueError) as exc:
+                if checkout.exists():  # raises when a folder above it cannot be entered
+                    print(f"sync_pieces: {checkout / SETTINGS}: {sync_checkout(checkout, blocks, own)}")
+                elif checkout == project.checkout:
+                    print(f"sync_pieces: {project.name}: no checkout on this machine")
+                    break
+            except Exception as exc:  # noqa: BLE001 -- whatever it is, the next checkout still runs
                 code = 1
                 print(f"sync_pieces: {checkout / SETTINGS}: skipped, {exc}", file=sys.stderr)
     return code
@@ -242,21 +251,22 @@ def main(argv: list[str] | None = None) -> int:
         if reason := may_sync():
             print(f"sync_pieces: nothing written: {reason}", file=sys.stderr)
             return 3
-        blocks, own = wanted()
-        projects = manifest.load()
+        with _lock() as held:
+            if not held:
+                print("sync_pieces: nothing written: another sync is running", file=sys.stderr)
+                return 1
+            # Read under the lock, so a sync that waited never writes older lines.
+            blocks, own = wanted()
+            projects = manifest.load()
+            if args.project:
+                projects = [p for p in projects if p.checkout == args.project.expanduser().resolve()]
+                if not projects:
+                    print(f"sync_pieces: {args.project} is not a registered checkout", file=sys.stderr)
+                    return 1
+            return sync(projects, blocks, own)
     except (Invalid, manifest.ManifestError) as exc:
         print(f"sync_pieces: nothing written: {exc}", file=sys.stderr)
         return 2
-    if args.project:
-        projects = [p for p in projects if p.checkout == args.project.expanduser().resolve()]
-        if not projects:
-            print(f"sync_pieces: {args.project} is not a registered checkout", file=sys.stderr)
-            return 1
-    with _lock() as held:
-        if not held:
-            print("sync_pieces: nothing written: another sync is running", file=sys.stderr)
-            return 1
-        return sync(projects, blocks, own)
 
 
 if __name__ == "__main__":

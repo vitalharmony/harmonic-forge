@@ -89,7 +89,7 @@ class Base(unittest.TestCase):
     def put(self, repo: Path, settings: object) -> Path:
         path = repo / S.SETTINGS
         path.parent.mkdir(exist_ok=True)
-        path.write_text(settings if isinstance(settings, str) else json.dumps(settings))
+        path.write_text(settings if isinstance(settings, str) else json.dumps(settings, ensure_ascii=False))
         return path
 
     def got(self, repo: Path) -> dict:
@@ -112,8 +112,18 @@ class WhatIsWritten(Base):
         """A hook whose text differs between two settings files runs twice."""
         self.run_sync()
         tracked = commands(json.loads((REAL / ".claude/settings.json").read_text()))
-        for event, _matcher, command in commands(self.got(self.one)):
+        written = commands(self.got(self.one))
+        self.assertEqual(len(written), 3)
+        for event, _matcher, command in written:
             self.assertIn((event, command), [(e, c) for e, _m, c in tracked])
+
+    def test_each_handler_is_whole(self) -> None:  # AC1
+        self.run_sync()
+        self.assertEqual(self.got(self.one)["hooks"], {
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": SHORTHAND, "timeout": 25}]}],
+            "SessionStart": [
+                {"matcher": matcher, "hooks": [{"type": "command", "command": DIGEST, "timeout": 10}]}
+                for matcher in ("compact", "startup|resume|clear|fork")]})
 
     def test_project_writes_that_repo_only(self) -> None:
         code, text = self.run_sync("--project", str(self.two))
@@ -141,13 +151,16 @@ class WhatIsKept(Base):
             {"matcher": "", "hooks": [{"type": "command",
                                        "command": 'python3 "${HOME}/one/tools/hooks/own_hook.py"'}]},
             {"hooks": [{"type": "command",
-                        "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/deny_bare_cd.py"'}]}]
+                        "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/deny_bare_cd.py"'}]},
+            {"hooks": [{"type": "command", "command": DIGEST + " && ./mine.sh"}]},
+            {"hooks": [{"type": "command", "command": "./mine.sh && " + DIGEST}]},
+            {"hooks": []}]
         path = self.put(self.one, {**SAVED, "hooks": {"SessionStart": others, "Stop": []}})
         path.chmod(0o600)
         self.assertEqual(self.run_sync()[0], 0)
         got = self.got(self.one)
         self.assertEqual({k: got[k] for k in SAVED}, SAVED)
-        self.assertEqual(got["hooks"]["SessionStart"][:3], others)
+        self.assertEqual(got["hooks"]["SessionStart"][:-2], others)
         self.assertEqual(got["hooks"]["Stop"], [])
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
@@ -228,7 +241,7 @@ class WhatIsRefused(Base):
         git("worktree", "add", "-q", "--detach", str(feature), cwd=self.forge)
         with mock.patch.object(S, "FORGE_ROOT", feature):
             git("tag", "v1", cwd=self.forge)  # at a tag, so only the root check refuses
-            self.assert_nothing_written(3, "registered forge root")
+            self.assert_nothing_written(3, "is not the forge root that projects.toml registers")
 
     def test_a_branch_is_refused_and_a_tag_is_not(self) -> None:  # AC5
         git("checkout", "-q", "-b", "feature", cwd=self.forge)
@@ -236,10 +249,22 @@ class WhatIsRefused(Base):
         git("tag", "v1", cwd=self.forge)
         self.assertEqual(self.run_sync()[0], 0)
 
+    def test_a_branch_past_a_tag_is_refused(self) -> None:  # AC5
+        git("tag", "v1", cwd=self.forge)
+        git("checkout", "-q", "-b", "feature", cwd=self.forge)
+        git("commit", "-q", "--allow-empty", "-m", "y", cwd=self.forge)
+        self.assert_nothing_written(3, "not on main or at a tag")
+
+    def test_a_failing_git_is_not_read_as_another_branch(self) -> None:
+        """Exit 3 is silent at a merge, so it must mean a real answer."""
+        real = S._git_lines
+        for question in ("rev-parse", "tag"):
+            with mock.patch.object(S, "_git_lines", lambda *a, q=question: None if q in a else real(*a)):
+                self.assert_nothing_written(2, "git cannot say")
+
     def test_an_unregistered_forge_is_refused(self) -> None:
         self.register(None)
-        with mock.patch.object(S.forge_onboard, "_THIS_CHECKOUT", self.forge):
-            self.assert_nothing_written(3, "no forge checkout is registered")
+        self.assert_nothing_written(3, "is not the forge root that projects.toml registers")
 
     def test_a_file_git_does_not_ignore_is_skipped(self) -> None:  # AC6
         (self.one / ".gitignore").unlink()
@@ -251,12 +276,41 @@ class WhatIsRefused(Base):
         self.put(self.one, SAVED)
         git("add", "-f", S.SETTINGS, cwd=self.one)
         self.assert_skipped("git tracks it")
+        with mock.patch.dict(os.environ, {"GIT_INDEX_FILE": str(self.two / ".git/index")}):
+            self.assert_skipped("git tracks it")
+        self.assertEqual(self.got(self.one), SAVED)
+
+    def test_a_claude_folder_that_is_its_own_repo_is_skipped(self) -> None:  # AC6
+        self.put(self.one, SAVED)
+        git("init", "-q", cwd=self.one / ".claude")
+        self.commit(self.one / ".claude")
+        self.assert_skipped("the file is not in a git checkout of this folder")
+        self.assertEqual(self.got(self.one), SAVED)
+
+    def test_a_folder_that_cannot_be_entered_stops_only_itself(self) -> None:
+        self.put(self.one, SAVED)
+        inner = self.home / "shut/one"
+        inner.parent.mkdir()
+        self.one.rename(inner)
+        self.one = inner
+        self.register("~/harmonic-forge")
+        for shut in (inner / S.SETTINGS, inner, inner.parent):
+            mode = shut.stat().st_mode
+            shut.chmod(0)
+            try:
+                self.assert_skipped("")
+            finally:
+                shut.chmod(mode)
         self.assertEqual(self.got(self.one), SAVED)
 
     def test_a_file_of_an_unusable_shape_is_skipped_as_it_is(self) -> None:
         for text, reason in (("{", "cannot read it as JSON"), ("[]", "it is not a JSON object"),
                              ('{"hooks": []}', "`hooks` is not an object"),
-                             ('{"hooks": {"Stop": {}}}', "`hooks.Stop` is not a list")):
+                             ('{"hooks": {"Stop": {}}}', "`hooks.Stop` is not a list"),
+                             ('{"a": 1, "a": 2}', "Python cannot write it back"),
+                             ('{"a": 1e999}', "Python cannot write it back"),
+                             ('{"a": 0.12345678901234567890}', "Python cannot write it back"),
+                             ('{"a": ' + "[" * 600 + "]" * 600 + "}", "")):
             path = self.put(self.one, text)
             self.assert_skipped(re.escape(reason))
             self.assertEqual(path.read_text(), text)
@@ -274,11 +328,17 @@ class WhatIsRefused(Base):
         self.assertEqual((elsewhere / "settings.local.json").read_text(), "{}")
 
     def test_a_folder_that_is_not_a_checkout_is_skipped(self) -> None:
-        (self.home / "work/two-lane3").mkdir()
-        code, text = self.run_sync()
-        self.assertEqual(code, 1)
-        self.assertRegex(text, "two-lane3/.*skipped, it is not a git checkout")
-        self.assertEqual(len(commands(self.got(self.two))), 3)
+        """Alone, and inside another repo that ignores the file."""
+        folder = self.home / "work/two-lane3"
+        folder.mkdir()
+        for _ in range(2):
+            code, text = self.run_sync()
+            self.assertEqual(code, 1)
+            self.assertRegex(text, "two-lane3/.*skipped, the file is not in a git checkout of this folder")
+            self.assertEqual(len(commands(self.got(self.two))), 3)
+            self.assertFalse((folder / S.SETTINGS).exists())
+            git("init", "-q", cwd=self.home / "work")
+            (self.home / "work/.gitignore").write_text(".claude/\n")
 
 
 class Interrupted(Base):
@@ -307,6 +367,32 @@ class Interrupted(Base):
         self.assertEqual(done.returncode, 1)
         self.assertIn("another sync is running", done.stderr)
         self.assertFalse((self.one / S.SETTINGS).exists())
+        self.assertEqual(S.LOCK_WAIT_S, 5.0)  # under the belt's 15 s limit for a pull
+
+    def test_a_sync_that_waited_reads_what_is_current(self) -> None:
+        """What it read before the wait could be older than what another sync wrote."""
+        def lock_after(change):
+            @contextlib.contextmanager
+            def lock():
+                change()
+                yield True
+            return mock.patch.object(S, "_lock", lock)
+        rows = self.registry.read_text()
+        with lock_after(lambda: self.registry.write_text(rows.replace(str(self.two), "~/moved"))):
+            self.assertEqual(self.run_sync()[0], 0)
+        self.assertTrue((self.one / S.SETTINGS).exists())
+        self.assertFalse((self.two / S.SETTINGS).exists())
+        with lock_after((self.forge / "tools/hooks/role_digest.py").unlink):
+            self.assertEqual(self.run_sync()[0], 2)
+
+    def test_a_lock_freed_during_the_wait_is_taken(self) -> None:
+        state = self.home / ".claude/state"
+        state.mkdir(parents=True)
+        with open(state / "forge-sync.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            with mock.patch.object(S.time, "sleep", lambda _s: fcntl.flock(held, fcntl.LOCK_UN)):
+                code, text = self.run_sync()
+        self.assertEqual(code, 0, text)
 
 
 class PostMerge(Base):
