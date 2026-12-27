@@ -7,6 +7,8 @@ import inspect
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -987,6 +989,21 @@ class TestLaterIsAnIntakeTray(unittest.TestCase):
         err = self._refused("--milestone is required")
         self.assertNotIn("Later", err)
         self._refused("is not an open milestone", "--milestone", "9.9")
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq")
+    def test_the_thesis_program(self):
+        """The jq program itself, on GitHub's own field names."""
+        answer = json.dumps([
+            {"title": title, "number": 1, "url": "u", "state": "open", "description": thesis}
+            for title, thesis in (("Later", "not placed"), ("0.10", None),
+                                  ("0.9", "a\u2028b\x85c"), ("0.3", "gates"))])
+
+        def run(cmd, check=False):
+            return subprocess.run(["jq", "-r", cmd[-1]], input=answer, text=True, capture_output=True, check=True)
+
+        with patch("gh_issue._run", side_effect=run):
+            self.assertEqual(gh_issue.release_lines(FORGE, self.MILESTONES),
+                             "0.3: gates\n0.9: a\u2028b\x85c\n0.10")
 
     def test_theses_that_cannot_be_read_leave_the_titles(self):
         code, created, err = self._main(descriptions_rc=1)

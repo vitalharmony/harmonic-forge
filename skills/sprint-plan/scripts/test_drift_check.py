@@ -134,7 +134,7 @@ class PlacementTests(unittest.TestCase):
 
     def test_main_reports_each_and_exits_one(self):
         """One problem at a time: together, each would hide the loss of the other's exit code."""
-        epic, blocked = row(1, "Later", children=2), row(2, "0.5", blocked=1)
+        epic, blocked = row(1, "Later", children=2), row(2, "0.5", blocked=2)
         quiet = {"closed_issues": set(), "load_baseline": [], "stale_closed_mentions": [],
                  "milestone_roadmap_drift": ([], []), "stranded_work": ([], []),
                  "stale_open_prs": [], "validate_baseline": []}
@@ -153,6 +153,7 @@ class PlacementTests(unittest.TestCase):
             text = out.getvalue()
             self.assertEqual("EPIC IN LATER: 1" in text, found == [epic], text)
             self.assertEqual("#2 is in 0.5, but its open blocker #9 is in 0.9" in text, found == [blocked], text)
+            self.assertEqual("1 open blocker(s) not compared" in text, found == [blocked], text)
 
 
 @unittest.skipUnless(shutil.which("jq"), "needs jq")

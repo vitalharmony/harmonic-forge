@@ -374,7 +374,8 @@ def release_lines(repo: str, titles) -> str:
          "--jq", '.[] | [.title, .description // ""] | @tsv'],
         check=False,
     )
-    lines = result.stdout.splitlines() if result.returncode == 0 else []
+    # Only a newline ends a line: a description may hold U+2028, which `splitlines` also splits at.
+    lines = result.stdout.split("\n") if result.returncode == 0 else []
     theses = dict(line.split("\t", 1) for line in lines if "\t" in line)
     return "\n".join(
         f"{title}: {theses[title]}" if theses.get(title) else title
