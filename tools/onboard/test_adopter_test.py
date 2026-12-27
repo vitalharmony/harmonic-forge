@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -42,7 +45,12 @@ class RealInstall(unittest.TestCase):
     def setUpClass(cls) -> None:
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
-        cls.scratch, cls.settings = at.adopt(ROOT, Path(folder.name))
+        cls.caller, machine = Path(folder.name) / "caller", Path(folder.name) / "machine"
+        cls.caller.mkdir()
+        machine.mkdir()
+        # A caller with a home, a lane and a login: none of them may reach the install.
+        with mock.patch.dict(os.environ, {"HOME": str(cls.caller), "LANE": "2", "GH_TOKEN": "not-a-token"}):
+            cls.scratch, cls.settings = at.adopt(ROOT, machine)
 
     def test_a_set_without_the_lane_2_push_guard_fails(self) -> None:
         settings, dropped = copy.deepcopy(self.settings), 0
@@ -57,7 +65,15 @@ class RealInstall(unittest.TestCase):
     def test_the_install_is_in_the_scratch_home_only(self) -> None:
         self.assertTrue((self.scratch.home / ".local" / "bin" / "lane2").is_symlink())
         self.assertTrue(self.scratch.forge.is_dir())
-        self.assertNotEqual(self.scratch.home, Path.home())
+        self.assertEqual(list(self.caller.rglob("*")), [])
+
+    def test_nothing_of_the_callers_but_path(self) -> None:
+        self.assertEqual(set(self.scratch.env), {"HOME", "LANG", "PATH", "GIT_ALLOW_PROTOCOL", "GIT_CONFIG_NOSYSTEM",
+                                                 "DBUS_SESSION_BUS_ADDRESS"})
+        # An address nothing listens on: with none, gh finds the caller's keyring by user id.
+        bus = self.scratch.env["DBUS_SESSION_BUS_ADDRESS"].removeprefix("unix:path=")
+        self.assertTrue(Path(bus).is_relative_to(self.scratch.folder))
+        self.assertFalse(Path(bus).exists())
 
 
 class Faults(unittest.TestCase):
@@ -82,12 +98,39 @@ class Faults(unittest.TestCase):
         folder.mkdir()
         return at.Scratch(self.source, folder)
 
-    def test_a_wrong_last_command_fails(self) -> None:
-        """Last, because an earlier one would break something else too."""
+    def test_a_wrong_command_fails_wherever_it_is(self) -> None:
         scratch = self.scratch()
         at.install(scratch, scratch.steps)
-        with self.assertRaisesRegex(at.Failed, "stopped with exit 1"):
-            at.install(scratch, "true\nfalse\n")
+        for block in ("true\nfalse\n", "false\ntrue\n"):
+            with self.subTest(block), self.assertRaisesRegex(at.Failed, "stopped with exit 1"):
+                at.install(scratch, block)
+
+    def platform(self, *warned: str, hooks: dict) -> None:
+        """Give the small platform a doctor and a hook builder, each with one fixed answer."""
+        report = {"errors": [], "warnings": [{"check": name} for name in warned]}
+        for name, answer in (("onboard/doctor.py", report), ("lane/lane_hookset.py", hooks)):
+            path = self.source / "tools" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"print({json.dumps(answer)!r})\n", encoding="utf-8")
+
+    def test_the_exit_status_is_the_verdict(self) -> None:
+        """The CI jobs read nothing else, so each fault goes through the script itself."""
+        good = hook(f'if [ "$LANE" = 2 ]; then {ON_PUSH}{DENY} || true; fi')
+        for name, warned, hooks, readme, inhibitor, status, says in (
+                ("a good platform", ("gh_login",), good, README, "works", 0, "adopter-test: passed"),
+                ("a broken step", ("gh_login",), good, README.replace("cd /path", "false\ncd /path"), "works", 1,
+                 "stopped with exit 1"),
+                ("doctor", (), good, README, "works", 1, "not logged in"),
+                ("the inhibitor", ("gh_login",), good, README, "missing", 1, "here it is missing"),
+                ("the hooks", ("gh_login",), hook("true"), README, "works", 1, "no hook denies")):
+            with self.subTest(name):
+                self.readme(readme)
+                self.platform(*warned, hooks=hooks)
+                done = subprocess.run([sys.executable, "-B", str(HERE / "adopter_test.py"), "--source",
+                                       str(self.source), "--inhibitor", inhibitor],
+                                      capture_output=True, text=True, timeout=120)
+                self.assertEqual(done.returncode, status, done.stderr)
+                self.assertIn(says, done.stdout + done.stderr)
 
     def test_the_commands_come_from_the_working_tree(self) -> None:
         self.readme(README.replace("echo --prefix", "echo edited --prefix"))
@@ -143,6 +186,7 @@ class Faults(unittest.TestCase):
         at.judge_doctor(report("gh_login"), "works")
         at.judge_doctor(report("gh_login", "inhibitor"), "missing")
         for given, inhibitor in ((report("gh_login", errors=({"check": "x"},)), None), (report(), None),
+                                 (report("gh_login", "origin"), None),
                                  (report("gh_login"), "missing"), (report("gh_login", "inhibitor"), "works")):
             with self.subTest(given, inhibitor=inhibitor), self.assertRaises(at.Failed):
                 at.judge_doctor(given, inhibitor)

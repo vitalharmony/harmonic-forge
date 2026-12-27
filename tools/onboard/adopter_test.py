@@ -81,8 +81,10 @@ class Scratch:
         for made in (self.home, self.bin):
             made.mkdir()
         # Nothing of the caller's but PATH: no login, no lane and no forge settings.
-        # git may only read local files, so no command here can reach the network.
+        # git may only read local files, so no command here can reach the network. With no bus
+        # address, gh would find the caller's desktop keyring, and a login in it, by user id.
         self.env = {"HOME": str(self.home), "LANG": "C.UTF-8", "GIT_ALLOW_PROTOCOL": "file", "GIT_CONFIG_NOSYSTEM": "1",
+                    "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.folder / 'no-bus'}",
                     "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
         (self.home / ".gitconfig").write_text(
             "[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n"
@@ -148,12 +150,17 @@ def install(scratch: Scratch, block: str) -> None:
 
 
 def judge_doctor(report: dict, inhibitor: str | None) -> None:
-    """No error, the missing login as a warning, and the sleep inhibitor as this machine has it."""
+    """No error, the missing login as a warning, the published address, and the sleep inhibitor
+    as this machine has it."""
     if report["errors"]:
         raise Failed(f"doctor reports errors: {json.dumps(report['errors'], indent=1)}")
     warned = {row["check"] for row in report["warnings"]}
     if "gh_login" not in warned:
         raise Failed("doctor does not warn that GitHub is not logged in")
+    # The local copy stands behind any address the README names, so only doctor sees a wrong one.
+    if "origin" in warned:
+        raise Failed("the Quickstart does not clone the published repo: "
+                     + "; ".join(row.get("message", "") for row in report["warnings"] if row["check"] == "origin"))
     if inhibitor is not None and ("inhibitor" in warned) != (inhibitor == "missing"):
         raise Failed(f"doctor {'warns' if 'inhibitor' in warned else 'does not warn'} about the sleep inhibitor, "
                      f"and here it is {inhibitor}")

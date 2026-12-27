@@ -216,7 +216,7 @@ python3 ~/harmonic-forge/sync_rules.py --project .
 # Lanes run the core hooks only; a settings file that is already there stays as it is
 mkdir -p ~/.config/harmonic-forge
 [ -f ~/.config/harmonic-forge/instance.toml ] || echo 'lane_hook_overlay = "none"' > ~/.config/harmonic-forge/instance.toml
-# The lane launchers go here. Add this line to your shell's startup file too
+# The lane launchers go here. Add this line to your shell startup file too
 export PATH="$HOME/.local/bin:$PATH"
 # Register the repo, link the lane launchers and create its lane worktrees. PREFIX: one letter for its issues, not L
 python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX

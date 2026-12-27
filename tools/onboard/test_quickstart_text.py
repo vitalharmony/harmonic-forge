@@ -49,6 +49,15 @@ class Quickstart(unittest.TestCase):
             f"{sync} --project .", f"{sync} --project . --verify",
             f"{sync} --pull", f"{sync} --project ."])
 
+    def test_a_comment_cannot_swallow_the_commands_after_it(self) -> None:
+        """Pasted into an interactive zsh, the macOS default, a comment line is read as a command."""
+        steps = adopter_test.steps(README.read_text(encoding="utf-8"))
+        comments = [line for line in steps.splitlines() if line.startswith("#")]
+        self.assertGreater(len(comments), 5)
+        for line in comments:
+            with self.subTest(line):
+                self.assertNotRegex(line, r"['\"`\\$<>|&{}]")
+
     def test_no_flag_that_a_clone_loses_and_no_operators_folder(self) -> None:
         text = quickstart()
         self.assertNotIn("--skill", text)
