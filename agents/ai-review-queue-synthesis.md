@@ -88,13 +88,15 @@ briefs.
   decided. The prior verdict stands. Say so and move on; do not re-litigate. An
   item still "awaiting vetting" there was not decided: carry its check onto this
   run's vetting list.
-- **Prior Watch items**: check every Watch verdict in the exemplar, whether or not
-  a brief covers it again, and check its trigger now. Take the first case that fits:
-  - One that waits for our own work, whose issue is cut or closed, ends here.
-    Report it in §2 as dropped, with the issue and whether its trigger came true.
-  - One whose trigger is now true, or that lacks any of §4's four fields, is judged
-    again on what is true now. It never stays on Watch for a trigger already met.
-  - Any other stays on Watch and goes on this run's Watch list (step 9).
+- **Prior Watch items**: go through every Watch verdict in the exemplar, whether or
+  not a brief covers it again. A Watch is not a standing decision.
+  - One that waits for our own work, whose issue is cut or closed or whose release
+    is cancelled, is dropped. Report it in §2, with the issue or release and whether
+    its trigger came true.
+  - Judge every other one again under §4, as if it were new, on what is true now.
+    A trigger already true, or a place to check that no longer works, cannot keep it
+    on Watch. If the verdict is still Watch, write it up in full, with its sources
+    and reasoning, never as a pointer.
 
 Report the arithmetic explicitly in the header: N files → M unique videos → K
 distinct sources → J genuinely new. When you infer identity rather than verify it
@@ -248,24 +250,22 @@ blocks it, exactly what would clear it (the literal `SCAN` line, a small trial
 with its plan and run count, or one question for the operator), and what each
 answer would change. Each entry must make sense on its own, because the calling
 session cannot resume you. An entry whose answer could turn the item into a Watch
-carries the §4 fields you know, and says which one the answer supplies. With
-nothing to vet, say "Nothing to vet." You never ask the operator yourself. End a
-list that has entries with this note, word for word:
-
-> This document is a draft until the operator has been asked each check above.
-> Judge each item again from all of its answers, good or bad, and count a declined
-> check as unproven. Then correct every mention of the item in the document,
-> including its entries on the closing lists, and add the rows its new verdict
-> needs: a Watch goes on the Watch list, and in §6a if it waits for our own work.
+also gives the rows to add in that case: its Watch row, naming the field the answer
+supplies, and its §6a row if §6 asks for one. With nothing to vet, say "Nothing to
+vet." You never ask the operator yourself.
 
 Then the **Watch list**: every Watch item, one row each, with §4's four fields. A
 row of type "our own work" also says "never a weekly check", and names its §6a row
-or the issue that already carries it. With none, say "Nothing to watch." End a list
-that has rows with this note, word for word:
+or the issue that already carries it. With none, say "Nothing to watch."
 
-> These rows are proposals until the operator has been asked about each one. Make a
-> declined item a Reject, with "declined by the operator" as the reason, and correct
-> every mention of it in the document.
+If either list has entries, end with this note, word for word:
+
+> This document is a draft until the operator has been asked each check and each
+> Watch row above, and any Watch row that an answer adds. Judge each item again from
+> all of its answers, good or bad. Count a declined check as unproven, and make a
+> declined Watch row a Reject, with "declined by the operator" as the reason. Then
+> correct every mention of the item in the document, including its entries on the
+> closing lists, and add the rows its entry gives for its new verdict.
 
 Nothing else — the document carries the reasoning.
 
