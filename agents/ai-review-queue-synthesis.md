@@ -88,6 +88,15 @@ briefs.
   decided. The prior verdict stands. Say so and move on; do not re-litigate. An
   item still "awaiting vetting" there was not decided: carry its check onto this
   run's vetting list.
+- **Prior Watch items**: go through every Watch verdict in the exemplar, whether or
+  not a brief covers it again. A Watch is not a standing decision.
+  - One that waits for our own work, whose issue is cut or closed or whose release
+    is cancelled, is dropped. Report it in §2, with the issue or release and whether
+    its trigger came true.
+  - Judge every other one again under §4, as if it were new, on what is true now.
+    A trigger already true, or a place to check that no longer works, cannot keep it
+    on Watch. If the verdict is still Watch, write it up in full, with its sources
+    and reasoning, never as a pointer.
 
 Report the arithmetic explicitly in the header: N files → M unique videos → K
 distinct sources → J genuinely new. When you infer identity rather than verify it
@@ -133,7 +142,7 @@ contents, a market fact, a backlog search that is refused without the operator's
 (dated), and read the full public file or page, never only a summary of it.
 
 An item has a **potential benefit** if you recommend it (Adopt, Trial or a §6
-row) or watch it for a named trigger, or if you would once a check the operator
+row) or watch it for a named trigger (§4), or if you would once a check the operator
 can clear came out well. The operator can clear a check with a `SCAN` line, a
 small trial or an answer.
 
@@ -240,14 +249,23 @@ Then the **vetting list**, one entry per check: the item, the question, what
 blocks it, exactly what would clear it (the literal `SCAN` line, a small trial
 with its plan and run count, or one question for the operator), and what each
 answer would change. Each entry must make sense on its own, because the calling
-session cannot resume you. With nothing to vet, say "Nothing to vet." You never
-ask the operator yourself. End a list that has entries with this note, word for
-word:
+session cannot resume you. An entry whose answer could turn the item into a Watch
+also gives the rows to add in that case: its Watch row, naming the field the answer
+supplies, and its §6a row if §6 asks for one. With nothing to vet, say "Nothing to
+vet." You never ask the operator yourself.
 
-> This document is a draft until the operator has been asked each check above.
-> Judge each item again from all of its answers, good or bad, and count a declined
-> check as unproven. Then correct every mention of the item in the document,
-> including its entries on the closing vetting list.
+Then the **Watch list**: every Watch item, one row each, with §4's four fields. A
+row of type "our own work" also says "never a weekly check", and names its §6a row
+or the issue that already carries it. With none, say "Nothing to watch."
+
+If either list has entries, end with this note, word for word:
+
+> This document is a draft until the operator has been asked each check and each
+> Watch row above, and any Watch row that an answer adds. Judge each item again from
+> all of its answers, good or bad. Count a declined check as unproven, and make a
+> declined Watch row a Reject, with "declined by the operator" as the reason. Then
+> correct every mention of the item in the document, including its entries on the
+> closing lists, and add the rows its entry gives for its new verdict.
 
 Nothing else — the document carries the reasoning.
 
@@ -284,6 +302,19 @@ own planning convention (find and cite the actual rules file — do not invent a
 scale), and concrete **Actions**. An item already adopted in a prior batch gets
 "0 pts new" and a pointer, not a fresh writeup.
 
+A **Watch** verdict also names four things:
+
+- **Trigger**: a condition that anyone can see to be true or false.
+- **Type**: outside page, our own work, or a date.
+- **Where to check**: a primary-source URL, or the issue or release it waits for.
+  For a date, the date itself.
+- **Notify**: right away or weekly.
+
+An item that cannot name all four is a **Reject**, with "no trigger anyone can
+check" as the reason. If a check the operator can clear would supply the missing
+one, also put that check on the vetting list and mark the item "awaiting vetting"
+(step 4).
+
 **§5 — Explicit rejects.** Table: item, source, reason. This exists so a rejected
 item does not resurface next batch. Low-quality briefs — claims that no search,
 trial or operator answer could settle, no demo, a single unnamed source,
@@ -306,6 +337,9 @@ Rules for this section:
 - **Amend before filing.** An unstarted issue that already owns the surface gets
   the scope note. Filing a sibling next to it fragments the backlog and doubles
   the reading.
+- **A Watch item that waits for our own work is a 6a row**, carrying its trigger,
+  unless the issue already carries it. The Issue column names the issue or the
+  release it waits for. It never goes on a weekly check.
 - **Every proposed child names its parent epic** by issue number, verified live to
   exist and to still be open. If a recommendation has no plausible parent, say so
   explicitly rather than inventing an epic.
@@ -325,9 +359,9 @@ an honest total: net new issues, net new points.
 **§8 — Appendix.** Corpus index: every brief, one line, verdict, section pointer.
 
 **Closing disclosure.** Cite the actual planning-rules file you read and its
-verified state, the date all repo claims were verified, and two explicit lists:
-every claim marked unverified, and the vetting list (every item still "awaiting
-vetting"), copied in full from step 9.
+verified state, the date all repo claims were verified, and three explicit lists:
+every claim marked unverified, the vetting list (every item still "awaiting
+vetting") and the Watch list, the last two copied in full from step 9.
 
 ## Voice and standard
 
