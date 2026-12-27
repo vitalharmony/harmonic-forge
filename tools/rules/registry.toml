@@ -2760,7 +2760,7 @@ hooks = []
 id = "R-0404"
 file = "rules/universal-lane1.md"
 anchor = "lane-1-handoff-artifact"
-statement = "A handoff or rework is posted only for an issue in the current release milestone (a repo with no milestones is exempt) or filed with gh_issue.py --parked-with-handoff. An issue outside the current release, unless filed --parked-with-handoff, never appears as a next action or as \"waiting on\"."
+statement = "A handoff or rework is posted only for an issue in the current release milestone (a repo with no milestones is exempt) or filed with gh_issue.py --parked-with-handoff. No other issue ever appears as a next action or as \"waiting on\"."
 text_sha = "a064bef42c32f69e"
 hooks = []
 
