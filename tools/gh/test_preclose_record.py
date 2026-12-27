@@ -240,7 +240,8 @@ class WriteTests(RecordCase):
         def lost(*_args, **_kwargs):
             raise record.RecordUnreadable("the read is down.")
         with mock.patch.object(record, "latest", lost), \
-                self.assertRaisesRegex(SystemExit, "not known whether.*the read is down.*Open the issue.*unless it is a plan") as said:
+                self.assertRaisesRegex(SystemExit, "not known whether.*the read is down.*Open the issue.*posted "
+                                                   "while this step ran.*unless it is a plan") as said:
             self.write(1)
         self.assertNotRegex(str(said.exception), "not recorded|Run the step again")
         self.assertEqual(self.github.posts, 1)

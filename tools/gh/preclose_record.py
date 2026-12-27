@@ -220,7 +220,7 @@ def publish(repo: str, issue: int, receipt: dict) -> None:
         except RecordUnreadable as exc:
             raise SystemExit(f"preclose-check: it is not known whether this step was recorded on "
                              f"{repo}#{issue}: {exc} Open the issue before anything else. If its newest "
-                             "`## Preclose record` comment shows this pass at this head, the step is "
+                             "`## Preclose record` comment was posted while this step ran, the step is "
                              "recorded: do not run it again, unless it is a plan, which prints its "
                              "panel only when run again (harmonic-forge#1869).") from exc
     raise SystemExit(f"preclose-check: not recorded on {repo}#{issue}: {why}. Run the step again "
