@@ -436,6 +436,14 @@ class WriteTests(Case):
         self.assertEqual(found.issue["comments"], 2)
         self.assertEqual(self.reads(), [])
 
+    def test_a_late_answer_to_a_post_never_replaces_a_later_read(self):
+        self.hold(5)
+        new = self.comment(5, 5999, "posted")
+        self.issues[5]["comments"].append({**new, "body": "edited", "updated_at": "2026-12-03T00:00:00Z"})
+        self.get(5)
+        C.posted(REPO, 5, json.dumps(new))
+        self.assertEqual(self.get(5).comments[-1]["body"], "edited")
+
     def test_our_own_post_never_hides_an_edit_made_before_it(self):
         self.hold(5)
         new = self.comment(5, 5999, "posted", "2026-12-02T00:05:00Z")
@@ -587,6 +595,8 @@ class WiredTests(Case):
     def gh(self, *args, **_kwargs):
         """The POST answers with what its `--jq` keeps of the comment, the read-back with its body."""
         self.calls = getattr(self, "calls", 0) + 1
+        if self.lost == "timeout":
+            raise subprocess.TimeoutExpired("gh", 20)
         if self.lost:
             return subprocess.CompletedProcess([], 1, "", "HTTP 502")
         argv = args[0] if isinstance(args[0], list) else list(args)
@@ -623,6 +633,14 @@ class WiredTests(Case):
                     post()
                 self.get(5)
                 self.assertEqual(self.reads(), ["query 5"])
+
+    def test_a_post_that_times_out_marks_the_thread_stale(self):
+        import imc_waiver  # only its callers give a time limit
+        self.lost = "timeout"
+        with self.assertRaises(subprocess.TimeoutExpired):
+            imc_waiver.post_and_confirm(REPO, 5, "posted", self.gh)
+        self.get(5)
+        self.assertEqual(self.reads(), ["query 5"])
 
     def test_post_comment(self):
         import post_comment

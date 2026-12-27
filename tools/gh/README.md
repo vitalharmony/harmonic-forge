@@ -132,8 +132,8 @@ python3 ~/harmonic-forge/tools/gh/gh_read.py thread --repo OWNER/REPO 123 --max-
 
 `thread` gives the issue, its comments and how old the answer is. With `--max-age` it may
 answer from the copy in `~/.claude/state/gh_copy/`, which every lane shares; a copy
-that is too old is refreshed first. Without it the read is live. `"stale": true` means GitHub
-could not be reached and this is the last known answer.
+that is too old is refreshed first. Without it the read is live. `"stale": true` means this is
+the last known answer and it could not be confirmed as current.
 
 - A gate, a grant check and the read just before a post never give a `max_age`.
 - Our posting, filing and body-edit tools update the copy themselves. A close, a merge or a

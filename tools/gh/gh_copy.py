@@ -171,8 +171,8 @@ def posted(repo: str, number: int, answer: str) -> str:
         if record.get("issue") is None:
             record["stale_at"] = time.time()  # as in mark_stale
             return
-        kept = [c for c in record["comments"] if c["id"] != comment["id"]]
-        record["comments"] = sorted([*kept, comment], key=lambda c: c["id"])
+        if comment["id"] not in [c["id"] for c in record["comments"]]:  # else a later read has it
+            record["comments"] = sorted([*record["comments"], comment], key=lambda c: c["id"])
         record["issue"]["comments"] = len(record["comments"])
         # Its update time is left as it was: an edit nobody told us about may lie before this
         # comment, and the next refresh sees it by that time.

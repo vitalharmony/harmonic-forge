@@ -274,14 +274,15 @@ def post_and_confirm(repo: str, issue: int, body: str, runner=subprocess.run) ->
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as handle:
         handle.write(body)
         body_file = handle.name
+    said = ""
     try:
         posted = runner(["gh", "api", "--method", "POST", f"repos/{repo}/issues/{issue}/comments",
                          "-F", f"body=@{body_file}", "--jq", gh_copy.COMMENT_JQ],
                         capture_output=True, text=True, check=False)
+        said = posted.stdout or ""
     finally:
         Path(body_file).unlink(missing_ok=True)
-    said = posted.stdout or ""
-    url = gh_copy.posted(repo, issue, said)  # after a failure too: it may have landed
+        url = gh_copy.posted(repo, issue, said)  # after a failure or a timeout too: it may have landed
     if posted.returncode != 0 or "#issuecomment-" not in url:
         raise SystemExit(f"imc-waiver: posting the waiver comment failed: "
                          f"{(posted.stderr or '').strip() or url or 'no URL returned'}")
