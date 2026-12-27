@@ -9,7 +9,7 @@ version-shaped milestone has no `## <version>` section here
 
 | Item | Rule |
 |---|---|
-| Versioning | SemVer `x.y.z`. An `x.y` is a forge release and may break contracts; a patch is optional. After `x.9` comes the next whole number: `1.0` follows `0.9`. |
+| Versioning | SemVer `x.y.z`. An `x.y` is a forge release and may break contracts; a patch is optional. After `x.9` comes the next whole number: `1.0` follows `0.9`. `1.0` is only the next number and promises no stability. |
 | Milestones | Bare numbers (`0.3`, `0.4`), and every issue is in one of them (R-0485). If none fits, a new one is proposed at the end of this page, with a thesis. The lowest open number is the current release (R-0404). |
 | Version source | The annotated tag `vx.y.0`. No `VERSION` file, no per-commit bump. |
 | Coupling to CymaGraph | None. Forge's series is independent of hrse's (operator decision 184). |
@@ -77,9 +77,9 @@ Forge Learning is the first.
 ## 1.0 — gates hold in edge cases
 
 Thesis: the known edge cases in the merge gate, hooks and command parser are
-closed.
+closed. A person sees what they approved, and every refusal has a code.
 
 ## 1.1 — other agents, IDEs and teams
 
 Thesis: forge's lanes work with other coding agents and from the IDE a developer
-already has, and a team can take it on.
+already has (epic F2180), and a team can take it on.
