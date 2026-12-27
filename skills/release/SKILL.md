@@ -78,7 +78,8 @@ A check or CI result counts only for the head SHA it ran on. Ask again only for 
    `gh api repos/{{repo}}/milestones/<n> --jq '{title,open_issues,closed_issues}'`;
    require `open_issues == 0`.{{variant:each_milestone}} If issues remain open, stop and ask the
    operator. Move only issues the operator names by number,
-   `gh issue edit <N> --repo {{repo}} --milestone <{{next}}|Later>`,
+   `gh issue edit <N> --repo {{repo}} --milestone {{next}}`,
+   or another numbered release the operator names,
    then re-read the milestone. `{{next}}` is a destination only once it
    exists: if the read in {{step:Next milestone}} finds no `{{next}}` milestone, run that
    step's create command first, then move.

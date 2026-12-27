@@ -45,6 +45,11 @@ class OneDefinition(unittest.TestCase):
                 self.assertEqual(l1_post.current_release_milestone(titles), want)
                 self.assertEqual(_belt(titles), want)
 
+    def test_a_release_key_compares_numbers_not_text(self):
+        titles = ["1.0", "0.10", "0.9", "1.0.1"]
+        self.assertEqual(sorted(titles, key=release_milestone.release_key),
+                         ["0.9", "0.10", "1.0", "1.0.1"])
+
     def test_the_filing_gate_turns_over_with_the_belt(self):
         """After 0.3 closes, 0.4 owes a handoff (not parking) and Later parks."""
         titles = ["0.4", "Later"]

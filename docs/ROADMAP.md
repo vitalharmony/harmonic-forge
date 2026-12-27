@@ -9,20 +9,28 @@ version-shaped milestone has no `## <version>` section here
 
 | Item | Rule |
 |---|---|
-| Versioning | SemVer `0.y.z`. A minor is a forge release and may break contracts; a patch is optional. |
-| Milestones | Bare numbers (`0.3`, `0.4`) plus one parking milestone, `Later`. The lowest open number is the current release (R-0404). |
-| Version source | The annotated tag `v0.y.0`. No `VERSION` file, no per-commit bump. |
+| Versioning | SemVer `x.y.z`. An `x.y` is a forge release and may break contracts; a patch is optional. After `x.9` comes the next whole number: `1.0` follows `0.9`. |
+| Milestones | Bare numbers (`0.3`, `0.4`), and every issue is in one of them (R-0485). If none fits, a new one is proposed at the end of this page, with a thesis. The lowest open number is the current release (R-0404). |
+| Version source | The annotated tag `vx.y.0`. No `VERSION` file, no per-commit bump. |
 | Coupling to CymaGraph | None. Forge's series is independent of hrse's (operator decision 184). |
-| Cadence | A thesis per release, a soft box of 3 to 4 weeks. Unfinished issues move to the next milestone or `Later` at close. |
-| Parking | `Later` holds real work not yet placed in a release. A filing into it owes no handoff and posts an R-0352 deferral (`--deferral-trigger`, `--deferral-owner`). It is reviewed at every release close. A filing into a future numbered release may instead keep its handoff owed with `--parked-with-handoff "<reason>"`, the handoff's `--milestone-ack` (harmonic-forge#1749). |
+| Cadence | A thesis per release, a soft box of 3 to 4 weeks. Unfinished issues move to a numbered release the operator names at close. |
+| Parking | `Later` is an intake tray, only for an issue whose release cannot be told at filing. It never takes an epic, a child of an epic, or work the operator has approved. The filing says what is missing and who decides (`--deferral-trigger`, `--deferral-owner`, R-0352), and owes no handoff. It is reviewed at every release close. A filing into a future numbered release may instead keep its handoff owed with `--parked-with-handoff "<reason>"`, the handoff's `--milestone-ack` (harmonic-forge#1749). |
+
+## Capabilities
+
+A capability spans releases. Its table of pieces is approved by the operator
+before its issues are filed (R-0485), and it gets one row here.
+
+| Capability | What ships, by release |
+|---|---|
+| Harmonic Forge Learning and modules (F2153) | 0.5: guards for the costliest repeat mistakes, and a core that runs without learning. 0.6: a module can be switched on and off. 0.9: lessons are stored and approved by the operator, then delivered to every new session. |
 
 ## 0.3 — precheck enforcement
 
 The first tagged release (`v0.3.0`, above the hand-kept "Draft v0.2"). Thesis:
 a gated step is prechecked mechanically before it runs, never tried and
 failed (R-0419). Its first content is the precheck-enforcement issues
-(F1291, F1292, F1293 and their follow-ups); everything else waits in `Later`
-until the operator moves it.
+(F1291, F1292, F1293 and their follow-ups).
 
 **Shipped 2026-12-14** as `v0.3.0` ([release notes](../release-notes/v0.3.0.md)):
 59 issues closed in milestone 0.3, 0 moved out at close.
@@ -60,3 +68,18 @@ Shippable core: the internal half plus the self-check deployed (operator D122).
 
 Thesis: one lane-status store if the spike passes, admission that covers every
 heavy job, a GitHub budget that holds, the unattended TE runner.
+
+## 0.9 — modules
+
+Thesis: optional capabilities plug into a core that runs without them. Harmonic
+Forge Learning is the first.
+
+## 1.0 — gates hold in edge cases
+
+Thesis: the known edge cases in the merge gate, hooks and command parser are
+closed.
+
+## 1.1 — other agents, IDEs and teams
+
+Thesis: forge's lanes work with other coding agents and from the IDE a developer
+already has, and a team can take it on.

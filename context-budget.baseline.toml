@@ -380,3 +380,13 @@ Cumulative since the last baseline: 1263 (entry above) plus harmonic-forge#2133 
 sentence that a typed directive counts only with the approval mod's proof that a person sent it. It
 qualifies every directive in this file, so it stays beside them; how it works is in batch_provenance.py.
 """
+
+[[increase]]
+date = "2026-12-26"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 1381
+why = """
+Cumulative since the last baseline: 1391 (entry above) less harmonic-forge#2151 (10): CLAUDE.md's
+foundation line says "numbered release milestones" and no longer names `Later`. The new rule, R-0485,
+is in universal-agent.md, which is not always loaded.
+"""
