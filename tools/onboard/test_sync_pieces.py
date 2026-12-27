@@ -447,14 +447,14 @@ class PostMerge(Base):
 
     def test_a_sync_that_hangs_ends_inside_the_belts_limit(self) -> None:
         """The belt gives its whole fast-forward 15 s. `timeout` is a stand-in that
-        checks the limit it is given, then keeps to a shorter one."""
+        takes a limit of 1 to 10 s only (0 means none), then keeps to a shorter one."""
         script = self.forge / "tools/onboard/sync_pieces.py"
         script.parent.mkdir()
         script.write_text("import time; time.sleep(15)")
         real = shutil.which("timeout")
         stub = self.home / "bin/timeout"
         stub.parent.mkdir()
-        stub.write_text(f'#!/bin/sh\n[ "$1" -le 10 ] || exit 0\nshift\nexec {real} 0.5 "$@"\n')
+        stub.write_text(f'#!/bin/sh\ncase "$1" in [1-9]|10) ;; *) exit 0;; esac\nshift\nexec {real} 0.5 "$@"\n')
         stub.chmod(0o755)
         done = subprocess.run([str(REAL / ".githooks/post-merge")], cwd=self.forge, timeout=10,
                               env={**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}"},
