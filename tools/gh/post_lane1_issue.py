@@ -37,6 +37,7 @@ import re
 from pathlib import Path
 
 import _caller_path
+import gh_copy
 from l1_post import (
     fail, is_substantive, regular_body, reject_reserved_marker, resolve_repo, run, apply_project_identity,
 )
@@ -154,6 +155,7 @@ def edit_issue_body(repo: str, issue: int, body_file: Path, body: str) -> None:
     # harmonic-forge#220: REST migration off GraphQL-backed `gh issue
     # edit`/`gh issue view`.
     edited = run("gh", "api", "-X", "PATCH", f"repos/{repo}/issues/{issue}", "-F", f"body=@{body_file}")
+    gh_copy.mark_stale(repo, issue)  # after a failure too: the edit may still have landed
     if edited.returncode:
         fail("GitHub issue edit failed: " + edited.stderr.strip())
     fetched = run("gh", "api", f"repos/{repo}/issues/{issue}", "--jq", ".body")

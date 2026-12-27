@@ -3,6 +3,7 @@
 GitHub is `Case.issues`, a map of threads in REST's shape. The two calls that leave the
 process are stood in for: a REST read, and the refresh query. HOME is a scratch folder.
 """
+import ast
 import contextlib
 import io
 import json
@@ -28,6 +29,7 @@ import gh_read_graphql as G  # noqa: E402
 ME, REPO = "vitalharmony", "vitalharmony/harmonic-forge"
 T0 = "2026-12-01T00:00:00Z"
 FIVE_MINUTES = 300
+REAL_SAVED, REAL_GET = _etag_cache.saved, _etag_cache.conditional_get
 
 
 class Case(unittest.TestCase):
@@ -253,6 +255,14 @@ class ReadTests(Case):
         with self.assertRaises(G.NotFound):
             self.get(404)
 
+    def test_a_saved_not_found_never_hides_an_outage(self):
+        with self.assertRaises(G.NotFound):
+            self.get(8)
+        self.add(8)  # filed since, in the browser
+        self.rest_down = True
+        with self.assertRaisesRegex(G.ReadFailed, "502"):
+            self.get(8)
+
     def test_a_long_thread_is_read_page_by_page(self):
         self.add(5, comments=120)
         self.get(5)
@@ -271,6 +281,16 @@ class ReadTests(Case):
         self.get(5)
         self.assertEqual(self.reads(), ["query 5"])
         self.assertFalse(self.path(6).exists())
+
+    def test_an_old_thread_is_kept_when_it_is_the_one_asked_for(self):
+        self.hold(5)
+        self.age(5, seconds=C.KEEP_SECONDS + 1)
+        record = json.loads(self.path(5).read_text())
+        record["asked_at"] -= C.KEEP_SECONDS + 1
+        self.path(5).write_text(json.dumps(record))
+        self.query_answer, self.rest_down = _etag_cache.RawResponse(502, "", "", "down", 1), True
+        found = self.get(5)
+        self.assertEqual((found.stale, found.issue["body"]), (True, "b"))
 
     def test_a_damaged_copy_is_read_again(self):
         self.hold(5)
@@ -295,6 +315,36 @@ class FreeCheckTests(Case):
         self.rest_down = True
         self.assertFalse(self.get(5).stale)
         self.assertEqual(self.reads(), ["rest 5", "query 5"])
+
+
+    def test_a_first_free_read_overtaken_by_a_write_is_read_again(self):
+        self.add(5)
+        self.free = {f"repos/{REPO}/issues/5", f"repos/{REPO}/issues/5/comments?per_page=100&page=1"}
+
+        def close():
+            self.during = lambda: None
+            C.mark_stale(REPO, 5)
+            self.issues[5]["issue"]["state"] = "closed"
+        self.during = close
+        self.assertEqual(self.get(5).issue["state"], "closed")
+
+    def test_the_answers_that_a_real_read_saves_are_found(self):
+        """`saved` and `conditional_get` are the real ones here; only `gh` is stood in for."""
+        self.add(5)
+
+        def gh(_account, argv, **_kwargs):
+            body = self.issues[5]["comments"] if "/comments" in argv[-1] else self.issues[5]["issue"]
+            return _etag_cache.RawResponse(200, 'HTTP/2.0 200\nETag: "x"', json.dumps(body), "", 0)
+        with mock.patch.object(_etag_cache, "saved", REAL_SAVED), \
+                mock.patch.object(_etag_cache, "conditional_get", REAL_GET), \
+                mock.patch.object(_etag_cache, "gh_as_raw", gh), mock.patch.dict(os.environ, {"LANE": "1"}):
+            self.assertFalse(C._saved(ME, REPO, 5))
+            R._rest_issue(ME, REPO, 5)
+            self.assertFalse(C._saved(ME, REPO, 5))  # its comments are not saved yet
+            R._rest_comments(ME, REPO, 5)
+            self.assertTrue(C._saved(ME, REPO, 5))
+            os.environ["LANE"] = "2"
+            self.assertFalse(C._saved(ME, REPO, 5))  # another lane's token
 
 
 class FailureTests(Case):
@@ -355,17 +405,19 @@ class WriteTests(Case):
         self.assertEqual(C.posted(REPO, 5, json.dumps(new)), new["html_url"])
         found = self.get(5)
         self.assertEqual(found.comments[-1], new)
-        self.assertEqual((found.issue["comments"], found.issue["updated_at"]), (2, new["created_at"]))
+        self.assertEqual(found.issue["comments"], 2)
         self.assertEqual(self.reads(), [])
 
-    def test_a_refresh_after_our_own_post_reads_nothing_in_full(self):
+    def test_our_own_post_never_hides_an_edit_made_before_it(self):
         self.hold(5)
-        new = self.comment(5, 5999, "posted", "2026-12-02T00:00:00Z")
+        new = self.comment(5, 5999, "posted", "2026-12-02T00:05:00Z")
         self.issues[5]["comments"].append(new)
-        self.issues[5]["issue"].update(comments=2, updated_at=new["created_at"])
+        self.issues[5]["issue"].update(title="new", body="edited, and nobody told the copy", comments=2,
+                                       updated_at=new["created_at"])
         C.posted(REPO, 5, json.dumps(new))
-        self.get(5)
-        self.assertEqual(self.reads(), ["query 5"])
+        found = self.get(5)
+        self.assertEqual((found.issue, found.stale), (self.issues[5]["issue"], False))
+        self.assertEqual(self.reads(), ["query 5", "rest 5", "rest 5/comments"])
 
     def test_a_post_that_prints_only_its_url_marks_the_thread_stale(self):
         self.add(5)
@@ -436,6 +488,19 @@ class WriteTests(Case):
         self.assertEqual(self.reads(), [])
         self.assertEqual(C.filed(REPO, "https://x/9\n"), "https://x/9")
 
+        # Its own answer handled late: another process has posted on it, or closed it, since.
+        new = self.comment(8, 8001)
+        C.posted(REPO, 8, json.dumps(new))
+        C.filed(REPO, json.dumps(raw))
+        self.assertEqual(self.get(8).comments, [new])
+        self.add(8)
+        self.path(8).unlink()
+        C.mark_stale(REPO, 8)
+        C.filed(REPO, json.dumps(raw))
+        self.reads()
+        self.get(8)
+        self.assertEqual(self.reads(), ["rest 8", "rest 8/comments"])
+
     def test_a_copy_that_cannot_be_written_never_fails_the_post(self):
         with mock.patch.object(C, "_writing", side_effect=OSError("disk full")), \
                 contextlib.redirect_stderr(io.StringIO()) as said:
@@ -463,7 +528,7 @@ class WriteTests(Case):
 
 
 class WiredTests(Case):
-    """Each tool that posts, files, closes or merges keeps the copy current itself."""
+    """Each tool that posts, files or edits a body keeps the copy current itself."""
 
     def setUp(self):
         super().setUp()
@@ -511,14 +576,66 @@ class WiredTests(Case):
         self.assertEqual(imc_waiver.post_and_confirm(REPO, 5, "posted", self.gh), self.new["html_url"])
         self.in_the_copy()
 
-    def test_every_poster_of_a_comment_writes_through(self):
-        """A tool that posts a comment itself names the copy, so a new one cannot be missed."""
-        root = HERE.parents[1]
-        posts = re.compile(r'"POST"[^)]{0,120}/comments"|/comments"[^)]{0,80}(?:"POST"|body=)')
-        found = {str(p.relative_to(root)) for p in (root / "tools").rglob("*.py")
-                 if not p.name.startswith("test_") and posts.search(p.read_text(encoding="utf-8"))}
-        self.assertEqual(found, {f"tools/gh/{n}.py" for n in (
-            "gh_issue", "imc_waiver", "l1_post", "l2_post", "post_comment")})
+    def test_the_body_tool_marks_the_thread_stale(self):
+        import post_lane1_issue
+        for code, back in ((0, "new body"), (1, "")):
+            with self.subTest(code=code):
+                self.get(5)
+                self.issues[5]["issue"].update(body=f"new body {code}", updated_at=f"2026-12-0{code + 2}T00:00:00Z")
+                answer = subprocess.CompletedProcess([], code, back, "HTTP 502")
+                with mock.patch.object(post_lane1_issue, "run", return_value=answer), \
+                        contextlib.suppress(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    post_lane1_issue.edit_issue_body(REPO, 5, Path("x"), "new body")
+                self.assertEqual(self.get(5).issue["body"], f"new body {code}")
+
+    #: Writers that need not tell the copy, each with its reason.
+    TELLS_NOBODY = {
+        ("tools/gh/gh_issue.py", "_link_blocker"): "the copy does not hold blocked-by links",
+        ("tools/hooks/batch_preflight.py", "merge_command"): "it builds the command and never runs it",
+        ("tools/gh/l1_post.py", "_open_pr"): "a pull request it opens is not in the copy yet",
+        ("tools/runner/te_run.py", "open_pr"): "a pull request it opens is not in the copy yet"}
+
+    def test_every_tool_that_writes_a_thread_tells_the_copy(self):
+        """Every `gh` write to an issue or a pull request under tools/ sits in a function that
+        tells the copy. Its limit is `gh_traffic`'s: it does not see a command with a starred
+        element, or one built in pieces. What such a writer changes arrives as a browser's
+        change does, by the next refresh."""
+        sys.path.insert(0, str(HERE.parent / "hooks"))
+        import gh_traffic
+        silent = set()
+        for where, argv in gh_traffic.shapes():
+            if not self.writes_a_thread(argv):
+                continue
+            file, line = where.rsplit(":", 1)
+            source = (HERE.parents[1] / file).read_text(encoding="utf-8")
+            around = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef)
+                      and n.lineno <= int(line) <= n.end_lineno]
+            inner = max(around, key=lambda n: n.lineno, default=None)
+            text = ast.get_source_segment(source, inner) if inner else ""
+            if not re.search(r"\bgh_copy\.(posted|filed|mark_stale)\(", text):
+                silent.add((file, inner.name if inner else ""))
+        self.assertEqual(silent, set(self.TELLS_NOBODY))
+
+    @staticmethod
+    def writes_a_thread(argv):
+        if argv[0] in ("issue", "pr"):
+            # Two words alone are a hook's pattern for a command, not a command.
+            return len(argv) > 2 and argv[1] not in ("view", "list", "status", "checks", "diff")
+        if not any(re.search(r"^/?repos/[^/]+/[^/]+/(issues|pulls)\b", part) for part in argv):
+            return False
+        method = [argv[n + 1] for n, part in enumerate(argv[:-1]) if part in ("-X", "--method")]
+        return method[-1] != "GET" if method else any(part in ("-f", "-F", "--input") for part in argv)
+
+    def test_what_counts_as_a_write(self):
+        for argv, expected in (
+                (["issue", "comment", "5", "--body-file", "f"], True), (["issue", "edit", "5", "--add-label", "b"], True),
+                (["pr", "merge", "9"], True), (["issue", "view", "5"], False),
+                (["api", "repos/o/r/issues/5/comments", "-f", "body=x"], True),
+                (["api", "-X", "PATCH", "repos/o/r/issues/5"], True), (["api", "repos/o/r/issues/5"], False),
+                (["api", "-X", "GET", "repos/o/r/issues", "-f", "state=open"], False),
+                (["api", "-X", "PATCH", "repos/o/r/milestones/5"], False)):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.writes_a_thread(argv), expected)
 
     def test_gh_issue_comment(self):
         import gh_issue
@@ -534,24 +651,6 @@ class WiredTests(Case):
             self.assertEqual(gh_issue.create_issue(REPO, "t", "b", []), self.new["html_url"])
         self.assertEqual(self.get(8).issue["number"], 8)
         self.assertEqual(self.reads(), [])
-
-    def test_a_close_and_a_merge_mark_the_issue_stale(self):
-        sys.path.insert(0, str(HERE.parent / "hooks"))
-        import batch_auth
-        import record_tasklist_post as hook
-        for verb, stale in (("issue close 5", True), ("pr merge 9 --squash", True), ("issue view 5", False)):
-            with self.subTest(verb=verb):
-                self.path(5).unlink()
-                self.get(5)
-                self.reads()
-                said = json.dumps({"tool_name": "Bash", "session_id": "s", "tool_input": {
-                    "command": f"gh {verb} --repo {REPO}"}})
-                with mock.patch.dict(os.environ, {"LANE": "1"}), mock.patch.object(sys, "stdin", io.StringIO(said)), \
-                        mock.patch.object(hook.owed, "record"), \
-                        mock.patch.object(batch_auth, "derive_issue_key", return_value="F5"):
-                    self.assertEqual(hook.main(), 0)
-                self.get(5)
-                self.assertEqual(self.reads(), ["query 5"] if stale else [])
 
 
 class PrivacyTests(Case):
@@ -576,7 +675,7 @@ class LiveTests(Case):
     #: The only production files that may name the copy or a `max_age`. A gate is never one.
     MAY_USE_THE_COPY = {"tools/gh/gh_copy.py", "tools/gh/gh_read.py"}
     MAY_WRITE_IT = {"tools/gh/post_comment.py", "tools/gh/l1_post.py", "tools/gh/l2_post.py", "tools/gh/gh_issue.py",
-                    "tools/gh/imc_waiver.py", "tools/hooks/record_tasklist_post.py"}
+                    "tools/gh/imc_waiver.py", "tools/gh/post_lane1_issue.py"}
 
     def test_a_caller_that_gives_no_age_never_gets_the_copy(self):
         self.hold(5)
@@ -597,10 +696,13 @@ class LiveTests(Case):
             text = path.read_text(encoding="utf-8")
             with self.subTest(file=name):
                 if re.search(r"\bgh_read\b", text):
-                    self.assertNotRegex(text, r"\bmax_age\b|--max-age")
+                    self.assertNotRegex(text, r"\bmax_age\b|--max-age")  # it can only be given by name
                 if re.search(r"\bgh_copy\b", text):
                     self.assertIn(name, self.MAY_WRITE_IT)
-                    self.assertNotRegex(text, r"\bgh_copy\.(?!posted\b|filed\b|mark_stale\b|COMMENT_JQ\b)")
+                    self.assertNotRegex(text, r"\bgh_copy\.(?!posted\b|filed\b|mark_stale\b|COMMENT_JQ\b)"
+                                              r"|\bfrom gh_copy\b|\bgh_copy as\b")
+        with self.assertRaises(TypeError):
+            R.thread(REPO, 5, FIVE_MINUTES)
 
     def test_the_command_prints_the_age(self):
         self.add(5)

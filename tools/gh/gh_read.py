@@ -234,7 +234,7 @@ def milestones(repo: str) -> list[dict]:
     return _milestones(repo)[1]
 
 
-def thread(repo: str, number: int, max_age: float | None = None) -> gh_copy.Answer:
+def thread(repo: str, number: int, *, max_age: float | None = None) -> gh_copy.Answer:
     """The issue, its comments, their age in seconds and whether they are stale. Live unless
     the caller gives a `max_age`."""
     import gh_copy  # noqa: PLC0415 -- it imports this module
@@ -251,7 +251,7 @@ def pull(repo: str, number: int) -> dict:
 
 def _print_thread(args: argparse.Namespace) -> int:
     try:
-        answer = thread(args.repo, args.number, args.max_age)
+        answer = thread(args.repo, args.number, max_age=args.max_age)
     except Exception as exc:  # noqa: BLE001 -- as in main
         print(f"gh-read: failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

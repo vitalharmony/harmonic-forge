@@ -3,7 +3,7 @@
     thread(repo, number, max_age)  -> Answer: the issue, its comments, and their age
     posted(repo, number, answer)   -> put a comment our tools posted into the copy
     filed(repo, answer)            -> put an issue our tools filed into the copy
-    mark_stale(repo, number)       -> a close, a merge or a label change was made
+    mark_stale(repo, number)       -> our tools changed the issue itself, such as its body
 
 Readers call `gh_read.thread(repo, number, max_age=...)`. A gate, a grant check and the
 read just before a post give no `max_age`, and never reach this module.
@@ -14,6 +14,9 @@ one GraphQL query asks for the state, update time, labels, milestone, count and 
 ids of every watched thread that is due, and only those that differ are read in full.
 An edited comment is seen by its own edit time, so nothing here depends on whether an
 edit moves the issue's update time.
+
+A close, a merge or a label change is made with plain `gh`, and nothing tells the copy. It
+arrives as a browser's change does: at the next refresh, so never later than `max_age`.
 
 One process refreshes at a time. The others wait up to `WAIT_SECONDS`, then take the
 result, or the old answer marked stale. A failure never reads as "nothing changed"
@@ -52,6 +55,8 @@ WAIT_SECONDS = 10.0
 KEEP_SECONDS = 24 * 3600
 #: How often a thread's "last asked for" time is written again.
 ASKED_STEP_SECONDS = 600
+#: Why a refresh gave no thread, when GitHub said that there is none.
+NOT_FOUND = "not found"
 
 #: What `gh api --jq` keeps of a posted comment, for `posted`.
 COMMENT_JQ = "{id, user: {login: .user.login}, created_at, updated_at, body, html_url}"
@@ -166,21 +171,25 @@ def posted(repo: str, number: int, answer: str) -> str:
         kept = [c for c in record["comments"] if c["id"] != comment["id"]]
         record["comments"] = sorted([*kept, comment], key=lambda c: c["id"])
         record["issue"]["comments"] = len(record["comments"])
-        record["issue"]["updated_at"] = max(record["issue"]["updated_at"], comment["updated_at"])
+        # Its update time is left as it was: an edit nobody told us about may lie before this
+        # comment, and the next refresh sees it by that time.
     _write(repo, number, add)
     return comment["html_url"]
 
 
 def filed(repo: str, answer: str) -> str:
     """Add a filed issue, from the REST answer that `gh api` printed, and return its URL."""
-    started = time.time()
+    now = time.time()
     try:
         raw = json.loads(answer)
         issue, url = gh_read.rest_issue_fields(raw), raw["html_url"]
     except (ValueError, TypeError, KeyError):
         return answer.strip()
-    _write(repo, issue["number"], lambda record: record.update(
-        issue=issue, comments=[], confirmed_at=started, asked_at=started), wrote=False)
+
+    def add(record: dict) -> None:
+        if record.get("issue") is None and "written_at" not in record:  # else others know more
+            record.update(issue=issue, comments=[], confirmed_at=now, asked_at=now, not_found=False)
+    _write(repo, issue["number"], add, wrote=False)
     return url
 
 
@@ -224,7 +233,7 @@ def thread(repo: str, number: int, max_age: float) -> Answer:
     if record.get("issue") is not None:
         return Answer(record["issue"], record["comments"], max(0.0, time.time() - record.get("confirmed_at", 0)),
                       not _fresh(record, max_age, asked), bool(record.get("not_found")))
-    if record.get("not_found"):
+    if why == NOT_FOUND:
         raise graphql.NotFound(f"{repo}#{number}")
     raise graphql.ReadFailed(f"{repo}#{number}: {why}")
 
@@ -250,12 +259,13 @@ def _refreshing(folder: Path) -> Iterator[bool]:
 def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, asked: float) -> str:
     """Confirm the asked thread, and every other watched thread that is due when that takes the
     query. Returns why the asked thread could not be read, or ""."""
-    _leave(path.parent)
+    _leave(path)
     try:
         if _saved(account, repo, number):
             with contextlib.suppress(graphql.Refused):
                 _read_whole(account, repo, number, path, rest=True)
-                return ""
+                if _load(path).get("issue") is not None:  # else written here meanwhile, as below
+                    return ""
         if _load(path).get("issue") is not None:
             with contextlib.suppress(Exception):  # the thread itself is still read below
                 _ask_what_changed(account, _due(path, max_age, asked))
@@ -268,7 +278,7 @@ def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, a
         return ""
     except graphql.NotFound:
         _missing(path)
-        return "not found"
+        return NOT_FOUND
     except Exception as exc:  # noqa: BLE001 -- no answer: the caller marks the old one stale
         return f"{type(exc).__name__}: {exc}"
 
@@ -348,12 +358,12 @@ def _same(node: dict, record: dict) -> bool:
             == {c["id"]: c["updated_at"] for c in record["comments"]})
 
 
-def _leave(folder: Path) -> None:
-    """Drop what nobody asked for, or wrote, in `KEEP_SECONDS`."""
+def _leave(asked: Path) -> None:
+    """Drop what nobody asked for, or wrote, in `KEEP_SECONDS`, except the thread asked for now."""
     cutoff = time.time() - KEEP_SECONDS
-    with open(folder / "store.lock", "a", encoding="utf-8") as lock:
+    with open(asked.parent / "store.lock", "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        for path in folder.glob("*.json*"):
+        for path in set(asked.parent.glob("*.json*")) - {asked}:
             record = _load(path)
             with contextlib.suppress(OSError):
                 last = max(record.get("asked_at", 0), record.get("written_at", 0)) or path.stat().st_mtime

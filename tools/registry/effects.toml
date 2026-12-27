@@ -498,7 +498,7 @@ mise_tasks = [{task = "l1-issue", prefix = []}]
   match = []
   class = "external-publish"
   gap = "validates before the PATCH, no dry run"
-  cite = ["tools/gh/post_lane1_issue.py:154", "tools/gh/post_lane1_issue.py:209"]
+  cite = ["tools/gh/post_lane1_issue.py:155", "tools/gh/post_lane1_issue.py:211"]
   provenance = {body = ["--body-file"]}
 
 [[tool]]
