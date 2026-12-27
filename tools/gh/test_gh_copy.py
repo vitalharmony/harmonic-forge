@@ -505,6 +505,21 @@ class WiredTests(Case):
             self.assertEqual(l2_post.post(REPO, 5, "posted")["comment_id"], 5999)
         self.in_the_copy()
 
+    def test_a_waiver_a_grant_and_a_preclose_record(self):
+        import imc_waiver
+        self.back = "posted\n"
+        self.assertEqual(imc_waiver.post_and_confirm(REPO, 5, "posted", self.gh), self.new["html_url"])
+        self.in_the_copy()
+
+    def test_every_poster_of_a_comment_writes_through(self):
+        """A tool that posts a comment itself names the copy, so a new one cannot be missed."""
+        root = HERE.parents[1]
+        posts = re.compile(r'"POST"[^)]{0,120}/comments"|/comments"[^)]{0,80}(?:"POST"|body=)')
+        found = {str(p.relative_to(root)) for p in (root / "tools").rglob("*.py")
+                 if not p.name.startswith("test_") and posts.search(p.read_text(encoding="utf-8"))}
+        self.assertEqual(found, {f"tools/gh/{n}.py" for n in (
+            "gh_issue", "imc_waiver", "l1_post", "l2_post", "post_comment")})
+
     def test_gh_issue_comment(self):
         import gh_issue
         with mock.patch.object(gh_issue, "_run", self.gh):
@@ -542,7 +557,7 @@ class WiredTests(Case):
 class PrivacyTests(Case):
     def test_the_folder_is_private(self):
         self.add(5)
-        folder = self.home / ".cache" / "harmonic-forge" / "gh_copy" / ME
+        folder = self.home / ".claude" / "state" / "gh_copy" / ME
         folder.mkdir(parents=True, mode=0o755)
         self.get(5)
         self.assertEqual(self.path(5).parent, folder)

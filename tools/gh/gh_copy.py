@@ -23,7 +23,7 @@ raises.
 A thread's `confirmed_at` is when the request that confirmed it started. An answer to a
 request that started before a thread was last written here never replaces it.
 
-One file per thread, `~/.cache/harmonic-forge/gh_copy/<account>/`, mode 700. It holds
+One file per thread, `~/.claude/state/gh_copy/<account>/`, mode 700. It holds
 what GitHub said and three times, and no token or anything derived from one. A thread
 that nobody asked for in 24 hours leaves.
 """
@@ -74,7 +74,7 @@ class Answer(NamedTuple):
 
 def account_dir(account: str) -> Path:
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", gh_budget.account_name(account)).strip("._") or "x"
-    path = Path.home() / ".cache" / "harmonic-forge" / "gh_copy" / safe
+    path = Path.home() / ".claude" / "state" / "gh_copy" / safe
     path.mkdir(parents=True, exist_ok=True)
     if path.stat().st_mode & 0o777 != 0o700:
         path.chmod(0o700)

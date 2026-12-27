@@ -280,28 +280,28 @@ replay_tool = "imc_waiver"
   match = ["record"]
   class = "external-publish"
   guard_kind = "operator-grant"
-  guard = "IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:303-306)"
-  cite = ["tools/gh/imc_waiver.py:303-306", "tools/gh/imc_waiver.py:325"]
+  guard = "IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:307-310)"
+  cite = ["tools/gh/imc_waiver.py:307-310", "tools/gh/imc_waiver.py:329"]
   provenance = "minted"
   [[tool.mode]]
   name = "end"
   match = ["end"]
   class = "external-publish"
   gap = "posts the end comment and archives the receipt with no dry run"
-  cite = ["tools/gh/imc_waiver.py:563"]
+  cite = ["tools/gh/imc_waiver.py:567"]
   provenance = "minted"
   [[tool.mode]]
   name = "retire --all-closed"
   match = ["retire", "--all-closed"]
   class = "shared-state"
   gap = "archives every closed issue's waiver receipt"
-  cite = ["tools/gh/imc_waiver.py:724", "tools/gh/imc_waiver.py:655", "tools/gh/imc_waiver.py:663"]
+  cite = ["tools/gh/imc_waiver.py:728", "tools/gh/imc_waiver.py:659", "tools/gh/imc_waiver.py:667"]
   [[tool.mode]]
   name = "retire --key"
   match = ["retire"]
   class = "shared-state"
   gap = "archives one waiver receipt"
-  cite = ["tools/gh/imc_waiver.py:731", "tools/gh/imc_waiver.py:655", "tools/gh/imc_waiver.py:663"]
+  cite = ["tools/gh/imc_waiver.py:735", "tools/gh/imc_waiver.py:659", "tools/gh/imc_waiver.py:667"]
 
 [[tool]]
 path = "tools/gh/install_gh_shim.sh"
