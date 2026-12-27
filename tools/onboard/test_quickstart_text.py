@@ -2,6 +2,7 @@
 """The Quickstart an adopter can follow, and the page it leads to (harmonic-forge#2143)."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -96,16 +97,16 @@ class Quickstart(unittest.TestCase):
         self.assertEqual([re.sub(r"[`\[\]]|\(http\S+\)|,.*| \(.*", "", row).split(":")[0] for row in rows],
                          ["git", "python3", "mise", "bash", "GNU coreutils", "GitHub CLI", "An agent CLI"])
 
-    def test_an_existing_list_of_skills_is_kept(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / ".claude" / "platform-skills.toml"
-            target.parent.mkdir()
-            for before, after in ((None, 'skills = ["verification-gate"]\n'), ("skills = []\n", "skills = []\n")):
-                target.unlink(missing_ok=True)
-                if before:
-                    target.write_text(before, encoding="utf-8")
-                subprocess.run(["bash", "-ec", NAMES], cwd=tmp, check=True)
-                self.assertEqual(target.read_text(encoding="utf-8"), after)
+    def test_a_file_that_is_already_there_is_kept(self) -> None:
+        for line in (NAMES, SETTINGS[1]):
+            with self.subTest(line), tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / line.split()[2].removeprefix("~/")
+                target.parent.mkdir(parents=True)
+                for before in (None, "kept = 1\n"):
+                    if before:
+                        target.write_text(before, encoding="utf-8")
+                    subprocess.run(["bash", "-ec", line], cwd=tmp, env={**os.environ, "HOME": tmp}, check=True)
+                    self.assertEqual(target.read_text(encoding="utf-8"), before or line.split("'")[1] + "\n")
 
     def test_only_the_list_and_the_installers_files_are_committed(self) -> None:
         text = " ".join(quickstart().split())

@@ -7,11 +7,14 @@ linked. Local bare repos stand behind the two GitHub addresses, so nothing reach
 network. Then `doctor` must report no error, and the hooks built for a lane must deny a
 `git push` in Lane 2, and must allow it in Lane 1.
 
-It proves that the hooks deny, not that an agent CLI loads them: that needs a login.
+It proves that the hooks deny, not that an agent CLI loads them: that needs a login. It runs
+only the hooks that match a Bash call. Bash does not stop at a failure inside an `&&` or `||`
+list, except in its last command: the README's two such lines have a test of their own in
+`test_quickstart_text.py`.
 
 Standard library only. It writes to one temporary folder and to nothing else, so the
-checkout can be mounted read-only. Exit 0: all of it holds. Exit 1: something does not,
-and the last lines say what.
+checkout can be mounted read-only. Exit 0: what is named above holds. Exit 1: something does
+not, and the last lines say what.
 """
 from __future__ import annotations
 
@@ -177,7 +180,8 @@ def denials(scratch: Scratch, settings: dict, lane: str, command: str) -> list[s
     def ask(hook: str) -> bool:
         done = subprocess.run(["bash", "-c", hook], input=payload, cwd=scratch.app, env={**scratch.env, "LANE": lane},
                               capture_output=True, text=True, timeout=TIMEOUT)
-        if done.returncode:
+        # Some hooks end in `|| true`: only stderr shows that one of those crashed.
+        if done.returncode or done.stderr:
             raise Failed(f"a hook exits {done.returncode} in Lane {lane} on {command!r}: {hook}\n{done.stderr[-600:]}")
         if not done.stdout.strip():
             return False

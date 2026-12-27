@@ -75,6 +75,13 @@ class RealInstall(unittest.TestCase):
         self.assertTrue(Path(bus).is_relative_to(self.scratch.folder))
         self.assertFalse(Path(bus).exists())
 
+    def test_no_child_process_gets_the_callers_environment(self) -> None:
+        unset = '[ -z "${GH_TOKEN+x}" ]'
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "not-a-token"}):
+            at.install(self.scratch, unset + "\n")
+            self.assertEqual(at.denials(self.scratch, hook(unset), "2", at.PUSH), [])
+            self.assertEqual(self.scratch.run(["bash", "-c", unset]).returncode, 0)
+
 
 class Faults(unittest.TestCase):
     """A small platform repo, so that each fault costs no real install."""
@@ -175,6 +182,7 @@ class Faults(unittest.TestCase):
         for name, command, why in (
                 ("nothing denies", "true", "no hook denies"),
                 ("a hook crashes", "exit 3", "exits 3"),
+                ("a crash behind || true", "python3 -c 'import no_such_module' || true", "no_such_module"),
                 ("a push is denied in every lane", f"{ON_PUSH}{DENY} || true", "Lane 1 is denied"),
                 ("Lane 2 is denied everything", f'if [ "$LANE" = 2 ]; then {DENY}; fi', "Lane 2 is denied 'ls'")):
             with self.subTest(name), self.assertRaisesRegex(at.Failed, why):
