@@ -142,7 +142,7 @@ issue closes by an explicit close command after its merge
 <!-- R-0486 -->
 Typing `/release X.Y` alone in a message, in a forge checkout, also approves one
 merge: the PR from forge's own branch `release/X.Y.0` into `main`, while it changes only
-`release-notes/vX.Y.0.md`, `README.md` and `docs/ROADMAP.md`. It lasts 12 hours, typing it
+`release-notes/vX.Y.0.md`, `README.md`, `docs/ROADMAP.md` and `docs/ide.md`. It lasts 12 hours, typing it
 again renews it, it is spent when that PR merges, and it grants no close and no BATCH
 lease. CI and the pinned merge form still apply (harmonic-forge#2150).
 <!-- /R-0486 -->

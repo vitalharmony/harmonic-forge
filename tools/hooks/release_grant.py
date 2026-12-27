@@ -37,7 +37,7 @@ TTL_HOURS = 12
 VERSION = re.compile(r"(?:0\.[1-9]|[1-9]\d*\.\d)")
 LINE = re.compile("/release (" + VERSION.pattern + ")", re.ASCII)
 #: Fixed here and not read from the release profile, which a PR could edit.
-DOCS = ("README.md", "docs/ROADMAP.md")
+DOCS = ("README.md", "docs/ROADMAP.md", "docs/ide.md")
 #: Every merge-report row that covers nothing carries this; the release skill looks for it.
 NOT_COVERED_PHRASE = "nothing covers this merge"
 SPEND_SECONDS = 20

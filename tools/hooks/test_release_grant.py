@@ -24,7 +24,8 @@ import release_profile  # noqa: E402
 
 SHA, OTHER = "a" * 40, "b" * 40
 MERGE = f"gh pr merge 77 --repo {rg.REPO} --squash --match-head-commit {SHA}"
-DOCS = [["release-notes/v0.5.0.md", "added"], ["README.md", "modified"], ["docs/ROADMAP.md", "modified"]]
+DOCS = [["release-notes/v0.5.0.md", "added"], ["README.md", "modified"], ["docs/ROADMAP.md", "modified"],
+        ["docs/ide.md", "modified"]]
 
 
 class Fixture(unittest.TestCase):
@@ -226,10 +227,10 @@ class DecideTests(Fixture):
         with mock.patch.object(ba, "STATE_PATH", self.state):
             self.assertFalse(_auto_ae.live_leases())
 
-    def test_the_fixed_files_are_the_profiles_without_the_ide_page(self) -> None:
-        """The profile also lets a release edit `docs/ide.md`. The approval does not cover it."""
+    def test_the_fixed_files_are_the_profiles(self) -> None:
+        """A page added to the profile needs a decision here too: the approval must not widen unseen."""
         profile = json.loads((ROOT / ".claude" / "release.config.json").read_text())
-        expected = {f"{profile['notes_dir']}/v0.5.0.md", *profile["docs"]} - {"docs/ide.md"}
+        expected = {f"{profile['notes_dir']}/v0.5.0.md", *profile["docs"]}
         self.assertEqual(rg.allowed_files("0.5"), expected)
 
 
