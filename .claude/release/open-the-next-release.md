@@ -10,5 +10,5 @@ nothing is moved or filed without that.
 2. What this close or tag releases. Recorded deferrals: the forge files
    in `~/.claude/state/belt/candidates/deferrals/` name the issue and not
    the trigger, so read each issue's deferral comment by number. Parked
-   handoffs: the `{{next}}` items in the snapshot from {{step:Refinement pass}}, each read by
+   handoffs: the `{{next}}` items in the snapshot from {{step:Later is empty}}, each read by
    number.

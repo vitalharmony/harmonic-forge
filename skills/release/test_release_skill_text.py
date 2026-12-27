@@ -43,11 +43,13 @@ ORDER = ["Clean and current", "Milestone empty, read by number", "Branch",
          "Notes source", "Consumer changes", "IDE retest", "Draft", "README and ROADMAP", "Gate",
          "Consumer check", "Commit",
          "Push", "CI", "Merge", "Adopter test green", "Tag",
-         "Verify installed", "Next milestone, then close", "Refinement pass",
+         "Verify installed", "Later is empty", "Next milestone, then close", "Refinement pass",
          "Open the next release", "Back to main"]
 
 CONSUMER_CHECK = "python3 skills/release/consumer_check.py table"
 CONSUMER_NOTES = "python3 skills/release/consumer_check.py notes --log <scratch path>"
+LATER_READ = ("gh api repos/vitalharmony/harmonic-forge/milestones "
+              "--jq '.[] | select(.title==\"Later\") | {number,open_issues}'")
 SCAN = "python3 tools/gh/bounded_scan.py --repo F --scope open-issues"
 CLOSED_SCAN = "python3 ~/harmonic-forge/tools/gh/bounded_scan.py --repo F --scope milestone=<n>:closed"
 WORKTREE = "~/Harmonic_Projects/.worktrees/harmonic-forge-release-0.y.0"
@@ -241,6 +243,23 @@ REQUIRED = {
                          "If something merged first, never move the tag: report it and let the "
                          "operator rule on what counts as installed.",
                          "Start the Next milestone step only once this comment is posted and read back."],
+    "Later is empty": ["With the other lines in the Milestone empty step, ask for `SCAN F open-issues: <reason>`, "
+                       f"read the `Later` count with `{LATER_READ}`, and tell the operator the count then, "
+                       "so that placing the issues does not wait for the tag.",
+                       "Now, under the operator's `SCAN F open-issues` line, run exactly one "
+                       f"unprojected scan: `{SCAN}`.",
+                       "the issues are in `pages[].items[]`",
+                       CUT_SCAN.replace("if the", "If the") + " and ask the operator.",
+                       "copy it into `~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/`.",
+                       "Read the `Later` count again with the same command. If it prints nothing, stop and "
+                       "ask the operator.",
+                       "While `open_issues` is not 0, do not start the Next milestone step: show the operator "
+                       "every item of the snapshot whose milestone is `Later`, then stop and ask them to "
+                       "place, fold or close each one.",
+                       "If those items do not account for the count, say so and ask for the missing issue "
+                       "numbers: the snapshot can be older than the issue.",
+                       "Move only issues that the operator names by number, with the move command "
+                       "in the Milestone empty step. Then read the count again. Never scan again."],
     "Next milestone, then close": ['select(.title=="0.<y+1>")',
                                    "gh api repos/vitalharmony/harmonic-forge/milestones -f title=0.<y+1>",
                                    MILESTONE_READ,
@@ -277,18 +296,13 @@ REQUIRED = {
                                    "all four pass, and report the release done only once it "
                                    "is cleared."],
     "Refinement pass": ["never blocks the tag",
-                        "Ask for its line, `SCAN F open-issues: <reason>`, with the others in the "
-                        "Milestone empty step",
-                        "Under the operator's `SCAN F open-issues` line, run exactly one "
-                        f"unprojected scan: `{SCAN}`",
-                        "the issues are in `pages[].items[]`",
-                        CUT_SCAN.replace("if the", "If the") + " this pass and ask the operator",
+                        "It runs no scan: it reads the snapshot that the Later is empty step copied, and "
+                        "reads by number any issue that has moved since.",
                         "~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/",
                         "ledger.json", "harmonic-forge#1788",
                         "python3 tools/rules/query_rules.py --duplicates",
                         "python3 tools/memory/memory_triage.py --counts",
-                        "at most 10 reductions", 'reported as "late", with no rescan',
-                        "Review `Later`", "as proposals for the operator to rule on"],
+                        "at most 10 reductions", 'reported as "late", with no rescan'],
     "Open the next release": ["The operator rules on both, and nothing is moved or filed "
                               "without that.",
                               "read the closed release's committed-core issue numbers from its "
@@ -375,7 +389,7 @@ STEP_REFS = [
     "with the command from the Milestone empty step,",
     "the publish in the Next milestone step is separate",
     "Nor does a tag on `origin` finish the Tag step:",
-    "items in the snapshot from the Refinement pass step",
+    "items in the snapshot from the Later is empty step",
 ]
 # The commands that scan, merge or close: how often each may appear in the whole file.
 ONLY = {"bounded_scan": 3, "gh pr merge": 1, "state=closed": 1}
@@ -632,7 +646,7 @@ class ReleaseSkillText(unittest.TestCase):
                       "under the same line.", holds)
         self.assertIn("Scanning stays forbidden everywhere else in this skill.", holds)
         for head, body in self.steps:
-            allowed = head.startswith(("Notes source", "Refinement pass"))
+            allowed = head.startswith(("Notes source", "Later is empty"))
             self.assertEqual(body.count("bounded_scan"), 1 if allowed else 0, head)
 
     def test_the_description_is_true_in_every_repo(self):
