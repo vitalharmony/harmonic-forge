@@ -1615,5 +1615,56 @@ class PostMergeReadonlyTests(unittest.TestCase):
         self.assertEqual(gate_ci.merged_readonly_lines("AE\n**Post-merge read-only:**   \n"), [])
 
 
+class WhereACallerLooksTests(unittest.TestCase):
+    """harmonic-forge#1870: `merge-record` cannot be green while the PASS it
+    waits for is being posted, and no PR-head status exists on a main commit."""
+
+    SHA = "a" * 40
+
+    def names(self, *required, **kw):
+        return gate_ci.required_checks("o/r", run=fake_gh(required=required), **kw)
+
+    def test_each_place_drops_only_what_is_not_due_there(self):
+        every = ("verify", "merge-record", "ui-approval")
+        self.assertEqual(self.names(*every, at="gate"), {"verify", "ui-approval"})
+        self.assertEqual(self.names(*every, at="merge"), set(every))
+        self.assertEqual(self.names(*every, at="main"), {"verify"})
+        self.assertEqual(self.names(*every), self.names(*every, at="gate"))
+
+    def test_an_unknown_place_raises(self):
+        for at in ("", "head", None):
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                self.names("verify", at=at)
+
+    def test_unreadable_and_nothing_required_stay_apart(self):
+        for at in ("gate", "merge", "main"):
+            with self.subTest(at=at):
+                self.assertIsNone(gate_ci.required_checks("o/r", run=failing_run(), at=at))
+                self.assertEqual(gate_ci.required_checks(
+                    "o/r", run=failing_run(out="gh: Branch not protected (HTTP 404)"), at=at), set())
+
+    def test_a_pass_posts_while_merge_record_is_pending(self):
+        ok, msg = gate_ci.check_gate_result("o/r", PASS_BODY, run=fake_gh(
+            checks=[check("verify")], required=("verify", "merge-record"),
+            statuses=[{"context": "merge-record", "state": "pending", "creator": "github-actions[bot]",
+                       "updated_at": "2026-12-27T00:00:00Z"}]))
+        self.assertTrue(ok, msg)
+
+    def test_the_workflows_own_runs_are_never_read(self):
+        """Every comment starts one, so each would cost a call to read."""
+        runs = [{"id": 1, "name": "ci", "status": "completed", "conclusion": "success",
+                 "path": ".github/workflows/ci.yml"}]
+        runs += [{"id": n, "name": "merge-record", "status": "completed", "conclusion": "success",
+                  "path": gate_ci.MERGE_RECORD_WORKFLOW} for n in range(2, 32)]
+        answer, calls = fake_gh(runs_listed=runs, jobs_by_id={1: [check("verify")]}), []
+
+        def run(cmd):
+            calls.append(" ".join(cmd))
+            return answer(cmd)
+
+        self.assertEqual(gate_ci.ci_conclusion("o/r", self.SHA, run=run, required={"verify"})[0], "green")
+        self.assertEqual({re.search(r"/runs/(\d+)/", c).group(1) for c in calls if "/jobs" in c}, {"1"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

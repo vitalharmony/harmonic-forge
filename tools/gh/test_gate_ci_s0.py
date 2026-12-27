@@ -50,6 +50,18 @@ def pages(runs, jobs_by_run):
     return out
 
 
+class MergeRecordRuns(unittest.TestCase):
+    """harmonic-forge#1870: a run that only writes `merge-record` is not read."""
+
+    def test_its_jobs_are_never_requested(self):
+        runs = [wf(1)] + [wf(n, event="issue_comment", name="merge-record",
+                             path=gate_ci.MERGE_RECORD_WORKFLOW) for n in range(2, 32)]
+        reader = Reader(pages(runs, {1: [job("verify")]}))
+        state, detail = gate_ci.ci_conclusion(REPO, SHA, required={"verify"}, reader=reader)
+        self.assertEqual(state, "green", detail)
+        self.assertEqual([path for path in reader.calls if "/jobs" in path], [jobs_path(1)])
+
+
 class PendingPredicate(unittest.TestCase):
     """C4: each case is its own kill check."""
 

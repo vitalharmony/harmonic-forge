@@ -96,6 +96,33 @@ class CheckRepoTests(unittest.TestCase):
                                        run=unprotected_dependabot_noise_run))
 
 
+class PrHeadStatusTests(unittest.TestCase):
+    """harmonic-forge#1870: `merge-record` and `ui-approval` are written on a
+    PR's head, so a commit of main never has them and is not red for it."""
+
+    def test_a_green_main_is_not_red_for_a_pr_head_status(self):
+        def run(cmd):
+            joined = " ".join(cmd)
+            if "protection" in joined:
+                return 0, json.dumps(["verify", "merge-record", "ui-approval"])
+            return (0, "") if "/statuses" in joined else green_run(cmd)
+
+        with mock.patch.object(m.gate_ci, "ci_conclusion", wraps=m.gate_ci.ci_conclusion) as judged:
+            self.assertIsNone(m.check_repo("vitalharmony/hrse", run=run))
+            self.assertEqual(m._read_repo("vitalharmony/hrse", run)[1], "green")
+        self.assertEqual([call.kwargs["required"] for call in judged.call_args_list], [{"verify"}] * 2)
+
+    def test_a_failed_verify_is_red_with_those_names_required(self):
+        def run(cmd):
+            joined = " ".join(cmd)
+            if "protection" in joined:
+                return 0, json.dumps(["verify", "merge-record", "ui-approval"])
+            return (0, "") if "/statuses" in joined else red_run(cmd)
+
+        self.assertIn("verify:failure", m.check_repo("vitalharmony/hrse", run=run)[1])
+        self.assertEqual(m._read_repo("vitalharmony/hrse", run)[1], "red")
+
+
 class CheckAllTests(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()

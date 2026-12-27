@@ -258,7 +258,7 @@ def check_repo(repo: str, run=None, sha=None) -> tuple[str, str] | None:
     head = sha if sha is not None else _main_sha(repo, run=run)
     if head is None:
         return None
-    required = gate_ci.required_checks(repo, run=run) or DEFAULT_REQUIRED_CHECKS
+    required = gate_ci.required_checks(repo, run=run, at="main") or DEFAULT_REQUIRED_CHECKS
     state, detail = gate_ci.ci_conclusion(repo, head, run=run, required=required)
     if state != "red":
         return None
@@ -272,7 +272,7 @@ def _read_repo(repo: str, run) -> tuple[str, str, str] | None:
         head = _main_sha(repo, run=run)
         if head is None:
             return None
-        required = gate_ci.required_checks(repo, run=run) or DEFAULT_REQUIRED_CHECKS
+        required = gate_ci.required_checks(repo, run=run, at="main") or DEFAULT_REQUIRED_CHECKS
         state, detail = gate_ci.ci_conclusion(repo, head, run=run, required=required)
     except Exception:
         return None

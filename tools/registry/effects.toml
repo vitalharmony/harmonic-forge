@@ -167,7 +167,7 @@ path = "tools/gh/gate_ci.py"
   name = "--repo --file"
   match = []
   class = "read"
-  cite = ["tools/gh/gate_ci.py:1280"]
+  cite = ["tools/gh/gate_ci.py:1313"]
 
 [[tool]]
 path = "tools/gh/gh-as"
@@ -441,6 +441,16 @@ path = "tools/gh/lane_transition_report.py"
   match = []
   class = "read"
   cite = ["tools/gh/lane_transition_report.py:281", "tools/gh/lane_transition_report.py:288"]
+
+[[tool]]
+path = "tools/gh/merge_record.py"
+  [[tool.mode]]
+  name = "judge"
+  match = []
+  class = "external-publish"
+  gap = "writes the merge-record commit status with no dry run; a status written by hand never satisfies the check, which is pinned to the GitHub Actions app"
+  cite = ["tools/gh/merge_record.py:319-320"]
+  provenance = "no-body"
 
 [[tool]]
 path = "tools/gh/orphan_report.py"

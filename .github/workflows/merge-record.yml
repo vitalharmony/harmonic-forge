@@ -1,0 +1,61 @@
+# harmonic-forge#1870: the required `merge-record` commit status on a PR's head. It
+# is green only when the PR's issue holds the record its merge needs: a preclose
+# record for a tooling issue, a Lane 3 PASS for any other. The rules are in
+# tools/gh/merge_record.py.
+#
+# SECURITY: every trigger runs THIS file as it is on the default branch, with a
+# write token, so a PR cannot change the check or post `success` on itself.
+# That is safe only because the PR head is never checked out, installed or
+# executed: it is fetched as git objects into a bare clone. Keep it that way.
+# Never add `ref: ${{ github.event.pull_request.head.sha }}` to the checkout,
+# and never run a script from the head. No event text (a title, a branch name, a
+# comment) reaches a shell here either.
+#
+# The job is named `merge-record-check`, never `merge-record`: its own check run
+# must not share the status context branch protection requires. The status is
+# written with GITHUB_TOKEN, so it comes from the GitHub Actions app that the
+# required check is pinned to; a user-token status does not satisfy it.
+name: merge-record
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+  issue_comment:
+    types: [created, edited, deleted]
+  issues:
+    types: [labeled, unlabeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+# One group for the whole repo. A waiting run replaces an older waiting one, and
+# each run judges every open PR, so the newest state always wins.
+concurrency:
+  group: merge-record
+  cancel-in-progress: false
+
+jobs:
+  merge-record-check:
+    name: merge-record-check
+    # A dispatch can name another branch, and would run that branch's copy.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the default branch (never the PR head)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Write the merge-record status on each open PR's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/gh/merge_record.py --repo "$GITHUB_REPOSITORY"

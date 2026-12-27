@@ -203,6 +203,7 @@ It runs on Linux, on macOS, and on Windows through WSL2:
   Windows from going to sleep during a session, so change that in Windows.
 
 Your project is a git checkout whose `origin` is a GitHub repo with a `main` branch.
+`merge-record` is this repo's own required check: your repo does not get it.
 Steps 2 and 3 are for a checkout that was never linked to the platform. Run steps 2 to 4
 in one shell, in your project's directory.
 

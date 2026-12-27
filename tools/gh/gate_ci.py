@@ -340,8 +340,30 @@ def render_pending_refusal(sha: str, run_id: str) -> str:
             f"{run_id}; re-run lane1-rebase after it succeeds (harmonic-forge#1066).")
 
 
-def required_checks(repo: str, branch: str = "main", run=None, *, bare_404_ok: bool = False) -> set[str] | None:
+#: This workflow writes the `merge-record` status and no required job. Every
+#: comment starts it, so a commit of `main` can carry dozens of its runs, and
+#: each one would cost a call to read (harmonic-forge#1870).
+MERGE_RECORD_WORKFLOW = ".github/workflows/merge-record.yml"
+
+#: harmonic-forge#1870: the required names that cannot be green yet, or cannot
+#: exist, where a caller is looking. `gate`: a head in review, whose
+#: `merge-record` waits for the very PASS or carry-forward being posted.
+#: `merge`: a PR about to merge, which needs them all. `main`: a commit already
+#: on the branch, where the statuses written on a PR's head do not exist.
+_NOT_DUE = {
+    "gate": frozenset({"merge-record"}),
+    "merge": frozenset(),
+    "main": frozenset({"merge-record", "ui-approval"}),
+}
+
+
+def required_checks(repo: str, branch: str = "main", run=None, *, bare_404_ok: bool = False,
+                    at: str = "gate") -> set[str] | None:
     """Names of the branch's REQUIRED status checks, or None if unreadable.
+
+    `at` says where the caller is looking, `gate`, `merge` or `main`, and drops
+    the names not due there (`_NOT_DUE`); a set that leaves empty is the empty
+    set below. Any other value raises.
 
     AC1 says "the PR's own **required** checks". The first draft said "any
     check run ever attached to this SHA", and the difference is not academic:
@@ -381,7 +403,14 @@ def required_checks(repo: str, branch: str = "main", run=None, *, bare_404_ok: b
     carry-forward stays out because `_carry_forward.check` runs immediately
     before a merge; a rebased branch on such a repo is re-gated instead.
     """
-    run = run or _run
+    if at not in _NOT_DUE:
+        raise ValueError(f"required_checks: at={at!r} is not one of {', '.join(_NOT_DUE)}")
+    names = _read_required_checks(repo, branch, run or _run, bare_404_ok)
+    return None if names is None else names - _NOT_DUE[at]
+
+
+def _read_required_checks(repo: str, branch: str, run, bare_404_ok: bool) -> set[str] | None:
+    """`required_checks` before any name is dropped."""
     code, out = run(["gh", "api", f"repos/{repo}/branches/{branch}/protection",
                      "--jq", ".required_status_checks.contexts"])
     if code != 0 and PAT_FORBIDDEN_MESSAGE in (out or "") and "HTTP 403" in (out or ""):
@@ -793,6 +822,8 @@ def _read_check_runs_s0(repo: str, sha: str, reader
     for wf in wf_runs:
         if not isinstance(wf, dict) or "id" not in wf:
             return [], ("unknown", f"unparseable job payload for {full[:8]}")
+        if wf.get("path") == MERGE_RECORD_WORKFLOW:
+            continue
         jobs, failure = _s0_page(
             reader, f"repos/{repo}/actions/runs/{wf['id']}/jobs?per_page=100&filter=latest",
             "jobs")
@@ -842,6 +873,8 @@ def _read_check_runs(repo: str, sha: str, run=None, reader=None
     try:
         wf_runs = [json.loads(line) for line in (out or "").splitlines() if line.strip()]
         for wf in wf_runs:
+            if wf.get("path") == MERGE_RECORD_WORKFLOW:
+                continue
             run_id = wf["id"]
             before = len(runs)
             code, out = run(["gh", "api", "--paginate",
