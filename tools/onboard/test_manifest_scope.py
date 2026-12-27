@@ -119,6 +119,81 @@ class LivePartition(unittest.TestCase):
                 self.assertIsNone(ms.home_project(by_prefix[prefix]))
 
 
+class BranchHints(Scratch):
+    """harmonic-forge#1598: the Tier gate's hints, and forge's own entry."""
+
+    BOARD = 'board_owner = "acme"\nboard_number = "7"\n'
+
+    def setUp(self) -> None:
+        for cached in (ms.branch_hints, ms.forge_project):
+            cached.cache_clear()
+            self.addCleanup(cached.cache_clear)
+
+    def test_a_home_repo_whose_account_owns_its_board_has_two_hints(self) -> None:
+        path = self.write(entry("Z", "acme/app", "acme", "App") + self.BOARD
+                          + entry("Q", "acme/no-board", "acme")
+                          + entry("X", "acme/odd", "acme") + self.BOARD.replace("acme", "else")
+                          + entry("W", "other/w", "acme") + self.BOARD)
+        self.assertEqual({k: p.repo for k, p in ms.branch_hints(path).items()},
+                         {"app": "acme/app", "z": "acme/app"})
+
+    def test_unreadable_is_none_and_no_such_repo_is_an_empty_dict(self) -> None:
+        home = entry("Z", "acme/app", "acme") + self.BOARD
+        self.assertEqual(ms.branch_hints(self.write(entry("Z", "acme/app", "acme"))), {})
+        latin = self.write("")
+        latin.write_bytes(b"\xff\xfe\x00")
+        for path in (latin, latin.parent / "absent.toml", self.write("[[project\n"),
+                     self.write(home + "path = 5\n"), self.write(home + "path = false\n"),
+                     self.write(home.replace('"7"', "7")), self.write(home.replace('"7"', "0")),
+                     self.write(home.replace('board_owner = "acme"', "board_owner = 5")),
+                     self.write(home.replace('board_owner = "acme"', 'board_owner = ["acme"]'))):
+            with self.subTest(path=str(path)):
+                self.assertIsNone(ms.branch_hints(path))
+
+    def test_a_worktree_folder_is_looked_up_by_the_checkout_folder_name(self) -> None:
+        path = self.write(entry("Z", "acme/app", "acme", "App") + self.BOARD + 'path = "/srv/The App"\n')
+        self.assertEqual(ms.worktree_target("the app", ms.branch_hints(path)), "app")
+        self.assertIsNone(ms.worktree_target("app", ms.branch_hints(path)))
+
+    def test_forge_is_the_entry_of_this_checkouts_own_origin(self) -> None:
+        path = self.write(entry("Z", "acme/app", "acme"))
+        for url, want in (("https://github.com/acme/app.git", "acme/app"),
+                          ("git@github.com:acme/app.git", "acme/app"),
+                          ("https://github.com/acme/unlisted.git", None)):
+            ms.forge_project.cache_clear()
+            with self.subTest(url=url), mock.patch.dict("os.environ", FORGE_PROJECTS_MANIFEST=str(path)), \
+                    mock.patch.object(subprocess, "run",
+                                      return_value=mock.Mock(stdout=url + "\n", returncode=0)):
+                found = ms.forge_project()
+                self.assertEqual(found and found.repo, want)
+
+    def test_forge_is_none_when_git_cannot_say(self) -> None:
+        for error in (OSError("no git"), subprocess.TimeoutExpired("git", 2),
+                      subprocess.CalledProcessError(2, "git")):
+            ms.forge_project.cache_clear()
+            with self.subTest(error=error), mock.patch.object(subprocess, "run", side_effect=error):
+                self.assertIsNone(ms.forge_project())
+
+    def test_forge_is_not_the_repo_an_inherited_git_dir_names(self) -> None:
+        path = self.write(entry("Z", "acme/app", "acme"))
+        other = path.parent / "other"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        subprocess.run(["git", "-C", str(other), "remote", "add", "origin",
+                        "https://github.com/acme/app.git"], check=True)
+        with mock.patch.dict("os.environ", FORGE_PROJECTS_MANIFEST=str(path), GIT_DIR=str(other / ".git")):
+            self.assertIsNone(ms.forge_project())
+
+    def test_tc8_an_overlay_changes_nothing_here(self) -> None:
+        """An app repo's own `.claude/forge.toml` is never read (R1)."""
+        path = self.write(entry("Z", "acme/app", "acme") + self.BOARD)
+        root = path.parent / "app"
+        (root / ".claude").mkdir(parents=True)
+        (root / ".claude" / "forge.toml").write_text(
+            entry("Q", "acme/overlay", "acme", "overlay") + self.BOARD, encoding="utf-8")
+        with mock.patch.object(Path, "cwd", return_value=root):
+            self.assertEqual(set(ms.branch_hints(path)), {"z"})
+
+
 class PrefixValidation(Scratch):
     """Operator ruling 2026-11-25 (second round): one ASCII letter, unique in any case."""
 

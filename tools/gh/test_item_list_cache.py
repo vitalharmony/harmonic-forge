@@ -290,24 +290,24 @@ class FullScanCooldown(unittest.TestCase):
 
     def test_a_second_full_scan_in_the_window_is_refused(self):
         run = self._run_ok()
-        cache.fetch_full_board("1", run=run, ttl=0, cache_dir=self.dir, force=True)
+        cache.fetch_full_board("1", owner="acme", run=run, ttl=0, cache_dir=self.dir, force=True)
         # force=True on the first call writes nothing; seed the marker the way a
         # cached scan would.
-        (self.dir / "vitalharmony_1_5000.json").write_text("[]")
+        (self.dir / "acme_1_5000.json").write_text("[]")
         with self.assertRaises(cache.FullScanTooSoon):
-            cache.fetch_full_board("1", run=run, ttl=0, cache_dir=self.dir)
+            cache.fetch_full_board("1", owner="acme", run=run, ttl=0, cache_dir=self.dir)
 
     def test_force_overrides_the_cooldown(self):
-        (self.dir / "vitalharmony_1_5000.json").write_text("[]")
+        (self.dir / "acme_1_5000.json").write_text("[]")
         run = self._run_ok()
-        cache.fetch_full_board("1", run=run, ttl=0, cache_dir=self.dir, force=True)
+        cache.fetch_full_board("1", owner="acme", run=run, ttl=0, cache_dir=self.dir, force=True)
 
     def test_the_refusal_names_the_cheaper_alternatives(self):
         """A guard that only says no sends the caller looking for a way around
         it. This one has to name the path it is protecting."""
-        (self.dir / "vitalharmony_1_5000.json").write_text("[]")
+        (self.dir / "acme_1_5000.json").write_text("[]")
         with self.assertRaises(cache.FullScanTooSoon) as caught:
-            cache.fetch_full_board("1", run=self._run_ok(), ttl=0, cache_dir=self.dir)
+            cache.fetch_full_board("1", owner="acme", run=self._run_ok(), ttl=0, cache_dir=self.dir)
         message = str(caught.exception)
         self.assertIn("fetch_issue_field", message)
         self.assertIn("get_board_items", message)
@@ -320,8 +320,8 @@ class CurrencyCheck(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
-        self.cache_file = self.dir / "vitalharmony_1_5000.json"
-        self.stamp = self.dir / "vitalharmony_1_5000.currency.json"
+        self.cache_file = self.dir / "acme_1_5000.json"
+        self.stamp = self.dir / "acme_1_5000.currency.json"
 
     def _currency(self, updated="2026-09-05T01:02:45Z", count=905):
         return MagicMock(returncode=0, stdout=json.dumps(
@@ -335,7 +335,7 @@ class CurrencyCheck(unittest.TestCase):
         self.stamp.write_text(json.dumps({"updated_at": "2026-09-05T01:02:45Z", "total_count": 905}))
         os.utime(self.cache_file, (0, 0))  # ancient — TTL alone would refetch
         run = MagicMock(side_effect=[self._currency()])
-        items = cache.get_board_items("1", run=run, cache_dir=self.dir)
+        items = cache.get_board_items("1", owner="acme", run=run, cache_dir=self.dir)
         self.assertEqual(items, [{"id": "cached"}])
         self.assertEqual(run.call_count, 1, "an unchanged board must cost ONE probe")
 
@@ -348,7 +348,7 @@ class CurrencyCheck(unittest.TestCase):
             MagicMock(returncode=0, stdout=json.dumps({"items": [{"id": "fresh"}]})),
             self._currency(),
         ])
-        self.assertEqual(cache.get_board_items("1", run=run, cache_dir=self.dir), [{"id": "fresh"}])
+        self.assertEqual(cache.get_board_items("1", owner="acme", run=run, cache_dir=self.dir), [{"id": "fresh"}])
 
     def test_a_failed_probe_degrades_to_ttl_and_says_so(self):
         """harmonic-forge#440's lesson: a check that silently stopped checking
@@ -357,7 +357,7 @@ class CurrencyCheck(unittest.TestCase):
         run = MagicMock(side_effect=[MagicMock(returncode=1, stdout="")])
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            items = cache.get_board_items("1", run=run, cache_dir=self.dir)
+            items = cache.get_board_items("1", owner="acme", run=run, cache_dir=self.dir)
         self.assertEqual(items, [{"id": "cached"}], "fresh cache still served on TTL")
         self.assertIn("currency probe unavailable", err.getvalue())
 

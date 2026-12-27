@@ -369,10 +369,11 @@ class IssueTargetTests(unittest.TestCase):
                          "/hrse2-1099-impl"):
                 with self.subTest(path=path):
                     self.assertEqual(m.resolve_issue_target(path), (1099, "hrse"))
-            for other in ("relative/hrse2-1099-impl", "/tmp/hrse2-1099-impl-x",
-                          "/tmp/xhrse2-1099-impl"):
+            # A relative cwd is made absolute before the match, so the pattern takes none.
+            self.assertIsNone(m.WORKTREE_ISSUE_RE.match("relative/hrse2-1099-impl"))
+            for other in ("/tmp/hrse2-1099-impl-x", "/tmp/xhrse2-1099-impl"):
                 with self.subTest(path=other):
-                    self.assertIsNone(m.WORKTREE_ISSUE_RE.match(other))
+                    self.assertIsNone(m.resolve_issue_target(other))
 
     def test_false_positive_shapes_stay_unmatched(self):
         for branch in (
@@ -606,8 +607,8 @@ class BranchReplayTests(unittest.TestCase):
 
 
 class MiseTomlConsistencyTests(unittest.TestCase):
-    """harmonic-forge#367 spec: assert each hardcoded HINTED_TARGETS tuple
-    matches that repo's own live mise.toml -- the guard against
+    """harmonic-forge#367 spec: assert each HINTED_TARGETS tuple, read from
+    projects.toml since harmonic-forge#1598, matches that repo's own live mise.toml -- the guard against
     `resolve_project_board()`'s own documented incident (harmonic-forge#202,
     a board renumber silently misresolving) recurring in hardcoded form.
 
@@ -638,7 +639,7 @@ class MiseTomlConsistencyTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[2]
         repo, number = self._mise_toml_targets(repo_root)
         self.assertEqual(repo, "vitalharmony/harmonic-forge")
-        for hint in ("harmonic-forge", "forge", "f"):
+        for hint in ("harmonic-forge", "f"):
             with self.subTest(hint=hint):
                 self.assertEqual(m.HINTED_TARGETS[hint], (repo, number))
 
@@ -1126,7 +1127,7 @@ class RouteFloorTests(unittest.TestCase):
 
     def test_hint_routes_to_its_repo(self):
         self._write_event({"gate_id": "authorization", "tier_floor": "deep", "decider": "l1-post"})
-        self.assertEqual(m.resolve_route_floor("/tmp/x", 1249, "forge"), "authorization")
+        self.assertEqual(m.resolve_route_floor("/tmp/x", 1249, "f"), "authorization")
         self.assertIsNone(m.resolve_route_floor("/tmp/x", 1249, "hrse"))
 
 
@@ -1288,17 +1289,10 @@ class PrecloseFindingRegressionTests(unittest.TestCase):
     def setUp(self):
         # harmonic-forge#1114: never a fixed /tmp path (it escaped the per-run
         # root and the cleanup deleted any pre-existing /tmp/hrse2-888888-impl).
-        # WORKTREE_ISSUE_RE is anchored to its worktree roots, not the basename
-        # alone, so anchor it to this private parent for the test.
         parent = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, parent, True)
         self.worktree = parent / "hrse2-888888-impl"
         (self.worktree / "backend" / "app").mkdir(parents=True)
-        root = re.escape(os.path.realpath(parent))
-        rx = patch.object(m, "WORKTREE_ISSUE_RE", re.compile(
-            r"^" + root + r"/hrse2-(?P<number>\d+)-impl$"))
-        rx.start()
-        self.addCleanup(rx.stop)
         subprocess.run(["git", "init", "-q"], cwd=self.worktree, check=True)
         subprocess.run(["git", "config", "user.email", "t@t.t"], cwd=self.worktree, check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=self.worktree, check=True)

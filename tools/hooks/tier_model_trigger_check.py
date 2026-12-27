@@ -193,7 +193,7 @@ def _board_owners() -> dict[str, str]:
 
 def _boards() -> dict[str, str]:
     """`{owner/name: board_number}` from `projects.toml`, else the gate's
-    hinted targets (hrse and harmonic-forge) if the manifest cannot load.
+    hinted targets (the home repos) if the manifest cannot load.
 
     Every repo with a board is included, whatever its account (harmonic-forge#820): the read for
     a repo runs as THAT repo's own slot (`lookup_tier`), so a kenekted issue's Tier is read as
@@ -229,11 +229,14 @@ NO_BOARD = _NoBoard()
 
 
 def lookup_tier(repo: str, number: int, boards: dict[str, str], ttl: float = 0):
-    """`(tier, error)`; `(NO_BOARD, None)` for a repo with no board.
+    """`(tier, error)`; `(NO_BOARD, None)` for a repo with no board, and
+    LOOKUP_FAILED for every repo when `projects.toml` cannot be read.
 
     `ttl=0` by default (preclose fix 7): a trigger is the moment a raised Tier
     must be seen, so it never reads the edit gate's 120 s cache.
     """
+    if model_tier_gate.HINTS is None:
+        return model_tier_gate.LOOKUP_FAILED, "projects.toml cannot be read"
     board = boards.get(repo.lower())
     if board is None:
         return NO_BOARD, None

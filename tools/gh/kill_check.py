@@ -24,6 +24,9 @@ import preclose_passes  # noqa: E402  (harmonic-forge#1077)
 import _caller_path  # noqa: E402  (harmonic-forge#1117)
 import _scratch  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
+import manifest_scope  # noqa: E402  (harmonic-forge#1598)
+
 SCRATCH_AGE_SECONDS = 24 * 60 * 60
 
 
@@ -300,7 +303,8 @@ def one_check(check: dict, *, sha: str, origin: str, repo: str,
             env = {"HF_REAL_TMPDIR": tempfile.gettempdir(), **os.environ, "PYTHONDONTWRITEBYTECODE": "1",
                    "HARMONIC_FORGE_TESTING": "1", **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(tmp)),
                    "HARMONIC_FORGE_TELEMETRY_STORE": str(directory / ".telemetry-store")}
-            if repo == "vitalharmony/harmonic-forge":
+            forge = manifest_scope.forge_project()
+            if forge and manifest_scope.normalize_repo(repo) == forge.repo:
                 env["HARMONIC_FORGE_ROOT"] = str(directory)
             for _ in range(2):
                 baseline = run_command(check["test"], cwd=directory, env=env, timeout=timeout)

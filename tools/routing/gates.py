@@ -4,8 +4,8 @@ A route's path is 1 (full 3-lane), 2 (Tooling Exception) or 3 (the autonomous
 runner). Path 1 is the strictest. Gates are evaluated in a fixed order and the
 first match wins (map ticket 04, operator-approved 2026-10-28):
 
-1. client or cross-account repo (prefixes P, K, Y, D) -> 1
-2. hrse product code under backend/ or frontend/ -> 1
+1. any repo that is not a home repo in projects.toml -> 1
+2. product code under backend/ or frontend/, in every home repo but forge -> 1
 3. an R-0371 authorization, declared by a hostile-author threat model -> 2, Tier
    deep, never 3
 4. lane machinery (preclose_check.HIGH_BLAST_PATTERNS, imported) -> 2 at most
@@ -19,8 +19,8 @@ never path 3.
 
 Every edge fails closed, and only canonical input reaches a looser gate:
 inputs are normalized once (repo names lowercased, paths normalized, the threat
-model's case and separators folded); any repo not under the home owner, bare or
-malformed included, is path 1; a path that is absolute or climbs out of the
+model's case and separators folded); any repo that is not home, bare, malformed
+or spelled as a URL included, is path 1; a path that is absolute or climbs out of the
 repo is path 1; the issue's own repo is gated as well as each half; and a
 threat model that is set but not recognized is treated as hostile-author.
 Runner eligibility is an input and is never computed here: it needs an existing
@@ -37,13 +37,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
 from preclose_check import HIGH_BLAST_PATTERNS  # noqa: E402
 
-#: rules/lane-shorthand.md, "Repo prefixes": every repo not owned by this
-#: account belongs to another account or to a client (K, Y, D, P and any added
-#: later), so it is matched by owner, never by a list of names.
-HOME_OWNER = "vitalharmony"
-#: GitHub's repository-name alphabet, after case folding
-_REPO_NAME = re.compile(r"[a-z0-9._-]+")
-HRSE_REPO = "vitalharmony/hrse"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
+import manifest_scope  # noqa: E402
+
 PRODUCT_PREFIXES = ("backend/", "frontend/")
 TE_LABEL = "tooling-exception"
 HOSTILE = "hostile-author"
@@ -101,10 +97,17 @@ def _threat(model: str | None) -> str | None:
 
 
 def _foreign(repo: str) -> bool:
-    """True for any repo that is not OWNER/NAME under HOME_OWNER, including a
-    bare or malformed name: only canonical input may reach a looser gate."""
-    owner, _, name = repo.partition("/")
-    return owner != HOME_OWNER or not _REPO_NAME.fullmatch(name) or name in (".", "..")
+    """True for any repo that is not a home repo (`manifest_scope`), including a
+    bare or malformed name and a URL that `home_project` would accept: only
+    canonical input may reach a looser gate."""
+    project = manifest_scope.home_project(repo)
+    return project is None or project.repo != repo
+
+
+def _is_forge(repo: str) -> bool:
+    """False when forge cannot be told: its product folders are then path 1 too."""
+    forge = manifest_scope.forge_project()
+    return forge is not None and repo == forge.repo
 
 
 def _outside_repo(path: str) -> bool:
@@ -113,14 +116,14 @@ def _outside_repo(path: str) -> bool:
 
 def _gate_half(repo: str, paths: list[str], scope: Scope, threat: str | None) -> Route:
     if _foreign(repo):
-        return Route(1, "cross-account", f"{repo} is not a {HOME_OWNER} repo")
+        return Route(1, "cross-account", f"{repo} is not a home repo in projects.toml")
     outside = [p for p in paths if _outside_repo(p)]
     if outside:
         return Route(1, "non-canonical-path", f"{outside[0]} is not repo-relative")
-    if repo == HRSE_REPO:
+    if not _is_forge(repo):
         product = [p for p in paths if p.startswith(PRODUCT_PREFIXES)]
         if product:
-            return Route(1, "hrse-product", f"hrse product code: {product[0]}")
+            return Route(1, "product", f"product code: {product[0]}")
     if threat == HOSTILE:
         return Route(2, "authorization", "hostile-author threat model: an R-0371 authorization")
     for path in paths:
@@ -152,7 +155,7 @@ def _strictest(scope: Scope) -> Route:
     """Each half gated alone; the strictest half wins."""
     issue_repo = _repo(scope.repo)
     if _foreign(issue_repo):
-        return Route(1, "cross-account", f"{issue_repo} is not a {HOME_OWNER} repo")
+        return Route(1, "cross-account", f"{issue_repo} is not a home repo in projects.toml")
     if not scope.halves:
         return Route(1, "no-scope", "no declared file scope")
     halves: dict[str, list[str]] = {}

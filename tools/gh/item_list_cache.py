@@ -30,8 +30,7 @@ from pathlib import Path
 # JSON board snapshots into the harmonic-forge working tree on every read --
 # same tmp dir model_tier_gate.py already used pre-#219, now the one shared
 # location for every caller).
-_CACHE_DIR = Path(tempfile.gettempdir()) / "harmonic-forge-gh-item-list-cache"
-PROJECT_OWNER = "vitalharmony"
+_CACHE_DIR = Path(tempfile.gettempdir()) / "forge-gh-item-list-cache"
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
@@ -198,7 +197,7 @@ query($owner: String!, $number: Int!) {
 
 def fetch_full_board(
     number: str,
-    owner: str = PROJECT_OWNER,
+    owner: str,
     limit: int = DEFAULT_ITEM_LIMIT,
     ttl: float = DEFAULT_TTL_SECONDS,
     run=None,
@@ -344,7 +343,7 @@ def _board_currency(owner: str, number: str, run=None) -> dict | None:
 
 def get_board_items(
     number: str,
-    owner: str = PROJECT_OWNER,
+    owner: str,
     limit: int = DEFAULT_ITEM_LIMIT,
     ttl: float = DEFAULT_TTL_SECONDS,
     run=None,
