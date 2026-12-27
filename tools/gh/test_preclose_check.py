@@ -70,6 +70,13 @@ def bound(body: dict, head: str | None = None, issue=None) -> dict:
     return body
 
 
+def no_record(case: unittest.TestCase) -> None:
+    """The issue has no preclose record: nothing is read (harmonic-forge#1869)."""
+    patcher = patch.object(preclose.preclose_record, "latest", return_value=None)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
 class ScratchRepo(unittest.TestCase):
     """A real git repo, because the defects found live in git interaction."""
 
@@ -383,7 +390,10 @@ class RebaseProbeTests(unittest.TestCase):
     """harmonic-forge#1938: `--rebase-verdict --force-probe` stops before its
     sticky refusal record and before its receipt write."""
 
-    def run_probe(self, finding: str, hostile: bool):
+    def setUp(self) -> None:
+        no_record(self)
+
+    def run_probe(self, finding: str, hostile: bool, probing: bool = True, refused=None):
         args = argparse.Namespace(repo="vitalharmony/hrse", issue=1208, findings="f",
                                   threat_model="hostile-author" if hostile else "good-faith",
                                   main="origin/main", resolved_path=["a"], resolution_sha256="d",
@@ -410,7 +420,8 @@ class RebaseProbeTests(unittest.TestCase):
             mocks["receipt_lock"].return_value = contextlib.nullcontext()
             for n, v in passes.items():
                 stack.enter_context(patch.object(preclose.preclose_passes, n, return_value=v))
-            preclose.set_force_probe(True)
+            mocks["_record_rebase_refusal"].side_effect = refused
+            preclose.set_force_probe(probing)
             self.addCleanup(preclose.set_force_probe, False)
             try:
                 preclose.rebase_verdict(args)
@@ -424,6 +435,12 @@ class RebaseProbeTests(unittest.TestCase):
         self.assertIn("one finding", str(stop.code))
         self.assertFalse(mocks["_record_rebase_refusal"].called)
         self.assertFalse(mocks["write_receipt"].called)
+
+    def test_a_finding_shows_when_its_record_fails(self) -> None:
+        """harmonic-forge#1869: the post of the refusal fails after the finding."""
+        stop, _mocks = self.run_probe("one finding", hostile=False, probing=False,
+                                      refused=SystemExit("not recorded: down"))
+        self.assertRegex(str(stop.code), "(?s)one finding.*not recorded: down")
 
     def test_a_non_hostile_issue_stops_before_the_receipt_write(self) -> None:
         stop, mocks = self.run_probe("", hostile=False)
@@ -1855,6 +1872,9 @@ class CrossFamilyRanReaderTests(unittest.TestCase):
 class OwnModelCallSiteTests(unittest.TestCase):
     """harmonic-forge#848 preclose finding 5: `--own-model` reaches
     `compute_provenance` from both entry points, not just from the helper."""
+
+    def setUp(self) -> None:
+        no_record(self)
 
     class _Stop(Exception):
         pass

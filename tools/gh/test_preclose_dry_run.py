@@ -385,6 +385,7 @@ COVERAGE = {
     ("_dispatch", "--cluster-verdict needs"): OTHER_MODE,
     ("_isolated_mode", "isolated git could not run"): ("no_git", "isolated git could not run"),
     ("prior_receipt", "Nothing recorded (harmonic-forge#1869)"): ("no_github", "record is down"),
+    ("write_receipt", "the step IS recorded on"): exempt("a dry run stops before the write"),
     ("_probe_blockers", "force-probe"): FORCE_ONLY,
     ("require_force_grant", "--force on "): FORCE_ONLY,
     ("require_force_grant", "a FORCE line for "): FORCE_ONLY,

@@ -610,7 +610,8 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   [[tool.mode]]
   name = "plan --force [--reforge]"
   match = ["--force"]
-  class = "shared-state"
+  class = "external-publish"
+  provenance = "minted"
   guard_kind = "operator-grant"
   guard = "FORCE line, plain or reforge (force_grant.require)"
   guard_note = "the FORCE grant binds the head or typed SHA; no precheck receipt (harmonic-forge#1291 operator ruling 2026-11-19)"
@@ -621,8 +622,9 @@ mise_tasks = [{task = "preclose-check", prefix = []}]
   [[tool.mode]]
   name = "plan"
   match = []
-  class = "shared-state"
-  gap = "writes the planned receipt"
+  class = "external-publish"
+  provenance = "minted"
+  gap = "writes the planned receipt and posts it on the issue (harmonic-forge#1869)"
   cite = ["tools/gh/preclose_check.py:1681", "tools/gh/preclose_check.py:1106"]
 
 [[tool]]

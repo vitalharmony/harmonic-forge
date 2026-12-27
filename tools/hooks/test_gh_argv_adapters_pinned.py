@@ -18,6 +18,7 @@ import shlex
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -55,6 +56,16 @@ def agreeing_corpus(consumer: str) -> list[str]:
 
 def pinned() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+
+def setUpModule() -> None:
+    """No test reads a real issue: it has no preclose record (harmonic-forge#1869)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+    for name, value in (("RUNNER", lambda *_a: mock.Mock(returncode=0, stdout="", stderr="")),
+                        ("_CACHE", {})):
+        patcher = mock.patch(f"preclose_record.{name}", value)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
 
 
 class AgreeingPinned(unittest.TestCase):

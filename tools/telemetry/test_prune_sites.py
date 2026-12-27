@@ -207,7 +207,8 @@ class BeltCandidateTests(_Root):
 
 class PrecloseReceiptTests(_Root):
     def test_a_superseded_receipt_is_archived(self):
-        with mock.patch.object(preclose_check, "receipt_dir", return_value=self.tmp / "preclose"):
+        with mock.patch.object(preclose_check, "receipt_dir", return_value=self.tmp / "preclose"), \
+                mock.patch.object(preclose_check.preclose_record, "enabled", return_value=False):
             preclose_check.write_receipt("vitalharmony/harmonic-forge", 1, "a" * 40, 5, "planned")
             preclose_check.write_receipt("vitalharmony/harmonic-forge", 1, "b" * 40, 5, "complete")
         rows = self.archived("preclose-receipts")

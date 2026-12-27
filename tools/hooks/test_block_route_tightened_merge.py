@@ -46,6 +46,16 @@ def comment(cid: int, body: str) -> dict:
             "updated_at": "2026-11-01T00:00:00Z"}
 
 
+def setUpModule() -> None:
+    """No test reads a real issue: it has no preclose record (harmonic-forge#1869)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+    for name, value in (("RUNNER", lambda *_a: mock.Mock(returncode=0, stdout="", stderr="")),
+                        ("_CACHE", {})):
+        patcher = mock.patch(f"preclose_record.{name}", value)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
+
+
 class FakeGitHub:
     """Answers the hook's reads for one PR; `down` names reads that fail."""
 
@@ -251,6 +261,23 @@ class PrecloseCoversHead(_Case):
         self.run_hook(gh, receipt_ok=True)
         self.assertEqual(self.receipt_calls[0].args, (FORGE, "2600", HEAD, "9"))
         self.assertEqual(self.receipt_calls[0].kwargs, {"pr_repo": HRSE})
+
+    def _clear(self, seconds):
+        return hook.clearers(hook.Deadline(seconds), FORGE, "2600", FORGE, "9", HEAD,
+                             mock.Mock(path=2), 3, {pre.PRECLOSE_LABEL})
+
+    def test_a_record_that_cannot_be_read_is_named(self):
+        """harmonic-forge#1869."""
+        down = mock.Mock(returncode=1, stdout="", stderr="down")
+        with mock.patch("preclose_record.RUNNER", lambda *_a: down), mock.patch("preclose_record._CACHE", {}):
+            cleared, why = self._clear(60)
+        self.assertFalse(cleared)
+        self.assertRegex(why, "could not be read.*No new pass is needed")
+
+    def test_the_record_read_has_its_own_time(self):
+        """harmonic-forge#1869: both tries of the read must fit before it starts."""
+        with self.assertRaisesRegex(hook.Refused, "before reading the pre-close record"):
+            self._clear(9)
 
     def test_label_missing_is_refused(self):
         self.gh.labels = ["tooling-exception"]

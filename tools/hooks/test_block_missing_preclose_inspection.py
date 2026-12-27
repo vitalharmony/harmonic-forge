@@ -39,6 +39,16 @@ def run_hook(payload: dict) -> dict:
     return json.loads(result.stdout or "{}")
 
 
+def setUpModule() -> None:
+    """No test reads a real issue: it has no preclose record (harmonic-forge#1869)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+    for name, value in (("RUNNER", lambda *_a: mock.Mock(returncode=0, stdout="", stderr="")),
+                        ("_CACHE", {})):
+        patcher = mock.patch(f"preclose_record.{name}", value)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
+
+
 class FindTargetsTests(unittest.TestCase):
     def assert_target(self, command: str, expected: tuple) -> None:
         self.assertEqual(hook.find_gated_targets(command), [expected])
@@ -945,6 +955,24 @@ class PreCloseReceiptOkIntegrationTests(unittest.TestCase):
             self.assertIsNone(hook._close_block(REPO, "1476"))
             with close_gate.strict(None), self.assertRaises(close_gate.GateReadError):
                 hook._close_block(REPO, "1476")
+
+    def test_a_refusal_names_a_record_it_could_not_read(self):
+        """harmonic-forge#1869: a failed read is not a missing receipt, with a local file or not."""
+        import preclose_record
+        self._record()
+        body = preclose_record.heading(REPO, 1476) + "\n\nbroken"
+        broken = json.dumps({"login": REPO.split("/")[0], "body": body, "html_url": "u"})
+        for code, line, says, retry in ((1, "", "could not be read", True),
+                                        (0, broken, "Restore its text", False)):
+            with self.subTest(says=says), mock.patch.object(preclose_record, "_CACHE", {}), \
+                    mock.patch.object(preclose_record, "RUNNER", lambda *a, _c=code, _l=line: mock.Mock(
+                        returncode=_c, stdout=_l, stderr="down")):
+                text = hook._deny_text(REPO, "1476", "9", "deadbeef")
+                self.assertIn(says, text)
+                self.assertIn("No new pass is needed", text)
+                self.assertEqual("retry when" in text, retry)
+                self.assertNotIn("preclose_check.py", text)
+            self._write_receipt(REPO, 1476, "deadbeef")
 
     def test_incomplete_status_is_not_ok(self):
         self._write_receipt(REPO, 1476, "deadbeef", status="planned")

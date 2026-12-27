@@ -1226,32 +1226,22 @@ def read_receipt(path: Path) -> dict | None:
 
 
 def find_receipt(repo: str, issue: int) -> dict | None:
-    """The issue's receipt: the record on GitHub first, the local file as its
-    cache (harmonic-forge#1869). The local one is used when it is newer than
-    the record, when there is no record, and when GitHub cannot be read. With
-    neither, an unreadable record raises `preclose_record.RecordUnreadable`,
-    because None means that no pass has run. A record that is there and is not
-    this issue's receipt always raises."""
-    local = local_receipt(repo, issue)
-    try:
-        record = preclose_record.latest(repo, issue)
-    except preclose_record.RecordMalformed:
-        raise
-    except preclose_record.RecordUnreadable:
-        if local is None:
-            raise
-        return local
-    if record is None or (local is not None and preclose_record.local_wins(local, record)):
-        return local
-    if local is None and not _PROBING:
-        _cache_record(receipt_path(repo, issue), record)
+    """The issue's receipt: the newest record on GitHub, whatever the local file
+    holds (harmonic-forge#1869). With no record, the local file. A record that
+    cannot be read raises `preclose_record.RecordUnreadable`, a local file or
+    not, because that file may be stale and None means that no pass has run."""
+    record = preclose_record.latest(repo, issue)
+    if record is None:
+        return local_receipt(repo, issue)
+    path = receipt_path(repo, issue)
+    if not _PROBING and not path.exists():
+        _cache_record(path, record)
     return record
 
 
 def prior_receipt(repo: str, issue: int) -> dict | None:
-    """`find_receipt` for a step that records one: refused whenever GitHub is
-    unreadable, a local file or not, because the step posts what it builds on
-    and a stale file would become the newest record (harmonic-forge#1869)."""
+    """`find_receipt` for a step that records one: a failed read is tried again,
+    then refuses the step (harmonic-forge#1869)."""
     try:
         preclose_record.latest(repo, issue, tries=preclose_record.TRIES)
         return find_receipt(repo, issue)
@@ -1346,25 +1336,22 @@ def kill_receipt_ok(repo: str, issue: int, head_sha: str, main_ref: str) -> bool
     return kill_check.covering_receipt(repo, issue, head_sha, main_ref=main_ref)
 
 
-#: Why the last recorded step is not on GitHub, or None (harmonic-forge#1869).
-_UNPOSTED: str | None = None
-
-
 def write_receipt(repo: str, issue: int, head_sha: str, size: int, status: str,
-                  extra: dict | None = None, post: bool = True) -> Path:
+                  extra: dict | None = None) -> Path:
     """Atomic, so an interrupted write cannot leave a half-file behind.
 
     `extra` carries the cross-family half (harmonic-forge#701) in the SAME
     receipt, under the same key -- one pass is one receipt, whichever families
     it used (AC3).
 
-    On a home repo the local file is written first, marked as not posted, so a
-    crash keeps the step. Then the whole receipt is posted on the issue and the
-    mark is cleared (harmonic-forge#1869). A failed post never raises, because
-    the step is recorded: `main` reports it and exits non-zero. `post=False` is
-    the plan's: it records no review, so its mark stays for the next step.
+    On a home repo the receipt is posted on the issue first, and a post that
+    does not show there raises with nothing changed here (harmonic-forge#1869).
     """
-    global _UNPOSTED
+    payload = {"repo": repo, "issue": issue, "reviewed_sha": head_sha,
+               "refuters": size, "status": status, **(extra or {})}
+    posted = preclose_record.enabled(repo)
+    if posted:
+        preclose_record.publish(repo, issue, payload)
     directory = receipt_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = receipt_path(repo, issue)
@@ -1372,19 +1359,14 @@ def write_receipt(repo: str, issue: int, head_sha: str, size: int, status: str,
     # so the previous pass is archived first -- best-effort, because the new
     # receipt is what the merge guard reads and must always be written.
     _archive_previous_receipt(path, repo)
-    payload = {"repo": repo, "issue": issue, "reviewed_sha": head_sha,
-               "refuters": size, "status": status, **(extra or {})}
-    payload.pop(preclose_record.MARK, None)
-    if not preclose_record.enabled(repo):
+    try:
         return _replace_json(path, payload)
-    _replace_json(path, {**payload, preclose_record.MARK: True})
-    if post:
-        _UNPOSTED = preclose_record.publish(repo, issue, payload)
-        if _UNPOSTED is None:
-            # The mark only makes the local copy win over an equal record.
-            with contextlib.suppress(OSError):
-                _replace_json(path, payload)
-    return path
+    except OSError as exc:
+        if not posted:
+            raise
+        raise SystemExit(f"preclose-check: the step IS recorded on {repo}#{issue}. Do not run it "
+                         f"again. Only the local copy {path} could not be written: {exc} "
+                         "(harmonic-forge#1869).") from exc
 
 
 def _replace_json(path: Path, payload: dict) -> Path:
@@ -1578,6 +1560,32 @@ def plan(args: argparse.Namespace) -> int:
         # harmonic-forge#1938: `decide` writes nothing; the panel print is the stop.
         raise ProbeStop(f"plan would print a {size}-refuter panel here")
 
+    # Recorded before the panel is printed: a plan that is not recorded shows no
+    # panel to run (harmonic-forge#1869).
+    # harmonic-forge#834: a planned receipt overwrites the complete one, so
+    # it must carry the pass history forward or the count would reset.
+    # The tier the panel was sized at, so --complete (which is not given
+    # --tier in the documented flow) labels its event with it (#889).
+    # harmonic-forge#1711: --complete refuses a findings file older than this.
+    # A re-plan at the same head (after a crash or compaction) keeps the first
+    # plan's time, so the panel's findings written between the two plans are
+    # not refused.
+    # A re-plan of a pre-#1711 planned receipt at the same head stays a legacy
+    # receipt with no time (pass-1 cluster PATCH, mechanism B): a fresh time
+    # there would refuse the findings this pass already wrote.
+    planned_at: str | None = datetime.now(timezone.utc).isoformat()
+    if (isinstance(prior, dict) and prior.get("status") == "planned"
+            and preclose_passes.reviewed_head(prior) == head_sha):
+        kept = prior.get("planned_at")
+        planned_at = kept if isinstance(kept, str) else None
+    extra = {**preclose_passes.carried(prior), "tier": tier or "unset"}
+    extra.pop("planned_at", None)
+    if planned_at is not None:
+        extra["planned_at"] = planned_at
+    write_receipt(repo, args.issue, head_sha, size, status="planned", extra=extra)
+    if new_event:
+        preclose_enrollment.append(enrollment_file, new_event)
+
     print(f"preclose-check plan for {repo}#{args.issue}")
     print(f"  diff:     {args.base}...{args.head} @ {head_sha[:12]} ({len(files)} files)")
     print(f"  refuters: {size} — {why}")
@@ -1615,29 +1623,6 @@ def plan(args: argparse.Namespace) -> int:
           f"--repo {repo} --issue {args.issue} --gate --findings <file>")
     print()
     print(NOT_A_GATE)
-    # harmonic-forge#834: a planned receipt overwrites the complete one, so
-    # it must carry the pass history forward or the count would reset.
-    # The tier the panel was sized at, so --complete (which is not given
-    # --tier in the documented flow) labels its event with it (#889).
-    # harmonic-forge#1711: --complete refuses a findings file older than this.
-    # A re-plan at the same head (after a crash or compaction) keeps the first
-    # plan's time, so the panel's findings written between the two plans are
-    # not refused.
-    # A re-plan of a pre-#1711 planned receipt at the same head stays a legacy
-    # receipt with no time (pass-1 cluster PATCH, mechanism B): a fresh time
-    # there would refuse the findings this pass already wrote.
-    planned_at: str | None = datetime.now(timezone.utc).isoformat()
-    if (isinstance(prior, dict) and prior.get("status") == "planned"
-            and preclose_passes.reviewed_head(prior) == head_sha):
-        kept = prior.get("planned_at")
-        planned_at = kept if isinstance(kept, str) else None
-    extra = {**preclose_passes.carried(prior), "tier": tier or "unset"}
-    extra.pop("planned_at", None)
-    if planned_at is not None:
-        extra["planned_at"] = planned_at
-    write_receipt(repo, args.issue, head_sha, size, status="planned", extra=extra, post=False)
-    if new_event:
-        preclose_enrollment.append(enrollment_file, new_event)
     return 0
 
 
@@ -2310,11 +2295,8 @@ def _finish(code) -> None:
     """Exit with `code`. The three `--force` modes are not precheck-gated
     (harmonic-forge#1291, operator ruling 2026-11-19): each FORCE grant is
     already bound to a head or typed SHA, and a precheck receipt written only on
-    exit 0 could never exist for a run that needed `--force`.
-
-    harmonic-forge#1869: a step whose record did not reach GitHub is recorded
-    locally and still exits non-zero."""
-    sys.exit(code or (3 if _UNPOSTED else 0))
+    exit 0 could never exist for a run that needed `--force`."""
+    sys.exit(code)
 
 
 def main() -> None:
@@ -2439,8 +2421,6 @@ def main() -> None:
             parser.error("--force-probe needs --force or --rebase-verdict: it probes the call a "
                          "FORCE line would authorize (harmonic-forge#1938)")
     set_force_probe(args.force_probe)
-    global _UNPOSTED
-    _UNPOSTED = None
     try:
         _dispatch(parser, args)
     except ProbeStop as stop:
@@ -2452,10 +2432,6 @@ def main() -> None:
         _finish(0)
     finally:
         set_force_probe(False)
-        if _UNPOSTED:
-            print(f"preclose-check: the step is recorded on this machine, but its record is not on "
-                  f"{args.repo}#{args.issue}: {_UNPOSTED}. Do not run the step again; the next "
-                  "recorded step posts the whole receipt (harmonic-forge#1869).", file=sys.stderr)
 
 
 def _probe_mode(args: argparse.Namespace) -> str:
@@ -3001,8 +2977,12 @@ def rebase_verdict(args: argparse.Namespace) -> int:
         # harmonic-forge#1938: the real refusal text, with no sticky record.
         raise SystemExit(REBASE_FINDING.format(what=what))
     if what:
-        _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id,
-                               resolved["resolution_diff_sha256"], entry.get("sha"))
+        try:
+            _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id,
+                                   resolved["resolution_diff_sha256"], entry.get("sha"))
+        except SystemExit as exc:
+            raise SystemExit(f"preclose-check: --rebase-verdict: a finding on the resolution blocks "
+                             f"(D26): {what}; correct the resolution on a new head.\n{exc}") from None
         raise SystemExit(REBASE_FINDING.format(what=what))
     cross_ms = cross_family_ms(args)
     # (g) D25, read per D29 and pitch N2

@@ -1,7 +1,8 @@
 """The preclose receipt, kept on the issue it is about (harmonic-forge#1869).
 
-Each recorded review step posts the whole receipt as one comment on the issue.
-The comment is the record and the local file is its cache, so a wiped or stale
+Each review step posts the whole receipt as a comment on the issue, and counts
+as recorded only once that comment is read back. The newest such comment is the
+receipt; the local file is written after it and is a cache. So a wiped or stale
 state folder neither resets the pass cap nor opens a gate.
 
 Scope: home repos only (`manifest_scope.home_project`). Any other repo's
@@ -9,13 +10,16 @@ receipt stays a local file, as before.
 
 Residuals. Every lane posts as one account, so a session that sets out to forge
 a record can, as it can write the local file. A receipt written before this
-change has no record, so losing its file still reads as no receipt.
+change has no record, so losing its file still reads as no receipt. The receipt
+lock is per machine, so two machines that record on one issue at the same moment
+can drop a pass. A post that landed can be on the issue twice: the two are equal.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
 import sys
 from pathlib import Path
@@ -25,8 +29,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preclose_passes  # noqa: E402
 
-#: Set on a local receipt that its record does not hold yet.
-MARK = "record_unposted"
 #: One `gh` call's limit. `hook_identity.run_gh` repeats a quick failure once.
 READ_SECONDS = 5
 POST_SECONDS = 20
@@ -54,17 +56,34 @@ class RecordMalformed(RecordUnreadable):
     """The newest record is there and is not a receipt for this issue."""
 
 
-def _under_test() -> bool:
+def _testing() -> bool:
     return "unittest" in sys.modules or os.environ.get("HARMONIC_FORGE_TESTING") == "1"
 
 
-def enabled(repo: str) -> bool:
-    """Whether this repo's receipts are posted. Never under test, unless the
-    test put a stand-in in `RUNNER`: no test may reach GitHub."""
-    import manifest_scope  # noqa: PLC0415
-    if RUNNER is None and _under_test():
+def _scratch_home() -> bool:
+    """HOME is not this account's own folder, so no real receipt is in reach."""
+    try:
+        real = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
         return False
-    return manifest_scope.home_project(repo) is not None
+    return Path.home().resolve() != Path(real).resolve()
+
+
+def enabled(repo: str) -> bool:
+    """Whether this repo's receipts are posted. A manifest that does not load
+    raises: it cannot show that the repo keeps no records. Off for a test with
+    no stand-in in `RUNNER`, but only in a scratch home folder, so the test
+    switch on a real command turns nothing off."""
+    import manifest_scope  # noqa: PLC0415
+    if RUNNER is None and _testing() and _scratch_home():
+        return False
+    if manifest_scope.home_project(repo) is not None:
+        return True
+    error = manifest_scope.manifest_error()
+    if error:
+        raise RecordUnreadable(f"whether {repo} keeps preclose records is unknown: "
+                               f"projects.toml does not load ({error[:200]}).")
+    return False
 
 
 def _runner(repo: str, seconds: int):
@@ -75,6 +94,8 @@ def _runner(repo: str, seconds: int):
         args = tuple(argv[1:])
         if RUNNER is not None:
             return RUNNER(args, repo, seconds)
+        if _testing():
+            raise RuntimeError("a test, or HARMONIC_FORGE_TESTING=1, may not reach GitHub")
         import close_gate  # noqa: PLC0415
         import hook_identity  # noqa: PLC0415
         return hook_identity.run_gh(args, repo=repo, timeout=seconds,
@@ -94,7 +115,7 @@ def public(value):
     if isinstance(value, list):
         return [public(item) for item in value]
     if isinstance(value, dict):
-        return {key: public(item) for key, item in value.items() if key != MARK}
+        return {key: public(item) for key, item in value.items()}
     return value
 
 
@@ -110,6 +131,10 @@ def render(repo: str, issue: int, receipt: dict) -> str:
         f"<!-- preclose-record v1 {text} -->"])
 
 
+_REPAIR = ("Restore its text from the comment's edit history. Delete it only if it was never "
+           "edited: its step was then never recorded.")
+
+
 def _parse(comment: dict, repo: str, issue: int) -> dict:
     where = comment.get("html_url") or f"{repo}#{issue}"
     match = _MARKER.search((comment.get("body") or "").replace("\r\n", "\n"))
@@ -118,12 +143,10 @@ def _parse(comment: dict, repo: str, issue: int) -> dict:
     except ValueError:
         receipt = None
     if not isinstance(receipt, dict):
-        raise RecordMalformed(f"the newest preclose record ({where}) does not parse. "
-                              "Delete that comment, then retry.")
+        raise RecordMalformed(f"the newest preclose record ({where}) does not parse. {_REPAIR}")
     if (str(receipt.get("repo")).lower() != repo.strip().lower()
             or receipt.get("issue") != int(issue)):
-        raise RecordMalformed(f"the newest preclose record ({where}) is for another issue. "
-                              "Delete that comment, then retry.")
+        raise RecordMalformed(f"the newest preclose record ({where}) is for another issue. {_REPAIR}")
     return receipt
 
 
@@ -169,31 +192,30 @@ def latest(repo: str, issue: int, tries: int = 1) -> dict | None:
     return json.loads(json.dumps(kept))
 
 
-def local_wins(local: dict, record: dict) -> bool:
-    """The local receipt is newer: it holds every pass of the record, and it
-    either has more or is marked as not posted yet."""
-    mine = preclose_passes.history(public(local))
-    theirs = preclose_passes.history(record)
-    return (mine[:len(theirs)] == theirs
-            and (bool(local.get(MARK)) or len(mine) > len(theirs)))
-
-
-def publish(repo: str, issue: int, receipt: dict) -> str | None:
-    """Post the receipt and read it back. None, or why it is not on GitHub:
-    the step is already recorded locally, so this never raises."""
+def publish(repo: str, issue: int, receipt: dict) -> None:
+    """Post the receipt and return once the issue shows it as its newest record.
+    `SystemExit` if it does not: the caller has then recorded nothing. The issue
+    decides, not the post's own answer, so a post that landed and reported a
+    failure is accepted, and it is read again before any second post."""
     import imc_waiver  # noqa: PLC0415
-    _CACHE.pop((repo.strip().lower(), int(issue)), None)
-    why = "not tried"
-    try:
-        body = render(repo, issue, receipt)
-        if len(body) > MAX_BODY:
-            return f"the record is {len(body)} characters, over the limit of {MAX_BODY}"
-        for _attempt in range(TRIES):
-            try:
-                imc_waiver.post_and_confirm(repo, issue, body, _runner(repo, POST_SECONDS))
-                return None
-            except (Exception, SystemExit) as exc:  # noqa: BLE001 -- it raises SystemExit
-                why = str(exc)[:300]
-    except Exception as exc:  # noqa: BLE001
-        why = f"{type(exc).__name__}: {str(exc)[:300]}"
-    return why
+    body = render(repo, issue, receipt)
+    if len(body) > MAX_BODY:
+        raise SystemExit(f"preclose-check: not recorded: the record is {len(body)} characters, over "
+                         f"the limit of {MAX_BODY} (harmonic-forge#1869).")
+    want = json.loads(json.dumps(public(receipt)))
+    why = ""
+    for _attempt in range(TRIES):
+        try:
+            imc_waiver.post_and_confirm(repo, issue, body, _runner(repo, POST_SECONDS))
+            why = "the issue does not show it"
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 -- it raises SystemExit
+            why = str(exc)[:300]
+        _CACHE.pop((repo.strip().lower(), int(issue)), None)
+        try:
+            if latest(repo, issue, tries=TRIES) == want:
+                return
+        except RecordUnreadable as exc:
+            why = str(exc)
+            break
+    raise SystemExit(f"preclose-check: not recorded on {repo}#{issue}: {why} The comment may still be "
+                     "there; running the step again reads the issue first (harmonic-forge#1869).")

@@ -104,26 +104,28 @@ def reviewed_heads(repo: str, issue: int) -> set[str]:
     is not read (R-0381: it is a best-effort audit trail, not an authorization
     input). No receipt: no heads, so a reforge line is granted. A receipt that
     exists and cannot be read raises `UnreadableReceipt` naming its path, so the
-    caller refuses instead of granting on a record it could not see. The receipt
-    is `find_receipt`'s, so the record on GitHub counts and an unreadable one
-    raises (harmonic-forge#1869).
+    caller refuses instead of granting on a record it could not see. The record
+    on GitHub is the receipt; the local file counts only when there is none
+    (harmonic-forge#1869).
     Residuals: a head only an earlier, overwritten post-verdict check reviewed
     is not refused; it costs one retyped FORCE line (the F1419 incident). A
     pass recorded between this read and the grant's write is not seen (a
     millisecond window, which the same retyped line covers)."""
     import preclose_check  # noqa: PLC0415  (imports this module; never at top level)
     import preclose_passes  # noqa: PLC0415
+    record = preclose_check.preclose_record.latest(repo, issue)
+    if record is not None:
+        if not preclose_passes.reviewed_fields_well_formed(record):
+            raise UnreadableReceipt(f"record on {repo}#{issue}")
+        return preclose_passes.reviewed_heads_of(record)
     for path in (preclose_check.receipt_path(repo, issue), _legacy_receipt_path(repo, issue)):
         if path is None or not path.exists():
             continue
         receipt = preclose_check.read_receipt(path)
         if receipt is None or not preclose_passes.reviewed_fields_well_formed(receipt):
             raise UnreadableReceipt(path)
-        break
-    receipt = preclose_check.find_receipt(repo, issue)
-    if receipt is not None and not preclose_passes.reviewed_fields_well_formed(receipt):
-        raise UnreadableReceipt(f"record on {repo}#{issue}")
-    return preclose_passes.reviewed_heads_of(receipt)
+        return preclose_passes.reviewed_heads_of(receipt)
+    return set()
 
 
 class UnreadableReceipt(Exception):

@@ -47,12 +47,12 @@ not proof against a session that can write files.
    prunable registration), a plain copy with `rm -rf`
    (harmonic-forge#1654).
 
-   **Where the receipt lives** (harmonic-forge#1869). On a home repo each recorded
-   step posts the whole receipt on the issue as `## Preclose record — <KEY>`. That
-   comment is the record and the local file is its cache, so a lost state folder
-   changes nothing. If a step exits 3, it is recorded but its record was not posted:
-   do not run it again, the next recorded step posts it. A step that cannot read
-   GitHub refuses and records nothing.
+   **Where the receipt lives** (harmonic-forge#1869). On a home repo every step,
+   the plan included, posts the whole receipt on the issue as
+   `## Preclose record — <KEY>`, and is recorded only once that comment is read
+   back. The newest one is the receipt; the local file is a cache, so a lost state
+   folder changes nothing. A step that says it is not recorded changed nothing: run
+   it again. While GitHub cannot be read, no step records and the merge is refused.
 
 2. **Plan the panel**, run from the repo under review (the receipt is written
    to a user-level store, `~/.claude/state/preclose/`, shared across

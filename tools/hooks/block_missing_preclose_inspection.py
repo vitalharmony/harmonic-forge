@@ -714,6 +714,26 @@ def _receipt(repo: str, issue: str) -> dict | None:
         return close_gate.unread(("receipt", repo, issue), f"{type(exc).__name__}: {exc}")
 
 
+def unread_record(repo: str, issue: str) -> str | None:
+    """Why the issue's preclose record cannot be read, or None. A failed read is
+    not a missing receipt, so a refusal says which it is (harmonic-forge#1869)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+        import preclose_record  # noqa: PLC0415
+        from preclose_check import find_receipt  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 -- the caller's own text stands
+        return None
+    try:
+        find_receipt(repo, int(issue))
+    except preclose_record.RecordMalformed as exc:
+        return f"{exc} No new pass is needed."
+    except preclose_record.RecordUnreadable as exc:
+        return f"{exc} No new pass is needed; retry when it can be read."
+    except Exception:  # noqa: BLE001 -- the same
+        return None
+    return None
+
+
 #: harmonic-forge#1077: the whole cache fetch (PR head, main, and any
 #: recorded commit the clone lacks) must finish inside this many seconds, well
 #: under the hook's 25 s registration timeout. A timeout denies.
@@ -1114,6 +1134,9 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str,
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
         import preclose_passes  # noqa: PLC0415
         receipt = _receipt(repo, issue)
+        unread = unread_record(repo, issue) if receipt is None else None
+        if unread:
+            return f"Blocked: PR #{via_pr}, which is for {repo}#{issue}: {unread}"
         blocked = preclose_passes.close_refusal(receipt)
         route = preclose_passes.route_text(receipt, repo, issue)
         # harmonic-forge#1756: a rebase verdict bound to that pass accepts its

@@ -57,7 +57,6 @@ This hook inherits both residuals and does not lower either.
 """
 from __future__ import annotations
 
-import contextlib
 import json
 import re
 import sys
@@ -235,8 +234,9 @@ def clearers(deadline: Deadline, repo: str, issue: str, pr_repo: str, pr: str, h
         # harmonic-forge#1869: the receipt's record is read first, and kept for the
         # check below. Its one repeat of a quick failure is why the limit counts twice.
         deadline.need(2 * _record_seconds(), "reading the pre-close record")
-        with contextlib.suppress(Exception):  # the check below refuses on it
-            pre._receipt(repo, issue)
+        unread = pre.unread_record(repo, issue)
+        if unread:
+            return False, f"{missing}: {unread}"
         deadline.need(pre.FETCH_BUDGET_SECONDS, "checking the pre-close receipt")
         # The receipt lives under the issue's repo; the PR, and the main its
         # recorded merge base must be on, are the PR repo's (harmonic-forge#1757,
