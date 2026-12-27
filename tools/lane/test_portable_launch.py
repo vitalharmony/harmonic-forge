@@ -40,7 +40,7 @@ class Inhibitor(unittest.TestCase):
             bin_dir = Path(tmp)
             for name, body in stubs.items():
                 stub(bin_dir, name, body)
-            for tool in ("timeout", "bash", "printf", "dirname", "readlink"):
+            for tool in ("setsid", "timeout", "bash", "printf", "dirname", "readlink"):
                 found = subprocess.run(["bash", "-c", f"command -v {tool}"], capture_output=True,
                                        text=True).stdout.strip()
                 if found and not (bin_dir / tool).exists():
@@ -124,6 +124,16 @@ class Inhibitor(unittest.TestCase):
         proc = self.run_inhibitor({"systemd-inhibit": "exit 1", "caffeinate": "exit 0"})
         self.assertEqual(proc.stdout.split("\n")[:3], ["2", "caffeinate", "-i"])
         self.assertEqual(proc.stderr, "")
+
+    def test_the_probe_works_on_an_older_systemd_and_never_prompts(self) -> None:
+        """harmonic-forge#1534: systemd 255 rejects `--no-ask-password`, and 257 and
+        later prompt on the caller's terminal, which a session of its own does not have."""
+        known = 'for arg; do case $arg in --what=*|--mode=*|--who=*|--why=*|true) ;; *) exit 1 ;; esac; done'
+        own = f'read -r _ _ _ _ _ sid _ < /proc/$$/stat; [ "$sid" != {os.getsid(0)} ]'
+        for name, body in (("only the options 255 knows", known), ("no terminal of the caller's", own)):
+            with self.subTest(name):
+                proc = self.run_inhibitor({"systemd-inhibit": body})
+                self.assertEqual(proc.stdout.split("\n")[1], "systemd-inhibit", proc.stderr)
 
     def test_tc2b_working_systemd_inhibit_keeps_the_lane_strings(self) -> None:
         proc = self.run_inhibitor({"systemd-inhibit": 'exit 0', "caffeinate": "exit 0"})

@@ -214,7 +214,8 @@ class Machine(DoctorCase):
         ast.parse((HERE / "doctor.py").read_text(encoding="utf-8"), feature_version=(3, 8))
 
     def test_old_shell_tools_are_errors(self) -> None:
-        for name, body, word in (("bash", "printf 3.2", "bash is 3.2"), ("readlink", "exit 1", "readlink -f")):
+        for name, body, word in (("bash", "printf 3.2", "bash is 3.2"), ("bash", "printf 4.3", "bash is 4.3"),
+                                 ("readlink", "exit 1", "readlink -f")):
             with self.subTest(tool=name):
                 early = self.stub(f"early-{name}", name, body)
                 errors = self.found(self.doctor(PATH=f"{early}:{self.env['PATH']}")[1], "platform")

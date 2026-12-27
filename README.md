@@ -195,6 +195,13 @@ and documented in `3-lane-protocol.md` — not an ad-hoc bypass.
 | [GitHub CLI](https://cli.github.com) (`gh`), logged in | any | no lane can read or post to an issue |
 | An agent CLI: Claude Code or Codex | Claude Code 2.1.328 or later, Codex 0.157 or later | a launcher refuses to start a lane |
 
+It runs on Linux, on macOS, and on Windows through WSL2:
+
+- **macOS:** its own `bash` is too old, and it has no `timeout`. Run `brew install bash coreutils`,
+  and keep Homebrew's folder first on `PATH`.
+- **WSL2:** keep your project on the Linux file system, not under `/mnt`. Forge cannot stop
+  Windows from going to sleep during a session, so change that in Windows.
+
 Your project is a git checkout whose `origin` is a GitHub repo with a `main` branch.
 Steps 2 and 3 are for a checkout that was never linked to the platform. Run steps 2 to 4
 in one shell, in your project's directory.
@@ -209,6 +216,8 @@ python3 ~/harmonic-forge/sync_rules.py --project .
 # Lanes run the core hooks only; a settings file that is already there stays as it is
 mkdir -p ~/.config/harmonic-forge
 [ -f ~/.config/harmonic-forge/instance.toml ] || echo 'lane_hook_overlay = "none"' > ~/.config/harmonic-forge/instance.toml
+# The lane launchers go here. Add this line to your shell's startup file too
+export PATH="$HOME/.local/bin:$PATH"
 # Register the repo, link the lane launchers and create its lane worktrees. PREFIX: one letter for its issues, not L
 python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX
 # Check the install at any time: prints each problem with its fix, writes nothing
@@ -265,7 +274,7 @@ where `ci-check` is what CI runs and what a fork runs.
 
 Contributing from outside? Start with [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-macOS and Linux. Symlinks work natively on both; Windows needs WSL.
+Linux, macOS and WSL2. The [Quickstart](#quickstart) lists what macOS and WSL2 need.
 
 ---
 

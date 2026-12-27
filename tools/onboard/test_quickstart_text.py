@@ -11,8 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "onboard"))
+import adopter_test  # noqa: E402
 import app_install  # noqa: E402
 
+README = ROOT / "README.md"
 PAGE = ROOT / "docs" / "first-ticket.md"
 NAMES = "[ -f .claude/platform-skills.toml ] || echo 'skills = [\"verification-gate\"]' > .claude/platform-skills.toml"
 SETTINGS = ("mkdir -p ~/.config/harmonic-forge",
@@ -23,11 +25,7 @@ LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 
 def quickstart() -> str:
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    section = re.search(r"^## Quickstart\n(.*?)^\*\*Onboarding a repo for Lane 3", text, re.M | re.S)
-    if section is None:
-        raise AssertionError("README has no Quickstart section")
-    return section.group(1)
+    return adopter_test.quickstart(README.read_text(encoding="utf-8"))
 
 
 def anchors(path: Path) -> set[str]:
@@ -39,11 +37,12 @@ def anchors(path: Path) -> set[str]:
 
 class Quickstart(unittest.TestCase):
     def test_the_steps_declare_link_and_verify(self) -> None:
-        steps = re.search(r"^```bash\n(.*?)^```", quickstart(), re.M | re.S).group(1)
+        steps = adopter_test.steps(README.read_text(encoding="utf-8"))
         commands = [line for line in steps.splitlines() if line and not line.startswith("#")]
         sync = "python3 ~/harmonic-forge/sync_rules.py"
         self.assertEqual(commands, [
             CLONE, "cd /path/to/your-project", f"{sync} --project .", *SETTINGS,
+            'export PATH="$HOME/.local/bin:$PATH"',
             "python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX",
             "python3 ~/harmonic-forge/tools/onboard/doctor.py",
             NAMES,
@@ -67,12 +66,21 @@ class Quickstart(unittest.TestCase):
             if not path.name.startswith("test_"):
                 minimums.update(re.findall(r"^MIN_(\w+) = \((\d+, \d+)\)", path.read_text(encoding="utf-8"), re.M))
         self.assertEqual(set(minimums), {"PYTHON", "BASH", "GIT"})
-        for name, row in (("PYTHON", "`python3`, first on `PATH`"), ("GIT", "`git`")):
+        for name, row in (("PYTHON", "`python3`, first on `PATH`"), ("GIT", "`git`"),
+                          ("BASH", "`bash`, first on `PATH`")):
             self.assertIn(f"| {row} | {minimums[name].replace(', ', '.')} or later |", text)
-        # The launchers' `mapfile -d` needs bash 4.4; harmonic-forge#1534 corrects MIN_BASH.
+        # The launchers' `mapfile -d` is what needs bash 4.4.
+        self.assertEqual(minimums["BASH"], "4, 4")
         self.assertIn("mapfile -d", (ROOT / "tools/lane/_lane_forge_root.sh").read_text(encoding="utf-8"))
-        self.assertIn("| `bash`, first on `PATH` | 4.4 or later |", text)
         self.assertIn(f"Claude Code {floors['claude']} or later, Codex {floors['codex']} or later", text)
+
+    def test_every_page_names_the_platforms_the_test_covers(self) -> None:
+        for page in (README, ROOT / "harmonic-forge.md"):
+            with self.subTest(page.name):
+                text = page.read_text(encoding="utf-8")
+                self.assertIn("Linux, macOS and WSL2.", text)
+                self.assertNotIn("macOS and Linux", text)
+        self.assertIn("brew install bash coreutils", quickstart())
 
     def test_every_tool_has_a_row(self) -> None:
         rows = re.findall(r"^\| (.+?) \| .+? \| .+? \|$", quickstart(), re.M)[1:]
