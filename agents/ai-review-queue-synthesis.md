@@ -85,7 +85,9 @@ briefs.
   post or talk. Treat as corroboration (which raises confidence) — never as
   independent evidence (which would double-count it).
 - **Cross-batch overlap**: a brief covering something a prior synthesis already
-  decided. The prior verdict stands. Say so and move on; do not re-litigate.
+  decided. The prior verdict stands. Say so and move on; do not re-litigate. An
+  item still "awaiting vetting" there was not decided: carry its check onto this
+  run's vetting list.
 
 Report the arithmetic explicitly in the header: N files → M unique videos → K
 distinct sources → J genuinely new. When you infer identity rather than verify it
@@ -128,17 +130,18 @@ Some claims cannot be checked from the repos, or need a permission you do not
 have: a tool's behavior on the operator's machine, a third-party repo's file
 contents, a market fact, a backlog search that is refused without the operator's
 `SCAN` line. First check everything that needs no permission, with live search
-(dated), and read the full public file or page, never only a summary of it. For
-what is left, the item decides:
+(dated), and read the full public file or page, never only a summary of it.
 
-- **An item with a potential benefit** (Adopt, Trial, a §6 amendment or new
-  issue, or a Watch item with a named trigger): put the check on the **vetting
-  list** (step 9), and write the item as "awaiting vetting", never as
-  "unverified".
-- **A rejected item, a Watch item with no named trigger, or a figure from a
-  vendor or creator:** mark it unverified in the document. The first bullet wins
-  when a useful item's verdict depends on the figure; when it does not, attribute
-  the figure to its source and leave the word out.
+For each claim that is left, ask one question, whatever the item's verdict:
+**could the answer change a verdict or a §6 item?**
+
+- **Yes:** put the check on the **vetting list** (step 9). Until it clears, give
+  the item only the verdict its checked evidence supports, mark it "awaiting
+  vetting", and keep out of §6 whatever rests on the claim. A reject that would
+  become useful if the claim held is a yes.
+- **No:** on an item you recommend, or watch for a named trigger, leave the claim
+  out. Anywhere else it may stay if you name its source, mark it unverified and
+  put it on the closing list.
 
 Never launder an unverified claim into a recommendation.
 
@@ -231,12 +234,17 @@ step 8's folder sort is a prediction pending reconciliation once filing
 completes (§6 above).
 
 Then the **vetting list**, one entry per check: the item, the question, what
-blocks it, and exactly what would clear it. That is the literal `SCAN` line, a
-small trial with its plan and run count, or one question for the operator. Each
-entry must make sense on its own, because the calling session cannot resume you.
-With nothing to vet, say "Nothing to vet." You never ask the operator yourself:
-the calling session gets the answers, and the document is final only after they
-are written into it.
+blocks it, exactly what would clear it (the literal `SCAN` line, a small trial
+with its plan and run count, or one question for the operator), and what the item
+becomes if it clears: its verdict and its §6 row. Each entry must make sense on
+its own, because the calling session cannot resume you. With nothing to vet, say
+"Nothing to vet." You never ask the operator yourself. End a list that has
+entries with this note, word for word:
+
+> This document is not final. Ask the operator for each check above. If one
+> clears, update the item everywhere it appears (§1, §4 to §7 and the totals). If
+> it fails or is declined, keep the verdict and replace "awaiting vetting" with
+> the result, or with "the operator declined this check".
 
 Nothing else — the document carries the reasoning.
 
@@ -274,9 +282,10 @@ scale), and concrete **Actions**. An item already adopted in a prior batch gets
 "0 pts new" and a pointer, not a fresh writeup.
 
 **§5 — Explicit rejects.** Table: item, source, reason. This exists so a rejected
-item does not resurface next batch. Low-quality briefs — unverifiable claims, no
-demo, a single unnamed source, presenter-proprietary tooling with no independent
-evaluation — are legitimate rejects; say so plainly.
+item does not resurface next batch. Low-quality briefs — claims that no search,
+trial or operator answer could settle, no demo, a single unnamed source,
+presenter-proprietary tooling with no independent evaluation — are legitimate
+rejects; say so plainly.
 
 **§6 — GitHub filing plan.** The section that makes this document actionable.
 Two tables, both read-only proposals.
@@ -313,11 +322,9 @@ an honest total: net new issues, net new points.
 **§8 — Appendix.** Corpus index: every brief, one line, verdict, section pointer.
 
 **Closing disclosure.** Cite the actual planning-rules file you read and its
-verified state, the date all repo claims were verified, and two explicit lists.
-The first is every claim marked unverified: rejected items, Watch items with no
-named trigger, and vendor or creator figures only. The second is every check on a
-useful item that is still "awaiting vetting". The calling session replaces each
-one with its result, or with "the operator declined this check".
+verified state, the date all repo claims were verified, and two explicit lists:
+every claim marked unverified, and the vetting list (every item still "awaiting
+vetting"), copied in full from step 9.
 
 ## Voice and standard
 
