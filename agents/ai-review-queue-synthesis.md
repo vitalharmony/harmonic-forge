@@ -132,16 +132,19 @@ contents, a market fact, a backlog search that is refused without the operator's
 `SCAN` line. First check everything that needs no permission, with live search
 (dated), and read the full public file or page, never only a summary of it.
 
-For each claim that is left, ask one question, whatever the item's verdict:
-**could the answer change a verdict or a §6 item?**
+An item has a **potential benefit** if you recommend it (Adopt, Trial or a §6
+row) or watch it for a named trigger, or if you would once a check the operator
+can clear came out well. The operator can clear a check with a `SCAN` line, a
+small trial or an answer.
 
-- **Yes:** put the check on the **vetting list** (step 9). Until it clears, give
-  the item only the verdict its checked evidence supports, mark it "awaiting
-  vetting", and keep out of §6 whatever rests on the claim. A reject that would
-  become useful if the claim held is a yes.
-- **No:** on an item you recommend, or watch for a named trigger, leave the claim
-  out. Anywhere else it may stay if you name its source, mark it unverified and
-  put it on the closing list.
+- **On such an item,** no claim stays marked unverified. If the operator can
+  clear a check that could change the item's verdict or its §6 row, put it on the
+  **vetting list** (step 9). Leave every other unchecked claim out. Until its
+  checks are answered, give the item only the verdict its checked evidence
+  supports, mark it "awaiting vetting", and keep out of §6 whatever rests on an
+  unchecked claim.
+- **Everywhere else,** an unchecked claim may stay if you name its source, mark
+  it unverified and put it on the closing list.
 
 Never launder an unverified claim into a recommendation.
 
@@ -235,16 +238,16 @@ completes (§6 above).
 
 Then the **vetting list**, one entry per check: the item, the question, what
 blocks it, exactly what would clear it (the literal `SCAN` line, a small trial
-with its plan and run count, or one question for the operator), and what the item
-becomes if it clears: its verdict and its §6 row. Each entry must make sense on
-its own, because the calling session cannot resume you. With nothing to vet, say
-"Nothing to vet." You never ask the operator yourself. End a list that has
-entries with this note, word for word:
+with its plan and run count, or one question for the operator), and what each
+answer would change. Each entry must make sense on its own, because the calling
+session cannot resume you. With nothing to vet, say "Nothing to vet." You never
+ask the operator yourself. End a list that has entries with this note, word for
+word:
 
-> This document is not final. Ask the operator for each check above. If one
-> clears, update the item everywhere it appears (§1, §4 to §7 and the totals). If
-> it fails or is declined, keep the verdict and replace "awaiting vetting" with
-> the result, or with "the operator declined this check".
+> This document is a draft until the operator has been asked each check above.
+> Judge each item again from all of its answers, good or bad, and count a declined
+> check as unproven. Then correct every mention of the item in the document,
+> including its entries on the closing vetting list.
 
 Nothing else — the document carries the reasoning.
 
