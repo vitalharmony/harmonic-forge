@@ -121,15 +121,14 @@ STATUS_OPTION_NAME = "Todo"
 
 
 def _run(cmd: list[str], check: bool = True,
-         env: dict[str, str] | None = None, **limit: float) -> subprocess.CompletedProcess:
-    """`limit` is `timeout`, or nothing for a call that may take as long as it needs."""
+         env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     if env is None:
-        return subprocess.run(cmd, capture_output=True, text=True, check=check, **limit)
-    return subprocess.run(cmd, capture_output=True, text=True, check=check, env=env, **limit)
+        return subprocess.run(cmd, capture_output=True, text=True, check=check)
+    return subprocess.run(cmd, capture_output=True, text=True, check=check, env=env)
 
 
 def _run_board(cmd: list[str], check: bool = True,
-               owner: str | None = None, **limit: float) -> subprocess.CompletedProcess:
+               owner: str | None = None) -> subprocess.CompletedProcess:
     """A Projects-board call: in a lane it carries the projects slot's token
     (harmonic-forge#1396, projects_token.projects_env), chosen here by the
     caller's own code and never from the command's text."""
@@ -145,7 +144,7 @@ def _run_board(cmd: list[str], check: bool = True,
         if check:
             raise subprocess.CalledProcessError(1, cmd, "", str(exc)) from exc
         return result
-    return _run(cmd, check=check, env=env, **limit)
+    return _run(cmd, check=check, env=env)
 
 
 #: harmonic-forge#1032 (R-0397). Words too common in issue titles to identify
@@ -907,9 +906,9 @@ def resolve_board_for_repo(repo: str) -> tuple[str, str]:
         ) from None
 
 
-def rest_runner(cmd: list[str], owner: str, **limit: float) -> subprocess.CompletedProcess:
+def rest_runner(cmd: list[str], owner: str) -> subprocess.CompletedProcess:
     """`_run_board` in the shape `board_rest` calls (harmonic-forge#2055)."""
-    return _run_board(cmd, check=False, owner=owner, **limit)
+    return _run_board(cmd, check=False, owner=owner)
 
 
 def _rest_fields(owner: str, number: str, names: Iterable[str]) -> list[dict] | None:

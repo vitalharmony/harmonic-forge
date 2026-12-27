@@ -118,7 +118,6 @@ python3 ~/harmonic-forge/tools/gh/gh_read.py comments   --repo OWNER/REPO 123
 python3 ~/harmonic-forge/tools/gh/gh_read.py threads    --repo OWNER/REPO 123 124 125
 python3 ~/harmonic-forge/tools/gh/gh_read.py milestones --repo OWNER/REPO
 python3 ~/harmonic-forge/tools/gh/gh_read.py pull       --repo OWNER/REPO 130
-python3 ~/harmonic-forge/tools/gh/gh_read.py board      --repo OWNER/REPO 123 --field Status
 ```
 
 It names every issue, never searches, and exits 1 with no JSON when both sides failed. The

@@ -6,7 +6,6 @@
     gh_read.py threads    --repo O/R N [N...] state, update time and comment ids of up to 100
     gh_read.py milestones --repo O/R
     gh_read.py pull       --repo O/R N
-    gh_read.py board      --repo O/R N [N...] [--field NAME]...   board items, by default Status
 
 REST and GraphQL each have their own hourly budget, shared by every session on the
 account. A read goes to the side with the larger share left (`gh_budget`), and the
@@ -25,7 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
+import re
 import sys
 from pathlib import Path
 
@@ -40,7 +39,6 @@ import gh_read_graphql as graphql  # noqa: E402
 from gh_read_graphql import MAX_PAGES, PAGE_SIZE, NotFound, ReadFailed, Refused  # noqa: E402
 
 MAX_THREADS = 100
-BOARD_TIMEOUT_SECONDS = 60
 SIDES = ("core", "graphql")
 _SIDE_NAMES = {"core": "REST", "graphql": "GraphQL"}
 
@@ -121,7 +119,11 @@ def _milestone(entry: dict | None) -> dict | None:
 
 
 def _rest_issue(account: str, repo: str, number: int) -> dict:
+    """REST follows an issue that moved to another repo and gives that one. This side then has
+    no answer, and GraphQL says what is there under the number that was asked for."""
     raw = _rest(account, f"repos/{repo}/issues/{int(number)}")
+    if not re.fullmatch(rf"https://github\.com/{re.escape(repo)}/(issues|pull)/{int(number)}", raw["html_url"], re.I):
+        raise Refused(f"{repo}#{number}: REST answered with {raw['html_url']}")
     return {"number": raw["number"], "title": raw["title"], "state": raw["state"],
             "state_reason": raw["state_reason"], "body": raw["body"] or "", "user": _user(raw["user"]),
             "labels": graphql.labels(raw["labels"]),
@@ -131,12 +133,15 @@ def _rest_issue(account: str, repo: str, number: int) -> dict:
 
 
 def _rest_comments(account: str, repo: str, number: int) -> list[dict]:
-    """The whole thread. The count of a long one must be the issue's own."""
+    """The whole thread, and of this repo's issue (see `_rest_issue`). The count of a long one must
+    be the issue's own. An empty list names no repo, so the issue is read for it too."""
     found = _rest_list(account, f"repos/{repo}/issues/{int(number)}/comments?")
     out = {raw["id"]: {"id": raw["id"], "user": _user(raw["user"]), "created_at": raw["created_at"],
                        "updated_at": raw["updated_at"], "body": raw["body"] or "", "html_url": raw["html_url"]}
            for raw in found}
-    if len(found) >= PAGE_SIZE:
+    if any(not c["html_url"].lower().startswith(f"https://github.com/{repo}/".lower()) for c in out.values()):
+        raise Refused(f"{repo}#{number}: REST answered with the thread of another repo")
+    if not found or len(found) >= PAGE_SIZE:
         total = _rest_issue(account, repo, number)["comments"]
         if len(out) != total:
             raise Refused(f"{len(out)} of {total} comments of {repo}#{number}")
@@ -196,51 +201,6 @@ def _milestones(repo: str) -> tuple[str, object]:
     return side, sorted(found, key=lambda entry: entry["number"])
 
 
-def _board_run(cmd: list[str], owner: str) -> subprocess.CompletedProcess:
-    """One board call with the board's token. A call that hangs raises, so the other side is tried."""
-    import gh_issue  # noqa: PLC0415 -- the board runner, which picks the projects token
-    return gh_issue.rest_runner(cmd, owner, timeout=BOARD_TIMEOUT_SECONDS)
-
-
-def _board(repo: str, numbers: list[int], fields: list[str]) -> tuple[str, object]:
-    """Only GraphQL can say that an issue is not on the board, so the REST side gives no
-    answer when an issue is missing from its list."""
-    if not 0 < len(numbers) <= MAX_THREADS or not fields:
-        raise ValueError(f"name 1 to {MAX_THREADS} issues and at least one field")
-    import board_rest  # noqa: PLC0415
-    import gh_issue  # noqa: PLC0415 -- which board is the repo's
-    account = _account(repo)
-    owner, board = gh_issue.resolve_board_for_repo(repo)
-    if owner.lower() != repo.split("/", 1)[0].lower():
-        # `issue.projectItems` does not show another owner's board (harmonic-forge#820)
-        raise ReadFailed(f"{repo}: its board belongs to {owner}")
-
-    def rest() -> dict:
-        if not board_rest.applies(owner):
-            raise Refused(f"the board token does not serve {owner}")
-        wanted = [f for f in board_rest.fields(_board_run, owner, board, fields) if f["name"] in fields]
-        found = board_rest.find_items(_board_run, owner, board, repo, numbers)
-        if set(found) != set(numbers):
-            raise Refused("an issue is not in the list of open board items")
-        out = {}
-        for number in numbers:
-            values = board_rest.values(_board_run, found[number], wanted)
-            out[number] = {"item_id": found[number].node_id, "fields": {name: values[name] for name in fields}}
-        return out
-
-    def other() -> dict:
-        query = graphql.board_query(repo, numbers, fields, owner, board)
-        result = _board_run(["gh", "api", "graphql", "-f", f"query={query}"], owner)
-        graphql.note_refusal(account, result.returncode, f"{result.stdout}\n{result.stderr}")
-        if not result.stdout.strip():
-            raise Refused(f"exit {result.returncode}: {result.stderr.strip()[:300]}")
-        node = graphql.payload_data(account, json.loads(result.stdout))["repository"]
-        return graphql.board_items(node, owner, board, numbers, fields,
-                                   lambda name, value: board_rest._value_text("board items", name, value))
-
-    return _routed(account, {"core": rest, "graphql": other})
-
-
 def issue(repo: str, number: int) -> dict:
     return _both(repo, _rest_issue, graphql.issue, number)[1]
 
@@ -261,29 +221,22 @@ def pull(repo: str, number: int) -> dict:
     return _both(repo, _rest_pull, graphql.pull, number)[1]
 
 
-def board_items(repo: str, numbers: list[int], fields: list[str]) -> dict[int, dict | None]:
-    return _board(repo, numbers, fields)[1]
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     sub = parser.add_subparsers(dest="read", required=True)
-    for name in ("issue", "comments", "pull", "threads", "board", "milestones"):
+    for name in ("issue", "comments", "pull", "threads", "milestones"):
         command = sub.add_parser(name)
         command.add_argument("--repo", required=True)
-        if name in ("threads", "board"):
+        if name == "threads":
             command.add_argument("numbers", type=int, nargs="+")
         elif name != "milestones":
             command.add_argument("number", type=int)
-        if name == "board":
-            command.add_argument("--field", action="append", dest="fields")
     args = parser.parse_args(argv)
     calls = {"issue": lambda: _both(args.repo, _rest_issue, graphql.issue, args.number),
              "comments": lambda: _both(args.repo, _rest_comments, graphql.comments, args.number),
              "pull": lambda: _both(args.repo, _rest_pull, graphql.pull, args.number),
              "threads": lambda: _threads(args.repo, args.numbers),
-             "milestones": lambda: _milestones(args.repo),
-             "board": lambda: _board(args.repo, args.numbers, args.fields or ["Status"])}
+             "milestones": lambda: _milestones(args.repo)}
     try:
         side, value = calls[args.read]()
     except Exception as exc:  # noqa: BLE001 -- no answer: say so, and print no JSON

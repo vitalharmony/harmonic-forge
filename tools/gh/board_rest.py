@@ -144,22 +144,14 @@ def _item(owner: str, number: str, call: str, entry) -> Item:
 def find_item(run: Runner, owner: str, number: str, repo: str, issue: int) -> Item | None:
     """The open issue's board item, or None when this list does not hold it.
     None is not "not on the board": a closed issue is left out of the list."""
-    return find_items(run, owner, number, repo, [issue]).get(int(issue))
-
-
-def find_items(run: Runner, owner: str, number: str, repo: str, issues: Iterable[int]) -> dict[int, Item]:
-    """`find_item` for several named issues with one read of the list. An issue
-    that the list does not hold is left out."""
-    urls = {f"https://github.com/{repo}/issues/{int(issue)}".lower(): int(issue) for issue in issues}
-    call = f"board item of {repo}#{', #'.join(str(issue) for issue in urls.values())}"
+    call = f"board item of {repo}#{issue}"
+    url = f"https://github.com/{repo}/issues/{int(issue)}".lower()
     query = quote(f"repo:{repo} is:open", safe="")
-    found: dict[int, Item] = {}
     for entry in _pages(run, owner, call, f"{_board(owner, number)}/items?per_page=100&q={query}"):
         content = entry.get("content")
-        issue = urls.get(str(content.get("html_url")).lower()) if isinstance(content, dict) else None
-        if issue is not None and issue not in found:
-            found[issue] = _item(owner, number, call, entry)
-    return found
+        if isinstance(content, dict) and str(content.get("html_url")).lower() == url:
+            return _item(owner, number, call, entry)
+    return None
 
 
 def values(run: Runner, item: Item, wanted: Iterable[dict]) -> dict[str, str | None]:

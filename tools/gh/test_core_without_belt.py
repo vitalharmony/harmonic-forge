@@ -209,7 +209,8 @@ def _issue_get(status: int):
     import _etag_cache
     body = json.dumps({"number": 7, "title": "t", "state": "open", "state_reason": None, "body": "b",
                        "user": {"login": "u"}, "labels": [{"name": "tooling-exception"}], "milestone": None,
-                       "comments": 0, "created_at": "t", "updated_at": "t", "closed_at": None, "html_url": "h"})
+                       "comments": 0, "created_at": "t", "updated_at": "t", "closed_at": None,
+                       "html_url": "https://github.com/o/r/issues/7"})
 
     def get(account, path, counter=None):
         if account == "acct" and path == "repos/o/r/issues/7":
