@@ -19,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _etag_cache  # noqa: E402
 import belt_mechanics  # noqa: E402
+import gh_budget  # noqa: E402
 import gh_copy  # noqa: E402
 import gh_read  # noqa: E402
 import watch_lane_posts as W  # noqa: E402
@@ -33,8 +34,12 @@ class BeltCase(Case):
     def setUp(self):
         super().setUp()
         self.moved: dict = {}  # number -> where that issue is now
+        self.skew = 0.0  # seconds added to both clocks
+        self.hang = 0.0  # seconds that a GraphQL call takes to give no answer
         self.err = io.StringIO()
         for patcher in (mock.patch.object(sys, "stderr", self.err),
+                        mock.patch.object(time, "time", lambda real=time.time: real() + self.skew),
+                        mock.patch.object(time, "monotonic", lambda real=time.monotonic: real() + self.skew),
                         mock.patch.object(W, "_COUNTER", belt_mechanics.CallCounter())):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -47,6 +52,7 @@ class BeltCase(Case):
     def rest(self, account, path, counter=None):
         found = re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)(.*)", path)
         repo, number = found[1], int(found[2])
+        repo = REPO if repo.lower() == REPO.lower() else repo  # GitHub ignores case
         if repo == REPO and number in self.moved:
             repo, number = self.moved[number]
         if repo == REPO:
@@ -57,6 +63,10 @@ class BeltCase(Case):
         return _etag_cache.Response(200, body, False)
 
     def query(self, account, argv, **kwargs):
+        if self.hang:
+            self.note("query hangs")
+            self.skew += self.hang
+            return _etag_cache.RawResponse(None, None, "", "TimeoutExpired", -1)
         if re.search(r"\bt\d+: issueOrPullRequest", argv[3]):
             return super().query(account, argv, **kwargs)
         self.note("query one")  # the other side of a whole read; REST answers those here
@@ -151,6 +161,7 @@ class AnswerTests(BeltCase):
         """`max_age` is how long the check has run, so an answer from inside it is new enough."""
         self.add(5)
         W._reset_tick_reads()
+        W._TICK_BEGAN -= 1  # the check has run for a second
         self.another_lane_reads(5)
         self.reads()
         self.assertEqual(W._issue_meta(REPO, 5), ("open", {"a"}, "0.5"))
@@ -164,7 +175,7 @@ class AnswerTests(BeltCase):
         self.ids(5)
         self.assertEqual(W._COUNTER.from_copy, 0)
 
-    def test_a_stale_answer_holds_the_thread_and_is_not_asked_again(self):
+    def test_a_thread_that_neither_the_copy_nor_rest_can_give_is_held_and_not_asked_again(self):
         self.hold(5)
         self.rest_down = True
         self.query_answer = _etag_cache.RawResponse(502, "HTTP/2.0", "", "", 1)
@@ -175,6 +186,131 @@ class AnswerTests(BeltCase):
         self.assertTrue(W._issue_is_open(REPO, 5))
         self.assertEqual(self.reads(), [])
         self.assertIn("holding this tick", self.err.getvalue())
+
+
+class FaultTests(BeltCase):
+    """The copy saves calls. When it cannot answer, the thread is read over REST in the same check."""
+
+    def slow_copy(self, seconds):
+        """Every answer from the copy takes this long. Returns the numbers that were asked for."""
+        asked, real = [], gh_copy.thread
+
+        def slow(repo, number, max_age):
+            asked.append(number)
+            self.skew += seconds
+            return real(repo, number, max_age)
+        patcher = mock.patch.object(gh_copy, "thread", slow)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return asked
+
+    def test_a_graphql_side_that_hangs_costs_one_wait_and_every_thread_is_read(self):
+        numbers = list(range(5, 15))
+        self.hold(*numbers)
+        self.reads()
+        self.hang = 60.0
+
+        def order(account):
+            return ("core", "graphql") if gh_budget.unavailable(account, "graphql") else ("graphql", "core")
+        with mock.patch.object(gh_read, "order", order):
+            for want in (1, 0):  # the next check knows, and does not wait at all
+                began = self.skew
+                W._reset_tick_reads()
+                self.assertEqual([self.ids(n) for n in numbers], [[n * 1000] for n in numbers])
+                self.assertEqual(self.reads().count("query hangs"), want)
+                self.assertEqual(self.skew - began, 60.0 * want)
+
+    def test_slow_reads_that_succeed_use_up_the_time_for_the_copy(self):
+        for number in (5, 6, 7):
+            self.add(number)
+        asked = self.slow_copy(0.6 * gh_copy.WAIT_SECONDS)
+        for _ in range(2):  # the next check asks the copy again
+            asked.clear()
+            W._reset_tick_reads()
+            self.assertEqual([self.ids(n) for n in (5, 6, 7)], [[5000], [6000], [7000]])
+            self.assertEqual(asked, [5, 6])
+
+    def test_when_rest_refuses_the_copy_is_asked_though_its_time_is_used_up(self):
+        for number in (5, 6, 7):
+            self.add(number)
+        self.slow_copy(gh_copy.WAIT_SECONDS)
+        refused = _etag_cache.Response(403, None, False)
+
+        def graphql(repo, number):  # what the shared reader gives when only GraphQL answers
+            return json.loads(json.dumps(self.issues[number]))
+        with mock.patch.object(_etag_cache, "conditional_get", return_value=refused), \
+                mock.patch.object(gh_read, "issue", lambda *a: graphql(*a)["issue"]), \
+                mock.patch.object(gh_read, "comments", lambda *a: graphql(*a)["comments"]):
+            W._reset_tick_reads()
+            self.assertEqual([self.ids(n) for n in (5, 6, 7)], [[5000], [6000], [7000]])
+            self.assertNotIn("holding this tick", self.err.getvalue())
+            gh_budget.mark_unavailable("vitalharmony", "graphql", 600)
+            W._reset_tick_reads()
+            self.assertEqual([self.ids(n) is None for n in (5, 6, 7)], [False, True, True])
+
+    def test_one_quick_failure_does_not_end_the_use_of_the_copy(self):
+        for number in (5, 6):
+            self.add(number)
+        asked, real = [], gh_copy.thread
+
+        def first_fails(repo, number, max_age):
+            asked.append(number)
+            if number == 5:
+                raise gh_read.ReadFailed("HTTP 502")
+            return real(repo, number, max_age)
+        W._reset_tick_reads()
+        with mock.patch.object(gh_copy, "thread", first_fails):
+            self.assertEqual([self.ids(n) for n in (5, 6)], [[5000], [6000]])
+        self.assertEqual(asked, [5, 6])
+
+    def test_a_fault_of_this_machine_holds_no_thread(self):
+        lock = gh_copy.account_dir("vitalharmony") / "store.lock"
+        faults = {
+            "the lock file cannot be written": contextlib.nullcontext(),
+            "the disk is full": mock.patch.object(tempfile, "mkstemp", side_effect=OSError(28, "No space left")),
+            "the manifest is broken": mock.patch.object(gh_read, "_account", side_effect=ValueError("line 3"))}
+        for number, (name, fault) in enumerate(faults.items(), 5):
+            with self.subTest(name):
+                self.add(number)
+                if number == 5:
+                    lock.mkdir()  # `open` fails on it for every user, root too
+                W._reset_tick_reads()
+                with fault:
+                    self.assertEqual(self.ids(number), [number * 1000])
+                if number == 5:
+                    lock.rmdir()
+                self.assertIn(f"#{number}: not from the shared copy", self.err.getvalue())
+                self.assertNotIn("holding this tick", self.err.getvalue())
+
+    def test_a_clock_set_back_after_a_post_holds_no_thread(self):
+        self.add(5)
+        self.another_lane_reads(5)
+        gh_copy.posted(REPO, 5, json.dumps(self.comment(5, 5001)))
+        self.issues[5]["comments"].append(self.comment(5, 5001))
+        self.issues[5]["issue"]["comments"] = 2
+        self.skew -= 3600
+        for _ in range(2):
+            W._reset_tick_reads()
+            self.assertEqual(self.ids(5), [5000, 5001])
+
+    def test_an_answer_from_inside_the_check_does_not_go_stale_while_it_is_handed_over(self):
+        self.add(5)
+        W._reset_tick_reads()
+        self.another_lane_reads(5)
+        path = gh_copy.account_dir("vitalharmony") / gh_copy._name(REPO, 5)
+        record = json.loads(path.read_text())
+        record["asked_at"] -= 1000  # so that the ask is noted, which can wait for a lock
+        path.write_text(json.dumps(record))
+        W._TICK_BEGAN = record["confirmed_at"] - 0.05
+        self.reads()
+        real = gh_copy._writing
+
+        def slow(at):
+            self.skew += 0.5
+            return real(at)
+        with mock.patch.object(gh_copy, "_writing", slow):
+            self.assertEqual(self.ids(5), [5000])
+        self.assertEqual(self.reads(), [])
 
 
 class GoneTests(BeltCase):
@@ -214,16 +350,16 @@ class GoneTests(BeltCase):
             self.assertEqual(self.ids(5), [77])
         self.assertNotIn("retiring", self.err.getvalue())
 
-    def test_the_same_address_in_another_spelling_is_no_move(self):
+    def test_an_address_in_another_spelling_is_read_like_any_other(self):
         """GitHub ignores case, and gives a pull request's address with `pull`."""
-        W._reset_tick_reads()
         for kind in ("issues", "pull"):
-            body = json.dumps({"html_url": f"https://github.com/VitalHarmony/Harmonic-Forge/{kind}/5"})
-            with mock.patch.object(gh_read, "thread", side_effect=gh_read.NotFound("x")) as thread, \
-                    mock.patch.object(_etag_cache, "conditional_get",
-                                      return_value=_etag_cache.Response(200, body, False)):
-                self.assertEqual(W._after_not_found(REPO, 5), W._Read())
-                thread.assert_not_called()
+            with self.subTest(kind):
+                self.add(5)
+                thread = self.issues[5]
+                for item in (thread["issue"], *thread["comments"]):
+                    item["html_url"] = item["html_url"].replace(f"{REPO}/issues", f"VitalHarmony/Harmonic-Forge/{kind}")
+                read = W._read_live(REPO, 5)
+                self.assertEqual((read.state, [c["id"] for c in read.comments]), ("open", [5000]))
 
 
 class LockTests(BeltCase):
@@ -242,12 +378,10 @@ class LockTests(BeltCase):
                 mock.patch.object(gh_copy, "WAIT_SECONDS", 0.2), \
                 mock.patch.object(gh_copy, "_refreshing", counted):
             fcntl.flock(lock, fcntl.LOCK_EX)
-            self.assertIsNone(self.ids(5))
-            self.assertEqual((self.ids(6), self.ids(7)), ([6000], [7000]))  # live
-            self.assertIsNone(self.ids(5))
+            self.assertEqual([self.ids(n) for n in (5, 6, 7)], [[5000], [6000], [7000]])  # over REST
             self.assertEqual(len(waits), 1)
             W._reset_tick_reads()  # the next check asks the copy again
-            self.assertIsNone(self.ids(5))
+            self.assertEqual(self.ids(5), [5000])
             self.assertEqual(len(waits), 2)
 
 

@@ -247,6 +247,7 @@ from manifest_identity import workspaces as manifest_workspaces  # noqa: E402
 
 import belt_batch_view  # noqa: E402
 import _etag_cache  # noqa: E402  (harmonic-forge#1393: conditional reads, and the call counter)
+import gh_budget  # noqa: E402
 import gh_copy  # noqa: E402
 import gh_read  # noqa: E402  (harmonic-forge#2168: every thread, from the lanes' shared copy)
 import release_milestone  # noqa: E402  (harmonic-forge#1382 C1: the one current-release definition)
@@ -450,8 +451,9 @@ class _Read(NamedTuple):
 _TICK_THREADS: dict[tuple[str, int], _Read] = {}
 #: When this tick's reads began: an answer from the shared copy must be newer.
 _TICK_BEGAN = 0.0
-#: Set once the copy's lock could not be had this tick. The rest of the tick reads live.
-_TICK_COPY_BUSY = False
+#: Seconds this tick has spent asking the shared copy. Past `gh_copy.WAIT_SECONDS`, the rest
+#: of the tick asks REST first, so a slow copy or a slow GraphQL is not waited for per thread.
+_TICK_COPY_SECONDS = 0.0
 #: harmonic-forge#1831: consecutive ticks each issue's thread could not be read, and the
 #: issues whose current hold episode already printed its stdout line. A read of the
 #: issue's thread ends the episode (pops both). Deliberately NOT cleared by
@@ -471,17 +473,17 @@ _TICK_READS_ON = False
 
 
 def _reset_tick_reads() -> None:
-    global _TICK_READS_ON, _TICK_BEGAN, _TICK_COPY_BUSY
+    global _TICK_READS_ON, _TICK_BEGAN, _TICK_COPY_SECONDS
     _TICK_THREADS.clear()
     _TICK_RELEASE.clear()
     _TICK_BEGAN = time.time()
-    _TICK_COPY_BUSY = False
+    _TICK_COPY_SECONDS = 0.0
     _TICK_READS_ON = True
 
 
 def _end_tick_reads() -> None:
-    global _TICK_READS_ON
-    _TICK_READS_ON = False
+    global _TICK_READS_ON, _TICK_COPY_SECONDS
+    _TICK_READS_ON, _TICK_COPY_SECONDS = False, 0.0
     _TICK_THREADS.clear()
     _TICK_RELEASE.clear()
 
@@ -1403,59 +1405,56 @@ def _read_thread(repo: str, issue: int) -> _Read:
     key = (repo, issue)
     if _TICK_READS_ON and key in _TICK_THREADS:
         return _TICK_THREADS[key]
-    calls, read = _COUNTER.http_requests, _Read()
-    try:
-        read = _as_read(_ask_thread(repo, issue))
-        if _COUNTER.http_requests == calls:
-            _COUNTER.from_copy += 1
-    except gh_read.NotFound:
-        read = _after_not_found(repo, issue)
-    except Exception as exc:  # noqa: BLE001 — reported, not swallowed
-        print(f"[watch_lane_posts] {repo}#{issue}: thread read failed; holding this tick: {exc}",
-              file=sys.stderr)
+    late = _TICK_COPY_SECONDS >= gh_copy.WAIT_SECONDS  # the copy's time is used up: REST goes first
+    read = None if late else _from_copy(repo, issue)
+    if read is None:
+        read = _read_live(repo, issue)
+        if late and read.state is None and not gh_budget.unavailable(_account_of(repo), "graphql"):
+            read = _from_copy(repo, issue) or read
+    if read.state is None:
+        print(f"[watch_lane_posts] {repo}#{issue}: holding this tick", file=sys.stderr)
     if _TICK_READS_ON:
         _TICK_THREADS[key] = read
     return read
 
 
-def _as_read(answer: "gh_copy.Answer") -> _Read:
-    issue = answer.issue
+def _as_read(issue: dict, comments: list[dict]) -> _Read:
     milestone = issue["milestone"]
     return _Read(issue["state"], {label["name"] for label in issue["labels"]},
-                 milestone["title"] if milestone else None, answer.comments)
+                 milestone["title"] if milestone else None, comments)
 
 
-def _ask_thread(repo: str, issue: int) -> "gh_copy.Answer":
-    """The thread as of this tick, or an exception. A stale answer is a failed read, never "no
-    work" (harmonic-forge#579). An answer that is stale because the issue is gone carries both
-    marks, so "not found" is tested first. Outside a tick the read is live."""
-    global _TICK_COPY_BUSY
-    if not _TICK_READS_ON or _TICK_COPY_BUSY:
-        return gh_read.thread(repo, issue)
-    asked = time.monotonic()
+def _from_copy(repo: str, issue: int) -> _Read | None:
+    """The thread as of this tick from the lanes' shared copy, or None when the copy cannot
+    give it for any reason: not found, stale, or a fault of its own. None is never "no work"
+    (harmonic-forge#579): the caller reads REST, or holds the thread."""
+    global _TICK_COPY_SECONDS
+    asked, calls = time.monotonic(), _COUNTER.http_requests
     try:
-        answer = gh_read.thread(repo, issue, max_age=time.time() - _TICK_BEGAN)
-        if answer.not_found:
-            raise gh_read.NotFound(f"{repo}#{issue}")
-        if answer.stale:
-            raise gh_read.ReadFailed("the shared copy could not be refreshed")
-        return answer
-    except gh_read.NotFound:
-        raise
-    except Exception:
-        # The copy waits this long for its lock. Another such wait per thread would add up.
-        _TICK_COPY_BUSY = time.monotonic() - asked >= gh_copy.WAIT_SECONDS
-        raise
+        answer = gh_read.thread(repo, issue, max_age=time.time() - _TICK_BEGAN if _TICK_READS_ON else None)
+        if not (answer.not_found or answer.stale):
+            read = _as_read(answer.issue, answer.comments)
+            _COUNTER.from_copy += _COUNTER.http_requests == calls
+            return read
+        why = "not found" if answer.not_found else "could not be refreshed"
+    except Exception as exc:  # noqa: BLE001 -- reported, and GitHub is asked next
+        why = str(exc)
+    finally:
+        if _TICK_READS_ON:
+            _TICK_COPY_SECONDS += time.monotonic() - asked
+    print(f"[watch_lane_posts] {repo}#{issue}: not from the shared copy: {why}",
+          file=sys.stderr)
+    return None
 
 
 #: The address of an issue or a pull request, as `gh_read` compares it.
 _ADDRESS = re.compile(r"https://github\.com/([^/]+/[^/]+)/(?:issues|pull)/(\d+)", re.I)
 
 
-def _after_not_found(repo: str, issue: int) -> _Read:
-    """The copy found no issue under this number, so REST is asked, live. A confirmed 404 or
-    410 is "missing". REST follows an issue that moved to another repo, and the belt keeps
-    offering it under the number it holds, with the thread from its new place."""
+def _read_live(repo: str, issue: int) -> _Read:
+    """The thread over REST, where an unchanged page is free, with this belt's own account map:
+    it needs neither the copy, GraphQL nor the manifest. A confirmed 404 or 410 is "missing".
+    REST follows an issue that moved, and the thread is then read at its new address."""
     account = _account_of(repo)
     try:
         resp = _etag_cache.conditional_get(account, f"repos/{repo}/issues/{issue}", _COUNTER)
@@ -1467,13 +1466,14 @@ def _after_not_found(repo: str, issue: int) -> _Read:
             print(f"[watch_lane_posts] {repo}#{issue} not found (repo readable as {account}): "
                   "retiring its candidate", file=sys.stderr)
             return _Read("missing")
-        found = _ADDRESS.fullmatch(json.loads(resp.body)["html_url"]) if resp.body else None
-        if found and (found[1].lower(), int(found[2])) != (repo.lower(), issue):
-            return _as_read(_ask_thread(found[1], int(found[2])))
-        why = f"not found in the shared copy, then HTTP {resp.status}"
-    except Exception as exc:  # noqa: BLE001 — reported, not swallowed
-        why = str(exc)
-    print(f"[watch_lane_posts] issue read failed for {repo}#{issue} as {account}: {why}", file=sys.stderr)
+        if not resp.body:
+            raise gh_read.ReadFailed(f"HTTP {resp.status}")
+        found = gh_read.rest_issue_fields(json.loads(resp.body))
+        at = _ADDRESS.fullmatch(found["html_url"])
+        return _as_read(found, gh_read._rest_comments(account, at[1], int(at[2])))
+    except Exception as exc:  # noqa: BLE001 -- reported, not swallowed
+        print(f"[watch_lane_posts] {repo}#{issue}: thread read failed over REST as {account}: {exc}",
+              file=sys.stderr)
     return _Read()
 
 

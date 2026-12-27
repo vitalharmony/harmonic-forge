@@ -160,6 +160,13 @@ class ReadTests(Case):
         self.assertFalse(found.stale)
         self.assertLess(found.age, 5)
 
+    def test_a_clock_set_back_during_the_call_makes_no_old_answer_new(self):
+        """harmonic-forge#2168: the caller asked at 1010 for nothing from before 1005."""
+        record = {"issue": {}, "confirmed_at": 1000}
+        with mock.patch.object(time, "time", return_value=1003):
+            self.assertFalse(C._fresh(record, 5, 1010))
+            self.assertTrue(C._fresh(record, 10, 1010))
+
     def test_an_answer_is_as_old_as_its_request(self):
         self.hold(5)
         self.during = lambda: time.sleep(0.3)

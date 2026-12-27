@@ -56,6 +56,8 @@ class HeldThreadTests(unittest.TestCase):
                 raise gh_read.ReadFailed("1 of 5 comments")
             return answer([comment(1)])
         with mock.patch.object(gh_read, "thread", side_effect=thread), \
+                mock.patch.object(watch_lane_posts._etag_cache, "conditional_get",
+                                  side_effect=RuntimeError("HTTP 502")), \
                 contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             watch_lane_posts._reset_tick_reads()
             got = [watch_lane_posts._fetch_all_comments(REPO, 1) for _ in range(2)]
@@ -86,7 +88,7 @@ class HeldThreadTests(unittest.TestCase):
         notes = [ln for ln in err.getvalue().splitlines() if "thread read failed" in ln]
         self.assertEqual(len(notes), 4, err.getvalue())
         self.assertIn(f"{REPO}#1", notes[0])
-        self.assertIn("1 of 5 comments", notes[0])
+        self.assertIn("HTTP 502", notes[0])
 
     def test_a_complete_read_ends_the_episode_so_the_next_one_prints_again(self):
         out, err = io.StringIO(), io.StringIO()

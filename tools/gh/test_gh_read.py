@@ -388,6 +388,16 @@ class HiddenLimit(Case):
             G.issue(ME, "example/rate-limit", 1)
         self.assertTrue(gh_budget.unavailable(ME, "graphql"))
 
+    def test_a_call_that_gets_no_answer_sends_the_next_reads_to_rest(self):
+        """harmonic-forge#2168: else every read waits for the same timeout again."""
+        self.left(1000, 4900)
+        self.serve(recorded("issue"))
+        self.graphql = [_etag_cache.RawResponse(None, None, "", "TimeoutExpired", -1)]
+        for want in (["graphql", "core"], ["core"]):
+            self.calls.clear()
+            self.assertEqual(R.issue(REPO, 2166)["number"], 2166)
+            self.assertEqual(self.calls, want)
+
     def test_an_ordinary_refusal_does_not_mark_graphql(self):
         self.left(1000, 4900)
         self.serve(recorded("issue"))

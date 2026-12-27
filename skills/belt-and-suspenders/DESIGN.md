@@ -567,8 +567,10 @@ posted. Two hours, a one-line thread, while the lane carried it forward as done.
   indistinguishable from a dead monitor.
 - **The belt reads threads through the shared copy** (`gh_read.thread`,
   harmonic-forge#2168), which picks REST or GraphQL by what is left of each
-  budget. One GraphQL query confirms up to 100 threads. Everything else on a
-  timer is REST-only (R-0019). The counter in `belt_mechanics` records both
+  budget. One GraphQL query confirms up to 100 threads. The copy only saves
+  calls: a thread that it cannot give, for any reason, is read over REST in the
+  same check, and is held for the next one only when that fails too. Everything
+  else on a timer is REST-only (R-0019). The counter in `belt_mechanics` records both
   budgets and the threads that cost no call, and `belt_report` shows them.
 - **Name the question a tool actually answers** before treating its result as
   dispositive. Every one of Lane 3's expensive misses was a correctly-functioning

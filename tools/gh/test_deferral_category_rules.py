@@ -329,10 +329,11 @@ class CarryForwardRuleTests(unittest.TestCase):
         thread = [c(100, DEFERRAL), c(101, "go")]
         reads = iter([gh_read.ReadFailed("502"), answer("closed", thread)])
         offers = Offers()
-        with patch.object(gh_read, "thread", side_effect=lambda repo, issue:
+        with patch.object(gh_read, "thread", side_effect=lambda repo, issue, max_age=None:
                           raised(next(reads)) if issue == N else raised(gh_read.ReadFailed("502"))), \
              patch("watch_lane_posts._issue_meta", REAL_ISSUE_META), \
              patch("watch_lane_posts._retire_imc"), \
+             patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502")), \
              patch.object(watch_lane_posts, "_TICK_READS_ON", False), \
              contextlib.redirect_stderr(io.StringIO()):
             queue, lines, ok = watch_lane_posts.queue_cycle(
@@ -369,12 +370,16 @@ class TerminalStateRuleTests(unittest.TestCase):
 
     def run_tick(self, cached, *reads):
         """One `queue_cycle` with N previously queued and offered. `reads` is what each
-        read of the thread gives. Returns how many were made and the tick's outcome."""
+        read of the thread gives, and REST agrees when it is asked after a failed one.
+        Returns how many were made and the tick's outcome."""
         self.assertTrue(deferral_store.record_deferral(REPO, N, "filing", operator_login=OP))
         offers = Offers([(REPO, N)])
-        gone = watch_lane_posts._etag_cache.Response(404, None, False)
+
+        def rest(*_):
+            gone = isinstance(reads[thread.call_count - 1], gh_read.NotFound)
+            return watch_lane_posts._etag_cache.Response(404 if gone else 502, None, False)
         with patch.object(gh_read, "thread", side_effect=reads) as thread, \
-             patch.object(watch_lane_posts._etag_cache, "conditional_get", return_value=gone), \
+             patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=rest), \
              patch("watch_lane_posts._confirmed_missing", return_value=True), \
              patch.object(watch_lane_posts, "_TICK_READS_ON", cached), \
              patch.dict(watch_lane_posts._TICK_THREADS, clear=True), \

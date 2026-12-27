@@ -140,11 +140,10 @@ def _missing(path: Path) -> None:
 
 
 def _fresh(record: dict, max_age: float, asked: float) -> bool:
-    """Confirmed within `max_age`, or since the caller asked, and not written over since."""
+    """Confirmed no more than `max_age` before the caller asked, and not written over since."""
     confirmed, now = record.get("confirmed_at", 0), time.time()
     return (record.get("issue") is not None and not record.get("not_found")
-            and record.get("stale_at", 0) < confirmed <= now
-            and (now - confirmed <= max_age or confirmed >= asked))
+            and record.get("stale_at", 0) < confirmed <= now and confirmed >= asked - max_age)
 
 
 # ------------------------------------------------------------------ the write side
@@ -264,7 +263,7 @@ def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, a
     query. Returns why the asked thread could not be read, or ""."""
     _leave(path)
     try:
-        if _load(path).get("issue") is not None:
+        if _load(path).get("issue") is not None and not gh_budget.unavailable(account, "graphql"):
             with contextlib.suppress(Exception):  # the thread itself is still read below
                 _ask_what_changed(account, _due(path, max_age, asked))
             if _fresh(_load(path), max_age, asked):
@@ -331,6 +330,8 @@ def _query(account: str, threads: list[tuple[str, int]]) -> dict[tuple[str, int]
         parts.append(f"r{index}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ {inner} }}")
     resp = _etag_cache.gh_as_raw(account, ["api", "graphql", "-f", f"query=query {{ {' '.join(parts)} }}"])
     if resp.status != 200:
+        if resp.status is None:  # no answer at all: the next reads go to REST first
+            gh_budget.mark_unavailable(account, "graphql", graphql.UNAVAILABLE_SECONDS)
         raise graphql.Refused(f"GraphQL: HTTP {resp.status}: {resp.stderr.strip()[:300]}")
     payload = json.loads(resp.body)
     errors = [e for e in payload.get("errors") or [] if e.get("type") != "NOT_FOUND"]

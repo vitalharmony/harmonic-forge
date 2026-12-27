@@ -73,7 +73,7 @@ def _repository(account: str, repo: str, fields: str) -> dict:
     query = f"query {{ repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ {fields} }} }}"
     resp = _etag_cache.gh_as_raw(account, ["api", "graphql", "-f", f"query={query}"])
     if resp.status != 200:
-        if resp.status in (403, 429) and _RATE_LIMIT.search(f"{resp.body}\n{resp.stderr}"):
+        if resp.status is None or resp.status in (403, 429) and _RATE_LIMIT.search(f"{resp.body}\n{resp.stderr}"):
             gh_budget.mark_unavailable(account, "graphql", UNAVAILABLE_SECONDS)
         raise Refused(f"GraphQL: HTTP {resp.status}: {resp.stderr.strip()[:300]}")
     return payload_data(account, json.loads(resp.body))["repository"]

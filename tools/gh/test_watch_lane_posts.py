@@ -2365,11 +2365,13 @@ class BeltDedupMechanicTests(unittest.TestCase):
         """`[]` means zero comments; failure must be distinguishable, or the
         caller cannot know whether to hold its watermark."""
         with patch.object(gh_read, "thread", side_effect=RuntimeError("rate limit")), \
+                patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502")), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertIsNone(watch_lane_posts._fetch_comments("r", 1, "s"))
 
     def test_fetch_comments_returns_none_on_an_answer_of_another_shape(self):
         with patch.object(gh_read, "thread", return_value=gh_copy.Answer({}, [], 0.0, False)), \
+                patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502")), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertIsNone(watch_lane_posts._fetch_comments("r", 1, "s"))
 
@@ -3137,7 +3139,8 @@ class PerRepoAccountTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             watch_lane_posts._fetch_comments("kenekted/kenekted-platform", 59, "2026-01-01T00:00:00Z")
             watch_lane_posts._fetch_comments("vitalharmony/hrse", 1, "2026-01-01T00:00:00Z")
-        self.assertEqual(seen, ["harmonicarchitect"] * 2 + ["vitalharmony"] * 2)  # each side of each
+        # each side of each, then the belt's own REST read
+        self.assertEqual(seen, ["harmonicarchitect"] * 3 + ["vitalharmony"] * 3)
 
     def test_a_dead_extra_account_is_left_out_not_fatal(self) -> None:
         def assert_identity(account):
@@ -3511,6 +3514,8 @@ class TickRateLimitSnapshotTests(unittest.TestCase):
         self.assertIn("_COUNTER.ratelimit.clear()", src[start:start + 900])
         self.assertIn("ratelimit=dict(_COUNTER.ratelimit)", src)
         self.assertIn("_COUNTER.ratelimit_graphql.clear()", src[start:start + 900])
+        self.assertIn("ratelimit_graphql=dict(_COUNTER.ratelimit_graphql)", src)
+        self.assertIn("from_copy=_COUNTER.from_copy - _calls_at_start[6]", src)
 
     def test_the_loop_starts_the_reads_after_the_nudge_baseline_and_ends_them_after_the_held_line(self):
         """harmonic-forge#2168: a post between the two would be in neither, were the clock first."""
@@ -4392,10 +4397,12 @@ class IssueMetaReadTests(unittest.TestCase):
             got = _REAL_ISSUE_META("vitalharmony/hrse", 7)
         # harmonic-forge#952: the milestone rides in the same single read.
         self.assertEqual(got, ("closed", {"epic", "bug"}, "3.2"))
-        g.assert_called_once_with("vitalharmony/hrse", 7)
+        g.assert_called_once_with("vitalharmony/hrse", 7, max_age=None)
 
     def test_a_read_without_state_fails_open(self):
+        no_state = watch_lane_posts._etag_cache.Response(200, "{}", False)
         with patch.object(gh_read, "thread", return_value=gh_copy.Answer({"labels": []}, [], 0.0, False)), \
+                patch.object(watch_lane_posts._etag_cache, "conditional_get", return_value=no_state), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(_REAL_ISSUE_META("vitalharmony/hrse", 7), (None, None, None))
 
@@ -5016,6 +5023,9 @@ class OneReadPerTickTests(unittest.TestCase):
         patcher = patch.object(gh_read, "thread", return_value=_answer([{"id": 1, "body": "x"}]))
         self.thread = patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502"))
+        self.rest = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_every_caller_shares_one_read_within_a_tick(self):
         watch_lane_posts._reset_tick_reads()
@@ -5037,7 +5047,7 @@ class OneReadPerTickTests(unittest.TestCase):
         watch_lane_posts._end_tick_reads()    # ...and ends: the cache is off again
         for _ in range(2):
             watch_lane_posts._fetch_all_comments(self.HRSE, 5)
-        self.assertEqual([c.kwargs for c in self.thread.call_args_list], [{}, {}])  # both live
+        self.assertEqual([c.kwargs for c in self.thread.call_args_list], [{"max_age": None}] * 2)  # both live
 
     def test_a_failed_read_is_not_asked_again_and_still_fails_open(self):
         self.thread.side_effect = gh_read.ReadFailed("HTTP 403")
@@ -5045,7 +5055,7 @@ class OneReadPerTickTests(unittest.TestCase):
         self.assertTrue(watch_lane_posts._issue_is_open(self.HRSE, 5))  # AC6: fail open
         self.assertIsNone(watch_lane_posts._fetch_all_comments(self.HRSE, 5))  # None, never []
         self.assertTrue(watch_lane_posts._issue_is_open(self.HRSE, 5))
-        self.assertEqual(self.thread.call_count, 1)
+        self.assertEqual((self.thread.call_count, self.rest.call_count), (1, 1))
         watch_lane_posts._reset_tick_reads()
         self.thread.side_effect = None
         self.assertEqual(len(watch_lane_posts._fetch_all_comments(self.HRSE, 5)), 1)  # the next tick asks
