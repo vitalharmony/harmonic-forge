@@ -422,6 +422,16 @@ class PullRequestTests(unittest.TestCase):
                 self.assertIn(says, next(l for l in text.splitlines() if "batch authorization" in l))
                 self.assertEqual(asked.call_args.args[:2], (FORGE, "77"))
 
+    def test_without_one_open_pr_the_release_approval_is_not_checked(self) -> None:
+        """harmonic-forge#2150: a failed list, or two PRs, never reads as "nothing is approved"."""
+        import release_grant as rg
+        for prs, says in ((None, "could not be checked"), (["77", "78"], "could not be checked"),
+                          ([], "no live authorization")):
+            with self.subTest(prs):
+                text, _code = self.report(prs)
+                self.assertIn(says, next(l for l in text.splitlines() if "batch authorization" in l))
+                self.assertNotIn(rg.NOT_COVERED_PHRASE, text)
+
     def test_the_report_has_no_line_and_exits_one_while_ci_runs(self) -> None:
         self.ci = ("pending", "x", HEAD)
         text, code = self.report(["77"])

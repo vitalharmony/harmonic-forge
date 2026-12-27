@@ -67,7 +67,8 @@ def authorize(prompt: str, cwd: str | None, session_id: str | None,
               state_path: Path | None = None) -> str:
     """Record the approval a typed `/release X.Y` line gives, and return the one line
     that says what happened. Empty for any other prompt."""
-    typed = prompt.strip()
+    # Only the space that the scheduling guard skips too: a line it cannot see is not read here.
+    typed = prompt.strip(" \t\r\n")
     if not re.match(r"/release(?:\s|$)", typed):
         return ""
     repo = batch_auth.cwd_repo(cwd)

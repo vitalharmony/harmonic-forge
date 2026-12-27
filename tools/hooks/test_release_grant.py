@@ -43,6 +43,7 @@ class Fixture(unittest.TestCase):
         self.calls: list[list[str]] = []
         self.ci = ("green", "verify:success", SHA)
         self.origin = rg.REPO
+        self.sent = "/release 0.5"
 
         def runner(repo, deadline):
             def run(cmd):
@@ -55,8 +56,9 @@ class Fixture(unittest.TestCase):
                 (ba, "_ci_runner", runner), (ba, "_HOOK_T0", time.monotonic()),
                 (ba, "merge_ci_state", lambda *a, **k: self.ci),
                 (ba, "_pr_carriers", lambda *a: ("release/0.5.0", "Release v0.5.0 (harmonic-forge#1523)")),
-                (ba, "cwd_repo", lambda cwd, **k: self.origin),
-                (batch_provenance, "proof_refusal", lambda prompt: None)):
+                (ba, "cwd_repo", lambda cwd, **k: self.origin if cwd == "/repo" else None),
+                (batch_provenance, "proof_refusal",
+                 lambda prompt: None if prompt == self.sent else "not the prompt that was sent")):
             patch = mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -65,6 +67,7 @@ class Fixture(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def type(self, prompt: str = "/release 0.5") -> str:
+        self.sent = prompt
         return rg.authorize(prompt, "/repo", "s1", self.state)
 
     def decide(self, command: str = MERGE):
@@ -99,7 +102,7 @@ class WriteTests(Fixture):
 
     def test_a_line_that_is_not_alone_records_nothing(self) -> None:
         for prompt in ("/release 0.5 please", "/release 0.5\nand more", "/release", "/release 0.10",
-                       "/release 0.5.0", "/release 0.\u0665"):
+                       "/release 0.5.0", "/release 0.\u0665", "/release 1.\u0665"):
             with self.subTest(prompt):
                 self.assertIn("no merge approval recorded", self.type(prompt))
                 self.assertFalse(self.record.exists())
@@ -129,18 +132,31 @@ class WriteTests(Fixture):
                 self.assertFalse(self.record.exists())
 
     def test_the_prompt_hook_writes_it_and_says_so(self) -> None:
-        payload = json.dumps({"prompt": "/release 0.5", "cwd": "/repo", "session_id": "s1"})
+        self.sent = "  /release 0.5\n"  # the proof is of the prompt as it was sent
+        payload = json.dumps({"prompt": self.sent, "cwd": "/repo", "session_id": "s1"})
         with mock.patch.object(ba, "STATE_PATH", self.state), \
                 mock.patch.object(sys, "stdin", io.StringIO(payload)), \
                 mock.patch.object(sys, "stdout", io.StringIO()) as out, \
                 mock.patch.object(shorthand, "record_attribution"), \
                 mock.patch.object(shorthand, "record_attention"):
             shorthand.main()
-        self.assertTrue(self.record.exists())
+        self.assertEqual(json.loads(self.record.read_text())["session_id"], "s1")
         self.assertIn("recorded the merge approval", out.getvalue())
 
     def test_a_scheduled_prompt_may_not_carry_the_line(self) -> None:
-        self.assertRegex("/release 0.5", shorthand.GRANT_DIRECTIVE_RE)
+        """Nor may a line that the writer reads look like something else to the guard."""
+        refused = "grant guard"
+        self.assertIn(refused, self.schedule("/release 0.5") or "")
+        spaces = [chr(n) for n in range(sys.maxunicode + 1) if chr(n).isspace()]
+        read = [s for s in spaces if self.type(f"{s}/release 0.5")]
+        self.assertIn(" ", read)
+        for space in read:
+            with self.subTest(repr(space)):
+                self.assertIn(refused, self.schedule(f"{space}/release 0.5") or "")
+
+    def schedule(self, prompt: str) -> str | None:
+        import auto_ae_toggle  # noqa: PLC0415
+        return auto_ae_toggle.guard({"tool_name": "CronCreate", "tool_input": {"prompt": prompt}})
 
 
 class DecideTests(Fixture):

@@ -179,7 +179,7 @@ REQUIRED = {
                    "again after CI, run `python3 ~/harmonic-forge/tools/hooks/batch_preflight.py "
                    "--key F<r>`, and clear anything it names before the merge. Read who approved "
                    "the merge there, never from the hook's line. If it says "
-                   "`nothing covers this merge` or `no live authorization`, tell the operator at "
+                   "`nothing covers this merge`, tell the operator at "
                    "once, with the line that fixes it: `/release 0.y` when the row says that typing "
                    "it again renews it, otherwise the filled-in `BATCH F<r>`. Never wait for the "
                    "merge. If it could not check, run it again."],

@@ -365,6 +365,9 @@ def check_key(key: str) -> tuple[list[Finding], str | None]:
     target = resolve_repo(key)
     prs = _open_prs(*target) if target else []
     if prs is None or len(prs) != 1:
+        if authorization.status == UNMET and prs != []:  # harmonic-forge#2150
+            authorization = Finding(key, "batch authorization", UNKNOWN,
+                                    "no live BATCH; a release approval could not be checked without one open PR")
         found = [authorization, check_preclose(key)]
         if prs is None:
             found.append(Finding(key, "pull request", UNKNOWN, "could not list the open PRs"))
