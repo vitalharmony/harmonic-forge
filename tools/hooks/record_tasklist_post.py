@@ -136,6 +136,18 @@ def events(payload: dict, on_event=None) -> list[tuple[str, str]]:
     return found
 
 
+def _mark_copy_stale(key: str, kind: str) -> None:
+    """A closed or merged issue's shared local copy is no longer current (harmonic-forge#2167)."""
+    if kind not in ("close", "merge"):
+        return
+    import batch_auth  # noqa: PLC0415
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
+    import gh_copy  # noqa: PLC0415
+    repo = batch_auth._PREFIX_TO_REPO.get(key.rstrip("0123456789").upper())
+    if repo:
+        gh_copy.mark_stale(repo, int(key[len(key.rstrip("0123456789")):]))
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -147,7 +159,8 @@ def main() -> int:
         return 0
     try:
         session = payload.get("session_id") or owed.session_id()
-        events(payload, on_event=lambda key, kind: owed.record(key, kind, session=session))
+        for key, kind in events(payload, on_event=lambda key, kind: owed.record(key, kind, session=session)):
+            _mark_copy_stale(key, kind)
     except Exception:
         pass
     return 0

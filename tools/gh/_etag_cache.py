@@ -3,6 +3,7 @@
 Public surface (this docstring is the contract; CI slice 6 imports it):
 
     conditional_get(account, path, counter) -> Response(status, body, cached)
+    saved(account, path)                    -> whether that read would be conditional
     prune(now=None, max_age=86400)          -> number of entries removed
 
 `conditional_get` runs one `GET` of `path` (a REST path, query included) through
@@ -192,6 +193,12 @@ def _store(entry: Path, path: str, lane: str, etag: str, body: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def saved(account: str, path: str) -> bool:
+    """Whether a read of `path` by this lane would be conditional (harmonic-forge#2167)."""
+    lane = _lane()
+    return _load(_entry_path(account, lane, path), path, lane) is not None
 
 
 def _touch(entry: Path) -> None:

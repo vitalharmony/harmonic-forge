@@ -6,6 +6,7 @@
     gh_read.py threads    --repo O/R N [N...] state, update time and comment ids of up to 100
     gh_read.py milestones --repo O/R
     gh_read.py pull       --repo O/R N
+    gh_read.py thread     --repo O/R N [--max-age SECONDS]
 
 REST and GraphQL each have their own hourly budget, shared by every session on the
 account. A read goes to the side with the larger share left (`gh_budget`), and the
@@ -15,6 +16,11 @@ both give the same fields, named as REST names them. When both fail the read rai
 
 A pull request's `merge_commit_sha` is None until it is merged, since REST's value
 before that is a test merge. An empty body is "". Labels are sorted by name.
+
+`thread` gives the issue, its comments and their age. With `max_age` it may answer from
+the lanes' shared copy (`gh_copy`, harmonic-forge#2167). It is the only read that can, and
+only for a caller that gives a `max_age`: every other read is live. A gate, a grant check
+and the read just before a post give none.
 
 Reads only. Closes, merges and posts keep the commands that their gates check. Every
 call runs through `gh-as` for the repo's account. The command prints JSON on stdout
@@ -26,7 +32,12 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import gh_copy
 
 _TOOLS = Path(__file__).resolve().parents[1]
 for _sub in ("onboard", "gh"):
@@ -124,6 +135,11 @@ def _rest_issue(account: str, repo: str, number: int) -> dict:
     raw = _rest(account, f"repos/{repo}/issues/{int(number)}")
     if not re.fullmatch(rf"https://github\.com/{re.escape(repo)}/(issues|pull)/{int(number)}", raw["html_url"], re.I):
         raise Refused(f"{repo}#{number}: REST answered with {raw['html_url']}")
+    return rest_issue_fields(raw)
+
+
+def rest_issue_fields(raw: dict) -> dict:
+    """The fields every issue read gives, from one REST issue."""
     return {"number": raw["number"], "title": raw["title"], "state": raw["state"],
             "state_reason": raw["state_reason"], "body": raw["body"] or "", "user": _user(raw["user"]),
             "labels": graphql.labels(raw["labels"]),
@@ -218,21 +234,47 @@ def milestones(repo: str) -> list[dict]:
     return _milestones(repo)[1]
 
 
+def thread(repo: str, number: int, max_age: float | None = None) -> gh_copy.Answer:
+    """The issue, its comments, their age in seconds and whether they are stale. Live unless
+    the caller gives a `max_age`."""
+    import gh_copy  # noqa: PLC0415 -- it imports this module
+    if max_age is not None:
+        return gh_copy.thread(repo, number, max_age)
+    started = time.time()
+    found = issue(repo, number)
+    return gh_copy.Answer(found, comments(repo, number), time.time() - started, False)
+
+
 def pull(repo: str, number: int) -> dict:
     return _both(repo, _rest_pull, graphql.pull, number)[1]
+
+
+def _print_thread(args: argparse.Namespace) -> int:
+    try:
+        answer = thread(args.repo, args.number, args.max_age)
+    except Exception as exc:  # noqa: BLE001 -- as in main
+        print(f"gh-read: failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    print(f"gh-read: {'STALE, ' if answer.stale else ''}{answer.age:.0f} s old", file=sys.stderr)
+    print(json.dumps(answer._asdict(), indent=1))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     sub = parser.add_subparsers(dest="read", required=True)
-    for name in ("issue", "comments", "pull", "threads", "milestones"):
+    for name in ("issue", "comments", "pull", "threads", "milestones", "thread"):
         command = sub.add_parser(name)
         command.add_argument("--repo", required=True)
         if name == "threads":
             command.add_argument("numbers", type=int, nargs="+")
         elif name != "milestones":
             command.add_argument("number", type=int)
+        if name == "thread":
+            command.add_argument("--max-age", type=float, help="seconds; without it the read is live")
     args = parser.parse_args(argv)
+    if args.read == "thread":
+        return _print_thread(args)
     calls = {"issue": lambda: _both(args.repo, _rest_issue, graphql.issue, args.number),
              "comments": lambda: _both(args.repo, _rest_comments, graphql.comments, args.number),
              "pull": lambda: _both(args.repo, _rest_pull, graphql.pull, args.number),

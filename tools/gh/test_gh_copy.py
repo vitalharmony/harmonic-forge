@@ -1,0 +1,603 @@
+"""harmonic-forge#2167: one local copy of GitHub threads, shared by every lane.
+
+GitHub is `Case.issues`, a map of threads in REST's shape. The two calls that leave the
+process are stood in for: a REST read, and the refresh query. HOME is a scratch folder.
+"""
+import contextlib
+import io
+import json
+import multiprocessing
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import _etag_cache  # noqa: E402
+import gh_copy as C  # noqa: E402
+import gh_read as R  # noqa: E402
+import gh_read_graphql as G  # noqa: E402
+
+ME, REPO = "vitalharmony", "vitalharmony/harmonic-forge"
+T0 = "2026-12-01T00:00:00Z"
+FIVE_MINUTES = 300
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.log = self.home / "reads.log"
+        for patcher in (mock.patch.dict(os.environ, {"HOME": tmp.name}),
+                        mock.patch.object(_etag_cache, "conditional_get", self.rest),
+                        mock.patch.object(_etag_cache, "gh_as_raw", self.query),
+                        mock.patch.object(_etag_cache, "saved", self.saved),
+                        mock.patch.object(R, "order", return_value=("core", "graphql")),
+                        mock.patch.object(R, "_account", return_value=ME)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.issues: dict = {}
+        self.free: set = set()          # REST paths with an answer saved for this lane's token
+        self.served: dict = {}          # what each saved path last answered
+        self.query_answer = None        # an answer to give in place of the real one
+        self.during = lambda: None      # runs while a request is on its way
+        self.rest_down = False
+
+    # -------------------------------------------------- GitHub
+
+    def add(self, number, comments=1):
+        self.issues[number] = {
+            "issue": {"number": number, "title": "t", "state": "open", "state_reason": None, "body": "b",
+                      "user": {"login": "someone"}, "labels": [{"name": "a"}],
+                      "milestone": {"number": 1, "title": "0.5", "state": "open", "due_on": None},
+                      "comments": comments, "created_at": T0, "updated_at": T0, "closed_at": None,
+                      "html_url": f"https://github.com/{REPO}/issues/{number}"},
+            "comments": [self.comment(number, number * 1000 + i) for i in range(comments)]}
+
+    def comment(self, number, cid, body="hello", at=T0):
+        return {"id": cid, "user": {"login": "someone"}, "created_at": at, "updated_at": at, "body": body,
+                "html_url": f"https://github.com/{REPO}/issues/{number}#issuecomment-{cid}"}
+
+    def note(self, line):
+        with open(self.log, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+    def reads(self) -> list[str]:
+        """Every request so far, and forget them."""
+        found = self.log.read_text().split("\n")[:-1] if self.log.exists() else []
+        self.log.unlink(missing_ok=True)
+        return found
+
+    def saved(self, account, path):
+        return path in self.free
+
+    def rest(self, account, path, counter=None):
+        match = re.fullmatch(rf"repos/{re.escape(REPO)}/issues/(\d+)(/comments\?per_page=100&page=(\d+))?", path, re.I)
+        thread = None if self.rest_down else self.issues.get(int(match.group(1)))
+        page = int(match.group(3) or 1)
+        body = None if thread is None else json.dumps(
+            thread["comments"][100 * (page - 1):100 * page] if match.group(2) else thread["issue"])
+        free = path in self.free and self.served.get(path) == body
+        self.note(f"{'free' if free else 'rest'} {path.split('/issues/')[1].split('?')[0]}")
+        self.during()
+        if thread is None:
+            return _etag_cache.Response(502 if self.rest_down else 404, None, False)
+        self.served[path] = body
+        return _etag_cache.Response(304 if free else 200, body, free)
+
+    def query(self, account, argv, **_):
+        text = argv[3]
+        numbers = [int(n) for n in re.findall(r"t(\d+): issueOrPullRequest\(number: \d+\)", text)]
+        self.note(f"query {' '.join(map(str, numbers))}")
+        data, errors = {}, []
+        for number in numbers:
+            thread = self.issues.get(number)
+            if thread is None:
+                data[f"t{number}"] = None
+                errors.append({"type": "NOT_FOUND", "path": ["r0", f"t{number}"], "message": "no such issue"})
+                continue
+            issue, comments = thread["issue"], thread["comments"]
+            stone = issue["milestone"]
+            data[f"t{number}"] = {
+                "number": number, "closed": issue["state"] == "closed", "updatedAt": issue["updated_at"],
+                "labels": {"nodes": issue["labels"]},
+                "milestone": stone and {**stone, "state": stone["state"].upper(), "dueOn": stone["due_on"]},
+                "comments": {"totalCount": len(comments), "nodes": [
+                    {"databaseId": c["id"], "updatedAt": c["updated_at"]} for c in comments[-100:]]}}
+        payload = {"data": {"r0": data}, **({"errors": errors} if errors else {})}
+        self.during()
+        if self.query_answer is not None:
+            return self.query_answer
+        return _etag_cache.RawResponse(200, "HTTP/2.0", json.dumps(payload), "", 1 if errors else 0)
+
+    # -------------------------------------------------- the copy
+
+    def get(self, number, max_age=FIVE_MINUTES):
+        return C.thread(REPO, number, max_age)
+
+    def path(self, number):
+        return C.account_dir(ME) / C._name(REPO, number)
+
+    def age(self, *numbers, seconds=1000):
+        """Make the copy older, as if the time had passed."""
+        for number in numbers:
+            record = json.loads(self.path(number).read_text())
+            for key in ("confirmed_at", "written_at", "stale_at"):
+                if key in record:
+                    record[key] -= seconds
+            self.path(number).write_text(json.dumps(record))
+
+    def hold(self, *numbers):
+        """Put threads in the copy, then make them too old."""
+        for number in numbers:
+            self.add(number)
+            self.get(number)
+        self.age(*numbers)
+        self.reads()
+
+
+class ReadTests(Case):
+    def test_a_young_copy_costs_nothing_and_carries_its_age(self):
+        self.add(5)
+        self.get(5)
+        self.age(5, seconds=60)
+        self.reads()
+        found = self.get(5)
+        self.assertEqual(self.reads(), [])
+        self.assertAlmostEqual(found.age, 60, delta=5)
+        self.assertFalse(found.stale)
+        self.assertEqual((found.issue, found.comments), (self.issues[5]["issue"], self.issues[5]["comments"]))
+
+    def test_an_unchanged_thread_costs_one_query(self):
+        self.hold(5)
+        found = self.get(5)
+        self.assertEqual(self.reads(), ["query 5"])
+        self.assertFalse(found.stale)
+        self.assertLess(found.age, 5)
+
+    def test_an_answer_is_as_old_as_its_request(self):
+        self.hold(5)
+        self.during = lambda: time.sleep(0.3)
+        self.assertGreaterEqual(self.get(5).age, 0.3)
+
+    def test_three_processes_cause_one_read(self):
+        self.add(5)
+        self.during = lambda: time.sleep(0.2)
+        fork = multiprocessing.get_context("fork")
+        start, results = fork.Event(), fork.Queue()
+
+        def work():
+            start.wait()
+            results.put(self.get(5).stale)
+        others = [fork.Process(target=work) for _ in range(3)]
+        for process in others:
+            process.start()
+        start.set()
+        self.assertEqual([results.get(timeout=20) for _ in others], [False] * 3)
+        for process in others:
+            process.join()
+        self.assertEqual(self.reads(), ["rest 5", "rest 5/comments"])
+
+    def test_every_change_reaches_the_copy_in_one_refresh(self):
+        def new_comment(thread):
+            thread["comments"].append(self.comment(5, 5999))
+            thread["issue"]["comments"] += 1
+
+        def edited(thread):  # the issue's own update time does not move
+            thread["comments"][0].update(body="edited", updated_at="2026-12-02T00:00:00Z")
+
+        def deleted(thread):  # nor here
+            thread["comments"].pop()
+            thread["issue"]["comments"] -= 1
+
+        def swapped(thread):  # one deleted and one added: the count stays
+            thread["comments"][-1] = self.comment(5, 5998)
+
+        def closed(thread):
+            thread["issue"]["state"] = "closed"
+
+        def labeled(thread):
+            thread["issue"]["labels"] = [{"name": "a"}, {"name": "b"}]
+
+        def moved(thread):
+            thread["issue"]["milestone"] = None
+
+        def touched(thread):
+            thread["issue"].update(body="new", updated_at="2026-12-02T00:00:00Z")
+        for change in (new_comment, edited, deleted, swapped, closed, labeled, moved, touched):
+            with self.subTest(change=change.__name__):
+                self.add(5, comments=2)
+                self.path(5).unlink(missing_ok=True)
+                self.get(5)
+                self.age(5)
+                self.reads()
+                change(self.issues[5])
+                found = self.get(5)
+                self.assertEqual((found.issue, found.comments), (self.issues[5]["issue"], self.issues[5]["comments"]))
+                self.assertEqual(self.reads(), ["query 5", "rest 5", "rest 5/comments"])
+
+    def test_one_refresh_confirms_every_watched_thread(self):
+        self.hold(5, 6, 7)
+        self.issues[6]["issue"]["state"] = "closed"
+        self.get(7)
+        self.assertEqual(self.reads(), ["query 7 5 6", "rest 6", "rest 6/comments"])
+        self.assertEqual(self.get(6).issue["state"], "closed")
+        self.get(5)
+        self.assertEqual(self.reads(), [])
+
+    def test_a_refresh_asks_for_at_most_a_hundred_at_a_time(self):
+        self.hold(*range(1, 103))
+        self.get(102)
+        self.assertEqual([len(line.split()) - 1 for line in self.reads()], [100, 2])
+
+    def test_a_missing_thread_does_not_stop_the_others(self):
+        self.hold(*range(1, 101))
+        del self.issues[50]
+        self.get(1)
+        self.assertEqual(self.reads(), ["query " + " ".join(str(n) for n in [1, 10, 100, *(
+            n for n in sorted(range(2, 100), key=str) if n not in (1, 10, 100))])])
+        self.assertFalse(any(self.get(n).stale for n in range(1, 101) if n != 50))
+        self.assertEqual(self.reads(), [])
+        lost = self.get(50)
+        self.assertEqual((lost.stale, lost.not_found, lost.issue["number"]), (True, True, 50))
+
+    def test_a_thread_that_was_never_there_raises(self):
+        with self.assertRaises(G.NotFound):
+            self.get(404)
+
+    def test_a_long_thread_is_read_page_by_page(self):
+        self.add(5, comments=120)
+        self.get(5)
+        self.age(5)
+        self.reads()
+        self.issues[5]["comments"][3].update(body="edited", updated_at="2026-12-02T00:00:00Z")
+        found = self.get(5)
+        self.assertEqual(found.comments[3]["body"], "edited")
+        self.assertFalse(found.stale)
+
+    def test_a_thread_nobody_asked_for_leaves(self):
+        self.hold(5, 6)
+        record = json.loads(self.path(6).read_text())
+        record["asked_at"] -= C.KEEP_SECONDS + 1
+        self.path(6).write_text(json.dumps(record))
+        self.get(5)
+        self.assertEqual(self.reads(), ["query 5"])
+        self.assertFalse(self.path(6).exists())
+
+    def test_a_damaged_copy_is_read_again(self):
+        self.hold(5)
+        self.path(5).write_text("{")
+        self.assertEqual(self.get(5).issue, self.issues[5]["issue"])
+
+
+class FreeCheckTests(Case):
+    def test_the_free_check_comes_before_any_paid_read(self):
+        self.add(5)
+        self.free = {f"repos/{REPO}/issues/5", f"repos/{REPO}/issues/5/comments?per_page=100&page=1"}
+        self.get(5)
+        self.age(5)
+        self.reads()
+        found = self.get(5)
+        self.assertEqual(self.reads(), ["free 5", "free 5/comments"])
+        self.assertFalse(found.stale)
+
+    def test_a_failed_free_check_goes_on_to_the_query(self):
+        self.hold(5)
+        self.free = {f"repos/{REPO}/issues/5", f"repos/{REPO}/issues/5/comments?per_page=100&page=1"}
+        self.rest_down = True
+        self.assertFalse(self.get(5).stale)
+        self.assertEqual(self.reads(), ["rest 5", "query 5"])
+
+
+class FailureTests(Case):
+    def cut_off(self, answer):
+        self.query_answer, self.rest_down = answer, True
+
+    def test_a_failed_refresh_gives_the_old_answer_marked_stale(self):
+        limited = {"data": None, "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}
+        for name, answer in {
+                "down": _etag_cache.RawResponse(502, "HTTP/2.0", "", "down", 1),
+                "no answer": _etag_cache.RawResponse(None, None, "", "timeout", -1),
+                "limited": _etag_cache.RawResponse(200, "HTTP/2.0", json.dumps(limited), "", 1),
+                "no data": _etag_cache.RawResponse(200, "HTTP/2.0", '{"data": null}', "", 0),
+                "not JSON": _etag_cache.RawResponse(200, "HTTP/2.0", "<html>", "", 0)}.items():
+            with self.subTest(name=name):
+                self.rest_down, self.query_answer = False, None
+                self.path(5).unlink(missing_ok=True)
+                self.hold(5)
+                self.issues[5]["issue"]["state"] = "closed"
+                self.cut_off(answer)
+                found = self.get(5)
+                self.assertTrue(found.stale)
+                self.assertGreater(found.age, 900)
+                self.assertEqual(found.issue["state"], "open")
+
+    def test_an_error_beside_the_data_confirms_nothing(self):
+        self.hold(5)
+        node = {"number": 5, "closed": False, "updatedAt": T0, "labels": {"nodes": [{"name": "a"}]},
+                "milestone": {"number": 1, "title": "0.5", "state": "OPEN", "dueOn": None},
+                "comments": {"totalCount": 1, "nodes": [{"databaseId": 5000, "updatedAt": T0}]}}
+        self.cut_off(_etag_cache.RawResponse(200, "HTTP/2.0", json.dumps(
+            {"data": {"r0": {"t5": node}}, "errors": [{"type": "INTERNAL", "message": "x"}]}), "", 1))
+        self.assertTrue(self.get(5).stale)
+
+    def test_a_failed_first_read_raises(self):
+        self.add(5)
+        self.rest_down = True
+        with self.assertRaisesRegex(G.ReadFailed, "502"):
+            self.get(5)
+
+    def test_a_caller_that_waits_too_long_gets_the_old_answer(self):
+        self.hold(5)
+        started = time.monotonic()
+        with C._refreshing(self.path(5).parent) as held, mock.patch.object(C, "WAIT_SECONDS", 0.1):
+            self.assertTrue(held)
+            found = self.get(5)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(found.stale)
+        self.assertEqual(self.reads(), [])
+
+
+class WriteTests(Case):
+    def test_a_posted_comment_is_in_the_copy_with_no_read(self):
+        self.add(5)
+        self.get(5)
+        self.reads()
+        new = self.comment(5, 5999, "posted", "2026-12-02T00:00:00Z")
+        self.assertEqual(C.posted(REPO, 5, json.dumps(new)), new["html_url"])
+        found = self.get(5)
+        self.assertEqual(found.comments[-1], new)
+        self.assertEqual((found.issue["comments"], found.issue["updated_at"]), (2, new["created_at"]))
+        self.assertEqual(self.reads(), [])
+
+    def test_a_refresh_after_our_own_post_reads_nothing_in_full(self):
+        self.hold(5)
+        new = self.comment(5, 5999, "posted", "2026-12-02T00:00:00Z")
+        self.issues[5]["comments"].append(new)
+        self.issues[5]["issue"].update(comments=2, updated_at=new["created_at"])
+        C.posted(REPO, 5, json.dumps(new))
+        self.get(5)
+        self.assertEqual(self.reads(), ["query 5"])
+
+    def test_a_post_that_prints_only_its_url_marks_the_thread_stale(self):
+        self.add(5)
+        self.get(5)
+        self.assertEqual(C.posted(REPO, 5, "https://x/5#issuecomment-1\n"), "https://x/5#issuecomment-1")
+        self.reads()
+        self.get(5)
+        self.assertEqual(self.reads(), ["query 5"])
+
+    def test_a_stale_mark_is_never_served_as_current(self):
+        self.add(5)
+        self.get(5)
+        C.mark_stale(REPO, 5)
+        self.issues[5]["issue"]["state"] = "closed"
+        self.assertEqual(self.get(5).issue["state"], "closed")
+        C.mark_stale(REPO, 5)
+        self.query_answer, self.rest_down = _etag_cache.RawResponse(502, "", "", "down", 1), True
+        self.assertTrue(self.get(5).stale)
+
+    def test_a_refresh_never_replaces_a_thread_written_after_it_started(self):
+        new = self.comment(5, 5999, "posted", "2026-12-02T00:00:00Z")
+        for name, act in {"post": lambda: C.posted(REPO, 5, json.dumps(new)),
+                          "close": lambda: C.mark_stale(REPO, 5)}.items():
+            for held in (True, False):
+                with self.subTest(name=name, held=held):
+                    self.during = lambda: None
+                    self.path(5).unlink(missing_ok=True)
+                    self.hold(5)
+                    if not held:
+                        self.path(5).unlink()
+                    old = json.loads(json.dumps(self.issues[5]))
+
+                    def once(act=act):
+                        """Our tool acts while the old answer is on its way, once."""
+                        self.during = lambda: None
+                        act()
+                        self.issues[5]["issue"].update(state="closed", updated_at=new["created_at"], comments=2)
+                        self.issues[5]["comments"].append(new)
+                    self.during = once
+                    found = self.get(5)
+                    self.assertTrue(found.stale or found.issue != old["issue"], "the old state read as current")
+                    self.assertIn(self.get(5, 0).issue["state"], "closed")
+                    self.assertEqual(self.get(5).comments[-1]["id"], new["id"])
+
+    def test_a_comment_posted_during_a_full_read_is_not_lost(self):
+        self.hold(5)
+        self.issues[5]["issue"]["state"] = "closed"  # so the thread is read in full
+        new = self.comment(5, 5999, "posted", "2026-12-02T00:00:00Z")
+
+        def post():
+            if self.log.read_text().endswith("rest 5/comments\n"):  # its answer lacks the new comment
+                self.during = lambda: None
+                self.issues[5]["comments"].append(new)
+                C.posted(REPO, 5, json.dumps(new))
+        self.during = post
+        found = self.get(5)
+        self.assertEqual(self.reads(), ["query 5", *["rest 5", "rest 5/comments"] * 2])  # read again
+        self.assertEqual((found.comments[-1], found.stale), (new, False))
+
+    def test_a_filed_issue_is_in_the_copy(self):
+        raw = {**self.issues.get(8, {}), "number": 8, "title": "t", "state": "open", "state_reason": None,
+               "body": None, "user": {"login": "me"}, "labels": [{"name": "b", "id": 1}, {"name": "a"}],
+               "milestone": None, "comments": 0, "created_at": T0, "updated_at": T0, "closed_at": None,
+               "html_url": f"https://github.com/{REPO}/issues/8"}
+        self.assertEqual(C.filed(REPO, json.dumps(raw)), raw["html_url"])
+        found = self.get(8)
+        self.assertEqual((found.issue["labels"], found.comments), ([{"name": "a"}, {"name": "b"}], []))
+        self.assertEqual(self.reads(), [])
+        self.assertEqual(C.filed(REPO, "https://x/9\n"), "https://x/9")
+
+    def test_a_copy_that_cannot_be_written_never_fails_the_post(self):
+        with mock.patch.object(C, "_writing", side_effect=OSError("disk full")), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(C.posted(REPO, 5, json.dumps(self.comment(5, 1))), self.comment(5, 1)["html_url"])
+            C.mark_stale(REPO, 5)
+        self.assertIn("disk full", said.getvalue())
+
+    def test_a_test_in_the_real_home_folder_writes_nothing(self):
+        with mock.patch.object(C.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.home))):
+            C.mark_stale(REPO, 5)
+        self.assertFalse(self.path(5).exists())
+        C.mark_stale(REPO, 5)
+        self.assertTrue(self.path(5).exists())
+
+    def test_two_writers_at_once_lose_nothing(self):
+        self.add(5)
+        self.get(5)
+        writers = [threading.Thread(target=C.posted, args=(REPO, 5, json.dumps(self.comment(5, 6000 + n))))
+                   for n in range(20)]
+        for writer in writers:
+            writer.start()
+        for writer in writers:
+            writer.join()
+        self.assertEqual(len(self.get(5).comments), 21)
+
+
+class WiredTests(Case):
+    """Each tool that posts, files, closes or merges keeps the copy current itself."""
+
+    def setUp(self):
+        super().setUp()
+        self.add(5)
+        self.get(5)
+        self.reads()
+        self.new = self.comment(5, 5999, "posted", "2026-12-02T00:00:00Z")
+
+    def gh(self, *_args, **_kwargs):
+        """The POST answers with the comment, the read-back with its body."""
+        self.calls = getattr(self, "calls", 0) + 1
+        said = json.dumps(self.new) if self.calls == 1 else self.back
+        return subprocess.CompletedProcess([], 0, said, "")
+
+    def in_the_copy(self):
+        self.assertEqual(self.get(5).comments[-1], self.new)
+        self.assertEqual(self.reads(), [])
+
+    def test_post_comment(self):
+        import post_comment
+        self.back = "posted\n"
+        with mock.patch.object(post_comment.subprocess, "run", self.gh), \
+                mock.patch.object(post_comment.tasklist_owed, "record_post"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(post_comment.post_comment(REPO, 5, Path("x"), "posted"), 0)
+        self.in_the_copy()
+
+    def test_l1_post(self):
+        import l1_post
+        self.back = "posted\n"
+        with mock.patch.object(l1_post, "run", self.gh):
+            self.assertEqual(l1_post.comment_body(REPO, 5, "posted"), (self.new["html_url"], 5999))
+        self.in_the_copy()
+
+    def test_l2_post(self):
+        import l2_post
+        self.back = json.dumps(self.new)
+        with mock.patch.object(l2_post, "_gh_api", self.gh):
+            self.assertEqual(l2_post.post(REPO, 5, "posted")["comment_id"], 5999)
+        self.in_the_copy()
+
+    def test_gh_issue_comment(self):
+        import gh_issue
+        with mock.patch.object(gh_issue, "_run", self.gh):
+            self.assertEqual(gh_issue._post_comment(REPO, "5", "posted").returncode, 0)
+        self.in_the_copy()
+
+    def test_gh_issue_filing(self):
+        import gh_issue
+        self.new = {**self.issues[5]["issue"], "number": 8, "comments": 0,
+                    "html_url": f"https://github.com/{REPO}/issues/8"}
+        with mock.patch.object(gh_issue, "_run", self.gh), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gh_issue.create_issue(REPO, "t", "b", []), self.new["html_url"])
+        self.assertEqual(self.get(8).issue["number"], 8)
+        self.assertEqual(self.reads(), [])
+
+    def test_a_close_and_a_merge_mark_the_issue_stale(self):
+        sys.path.insert(0, str(HERE.parent / "hooks"))
+        import batch_auth
+        import record_tasklist_post as hook
+        for verb, stale in (("issue close 5", True), ("pr merge 9 --squash", True), ("issue view 5", False)):
+            with self.subTest(verb=verb):
+                self.path(5).unlink()
+                self.get(5)
+                self.reads()
+                said = json.dumps({"tool_name": "Bash", "session_id": "s", "tool_input": {
+                    "command": f"gh {verb} --repo {REPO}"}})
+                with mock.patch.dict(os.environ, {"LANE": "1"}), mock.patch.object(sys, "stdin", io.StringIO(said)), \
+                        mock.patch.object(hook.owed, "record"), \
+                        mock.patch.object(batch_auth, "derive_issue_key", return_value="F5"):
+                    self.assertEqual(hook.main(), 0)
+                self.get(5)
+                self.assertEqual(self.reads(), ["query 5"] if stale else [])
+
+
+class PrivacyTests(Case):
+    def test_the_folder_is_private(self):
+        self.add(5)
+        folder = self.home / ".cache" / "harmonic-forge" / "gh_copy" / ME
+        folder.mkdir(parents=True, mode=0o755)
+        self.get(5)
+        self.assertEqual(self.path(5).parent, folder)
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.path(5).stat().st_mode & 0o777, 0o600)
+
+    def test_a_record_holds_what_github_said_and_times(self):
+        self.add(5)
+        self.get(5)
+        C.mark_stale(REPO, 5)
+        self.assertLessEqual(set(json.loads(self.path(5).read_text())),
+                             {"issue", "comments", "confirmed_at", "asked_at", "written_at", "stale_at", "not_found"})
+
+
+class LiveTests(Case):
+    #: The only production files that may name the copy or a `max_age`. A gate is never one.
+    MAY_USE_THE_COPY = {"tools/gh/gh_copy.py", "tools/gh/gh_read.py"}
+    MAY_WRITE_IT = {"tools/gh/post_comment.py", "tools/gh/l1_post.py", "tools/gh/l2_post.py", "tools/gh/gh_issue.py",
+                    "tools/gh/imc_waiver.py", "tools/hooks/record_tasklist_post.py"}
+
+    def test_a_caller_that_gives_no_age_never_gets_the_copy(self):
+        self.hold(5)
+        self.get(5)
+        self.reads()
+        self.issues[5]["issue"]["state"] = "closed"
+        found = R.thread(REPO, 5)
+        self.assertEqual(self.reads(), ["rest 5", "rest 5/comments"])
+        self.assertEqual((found.issue["state"], found.stale), ("closed", False))
+        self.assertEqual(R.thread(REPO, 5, max_age=FIVE_MINUTES).issue["state"], "open")
+
+    def test_no_gate_reads_the_copy(self):
+        root = HERE.parents[1]
+        for path in sorted((root / "tools").rglob("*.py")):
+            name = str(path.relative_to(root))
+            if path.name.startswith("test_") or name in self.MAY_USE_THE_COPY:
+                continue
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(file=name):
+                if re.search(r"\bgh_read\b", text):
+                    self.assertNotRegex(text, r"\bmax_age\b|--max-age")
+                if re.search(r"\bgh_copy\b", text):
+                    self.assertIn(name, self.MAY_WRITE_IT)
+                    self.assertNotRegex(text, r"\bgh_copy\.(?!posted\b|filed\b|mark_stale\b|COMMENT_JQ\b)")
+
+    def test_the_command_prints_the_age(self):
+        self.add(5)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(R.main(["thread", "--repo", REPO, "5", "--max-age", "60"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["issue"]["number"], 5)
+        self.assertIn("0 s old", err.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(R.main(["thread", "--repo", REPO, "404", "--max-age", "60"]), 1)
+        self.assertEqual(out.getvalue(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

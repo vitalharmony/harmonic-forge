@@ -33,6 +33,7 @@ from manifest_identity import apply_project_identity  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 from receipt_runner import clear_lock, is_locked, lock_path, strip_ansi, write_receipt  # noqa: E402
 import candidate_store  # noqa: E402
+import gh_copy  # noqa: E402  (harmonic-forge#2167: never raises)
 import orphan_report  # noqa: E402  (hrse#2218: report-only, never changes a post)
 import _caller_path  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
@@ -420,6 +421,7 @@ def post(repo: str, issue: int, body: str) -> dict:
     if result.returncode != 0:
         raise SystemExit(f"post failed: {result.stderr}")
     posted = json.loads(result.stdout)
+    gh_copy.posted(repo, issue, result.stdout)
     comment_id = posted["id"]
     refetch = _gh_api(f"repos/{repo}/issues/comments/{comment_id}")
     if refetch.returncode != 0:

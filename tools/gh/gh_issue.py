@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from retired_artifacts import RETIRED_ARTIFACTS, RETIRED_COMMAND_FRAGMENTS  # noqa: E402
 import board_rest  # noqa: E402  (harmonic-forge#2055)
 import deferral_store  # noqa: E402  (harmonic-forge#1564)
+import gh_copy  # noqa: E402  (harmonic-forge#2167: never raises)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
@@ -489,10 +490,13 @@ def _post_comment(repo: str, issue: str, body: str) -> subprocess.CompletedProce
     never an exception, so the post-create steps after it still run
     (harmonic-forge#1382 post-verdict finding 0)."""
     try:
-        return _run(["gh", "api", f"repos/{repo}/issues/{issue}/comments",
-                     "-X", "POST", "-f", f"body={body}"], check=False)
+        result = _run(["gh", "api", f"repos/{repo}/issues/{issue}/comments",
+                       "-X", "POST", "-f", f"body={body}"], check=False)
     except OSError as exc:
         return subprocess.CompletedProcess([], 1, "", f"could not start gh: {exc}")
+    if result.returncode == 0:
+        gh_copy.posted(repo, int(issue), result.stdout or "")
+    return result
 
 
 def _posted_login(stdout: str) -> str | None:
@@ -840,14 +844,12 @@ def create_issue(repo: str, title: str, body: str, labels: list[str],
     # milestone"), so the caller resolves title -> number before this point.
     if milestone_number is not None:
         create_cmd += ["-f", f"milestone={milestone_number}"]
-    create_cmd += ["--jq", ".html_url"]
-
     result = _run(create_cmd, check=False)
     if result.returncode != 0:
         print(f"[GH] Failed to create issue:\n{result.stderr}", file=sys.stderr)
         return None
 
-    issue_url = result.stdout.strip()
+    issue_url = gh_copy.filed(repo, result.stdout)
     print(f"[GH] Created issue: {issue_url}")
     return issue_url
 

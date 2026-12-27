@@ -43,6 +43,7 @@ Tests excluded.
 | [`force_grant.py`](../../tools/gh/force_grant.py) | The FORCE grant: an operator-typed, single-use authorization for one preclose override (harmonic-forge#1169, #1174), one merge past the route recheck (harmonic-forge#1244), or one call past the precheck gate (harmonic-forge#1291: `FORCE <KEY> gate <refusal-id>: <reason>`, bound to the tool, mode and argument fingerprint of the refusal record with that id). |
 | [`gate_ci.py`](../../tools/gh/gate_ci.py) | A Lane 3 PASS may not outrun the PR's own CI (harmonic-forge#504). |
 | [`gh_budget.py`](../../tools/gh/gh_budget.py) | What is left in an account's two GitHub budgets (harmonic-forge#2164). |
+| [`gh_copy.py`](../../tools/gh/gh_copy.py) | One local copy of GitHub threads, shared by every lane (harmonic-forge#2167). |
 | [`gh_issue.py`](../../tools/gh/gh_issue.py) | Create a GitHub issue and, if a project board is configured, add it there. |
 | [`gh_read.py`](../../tools/gh/gh_read.py) | One GitHub reader that picks REST or GraphQL by what is left (harmonic-forge#2166). |
 | [`gh_read_graphql.py`](../../tools/gh/gh_read_graphql.py) | The GraphQL side of `gh_read` (harmonic-forge#2166): its queries, and their answers turned into the REST shape that `gh_read` lists. |
