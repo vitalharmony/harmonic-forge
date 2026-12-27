@@ -1352,14 +1352,13 @@ def write_receipt(repo: str, issue: int, head_sha: str, size: int, status: str,
     posted = preclose_record.enabled(repo)
     if posted:
         preclose_record.publish(repo, issue, payload)
-    directory = receipt_dir()
-    directory.mkdir(parents=True, exist_ok=True)
     path = receipt_path(repo, issue)
     # harmonic-forge#826: one receipt per issue is overwritten by each pass,
     # so the previous pass is archived first -- best-effort, because the new
     # receipt is what the merge guard reads and must always be written.
-    _archive_previous_receipt(path, repo)
     try:
+        _archive_previous_receipt(path, repo)
+        path.parent.mkdir(parents=True, exist_ok=True)
         return _replace_json(path, payload)
     except OSError as exc:
         if not posted:

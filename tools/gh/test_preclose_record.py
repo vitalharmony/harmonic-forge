@@ -250,8 +250,15 @@ class WriteTests(RecordCase):
         self.assertEqual((self.github.posts, self.path.exists()), (0, False))
 
     def test_a_failed_local_write_says_the_step_is_recorded(self):
-        with mock.patch.object(preclose, "_replace_json", side_effect=OSError("disk full")), \
-                self.assertRaisesRegex(SystemExit, "IS recorded.*Do not run it again.*disk full"):
+        for name in ("_replace_json", "_archive_previous_receipt"):
+            with self.subTest(name=name), \
+                    mock.patch.object(preclose, name, side_effect=OSError("disk full")), \
+                    self.assertRaisesRegex(SystemExit, "IS recorded.*Do not run it again.*disk full"):
+                self.write(1)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.rmdir()
+        self.path.parent.write_text("a file where the folder goes")
+        with self.assertRaisesRegex(SystemExit, "IS recorded.*Do not run it again"):
             self.write(1)
         self.assertEqual(len(passes.history(self.found())), 1)
         with mock.patch.object(preclose, "_replace_json", side_effect=OSError("disk full")), \
@@ -353,6 +360,18 @@ class StepTests(steps.ScratchRepo):
         self.lose()
         with self.assertRaisesRegex(SystemExit, "pass"):
             self.plan(tier="fast")
+
+    def test_a_plan_carries_the_records_passes_not_the_local_files(self):
+        self.commit("scripts/change1.py")
+        self.plan(tier="fast")
+        self.complete()
+        self.commit("scripts/change2.py")
+        path = steps.preclose.receipt_path(self.HRSE, self.N)
+        path.write_text(json.dumps({**json.loads(path.read_text()), "pass_history": []}))
+        record._CACHE.clear()
+        self.plan(tier="fast")
+        record._CACHE.clear()
+        self.assertEqual(len(record.latest(self.HRSE, self.N)["pass_history"]), 1)
 
     def test_a_completion_reads_the_plan_from_the_record(self):
         self.commit("scripts/change.py")

@@ -51,8 +51,9 @@ not proof against a session that can write files.
    the plan included, posts the whole receipt on the issue as
    `## Preclose record — <KEY>`, and is recorded only once that comment is read
    back. The newest one is the receipt; the local file is a cache, so a lost state
-   folder changes nothing. A step that says it is not recorded changed nothing: run
-   it again. While GitHub cannot be read, no step records and the merge is refused.
+   folder changes nothing. After a step that says it is not recorded, run it
+   again: it reads the issue first. While GitHub cannot be read, no step records
+   and the merge is refused.
 
 2. **Plan the panel**, run from the repo under review (the receipt is written
    to a user-level store, `~/.claude/state/preclose/`, shared across
