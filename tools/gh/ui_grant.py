@@ -177,7 +177,8 @@ def _gh_lines(args: list[str], runner, caller: str | None = None) -> list[dict]:
     if result.returncode:
         raise RecordRefused(f"`gh api {args[0]}` failed: {(result.stderr or '').strip()[:200]}")
     try:
-        return [json.loads(line) for line in (result.stdout or "").splitlines() if line.strip()]
+        # Not splitlines(): it also cuts at U+2028, which JSON leaves as it is (harmonic-forge#1869).
+        return [json.loads(line) for line in (result.stdout or "").split("\n") if line.strip()]
     except ValueError as exc:
         raise RecordRefused(f"`gh api {args[0]}` returned unreadable output ({exc})") from exc
 

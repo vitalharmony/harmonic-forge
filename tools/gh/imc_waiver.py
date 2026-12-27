@@ -389,7 +389,11 @@ def imc_stop(repo: str, issue: int, granted_at: str | None = None) -> str | None
     import preclose_check  # noqa: PLC0415  (preclose_check imports this module)
     import preclose_passes  # noqa: PLC0415
     granted = _parse_time(granted_at)
-    receipt = preclose_check.find_receipt(repo, issue)
+    try:
+        receipt = preclose_check.find_receipt(repo, issue)
+    except preclose_check.preclose_record.RecordUnreadable as exc:
+        print(f"imc-waiver: no stop can be shown: {exc}", file=sys.stderr)
+        return None
     passes = preclose_passes.current(preclose_passes.history(receipt))
     waived = [p for p in passes if _under_waiver(p, granted)]
     if (len(waived) >= preclose_passes.MAX_PASSES

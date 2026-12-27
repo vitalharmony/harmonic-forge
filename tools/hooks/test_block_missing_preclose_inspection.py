@@ -39,6 +39,16 @@ def run_hook(payload: dict) -> dict:
     return json.loads(result.stdout or "{}")
 
 
+def setUpModule() -> None:
+    """No test reads a real issue: it has no preclose record (harmonic-forge#1869)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+    for name, value in (("RUNNER", lambda *_a: mock.Mock(returncode=0, stdout="", stderr="")),
+                        ("_CACHE", {})):
+        patcher = mock.patch(f"preclose_record.{name}", value)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
+
+
 class FindTargetsTests(unittest.TestCase):
     def assert_target(self, command: str, expected: tuple) -> None:
         self.assertEqual(hook.find_gated_targets(command), [expected])
@@ -906,6 +916,66 @@ class PreCloseReceiptOkIntegrationTests(unittest.TestCase):
 
     def test_no_receipt_at_all_is_not_ok(self):
         self.assertFalse(hook._preclose_receipt_ok(REPO, "1476", "deadbeef"))
+
+    def _record(self, **entry):
+        """harmonic-forge#1869: the receipt exists only as a comment on the issue."""
+        import preclose_record
+        self.assertFalse(self.preclose_check.receipt_path(REPO, 1476).exists())
+        body = preclose_record.render(REPO, 1476, {
+            "repo": REPO, "issue": 1476, "reviewed_sha": "deadbeef", "status": "complete",
+            "pass_history": [{"sha": "deadbeef", "epoch": 0, "surviving": 0, **entry}]})
+        line = json.dumps({"login": REPO.split("/")[0], "body": body, "html_url": "u"})
+        for patcher in (mock.patch.object(preclose_record, "_CACHE", {}),
+                        mock.patch.object(preclose_record, "RUNNER", lambda *a: mock.Mock(
+                            returncode=0, stdout=line, stderr=""))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_record_alone_covers_its_head(self):
+        self._record()
+        self.assertTrue(hook._preclose_receipt_ok(REPO, "1476", "deadbeef"))
+        self.assertIsNone(hook._close_block(REPO, "1476"))
+
+    def test_a_record_for_another_head_is_refused(self):
+        self._record()
+        self.assertFalse(hook._preclose_receipt_ok(REPO, "1476", "new-sha"))
+
+    def test_both_gates_refuse_from_the_record_alone(self):
+        self._record(surviving=1, hostile_blocking=["tools/x.py:1"])
+        self.assertFalse(hook._preclose_receipt_ok(REPO, "1476", "deadbeef"))
+        self.assertIsNotNone(hook._close_block(REPO, "1476"))
+
+    def test_an_unreadable_record_denies_the_merge(self):
+        import close_gate
+        self._record()
+        import preclose_record
+        with mock.patch.object(preclose_record, "RUNNER", lambda *a: mock.Mock(
+                returncode=1, stdout="", stderr="down")):
+            self.assertFalse(hook._preclose_receipt_ok(REPO, "1476", "deadbeef"))
+            self.assertIsNone(hook._close_block(REPO, "1476"))
+            with close_gate.strict(None), self.assertRaises(close_gate.GateReadError):
+                hook._close_block(REPO, "1476")
+
+    def test_a_refusal_names_a_record_it_could_not_read(self):
+        """harmonic-forge#1869: a failed read is not a missing receipt, with a local file or not."""
+        import close_gate
+        import preclose_record
+        self._record()
+        body = preclose_record.heading(REPO, 1476) + "\n\nbroken"
+        broken = json.dumps({"login": REPO.split("/")[0], "body": body, "html_url": "u"})
+        for code, line, says, retry in ((1, "", "could not be read", True),
+                                        (0, broken, "Restore its text", False)):
+            with self.subTest(says=says), mock.patch.object(preclose_record, "_CACHE", {}), \
+                    mock.patch.object(preclose_record, "RUNNER", lambda *a, _c=code, _l=line: mock.Mock(
+                        returncode=_c, stdout=_l, stderr="down")):
+                text = hook._deny_text(REPO, "1476", "9", "deadbeef")
+                with close_gate.strict(None):  # the gh shim and batch-preflight
+                    self.assertEqual(hook._deny_text(REPO, "1476", "9", "deadbeef"), text)
+                self.assertIn(says, text)
+                self.assertIn("No new pass is needed", text)
+                self.assertEqual("retry when" in text, retry)
+                self.assertNotIn("preclose_check.py", text)
+            self._write_receipt(REPO, 1476, "deadbeef")
 
     def test_incomplete_status_is_not_ok(self):
         self._write_receipt(REPO, 1476, "deadbeef", status="planned")

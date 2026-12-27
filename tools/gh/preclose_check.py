@@ -15,7 +15,8 @@ fills the gap, and refuses a second pass on the same diff.
 **It is not a gate and it emits no verdict.** A subagent panel whose findings
 Lane 1 interprets and summarizes is still self-grading with one level of
 indirection. Closure authority is unchanged: only the operator's explicit
-`Close H<N>`/`Close F<N>`. This script takes no action on GitHub.
+`Close H<N>`/`Close F<N>`. Its one write to GitHub is the receipt's record, a comment
+on the issue (harmonic-forge#1869).
 
 ## Panel size
 
@@ -68,6 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preclose_passes  # noqa: E402  (harmonic-forge#834)
 import preclose_enrollment  # noqa: E402  (harmonic-forge#890)
 import imc_waiver  # noqa: E402  (harmonic-forge#895)
+import preclose_record  # noqa: E402  (harmonic-forge#1869)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "settings"))
 from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
 import _caller_path  # noqa: E402  (harmonic-forge#1117)
@@ -116,7 +118,7 @@ HIGH_BLAST_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(^|/)(scripts|tools/gh)/post_lane1_issue\.py$"), "Lane 1 issue-body write path"),
     # harmonic-forge#1176: R-0371's enumerated authorization surfaces.
     (re.compile(r"(^|/)tools/gh/(_auto_ae|_carry_forward|_standing_grant|imc_waiver|force_grant|"
-                r"preclose_check|preclose_passes|preclose_enrollment|kill_check|pitch_receipt|"
+                r"preclose_check|preclose_passes|preclose_record|preclose_enrollment|kill_check|pitch_receipt|"
                 r"sticky_receipt|check_lane3_ready|_prod_run|_exempt_conflict|gate_ci)\.py$"),
      "authorization surface (R-0371) — mints, waives or gates a merge"),
     (re.compile(r"(^|/)tools/runner/"), "unattended runner — decides what is proposed for merge"),
@@ -315,7 +317,7 @@ def require_force_grant(repo: str, issue: int, head_sha: str, mode: str = "plain
     head (pass-1 P1-1)."""
     if _PROBING:
         if mode == "plain":
-            covered = preclose_passes.force_head(find_receipt(repo, issue))
+            covered = preclose_passes.force_head(prior_receipt(repo, issue))
             if not covered:
                 raise SystemExit(
                     f"preclose-check: force-probe: a FORCE line for {repo}#{issue} would be "
@@ -1224,6 +1226,43 @@ def read_receipt(path: Path) -> dict | None:
 
 
 def find_receipt(repo: str, issue: int) -> dict | None:
+    """The issue's receipt: the newest record on GitHub, whatever the local file
+    holds (harmonic-forge#1869). With no record, the local file. A record that
+    cannot be read raises `preclose_record.RecordUnreadable`, a local file or
+    not, because that file may be stale and None means that no pass has run."""
+    record = preclose_record.latest(repo, issue)
+    if record is None:
+        return local_receipt(repo, issue)
+    path = receipt_path(repo, issue)
+    if not _PROBING and not path.exists():
+        _cache_record(path, record)
+    return record
+
+
+def prior_receipt(repo: str, issue: int) -> dict | None:
+    """`find_receipt` for a step that records one: a failed read is tried again,
+    then refuses the step (harmonic-forge#1869)."""
+    try:
+        preclose_record.latest(repo, issue, tries=preclose_record.TRIES)
+        return find_receipt(repo, issue)
+    except preclose_record.RecordUnreadable as exc:
+        raise SystemExit(f"preclose-check: {exc} Nothing recorded (harmonic-forge#1869).") from None
+
+
+def _cache_record(path: Path, record: dict) -> None:
+    """Write the local file from the record, only when there is none: a hook
+    reads without the receipt lock, so it never replaces a file. Best effort."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, suffix=".tmp") as handle:
+            json.dump(record, handle, indent=2)
+            handle.flush()
+            os.link(handle.name, path)
+    except OSError:
+        return
+
+
+def local_receipt(repo: str, issue: int) -> dict | None:
     """The user-level receipt for `repo`#`issue`, or the pre-#778
     repo-anchored one if the user-level store has nothing -- one release's
     fallback, never a second write target: every write still goes only to
@@ -1274,7 +1313,7 @@ def check_pass_cap(repo: str, issue: int, head_sha: str, main_ref: str, force: b
     never patch-id). Replaces the old per-SHA check, which re-armed on every
     head change and so allowed unbounded passes."""
     if force and not reforge:
-        receipt = find_receipt(repo, issue)
+        receipt = prior_receipt(repo, issue)
         reason = preclose_passes.refusal(receipt, head_sha, None, main_ref, reforge, force,
                                          repo=repo, issue=issue)
         if reason:
@@ -1285,7 +1324,7 @@ def check_pass_cap(repo: str, issue: int, head_sha: str, main_ref: str, force: b
         if reason:
             raise SystemExit(f"preclose-check: {repo}#{issue} at {head_sha[:12]}: {reason}")
         return
-    reason = preclose_passes.refusal(find_receipt(repo, issue), head_sha, None, main_ref, reforge,
+    reason = preclose_passes.refusal(prior_receipt(repo, issue), head_sha, None, main_ref, reforge,
                                      force, repo=repo, issue=issue)
     if reason:
         raise SystemExit(f"preclose-check: {repo}#{issue} at {head_sha[:12]}: {reason}")
@@ -1304,17 +1343,33 @@ def write_receipt(repo: str, issue: int, head_sha: str, size: int, status: str,
     `extra` carries the cross-family half (harmonic-forge#701) in the SAME
     receipt, under the same key -- one pass is one receipt, whichever families
     it used (AC3).
+
+    On a home repo the receipt is posted on the issue first, and a post that
+    does not show there raises with nothing changed here (harmonic-forge#1869).
     """
-    directory = receipt_dir()
-    directory.mkdir(parents=True, exist_ok=True)
+    payload = {"repo": repo, "issue": issue, "reviewed_sha": head_sha,
+               "refuters": size, "status": status, **(extra or {})}
+    posted = preclose_record.enabled(repo)
+    if posted:
+        preclose_record.publish(repo, issue, payload)
     path = receipt_path(repo, issue)
     # harmonic-forge#826: one receipt per issue is overwritten by each pass,
     # so the previous pass is archived first -- best-effort, because the new
     # receipt is what the merge guard reads and must always be written.
-    _archive_previous_receipt(path, repo)
-    payload = {"repo": repo, "issue": issue, "reviewed_sha": head_sha,
-               "refuters": size, "status": status, **(extra or {})}
-    handle = tempfile.NamedTemporaryFile("w", dir=directory, delete=False, suffix=".tmp")
+    try:
+        _archive_previous_receipt(path, repo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return _replace_json(path, payload)
+    except OSError as exc:
+        if not posted:
+            raise
+        raise SystemExit(f"preclose-check: the step IS recorded on {repo}#{issue}. Do not run it again, unless it is "
+                         "a plan: run that again, once the folder can be written, to print its panel. Only the local "
+                         f"copy {path} could not be written: {exc} (harmonic-forge#1869).") from exc
+
+
+def _replace_json(path: Path, payload: dict) -> Path:
+    handle = tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, suffix=".tmp")
     try:
         json.dump(payload, handle, indent=2)
         handle.flush()
@@ -1492,7 +1547,7 @@ def plan(args: argparse.Namespace) -> int:
     # without --tier sizes the panel at the tier the last pass was sized at,
     # and records that same tier, so the event never names a tier the panel
     # was not sized at.
-    prior = find_receipt(repo, args.issue)
+    prior = prior_receipt(repo, args.issue)
     tier = args.tier or preclose_passes.last_tier(prior)
     size, why = panel_size(reasons, tier, lines=changed_lines(args.base, args.head),
                            dirty=bool(dirty))
@@ -1503,6 +1558,32 @@ def plan(args: argparse.Namespace) -> int:
     if _PROBING:
         # harmonic-forge#1938: `decide` writes nothing; the panel print is the stop.
         raise ProbeStop(f"plan would print a {size}-refuter panel here")
+
+    # Recorded before the panel is printed: a plan that is not recorded shows no
+    # panel to run (harmonic-forge#1869).
+    # harmonic-forge#834: a planned receipt overwrites the complete one, so
+    # it must carry the pass history forward or the count would reset.
+    # The tier the panel was sized at, so --complete (which is not given
+    # --tier in the documented flow) labels its event with it (#889).
+    # harmonic-forge#1711: --complete refuses a findings file older than this.
+    # A re-plan at the same head (after a crash or compaction) keeps the first
+    # plan's time, so the panel's findings written between the two plans are
+    # not refused.
+    # A re-plan of a pre-#1711 planned receipt at the same head stays a legacy
+    # receipt with no time (pass-1 cluster PATCH, mechanism B): a fresh time
+    # there would refuse the findings this pass already wrote.
+    planned_at: str | None = datetime.now(timezone.utc).isoformat()
+    if (isinstance(prior, dict) and prior.get("status") == "planned"
+            and preclose_passes.reviewed_head(prior) == head_sha):
+        kept = prior.get("planned_at")
+        planned_at = kept if isinstance(kept, str) else None
+    extra = {**preclose_passes.carried(prior), "tier": tier or "unset"}
+    extra.pop("planned_at", None)
+    if planned_at is not None:
+        extra["planned_at"] = planned_at
+    write_receipt(repo, args.issue, head_sha, size, status="planned", extra=extra)
+    if new_event:
+        preclose_enrollment.append(enrollment_file, new_event)
 
     print(f"preclose-check plan for {repo}#{args.issue}")
     print(f"  diff:     {args.base}...{args.head} @ {head_sha[:12]} ({len(files)} files)")
@@ -1541,29 +1622,6 @@ def plan(args: argparse.Namespace) -> int:
           f"--repo {repo} --issue {args.issue} --gate --findings <file>")
     print()
     print(NOT_A_GATE)
-    # harmonic-forge#834: a planned receipt overwrites the complete one, so
-    # it must carry the pass history forward or the count would reset.
-    # The tier the panel was sized at, so --complete (which is not given
-    # --tier in the documented flow) labels its event with it (#889).
-    # harmonic-forge#1711: --complete refuses a findings file older than this.
-    # A re-plan at the same head (after a crash or compaction) keeps the first
-    # plan's time, so the panel's findings written between the two plans are
-    # not refused.
-    # A re-plan of a pre-#1711 planned receipt at the same head stays a legacy
-    # receipt with no time (pass-1 cluster PATCH, mechanism B): a fresh time
-    # there would refuse the findings this pass already wrote.
-    planned_at: str | None = datetime.now(timezone.utc).isoformat()
-    if (isinstance(prior, dict) and prior.get("status") == "planned"
-            and preclose_passes.reviewed_head(prior) == head_sha):
-        kept = prior.get("planned_at")
-        planned_at = kept if isinstance(kept, str) else None
-    extra = {**preclose_passes.carried(prior), "tier": tier or "unset"}
-    extra.pop("planned_at", None)
-    if planned_at is not None:
-        extra["planned_at"] = planned_at
-    write_receipt(repo, args.issue, head_sha, size, status="planned", extra=extra)
-    if new_event:
-        preclose_enrollment.append(enrollment_file, new_event)
     return 0
 
 
@@ -1723,7 +1781,7 @@ def complete(args: argparse.Namespace) -> int:
           needs=("head",))
     # harmonic-forge#1646: a planned receipt names the head the panel was
     # sized for and reviewed. A different head is not what the panel read.
-    prior = check("prior receipt", lambda: find_receipt(repo, args.issue), needs=("--repo",))
+    prior = check("prior receipt", lambda: prior_receipt(repo, args.issue), needs=("--repo",))
     target = None
     if head_sha and isinstance(prior, dict) and prior.get("status") == "planned":
         planned = preclose_passes.reviewed_head(prior)
@@ -2516,7 +2574,7 @@ def cluster_verdict(args: argparse.Namespace) -> int:
     repo = registered_repo(args.repo)
     if args.force:
         imc_refusal(repo, args.issue, "--cluster-verdict with --force")
-    prior = find_receipt(repo, args.issue)
+    prior = prior_receipt(repo, args.issue)
     if not prior:
         raise SystemExit("preclose-check: --cluster-verdict needs a prior receipt")
     passes = preclose_passes.current(preclose_passes.history(prior))
@@ -2586,7 +2644,7 @@ def post_verdict(args: argparse.Namespace) -> int:
     if ancestry_refusal:
         raise SystemExit(f"preclose-check: {ancestry_refusal} Nothing recorded.")
     _require_branch_head(head_sha, args.main, "--post-verdict")
-    prior = find_receipt(repo, args.issue) or {}
+    prior = prior_receipt(repo, args.issue) or {}
     passes = preclose_passes.current(preclose_passes.history(prior))
     if (len(passes) < preclose_passes.MAX_PASSES
             or preclose_passes.cap_message(passes) != preclose_passes.STICKY_WICKET):
@@ -2824,7 +2882,7 @@ def rebase_verdict(args: argparse.Namespace) -> int:
     if ancestry:
         raise SystemExit(f"preclose-check: {ancestry} Nothing recorded.")
     # (b)
-    prior = find_receipt(repo, args.issue)
+    prior = prior_receipt(repo, args.issue)
     entry = preclose_passes.rebase_reviewed_entry(prior)
     if entry is None:
         raise SystemExit(f"preclose-check: --rebase-verdict: {repo}#{args.issue} has no completed "
@@ -2918,8 +2976,12 @@ def rebase_verdict(args: argparse.Namespace) -> int:
         # harmonic-forge#1938: the real refusal text, with no sticky record.
         raise SystemExit(REBASE_FINDING.format(what=what))
     if what:
-        _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id,
-                               resolved["resolution_diff_sha256"], entry.get("sha"))
+        try:
+            _record_rebase_refusal(repo, args.issue, prior, head_sha, what, call_id,
+                                   resolved["resolution_diff_sha256"], entry.get("sha"))
+        except SystemExit as exc:
+            raise SystemExit(f"preclose-check: --rebase-verdict: a finding on the resolution blocks "
+                             f"(D26): {what}; correct the resolution on a new head.\n{exc}") from None
         raise SystemExit(REBASE_FINDING.format(what=what))
     cross_ms = cross_family_ms(args)
     # (g) D25, read per D29 and pitch N2

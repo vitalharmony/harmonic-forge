@@ -384,6 +384,8 @@ COVERAGE = {
     ("_dispatch", "--post-verdict is one cross-family"): OTHER_MODE,
     ("_dispatch", "--cluster-verdict needs"): OTHER_MODE,
     ("_isolated_mode", "isolated git could not run"): ("no_git", "isolated git could not run"),
+    ("prior_receipt", "Nothing recorded (harmonic-forge#1869)"): ("no_github", "record is down"),
+    ("write_receipt", "the step IS recorded on"): exempt("a dry run stops before the write"),
     ("_probe_blockers", "force-probe"): FORCE_ONLY,
     ("require_force_grant", "--force on "): FORCE_ONLY,
     ("require_force_grant", "a FORCE line for "): FORCE_ONLY,
@@ -561,6 +563,10 @@ class Fixtures(DryRunBase):
             case "no_git":
                 with patch.object(preclose_passes, "isolated_git",
                                   side_effect=preclose_passes.GitIsolationError("x")):
+                    return base()
+            case "no_github":
+                record = preclose.preclose_record
+                with patch.object(record, "latest", side_effect=record.RecordUnreadable("record is down")):
                     return base()
             case "imc":
                 with patch.object(preclose.imc_waiver, "waiver_receipt", return_value={"s": 1}):

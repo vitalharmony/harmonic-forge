@@ -1125,7 +1125,7 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
         except Exception as exc:  # noqa: BLE001 - an unread receipt may hold the head
             # harmonic-forge#1422 sticky-wicket: one read, one file, its path named.
             return (f"FORCE REFUSED for {key}: {exc}, so {sha_prefix} cannot be shown "
-                    "unreviewed. Repair or remove that file, then retype the line. No grant written.")
+                    "unreviewed. Repair what it names, then retype the line. No grant written.")
         if reviewed:
             binds = ("a reforge binds the new head the reforged code lands on" if mode == "reforge"
                      else "a rebase binds the hand-resolved head --rebase-verdict has not recorded")

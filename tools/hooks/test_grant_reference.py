@@ -67,6 +67,13 @@ def setUpModule() -> None:
     env.start()
     unittest.addModuleCleanup(env.stop)
     os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+    # No test reads a real issue: it has no preclose record (harmonic-forge#1869).
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+    for name, value in (("RUNNER", lambda *_a: mock.Mock(returncode=0, stdout="", stderr="")),
+                        ("_CACHE", {})):
+        patcher = mock.patch(f"preclose_record.{name}", value)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
 
 
 class ShorthandKeepsTheGrammar(unittest.TestCase):

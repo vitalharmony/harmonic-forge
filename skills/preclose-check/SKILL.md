@@ -47,6 +47,17 @@ not proof against a session that can write files.
    prunable registration), a plain copy with `rm -rf`
    (harmonic-forge#1654).
 
+   **Where the receipt lives** (harmonic-forge#1869). On a home repo every step,
+   the plan included, posts the whole receipt on the issue as
+   `## Preclose record — <KEY>`, and is recorded only once that comment is read
+   back. The newest one is the receipt; the local file is a cache, so a lost state
+   folder changes nothing. After a step that says it is not recorded, run it
+   again. After one that says it is not known, open the issue first, and run it
+   again only if no record was posted while it ran, or if it was a plan, to print
+   its panel. While GitHub cannot be read, no step records and the merge is
+   refused. Run every step with the `~/harmonic-forge` copy of the tool, never a
+   worktree's own.
+
 2. **Plan the panel**, run from the repo under review (the receipt is written
    to a user-level store, `~/.claude/state/preclose/`, shared across
    checkouts the way `BATCH_STATE_PATH` already is — harmonic-forge#778 —

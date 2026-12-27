@@ -23,6 +23,16 @@ import force_grant  # noqa: E402
 HEAD = "c" * 40
 
 
+def setUpModule() -> None:
+    """No test reads a real issue: it has no preclose record (harmonic-forge#1869)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+    for name, value in (("RUNNER", lambda *_a: mock.Mock(returncode=0, stdout="", stderr="")),
+                        ("_CACHE", {})):
+        patcher = mock.patch(f"preclose_record.{name}", value)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
+
+
 class ForceTrigger(unittest.TestCase):
     real_covered_head = staticmethod(force_grant.covered_head)
 
@@ -99,6 +109,25 @@ class ForceTrigger(unittest.TestCase):
         with mock.patch.object(force_grant, "covered_head", lambda repo, issue: None):
             self.assertIn("no preclose receipt", self.force("FORCE F1166: reason"))
         self.assertIsNone(self.grant())
+
+    def test_an_unreadable_record_writes_nothing_and_says_why(self) -> None:
+        """harmonic-forge#1869: the hook refuses; it never fails with no answer."""
+        def unreadable(_repo, _issue):
+            raise RuntimeError("the preclose record could not be read.")
+        with mock.patch.object(force_grant, "covered_head", unreadable):
+            self.assertIn("could not be read", self.force("FORCE F1166: reason"))
+        self.assertIsNone(self.grant())
+
+    def test_a_malformed_record_writes_nothing_and_says_why(self) -> None:
+        """harmonic-forge#1869: through the real lookup, for a plain and a reforge line."""
+        line = json.dumps({"login": "vitalharmony", "body": "## Preclose record — F1166\n\nbroken", "html_url": "u"})
+        for prompt in ("FORCE F1166: reason", "FORCE F1166 reforge " + "d" * 40 + ": reason"):
+            with self.subTest(prompt=prompt), mock.patch("preclose_record._CACHE", {}), \
+                    mock.patch("preclose_record.RUNNER",
+                               lambda *_a: mock.Mock(returncode=0, stdout=line, stderr="")), \
+                    mock.patch.object(force_grant, "covered_head", self.real_covered_head):
+                self.assertIn("does not parse", self.force(prompt))
+            self.assertIsNone(self.grant())
 
     def test_the_grant_binds_to_the_post_verdict_head_through_the_real_lookup(self) -> None:
         """Preclose pass 1, finding 4: covered_head and force_head are not stubbed;
