@@ -3,7 +3,8 @@ hold the release. One pass measures the corpus and proposes reductions
 and justified adoptions, so the measures trend to zero. Until the
 follow-on skill ships it is this by-hand checklist. It runs no scan: it
 reads the snapshot that {{step:Later is empty}} copied, and reads by number
-any issue that has moved since.
+any issue that has moved since. If that step got no snapshot, stop this pass and
+ask the operator.
 1. Write `ledger.json` next to that snapshot, in
    `~/Harmonic_Projects/reports/release-reviews/forge-v{{version}}.0/`, in
    harmonic-forge#1788's shape: `{repo, sha, tag, boundary_kind, review date}`,
