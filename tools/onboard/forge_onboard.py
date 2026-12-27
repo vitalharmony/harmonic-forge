@@ -1367,6 +1367,14 @@ def apply(project: Project, dry_run: bool = False) -> list[Check]:
         code, err = _run([sys.executable, str(sync), "--project", str(project.checkout)])
         done.append(Check("directives", OK if code == 0 else FAIL,
                           "synced" if code == 0 else err))
+    # A plain session's hooks, in the repo's untracked settings (harmonic-forge#2218).
+    if dry_run:
+        done.append(Check("session hooks", OK, f"would run sync_pieces.py --project {project.checkout}"))
+    else:
+        code, err = _run([sys.executable, str(source / "tools" / "onboard" / "sync_pieces.py"),
+                          "--project", str(project.checkout)])
+        done.append(Check("session hooks", OK if code == 0 else FAIL,
+                          "synced" if code == 0 else err))
     return done
 
 
