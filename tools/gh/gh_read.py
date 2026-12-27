@@ -198,9 +198,8 @@ def _milestones(repo: str) -> tuple[str, object]:
 
 def _board_run(cmd: list[str], owner: str) -> subprocess.CompletedProcess:
     """One board call with the board's token. A call that hangs raises, so the other side is tried."""
-    from projects_token import projects_env  # noqa: PLC0415
-    return subprocess.run(cmd, capture_output=True, text=True, env=projects_env(cmd, owner=owner),
-                          timeout=BOARD_TIMEOUT_SECONDS)
+    import gh_issue  # noqa: PLC0415 -- the board runner, which picks the projects token
+    return gh_issue.rest_runner(cmd, owner, timeout=BOARD_TIMEOUT_SECONDS)
 
 
 def _board(repo: str, numbers: list[int], fields: list[str]) -> tuple[str, object]:
