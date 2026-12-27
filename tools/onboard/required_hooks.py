@@ -25,6 +25,34 @@ REQUIRED_HOOKS: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("grant_ci_plan_override.py", "UserPromptSubmit", None),
 )
 
+# The 21 hooks the operator approved as protections (harmonic-forge#2203, "Levels of
+# the hooks"). The core lane set itself must wire each of these, in the shape of
+# REQUIRED_HOOKS above: a copy in one repo's settings covers no other repo. Every
+# other hook is Standard or Optional there, and is not checked here.
+_ALL_EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+LANE_PROTECTIONS: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
+    *((script, "PreToolUse", ("Bash",)) for script in (
+        "batch_gate.py", "block_closing_keywords.py", "block_data_migration_close.py",
+        "block_gate_and_write_same_command.py", "block_irreversible_ops.py",
+        "block_lane2_status_claims.py", "block_missing_preclose_inspection.py",
+        "block_route_tightened_merge.py", "block_undetermined_phase_close.py",
+        "deny_lane3_ae_self_post.py", "enforce_gate_ci_on_raw_post.py",
+        "lane3_cloud_cli_policy.py", "precheck_gate.py")),
+    ("block_lane1_status_claims.py", "PreToolUse", ("Bash", "Edit", "Write")),
+    ("precheck_store_guard.py", "PreToolUse", ("Bash", *_ALL_EDITS)),
+    ("auto_ae_toggle.py", "PreToolUse",
+     ("Bash", *_ALL_EDITS, "Monitor", "CronCreate", "ScheduleWakeup", "RemoteTrigger")),
+    ("auto_ae_toggle.py", "UserPromptSubmit", None),
+    ("deny_cross_session_contact.py", "PreToolUse", ("SendMessage",)),
+    ("batch_consume.py", "PostToolUse", ("Bash",)),
+)
+# The approved protections the lane set leaves out, each with its reason.
+NOT_IN_THE_LANE_SET: dict[str, str] = {
+    "deny_advisory_subagent_gh_writes.py": "wired in the advisory agents' own files",
+    "gate_codex_tool.py": "Codex only",
+    "lane3_codex_write_guard.py": "Codex only",
+}
+
 
 def _covers(matcher: object, tool: str) -> bool:
     if matcher in (None, "", "*"):
@@ -35,10 +63,10 @@ def _covers(matcher: object, tool: str) -> bool:
         return False
 
 
-def required_hook_gaps(hooks: dict) -> list[str]:
+def required_hook_gaps(hooks: dict, required: tuple = REQUIRED_HOOKS) -> list[str]:
     """Each requirement `hooks` does not satisfy, as a readable string."""
     gaps: list[str] = []
-    for script, event, tools in REQUIRED_HOOKS:
+    for script, event, tools in required:
         blocks = hooks.get(event) if isinstance(hooks.get(event), list) else []
         named = [b for b in blocks if isinstance(b, dict)
                  and any(isinstance(h, dict) and script in str(h.get("command", ""))

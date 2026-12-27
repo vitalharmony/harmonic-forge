@@ -89,7 +89,7 @@ class MainBranchTrackedFileTests(_RepoTestCase):
         own directory is a feature-branch (or untracked-there) checkout,
         but whose TARGET is a tracked file in a second repo that has
         `main` checked out, must still be blocked. This is the exact shape
-        of HRSE2's `.claude/rules/backend-python.md` -> ~/harmonic-forge
+        of HRSE2's `.claude/rules/lane-shorthand.md` -> ~/harmonic-forge
         symlinks. `lane2_write_in_main_checkout` above already defends
         against this by checking both the lexical and resolved path; this
         guard must too."""

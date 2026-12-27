@@ -128,6 +128,8 @@ class ResolvesUnderTheRoot(_Tmp):
     def test_the_committed_sets_build_under_a_copied_root(self):
         root = self.forge("forge-x")
         (root / "tools" / "lane").mkdir()
+        (root / "tools" / "gh").mkdir()
+        shutil.copy(ROOT / "tools" / "gh" / "block_closing_keywords.py", root / "tools" / "gh")
         for name in ("lane_hooks.json", "lane_hooks.operator.json"):
             shutil.copy(HERE / name, root / "tools" / "lane" / name)
         data = hs.load_effective(root / "tools" / "lane" / "lane_hooks.json", "operator", forge_root=root)

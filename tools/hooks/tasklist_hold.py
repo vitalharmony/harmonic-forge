@@ -41,7 +41,11 @@ is this lane's own.
    (`tasklist_owed.record_if_stale`, harmonic-forge#1221), when this session
    holds an open entry for the issue last written before that post. Reforge epoch 4: only a successful TaskCreate or TaskUpdate that
    gives an entry carrying the key its subject clears the marker
-   (`posttooluse_decide`). For this rule, Stop compares nothing.
+   (`posttooluse_decide`). For this rule, Stop compares nothing. On a lane's own
+   loop tick, `reconcile_tasklist.py` (harmonic-forge#2141) also records an issue
+   that closed, another lane's post, and a completed entry never deleted. That
+   last marker names a task, not a key: Stop clears it once the entry has left
+   the list or is open again.
 3. An entry names a concrete step (read, review, push/PR, post), never only
    the issue.
 4. With no active step, nothing is `in_progress`; while working, at most one
@@ -135,6 +139,12 @@ def issue_closed(key: str) -> bool:
     cannot be established; the caller denies. Read live every time, never
     cached (reforge epoch 1 sticky-wicket): a stored closed state is exactly
     the stale evidence a reopen invalidates."""
+    return read_issue(key, GH_TIMEOUT)[0]
+
+
+def read_issue(key: str, timeout: float) -> tuple[bool, str]:
+    """`(closed, updated_at)` from one live read, `updated_at` "" when the read
+    did not return it. Raises RuntimeError when the state cannot be established."""
     prefix, number = key[0], key[1:]
     if prefix in OTHER_ACCOUNT:
         raise RuntimeError(f"{key} is on the harmonicarchitect account; its state is "
@@ -143,15 +153,16 @@ def issue_closed(key: str) -> bool:
     if not repo:
         raise RuntimeError(f"no repo maps to prefix {prefix}")
     try:
-        done = subprocess.run(["gh", "api", f"repos/{repo}/issues/{number}", "--jq", ".state"],
-                              capture_output=True, text=True, timeout=GH_TIMEOUT)
+        done = subprocess.run(["gh", "api", f"repos/{repo}/issues/{number}", "--jq",
+                               '.state + "\\t" + .updated_at'],
+                              capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"reading {repo}#{number}: {exc}") from exc
-    state = done.stdout.strip()
+    state, _, updated_at = done.stdout.strip().partition("\t")
     if done.returncode or state not in ("open", "closed"):
         raise RuntimeError(f"reading {repo}#{number}: exit {done.returncode} "
                            f"{(done.stderr or state).strip()[:200]}")
-    return state == "closed"
+    return state == "closed", updated_at
 
 
 def issue_in_later(key: str) -> bool:
@@ -449,18 +460,20 @@ def posttooluse_decide(payload: dict) -> str | None:
 
 def stop_decide(payload: dict) -> tuple[str, str]:
     """AC2/AC3 (epoch 4): `("allow", "")` or `("block", reason)`. Compares
-    nothing: every marker left is an update still owed."""
+    nothing for a key's marker: every one left is an update still owed. A
+    `completed` marker is compared with the list (harmonic-forge#2141)."""
     if not os.environ.get("LANE"):
         return "allow", ""
     session = payload.get("session_id") or ""
     if not session:
         return "allow", ""
     found = owed.markers(session)
+    finished = owed.completed_markers(session)
     try:
         entries = owed.read_entries(session)
     except OSError as exc:
         _note(f"task list unreadable at Stop ({exc}); rule 4 not checked")
-        entries = []
+        entries, finished = [], []  # an unread list never clears a completed marker
     active = [e for e in entries if e.get("status") == "in_progress"]
     # Pass-1 cluster PATCH (mechanism A): the owed section is the only new code on
     # this path, so its fault drops only its own section; the in_progress and
@@ -470,7 +483,7 @@ def stop_decide(payload: dict) -> tuple[str, str]:
     except Exception as exc:  # noqa: BLE001 - the other sections must still block
         _note(f"owed entries not checked at Stop ({type(exc).__name__}: {exc})")
         owed_now = []
-    if not found and not active and not owed_now:
+    if not found and not finished and not active and not owed_now:
         return "allow", ""
     transcript = payload.get("transcript_path") or ""
     if asks_a_question(last_assistant_text(transcript or None, payload)):
@@ -479,17 +492,23 @@ def stop_decide(payload: dict) -> tuple[str, str]:
     # ends. No marker is cleared, so the next Stop names the same items.
     if operator_queue.yielding(payload):
         return "allow", ""
+    undeleted = _undeleted(session, finished, entries)
+    if not found and not undeleted and not active and not owed_now:
+        return "allow", ""
     # harmonic-forge#1445 pass 1 (sticky-wicket PATCH): one block names every
     # reason. A stop chain gets one block (stop_hook_active lets the next Stop
     # through), so a marker block that dropped the in_progress list would let
     # the stall end the turn.
     sections = []
-    if found:
+    if found or undeleted:
         missing = [f"  - {m['key']}: after `{m.get('kind') or 'post'}`, create or rewrite its entry"
                    for m in found]
+        missing += [f"  - {e.get('subject') or e.get('id')}: completed and still on the list, "
+                    "delete it" for e in undeleted]
         sections.append("Task-list entries owe an update for this turn's posts:\n"
                         + "\n".join(missing)
-                        + f"\n\nEach entry reads \"{SHAPE}\" (tools/hooks/tasklist_hold.py).")
+                        + (f"\n\nEach entry reads \"{SHAPE}\" (tools/hooks/tasklist_hold.py)."
+                           if found else ""))
     if active:
         names = [f"  - {e.get('subject') or e.get('id')}" for e in active]
         sections.append("These task entries are still in_progress, so a step was left mid-way "
@@ -511,6 +530,17 @@ def stop_decide(payload: dict) -> tuple[str, str]:
                         "this turn takes the owner that acts on it (`operator`, `lane2`, `lane3`, "
                         "`ci`, or `bg` with its `bg_ref`) and a `waiting on` in its subject.")
     return "block", "\n\n".join(sections)
+
+
+def _undeleted(session: str, finished: list[dict], entries: list[dict]) -> list[dict]:
+    """harmonic-forge#2141: the completed entries whose marker still stands. A
+    marker is cleared once its entry has left the list, or is open again: an
+    open issue's last entry cannot be deleted (rule 1)."""
+    completed = {str(e.get("id")): e for e in entries if e.get("status") == "completed"}
+    for marker in finished:
+        if marker["task"] not in completed:
+            owed.clear_completed(session, marker["task"])
+    return [completed[m["task"]] for m in finished if m["task"] in completed]
 
 
 def _owed_entries(session: str, entries: list[dict]) -> list[dict]:

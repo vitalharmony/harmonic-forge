@@ -3,6 +3,7 @@ lock-contention behavior, and the one-shot override.
 """
 import json
 import os
+import shlex
 import sys
 import tempfile
 import time
@@ -109,85 +110,101 @@ class ScanReason(unittest.TestCase):
                 self.assertIsNone(gsp.scan_reason(argv))
 
 
-class Budget(unittest.TestCase):
-    def setUp(self):
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._patch_cache_dir = mock.patch.object(gsp, "_CACHE_DIR", Path(self._tmpdir.name))
-        self._patch_budget_file = mock.patch.object(
-            gsp, "_BUDGET_FILE", Path(self._tmpdir.name) / "gh_core_budget.json")
-        self._patch_lock_file = mock.patch.object(
-            gsp, "_BUDGET_LOCK_FILE", Path(self._tmpdir.name) / "gh_core_budget.json.lock")
-        self._patch_cache_dir.start()
-        self._patch_budget_file.start()
-        self._patch_lock_file.start()
+def headers(remaining: int, resource: str = "core", reset: float | None = None) -> str:
+    return (f"HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: {remaining}\r\n"
+            f"X-Ratelimit-Reset: {int(reset or time.time() + 1800)}\r\n"
+            f"X-Ratelimit-Resource: {resource}\r\n\r\n")
 
-    def tearDown(self):
-        self._patch_cache_dir.stop()
-        self._patch_budget_file.stop()
-        self._patch_lock_file.stop()
-        self._tmpdir.cleanup()
+
+class Budget(unittest.TestCase):
+    """harmonic-forge#2164: both figures come from the account's record, or one header read."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("GH_CONFIG_DIR", "GH_ACCT_HOME", "LANE", "GH_TOKEN", "GITHUB_TOKEN"):
+            os.environ.pop(name, None)
+        os.environ["GH_CONFIG_DIR"] = "/any/vitalharmony"
+        self.calls = []
+
+    def served(self, stdout, returncode=0):
+        def run(argv, **_kwargs):
+            self.calls.append(argv)
+            return mock.Mock(stdout=stdout(argv) if callable(stdout) else stdout, returncode=returncode)
+        return mock.patch.object(gsp.subprocess, "run", side_effect=run)
+
+    def age(self, seconds):
+        path = gsp.gh_budget.record_path("vitalharmony")
+        data = json.loads(path.read_text())
+        for figure in data.values():
+            figure["seen_at"] -= seconds
+        path.write_text(json.dumps(data))
 
     def test_403_response_still_parses_headers(self):
         """A 403 rate-limit response still carries the X-Ratelimit-* headers
         in `gh api -i`'s stdout, regardless of exit code."""
-        fake_result = mock.Mock(
-            stdout=(
-                "HTTP/2.0 403 Forbidden\r\n"
-                "X-Ratelimit-Remaining: 0\r\n"
-                "X-Ratelimit-Reset: 1234567890\r\n"
-                "\r\n{\"message\": \"rate limited\"}"
-            ),
-            returncode=1,
-        )
-        with mock.patch.object(gsp, "_fetch_budget_live", wraps=gsp._fetch_budget_live), \
-             mock.patch("subprocess.run", return_value=fake_result):
-            result = gsp.budget()
-        self.assertEqual(result, (0, 1234567890.0))
+        with self.served(headers(0).replace("200 OK", "403 Forbidden") + '{"message": "rate limited"}', 1):
+            self.assertEqual(gsp.budget()[0], 0)
 
-    def test_stale_cache_triggers_refetch(self):
-        gsp._atomic_write_json(gsp._BUDGET_FILE, {
-            "remaining": 500, "reset_epoch": 111.0, "fetched_at": time.time() - 120,
-        })
-        with mock.patch.object(gsp, "_fetch_budget_live", return_value=(4000, 222.0)) as fetch:
-            result = gsp.budget()
-        fetch.assert_called_once()
-        self.assertEqual(result, (4000, 222.0))
+    def test_the_figure_is_the_header_not_the_endpoint(self):
+        def reply(argv):
+            return '{"resources": {"core": {"remaining": 4975}}}' if "rate_limit" in argv else headers(1862) + "{}"
+        with self.served(reply):
+            self.assertEqual(gsp.budget()[0], 1862)
+        self.assertFalse([argv for argv in self.calls if "rate_limit" in argv])
 
-    def test_fresh_cache_does_not_refetch(self):
-        gsp._atomic_write_json(gsp._BUDGET_FILE, {
-            "remaining": 4000, "reset_epoch": 333.0, "fetched_at": time.time(),
-        })
-        with mock.patch.object(gsp, "_fetch_budget_live") as fetch:
-            result = gsp.budget()
-        fetch.assert_not_called()
-        self.assertEqual(result, (4000, 333.0))
+    def test_a_fresh_figure_costs_no_read(self):
+        for resource, ask in (("core", gsp.budget), ("graphql", gsp.graphql_budget)):
+            with self.subTest(resource):
+                gsp.gh_budget.note("vitalharmony-lane2", headers(4000, resource))
+                with self.served("unused"):
+                    self.assertEqual(ask()[0], 4000)
+        self.assertEqual(self.calls, [])
 
-    def test_lock_contention_second_caller_reads_freshly_written_cache(self):
-        """Simulate two 'processes' racing on a stale/absent cache: the first
-        writes under the lock, the second re-checks under the lock and reads
-        that write instead of re-fetching."""
-        call_count = {"n": 0}
+    def test_a_figure_over_a_minute_old_is_read_again_and_noted(self):
+        gsp.gh_budget.note("vitalharmony", headers(500))
+        self.age(61)
+        with self.served(headers(4000)):
+            self.assertEqual([gsp.budget()[0], gsp.budget()[0]], [4000, 4000])
+        self.assertEqual(len(self.calls), 1)
 
-        def fake_fetch_budget_live():
-            call_count["n"] += 1
-            # The first caller's fetch writes the cache as a side effect of
-            # budget() itself; simulate a second caller entering after that
-            # write has already landed by pre-seeding the cache here.
-            gsp._atomic_write_json(gsp._BUDGET_FILE, {
-                "remaining": 999, "reset_epoch": 444.0, "fetched_at": time.time(),
-            })
-            return 999, 444.0
+    def test_a_caller_that_waited_reads_what_the_first_one_noted(self):
+        """The record is read again under the lock."""
+        real_flock = gsp.fcntl.flock
 
-        with mock.patch.object(gsp, "_fetch_budget_live", side_effect=fake_fetch_budget_live):
-            first = gsp.budget()
-            second = gsp.budget()  # cache is now fresh; must not refetch
-        self.assertEqual(first, (999, 444.0))
-        self.assertEqual(second, (999, 444.0))
-        self.assertEqual(call_count["n"], 1)
+        def noted_meanwhile(fd, how):
+            real_flock(fd, how)
+            if not isinstance(fd, int):
+                return  # gh_budget's own write lock
+            gsp.gh_budget.note("vitalharmony", headers(999))
+        with mock.patch.object(gsp.fcntl, "flock", side_effect=noted_meanwhile), self.served("unused"):
+            self.assertEqual(gsp.budget()[0], 999)
+        self.assertEqual(self.calls, [])
 
-    def test_unparseable_headers_return_none(self):
-        with mock.patch("subprocess.run", return_value=mock.Mock(stdout="garbage", returncode=1)):
-            self.assertIsNone(gsp._fetch_budget_live())
+    def test_a_live_answer_that_is_not_current_is_unknown(self):
+        for name, text in (("a passed reset", headers(0, reset=time.time() - 5)),
+                           ("the other budget", headers(7, "graphql"))):
+            with self.subTest(name), self.served(text):
+                self.assertIsNone(gsp._fetch_budget_live())
+
+    def test_a_fresh_graphql_reading_is_never_the_record(self):
+        gsp.gh_budget.note("vitalharmony", headers(4800, "graphql"))
+        with self.served(headers(3000, "graphql")):
+            self.assertEqual(gsp.graphql_budget()[0], 4800)
+            self.assertEqual(gsp.graphql_budget(fresh=True)[0], 3000)
+
+    def test_unreadable_headers_are_unknown(self):
+        with self.served("garbage", 1):
+            self.assertIsNone(gsp.budget())
+            self.assertIsNone(gsp.graphql_budget())
+
+    def test_a_record_that_cannot_be_written_still_answers(self):
+        (Path(os.environ["HOME"]) / ".claude").write_text("a file, not a folder")
+        with self.served(headers(4000)):
+            self.assertEqual(gsp.budget()[0], 4000)
 
 
 class Override(unittest.TestCase):
@@ -341,7 +358,7 @@ class BudgetProbeWithholdsProjectsToken(unittest.TestCase):
             slot = Path(tmp) / "vitalharmony-projects"
             slot.mkdir()
             (slot / "token").write_text("projtok\n")
-            env = {"GH_ACCT_HOME": tmp, "GH_TOKEN": "projtok", "GITHUB_TOKEN": "projtok", "PATH": os.environ.get("PATH", "")}
+            env = {"HOME": tmp, "GH_ACCT_HOME": tmp, "GH_TOKEN": "projtok", "GITHUB_TOKEN": "projtok", "PATH": os.environ.get("PATH", "")}
             seen = {}
 
             def fake_run(argv, **kwargs):
@@ -373,7 +390,7 @@ class ProbeNeverRunsOnTheKeyring(unittest.TestCase):
         from unittest import mock  # noqa: PLC0415
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "vitalharmony-lane1").mkdir()  # no token file
-            env = {"LANE": "1", "GH_ACCT_HOME": tmp, "GH_CONFIG_DIR": str(Path(tmp) / "vitalharmony-lane1"),
+            env = {"HOME": tmp, "LANE": "1", "GH_ACCT_HOME": tmp, "GH_CONFIG_DIR": str(Path(tmp) / "vitalharmony-lane1"),
                    "PATH": os.environ.get("PATH", "")}
             ran = []
             with mock.patch.dict(os.environ, env, clear=True), \
@@ -405,7 +422,7 @@ class ProbeUnreadableTokenIsUnknown(unittest.TestCase):
             slot = Path(tmp) / "vitalharmony-projects"
             slot.mkdir()
             (slot / "token").write_bytes(b"\xff\xfe\x00bad")
-            env = {"GH_ACCT_HOME": tmp, "GH_TOKEN": "x", "PATH": os.environ.get("PATH", "")}
+            env = {"HOME": tmp, "GH_ACCT_HOME": tmp, "GH_TOKEN": "x", "PATH": os.environ.get("PATH", "")}
             ran = []
 
             def record(*a, **k):
@@ -416,6 +433,67 @@ class ProbeUnreadableTokenIsUnknown(unittest.TestCase):
                 self.assertIsNone(gsp._fetch_budget_live())
                 self.assertIsNone(gsp.graphql_budget())
             self.assertEqual(ran, [], "an undecodable projects token file outside a lane must not run gh")
+
+
+class BudgetsSpent(unittest.TestCase):
+    """harmonic-forge#2165: which budget a command spends, in every form it has."""
+    REST, GRAPHQL = frozenset({"core"}), frozenset({"graphql"})
+
+    def _all(self, expected, *commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(gsp.budgets_spent(command.split()), expected)
+
+    def test_rest_only(self):
+        self._all(self.REST, "run list -R o/r", "workflow list", "secret list", "variable list", "cache list", "ssh-key list",
+                  "api repos/o/r/issues/1", "api -X PATCH repos/o/r/issues/1 -f state=x",
+                  "api repos/o/graphql/issues/1")
+
+    def test_graphql_only(self):
+        self._all(self.GRAPHQL, "issue view 5", "issue -R o/r close 5", "issue comment 5 --body-file f",
+                  "pr view 5", "pr checks 5 --watch", "project view 3", "project item-add 3", "release list",
+                  "api graphql -f query=q", "api -f query=q /graphql",
+                  "api https://api.github.com/graphql")
+
+    def test_a_mixed_or_unnamed_command_needs_both(self):
+        self._all(self.REST | self.GRAPHQL, "pr merge 5 --squash", "pr diff 5", "pr create --title t",
+                  "release view v1", "run view 5", "run watch 5", "workflow run ci.yml", "workflow view ci.yml",
+                  "secret set S", "variable set V", "repo view o/r", "issue develop 5", "my-extension run", "search issues x", "")
+
+    def test_only_a_read_of_the_budget_is_a_budget_read(self):
+        for command, expected in (("api rate_limit", True), ("api -i /rate_limit", True),
+                                  ("api -i repos/vitalharmony/harmonic-forge", True),
+                                  ("api repos/vitalharmony/harmonic-forge", False),
+                                  ("api -i repos/o/r/issues/1", False), ("api graphql -f query=q", False),
+                                  ("issue view rate_limit", False), ("api repos/o/r/rate_limit", False), ("", False)):
+            with self.subTest(command=command):
+                self.assertEqual(gsp.is_budget_read(command.split()), expected)
+
+    def test_only_the_two_exact_probes_and_rate_limit_are_budget_reads(self):
+        rest, graphql = ["api", "-i", "repos/vitalharmony/harmonic-forge"], ["api", "-i", "graphql", "-f"]
+        readme = (Path(gsp.__file__).parent / "README.md").read_text()
+        for command in ("gh api -i repos/vitalharmony/harmonic-forge",
+                        "gh api -i graphql -f 'query={rateLimit{remaining resetAt}}'"):
+            with self.subTest(command=command):
+                self.assertIn(f"`{command}`", readme)
+                self.assertTrue(gsp.is_budget_read(shlex.split(command)[1:]))
+        for argv in ([*rest, "-X", "PATCH", "-f", "a=b"], ["api", "-i", "-X", "DELETE", rest[-1]],
+                     ["api", "--include", "-X", "PATCH", rest[-1], "-F", "a=b"], ["api", rest[-1]],
+                     ["api", "-i", "repos/o/r/issues/1"],
+                     ["api", "--include", "repos/vitalharmony/harmonic-forge"],
+                     ["api", "graphql", "-f", "query={rateLimit{remaining resetAt}}"],
+                     [*graphql, "query={rateLimit{remaining} viewer{login}}"],
+                     [*graphql, "query=mutation{a}", "-f", "query={rateLimit{remaining resetAt}}"]):
+            with self.subTest(argv=argv):
+                self.assertFalse(gsp.is_budget_read(argv))
+
+    def test_both_probes_are_budget_reads(self):
+        ran = []
+        with mock.patch.object(gsp.subprocess, "run", side_effect=lambda cmd, **_k: ran.append(cmd) or mock.Mock(stdout="")), \
+                mock.patch.object(gsp, "_probe_env", return_value={}), mock.patch.object(gsp.gh_budget, "note"):
+            gsp._fetch_budget_live()
+            gsp._fetch_graphql_live()
+        self.assertEqual([gsp.is_budget_read(cmd[1:]) for cmd in ran], [True, True])
 
 
 if __name__ == "__main__":

@@ -57,7 +57,7 @@ hooks actually key on.
 spec. A rule fixed once is fixed everywhere on the next pull.
 
 <!-- generated:rule-files -->
-`sync_rules.py` links 3 universal rule files from `rules/` into every project's `.claude/rules/`: [`backend-python.md`](rules/backend-python.md), [`frontend-typescript.md`](rules/frontend-typescript.md), [`lane-shorthand.md`](rules/lane-shorthand.md).
+`sync_rules.py` delivers 3 universal rule files from `rules/` into every project's `.claude/rules/`: [`backend-python.md`](rules/backend-python.md) (copy), [`frontend-typescript.md`](rules/frontend-typescript.md) (copy), [`lane-shorthand.md`](rules/lane-shorthand.md) (link). A rule with `paths:` is a copy, because Claude Code does not load a linked one.
 <!-- /generated -->
 
 Every rule has a stable ID in the [rule index](docs/reference/rules.md). Override
@@ -78,9 +78,9 @@ precedence between platform rules and a project's own files is stated in
 ### Skills that are opt-in
 `skills/` holds distributable Claude Code skill directories. Unlike agents,
 **nothing here distributes just by existing** — a skill's description is
-surfaced and directly invocable the moment it's linked, so projects opt in
-explicitly via `UNIVERSAL_SKILL_DIRS` or `--skill`. Every skill is listed in the
-[agent and skill catalogue](docs/reference/agents-and-skills.md).
+surfaced and directly invocable the moment it's linked, so a project opts in by
+naming each skill in its own `.claude/platform-skills.toml`. Every skill is listed
+in the [agent and skill catalogue](docs/reference/agents-and-skills.md).
 
 ### Enforcement that isn't prose
 Prose rules proved insufficient on their own, repeatedly, so the constraints
@@ -131,7 +131,7 @@ Each project keeps its own sovereignty and layers on top:
 {project}/
 ├── CLAUDE.md                  # project context + pointer back here
 └── .claude/
-    ├── rules/   → symlinks into harmonic-forge/rules/
+    ├── rules/   → from harmonic-forge/rules/ (symlinks; a rule with `paths:` is a copy)
     ├── agents/  → symlinks into harmonic-forge/agents/   (all, automatically)
     └── skills/  → symlinks into harmonic-forge/skills/   (opt-in only)
 ```
@@ -183,6 +183,22 @@ and documented in `3-lane-protocol.md` — not an ad-hoc bypass.
 
 ## Quickstart
 
+**What you need first:**
+
+| Tool | Version | Without it |
+|---|---|---|
+| `git` | 2.36 or later | step 1 cannot clone, and the lane installer refuses |
+| `python3`, first on `PATH` | 3.12 or later | `doctor` reports an error, and some platform tools fail |
+| [`mise`](https://mise.jdx.dev) | any | the protocol's `mise run` commands do not run |
+| `bash`, first on `PATH` | 4.4 or later | the lane launchers do not run |
+| GNU coreutils (`timeout`, `readlink -f`) | any | the lane launchers do not run |
+| [GitHub CLI](https://cli.github.com) (`gh`), logged in | any | no lane can read or post to an issue |
+| An agent CLI: Claude Code or Codex | Claude Code 2.1.328 or later, Codex 0.157 or later | a launcher refuses to start a lane |
+
+Your project is a git checkout whose `origin` is a GitHub repo with a `main` branch.
+Steps 2 and 3 are for a checkout that was never linked to the platform. Run steps 2 to 4
+in one shell, in your project's directory.
+
 ```bash
 # 1. Clone the platform (public, no credentials needed)
 git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge
@@ -190,21 +206,42 @@ git clone https://github.com/vitalharmony/harmonic-forge.git ~/harmonic-forge
 # 2. Wire a project into it
 cd /path/to/your-project
 python3 ~/harmonic-forge/sync_rules.py --project .
+# Lanes run the core hooks only; a settings file that is already there stays as it is
+mkdir -p ~/.config/harmonic-forge
+[ -f ~/.config/harmonic-forge/instance.toml ] || echo 'lane_hook_overlay = "none"' > ~/.config/harmonic-forge/instance.toml
+# Register the repo, link the lane launchers and create its lane worktrees. PREFIX: one letter for its issues, not L
+python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX
 # Check the install at any time: prints each problem with its fix, writes nothing
 python3 ~/harmonic-forge/tools/onboard/doctor.py
 
-# 3. Opt into a platform skill
-python3 ~/harmonic-forge/sync_rules.py --project . --skill impl-worktree
+# 3. Name the platform skills this project uses, link them, and check the result
+#    (a list that is already there stays as it is: add a name to it by hand)
+[ -f .claude/platform-skills.toml ] || echo 'skills = ["verification-gate"]' > .claude/platform-skills.toml
+python3 ~/harmonic-forge/sync_rules.py --project .
+python3 ~/harmonic-forge/sync_rules.py --project . --verify
 
-# 4. Refresh when platform rules change
+# 4. Refresh later: the first command updates the platform, the second relinks this checkout
 python3 ~/harmonic-forge/sync_rules.py --pull
+python3 ~/harmonic-forge/sync_rules.py --project .
 ```
 
-Then read [`3-lane-protocol.md`](3-lane-protocol.md) before pulling a first ticket.
+Of the files these steps create or change, commit only `.claude/platform-skills.toml`,
+`.claude/forge.toml`, `.claude/gate-adapter.json` and each `CLAUDE.md` or `AGENTS.md` that the
+installer added a section to (if yours is a link to another file, that file). Push them to
+`main` before the first ticket: the lane worktrees come from `origin/main`. The links
+these steps create point into this machine's checkout, so do not commit them. Git does not carry
+them: run `sync_rules.py --project .` in every clone and worktree, each lane's folder included. The
+`verification-gate` skill runs only once the project has a
+`.claude/verification-gate.config.json` that names its own check commands
+([schema](skills/verification-gate/schema/verification-gate.config.schema.json)).
+
+Then follow [one small ticket through the lanes](docs/first-ticket.md), and read
+[`3-lane-protocol.md`](3-lane-protocol.md) before pulling your own. To run the lanes in
+VS Code or a JetBrains IDE, read [the IDE guide](docs/ide.md).
 
 **Onboarding a repo for Lane 3.** A repo's lane facts live in its
 [`projects.toml`](projects.toml) `[project.protocol]` table, whose header
-documents every key. The Lane 3 keys:
+documents every key. The Lane 3 keys, and one for Lane 1:
 
 | Key | Required | Set it when |
 |---|---|---|
@@ -212,6 +249,7 @@ documents every key. The Lane 3 keys:
 | `lane3_begin_task` / `lane3_end_task` | yes | always; the mise tasks that open and close a Lane 3 session |
 | `lane3_env_task` | no | Lane 3's worktree owns its own env files instead of linking the main checkout's |
 | `lane3_preflight_task` | no | `lane3_begin_task` refuses on state checkable without side effects (pins, leases, ports); the gate-readiness sweep runs it and refuses if Lane 3's worktree lacks it (R-0434) |
+| `lane1_raw_post_comment` | no | Lane 1 must post through its wrappers, so raw `post-comment` calls are refused |
 
 `forge-onboard` reports any declared task missing from the repo's `mise.toml`.
 

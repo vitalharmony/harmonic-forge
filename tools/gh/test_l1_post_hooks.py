@@ -1044,7 +1044,9 @@ class MilestoneGateTests(unittest.TestCase):
         # NC4: the flip-on moment must be a one-line unblock, not a puzzle.
         self.assertIn("has no milestone set", message)
         self.assertIn("-X PATCH", message)
-        self.assertIn("Later", message)
+        # harmonic-forge#2151: the title is listed, never recommended.
+        self.assertIn("Every issue goes into a numbered release", message)
+        self.assertNotIn("Use `Later`", message)
 
     def test_repo_milestone_titles_fails_loud_on_query_error(self):
         """NC1: a failed query must not read as "this repo has none"."""

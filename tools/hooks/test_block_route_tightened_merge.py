@@ -129,10 +129,10 @@ class RefuseStricterDiff(_Case):
         self.seed(key, 2, "te-label", "handoff")
         result = self.run_hook(FakeGitHub(HRSE))
         self.assertTrue(self.denied(result))
-        self.assertIn("hrse-product", result["systemMessage"])
+        self.assertIn("product", result["systemMessage"])
         events = self.premerge(key)
         self.assertEqual([(e["attrs"]["path"], e["attrs"]["gate_id"]) for e in events],
-                         [(1, "hrse-product")])
+                         [(1, "product")])
         self.assertEqual(events[0]["attrs"]["decider"], "pre-merge-recheck")
 
     def test_not_stricter_allows_and_records_nothing(self):
@@ -264,7 +264,7 @@ class NoRouteRecordsAndAllows(_Case):
         key = f"{HRSE}#2600"
         first = self.run_hook(FakeGitHub(HRSE))
         self.assertFalse(self.denied(first))
-        self.assertIn(f"no route recorded for {key}; recorded 1/hrse-product at pre-merge",
+        self.assertIn(f"no route recorded for {key}; recorded 1/product at pre-merge",
                       first["systemMessage"])
         second = self.run_hook(FakeGitHub(HRSE))
         self.assertFalse(self.denied(second))
@@ -277,7 +277,7 @@ class NoRouteRecordsAndAllows(_Case):
         self.assertEqual(self.premerge(key)[0]["attrs"]["path"], 2)
         result = self.run_hook(FakeGitHub(HRSE))
         self.assertTrue(self.denied(result))
-        self.assertIn("hrse-product", result["systemMessage"])
+        self.assertIn("product", result["systemMessage"])
 
 
 class RunnerExemption(_Case):

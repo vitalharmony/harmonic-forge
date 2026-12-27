@@ -337,6 +337,7 @@
     "grant_loop_override.py",
     "lane_launch_notice.py",
     "memory_fold_notice.py",
+    "reconcile_tasklist.py",
     "record_tasklist_post.py",
     "require_ci_plan.py",
     "tasklist_hold.py",

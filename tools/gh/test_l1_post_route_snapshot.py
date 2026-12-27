@@ -60,8 +60,8 @@ class Snapshot(unittest.TestCase):
 
     def test_hrse_product_is_path_1(self):
         line, route = snap.snapshot(_handoff(["`backend/app/x.py`"]), "vitalharmony/hrse")
-        self.assertEqual((route.path, route.gate_id), (1, "hrse-product"))
-        self.assertIn("path 1 — gate hrse-product", line)
+        self.assertEqual((route.path, route.gate_id), (1, "product"))
+        self.assertIn("path 1 — gate product", line)
 
     def test_header_divider_and_new_rows_add_no_paths(self):
         halves = snap.affected_files(_handoff(["tools/a.py"]), REPO)
@@ -89,7 +89,7 @@ class Snapshot(unittest.TestCase):
         body = _handoff(["tools/gh/l1_post.py", "`vitalharmony/hrse:backend/my file.py`"])
         self.assertEqual(snap.affected_files(body, REPO)["vitalharmony/hrse"], ["backend/my file.py"])
         route = snap.snapshot(body, REPO)[1]
-        self.assertEqual((route.path, route.gate_id), (1, "hrse-product"))
+        self.assertEqual((route.path, route.gate_id), (1, "product"))
 
     def test_all_rows_annotated_is_not_no_scope(self):
         route = snap.snapshot(_handoff(["`tools/hooks/x.py` (new)"]), REPO)[1]
@@ -116,15 +116,15 @@ class Snapshot(unittest.TestCase):
                     self.assertTrue(any(path in token for token in got), f"{path!r} lost from {got!r}")
 
     def test_a_note_before_a_plain_path_keeps_the_stricter_gate(self):
-        """Final-head read: `x.py` (new) backend/... must still reach hrse-product."""
+        """Final-head read: `x.py` (new) backend/... must still reach product."""
         body = _handoff(["`tools/hooks/x.py` (new) backend/app/services/foo.py"])
         route = snap.snapshot(body, "vitalharmony/hrse")[1]
-        self.assertEqual((route.path, route.gate_id), (1, "hrse-product"))
+        self.assertEqual((route.path, route.gate_id), (1, "product"))
 
     def test_mixed_cell_keeps_the_stricter_gate(self):
         body = _handoff(["`tools/hooks/x.py`, backend/app/services/foo.py"])
         route = snap.snapshot(body, "vitalharmony/hrse")[1]
-        self.assertEqual((route.path, route.gate_id), (1, "hrse-product"))
+        self.assertEqual((route.path, route.gate_id), (1, "product"))
 
     def test_qualified_path_is_its_own_half(self):
         halves = snap.affected_files(_handoff(["vitalharmony/hrse:backend/x.py", "tools/a.py"]), REPO)
@@ -167,7 +167,7 @@ class Recording(TempStore):
 
     def test_looser_result_is_not_recorded_in_force(self):
         """AC4."""
-        snap.record_snapshot(REPO, 1231, gates.Route(1, "hrse-product", "r"))
+        snap.record_snapshot(REPO, 1231, gates.Route(1, "product", "r"))
         note = snap.record_snapshot(REPO, 1231, gates.Route(2, "lane-machinery", "r"))
         self.assertIn("looser than path 1", note)
         self.assertEqual(route_store.current(KEY)["attrs"]["path"], 1)
@@ -204,7 +204,7 @@ class Recording(TempStore):
 
     def test_stricter_result_becomes_the_route_in_force(self):
         snap.record_snapshot(REPO, 1231, gates.Route(2, "lane-machinery", "r"))
-        self.assertIsNone(snap.record_snapshot(REPO, 1231, gates.Route(1, "hrse-product", "r")))
+        self.assertIsNone(snap.record_snapshot(REPO, 1231, gates.Route(1, "product", "r")))
         self.assertEqual(route_store.current(KEY)["attrs"]["path"], 1)
 
 

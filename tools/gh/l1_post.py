@@ -2091,7 +2091,7 @@ def validate_milestone_set(repo: str, issue: int) -> None:
         f"Set it with: gh api repos/{repo}/issues/{issue} -X PATCH "
         f"-F milestone=<number>, or via the issue UI. "
         f"Open milestones on {repo}: {', '.join(titles)}. "
-        f"Use `Later` for work that is real but not yet placed in a release."
+        f"Every issue goes into a numbered release (R-0485)."
     )
 
 

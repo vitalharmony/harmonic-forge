@@ -1,0 +1,52 @@
+# The core piece manifest (harmonic-forge#2217): each thing forge puts in a repo
+# or a session, declared once. `tools/registry/pieces.py` holds the format and
+# validates this file. It names no repo. A name is permanent: a removed piece
+# moves to [[retired]] with its date, and its name is never used again.
+#
+# So far it holds the hooks behind typed shorthand and the start text. A hook's
+# `order` counts from 1 in file order within its event in lane_hooks.json.
+schema = 1
+side = "core"
+
+[[piece]]
+name = "expand_lane_shorthand"
+kind = "hook"
+file = "tools/hooks/expand_lane_shorthand.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 1
+timeout = 25
+guarded = false
+
+[[piece]]
+name = "role_digest"
+kind = "hook"
+file = "tools/hooks/role_digest.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 3
+matcher = "compact"
+timeout = 10
+guarded = false
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 6
+matcher = "startup|resume|clear|fork"
+timeout = 10
+guarded = false
+
+# The text role_digest.py assembles: a role's digest and the precheck card.
+[[piece]]
+name = "start-text"
+kind = "start-text"
+file = "tools/hooks/role_digest.py"
+level = "standard"
+codex = false
+max_chars = 10000

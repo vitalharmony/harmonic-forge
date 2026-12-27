@@ -4213,7 +4213,9 @@ def announce_afk_idle_cutoff(lane: str, scope: str = "all", workspace: str | Non
 
 def main() -> int:
     """The belt's entry point. harmonic-forge#958: the per-tick read cache is
-    switched off however `_main` exits, so no caller inherits a tick's reads."""
+    switched off however `_main` exits, so no caller inherits a tick's reads.
+    harmonic-forge#2165: every `gh` call below is a background one to the shim."""
+    os.environ["GH_SHIM_BACKGROUND"] = "1"
     try:
         return _main()
     finally:

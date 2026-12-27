@@ -1083,6 +1083,9 @@ class ResumeMarker(unittest.TestCase):
 
     REFERENCE = Path(__file__).resolve().parents[2] / "rules" / "lane-tooling-reference.md"
     BELT_STEP = "belt: run belt-and-suspenders per its skill."
+    #: The test's own copy, so a changed word in the hook fails (harmonic-forge#2195).
+    REMINDER = ("Precheck everything, always. Try-fail is not acceptable. "
+                "Log every protocol failure when it happens.")
     FIXTURE = (
         '[[project]]\nname = "alpha"\nrepo = "acme/alpha"\nprefix = "Q"\naccount = "acme"\n\n'
         '[[project]]\nname = "beta"\nrepo = "acme/beta"\nprefix = "Z"\naccount = "acme"\n\n'
@@ -1168,7 +1171,7 @@ class ResumeMarker(unittest.TestCase):
             with self.subTest(lane=lane):
                 receipt = self.resume("RESUME Z", lane=lane)
                 self.assertIn(f"resume note beta Lane {lane}", receipt)
-                self.assertTrue(receipt.endswith(self.BELT_STEP), receipt)
+                self.assertTrue(receipt.endswith(self.BELT_STEP + " " + self.REMINDER), receipt)
                 self.assertNotIn("--repo", receipt)
                 self.assertNotIn("belt_plan.py", receipt)
 
@@ -1191,7 +1194,7 @@ class ResumeMarker(unittest.TestCase):
         self.assertIn("no-lane", receipt)
         self.assertNotIn("belt_plan.py", receipt)
         # Reforge pass 2 #3: a no-lane session is told it has no belt.
-        self.assertTrue(receipt.endswith("; no belt."), receipt)
+        self.assertTrue(receipt.endswith("; no belt. " + self.REMINDER), receipt)
         self.assertNotIn("belt-and-suspenders", receipt)
 
     def test_no_lane_with_a_letter_names_that_repos_no_lane_note(self) -> None:
@@ -1199,8 +1202,23 @@ class ResumeMarker(unittest.TestCase):
         receipt = self.resume("RESUME Z", lane=None)
         self.assertIn("no-lane note for beta", receipt)
         self.assertNotIn("belt_plan.py", receipt)
-        self.assertTrue(receipt.endswith("; no belt."), receipt)
+        self.assertTrue(receipt.endswith("; no belt. " + self.REMINDER), receipt)
         self.assertNotIn("belt-and-suspenders", receipt)
+
+    def test_no_refusal_carries_the_reminder(self) -> None:
+        """harmonic-forge#2195 AC2: the reminder ends an accepted receipt only."""
+        with _session(b"RESUME Q", entrypoint="sdk-py"):
+            refusals = {"headless": self.resume("RESUME Q")}
+        with mock.patch.object(m, "_resume_projects", side_effect=OSError("unreadable")):
+            refusals["failed check"] = self.resume("RESUME Q")
+        for name, prompt in (("misplaced", "\nRESUME Q"), ("malformed", "RESUME forge"),
+                             ("unknown letter", "RESUME X"), ("no repo", "RESUME G"),
+                             ("bare in Lane 1", "RESUME")):
+            refusals[name] = self.resume(prompt)
+        for name, receipt in refusals.items():
+            with self.subTest(refusal=name):
+                self.assertTrue(receipt.startswith("RESUME REFUSED"), receipt)
+                self.assertNotIn("Precheck everything", receipt)
 
     def test_indented_resume_is_refused(self) -> None:
         """harmonic-forge#1965 AC2: a Unicode-whitespace indent is refused, never silent."""

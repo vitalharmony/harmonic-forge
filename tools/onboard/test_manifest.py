@@ -555,6 +555,7 @@ class LiveManifestTests(unittest.TestCase):
                                ci_parity_task=parity_task.get(name),
                                lane3_env_task=env_task.get(name),
                                lane3_preflight_task=preflight_task.get(name),
+                               lane1_raw_post_comment=name == "hrse",  # harmonic-forge#1597
                                **regen.get(name, {}))
              for name in ("hrse", "harmonic-forge", "cymagraph-infra",
                           "openclaw-projects", "kenekted", "kenekted-ai",

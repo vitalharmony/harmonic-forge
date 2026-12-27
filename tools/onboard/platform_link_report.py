@@ -24,7 +24,8 @@ that repaired its own preconditions could not report on them.
 state it should not act on. This wrapper maps them to four outcomes:
 
   * **DRIFT** — a link this repo DECLARED is missing or points outside the
-    platform. Unambiguously wrong wherever it is seen. **Fails.**
+    platform, or a copied rule is stale. Unambiguously wrong wherever it is
+    seen. **Fails.**
   * **BROKEN MANIFEST** — the file exists and cannot be read (conflict markers
     after a rebase, an `OSError`, the `skill =` typo). The branch has this file
     and can fix it, and `hooks-install` will NOT repair it — link mode skips
@@ -95,11 +96,7 @@ def _rules_and_agents_verify(project_root: Path, sync_rules) -> bool:
     # should be quiet.
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        ok = sync_rules._verify_dir(
-            sync_rules.RULES_DIR,
-            project_root / ".claude" / "rules",
-            sync_rules.UNIVERSAL_RULE_FILES,
-        )
+        ok = sync_rules._verify_rules(project_root)
         ok = sync_rules._verify_dir(
             sync_rules.AGENTS_DIR,
             project_root / ".claude" / "agents",
@@ -239,7 +236,7 @@ def report(project_root: Path, sync_rules=None) -> int:
 
     print(
         "[platform-links] DRIFT — a platform link this repo declares is missing "
-        "or points outside the platform. The paths are named above. This session "
+        "or points outside the platform, or a copied rule is stale. The paths are named above. This session "
         "is running without content it declared it consumes; run "
         "`mise run hooks-install` to repair.",
         file=sys.stderr,

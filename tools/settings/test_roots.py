@@ -163,7 +163,7 @@ class TC1Fence(RootsCase):
         under a symlinked root has no `.worktrees` segment; unset still gates it."""
         self.declare(None)
         probe = ("import model_tier_gate as m; "
-                 "print(bool(m.WORKTREE_ISSUE_RE.match('/srv/forge-worktrees/hrse2-7-impl')))")
+                 "print(bool(m.resolve_issue_target('/srv/forge-worktrees/hrse2-7-impl')))")
         self.assertEqual(self.py(probe).stdout.strip(), "True")
 
 
@@ -202,7 +202,7 @@ class TC2TC3Worktrees(RootsCase):
 
     def test_tier_gate_fallback_matches_more_when_unset(self) -> None:
         probe = ("import model_tier_gate as m; "
-                 f"print(bool(m.WORKTREE_ISSUE_RE.match({str(self.root / '.worktrees' / 'hrse2-7-impl')!r})))")
+                 f"print(bool(m.resolve_issue_target({str(self.root / '.worktrees' / 'hrse2-7-impl')!r})))")
         for root in (self.root, None):
             with self.subTest(root=root):
                 self.declare(root)

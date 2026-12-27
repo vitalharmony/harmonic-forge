@@ -1,0 +1,21 @@
+{
+  "repos": [{"repo": "vitalharmony/harmonic-forge"}],
+  "name": "forge",
+  "prefix": "F",
+  "board_tab": "Forge",
+  "workspace": "worktree",
+  "gate": "mise run check",
+  "light_gate": "mise run local-check",
+  "notes_source": "python3 tools/transaction-log/transaction_log.py --project-root . --boundary version-minor:. --all --out <scratch path>",
+  "notes_dir": "release-notes",
+  "docs": ["README.md", "docs/ROADMAP.md", "docs/ide.md"],
+  "board_publish": {"command": "mise run sprint-summary-publish", "folder": "~/Harmonic_Projects/HRSE2"},
+  "steps": [
+    {"at": "before-gate", "title": "Consumer changes", "file": ".claude/release/consumer-changes.md"},
+    {"at": "before-gate", "title": "IDE retest", "file": ".claude/release/ide-retest.md"},
+    {"at": "before-push", "title": "Consumer check, from the live checkout", "file": ".claude/release/consumer-check.md"},
+    {"at": "after-tag", "title": "Verify installed, before anything else merges", "file": ".claude/release/verify-installed.md"},
+    {"at": "after-milestone-close", "title": "Refinement pass (after the milestone close; never blocks the tag)", "file": ".claude/release/refinement-pass.md"},
+    {"at": "after-milestone-close", "title": "Open the next release", "file": ".claude/release/open-the-next-release.md"}
+  ]
+}

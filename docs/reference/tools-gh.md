@@ -42,6 +42,7 @@ Tests excluded.
 | [`footer_digest.py`](../../tools/gh/footer_digest.py) | One check of an `l1-post` footer's own `body-sha256` (harmonic-forge#1358). |
 | [`force_grant.py`](../../tools/gh/force_grant.py) | The FORCE grant: an operator-typed, single-use authorization for one preclose override (harmonic-forge#1169, #1174), one merge past the route recheck (harmonic-forge#1244), or one call past the precheck gate (harmonic-forge#1291: `FORCE <KEY> gate <refusal-id>: <reason>`, bound to the tool, mode and argument fingerprint of the refusal record with that id). |
 | [`gate_ci.py`](../../tools/gh/gate_ci.py) | A Lane 3 PASS may not outrun the PR's own CI (harmonic-forge#504). |
+| [`gh_budget.py`](../../tools/gh/gh_budget.py) | What is left in an account's two GitHub budgets (harmonic-forge#2164). |
 | [`gh_issue.py`](../../tools/gh/gh_issue.py) | Create a GitHub issue and, if a project board is configured, add it there. |
 | [`gh_scan_patterns.py`](../../tools/gh/gh_scan_patterns.py) | Shared scan-detection + budget/override state for the REST budget guard (harmonic-forge#650). |
 | [`imc_waiver.py`](../../tools/gh/imc_waiver.py) | The IMC waiver: record it on the issue, and answer whether it exists (harmonic-forge#895, R-0384). |

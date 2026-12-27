@@ -40,6 +40,7 @@ needs a human/agent decision about where it slots in; it does NOT mean the
 sequencing itself is wrong.
 """
 
+import json
 import re
 import subprocess
 import sys
@@ -54,6 +55,9 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _home  # noqa: E402
+
+sys.path.insert(1, str(Path(__file__).resolve().parents[3] / "tools" / "gh"))
+from release_milestone import is_release_title, release_key  # noqa: E402
 
 # harmonic-forge#708: these scripts are platform code, so the repos and the
 # docs come from the home checkout's .claude/sprint-plan.config.json, not
@@ -551,8 +555,8 @@ FORGE_REPO = "vitalharmony/harmonic-forge"
 FORGE_ROADMAP_PATH = Path(__file__).resolve().parents[3] / "docs" / "ROADMAP.md"
 
 # harmonic-forge#283: milestones that deliberately describe no release, so
-# they are exempt from needing a ROADMAP section. `Later` is the sentinel for
-# "real work, not yet placed in a numbered release" in every milestone-carrying
+# they are exempt from needing a ROADMAP section. `Later` is the intake tray for
+# an issue whose release cannot be told at filing (R-0485) in every milestone-carrying
 # repo, forge included (harmonic-forge#1382); `Platform` is cross-project
 # tooling that never ships in a CymaGraph release.
 # Required, not optional: ROADMAP's headings are exactly 2.7/2.8/2.9/3.0/
@@ -644,12 +648,75 @@ def _issue_numbers(repo: str, state: str) -> set[int]:
     return {int(n) for n in result.stdout.split()}
 
 
-def open_issues(repo: str) -> set[int]:
-    return _issue_numbers(repo, "open")
+def open_issues(repo: str) -> list[dict]:
+    """Every open issue of `repo` with what the placement reports need
+    (harmonic-forge#2151). A summary GitHub leaves out is null here and fails the
+    comparison that reads it, never "none found"."""
+    result = subprocess.run(
+        ["gh", "api", f"repos/{repo}/issues", "-X", "GET", "-f", "state=open",
+         "-f", "per_page=100", "--paginate", "--jq",
+         ".[] | select(.pull_request == null) | {number, title, url, "
+         "milestone: .milestone.title, labels: [.labels[].name], "
+         "children: .sub_issues_summary.total, parent: .parent_issue_url, "
+         "blocked: .issue_dependencies_summary.blocked_by} | tojson"],
+        capture_output=True, text=True, check=True,
+    )
+    return _json_lines(result.stdout)
+
+
+def _json_lines(text: str) -> list[dict]:
+    """One JSON object per line. Only a newline ends a line: a title may hold U+2028,
+    which `splitlines` also splits at."""
+    return [json.loads(line) for line in text.split("\n") if line.strip()]
 
 
 def closed_issues(repo: str) -> set[int]:
     return _issue_numbers(repo, "closed")
+
+
+def epics_in_later(rows: list[dict]) -> list[tuple[dict, str]]:
+    """Open issues in `Later` that are an epic, or the child of one (R-0485). An epic
+    carries the `epic` label or has sub-issues; a title is never read. A parent has a
+    sub-issue, so any parent is an epic, also one that is closed or in another repo."""
+    found = []
+    for row in rows:
+        if row["milestone"] != "Later":
+            continue
+        if "epic" in (label.lower() for label in row["labels"]) or row["children"] > 0:
+            found.append((row, "an epic"))
+        elif row["parent"]:
+            epic = row["parent"].split("/repos/")[1].replace("/issues/", "#")
+            found.append((row, f"a child of the epic {epic}"))
+    return found
+
+
+def placed_before_blocker(repo: str, rows: list[dict]) -> tuple[list[tuple[dict, int, str]], int]:
+    """(issue, blocker, the blocker's milestone) for each issue in a numbered
+    release that is lower than its open blocker's, or whose open blocker is in
+    `Later` (R-0485); and how many open blockers could not be compared, being in
+    another repo, in no release, or counted by GitHub and not listed. One read per
+    blocked issue; a failed read raises."""
+    found, skipped = [], 0
+    for row in rows:
+        if not is_release_title(row["milestone"] or "") or row["blocked"] == 0:
+            continue
+        result = subprocess.run(
+            ["gh", "api", f"repos/{repo}/issues/{row['number']}/dependencies/blocked_by",
+             "-X", "GET", "-f", "per_page=100", "--paginate", "--jq",
+             '.[] | select(.state == "open") | '
+             '{number, url, milestone: .milestone.title} | tojson'],
+            capture_output=True, text=True, check=True,
+        )
+        blockers = _json_lines(result.stdout)
+        skipped += max(0, (row["blocked"] or 0) - len(blockers))
+        for blocker in blockers:
+            title = blocker["milestone"] or ""
+            if (f"/repos/{repo}/issues/".lower() not in blocker["url"].lower()
+                    or not (title == "Later" or is_release_title(title))):
+                skipped += 1
+            elif title == "Later" or release_key(row["milestone"]) < release_key(title):
+                found.append((row, blocker["number"], title))
+    return found, skipped
 
 
 def branches_ahead_of_main() -> dict[int, tuple[str, int]]:
@@ -932,9 +999,11 @@ def main() -> int:
     any_drift = False
     closed_by_repo: dict[str, set[int]] = {}
     open_by_repo: dict[str, set[int]] = {}
+    rows_by_repo: dict[str, list[dict]] = {}
     for repo in repos:
         closed_by_repo[repo] = closed_issues(repo)
-        open_by_repo[repo] = open_issues(repo)
+        rows_by_repo[repo] = open_issues(repo)
+        open_by_repo[repo] = {row["number"] for row in rows_by_repo[repo]}
 
     # Reported per document, not pooled: a reader has to be able to tell
     # which doc is lying, and the two carry different kinds of claim.
@@ -1008,6 +1077,29 @@ def main() -> int:
             # section and no milestone yet.
             print(f"\n(report-only) {roadmap_repo} ROADMAP section with no milestone "
                   f"yet: {', '.join(unmilestoned_sections)} — expected for future releases.")
+
+    # harmonic-forge#2151 (R-0485): where issues are placed.
+    parked = epics_in_later([row for rows in rows_by_repo.values() for row in rows])
+    if parked:
+        any_drift = True
+        print(f"\nEPIC IN LATER: {len(parked)} issue(s) that belong in a numbered release:")
+        for row, why in parked:
+            print(f"  {row['url'].split('/repos/')[1]} — {why} — {row['title']}")
+    else:
+        print("No epic, and no child of one, is in Later.")
+    for repo, rows in rows_by_repo.items():
+        inverted, skipped = placed_before_blocker(repo, rows)
+        if inverted:
+            any_drift = True
+            print(f"\nPLACED BEFORE ITS BLOCKER ({repo}): {len(inverted)}:")
+            for row, blocker, title in inverted:
+                print(f"  #{row['number']} is in {row['milestone']}, but its open blocker "
+                      f"#{blocker} is in {title} — {row['title']}")
+        else:
+            print(f"No {repo} issue is placed before its blocker.")
+        if skipped:
+            print(f"(report-only) {repo}: {skipped} open blocker(s) not compared, being in "
+                  "another repo, in no numbered release, or not listed by GitHub.")
 
     stranded_open, stranded_closed = stranded_work(open_by_repo, closed_by_repo)
     if stranded_open:

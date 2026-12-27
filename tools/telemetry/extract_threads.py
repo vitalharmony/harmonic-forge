@@ -41,16 +41,20 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 HERE = Path(__file__).resolve().parent
-for _p in (str(HERE), str(HERE.parent / "onboard")):
+for _p in (str(HERE), str(HERE.parent / "onboard"), str(HERE.parent / "gh"), str(HERE.parent / "settings")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import emit  # noqa: E402
 import eras  # noqa: E402
+import gh_budget  # noqa: E402
+import gh_scan_patterns  # noqa: E402
+import instance  # noqa: E402
 import sticky_events  # noqa: E402  (harmonic-forge#1735)
 
 #: path -> list of decoded JSON pages. Injected in tests.
@@ -115,6 +119,14 @@ def rest_get(path: str) -> list[Any]:
     pages, url = [], path
     scope = os.environ.get("GH_CONFIG_DIR", "")
     while url:
+        # harmonic-forge#2165: the shim refuses this job's list calls as scans, so the
+        # timer runs the real gh and the background floor is checked here.
+        left = gh_budget.read(gh_budget.account(gh_scan_patterns.NO_SLOT))["core"]
+        if (os.environ.get("GH_SHIM_BACKGROUND") == "1" and left
+                and left["remaining"] < gh_scan_patterns.BACKGROUND_FLOOR):
+            raise RuntimeError(f"REST budget low: {left['remaining']} calls left, under the "
+                               f"{gh_scan_patterns.BACKGROUND_FLOOR} kept for interactive work; resets "
+                               f"{instance.local_time(datetime.fromtimestamp(left['reset'], timezone.utc))}")
         key = hashlib.sha256(f"{scope}\x1f{url}".encode()).hexdigest()
         cached = _cache_dir() / f"{key}.json"
         try:
@@ -129,6 +141,7 @@ def rest_get(path: str) -> list[Any]:
             cmd[3:3] = ["-H", f"If-None-Match: {entry['etag']}"]
         result = subprocess.run(cmd, capture_output=True, text=True)
         status, headers, body = _split_response(result.stdout)
+        gh_budget.note(gh_budget.account(gh_scan_patterns.NO_SLOT), result.stdout)
         if status == 304 and entry:
             page, link = entry["page"], headers.get("link") or entry.get("link", "")
             os.utime(cached)  # still in use: keep it out of the 30-day prune
@@ -153,9 +166,16 @@ def rest_get(path: str) -> list[Any]:
 
 
 def core_remaining() -> Optional[int]:
-    result = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core.remaining"],
-                            capture_output=True, text=True)
-    return int(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip().isdigit() else None
+    """From response headers, never `gh api rate_limit`, which is wrong by
+    thousands (harmonic-forge#2164). One read now, never an older figure: the
+    run's cost is a difference. The second read of a run is a free 304."""
+    started = time.time()
+    try:
+        rest_get("user")
+    except (OSError, RuntimeError, ValueError):
+        return None
+    figure = gh_budget.read(gh_budget.account(gh_scan_patterns.NO_SLOT))["core"]
+    return figure["remaining"] if figure and figure["seen_at"] >= started else None
 
 
 def issues_with_comments(repo: str, get: RestGet, since: Optional[str]) -> list[int]:

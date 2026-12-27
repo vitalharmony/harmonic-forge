@@ -154,11 +154,15 @@ the call gets no retry budget of its own and does not extend it.
      When it is form 1 (`Candidate:` lines plus `Search:`), re-run one named
      search and confirm no `adopt` candidate was passed over: a candidate the
      search turns up that fits and is missing, or one marked `reject` or
-     `adopt-and-extend` whose stated reason does not hold, is a finding. When
-     it is `Not a build`, compare it against the Affected Files: a new
+     `adopt-and-extend` whose stated reason does not hold, is a finding, and
+     a field where no `Search:` line names a search of public GitHub
+     repositories (WebSearch limited to `github.com`, never `gh search`) is a
+     finding. When it is `Not a build`, compare it against the Affected Files: a new
      module, service, component or UI system contradicts it, which is a
      finding, and then run one search for an adoptable package, OSS product
-     or hosted service yourself. `l1_post.py` checks only the field's form.
+     or hosted service yourself; your own search includes public GitHub
+     repositories (WebSearch limited to `github.com`, never `gh search`).
+     `l1_post.py` checks only the field's form.
    - **The handoff's own Live Probe section** (harmonic-forge#994). Re-run
      one named probe: its output must match what the handoff states. If the
      Affected Files add or change an external call (a network fetch, an LLM
@@ -224,7 +228,8 @@ the call gets no retry budget of its own and does not extend it.
 - **REFORGE BEFORE HANDOFF** — a structural flaw or falsified assumption;
   name the wrong assumption in one sentence and sketch the concretely
   different approach, including any prior art (live-verified, dated —
-  never asserted from training memory).
+  never asserted from training memory), found by a search that includes
+  public GitHub repositories (WebSearch limited to `github.com`, never `gh search`).
 
 An open-grammar recognizer that does not satisfy check 7 is always the
 REFORGE case, not a list of additional spellings to patch.

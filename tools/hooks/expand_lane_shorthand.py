@@ -267,16 +267,22 @@ def annotate(prompt: str, doc_text: str) -> str:
 def collect_live_issue_refs(prompt: str, doc_text: str) -> list[tuple[str, str]]:
     """Distinct (repo, number) pairs for every real (`/`-bearing)
     repo-prefixed issue reference in the prompt, outside fenced code
-    blocks -- the set this hook must live-fetch for (harmonic-forge#397).
+    blocks -- the set `main` live-fetches the home repos of (harmonic-forge#397)
+    and the Tier trigger check reads (`tier_model_trigger_check._prefixed_refs`).
     Reuses build_annotator()'s own pattern so the fetch set is always
     exactly the set of tokens the inline gloss already recognizes; no
     second, divergent parse of the doc. Account-only prefixes (no `/` in their
-    repo column) are excluded -- nothing to fetch -- and so are repos on another
-    account than vitalharmony (harmonic-forge#806)."""
+    repo column) are excluded -- nothing to fetch -- and so are repos that are not
+    home and not on forge's own account (harmonic-forge#806, #1598)."""
     built = build_annotator(doc_text)
     if built is None:
         return []
     pattern, _gloss = built
+    try:
+        scope = _manifest_scope()
+        forge = scope.forge_project()
+    except Exception:  # noqa: BLE001 -- no manifest module: as with no known forge, drop nothing
+        forge = None
     prefixes = {p: rc for p, rc in parse_repo_prefixes(doc_text).items() if p != "L"}
     seen: list[tuple[str, str]] = []
     in_fence = False
@@ -299,7 +305,10 @@ def collect_live_issue_refs(prompt: str, doc_text: str) -> list[tuple[str, str]]
             # fires, but no live fetch: this hook has no per-account identity, `Y2038` and
             # `D30` are ordinary prose, and a false positive would cost a doomed cross-account
             # `gh` call plus a misleading "fetch failed" block in the model's context.
-            if not STRIP_MARKDOWN.sub("", account).strip().lower().startswith("vitalharmony"):
+            # With no known forge account nothing is dropped: the Tier check reads this list.
+            on_account = STRIP_MARKDOWN.sub("", account).strip().lower()
+            if not (forge is None or on_account.startswith((forge.account or "").lower())
+                    or scope.home_project(clean_repo)):
                 continue
             pair = (clean_repo, number)
             if pair not in seen:
@@ -737,6 +746,12 @@ def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | Non
 _IMC_RE = re.compile(r"\bIMC\b")
 _IMC_ANY_CASE_RE = re.compile(r"\bimc\b", re.IGNORECASE)
 _IMC_LABEL = "tooling-exception"
+
+
+def _manifest_scope():
+    import manifest_scope  # noqa: PLC0415 -- `onboard` is on sys.path from the top of this file
+
+    return manifest_scope
 
 
 def _imc_module():
@@ -1234,6 +1249,10 @@ _RESUME_RE = re.compile(r"^RESUME(?:[ \t]+([A-Z]))?[ \t]*$")
 #: a go-ahead never draws a refusal; reforge pass 2 #1: a malformed uppercase
 #: line never ends in silence).
 _RESUME_ANY_RE = re.compile(rf"^[\s{_ZERO_WIDTH}]*RESUME\b")
+#: Ends every accepted receipt (harmonic-forge#2195): R-0419 and R-0432, restated
+#: where the operator used to type it. A refusal never carries it.
+_RESUME_REMINDER = ("Precheck everything, always. Try-fail is not acceptable. "
+                    "Log every protocol failure when it happens.")
 
 
 def _resume_projects() -> dict:
@@ -1284,9 +1303,11 @@ def _authorize_resume(prompt, lane, dry_run=False):
     if not lane:
         # The letter picks the note in every lane (harmonic-forge#1949 reforge pass 1 #3).
         mine = f" for {project.name}" if project else ""
-        return f"RESUME: resume note no-lane (the latest no-lane note{mine}); no belt."
+        return (f"RESUME: resume note no-lane (the latest no-lane note{mine}); no belt. "
+                f"{_RESUME_REMINDER}")
     note = f"{project.name if project else 'this checkout'} Lane {lane}"
-    return f"RESUME: resume note {note}; belt: run belt-and-suspenders per its skill."
+    return (f"RESUME: resume note {note}; belt: run belt-and-suspenders per its skill. "
+            f"{_RESUME_REMINDER}")
 
 
 def authorize_scan(prompt: str, session_id: str | None, now=None, dry_run: bool = False):
@@ -1653,6 +1674,10 @@ def main() -> None:
         doc_text = DOC_PATH.read_text(encoding="utf-8")
         expanded = annotate(prompt, doc_text)
         refs = collect_live_issue_refs(prompt, doc_text)
+        try:
+            refs = [ref for ref in refs if _manifest_scope().home_project(ref[0])]
+        except Exception:  # noqa: BLE001 -- the expansion still prints; nothing is fetched
+            refs = []
     except Exception:
         # Fail open (AC2): never block the operator's message on a doc
         # or parse problem. The BATCH receipt above survives this.

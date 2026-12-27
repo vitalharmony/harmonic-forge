@@ -44,6 +44,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+import gh_budget
+
 
 PRUNE_AFTER_SECONDS = 24 * 3600
 _ETAG = re.compile(r"(?im)^etag:\s*(.+?)\s*$")
@@ -135,6 +137,7 @@ def gh_as_raw(
         first = headers.splitlines()[0] if headers.splitlines() else ""
         match = _STATUS_LINE.match(first.strip())
         status = int(match.group(1)) if match else None
+        gh_budget.note(account, headers)  # harmonic-forge#2164
         if counter is not None:
             counter.record_headers(account, headers)
     if counter is not None and status == 304:

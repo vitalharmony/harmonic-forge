@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""The piece manifests (harmonic-forge#2217): load and validate.
+
+A piece is one thing forge puts in a repo or a session: a hook, a rule, a skill,
+start text and so on. Each side declares its pieces in one TOML file:
+`pieces.core.toml`, `pieces.operator.toml`, and later one per module, in the
+same format. No manifest names a repo. Nothing reads these files yet.
+
+    pieces.py validate    fields, files, and names that are unique and never reused
+
+Top level: `schema = 1`, `side` ("core", "operator" or "module:<name>"), one
+`[[piece]]` per piece, one `[[retired]]` per removed piece, and `[versions]` in a
+module manifest only. `FIELDS` below lists the fields of a piece; a boolean that
+is absent is false. A `hook` piece has one `[[piece.wiring]]` per registration.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FORGE_ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import contracts  # noqa: E402
+
+MANIFESTS = (HERE / "pieces.core.toml", HERE / "pieces.operator.toml")
+PROJECTS = "projects.toml"
+KINDS = ("hook", "word", "start-text", "rule", "skill", "agent", "task", "git-hook", "ci", "mod")
+LEVELS = ("protection", "standard", "optional")
+_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
+_SIDE = re.compile(r"core|operator|module:[a-z0-9][a-z0-9_-]*")
+_NEED = re.compile(r"(?:file|fact):(\S.*)")
+_APPROVAL = re.compile(r"[A-Za-z0-9._/-]+#[0-9]+ comment [0-9]+")
+
+
+def _matches(pattern: re.Pattern[str], value) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _count(value) -> bool:
+    # A TOML boolean is a Python int, so the type is compared exactly.
+    return type(value) is int and value >= 1
+
+
+def _text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+#: value type -> (its test, what the message says it must be).
+TYPES = {
+    "text": (_text, "a non-empty string"),
+    "bool": (lambda v: isinstance(v, bool), "true or false"),
+    "count": (_count, "a whole number above 0"),
+    "date": (lambda v: type(v) is datetime.date, "a date such as 2026-12-26"),
+    "name": (lambda v: _matches(_NAME, v), "lowercase letters, digits, `-` and `_`"),
+    "kind": (lambda v: v in KINDS, f"one of {', '.join(KINDS)}"),
+    "level": (lambda v: v in LEVELS, f"one of {', '.join(LEVELS)}"),
+    "needs": (lambda v: isinstance(v, list) and bool(v) and all(_matches(_NEED, n) for n in v),
+              "a non-empty list of `file:<path>` or `fact:<name>` strings"),
+    "names": (lambda v: isinstance(v, list) and bool(v) and all(_text(n) for n in v),
+              "a non-empty list of strings"),
+    "approval": (lambda v: _matches(_APPROVAL, v), "an issue and comment, such as `<repo>#12 comment 345`"),
+    "tables": (lambda v: isinstance(v, list) and bool(v) and all(isinstance(t, dict) for t in v),
+               "a non-empty array of tables ([[piece.wiring]])"),
+}
+#: field -> (value type, required).
+FIELDS = {
+    "name": ("name", True), "kind": ("kind", True), "file": ("text", True), "level": ("level", True),
+    "codex": ("bool", True),
+    "lane_only": ("text", False), "needs": ("needs", False), "machine_wide": ("bool", False),
+    "committed": ("bool", False), "learning": ("bool", False), "events": ("names", False),
+    "max_chars": ("count", False), "allows_on_crash": ("text", False), "approval": ("approval", False),
+    "wiring": ("tables", False),
+}
+WIRING_FIELDS = {
+    "event": ("text", True), "order": ("count", True), "guarded": ("bool", True),
+    "matcher": ("text", False), "timeout": ("count", False),
+}
+RETIRED_FIELDS = {"name": ("name", True), "date": ("date", True)}
+VERSION_FIELDS = {"module": ("text", True), "forge_min": ("text", True), "data": ("text", True)}
+TOP_FIELDS = ("schema", "side", "piece", "retired", "versions")
+
+
+class ManifestError(ValueError):
+    """A manifest that cannot be read at all."""
+
+
+def _one_line(text: str) -> str:
+    """`text` with newlines and other non-printable characters escaped."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def load(path: Path) -> dict:
+    # ValueError covers bad TOML, bad UTF-8 and a number too long to read.
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ManifestError(_one_line(f"{path.name}: cannot read: {exc}")) from exc
+
+
+def _tables(value) -> list[dict] | None:
+    """The array of tables `value` holds, or None when it is something else."""
+    return value if isinstance(value, list) and all(isinstance(t, dict) for t in value) else None
+
+
+def _registered(root: Path) -> set[str]:
+    """Every `name` and `repo` in the root's projects.toml, and each repo without its
+    owner, in lower case."""
+    projects = _tables(load(root / PROJECTS).get("project", []))
+    if projects is None:
+        raise ManifestError(f"{PROJECTS}: `project` must be an array of tables ([[project]])")
+    named = {p[key].casefold() for p in projects for key in ("name", "repo") if _text(p.get(key))}
+    return named | {n.rpartition("/")[2] for n in named}
+
+
+def _unknown(table: dict, allowed, label: str) -> list[str]:
+    unknown = sorted(set(table) - set(allowed))
+    return [f"{label}: unknown field(s) {', '.join(unknown)}"] if unknown else []
+
+
+def _field_problems(table: dict, fields: dict, label: str) -> list[str]:
+    found = _unknown(table, fields, label)
+    for field, (kind, required) in fields.items():
+        test, want = TYPES[kind]
+        if field not in table:
+            if required:
+                found.append(f"{label}: missing required field `{field}`")
+        elif not test(table[field]):
+            found.append(f"{label}: `{field}` must be {want}")
+    return found
+
+
+def _file_problem(ref: str, root: Path) -> str | None:
+    if ":" in ref or ref != ref.strip():
+        return f"`{ref}` must be a plain path"
+    try:
+        return contracts.link_problem(ref, root, "file")
+    except (OSError, ValueError, RuntimeError):  # a null byte, an over-long name, a link loop
+        return f"`{ref}` is not a usable path"
+
+
+def _piece_problems(piece: dict, label: str, root: Path) -> list[str]:
+    """What is wrong with one piece, read alone."""
+    found = _field_problems(piece, FIELDS, label)
+    if _text(piece.get("file")):
+        problem = _file_problem(piece["file"], root)
+        if problem:
+            found.append(f"{label}: {problem}")
+    kind = piece.get("kind")
+    for field, owner in (("max_chars", "start-text"), ("wiring", "hook")):
+        if kind == owner and field not in piece:
+            found.append(f"{label}: a {owner} piece needs `{field}`")
+        elif kind != owner and field in piece:
+            found.append(f"{label}: `{field}` is for a {owner} piece only")
+    if "allows_on_crash" in piece and piece.get("level") != "protection":
+        found.append(f"{label}: `allows_on_crash` is for a protection only")
+    for number, wiring in enumerate(_tables(piece.get("wiring")) or [], 1):
+        found += _field_problems(wiring, WIRING_FIELDS, f"{label}: wiring {number}")
+    return found
+
+
+def _top_problems(data: dict, file: str) -> list[str]:
+    """What is wrong with a manifest outside its entries."""
+    found = _unknown(data, TOP_FIELDS, file)
+    if not (type(data.get("schema")) is int and data["schema"] == 1):
+        found.append(f"{file}: `schema` must be 1")
+    side = data.get("side")
+    if not _matches(_SIDE, side):
+        found.append(f"{file}: `side` must be core, operator or module:<name>")
+    elif side.startswith("module:"):
+        if not isinstance(data.get("versions"), dict):
+            found.append(f"{file}: a module manifest needs a [versions] table")
+        else:
+            found += _field_problems(data["versions"], VERSION_FIELDS, f"{file}: versions")
+    elif "versions" in data:
+        found.append(f"{file}: [versions] is for a module manifest only")
+    if _tables(data.get("piece")) is None:
+        found.append(f"{file}: `piece` must be an array of tables ([[piece]])")
+    elif not data["piece"] and side != "operator":
+        found.append(f"{file}: no pieces; only the operator manifest may be empty")
+    if _tables(data.get("retired", [])) is None:
+        found.append(f"{file}: `retired` must be an array of tables ([[retired]])")
+    return found
+
+
+def problems(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
+    """Every reason the manifests (file name -> its data) are not valid together,
+    one line each; empty when they are."""
+    found: list[str] = []
+    try:
+        registered = _registered(root)
+    except ManifestError as exc:
+        found.append(str(exc))
+        registered = set()
+    pieces, retired = [], []  # (label, manifest side, entry)
+    for file, data in manifests.items():
+        found += _top_problems(data, file)
+        for key, rows in (("piece", pieces), ("retired", retired)):
+            for number, entry in enumerate(_tables(data.get(key)) or [], 1):
+                name = entry.get("name") if _text(entry.get("name")) else f"{key} {number}"
+                rows.append((f"{file}: {name}", data.get("side"), entry))
+
+    retired_names = {e["name"] for _label, _side, e in retired if _text(e.get("name"))}
+    dated: dict[str, str] = {}
+    for label, _side, entry in retired:
+        found += _field_problems(entry, RETIRED_FIELDS, label)
+        if _text(entry.get("name")):
+            if entry["name"] in dated:
+                found.append(f"{label}: retired twice, also {dated[entry['name']]}")
+            dated.setdefault(entry["name"], label)
+    names: dict[str, str] = {}
+    orders: dict[tuple, str] = {}
+    for label, side, piece in pieces:
+        found += _piece_problems(piece, label, root)
+        name = piece.get("name")
+        if _text(name):
+            if name in names:
+                found.append(f"{label}: duplicate name, also {names[name]}")
+            names.setdefault(name, label)
+            if name in retired_names:
+                found.append(f"{label}: a retired name is never reused")
+        for wiring in _tables(piece.get("wiring")) or []:
+            event, order = wiring.get("event"), wiring.get("order")
+            if _text(event) and _count(order) and isinstance(side, str):
+                if (side, event, order) in orders:
+                    found.append(f"{label}: its `order` in {event} is taken by {orders[side, event, order]}")
+                orders.setdefault((side, event, order), label)
+    for label, _side, entry in pieces + retired:
+        needs = entry.get("needs") if isinstance(entry.get("needs"), list) else []
+        values = [("name", entry.get("name"))] + [("needs", n) for n in needs]
+        for field, value in values:
+            if isinstance(value, str) and {v.strip().casefold() for v in (value, value.partition(":")[2])} & registered:
+                found.append(f"{label}: `{field}` names a registered repo; no manifest names one")
+    return [_one_line(p) for p in found]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("command", choices=("validate",))
+    parser.parse_args(argv)
+    manifests: dict[str, dict] = {}
+    errors: list[str] = []
+    for path in MANIFESTS:
+        try:
+            manifests[path.name] = load(path)
+        except ManifestError as exc:
+            errors.append(str(exc))
+    errors += problems(manifests)
+    if errors:
+        print("\n".join(f"pieces: {e}" for e in errors), file=sys.stderr)
+        return 1
+    print(f"pieces: {sum(len(m['piece']) for m in manifests.values())} entries valid")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

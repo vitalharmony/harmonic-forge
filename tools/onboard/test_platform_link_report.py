@@ -45,10 +45,8 @@ class ReportTests(unittest.TestCase):
         target.write_text(f"skills = [{rendered}]\n", encoding="utf-8")
 
     def _link_rules_and_agents(self) -> None:
-        for name in sync_rules.UNIVERSAL_RULE_FILES:
-            t = self.claude / "rules" / name
-            t.parent.mkdir(parents=True, exist_ok=True)
-            t.symlink_to(sync_rules.RULES_DIR / name)
+        with contextlib.redirect_stdout(io.StringIO()):
+            sync_rules._link_rules(self.project)
         for name in sync_rules._universal_agent_files():
             t = self.claude / "agents" / name
             t.parent.mkdir(parents=True, exist_ok=True)
@@ -66,6 +64,16 @@ class ReportTests(unittest.TestCase):
         code, err = self._run()
         self.assertEqual(code, 0)
         self.assertNotIn("DRIFT", err)
+
+    def test_a_stale_rule_copy_fails_the_gate(self) -> None:
+        self._declare([])
+        self._link_rules_and_agents()
+        copy = self.claude / "rules" / "backend-python.md"
+        copy.write_text("old\n" + copy.read_text(encoding="utf-8"), encoding="utf-8")
+        code, err = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn("backend-python.md differs", err)
+        self.assertIn("a copied rule is stale", err)
 
     def test_drift_fails_the_gate(self) -> None:
         """A DECLARED link that is missing is wrong wherever it is seen."""
@@ -121,6 +129,17 @@ class ReportTests(unittest.TestCase):
                                return_value=True):
             code, _ = self._run()
         self.assertEqual(code, 1)
+
+    def test_behind_still_fails_on_a_stale_rule_copy(self) -> None:
+        """harmonic-forge#2199: with no manifest, this is the only check that reads the copies."""
+        self._link_rules_and_agents()
+        copy = self.claude / "rules" / "backend-python.md"
+        copy.write_text("old\n" + copy.read_text(encoding="utf-8"), encoding="utf-8")
+        with mock.patch.object(reporter, "_default_branch_has_manifest",
+                               return_value=True):
+            code, err = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn("backend-python.md differs", err)
 
     def test_broken_manifest_is_fatal_even_when_behind(self) -> None:
         """BEHIND is for an ABSENT manifest, never an unreadable one."""

@@ -429,7 +429,7 @@ what you verified.
 Before composing any lane artifact (handoff, review, ready-for-l3, sweep, AE), list the issue's comments and derive the state from them (`lane_state.py`), never from the triggering message.
 <!-- /R-0400 -->
 <!-- R-0404 -->
-A handoff or rework is posted only for an issue in the current release milestone (a repo that carries no milestones, such as openclaw-projects, is exempt), unless the issue was filed into a future numbered release with `gh_issue.py --parked-with-handoff "<reason>"` in a repo whose projects.toml entry sets `active_milestones`; that handoff carries the same reason as its `--milestone-ack`. The belt holds a candidate outside the repo's `active_milestones`, so a parked handoff queues no lane until its milestone is active. A Later issue never appears as a next action or as "waiting on".
+A handoff or rework is posted only for an issue in the current release milestone (a repo that carries no milestones, such as openclaw-projects, is exempt), unless the issue was filed into a future numbered release with `gh_issue.py --parked-with-handoff "<reason>"` in a repo whose projects.toml entry sets `active_milestones`; that handoff carries the same reason as its `--milestone-ack`. The belt holds a candidate outside the repo's `active_milestones`, so a parked handoff queues no lane until its milestone is active. An issue outside the current release, unless filed `--parked-with-handoff`, never appears as a next action or as "waiting on".
 <!-- /R-0404 -->
 <!-- R-0476 -->
 When the active milestone's remaining work waits on the operator, Lane 1 reports what waits and takes only work R-0431 already allows; it never proposes cutting the release, moving held issues out, or pulling the next milestone forward to make work.
@@ -562,6 +562,9 @@ The advisory roles are read-only advice, never implementation authority.
   A Lane 1 handoff's External Equivalents field (harmonic-forge#1693) is
   this trigger's enforcement: it makes the build-vs-adopt choice explicit;
   `l1_post.py` checks its form, and pitch-inspection re-reads it when it runs.
+  Prior art and every adopt search include a systematic search of public
+  GitHub repositories (WebSearch limited to `github.com`, never `gh search`);
+  known names or a general web search do not replace it.
 <!-- /R-0107 -->
 <!-- R-0108 -->
 - `sticky-wicket` — when R-0236's round count reaches two on one issue

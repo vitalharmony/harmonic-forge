@@ -37,7 +37,7 @@
 #                 ground that feeds the products and belongs to none of them,
 #                 so it is its own venture, not CymaGraph work.
 # milestones      Whether the repo carries release milestones. harmonic-forge
-#                 carries its own SemVer `X.Y` series plus `Later` (operator
+#                 carries its own numbered SemVer series (operator
 #                 decision 184, harmonic-forge#1382), independent of CymaGraph's
 #                 releases; see forge docs/ROADMAP.md. Inert until the milestones
 #                 exist on GitHub: every gate reads the open milestones live.
@@ -154,6 +154,8 @@
 #                       main's side on a conflict, pushes, dispatches `workflow`
 #                       for the pushed SHA, and fetches with `fetch_task`
 #                       (`{run_id}` its only placeholder).
+#   lane1_raw_post_comment  Optional (harmonic-forge#1597). `true` refuses Lane
+#                       1's raw `post-comment` for the repo. Default false.
 #   ci_parity_task      Optional (harmonic-forge#802). A repo's CI standard is
 #                       `verify` -> `mise run ci-check`; a repo whose CI
 #                       instead mirrors `check`'s commands against its own
@@ -229,6 +231,7 @@ lane3_env_task = "lane3-env-provision"
 # lease and port ownership, so the sweep must run this task and refuses if
 # Lane 3's worktree lacks it (R-0434).
 lane3_preflight_task = "lane3-preflight"
+lane1_raw_post_comment = true  # hrse#457, harmonic-forge#1597
 # harmonic-forge#1057: wholly generated files lane1-rebase regenerates on a
 # conflict. Only files generated in full: README.md (generated blocks inside
 # hand-written prose) and context-budget.baseline.toml (hand-written
@@ -248,7 +251,7 @@ account = "vitalharmony"
 board_owner = "vitalharmony"
 board_number = "3"
 milestones = true
-active_milestones = ["@current-release"]  # harmonic-forge#1382 C1: forge's lowest open X.Y milestone (no edit per release); `Later` is parking
+active_milestones = ["@current-release"]  # harmonic-forge#1382 C1: forge's lowest open release milestone (no edit per release)
 onboarded = true
 token_exception = "fine-grained PATs cannot access user-owned Projects v2 (GitHub-documented limitation; verified 403 in harmonic-forge#805 issuecomment-5883764727). Revisit if the boards move to an organization."
 

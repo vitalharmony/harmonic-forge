@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "lane"))
 from check_installed_lane_sources import LANES  # noqa: E402
 
-#: What `doctor` reaches: its own code tree, and the forge it inspects.
-CODE = ("tools/onboard", "tools/settings", "tools/lane", "tools/gh", "tools/hooks")
+#: What `doctor` and `app_install` reach: their own code tree, and the forge they inspect.
+CODE = ("tools/onboard", "tools/settings", "tools/lane", "tools/gh", "tools/hooks", "schemas")
 GIT = shutil.which("git")
 SKIP = shutil.ignore_patterns("__pycache__", "testdata", "test_*.py")
 FILLER = '[[project]]\nname = "filler"\nprefix = "F"\nrepo = "filler/filler"\naccount = "filler"\npath = "/filler"\n'
@@ -47,9 +47,13 @@ class DoctorCase(unittest.TestCase):
         self.stub("stubs", "gh", f'echo "$* telemetry=$GH_TELEMETRY" >> "{self.gh_log}"')
         self.stub("stubs", "python3", f'exec "{sys.executable}" "$@"')
         self.stub("stubs", "systemd-inhibit", "exit 0")
-        # The one network call reads the scratch origin; `insteadOf` would change `get-url` too.
+        self.app_origin = self.tmp / "app-origin.git"
+        # The network calls read the scratch origins, and only these two calls: `insteadOf` changes `get-url` too.
+        # Any other host is refused, so no case can reach the network.
         self.stub("stubs", "git", f'''case "$*" in
-*"ls-remote --tags --refs origin") exec {GIT} ls-remote --tags --refs "{self.forge_origin}" ;;
+*"ls-remote "*|*"fetch "*) exec env GIT_ALLOW_PROTOCOL=file {GIT} \\
+  -c "url.{self.forge_origin}.insteadOf=https://github.com/{self.published()}.git" \\
+  -c "url.{self.app_origin}.insteadOf=https://github.com/acme/app.git" "$@" ;;
 esac
 exec {GIT} "$@"''')
         self.code = self.tmp / "code"
@@ -87,7 +91,7 @@ exec {GIT} "$@"''')
         self.git("init", "-q", cwd=self.app)
         self.git("add", "README.md", cwd=self.app)
         self.git("commit", "-qm", "seed", cwd=self.app)
-        self._origin(self.app, self.tmp / "app-origin.git", "https://github.com/acme/app.git")
+        self._origin(self.app, self.app_origin, "https://github.com/acme/app.git")
         for lane in (self.lane2, self.lane3):
             self.git("worktree", "add", "-q", "--detach", str(lane), cwd=self.app)
 

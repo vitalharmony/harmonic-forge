@@ -16,7 +16,8 @@
     "tier_model_trigger_check.py",
     "lane_launch_notice.py",
     "deny_foreground_slot.py",
-    "yield_to_operator.py"
+    "yield_to_operator.py",
+    "reconcile_tasklist.py"
   ],
   "hooks": {
     "PreToolUse": [
@@ -41,6 +42,16 @@
           {
             "type": "command",
             "command": "python3 \"@FORGE_ROOT@/tools/hooks/batch_gate.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/gh/block_closing_keywords.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/enforce_gate_ci_on_raw_post.py\"",
             "onFailure": "block"
           },
           {
@@ -260,6 +271,11 @@
             "type": "command",
             "command": "f=\"@FORGE_ROOT@/tools/hooks/batch_preflight.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/batch_consume.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 30
           }
         ]
       },
@@ -327,6 +343,11 @@
             "type": "command",
             "command": "f=\"@FORGE_ROOT@/tools/hooks/start_gate.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/reconcile_tasklist.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 25
           }
         ]
       },

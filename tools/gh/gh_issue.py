@@ -364,6 +364,24 @@ def fetch_milestones(repo: str) -> dict[str, int]:
     return milestones
 
 
+def release_lines(repo: str, titles) -> str:
+    """The open releases of `repo`, lowest first, one `title: thesis` per line
+    (harmonic-forge#2151). The thesis is the milestone's own description. If it
+    cannot be read, the title stands alone: this only words a refusal."""
+    from release_milestone import is_release_title, release_key  # noqa: PLC0415
+    result = _run(
+        ["gh", "api", f"repos/{repo}/milestones", "-X", "GET", "-f", "state=open",
+         "--jq", '.[] | [.title, .description // ""] | @tsv'],
+        check=False,
+    )
+    # Only a newline ends a line: a description may hold U+2028, which `splitlines` also splits at.
+    lines = result.stdout.split("\n") if result.returncode == 0 else []
+    theses = dict(line.split("\t", 1) for line in lines if "\t" in line)
+    return "\n".join(
+        f"{title}: {theses[title]}" if theses.get(title) else title
+        for title in sorted(filter(is_release_title, titles), key=release_key))
+
+
 #: `tooling-exception` says Lane 1 may execute an issue alone. `tooling` is what
 #: keeps Lane 2 from picking it up. They are two halves of one decision and were
 #: applied by hand, so they drifted -- 11 issues carried the exception without
@@ -1826,14 +1844,15 @@ def main(defects: _Defects) -> int:
         "--milestone", default=None, metavar="TITLE",
         help="Milestone title, e.g. '2.7' — release membership (harmonic-forge#283). "
              "REQUIRED for a repo that uses milestones; ignored where none exist. "
-             "Use 'Later' for real work not yet placed in a numbered release. "
-             "An unset milestone reads identically to a deliberate 'in no release'.",
+             "Every issue goes into a numbered release (R-0485); if none fits, "
+             "propose a new one. An unset milestone reads identically to a deliberate 'in no release'.",
     )
     parser.add_argument(
         "--deferral-trigger", default=None, metavar="TEXT",
         help="harmonic-forge#1382: REQUIRED when --milestone names a parking "
-             "milestone (open, not the current release, not exempt, e.g. "
-             "'Later'): the observable event that ends the deferral. Posted "
+             "milestone (open, not the current release, not exempt, e.g. a "
+             "future release): the observable event that ends the deferral. In "
+             "'Later' it says what is missing to choose a release. Posted "
              "with --deferral-owner as the R-0352 deferral comment, which "
              "replaces the handoff obligation. Refused with --handoff-exception.",
     )
@@ -1858,7 +1877,14 @@ def main(defects: _Defects) -> int:
     parser.add_argument(
         "--deferral-owner", default=None, metavar="TEXT",
         help="harmonic-forge#1382: the named lane or the operator who owns the "
-             "deferral (R-0352). Required with --deferral-trigger.",
+             "deferral (R-0352); in 'Later', who decides the release. Required "
+             "with --deferral-trigger.",
+    )
+    parser.add_argument(
+        "--parent", default=None, metavar="N|none",
+        help="harmonic-forge#2151: only with --milestone Later, and required there: "
+             "the epic this issue belongs to, or 'none'. A child of an epic is "
+             "refused, since it takes a numbered release. Writes no link.",
     )
     parser.add_argument(
         "--no-prior-owner", default=None, metavar="REASON",
@@ -2067,6 +2093,8 @@ def main(defects: _Defects) -> int:
     refuse_overlay_only_board(args.repo, "board item-add (refused before the issue is created)")
     apply_project_identity(args.repo)
     milestones = fetch_milestones(args.repo)
+    labels = normalise_labels(
+        [lbl.strip() for lbl in args.labels.split(",") if lbl.strip()])
     milestone_number: int | None = None
     parking = False
     milestone_refused = False
@@ -2074,14 +2102,15 @@ def main(defects: _Defects) -> int:
         if args.milestone is None:
             refuse(
                 f"--milestone is required for {args.repo} (harmonic-forge#283). "
-                f"Open milestones: {', '.join(sorted(milestones))}. "
-                "Use 'Later' for real work not yet placed in a numbered release."
+                "Every issue goes into a numbered release (R-0485). Open releases:\n"
+                f"{release_lines(args.repo, milestones)}"
             )
             milestone_refused = True
         elif args.milestone not in milestones:
             refuse(
                 f"--milestone {args.milestone!r} is not an open milestone on "
-                f"{args.repo}. Valid: {', '.join(sorted(milestones))}."
+                f"{args.repo}. Valid: {', '.join(sorted(milestones))}. Open releases:\n"
+                f"{release_lines(args.repo, milestones)}"
             )
             milestone_refused = True
         else:
@@ -2101,6 +2130,33 @@ def main(defects: _Defects) -> int:
     def open_to_refuse() -> bool:
         return not milestone_refused and len(defects) == mark
 
+    # harmonic-forge#2151 (R-0485): `Later` is an intake tray. It never takes an
+    # epic or a child of one, and says so before the parking routes are offered.
+    intake = parking and args.milestone == "Later"
+    is_child = args.parent is not None and args.parent.strip().lower() != "none"
+    if open_to_refuse() and intake and (
+            args.handoff_exception == "parent-epic"
+            or "epic" in (label.lower() for label in labels)):
+        refuse(
+            "an epic never goes into 'Later' (R-0485, harmonic-forge#2151). File it "
+            "into the current release with --handoff-exception parent-epic, or into "
+            "a future one with --deferral-trigger and --deferral-owner. Open releases:\n"
+            f"{release_lines(args.repo, milestones)}")
+    if open_to_refuse() and intake and is_child:
+        refuse(
+            f"--parent {args.parent}: a child of an epic never goes into 'Later' "
+            "(R-0485, harmonic-forge#2151). File it into a numbered release. Open "
+            f"releases:\n{release_lines(args.repo, milestones)}")
+    if open_to_refuse() and intake and args.parent is None and not handoff_mode:
+        refuse(
+            "--milestone Later is only for an issue whose release cannot be told yet "
+            "(R-0485, harmonic-forge#2151). Say which epic it belongs to with "
+            "--parent <N>, or --parent none, and give --deferral-trigger (what is "
+            "missing) and --deferral-owner (who decides). Open releases:\n"
+            f"{release_lines(args.repo, milestones)}")
+    if open_to_refuse() and milestones and args.parent is not None and not intake:
+        refuse("--parent applies only to --milestone Later; it writes no link "
+               "(harmonic-forge#2151).")
     if open_to_refuse() and parking and args.handoff_exception:
         refuse(
             f"--milestone {args.milestone!r} is a parking milestone on "
@@ -2166,9 +2222,6 @@ def main(defects: _Defects) -> int:
             f"deliberate.",
             file=sys.stderr,
         )
-
-    labels = normalise_labels(
-        [lbl.strip() for lbl in args.labels.split(",") if lbl.strip()])
 
     # harmonic-forge#778 AC1. #769, #772 and #774 each said Tooling Exception
     # in the body and never carried the arming label, so

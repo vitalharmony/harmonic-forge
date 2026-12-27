@@ -49,7 +49,7 @@ import sync_rules  # noqa: E402
 END_MARKER = "<!-- /generated -->"
 HOOK_SOURCES = ("tools/lane/lane_hooks.json", "tools/lane/lane_hooks.operator.json",
                 ".claude/settings.json")
-HOOK_SCRIPT = re.compile(r"tools/hooks/([A-Za-z0-9_]+\.py)")
+HOOK_SCRIPT = re.compile(r"tools/(?:hooks/[A-Za-z0-9_]+|gh/block_closing_keywords)\.py")
 STATUS_LINE = re.compile(r"^\*\*Status:\*\*\s*(.*)$")
 FIELD_LINE = re.compile(r"^\*\*[^*]+:\*\*")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -148,11 +148,11 @@ def block_hooks() -> str:
                 for hook in group.get("hooks", []):
                     found = HOOK_SCRIPT.search(hook.get("command", ""))
                     if found:
-                        rows.add((found.group(1), event, group.get("matcher") or "", source))
+                        rows.add((Path(found.group()).name, event, group.get("matcher") or "", source, found.group()))
     return table(("Script", "Event", "Matcher", "Wired in", "Rules"), [
-        (f"[`{script}`](../../tools/hooks/{script})", event, f"`{matcher}`" if matcher else "",
+        (f"[`{script}`](../../{path})", event, f"`{matcher}`" if matcher else "",
          f"`{source}`", ", ".join(sorted(rules_by_script.get(script, ()))))
-        for script, event, matcher, source in sorted(rows)])
+        for script, event, matcher, source, path in sorted(rows)])
 
 
 def _frontmatter(path: Path) -> dict[str, str]:
@@ -256,9 +256,11 @@ def block_tools_gh() -> str:
 def block_rule_files() -> str:
     names = sync_rules.UNIVERSAL_RULE_FILES
     rules = sync_rules.RULES_DIR.relative_to(sync_rules.PLATFORM_ROOT).as_posix()
-    listed = ", ".join(f"[`{n}`]({rules}/{n})" for n in names)
-    return (f"`sync_rules.py` links {len(names)} universal rule files from `{rules}/` into "
-            f"every project's `.claude/rules/`: {listed}.")
+    listed = ", ".join(f"[`{n}`]({rules}/{n}) ({'copy' if sync_rules.has_paths(sync_rules.RULES_DIR / n) else 'link'})"
+                       for n in names)
+    return (f"`sync_rules.py` delivers {len(names)} universal rule files from `{rules}/` into "
+            f"every project's `.claude/rules/`: {listed}. A rule with `paths:` is a copy, because "
+            "Claude Code does not load a linked one.")
 
 
 def block_agents() -> str:

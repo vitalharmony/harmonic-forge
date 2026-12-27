@@ -921,7 +921,7 @@ On a belt or suspenders tick, a Lane 1 or Lane 2 session whose post waits on ano
 A lane's task list holds one entry per issue it holds until that issue closes. The entry's shape and rules are `tools/hooks/tasklist_hold.py`'s docstring, which the hooks enforce.
 <!-- /R-0413 -->
 <!-- R-0443 -->
-In addition to R-0413: a task-list entry is deleted in the same turn it is completed, whether after `tasklist_hold.py` rule 1's closed rename or under a PARK grant, and an entry that is not an issue entry is deleted when its work is done. The list shows open work only.
+In addition to R-0413: a task-list entry is deleted in the same turn it is completed, whether after `tasklist_hold.py` rule 1's closed rename or under a PARK grant, and an entry that is not an issue entry is deleted when its work is done. The list shows open work only. On each loop tick `reconcile_tasklist.py` names a completed entry still on the list, and Stop holds the turn until it is deleted.
 <!-- /R-0443 -->
 
 ## HITL Gate Language

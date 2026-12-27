@@ -55,6 +55,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+import gh_budget
+import gh_scan_patterns
 from _etag_cache import RawResponse, _strip_headers, gh_as_raw  # noqa: F401  re-exported (harmonic-forge#1590)
 
 __all__ = [
@@ -74,17 +76,6 @@ __all__ = [
 
 _ISO = "%Y-%m-%dT%H:%M:%SZ"
 
-#: `gh` subcommands that resolve through GraphQL. R-0019: a one-off GraphQL call
-#: is a rounding error; the same call on a five-minute timer is a quota leak
-#: that surfaces in another lane's session as a confusing failure. The quota is
-#: 5,000/hour, complexity-priced, and shared across every concurrent lane.
-#:
-#: `api` is REST unless the path is `graphql`, which `_is_graphql` handles.
-GRAPHQL_SUBCOMMANDS = frozenset({
-    "search", "issue", "pr", "project", "repo", "release", "run", "workflow",
-})
-
-
 class GhAsError(RuntimeError):
     """A `gh-as` invocation failed. Never swallowed into an empty result."""
 
@@ -99,14 +90,11 @@ class IdentityMismatch(GhAsError):
 
 
 def _is_graphql(argv: list[str]) -> bool:
-    """True when this `gh` invocation will spend GraphQL quota."""
-    if not argv:
-        return False
-    sub = argv[0]
-    if sub == "api":
-        # `gh api graphql` is the explicit form; every other path is REST.
-        return any(a == "graphql" or a.endswith("/graphql") for a in argv[1:])
-    return sub in GRAPHQL_SUBCOMMANDS
+    """True when this `gh` invocation will spend GraphQL quota. R-0019: a one-off
+    GraphQL call is a rounding error; the same call on a five-minute timer is a
+    quota leak that surfaces in another lane's session. The one table is the
+    shim's (harmonic-forge#2165)."""
+    return bool(argv) and gh_scan_patterns.GRAPHQL in gh_scan_patterns.budgets_spent(argv)
 
 
 @dataclass
@@ -200,6 +188,8 @@ def gh_as(
     # prints them, and that hour is the one the Phase 1 gate most needs
     # (harmonic-forge#959 pass-2 survivor 3).
     body = proc.stdout
+    if body.startswith("HTTP/"):  # whoever asked for the headers
+        gh_budget.note(account, body)  # harmonic-forge#2164
     if include:
         headers, body = _strip_headers(proc.stdout)
         if headers is not None:

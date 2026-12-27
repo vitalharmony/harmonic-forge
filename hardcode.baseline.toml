@@ -154,6 +154,12 @@ count = 1
 
 [[finding]]
 rule = "forge-root"
+path = "tools/onboard/app_install.py"
+text = "command links into, usually `~/harmonic-forge`. Read both files there before you"
+count = 1
+
+[[finding]]
+rule = "forge-root"
 path = "tools/precheck/gate_report.py"
 text = "CAPTURE = \"python3 ~/harmonic-forge/tools/memory/capture_failure.py\""
 count = 1
@@ -549,24 +555,6 @@ text = "statement = \"Each repo has a dedicated git worktree per lane; Lane 2 al
 count = 1
 
 [[finding]]
-rule = "project-name"
-path = "tools/approval/mod/hooks/register.ts"
-text = "const path = `${home}/.cache/harmonic-forge/person_prompt/${id}/${crypto.randomUUID()}`"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/batch_provenance.py"
-text = "return root / \".cache\" / \"harmonic-forge\" / \"person_prompt\" / session_id"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "statement = \"A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical sprint-plan drift_check through HRSE2's .claude/skills link, never the vendored .agents copy, fixes the drift on a docs branch, and publishes the board as the skill's final step directs (R-0402), unless the operator asked for --no-summary.\""
-count = 1
-
-[[finding]]
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "statement = \"Every lane session reads this file in full, and `universal-lane1/claude/agent.md`, before its first protocol action. A protocol question is never answered from a pointer or from memory.\""
@@ -838,18 +826,6 @@ count = 1
 
 [[finding]]
 rule = "org"
-path = "tools/gh/item_list_cache.py"
-text = "PROJECT_OWNER = \"vitalharmony\""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/gh/kill_check.py"
-text = "if repo == \"vitalharmony/harmonic-forge\":"
-count = 1
-
-[[finding]]
-rule = "org"
 path = "tools/gh/l1_post.py"
 text = "\"vitalharmony/cymagraph-infra\": \"I\","
 count = 1
@@ -922,36 +898,6 @@ count = 1
 
 [[finding]]
 rule = "org"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "HRSE_REPO = \"vitalharmony/hrse\""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/hooks/expand_lane_shorthand.py"
-text = "if not STRIP_MARKDOWN.sub(\"\", account).strip().lower().startswith(\"vitalharmony\"):"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"forge\": (\"vitalharmony/harmonic-forge\", \"3\"), \"f\": (\"vitalharmony/harmonic-forge\", \"3\"),"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"harmonic-forge\": (\"vitalharmony/harmonic-forge\", \"3\"),"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"hrse\": (\"vitalharmony/hrse\", \"1\"), \"h\": (\"vitalharmony/hrse\", \"1\"),"
-count = 1
-
-[[finding]]
-rule = "org"
 path = "tools/hooks/tasklist_hold.py"
 text = "raise RuntimeError(f\"{key} is on the harmonicarchitect account; its state is \""
 count = 1
@@ -1000,18 +946,6 @@ count = 1
 
 [[finding]]
 rule = "org"
-path = "tools/routing/gates.py"
-text = "HOME_OWNER = \"vitalharmony\""
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/routing/gates.py"
-text = "HRSE_REPO = \"vitalharmony/hrse\""
-count = 1
-
-[[finding]]
-rule = "org"
 path = "tools/rules/registry.toml"
 text = "statement = \"A change that rewords or reverses a rule is swept for stale copies with `git grep` at `origin/main` in every vitalharmony repo before closure, and the result is recorded in the close comment. (harmonic-forge#1930)\""
 count = 1
@@ -1043,6 +977,12 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "sync_rules.py"
+text = "COPY_TRAILER = \"<!-- Written by harmonic-forge sync_rules.py. Edits here are overwritten. -->\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "sync_rules.py"
 text = "parser = argparse.ArgumentParser(description=\"harmonic-forge sync bootstrapper\")"
 count = 1
 
@@ -1062,6 +1002,12 @@ count = 1
 rule = "project-name"
 path = "sync_rules.py"
 text = "print(f\"\\n[OK] {project_root} is linked to harmonic-forge {summary}.\")"
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/approval/mod/hooks/register.ts"
+text = "const path = `${home}/.cache/harmonic-forge/person_prompt/${id}/${crypto.randomUUID()}`"
 count = 1
 
 [[finding]]
@@ -1146,18 +1092,6 @@ count = 1
 rule = "project-name"
 path = "tools/gh/gh_issue.py"
 text = "parser.add_argument(\"--repo\", required=True, help=\"Target repo, e.g. vitalharmony/hrse (no default — must be explicit)\")"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/item_list_cache.py"
-text = "_CACHE_DIR = Path(tempfile.gettempdir()) / \"harmonic-forge-gh-item-list-cache\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/kill_check.py"
-text = "if repo == \"vitalharmony/harmonic-forge\":"
 count = 1
 
 [[finding]]
@@ -1414,6 +1348,12 @@ count = 1
 
 [[finding]]
 rule = "project-name"
+path = "tools/hooks/batch_provenance.py"
+text = "return root / \".cache\" / \"harmonic-forge\" / \"person_prompt\" / session_id"
+count = 1
+
+[[finding]]
+rule = "project-name"
 path = "tools/hooks/block_lane1_status_claims.py"
 text = "\"Restart it via harmonic-forge's `lane3` script if you \""
 count = 1
@@ -1422,30 +1362,6 @@ count = 1
 rule = "project-name"
 path = "tools/hooks/block_lane1_status_claims.py"
 text = "\"Use `python3 ~/harmonic-forge/tools/gh/fetch_lane1_context.py --repo \""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "HRSE_REPO = \"vitalharmony/hrse\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "return args, repo or os.environ.get(\"GH_REPO\") or cwd_repo or HRSE_REPO"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "return is_post_comment_script and repo == HRSE_REPO"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/block_lane1_status_claims.py"
-text = "return repo == HRSE_REPO"
 count = 1
 
 [[finding]]
@@ -1512,42 +1428,6 @@ count = 1
 rule = "project-name"
 path = "tools/hooks/install_advisory_subagent_symlinks.sh"
 text = "FORGE_ROOT=\"$HOME/harmonic-forge\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"forge\": (\"vitalharmony/harmonic-forge\", \"3\"), \"f\": (\"vitalharmony/harmonic-forge\", \"3\"),"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"harmonic-forge\": (\"vitalharmony/harmonic-forge\", \"3\"),"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "\"hrse\": (\"vitalharmony/hrse\", \"1\"), \"h\": (\"vitalharmony/hrse\", \"1\"),"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "_CACHE_DIR = Path(tempfile.gettempdir()) / \"harmonic-forge-gh-item-list-cache\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "r\"^[\\w.-]+/(?P<hint>hrse|harmonic-forge|forge|h|f)-?(?P<number>\\d+)-\""
-count = 2
-
-[[finding]]
-rule = "project-name"
-path = "tools/hooks/model_tier_gate.py"
-text = "return (int(worktree.group(\"number\")), \"hrse\") if worktree else None"
 count = 1
 
 [[finding]]
@@ -1684,6 +1564,18 @@ count = 1
 
 [[finding]]
 rule = "project-name"
+path = "tools/onboard/app_install.py"
+text = "`~/.config/harmonic-forge/instance.toml`, else it is the checkout the `lane1`"
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/onboard/app_install.py"
+text = "command links into, usually `~/harmonic-forge`. Read both files there before you"
+count = 1
+
+[[finding]]
+rule = "project-name"
 path = "tools/onboard/lane_tasks.py"
 text = "\"# richer version of its own (hrse does): the check verifies a declared task\","
 count = 2
@@ -1762,24 +1654,6 @@ count = 1
 
 [[finding]]
 rule = "project-name"
-path = "tools/routing/gates.py"
-text = "HRSE_REPO = \"vitalharmony/hrse\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/routing/gates.py"
-text = "if repo == HRSE_REPO:"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/routing/gates.py"
-text = "return Route(1, \"hrse-product\", f\"hrse product code: {product[0]}\")"
-count = 1
-
-[[finding]]
-rule = "project-name"
 path = "tools/routing/mod/hooks/register.ts"
 text = "if (await $.fs.exists(`${home}/.cache/harmonic-forge/route_floor/${id}`)) {"
 count = 1
@@ -1817,13 +1691,25 @@ count = 2
 [[finding]]
 rule = "project-name"
 path = "tools/rules/registry.toml"
-text = "statement = \"A Lane 3 PASS may not be posted while the PR's own required checks are failing, pending, or absent. A PASS states the head SHA it gated and the CI conclusion observed for it; incomplete checks -- including a commit with NO check runs -- make the verdict BLOCKED, not PASS. Only PASS is gated; FAIL and BLOCKED are never blocked. Measured: gate PASS at 00:12, CI failure on the same code at 00:13, main red for three hours across two merges. Coverage spans every route in the repo where the hook is wired (harmonic-forge#565): post_lane_discussion.py, raw `gh issue comment` (bare or gh-as-wrapped), and tools/gh/post_comment.py/mise post-comment -- wired so far only in harmonic-forge's own settings; consuming repos (HRSE2 etc.) need the same line added to their own tracked settings, per R-0353. A PASS also covers a later SHA named by a carry-forward l1_post.py accepted (harmonic-forge#1036): the same change as the gated SHA under preclose_passes.accepts (replaying the gated commit onto the new head's merge-base gives exactly its tree, version lines aside; a regenerated-file difference refuses), CI green on that SHA; the merge step re-runs the checks.\""
+text = "statement = \"A Lane 3 PASS may not be posted while the PR's own required checks are failing, pending, or absent. A PASS states the head SHA it gated and the CI conclusion observed for it; incomplete checks -- including a commit with NO check runs -- make the verdict BLOCKED, not PASS. Only PASS is gated; FAIL and BLOCKED are never blocked. Measured: gate PASS at 00:12, CI failure on the same code at 00:13, main red for three hours across two merges. Coverage spans every route in the repo where the hook is wired (harmonic-forge#565): post_lane_discussion.py, raw `gh issue comment` (bare or gh-as-wrapped), and tools/gh/post_comment.py/mise post-comment -- wired in the lane hook set, so in every lane session, and in harmonic-forge's own settings (harmonic-forge#2216). A PASS also covers a later SHA named by a carry-forward l1_post.py accepted (harmonic-forge#1036): the same change as the gated SHA under preclose_passes.accepts (replaying the gated commit onto the new head's merge-base gives exactly its tree, version lines aside; a regenerated-file difference refuses), CI green on that SHA; the merge step re-runs the checks.\""
 count = 1
 
 [[finding]]
 rule = "project-name"
 path = "tools/rules/registry.toml"
 text = "statement = \"A Lane 3 Tier P production run in HRSE2 goes only through the root-owned /usr/local/libexec/hrse-gate-run and spends one operator-minted grant held by the hrse-gate account (one live grant per issue and action, spent before the run); it guards against accidental, wrong or repeated runs, not a deliberately misbehaving agent, which already holds the production credential. The runner checks LANE=3, root-owned manifest digests (gate script, migration blob, interpreter, broker, drift-detected), the host sudo rule set, and runs sudo/git by absolute path with a scrubbed PATH. The AE, posted with l1-post --prod-run at the checked-out SHA, is the record, its prod-run footer inside a domain-separated verified body-sha256. The lane3 launcher passes the root-owned claude-lane3.json (matching the manifest digest) via --settings at Lane 3 only and refuses a caller --settings at every Claude lane (harmonic-forge#878).\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/rules/registry.toml"
+text = "statement = \"A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and L3B for a missing grant is posted only on that refusal (harmonic-forge#1986).\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/rules/registry.toml"
+text = "statement = \"A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical sprint-plan drift_check through HRSE2's .claude/skills link, never the vendored .agents copy, fixes the drift on a docs branch, and publishes the board as the skill's final step directs (R-0402), unless the operator asked for --no-summary.\""
 count = 1
 
 [[finding]]
@@ -2118,10 +2004,4 @@ count = 1
 rule = "timezone"
 path = "tools/settings/instance.py"
 text = "DEFAULT_TIMEZONE = \"America/Los_Angeles\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "statement = \"A lane never concludes that a production grant is absent from `hrse-gate status`, which cannot read the grant store as a lane user; the runner's own refusal is the only grant check, and L3B for a missing grant is posted only on that refusal (harmonic-forge#1986).\""
 count = 1

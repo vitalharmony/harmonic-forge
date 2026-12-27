@@ -8,6 +8,7 @@ checkouts or settings — harmonic-forge#500's tests did and turned CI red on
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import io
 import json
@@ -138,9 +139,8 @@ class Base(unittest.TestCase):
         if rules:
             rules_dir = repo / ".claude" / "rules"
             rules_dir.mkdir(parents=True, exist_ok=True)
-            target = self.root / "platform_rule.md"
-            target.write_text("r", encoding="utf-8")
-            (rules_dir / "linked.md").symlink_to(target)
+            with contextlib.redirect_stdout(io.StringIO()):
+                fo.forge_onboard_skills.load_sync_rules(fo._THIS_CHECKOUT)._link_rules(repo)
         if hooks:
             settings = repo / ".claude" / "settings.json"
             settings.parent.mkdir(parents=True, exist_ok=True)
@@ -256,9 +256,28 @@ class VerifyTests(Base):
 
     def test_a_dangling_rules_symlink_fails(self) -> None:
         repo = self.make_repo("dangle")
-        target = self.root / "platform_rule.md"
-        target.unlink()
+        link = repo / ".claude" / "rules" / "lane-shorthand.md"
+        link.unlink()
+        link.symlink_to(self.root / "gone.md")
         self.assertEqual(self.statuses(self.project(repo))["directives"], fo.FAIL)
+
+    def test_a_dangling_link_of_the_projects_own_fails_and_is_named(self) -> None:
+        repo = self.make_repo("own-dangle")
+        self.assertEqual(self.statuses(self.project(repo))["directives"], fo.OK)
+        (repo / ".claude" / "rules" / "linked.md").symlink_to(self.root / "gone.md")
+        got = fo.check_directives(self.project(repo))
+        self.assertEqual((got.status, got.detail), (fo.FAIL, "dangling: linked.md"))
+
+    def test_a_stale_or_missing_rule_copy_fails_and_is_named(self) -> None:
+        repo = self.make_repo("stale")
+        copy = repo / ".claude" / "rules" / "backend-python.md"
+        copy.write_text("old " + copy.read_text(encoding="utf-8"), encoding="utf-8")
+        for state in ("differs", "is missing"):
+            with self.subTest(state):
+                got = fo.check_directives(self.project(repo))
+                self.assertEqual(got.status, fo.FAIL)
+                self.assertIn(f"backend-python.md {state}", got.detail)
+                copy.unlink(missing_ok=True)
 
     def test_an_empty_rules_dir_fails(self) -> None:
         """`sync_rules.py` never ran. A present-but-empty directory read as
@@ -779,7 +798,7 @@ class LaneHookSetCheckTests(unittest.TestCase):
     def test_a_project_hook_counts_as_project_specific(self) -> None:
         check = fo.check_hooks(self._project("own", {"hooks": self.OWN}))
         self.assertEqual(check.status, fo.OK, check.detail)
-        self.assertIn("71 from the Forge set, 1 project-specific, 0 removable", check.detail)
+        self.assertIn("75 from the Forge set, 1 project-specific, 0 removable", check.detail)
 
     def test_a_byte_identical_class_a_entry_is_counted_removable(self) -> None:
         event, block = self._set_entry("require_ci_plan.py")
@@ -2033,9 +2052,14 @@ class GateAdapterDeclarationTests(Base):
         repo = self.make_repo()
         adapter = repo / ".claude" / "gate-adapter.json"
         adapter.parent.mkdir(parents=True, exist_ok=True)
-        adapter.write_text("{}", encoding="utf-8")
         project = self.project(repo, protocol=self._protocol())
+        adapter.write_text('{"tier_w_message": {"text": "t"}}', encoding="utf-8")
         self.assertEqual(fo.check_gate_adapter(project).status, fo.OK)
+        # harmonic-forge#1535: app_install writes a slot holding only `$schema`.
+        for silent in ('{"$schema": "s"}', "{}", "{"):
+            with self.subTest(silent=silent):
+                adapter.write_text(silent, encoding="utf-8")
+                self.assertEqual(fo.check_gate_adapter(project).status, fo.FAIL)
 
     def test_a_non_lane3_repo_is_skipped_not_failed(self) -> None:
         project = self.project(self.make_repo(), protocol=self._protocol(runs_lane3=False))

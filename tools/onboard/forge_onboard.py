@@ -33,8 +33,10 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import contextlib
 import errno
 import functools
+import io
 import json
 import os
 import re
@@ -409,20 +411,23 @@ def check_gate_adapter(project: Project) -> Check:
     no declaration is indistinguishable from an oversight, which is this
     issue's own complaint one level up. So a `runs_lane3 = true` repo must
     carry either the manifest or an explicit `needs_gate_adapter = false`, and
-    a repo with neither fails. An empty manifest would be worse than either --
-    it asserts adapters were considered while declaring nothing.
+    a repo with neither fails. A manifest that declares nothing counts as absent.
     """
     if project.protocol is None or not project.protocol.runs_lane3:
         return Check("gate adapter", SKIP, "no Lane 3")
     if project.checkout is None:
         return Check("gate adapter", SKIP, "no checkout")
     manifest_file = project.checkout / ".claude" / "gate-adapter.json"
-    if manifest_file.is_file():
+    try:
+        declared = set(json.loads(manifest_file.read_text(encoding="utf-8"))) - {"$schema"}
+    except (OSError, ValueError, TypeError):
+        declared = set()
+    if declared:
         return Check("gate adapter", OK, "declared in .claude/gate-adapter.json")
     if project.protocol.needs_gate_adapter is False:
         return Check("gate adapter", OK, "declared unnecessary for this repo")
     return Check("gate adapter", FAIL,
-                 "runs_lane3 = true but no .claude/gate-adapter.json and no "
+                 "runs_lane3 = true but .claude/gate-adapter.json declares no adapter and there is no "
                  "needs_gate_adapter = false declaration")
 
 
@@ -577,16 +582,19 @@ def check_directives(project: Project) -> Check:
                          "platform repo, dangling agent link(s): " + ", ".join(sorted(strays)))
         return Check("directives", SKIP, "platform repo — it is the source")
     rules = project.checkout / ".claude" / "rules"
-    if not rules.is_dir():
-        return Check("directives", FAIL, "no .claude/rules/")
-    links = [p for p in rules.iterdir() if p.is_symlink()]
-    if not links:
-        return Check("directives", FAIL,
-                     ".claude/rules/ has no symlinks — sync_rules.py never ran")
-    dangling = [p.name for p in links if not p.resolve().exists()]
+    dangling = [p.name for p in rules.iterdir()
+                if p.is_symlink() and not p.resolve().exists()] if rules.is_dir() else []
     if dangling:
         return Check("directives", FAIL, "dangling: " + ", ".join(sorted(dangling)))
-    return Check("directives", OK, f"{len(links)} linked rule file(s)")
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(captured):
+            delivered = forge_onboard_skills.load_sync_rules(platform_source())._verify_rules(project.checkout)
+    except Exception as exc:  # noqa: BLE001 -- reported, never swallowed
+        return Check("directives", FAIL, f"cannot check the rules: {exc}")
+    if not delivered:
+        return Check("directives", FAIL, captured.getvalue().splitlines()[0])
+    return Check("directives", OK, "every platform rule is delivered")
 
 
 def check_entrypoint(project: Project) -> Check:

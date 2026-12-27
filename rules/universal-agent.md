@@ -305,8 +305,9 @@ history already established for the GraphQL quota:
   PATH. It refuses (exit 3) any scan-shaped invocation — `gh issue list`,
   `gh pr list`, `gh search ...`, a full-issue/PR-list or repo-wide-comment
   REST `api` call, a GraphQL `search(...)` query, or `gh project
-  item-list` — and separately refuses any `gh` call at all once the REST
-  core budget drops under 1000 remaining. It sees every invocation
+  item-list` — and separately refuses a call when a budget that call spends
+  (REST, GraphQL or both) is under its floor: 200 left, or 1000 for a belt or
+  timer, which sets `GH_SHIM_BACKGROUND=1`. It sees every invocation
   regardless of whether it was typed directly or run from inside a
   script's `subprocess` call.
 - **`tools/hooks/guard_gh_rest_budget.py`, a `PreToolUse` hook.** It denies
@@ -505,12 +506,7 @@ agent — full stop, regardless of which file.
 
 <!-- R-0039 -->
 **Applies before anything creates a new issue: every lane, and every session
-with no `LANE` set at all.** The previous wording was *"any agent, in any
-lane,"* which a session that is in no lane can read itself out of — and the
-sessions most likely to file without an artifact are exactly the ones running
-outside a lane, because nothing else about their setup is enforcing lane
-discipline either. No-lane is not an exemption; it is the case this bar was
-most often skipped in.
+with no `LANE` set at all.**
 
 It qualifies every "file it" instruction in this file, including the section
 immediately below, and supersedes any standing guidance that filing is
@@ -595,6 +591,9 @@ issue.** `3-lane-protocol.md` R-0226 condition 3 binds; **R-0232's
 self-declared Tooling-Exception eligibility does not reach this exception** —
 an agent cannot scope its own filing out of the artifact requirement.
 <!-- /R-0039 -->
+<!-- R-0485 -->
+**Every issue is filed into a numbered release.** If none fits, propose a new one at the end of the roadmap, with a thesis; if nobody would ever put it in a release, do not file it. `Later` is an intake tray, only for an issue whose release cannot be told at filing: the filing says what is missing and who decides, and it is never an epic, a child of an epic, or work the operator has approved. A capability is planned before its issues are filed, in one table: each piece, its release, what it needs, and what is usable when that release ships. A foundation ships no later than its first user and covers only the next one or two releases, each piece serves its release's thesis, the riskiest assumption is tested first, and no piece sits in an earlier release than something it needs. The operator approves the table with every piece's release shown plainly, and `docs/ROADMAP.md` gets one line per capability. A future release is a plan: it creates no handoff (R-0404).
+<!-- /R-0485 -->
 <!-- R-0417 -->
 A substantive tooling or process change is filed before it is implemented, including in files Lane 1 may edit directly.
 <!-- /R-0417 -->
@@ -902,6 +901,9 @@ A research or review deliverable never ships with an unread-sources list: access
 <!-- R-0478 -->
 Every clock time in a message to the operator is given in the operator's configured timezone (read through `tools/settings/instance.py` `timezone()`), converted from the stored UTC value, never as a raw `Z` time.
 <!-- /R-0478 -->
+<!-- R-0484 -->
+Questions to the operator are numbered Q1, Q2 and up. After a clear, or in a new session, numbering restarts at Q1 and every question still open is asked again under a new number; after a compaction it continues, and it runs on from one message to the next. Until the next clear or new session, no number is reused, and an open question keeps its number. The prefix is Q, never D, which is a repo letter. A resume note never carries a next question number.
+<!-- /R-0484 -->
 
 ## SURGICAL CHANGES (KARPATHY PRINCIPLE)
 

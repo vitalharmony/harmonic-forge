@@ -7,6 +7,8 @@ Type=oneshot
 # real /usr/bin/gh alone is unauthenticated (no keyring login, no token in the env).
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=GH_CONFIG_DIR=%h/.config/gh-accounts/vitalharmony
+# harmonic-forge#2165: the gh shim stops a background caller first when a budget runs low.
+Environment=GH_SHIM_BACKGROUND=1
 ExecStart=/usr/bin/python3 %h/harmonic-forge/tools/telemetry/ci_history_export.py
 StandardOutput=append:%h/Harmonic_Projects/logs/forge-ci-history.log
 StandardError=append:%h/Harmonic_Projects/logs/forge-ci-history.log
