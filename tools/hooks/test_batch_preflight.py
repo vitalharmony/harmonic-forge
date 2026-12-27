@@ -412,6 +412,16 @@ class PullRequestTests(unittest.TestCase):
                 self.assertIn("a free merge slot on the BATCH grant", text)
                 self.assertNotIn("Nothing known will halt", text)
 
+    def test_the_report_asks_the_release_approval(self) -> None:
+        """harmonic-forge#2150: through the report itself, not only the helper."""
+        import release_grant as rg
+        for state, says in ((rg.COVERED, "covered by the operator's `/release 0.5`"), (rg.NONE, rg.NOT_COVERED_PHRASE)):
+            with self.subTest(state), mock.patch.object(
+                    rg, "report_row", return_value=rg.Outcome(state, "", "0.5")) as asked:
+                text, _code = self.report(["77"])
+                self.assertIn(says, next(l for l in text.splitlines() if "batch authorization" in l))
+                self.assertEqual(asked.call_args.args[:2], (FORGE, "77"))
+
     def test_the_report_has_no_line_and_exits_one_while_ci_runs(self) -> None:
         self.ci = ("pending", "x", HEAD)
         text, code = self.report(["77"])

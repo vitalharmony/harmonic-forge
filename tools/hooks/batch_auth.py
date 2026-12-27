@@ -1949,11 +1949,6 @@ def consume(command: str, state_path: Path | None = None,
             # waiver, not a BATCH slot; `batch_consume._retire_closed_imc`
             # retires that waiver once the close lands.
             continue
-        try:  # harmonic-forge#2150: beside BATCH's own slot, never instead of it
-            import release_grant  # noqa: PLC0415 - it imports this module
-            release_grant.spend(repo, number, landed, state_path)
-        except Exception:  # noqa: BLE001 - a miss costs nothing: the PR is merged
-            pass
         try:
             # Match, derive and confirm-landed all happen OUTSIDE the lock.
             # `_locked_state`'s own contract forbids holding it across a

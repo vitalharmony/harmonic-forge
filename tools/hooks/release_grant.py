@@ -3,7 +3,8 @@
 
 One record, for one merge: the PR from forge's own branch `release/X.Y.0` into `main`,
 and only while it changes nothing but the release documents. `expand_lane_shorthand`
-writes it, `batch_auth.decide` reads it and `batch_auth.consume` spends it.
+writes it and `batch_auth.decide` reads it. Nothing marks it used: once a PR from that
+branch has merged, GitHub says so on every read, so a missed write cannot leave it live.
 
 It is not a BATCH lease and lives in its own file: auto-AE, the Stop hold and the belt
 view all read `batch-authorized.json` as BATCH leases. It grants no close. Everything
@@ -40,7 +41,6 @@ LINE = re.compile("/release (" + VERSION.pattern + ")", re.ASCII)
 DOCS = ("README.md", "docs/ROADMAP.md", "docs/ide.md")
 #: Every merge-report row that covers nothing carries this; the release skill looks for it.
 NOT_COVERED_PHRASE = "nothing covers this merge"
-SPEND_SECONDS = 20
 
 NONE, LAPSED, COVERED, NOT_COVERED, UNCHECKED = "none", "lapsed", "covered", "not covered", "unchecked"
 
@@ -89,17 +89,17 @@ def authorize(prompt: str, cwd: str | None, session_id: str | None,
     path = record_path(state_path)
     with batch_auth._locked_state(path):
         batch_auth._save({"version": version, "authorized_at": now.isoformat(),
-                          "expires_at": expires.isoformat(), "session_id": session_id,
-                          "consumed": False}, path)
+                          "expires_at": expires.isoformat(), "session_id": session_id}, path)
     return (f"RELEASE: recorded the merge approval for release/{version}.0, for one merge, until "
             f"{batch_auth._local_time(expires.isoformat())}. It covers that PR only while it changes "
-            "nothing but the release documents; typing the line again renews it (harmonic-forge#2150).")
+            "nothing but the release documents, and it replaces any earlier release approval; typing "
+            "the line again renews it (harmonic-forge#2150).")
 
 
 def _record(state_path: Path | None) -> tuple[dict, bool] | None:
-    """The unspent record and whether it is still in date, or None."""
+    """The record and whether it is still in date, or None."""
     record = batch_auth._load(record_path(state_path))
-    if not isinstance(record, dict) or record.get("consumed") is not False:
+    if not isinstance(record, dict):
         return None
     version = record.get("version")
     if not isinstance(version, str) or not re.fullmatch(VERSION.pattern, version, re.ASCII):
@@ -110,8 +110,8 @@ def _record(state_path: Path | None) -> tuple[dict, bool] | None:
         return None
 
 
-def _read(run, endpoint: str, query: str):
-    code, out = run(["gh", "api", endpoint, "--jq", query])
+def _read(run, *arguments: str):
+    code, out = run(["gh", *arguments])
     if code != 0:
         return None
     try:
@@ -120,24 +120,42 @@ def _read(run, endpoint: str, query: str):
         return None
 
 
-def _identity(run, number, version: str) -> Outcome:
-    """Is this PR the release's own? COVERED here means only that it is."""
-    pull = _read(run, f"repos/{REPO}/pulls/{number}",
-                 "{ref:.head.ref,sha:.head.sha,head:.head.repo.full_name,"
-                 "base:.base.ref,repo:.base.repo.full_name}")
-    if not isinstance(pull, dict) or not re.fullmatch(r"[0-9a-f]{40}", str(pull.get("sha"))):
-        return Outcome(UNCHECKED, f"PR #{number} could not be read", version)
+def _judge(run, number, version: str) -> Outcome:
+    """Is this PR the release's own, unmerged and only documents? The answer carries the
+    PR's `sha` once it is known to be the release's own."""
     branch = f"release/{version}.0"
-    if pull.get("repo") != REPO or pull.get("head") != REPO:
-        return Outcome(NOT_COVERED, f"its branch is not in {REPO}", version)
-    if pull.get("base") != "main":
-        return Outcome(NOT_COVERED, "it does not merge into main", version)
-    if pull.get("ref") != branch:
-        return Outcome(NOT_COVERED, f"its branch is not {branch}", version)
-    return Outcome(COVERED, "", version, pull["sha"])
+    pulls = _read(run, "pr", "list", "--repo", REPO, "--head", branch, "--state", "all", "--limit", "1000",
+                  "--json", "number,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt")
+    if not isinstance(pulls, list):
+        return Outcome(UNCHECKED, f"the PRs from {branch} could not be read", version)
+    # `--head` matches the name only, so a fork's branch is listed too.
+    own = [pull for pull in pulls if pull["isCrossRepository"] is False
+           and pull["headRefName"] == branch and pull["baseRefName"] == "main"]
+    merged = [pull["number"] for pull in own if pull["mergedAt"]]
+    if merged:
+        return Outcome(NOT_COVERED, f"{branch} already merged, in PR #{merged[0]}", version)
+    sha = next((pull["headRefOid"] for pull in own if str(pull["number"]) == str(number)), None)
+    if sha is None:
+        return Outcome(NOT_COVERED, f"it does not merge {REPO}'s own {branch} into main", version)
+    # From the merge base, so commits on `main` are not counted. A list cut at GitHub's
+    # 300 files still holds more names than the allowed ones.
+    files = _read(run, "api", f"repos/{REPO}/compare/main...{sha}", "--jq",
+                  "[.files[] | [.filename, .status]]")
+    if not isinstance(files, list):
+        return Outcome(UNCHECKED, "its file list could not be read", version, sha)
+    if not files:
+        return Outcome(NOT_COVERED, "it changes no file", version, sha)
+    allowed = allowed_files(version)
+    for name, status in files:
+        if name not in allowed:
+            return Outcome(NOT_COVERED, f"it changes {name}, which is not a release document", version, sha)
+        if status not in ("added", "modified"):
+            return Outcome(NOT_COVERED, f"{name} is {status}, not added or modified", version, sha)
+    return Outcome(COVERED, "", version, sha)
 
 
-def match(repo: str | None, number, deadline: float, state_path: Path | None = None) -> Outcome:
+def match(repo: str | None, number, deadline: float, state_path: Path | None = None,
+          even_lapsed: bool = False) -> Outcome:
     """Does the recorded approval cover this PR as it is now? No GitHub read unless a
     live record exists and the PR is in the one repo it can cover."""
     if (repo or "").lower() != REPO or not number:
@@ -147,55 +165,18 @@ def match(repo: str | None, number, deadline: float, state_path: Path | None = N
         return Outcome(NONE)
     record, in_date = found
     version = record["version"]
-    if not in_date:
-        return Outcome(LAPSED, f"it lapsed at {batch_auth._local_time(record['expires_at'])}", version)
-    run = batch_auth._ci_runner(REPO, deadline)
-    pull = _identity(run, number, version)
-    if pull.state != COVERED:
-        return pull
-    # From the merge base, so commits on `main` are not counted. A list cut at GitHub's
-    # 300 files still holds more names than the allowed ones.
-    files = _read(run, f"repos/{REPO}/compare/main...{pull.sha}", "[.files[] | [.filename, .status]]")
-    if not isinstance(files, list):
-        return Outcome(UNCHECKED, "its file list could not be read", version)
-    if not files:
-        return Outcome(NOT_COVERED, "it changes no file", version)
-    allowed = allowed_files(version)
-    for name, status in files:
-        if name not in allowed:
-            return Outcome(NOT_COVERED, f"it changes {name}, which is not a release document", version)
-        if status not in ("added", "modified"):
-            return Outcome(NOT_COVERED, f"{name} is {status}, not added or modified", version)
-    return pull
+    lapsed = Outcome(LAPSED, f"it lapsed at {batch_auth._local_time(record['expires_at'])}", version)
+    if not in_date and not even_lapsed:
+        return lapsed
+    judged = _judge(batch_auth._ci_runner(REPO, deadline), number, version)
+    if in_date or judged.state == UNCHECKED:
+        return judged
+    if judged.state == COVERED:
+        return lapsed
+    return judged if judged.sha else Outcome(NONE)
 
 
 def report_row(repo: str, number, seconds: float, state_path: Path | None = None) -> Outcome:
-    """`match` for the merge report. A lapsed approval is worth a row only on the
-    release's own PR, so an old record adds nothing to any other PR's report."""
-    deadline = time.monotonic() + seconds
-    outcome = match(repo, number, deadline, state_path)
-    if outcome.state != LAPSED:
-        return outcome
-    pull = _identity(batch_auth._ci_runner(REPO, deadline), number, outcome.version)
-    return Outcome(NONE) if pull.state == NOT_COVERED else outcome
-
-
-def spend(repo: str | None, number, landed, state_path: Path | None = None) -> bool:
-    """Spend the record once the release's own PR has merged. The file list is not read
-    again: a landed merge can leave it empty, and a PR merged by hand still ends it."""
-    if (repo or "").lower() != REPO or not number:
-        return False
-    found = _record(state_path)
-    if found is None or not found[1]:
-        return False
-    version = found[0]["version"]
-    run = batch_auth._ci_runner(REPO, time.monotonic() + SPEND_SECONDS)
-    if _identity(run, number, version).state != COVERED or landed("merge", REPO, number) is not True:
-        return False
-    path = record_path(state_path)
-    with batch_auth._locked_state(path):
-        fresh = _record(state_path)
-        if fresh is None or fresh[0]["version"] != version:
-            return False
-        batch_auth._save({**fresh[0], "consumed": True}, path)
-    return True
+    """`match` for the merge report. A lapsed approval is still judged, so the report offers
+    a renewal only where one would cover the PR, and says nothing on any other PR."""
+    return match(repo, number, time.monotonic() + seconds, state_path, even_lapsed=True)

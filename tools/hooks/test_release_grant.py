@@ -36,17 +36,18 @@ class Fixture(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.state = Path(folder.name) / "batch-authorized.json"
         self.record = Path(folder.name) / rg.FILE_NAME
-        self.pull = {"ref": "release/0.5.0", "sha": SHA, "head": rg.REPO, "base": "main", "repo": rg.REPO}
+        self.pull = {"number": 77, "headRefName": "release/0.5.0", "headRefOid": SHA, "baseRefName": "main",
+                     "isCrossRepository": False, "mergedAt": None}
+        self.pulls: list[dict] | None = [self.pull]
         self.files = [list(row) for row in DOCS]
-        self.calls: list[str] = []
+        self.calls: list[list[str]] = []
         self.ci = ("green", "verify:success", SHA)
-        self.landed = True
         self.origin = rg.REPO
 
         def runner(repo, deadline):
             def run(cmd):
-                self.calls.append(cmd[2])
-                body = self.files if "/compare/" in cmd[2] else self.pull
+                self.calls.append(cmd)
+                body = self.pulls if cmd[1] == "pr" else self.files
                 return (1, "HTTP 500") if body is None else (0, json.dumps(body))
             return run
 
@@ -70,22 +71,25 @@ class Fixture(unittest.TestCase):
         return ba.decide(command, state_path=self.state)
 
     def age(self, hours: float) -> None:
-        record = json.loads(self.record.read_text())
-        record["expires_at"] = (ba._now() + timedelta(hours=rg.TTL_HOURS - hours)).isoformat()
-        self.record.write_text(json.dumps(record))
-
-    def consume(self) -> bool:
-        ba.consume(MERGE, state_path=self.state, landed=lambda *a: self.landed)
-        return json.loads(self.record.read_text())["consumed"]
+        """Move the clock, so what is tested is the expiry that was recorded."""
+        later = ba._now() + timedelta(hours=hours)
+        patch = mock.patch.object(ba, "_now", return_value=later)
+        patch.start()
+        self.addCleanup(patch.stop)
 
 
 class WriteTests(Fixture):
     def test_a_typed_line_records_one_approval_for_twelve_hours(self) -> None:
         self.assertIn("recorded the merge approval for release/0.5.0", self.type("  /release 0.5\n"))
         record = json.loads(self.record.read_text())
-        self.assertEqual((record["version"], record["consumed"], record["session_id"]), ("0.5", False, "s1"))
+        self.assertEqual((record["version"], record["session_id"]), ("0.5", "s1"))
         self.age(11.9)
         self.assertEqual(self.decide()[0], "allow")
+
+    def test_the_receipt_says_that_an_earlier_approval_is_replaced(self) -> None:
+        self.type()
+        self.assertIn("replaces any earlier release approval", self.type("/release 0.6"))
+        self.assertEqual(self.decide()[0], "ask")
 
     def test_a_release_after_zero_nine_is_accepted(self) -> None:
         self.assertIn("release/1.0.0", self.type("/release 1.0"))
@@ -144,10 +148,38 @@ class DecideTests(Fixture):
         self.type()
         self.assertEqual(self.decide(), ("allow", "Release-authorized (/release 0.5)"))
 
+    def test_the_two_reads_are_exactly_these(self) -> None:
+        """The answers above are canned, so the questions are held here."""
+        self.type()
+        self.decide()
+        self.assertEqual(self.calls, [
+            ["gh", "pr", "list", "--repo", rg.REPO, "--head", "release/0.5.0", "--state", "all", "--limit",
+             "1000", "--json", "number,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt"],
+            ["gh", "api", f"repos/{rg.REPO}/compare/main...{SHA}", "--jq", "[.files[] | [.filename, .status]]"]])
+
+    def test_a_merged_pr_from_the_branch_ends_it(self) -> None:
+        """Whatever the hook after the merge did: GitHub says it on every read."""
+        self.type()
+        merged = {**self.pull, "number": 70, "mergedAt": "2026-12-26T00:00:00Z"}
+        self.pulls = [self.pull, merged]
+        self.assertEqual(self.decide()[0], "ask")
+        self.pulls = [{**merged, "number": 77}]
+        self.assertEqual(self.decide()[0], "ask")
+
+    def test_prs_like_it_that_never_used_it_leave_it(self) -> None:
+        """A closed attempt, a fork's merged branch of that name, and another base."""
+        self.type()
+        merged = {**self.pull, "number": 70, "mergedAt": "2026-12-26T00:00:00Z"}
+        for other in ({**self.pull, "number": 70}, {**merged, "isCrossRepository": True},
+                      {**merged, "baseRefName": "release/0.4.0"}):
+            with self.subTest(other):
+                self.pulls = [other, self.pull]
+                self.assertEqual(self.decide()[0], "allow")
+
     def test_any_other_pr_asks(self) -> None:
         self.type()
-        for change in ({"head": "someone/harmonic-forge"}, {"head": None}, {"base": "release/0.4.0"},
-                       {"ref": "release/0.6.0"}, {"ref": "release/0.5.0-x"}, {"ref": "feat/1-x"}):
+        for change in ({"isCrossRepository": True}, {"isCrossRepository": None}, {"baseRefName": "release/0.4.0"},
+                       {"headRefName": "release/0.5.0-x"}, {"number": 78}):
             with self.subTest(change), mock.patch.dict(self.pull, change):
                 self.assertEqual(self.decide()[0], "ask")
 
@@ -161,7 +193,7 @@ class DecideTests(Fixture):
 
     def test_a_read_that_fails_asks(self) -> None:
         self.type()
-        for name in ("pull", "files"):
+        for name in ("pulls", "files"):
             with self.subTest(name), mock.patch.object(self, name, None):
                 self.assertEqual(self.decide()[0], "ask")
 
@@ -214,8 +246,8 @@ class DecideTests(Fixture):
         self.assertEqual(self.decide(), ("allow", "BATCH-authorized (F1523)"))
 
     def test_a_damaged_record_covers_nothing(self) -> None:
-        for text in ("[]", "{}", "x", '{"version": "../x", "consumed": false}',
-                     '{"version": "0.5", "consumed": false, "expires_at": "2999-01-01T00:00:00"}'):
+        for text in ("[]", "{}", "x", '{"version": "../x", "expires_at": "2999-01-01T00:00:00+00:00"}',
+                     '{"version": "0.5", "expires_at": "2999-01-01T00:00:00"}'):
             with self.subTest(text):
                 self.record.write_text(text)
                 self.assertEqual(self.decide()[0], "ask")
@@ -232,33 +264,6 @@ class DecideTests(Fixture):
         profile = json.loads((ROOT / ".claude" / "release.config.json").read_text())
         expected = {f"{profile['notes_dir']}/v0.5.0.md", *profile["docs"]}
         self.assertEqual(rg.allowed_files("0.5"), expected)
-
-
-class SpendTests(Fixture):
-    def setUp(self) -> None:
-        super().setUp()
-        self.type()
-
-    def test_a_landed_merge_spends_it_once(self) -> None:
-        self.assertTrue(self.consume())
-        self.assertEqual(self.decide()[0], "ask")
-
-    def test_a_merge_that_did_not_land_leaves_it(self) -> None:
-        for landed in (False, None):
-            with self.subTest(landed):
-                self.landed = landed
-                self.assertFalse(self.consume())
-
-    def test_an_empty_or_wider_file_list_does_not_save_it(self) -> None:
-        for files in ([], DOCS + [["tools/x.py", "added"]]):
-            with self.subTest(files):
-                self.type()
-                self.files = files
-                self.assertTrue(self.consume())
-
-    def test_another_prs_merge_leaves_it(self) -> None:
-        self.pull["ref"] = "feat/1-x"
-        self.assertFalse(self.consume())
 
 
 class ReportTests(Fixture):
@@ -281,10 +286,26 @@ class ReportTests(Fixture):
         row = self.row().detail
         self.assertIn(rg.NOT_COVERED_PHRASE, row)
         self.assertIn("tools/x.py", row)
+
+    def test_a_lapsed_approval_offers_a_renewal_only_where_one_would_cover(self) -> None:
+        self.type()
         self.age(12.1)
         row = self.row().detail
         self.assertIn(rg.NOT_COVERED_PHRASE, row)
         self.assertIn("typing it again renews it", row)
+        self.files = DOCS + [["tools/x.py", "added"]]
+        row = self.row().detail
+        self.assertIn("tools/x.py", row)
+        self.assertNotIn("renews", row)
+
+    def test_a_failed_read_of_a_lapsed_approval_is_could_not_check(self) -> None:
+        self.type()
+        self.age(12.1)
+        for name in ("pulls", "files"):
+            with self.subTest(name), mock.patch.object(self, name, None):
+                row = self.row()
+                self.assertEqual(row.status, bp.UNKNOWN)
+                self.assertNotIn("renews", row.detail)
 
     def test_a_failed_read_is_never_not_covered(self) -> None:
         self.type()
@@ -297,7 +318,7 @@ class ReportTests(Fixture):
     def test_an_old_approval_adds_nothing_to_another_prs_row(self) -> None:
         self.type()
         self.age(12.1)
-        self.pull["ref"] = "feat/1-x"
+        self.pulls = []
         self.assertNotIn("/release", self.row().detail)
 
     def test_a_live_batch_row_stays(self) -> None:
