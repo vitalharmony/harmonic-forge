@@ -89,10 +89,11 @@ briefs.
   item still "awaiting vetting" there was not decided: carry its check onto this
   run's vetting list.
 - **Prior Watch items**: check every Watch verdict in the exemplar, whether or not
-  a brief covers it again.
+  a brief covers it again, and check its trigger now. Take the first case that fits:
   - One that waits for our own work, whose issue is cut or closed, ends here.
     Report it in §2 as dropped, with the issue and whether its trigger came true.
-  - One that lacks any of §4's four fields is judged again.
+  - One whose trigger is now true, or that lacks any of §4's four fields, is judged
+    again on what is true now. It never stays on Watch for a trigger already met.
   - Any other stays on Watch and goes on this run's Watch list (step 9).
 
 Report the arithmetic explicitly in the header: N files → M unique videos → K
@@ -247,19 +248,24 @@ blocks it, exactly what would clear it (the literal `SCAN` line, a small trial
 with its plan and run count, or one question for the operator), and what each
 answer would change. Each entry must make sense on its own, because the calling
 session cannot resume you. An entry whose answer could turn the item into a Watch
-carries §4's four fields. With nothing to vet, say "Nothing to vet." You never
-ask the operator yourself. End a list that has entries with this note, word for
-word:
+carries the §4 fields you know, and says which one the answer supplies. With
+nothing to vet, say "Nothing to vet." You never ask the operator yourself. End a
+list that has entries with this note, word for word:
 
 > This document is a draft until the operator has been asked each check above.
 > Judge each item again from all of its answers, good or bad, and count a declined
 > check as unproven. Then correct every mention of the item in the document,
-> including its entries on the closing vetting list.
+> including its entries on the closing lists, and add the rows its new verdict
+> needs: a Watch goes on the Watch list, and in §6a if it waits for our own work.
 
 Then the **Watch list**: every Watch item, one row each, with §4's four fields. A
-row of type "our own work" also says "§6a amendment, never a weekly check". With
-none, say "Nothing to watch." The rows are proposals until the operator approves
-them, and the calling session asks.
+row of type "our own work" also says "never a weekly check", and names its §6a row
+or the issue that already carries it. With none, say "Nothing to watch." End a list
+that has rows with this note, word for word:
+
+> These rows are proposals until the operator has been asked about each one. Make a
+> declined item a Reject, with "declined by the operator" as the reason, and correct
+> every mention of it in the document.
 
 Nothing else — the document carries the reasoning.
 
@@ -331,9 +337,9 @@ Rules for this section:
 - **Amend before filing.** An unstarted issue that already owns the surface gets
   the scope note. Filing a sibling next to it fragments the backlog and doubles
   the reading.
-- **A Watch item that waits for our own work is a 6a row**, carrying its trigger.
-  The Issue column names the issue or the release it waits for. It never goes on a
-  weekly check.
+- **A Watch item that waits for our own work is a 6a row**, carrying its trigger,
+  unless the issue already carries it. The Issue column names the issue or the
+  release it waits for. It never goes on a weekly check.
 - **Every proposed child names its parent epic** by issue number, verified live to
   exist and to still be open. If a recommendation has no plausible parent, say so
   explicitly rather than inventing an epic.
