@@ -33,6 +33,7 @@ class FakeGitHub:
     def __init__(self):
         self.comments, self.reads, self.posts = [], 0, 0
         self.down = self.refuse_posts = self.deny_landed = False
+        self.login = OWNER
 
     def add(self, body, login=OWNER):
         self.comments.append({"login": login, "body": body,
@@ -47,7 +48,7 @@ class FakeGitHub:
             if self.down or self.refuse_posts:
                 return done(code=1)
             body = Path(args[args.index("-F") + 1].split("@", 1)[1]).read_text()
-            url = self.add(body)["html_url"]
+            url = self.add(body, self.login)["html_url"]
             return done(code=1) if self.deny_landed else done(url)
         if self.down:
             return done(code=1)
@@ -223,7 +224,7 @@ class WriteTests(RecordCase):
         self.write(1)
         before = self.path.read_text()
         self.github.refuse_posts = True
-        with self.assertRaisesRegex(SystemExit, "not recorded on vitalharmony/harmonic-forge#1869"):
+        with self.assertRaisesRegex(SystemExit, "not recorded on vitalharmony/harmonic-forge#1869.*Run the step again"):
             self.write(2)
         self.assertEqual(self.github.posts, 1 + record.TRIES)
         self.assertEqual(self.path.read_text(), before)
@@ -239,10 +240,18 @@ class WriteTests(RecordCase):
         def lost(*_args, **_kwargs):
             raise record.RecordUnreadable("the read is down.")
         with mock.patch.object(record, "latest", lost), \
-                self.assertRaisesRegex(SystemExit, "the read is down.*may still be there"):
+                self.assertRaisesRegex(SystemExit, "not known whether.*the read is down.*Open the issue") as said:
             self.write(1)
+        self.assertNotRegex(str(said.exception), "not recorded|Run the step again")
         self.assertEqual(self.github.posts, 1)
         self.assertFalse(self.path.exists())
+
+    def test_a_post_that_the_issue_does_not_show_is_not_recorded(self):
+        """The post and its read-back succeed, but the comment is not the home account's."""
+        self.github.login = "someone-else"
+        with self.assertRaisesRegex(SystemExit, "does not show it"):
+            self.write(1)
+        self.assertEqual((self.github.posts, self.path.exists()), (record.TRIES, False))
 
     def test_a_record_too_long_for_a_comment_is_refused_before_the_post(self):
         with self.assertRaisesRegex(SystemExit, "over the limit"):
@@ -253,7 +262,7 @@ class WriteTests(RecordCase):
         for name in ("_replace_json", "_archive_previous_receipt"):
             with self.subTest(name=name), \
                     mock.patch.object(preclose, name, side_effect=OSError("disk full")), \
-                    self.assertRaisesRegex(SystemExit, "IS recorded.*Do not run it again.*disk full"):
+                    self.assertRaisesRegex(SystemExit, "IS recorded.*Do not run it again.*a plan: run that again.*disk full"):
                 self.write(1)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.parent.rmdir()
@@ -381,6 +390,15 @@ class StepTests(steps.ScratchRepo):
         self.lose()
         with self.assertRaisesRegex(SystemExit, "a previous pass's findings"):
             self.complete(findings_path=old)
+
+    def test_a_plan_whose_local_write_failed_is_run_again(self):
+        self.commit("scripts/change.py")
+        with mock.patch.object(steps.preclose, "_replace_json", side_effect=OSError("disk full")), \
+                self.assertRaisesRegex(SystemExit, "a plan: run that again"):
+            self.plan(tier="fast")
+        planned = record.latest(self.HRSE, self.N)["planned_at"]
+        self.assertIn("refuters:", self.plan(tier="fast"))
+        self.assertEqual(record.latest(self.HRSE, self.N)["planned_at"], planned)
 
     def test_a_plan_that_is_not_recorded_prints_no_panel(self):
         self.commit("scripts/change.py")

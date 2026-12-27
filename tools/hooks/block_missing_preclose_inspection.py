@@ -1133,10 +1133,10 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str,
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
         import preclose_passes  # noqa: PLC0415
-        receipt = _receipt(repo, issue)
-        unread = unread_record(repo, issue) if receipt is None else None
+        unread = unread_record(repo, issue)  # first: in strict mode _receipt raises on it
         if unread:
             return f"Blocked: PR #{via_pr}, which is for {repo}#{issue}: {unread}"
+        receipt = _receipt(repo, issue)
         blocked = preclose_passes.close_refusal(receipt)
         route = preclose_passes.route_text(receipt, repo, issue)
         # harmonic-forge#1756: a rebase verdict bound to that pass accepts its

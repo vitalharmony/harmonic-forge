@@ -958,6 +958,7 @@ class PreCloseReceiptOkIntegrationTests(unittest.TestCase):
 
     def test_a_refusal_names_a_record_it_could_not_read(self):
         """harmonic-forge#1869: a failed read is not a missing receipt, with a local file or not."""
+        import close_gate
         import preclose_record
         self._record()
         body = preclose_record.heading(REPO, 1476) + "\n\nbroken"
@@ -968,6 +969,8 @@ class PreCloseReceiptOkIntegrationTests(unittest.TestCase):
                     mock.patch.object(preclose_record, "RUNNER", lambda *a, _c=code, _l=line: mock.Mock(
                         returncode=_c, stdout=_l, stderr="down")):
                 text = hook._deny_text(REPO, "1476", "9", "deadbeef")
+                with close_gate.strict(None):  # the gh shim and batch-preflight
+                    self.assertEqual(hook._deny_text(REPO, "1476", "9", "deadbeef"), text)
                 self.assertIn(says, text)
                 self.assertIn("No new pass is needed", text)
                 self.assertEqual("retry when" in text, retry)

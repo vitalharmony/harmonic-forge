@@ -1363,9 +1363,9 @@ def write_receipt(repo: str, issue: int, head_sha: str, size: int, status: str,
     except OSError as exc:
         if not posted:
             raise
-        raise SystemExit(f"preclose-check: the step IS recorded on {repo}#{issue}. Do not run it "
-                         f"again. Only the local copy {path} could not be written: {exc} "
-                         "(harmonic-forge#1869).") from exc
+        raise SystemExit(f"preclose-check: the step IS recorded on {repo}#{issue}. Do not run it again, unless it is "
+                         "a plan: run that again, once the folder can be written, to print its panel. Only the local "
+                         f"copy {path} could not be written: {exc} (harmonic-forge#1869).") from exc
 
 
 def _replace_json(path: Path, payload: dict) -> Path:

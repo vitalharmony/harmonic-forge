@@ -13,6 +13,9 @@ a record can, as it can write the local file. A receipt written before this
 change has no record, so losing its file still reads as no receipt. The receipt
 lock is per machine, so two machines that record on one issue at the same moment
 can drop a pass. A post that landed can be on the issue twice: the two are equal.
+A copy of the tool from before this change writes the local file only, so its step
+is not recorded and is run again with the main checkout's copy. An anchor under the
+home folder is kept as `~/...`, and `--reverify` names it that way.
 """
 
 from __future__ import annotations
@@ -215,7 +218,9 @@ def publish(repo: str, issue: int, receipt: dict) -> None:
             if latest(repo, issue, tries=TRIES) == want:
                 return
         except RecordUnreadable as exc:
-            why = str(exc)
-            break
-    raise SystemExit(f"preclose-check: not recorded on {repo}#{issue}: {why} The comment may still be "
-                     "there; running the step again reads the issue first (harmonic-forge#1869).")
+            raise SystemExit(f"preclose-check: it is not known whether this step was recorded on "
+                             f"{repo}#{issue}: {exc} Open the issue before anything else. If its newest "
+                             "`## Preclose record` comment shows this pass at this head, the step is "
+                             "recorded: do not run it again (harmonic-forge#1869).") from exc
+    raise SystemExit(f"preclose-check: not recorded on {repo}#{issue}: {why}. Run the step again "
+                     "(harmonic-forge#1869).")
