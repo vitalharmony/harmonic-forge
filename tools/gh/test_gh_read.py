@@ -224,6 +224,70 @@ class Failure(Case):
         with self.assertRaisesRegex(G.Refused, "changed while it was read"):
             R._rest_comments(ME, "example/long", 1190)
 
+    def test_an_edit_between_two_passes_gives_the_new_text(self):
+        self.serve(recorded("comments", "example/long"))
+        path = "repos/example/long/issues/1190/comments?per_page=100&page=1"
+        edited = copy.deepcopy(self.rest[path])
+        edited[0]["body"] = "edited"
+        self.rest[path] = [Answers(self.rest[path], edited)]
+        self.assertEqual(R._rest_comments(ME, "example/long", 1190)[0]["body"], "edited")
+
+    def test_a_long_milestone_list_that_moves_is_refused(self):
+        def page(numbers):
+            return [{"id": n, "number": n, "title": f"m{n}", "state": "open", "due_on": None} for n in numbers]
+        path = f"repos/{REPO}/milestones?state=all&per_page=100&page="
+        # Number 1 is deleted between the pages, so 101 moves onto the first one.
+        self.rest = {f"{path}1": [Answers(page(range(1, 101)), page(range(2, 102)))],
+                     f"{path}2": [Answers(page(range(102, 121)), page(range(102, 121)))]}
+        with self.assertRaisesRegex(G.Refused, "changed while it was read"):
+            R._rest_milestones(ME, REPO)
+
+    def test_threads_never_pairs_an_old_thread_with_a_new_time(self):
+        """A comment is replaced between the two reads: the count matches, and the time is the old one."""
+        self.serve(recorded("threads"))
+        issue = f"repos/{REPO}/issues/2216"
+        thread = f"{issue}/comments?per_page=100&page=1"
+        old_issue, old_thread = self.rest[issue], self.rest[thread]
+        new_issue, new_thread = {**old_issue, "updated_at": "2030-01-01T00:00:00Z"}, copy.deepcopy(old_thread)
+        new_thread[0]["id"] += 1
+        seen = []
+
+        def get(account, path, counter=None):
+            seen.append(path)
+            before = len(seen) == 1
+            return _etag_cache.Response(200, json.dumps(
+                {issue: old_issue if before else new_issue, thread: old_thread if before else new_thread}[path]), False)
+
+        with mock.patch.object(_etag_cache, "conditional_get", get):
+            found = R._rest_threads(ME, REPO, [2216])[2216]
+        self.assertEqual(found["updated_at"], old_issue["updated_at"])
+        self.assertEqual(found["thread"][0]["id"], new_thread[0]["id"])
+
+    def test_threads_refuses_a_wrong_count_on_both_sides(self):
+        self.serve(recorded("threads"))
+        self.rest[f"repos/{REPO}/issues/2216"]["comments"] += 1
+        self.graphql[0]["data"]["repository"]["t2216"]["comments"]["totalCount"] += 1
+        for read in (R._rest_threads, G.threads):
+            with self.subTest(read.__module__), self.assertRaisesRegex(G.Refused, "10 of 11"):
+                read(ME, REPO, [2166, 2216])
+
+    def test_every_rest_refusal_status_reaches_graphql(self):
+        for status in (401, 403, 429, 500, 502):
+            with self.subTest(status):
+                self.serve(recorded("issue"))
+                self.rest = {f"repos/{REPO}/issues/2166": status}
+                with mock.patch.object(R, "order", return_value=("core", "graphql")):
+                    self.assertEqual(R.issue(REPO, 2166)["number"], 2166)
+
+    def test_a_mixed_error_list_is_not_a_not_found(self):
+        self.serve(recorded("issue"))
+        self.graphql = [{"data": None, "errors": [{"type": "NOT_FOUND", "message": "x"},
+                                                  {"type": "FORBIDDEN", "message": "y"}]}]
+        self.calls.clear()
+        with mock.patch.object(R, "order", return_value=("graphql", "core")):
+            self.assertEqual(R.issue(REPO, 2166)["number"], 2166)
+        self.assertEqual(self.calls, ["graphql", "core"])
+
     def test_the_command_prints_no_json_for_a_failure(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -242,7 +306,8 @@ class HiddenLimit(Case):
 
     def refusals(self):
         return (("an HTTP 200 with a rate-limit error", answer(LIMITED)),
-                ("a secondary limit", answer({"message": "You have exceeded a secondary rate limit."}, status=403)))
+                ("a secondary limit", answer({"message": "You have exceeded a secondary rate limit."}, status=403)),
+                ("too many requests", answer({"message": "API rate limit exceeded"}, status=429)))
 
     def test_it_sends_reads_to_rest_for_ten_minutes(self):
         for name, refusal in self.refusals():
@@ -258,8 +323,10 @@ class HiddenLimit(Case):
                 self.calls.clear()
                 R.issue(REPO, 2166)
                 self.assertEqual(self.calls, ["core"])
-                with mock.patch.object(gh_budget.time, "time", return_value=time.time() + 601):
-                    self.assertEqual(R.order(ME)[0], "graphql")
+                now = time.time()
+                for later, side in ((590, "core"), (610, "graphql")):
+                    with mock.patch.object(gh_budget.time, "time", return_value=now + later):
+                        self.assertEqual(R.order(ME)[0], side, later)
 
     def test_an_ordinary_refusal_does_not_mark_graphql(self):
         self.left(1000, 4900)
@@ -279,7 +346,7 @@ class Queries(Case):
             self.serve(case)
             with mock.patch.object(R, "order", return_value=("graphql", "core")):
                 SameOutput.READS[case["read"]](case["repo"], *case["args"])
-        texts = [*self.queries, G.board_query(REPO, [7, 8], ["Status"])]
+        texts = [*self.queries, G.board_query(REPO, [7, 8], ["Status"], ME, "3")]
         self.assertGreater(len(texts), 10)
         for text in texts:
             self.assertNotRegex(text, r"search\s*\(")
@@ -312,24 +379,30 @@ class Board(Case):
         super().setUp()
         import gh_issue
         for patcher in (mock.patch.object(gh_issue, "resolve_board_for_repo", return_value=(ME, "3")),
-                        mock.patch.object(gh_issue, "rest_runner", self.board_call)):
+                        mock.patch.object(R, "_board_run", self.board_call)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.on_board = {7}
         self.sent: list[str] = []
+        self.rank = {"number": 1.0}  # what GraphQL holds in Rank
+        self.refusal = None  # (stdout, stderr) of a failed GraphQL call, or an exception
 
     def board_call(self, cmd, owner):
         self.assertEqual(owner, ME)
         import subprocess
         side = "graphql" if cmd[2] == "graphql" else "core"
         self.sent.append(side)
+        if side == "graphql" and isinstance(self.refusal, Exception):
+            raise self.refusal
+        if side == "graphql" and self.refusal:
+            return subprocess.CompletedProcess(cmd, 1, *self.refusal)
         if side == "graphql":
             def item(n):
-                return {"id": f"node{n}", "project": {"number": 3, "owner": {"login": ME}, "f0": {}, "f1": {}},
-                        "f0": {"name": "Todo"}, "f1": {"number": 1.0}}
-            body = {"data": {"repository": {f"t{n}": {"projectItems": {
-                "pageInfo": {"hasNextPage": False}, "nodes": [item(n)] if n in self.on_board else []}}
-                for n in (7, 8)}}}
+                return {"id": f"node{n}", "project": {"number": 3, "owner": {"login": ME}},
+                        "f0": {"name": "Todo"}, "f1": self.rank}
+            body = {"data": {"board": {"projectV2": {"f0": {}, "f1": {}}}, "repository": {
+                f"t{n}": {"projectItems": {"pageInfo": {"hasNextPage": False},
+                                           "nodes": [item(n)] if n in self.on_board else []}} for n in (7, 8)}}}
         elif "/fields?" in cmd[-1]:
             body = [[{"id": 1, "node_id": "a", "name": "Status", "data_type": "single_select",
                       "options": [{"id": "x", "name": {"raw": "Todo"}}]},
@@ -358,10 +431,56 @@ class Board(Case):
         self.assertIsNone(found[8])
         self.assertEqual(self.sent[-1], "graphql")
 
+    def test_a_secondary_limit_on_a_board_read_marks_graphql(self):
+        body = json.dumps({"message": "You have exceeded a secondary rate limit.", "status": "403"})
+        said = "gh: You have exceeded a secondary rate limit. (HTTP 403)"
+        for refusal in ((body, said), ("", said), (body, "")):
+            with self.subTest(refusal):
+                gh_budget.record_path(ME).unlink(missing_ok=True)
+                self.refusal = refusal
+                self.assertEqual(self.read("graphql", [7])[7]["fields"]["Status"], "Todo")
+                self.assertTrue(gh_budget.unavailable(ME, "graphql"))
+
+    def test_another_board_refusal_does_not_mark_graphql(self):
+        for refusal in (("", "gh: Bad gateway (HTTP 502)"), ("", "gh-shim: refused, the GraphQL rate limit is low")):
+            with self.subTest(refusal):
+                self.refusal = refusal
+                self.assertEqual(self.read("graphql", [7])[7]["fields"]["Status"], "Todo")
+                self.assertFalse(gh_budget.unavailable(ME, "graphql"))
+
+    def test_a_board_call_that_hangs_reaches_the_other_side(self):
+        import subprocess
+        self.refusal = subprocess.TimeoutExpired("gh", R.BOARD_TIMEOUT_SECONDS)
+        self.assertEqual(self.read("graphql", [7])[7]["fields"]["Status"], "Todo")
+        self.assertEqual(self.sent[:2], ["graphql", "core"])
+
+    def test_a_set_value_never_reads_as_unset(self):
+        self.rank = {"date": "2027-01-15"}
+        self.assertEqual(self.read("graphql", [7])[7]["fields"]["Rank"], "2027-01-15")
+        self.rank = None
+        self.assertIsNone(self.read("graphql", [7])[7]["fields"]["Rank"])
+        self.assertEqual(self.sent, ["graphql"])
+        self.rank = {}  # GitHub's answer for a type that the query does not select
+        self.assertEqual(self.read("graphql", [7])[7]["fields"]["Rank"], "1")
+        self.assertEqual(self.sent[:2], ["graphql", "core"])
+
+    def test_only_the_wanted_board_is_asked_for_the_field(self):
+        """An issue may also be on a board that lacks the field, and that is not an error."""
+        query = G.board_query(REPO, [7], ["Rank"], ME, "3")
+        self.assertEqual(re.findall(r"projectV2\(number: (\d+)\) { f0: field\(name: \"Rank\"\)", query), ["3", "3"])
+        self.assertNotIn("field(name:", query.split("repository(owner:")[1])
+
     def test_one_list_read_serves_many_issues(self):
         self.on_board = {7, 8}
         found = board_rest.find_items(self.board_call, ME, "3", REPO, [7, 8])
         self.assertEqual(({n: i.node_id for n, i in found.items()}, len(self.sent)), ({7: "node7", 8: "node8"}, 1))
+
+
+class BoardRun(unittest.TestCase):
+    def test_a_board_call_has_a_time_limit(self):
+        import subprocess
+        with mock.patch.object(R, "BOARD_TIMEOUT_SECONDS", 0.2), self.assertRaises(subprocess.TimeoutExpired):
+            R._board_run(["sleep", "5"], ME)
 
 
 if __name__ == "__main__":

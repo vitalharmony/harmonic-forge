@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -39,6 +40,7 @@ import gh_read_graphql as graphql  # noqa: E402
 from gh_read_graphql import MAX_PAGES, PAGE_SIZE, NotFound, ReadFailed, Refused  # noqa: E402
 
 MAX_THREADS = 100
+BOARD_TIMEOUT_SECONDS = 60
 SIDES = ("core", "graphql")
 _SIDE_NAMES = {"core": "REST", "graphql": "GraphQL"}
 
@@ -84,7 +86,20 @@ def _rest(account: str, path: str):
     return json.loads(resp.body)
 
 
-def _rest_list(account: str, path: str) -> list[list[dict]]:
+def _rest_list(account: str, path: str) -> list[dict]:
+    """A whole list. One page is one answer. Over several pages, an entry deleted between
+    two reads moves another onto a page already read, so a second pass must give the same
+    ids. The second pass is returned: it is the newer one."""
+    pages = _rest_pages(account, path)
+    if len(pages) > 1:
+        again = _rest_pages(account, path)
+        if [[raw["id"] for raw in page] for page in again] != [[raw["id"] for raw in page] for page in pages]:
+            raise Refused(f"{path}: the list changed while it was read")
+        pages = again
+    return [raw for page in pages for raw in page]
+
+
+def _rest_pages(account: str, path: str) -> list[list[dict]]:
     """Every page of a list, up to the first short one."""
     pages = []
     for page in range(1, MAX_PAGES + 1):
@@ -116,33 +131,25 @@ def _rest_issue(account: str, repo: str, number: int) -> dict:
 
 
 def _rest_comments(account: str, repo: str, number: int) -> list[dict]:
-    """The whole thread. One page is one answer. Over several pages, a comment deleted
-    between two reads moves another onto a page already read, so a second pass must
-    give the same ids and the count must be the issue's own."""
-    path = f"repos/{repo}/issues/{int(number)}/comments?"
-
-    def ids(pages: list[list[dict]]) -> list[int]:
-        return list(dict.fromkeys(raw["id"] for page in pages for raw in page))
-
-    pages = _rest_list(account, path)
-    if len(pages) > 1:
-        found = ids(pages)
-        if ids(_rest_list(account, path)) != found:
-            raise Refused(f"{repo}#{number}: the thread changed while it was read")
-        total = _rest_issue(account, repo, number)["comments"]
-        if len(found) != total:
-            raise Refused(f"{len(found)} of {total} comments of {repo}#{number}")
+    """The whole thread. The count of a long one must be the issue's own."""
+    found = _rest_list(account, f"repos/{repo}/issues/{int(number)}/comments?")
     out = {raw["id"]: {"id": raw["id"], "user": _user(raw["user"]), "created_at": raw["created_at"],
                        "updated_at": raw["updated_at"], "body": raw["body"] or "", "html_url": raw["html_url"]}
-           for page in pages for raw in page}
+           for raw in found}
+    if len(found) >= PAGE_SIZE:
+        total = _rest_issue(account, repo, number)["comments"]
+        if len(out) != total:
+            raise Refused(f"{len(out)} of {total} comments of {repo}#{number}")
     return list(out.values())
 
 
 def _rest_threads(account: str, repo: str, numbers: list[int]) -> dict[int, dict]:
+    """The issue is read first. A change between the two reads then pairs a new thread with an
+    old `updated_at`, and the next read shows it. The other order would hide the change."""
     out = {}
     for number in numbers:
-        found = _rest_comments(account, repo, number)
         meta = _rest_issue(account, repo, number)
+        found = _rest_comments(account, repo, number)
         if len(found) != meta["comments"]:
             raise Refused(f"{len(found)} of {meta['comments']} comments of {repo}#{number}")
         out[number] = {"number": meta["number"], "state": meta["state"], "updated_at": meta["updated_at"],
@@ -152,7 +159,7 @@ def _rest_threads(account: str, repo: str, numbers: list[int]) -> dict[int, dict
 
 
 def _rest_milestones(account: str, repo: str) -> list[dict]:
-    return [_milestone(raw) for page in _rest_list(account, f"repos/{repo}/milestones?state=all&") for raw in page]
+    return [_milestone(raw) for raw in _rest_list(account, f"repos/{repo}/milestones?state=all&")]
 
 
 def _rest_pull(account: str, repo: str, number: int) -> dict:
@@ -189,13 +196,20 @@ def _milestones(repo: str) -> tuple[str, object]:
     return side, sorted(found, key=lambda entry: entry["number"])
 
 
+def _board_run(cmd: list[str], owner: str) -> subprocess.CompletedProcess:
+    """One board call with the board's token. A call that hangs raises, so the other side is tried."""
+    from projects_token import projects_env  # noqa: PLC0415
+    return subprocess.run(cmd, capture_output=True, text=True, env=projects_env(cmd, owner=owner),
+                          timeout=BOARD_TIMEOUT_SECONDS)
+
+
 def _board(repo: str, numbers: list[int], fields: list[str]) -> tuple[str, object]:
     """Only GraphQL can say that an issue is not on the board, so the REST side gives no
     answer when an issue is missing from its list."""
     if not 0 < len(numbers) <= MAX_THREADS or not fields:
         raise ValueError(f"name 1 to {MAX_THREADS} issues and at least one field")
     import board_rest  # noqa: PLC0415
-    import gh_issue  # noqa: PLC0415 -- the board runner, which picks the projects token
+    import gh_issue  # noqa: PLC0415 -- which board is the repo's
     account = _account(repo)
     owner, board = gh_issue.resolve_board_for_repo(repo)
     if owner.lower() != repo.split("/", 1)[0].lower():
@@ -205,19 +219,20 @@ def _board(repo: str, numbers: list[int], fields: list[str]) -> tuple[str, objec
     def rest() -> dict:
         if not board_rest.applies(owner):
             raise Refused(f"the board token does not serve {owner}")
-        wanted = [f for f in board_rest.fields(gh_issue.rest_runner, owner, board, fields) if f["name"] in fields]
-        found = board_rest.find_items(gh_issue.rest_runner, owner, board, repo, numbers)
+        wanted = [f for f in board_rest.fields(_board_run, owner, board, fields) if f["name"] in fields]
+        found = board_rest.find_items(_board_run, owner, board, repo, numbers)
         if set(found) != set(numbers):
             raise Refused("an issue is not in the list of open board items")
         out = {}
         for number in numbers:
-            values = board_rest.values(gh_issue.rest_runner, found[number], wanted)
+            values = board_rest.values(_board_run, found[number], wanted)
             out[number] = {"item_id": found[number].node_id, "fields": {name: values[name] for name in fields}}
         return out
 
     def other() -> dict:
-        query = graphql.board_query(repo, numbers, fields)
-        result = gh_issue.rest_runner(["gh", "api", "graphql", "-f", f"query={query}"], owner)
+        query = graphql.board_query(repo, numbers, fields, owner, board)
+        result = _board_run(["gh", "api", "graphql", "-f", f"query={query}"], owner)
+        graphql.note_refusal(account, result.returncode, f"{result.stdout}\n{result.stderr}")
         if not result.stdout.strip():
             raise Refused(f"exit {result.returncode}: {result.stderr.strip()[:300]}")
         node = graphql.payload_data(account, json.loads(result.stdout))["repository"]

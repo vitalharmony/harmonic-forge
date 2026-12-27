@@ -22,6 +22,8 @@ MAX_PAGES = 50
 UNAVAILABLE_SECONDS = 600
 
 _RATE_LIMIT = re.compile(r"rate.?limit", re.I)
+#: `gh` ends its message with `(HTTP 403)`, and GitHub's error body has `"status": "403"`.
+_LIMIT_STATUS = re.compile(r'\(HTTP (?:403|429)\)|"status":\s*"(?:403|429)"')
 _REPO = re.compile(r"([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)")
 _AUTHOR = "author { __typename login }"
 _MILESTONE = "number title state dueOn"
@@ -30,7 +32,7 @@ _ISSUE = (f"number title body closed createdAt updatedAt closedAt url {_AUTHOR} 
           f"labels(first: 100) {{ nodes {{ name }} }} milestone {{ {_MILESTONE} }} comments {{ totalCount }}")
 _THREAD = "number closed updatedAt comments(last: 100) { totalCount nodes { databaseId updatedAt } }"
 _VALUE = ("... on ProjectV2ItemFieldSingleSelectValue { name } ... on ProjectV2ItemFieldTextValue { text } "
-          "... on ProjectV2ItemFieldNumberValue { number }")
+          "... on ProjectV2ItemFieldNumberValue { number } ... on ProjectV2ItemFieldDateValue { date }")
 
 
 class ReadFailed(Exception):
@@ -46,6 +48,13 @@ class NotFound(ReadFailed):
 
 
 # ------------------------------------------------------------------ the call
+
+def note_refusal(account: str, returncode: int, text: str) -> None:
+    """Keeps reads off GraphQL after an HTTP 403 or 429 that names a rate limit, for a call
+    that shows its status only in `gh`'s text."""
+    if returncode != 0 and _LIMIT_STATUS.search(text) and _RATE_LIMIT.search(text):
+        gh_budget.mark_unavailable(account, "graphql", UNAVAILABLE_SECONDS)
+
 
 def payload_data(account: str, payload: object) -> dict:
     """`data` of one GraphQL answer. An answer with errors is never used, not even in part."""
@@ -195,17 +204,31 @@ def _pages(account: str, repo: str, fields, connection_of):
 
 # ------------------------------------------------------------------ board items
 
-def board_query(repo: str, numbers: list[int], fields: list[str]) -> str:
+def board_query(repo: str, numbers: list[int], fields: list[str], board_owner: str, board: str) -> str:
     owner, name = _REPO.fullmatch(repo).groups()
     values = " ".join(f"f{i}: fieldValueByName(name: {json.dumps(field)}) {{ {_VALUE} }}"
                       for i, field in enumerate(fields))
-    # An unset value and a field that the board lacks both read as null. Asking the board for
-    # the field itself makes GitHub answer NOT_FOUND for the second.
+    # An unset value and a field that the board lacks both read as null. Asking this board for
+    # the field itself makes GitHub answer NOT_FOUND for the second. Another board that the
+    # issue is on may lack the field, so it is not asked.
     defined = " ".join(f"f{i}: field(name: {json.dumps(field)}) {{ __typename }}" for i, field in enumerate(fields))
+    project = f"projectV2(number: {int(board)}) {{ {defined} }}"
+    defines = (f"board: repositoryOwner(login: {json.dumps(board_owner)}) "
+               f"{{ ... on User {{ {project} }} ... on Organization {{ {project} }} }}")
     items = ("projectItems(first: 20) { pageInfo { hasNextPage } nodes { id project { number owner "
-             f"{{ ... on User {{ login }} ... on Organization {{ login }} }} {defined} }} {values} }} }}")
+             f"{{ ... on User {{ login }} ... on Organization {{ login }} }} }} {values} }} }}")
     issues = " ".join(f"t{int(n)}: issue(number: {int(n)}) {{ {items} }}" for n in numbers)
-    return f"query {{ repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ {issues} }} }}"
+    return f"query {{ {defines} repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ {issues} }} }}"
+
+
+def _board_value(name: str, value: dict | None):
+    """What an item holds in one field, or None when it is unset. A type that the query does
+    not select comes back as an empty object: it is set, and this side cannot read it."""
+    if value is None:
+        return None
+    if not value:
+        raise Refused(f"GraphQL: the value of {name} is of a type that is not read")
+    return next(iter(value.values()))
 
 
 def board_items(node: dict, owner: str, number: str, issues: list[int], fields: list[str],
@@ -218,9 +241,8 @@ def board_items(node: dict, owner: str, number: str, issues: list[int], fields: 
         for item in found["nodes"]:
             project = item["project"]
             if str(project["number"]) == str(number) and project["owner"]["login"].lower() == owner.lower():
-                values = {name: item[f"f{i}"] or {} for i, name in enumerate(fields)}
                 out[issue_number] = {"item_id": item["id"], "fields": {
-                    name: text_of(name, next(iter(value.values()), None)) for name, value in values.items()}}
+                    name: text_of(name, _board_value(name, item[f"f{i}"])) for i, name in enumerate(fields)}}
         if out[issue_number] is None and found["pageInfo"]["hasNextPage"]:
             raise Refused(f"GraphQL: issue {issue_number} is on more than 20 boards")
     return out
