@@ -226,6 +226,28 @@ class ReadTests(Case):
                 self.assertEqual((found.issue, found.comments), (self.issues[5]["issue"], self.issues[5]["comments"]))
                 self.assertEqual(self.reads(), ["query 5", "rest 5", "rest 5/comments"])
 
+    def test_an_edit_in_the_same_second_as_the_read_is_seen(self):
+        def body(thread):
+            thread["issue"]["body"] = "edited in that second"
+
+        def comment(thread):
+            thread["comments"][0]["body"] = "edited in that second"
+        for change in (body, comment):
+            for told in (False, True):
+                with self.subTest(change=change.__name__, told=told):
+                    self.add(5)
+                    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    where = self.issues[5]["issue"] if change is body else self.issues[5]["comments"][0]
+                    where["updated_at"] = now
+                    self.path(5).unlink(missing_ok=True)
+                    self.get(5)
+                    change(self.issues[5])
+                    if told:
+                        C.mark_stale(REPO, 5)
+                    found = self.get(5, max_age=0)
+                    self.assertEqual((found.issue, found.comments, found.stale),
+                                     (self.issues[5]["issue"], self.issues[5]["comments"], False))
+
     def test_one_refresh_confirms_every_watched_thread(self):
         self.hold(5, 6, 7)
         self.issues[6]["issue"]["state"] = "closed"
@@ -262,6 +284,20 @@ class ReadTests(Case):
         self.rest_down = True
         with self.assertRaisesRegex(G.ReadFailed, "502"):
             self.get(8)
+
+    def test_an_old_not_found_beside_an_old_answer_never_hides_an_outage(self):
+        self.hold(5)
+        thread = self.issues.pop(5)
+        self.assertTrue(self.get(5).not_found)
+        self.issues[5] = thread
+        thread["issue"]["body"] = "it is back"
+        self.query_answer = _etag_cache.RawResponse(502, "", "", "down", 1)
+        self.rest_down = True
+        found = self.get(5)
+        self.assertEqual((found.stale, found.not_found), (True, False))
+        self.rest_down = False
+        found = self.get(5)
+        self.assertEqual((found.stale, found.not_found, found.issue["body"]), (False, False, "it is back"))
 
     def test_a_long_thread_is_read_page_by_page(self):
         self.add(5, comments=120)

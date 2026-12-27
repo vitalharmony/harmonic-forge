@@ -41,6 +41,7 @@ import re
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
@@ -55,6 +56,9 @@ WAIT_SECONDS = 10.0
 KEEP_SECONDS = 24 * 3600
 #: How often a thread's "last asked for" time is written again.
 ASKED_STEP_SECONDS = 600
+#: GitHub's times are whole seconds. A read this close to the thread's newest time may have missed
+#: an edit in the same second, so it is not taken as "unchanged" (harmonic-forge#2167).
+SETTLED_SECONDS = 5
 #: Why a refresh gave no thread, when GitHub said that there is none.
 NOT_FOUND = "not found"
 
@@ -232,7 +236,7 @@ def thread(repo: str, number: int, max_age: float) -> Answer:
             record["asked_at"] = asked
     if record.get("issue") is not None:
         return Answer(record["issue"], record["comments"], max(0.0, time.time() - record.get("confirmed_at", 0)),
-                      not _fresh(record, max_age, asked), bool(record.get("not_found")))
+                      not _fresh(record, max_age, asked), why == NOT_FOUND)
     if why == NOT_FOUND:
         raise graphql.NotFound(f"{repo}#{number}")
     raise graphql.ReadFailed(f"{repo}#{number}: {why}")
@@ -269,8 +273,7 @@ def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, a
         if _load(path).get("issue") is not None:
             with contextlib.suppress(Exception):  # the thread itself is still read below
                 _ask_what_changed(account, _due(path, max_age, asked))
-            record = _load(path)
-            if record.get("not_found") or _fresh(record, max_age, asked):
+            if _fresh(_load(path), max_age, asked):
                 return ""
         _read_whole(account, repo, number, path)
         if _load(path).get("issue") is None:  # written here while the first answer was on its way
@@ -350,6 +353,9 @@ def _query(account: str, threads: list[tuple[str, int]]) -> dict[tuple[str, int]
 
 def _same(node: dict, record: dict) -> bool:
     issue, seen = record["issue"], node["comments"]
+    newest = max([issue["updated_at"], *(c["updated_at"] for c in record["comments"])])
+    if record["confirmed_at"] < datetime.fromisoformat(newest).timestamp() + SETTLED_SECONDS:
+        return False
     return (graphql._state(node["closed"]) == issue["state"] and node["updatedAt"] == issue["updated_at"]
             and graphql.labels(node["labels"]["nodes"]) == issue["labels"]
             and graphql._milestone(node["milestone"]) == issue["milestone"]
