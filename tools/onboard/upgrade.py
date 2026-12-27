@@ -7,12 +7,15 @@ TAG is `vX.Y.Z`; without it, the newest release on origin. The checkout must sit
 detached at a release tag with no tracked changes. After the switch it relinks
 the launchers for the app repo DIR and runs `doctor` there, both from the new
 version and in new processes, because this one still holds the old modules. The
-tag it left is written to `forge-previous-tag` in the forge's git folder, and the
-last line names the command that goes back to it. At the target already, it relinks
-and runs `doctor` again, which finishes a run that stopped after the switch.
+last line names the command that goes back. `forge-previous-tag` in the forge's git
+folder holds the tag the last attempted move started from, written just before the
+switch. At the target already, it relinks and runs `doctor` again; after a run that
+stopped partway, the tag to go back to is in that file.
 
-`--verify-only` reads origin's tags and writes nothing. Exit 0 is done or nothing
-to do, 1 a git, installer or doctor failure, 2 a refusal with HEAD where it was.
+`--verify-only` reads the names of origin's tags and writes nothing. A local tag that
+differs from origin's tag of that name stops only the real run, at its fetch. Exit 0
+is done or nothing to do, 1 a git, installer or doctor failure, 2 a refusal with HEAD
+where it was.
 Nothing runs this command by itself.
 """
 from __future__ import annotations
@@ -96,9 +99,11 @@ def changes(forge, ctx, target: str) -> list[str]:
 
 
 def move(forge, root: Path, current: str, target: str, say) -> None:
-    """Switch, then record `current`. HEAD decides whether it moved: git also fails when
-    only a post-checkout hook did. The full ref name keeps a branch of that name out."""
+    """Record `current`, then switch: stopped anywhere, a moved HEAD has the right record.
+    HEAD decides whether it moved: git also fails when only a post-checkout hook did. The
+    full ref name keeps a branch of that name out."""
     folder = git(forge, root, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n")
+    (Path(folder) / RECORD).write_text(current + "\n", encoding="utf-8")
     try:
         git(forge, root, "switch", "--detach", f"refs/tags/{target}")
     except Failed as exc:
@@ -106,7 +111,6 @@ def move(forge, root: Path, current: str, target: str, say) -> None:
         if head != wanted:
             raise
         say(f"upgrade: {exc}\nupgrade: the checkout did move to {target}; going on", sys.stderr)
-    (Path(folder) / RECORD).write_text(current + "\n", encoding="utf-8")
 
 
 def finish(ctx) -> bool:
@@ -130,11 +134,11 @@ def upgrade(forge, ctx, tag: str | None, verify_only: bool, say) -> int:
         raise Refused("origin has no release tag")
     refuse_checkout(forge, ctx, known)
     current, target = ctx.head_tag, pick(forge, tag, known)
+    if not verify_only:  # git refuses here when a local tag is not origin's tag of that name
+        git(forge, ctx.root, "fetch", "--tags", "origin")
     if target == current:
         say(f"already at {current}")
         return 0 if verify_only or finish(ctx) else 1
-    if not verify_only:
-        git(forge, ctx.root, "fetch", "--tags", "origin")
     say(f"current: {current}\ntarget: {target}")
     if target not in git(forge, ctx.root, "tag", "--list").split():
         say(f"{target} is not in this clone yet: what changed, and whether {target} has this command, "

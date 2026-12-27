@@ -139,6 +139,17 @@ class Moves(UpgradeCase):
         self.assertIn(f"doctor of {NEW}\n", proc.stdout)
         self.assertTrue(proc.stdout.splitlines()[-1].startswith("to go back: "))
 
+    def test_the_record_is_right_from_the_moment_head_moves(self) -> None:
+        self.record.write_text(f"{BARE}\n", encoding="utf-8")
+        seen = self.tmp / "record-at-the-switch"
+        hook = self.forge / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ncp '{self.record}' '{seen}'\n", encoding="utf-8")
+        hook.chmod(0o755)
+        proc = self.upgrade()
+        self.assertEqual((proc.returncode, self.at()), (0, NEW), proc.stdout + proc.stderr)
+        self.assertEqual(seen.read_text(encoding="utf-8"), f"{OLD}\n")
+
     def test_a_relative_repo_under_mise_is_the_callers(self) -> None:
         proc = self.upgrade("--repo", "app", cwd=self.forge, MISE_TASK_NAME="upgrade",
                             MISE_ORIGINAL_CWD=str(self.app.parent))
@@ -184,6 +195,16 @@ class Refusals(UpgradeCase):
         self.git("tag", "v0.9.1", cwd=self.forge)
         self.assertIn("v0.9.1, which origin has not released", self.refused())
 
+    def test_a_local_tag_that_is_not_origins_release(self) -> None:
+        self.commit(self.forge, "local work")
+        self.git("tag", "-d", NEW, cwd=self.forge)
+        self.git("tag", NEW, cwd=self.forge)
+        before = self.refs()
+        proc = self.upgrade()
+        self.assertEqual((proc.returncode, self.refs(), proc.stdout), (1, before, ""), proc.stderr)
+        self.assertIn("git fetch failed", proc.stderr)
+        self.assertIn(NEW, proc.stderr)
+
     def test_a_repo_that_is_not_an_app_checkout(self) -> None:
         plain = self.tmp / "plain"
         plain.mkdir()
@@ -215,7 +236,7 @@ class Refusals(UpgradeCase):
         shutil.rmtree(self.forge_origin)
         self.assertIn("git ls-remote failed", self.refused(code=1))
 
-    def test_a_failed_switch_leaves_the_record_as_it_was(self) -> None:
+    def test_a_failed_switch_says_so_and_stays(self) -> None:
         self.git("switch", "-q", "main", cwd=self.forge)
         (self.forge / "blocker").write_text("new in the release\n", encoding="utf-8")
         self.git("add", "blocker", cwd=self.forge)
@@ -230,7 +251,7 @@ class Refusals(UpgradeCase):
                 self.assertEqual((proc.returncode, self.at()), (1, OLD), proc.stdout)
                 self.assertIn("git switch failed", proc.stderr)
                 self.assertIn("blocker", proc.stderr)
-                self.assertEqual(self.record.read_text(encoding="utf-8") if self.record.exists() else None, before)
+                self.assertEqual(self.record.read_text(encoding="utf-8"), f"{OLD}\n")
 
 
 if __name__ == "__main__":
