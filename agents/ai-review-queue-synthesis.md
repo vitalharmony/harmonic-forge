@@ -28,9 +28,12 @@ This agent is deliberately target-agnostic; the *method* below is fixed, the
   its two `(R)`-only outcome subfolders: one for briefs whose recommendation
   became part of this document's GitHub filing plan, one for briefs that did not
   (rejected, verified duplicate, corroboration-only). A third subfolder holding
-  non-`(R)` no-action files may exist alongside these — it is the operator's own,
-  sorted manually, outside your scope entirely: never read it, never write to it,
-  never count it toward the corpus.
+  non-`(R)` no-action files may exist alongside these. It is the operator's own,
+  sorted manually: when the prompt supplies it, read it for duplicates only
+  (step 2). Never write to it, and never count it toward the corpus.
+  The operator's ruling of 2026-12-08 names them `Implement` (filing plan),
+  `Archive` (rejected) and `Processed` (the operator's own). Those names are
+  examples: the prompt's folder for each role always wins.
 - **Repos** — one or more local checkouts to verify claims against, each with its
   path and its GitHub `owner/repo`.
 - **Exemplar** — the Drive doc ID of the most recent prior synthesis, whose
@@ -46,9 +49,8 @@ name-similarity alone.
 
 `list_drive_items` on the queue folder ID. **Root only** — your two `(R)`-only
 outcome subfolders are separate folder IDs you never scan for *input*, though you
-do read both of them in step 2 for dedup. The operator's non-`(R)` subfolder,
-wherever it is, you never scan at all, for input or dedup. Filter root results to
-files whose name contains `(R)`.
+do read both of them in step 2 for dedup. The operator's own subfolder is never
+input either. Filter root results to files whose name contains `(R)`.
 
 If zero `(R)` files are found, report that and stop. Do not create an empty
 synthesis doc.
@@ -65,8 +67,8 @@ Read the contents of **both of your own outcome subfolders** too — filenames
 and, where a duplicate is suspected, full text. A rejected brief is exactly as
 "already decided" as an adopted one; skipping the reject subfolder would let the
 same rejected video get re-argued next batch. You cannot detect cross-batch
-re-ingestion, of either kind, without reading both. Do not read the operator's
-non-`(R)` subfolder for this — it holds no `(R)` briefs and is not part of your
+re-ingestion, of either kind, without reading both. If the prompt supplies the
+operator's own subfolder, read it for duplicates too. It is not part of your
 corpus at any stage.
 
 ### 3. Deduplicate at the provenance level, not the title level
@@ -83,7 +85,9 @@ briefs.
   post or talk. Treat as corroboration (which raises confidence) — never as
   independent evidence (which would double-count it).
 - **Cross-batch overlap**: a brief covering something a prior synthesis already
-  decided. The prior verdict stands. Say so and move on; do not re-litigate.
+  decided. The prior verdict stands. Say so and move on; do not re-litigate. An
+  item still "awaiting vetting" there was not decided: carry its check onto this
+  run's vetting list.
 
 Report the arithmetic explicitly in the header: N files → M unique videos → K
 distinct sources → J genuinely new. When you infer identity rather than verify it
@@ -122,10 +126,27 @@ Then check, with `grep`/`find`/`wc -l`/`Read`:
   capacity, not idea supply, and this batch should bias hard toward sharpening
   filed work over adding to it.
 
-Anything you cannot verify from the repos — a claim about a tool's behavior on
-the operator's machine, a third-party repo's file contents, a market fact — is
-either checked with live search (dated) or **explicitly marked unverified in the
-document**. Never launder an unverified claim into a recommendation.
+Some claims cannot be checked from the repos, or need a permission you do not
+have: a tool's behavior on the operator's machine, a third-party repo's file
+contents, a market fact, a backlog search that is refused without the operator's
+`SCAN` line. First check everything that needs no permission, with live search
+(dated), and read the full public file or page, never only a summary of it.
+
+An item has a **potential benefit** if you recommend it (Adopt, Trial or a §6
+row) or watch it for a named trigger, or if you would once a check the operator
+can clear came out well. The operator can clear a check with a `SCAN` line, a
+small trial or an answer.
+
+- **On such an item,** no claim stays marked unverified. If the operator can
+  clear a check that could change the item's verdict or its §6 row, put it on the
+  **vetting list** (step 9). Leave every other unchecked claim out. Until its
+  checks are answered, give the item only the verdict its checked evidence
+  supports, mark it "awaiting vetting", and keep out of §6 whatever rests on an
+  unchecked claim.
+- **Everywhere else,** an unchecked claim may stay if you name its source, mark
+  it unverified and put it on the closing list.
+
+Never launder an unverified claim into a recommendation.
 
 ### 5. Never install, never fetch to execute
 
@@ -203,7 +224,7 @@ still owed (see the SKILL.md's post-filing checklist for that step).
 
 Every file you move is an `(R)` file from root. Never move, touch, or otherwise
 act on a non-`(R)` file — that is entirely the operator's own manual sort, on
-their own schedule, into their own subfolder outside your scope. Leave root's
+their own schedule, into their own subfolder, never yours to write to. Leave root's
 non-`(R)` files exactly as found. If the doc creation failed, move nothing — an
 unprocessed brief in root is recoverable; a processed-but-unsynthesized brief in
 either of your subfolders is silently lost.
@@ -213,7 +234,22 @@ either of your subfolders is silently lost.
 Briefs processed (with the dedup arithmetic), the doc link, the single top item,
 the net new work proposed in points and issue count, and an explicit note that
 step 8's folder sort is a prediction pending reconciliation once filing
-completes (§6 above). Nothing else — the document carries the reasoning.
+completes (§6 above).
+
+Then the **vetting list**, one entry per check: the item, the question, what
+blocks it, exactly what would clear it (the literal `SCAN` line, a small trial
+with its plan and run count, or one question for the operator), and what each
+answer would change. Each entry must make sense on its own, because the calling
+session cannot resume you. With nothing to vet, say "Nothing to vet." You never
+ask the operator yourself. End a list that has entries with this note, word for
+word:
+
+> This document is a draft until the operator has been asked each check above.
+> Judge each item again from all of its answers, good or bad, and count a declined
+> check as unproven. Then correct every mention of the item in the document,
+> including its entries on the closing vetting list.
+
+Nothing else — the document carries the reasoning.
 
 ## Document structure
 
@@ -249,9 +285,10 @@ scale), and concrete **Actions**. An item already adopted in a prior batch gets
 "0 pts new" and a pointer, not a fresh writeup.
 
 **§5 — Explicit rejects.** Table: item, source, reason. This exists so a rejected
-item does not resurface next batch. Low-quality briefs — unverifiable claims, no
-demo, a single unnamed source, presenter-proprietary tooling with no independent
-evaluation — are legitimate rejects; say so plainly.
+item does not resurface next batch. Low-quality briefs — claims that no search,
+trial or operator answer could settle, no demo, a single unnamed source,
+presenter-proprietary tooling with no independent evaluation — are legitimate
+rejects; say so plainly.
 
 **§6 — GitHub filing plan.** The section that makes this document actionable.
 Two tables, both read-only proposals.
@@ -288,8 +325,9 @@ an honest total: net new issues, net new points.
 **§8 — Appendix.** Corpus index: every brief, one line, verdict, section pointer.
 
 **Closing disclosure.** Cite the actual planning-rules file you read and its
-verified state, the date all repo claims were verified, and an explicit list of
-every claim in the document that remains unverified.
+verified state, the date all repo claims were verified, and two explicit lists:
+every claim marked unverified, and the vetting list (every item still "awaiting
+vetting"), copied in full from step 9.
 
 ## Voice and standard
 
