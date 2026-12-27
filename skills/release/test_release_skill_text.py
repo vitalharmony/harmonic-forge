@@ -61,6 +61,7 @@ COUNT_MOVED = "Re-read the milestone. If `closed_issues` is no longer the closed
 MILESTONE_READ = ("gh api repos/vitalharmony/harmonic-forge/milestones/<n> "
                   "--jq '{title,open_issues,closed_issues}'")
 NOTHING_MERGED = "`git merge-base --is-ancestor origin/main release/0.y.0`"
+CUT_SCAN = "if the snapshot's `truncated` is true or it holds no items, stop"
 MILESTONE_CLOSE = "gh api -X PATCH repos/vitalharmony/harmonic-forge/milestones/<n> -f state=closed"
 PUBLISH = "mise run sprint-summary-publish"
 ROUTES = ("python3 -c 'import os,sys; sys.path.insert(0,os.path.expanduser(\"~/harmonic-forge/tools/routing\")); "
@@ -242,29 +243,19 @@ REQUIRED = {
                          "If something merged first, never move the tag: report it and let the "
                          "operator rule on what counts as installed.",
                          "Start the Next milestone step only once this comment is posted and read back."],
-    "Later is empty": ["With the other lines in the Milestone empty step, ask for `SCAN F open-issues: <reason>`, "
-                       f"read the `Later` count with `{LATER_READ}`, and tell the operator the count then, "
-                       "so that placing the issues does not wait for the tag.",
-                       "Do the rest last before the Next milestone step, again in a session that resumes at "
-                       "that step, and again whenever that step stopped to ask before its close.",
+    "Later is empty": ["the milestone does not close while `Later` holds an open issue. During the "
+                       f"Milestone empty step, read the `Later` count with `{LATER_READ}`, and tell the "
+                       "operator the count then, so that placing the issues does not wait for the tag.",
+                       "Do the rest last before the Next milestone step, each time that step starts or goes "
+                       "on after a stop, but only while the milestone it closes is still open.",
                        "Read the `Later` count again with the same command. If it prints nothing, stop and "
-                       "ask the operator. 2. If `~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/` "
-                       "already holds this step's copy of the snapshot, use that copy and do not scan.",
-                       "Otherwise, under the operator's `SCAN F open-issues` line, run exactly one "
-                       f"unprojected scan: `{SCAN}`.",
-                       "the issues are in `pages[].items[]`",
-                       "so copy it into that folder.",
-                       "If the scan fails, or the snapshot's `truncated` is true or it holds no items, copy "
-                       "nothing and tell the operator: with a count of 0, go on without a snapshot; with any "
-                       "other count, stop and ask.",
-                       "While `open_issues` is not 0, do not start the Next milestone step: show the operator "
-                       "every item of the snapshot whose milestone is `Later`, then stop and ask them to "
-                       "place, fold or close each one.",
-                       "If those items do not account for the count, say so and ask for the missing issue "
-                       "numbers: the snapshot can be older than the issue.",
-                       "Move only issues that the operator names by number, with the move command "
-                       "in the Milestone empty step, and write each number and its new milestone in "
-                       "the record. Then read the count again. Never scan again."],
+                       "ask the operator.",
+                       "While `open_issues` is not 0, do not start the Next milestone step. Give the operator "
+                       "the count and the page that lists the issues, "
+                       "`https://github.com/vitalharmony/harmonic-forge/milestone/<number>`, then stop and ask "
+                       "them to place, fold or close each one.",
+                       "Move only issues that the operator names by number, with the move command in the "
+                       "Milestone empty step. Then go back to item 1."],
     "Next milestone, then close": ['select(.title=="0.<y+1>")',
                                    "gh api repos/vitalharmony/harmonic-forge/milestones -f title=0.<y+1>",
                                    MILESTONE_READ,
@@ -301,9 +292,12 @@ REQUIRED = {
                                    "all four pass, and report the release done only once it "
                                    "is cleared."],
     "Refinement pass": ["never blocks the tag",
-                        "It runs no scan: it reads the snapshot that the Later is empty step copied, and "
-                        "reads by number any issue that has moved since. If that step got no snapshot, "
-                        "stop this pass and ask the operator.",
+                        "Ask for its line, `SCAN F open-issues: <reason>`, with the others in the "
+                        "Milestone empty step",
+                        "Under the operator's `SCAN F open-issues` line, run exactly one "
+                        f"unprojected scan: `{SCAN}`",
+                        "the issues are in `pages[].items[]`",
+                        CUT_SCAN.replace("if the", "If the") + " this pass and ask the operator",
                         "~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/",
                         "ledger.json", "harmonic-forge#1788",
                         "python3 tools/rules/query_rules.py --duplicates",
@@ -318,10 +312,7 @@ REQUIRED = {
                               "issue numbers in that release's ROADMAP section, in the next PR.",
                               "never above 11",
                               "~/.claude/state/belt/candidates/deferrals/",
-                              "Parked handoffs: the `0.<y+1>` items in the snapshot from the Later is empty step, "
-                              "and every issue that the record says moved to `0.<y+1>` in that step, each read "
-                              "by number. If that step got no snapshot, say so and ask the operator for the "
-                              "numbers.",
+                              "Parked handoffs",
                               "`completed` in the snapshot from the Notes source step, and read by number any that "
                               "it lacks."],
     "Back to main": ["git fetch origin", "git merge --ff-only origin/main",
@@ -398,7 +389,7 @@ STEP_REFS = [
     "with the command from the Milestone empty step,",
     "the publish in the Next milestone step is separate",
     "Nor does a tag on `origin` finish the Tag step:",
-    "items in the snapshot from the Later is empty step",
+    "items in the snapshot from the Refinement pass step",
 ]
 # The commands that scan, merge or close: how often each may appear in the whole file.
 ONLY = {"bounded_scan": 3, "gh pr merge": 1, "state=closed": 1}
@@ -655,7 +646,7 @@ class ReleaseSkillText(unittest.TestCase):
                       "under the same line.", holds)
         self.assertIn("Scanning stays forbidden everywhere else in this skill.", holds)
         for head, body in self.steps:
-            allowed = head.startswith(("Notes source", "Later is empty"))
+            allowed = head.startswith(("Notes source", "Refinement pass"))
             self.assertEqual(body.count("bounded_scan"), 1 if allowed else 0, head)
 
     def test_the_description_is_true_in_every_repo(self):
