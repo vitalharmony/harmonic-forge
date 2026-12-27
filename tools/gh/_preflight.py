@@ -50,6 +50,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `l2_post.py` | snapshot | shared-state | gap: writes a snapshot receipt a later post reads |
 | `l2_post.py` | resolve-lock | shared-state | gap: clears the issue's failure lock |
 | `l2_post.py` | post | external-publish | gap: no dry run |
+| `merge_record.py` | judge | external-publish | gap: writes the merge-record commit status with no dry run; a status written by hand never satisfies the check, which is pinned to the GitHub Actions app |
 | `pitch_receipt.py` | record | shared-state | gap: writes the pitch receipt l1_post reads |
 | `post_comment.py` | post | external-publish | precheck: `--dry-run` |
 | `post_lane1_issue.py` | fill or amend | external-publish | gap: validates before the PATCH, no dry run |

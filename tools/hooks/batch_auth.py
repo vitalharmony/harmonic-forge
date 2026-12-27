@@ -1286,7 +1286,7 @@ def merge_ci_state(repo: str, number: int, run=None) -> tuple[str, str, str | No
     sha = (out or "").strip()
     if code != 0 or len(sha) != 40:
         return "unknown", f"could not read PR #{number}'s head: {sha[:120]}", None
-    required = gate_ci.required_checks(repo, run=run)
+    required = gate_ci.required_checks(repo, run=run, at="merge")
     if required is None:
         return "unknown", f"could not read {repo}'s required checks", sha
     state, detail = gate_ci.authorizing_conclusion(repo, sha, required, run=run)
@@ -1439,7 +1439,7 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
                     and str(pull.get("head_repo") or "").lower() == slot_repo.lower()
                     and imc_waiver.branch_matches(pull.get("head"), number)):
                 return False
-            required = gate_ci.required_checks(slot_repo, run=run)
+            required = gate_ci.required_checks(slot_repo, run=run, at="main")
             if required is None:
                 return False
             ci, _detail = gate_ci.authorizing_conclusion(slot_repo, sha, required, run=run)

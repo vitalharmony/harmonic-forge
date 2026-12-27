@@ -650,6 +650,19 @@ class BatchMergeCiTests(unittest.TestCase):
     def test_a_concluded_green_head_is_green(self):
         self.assertEqual(self.state(), "green")
 
+    def test_a_merge_waits_for_merge_record(self):
+        """harmonic-forge#1870: a merge is the one place `merge-record` is due."""
+        for state, expected in (("success", "green"), ("pending", "pending"), ("failure", "red")):
+            status = {"context": "merge-record", "state": state, "creator": "github-actions[bot]",
+                      "updated_at": "2026-12-27T00:00:00Z"}
+            answer = _fake_run(protection=(0, '["verify", "merge-record"]'))
+
+            def run(cmd, status=status, answer=answer):
+                return (0, json.dumps(status)) if any("/statuses" in part for part in cmd) else answer(cmd)
+
+            with self.subTest(state=state):
+                self.assertEqual(_REAL_MERGE_CI_STATE("vitalharmony/harmonic-forge", 12, run=run)[0], expected)
+
     def test_a_pending_head_is_not_green(self):
         self.assertEqual(self.state(jobs=(0, '{"name": "verify", "status": "in_progress", '
                                              '"conclusion": null}')), "pending")
@@ -3045,7 +3058,13 @@ class ImcCloseTests(StateFixture):
         runner = mock.patch.object(ba, "_ci_runner", side_effect=lambda repo, deadline: self.gh_read)
         runner.start()
         self.addCleanup(runner.stop)
-        for name, fn in (("required_checks", lambda repo, run=None: ["verify"]),
+        self.asked_at: list[str] = []
+
+        def required(repo, run=None, at="gate"):
+            self.asked_at.append(at)
+            return ["verify"]
+
+        for name, fn in (("required_checks", required),
                          ("authorizing_conclusion", lambda repo, sha, req, run=None: (self.ci, "x"))):
             patcher = mock.patch.object(gate_ci, name, side_effect=fn)
             patcher.start()
@@ -3099,6 +3118,8 @@ class ImcCloseTests(StateFixture):
         for command in (self.CLOSE, self.CLOSE + " --reason completed"):
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command), ("allow", ba.ALLOW_IMC_CLOSE))
+        # harmonic-forge#1870: it judges the merge commit, which is on main.
+        self.assertEqual(set(self.asked_at), {"main"})
 
     def test_ac2_each_precondition_false_asks(self):
         def no_waiver():
