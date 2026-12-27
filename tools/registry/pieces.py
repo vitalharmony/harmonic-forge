@@ -4,7 +4,8 @@
 A piece is one thing forge puts in a repo or a session: a hook, a rule, a skill,
 start text and so on. Each side declares its pieces in one TOML file:
 `pieces.core.toml`, `pieces.operator.toml`, and later one per module, in the
-same format. No manifest names a repo. Nothing reads these files yet.
+same format. No manifest names a repo.
+`tools/onboard/sync_pieces.py` writes some of them into repos (harmonic-forge#2218).
 
     pieces.py validate    fields, files, and names that are unique and never reused
 

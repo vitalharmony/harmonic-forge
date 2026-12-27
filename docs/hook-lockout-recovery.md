@@ -64,6 +64,14 @@ edit removes it. Recover from an ordinary terminal:
    Revert or fix the broken module (`git -C ~/harmonic-forge revert <sha>`, or
    restore the file from the last good commit).
 
+   A revert runs no git hook, so the hook lines forge wrote into each registered
+   repo's `.claude/settings.local.json` stay as they were. Bring them up to date
+   by hand:
+
+   ```
+   python3 ~/harmonic-forge/tools/onboard/sync_pieces.py --all
+   ```
+
 3. Relaunch the lane sessions. A running session keeps the hook set it was
    launched with, and its hook scripts are read from the forge root on each
    call, so a fixed module takes effect on the next tool call. A changed hook

@@ -248,6 +248,12 @@ Then follow [one small ticket through the lanes](docs/first-ticket.md), and read
 [`3-lane-protocol.md`](3-lane-protocol.md) before pulling your own. To run the lanes in
 VS Code or a JetBrains IDE, read [the IDE guide](docs/ide.md).
 
+**Plain sessions.** For each repo in [`projects.toml`](projects.toml),
+`python3 ~/harmonic-forge/tools/onboard/sync_pieces.py --all` writes the hooks behind
+`RESUME` and the start text into the repo's own `.claude/settings.local.json`, so a plain
+`claude` session there gets them too. Updating the forge checkout runs it by itself. It
+skips a repo where git does not ignore that file.
+
 **Onboarding a repo for Lane 3.** A repo's lane facts live in its
 [`projects.toml`](projects.toml) `[project.protocol]` table, whose header
 documents every key. The Lane 3 keys, and one for Lane 1:

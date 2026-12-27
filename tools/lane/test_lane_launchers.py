@@ -34,6 +34,7 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hookset_root  # noqa: E402
 import lane_hookset  # noqa: E402
 from _lane3_policy import lane3_policy_untrusted, needs_trusted_lane3_policy  # noqa: E402
 
@@ -2548,6 +2549,13 @@ class LaneHookSet(unittest.TestCase):
         with unittest.mock.patch.object(lane_hookset, "render_checked",
                                         lambda data, _root: lane_hookset.render(data, "${HOME}/harmonic-forge")):
             self.set_hooks = lane_hookset.load_effective(SET_FILE, "operator", forge_root=LANE_DIR.parent.parent)["hooks"]
+
+    def test_the_fill_in_command_texts_are_the_two_stored_shapes(self):
+        """harmonic-forge#2218: the settings sync writes these, so they stay what a set may hold."""
+        script = "tools/hooks/role_digest.py"
+        filled = [text.replace("{script}", script) for text in (hookset_root.PLAIN_COMMAND, hookset_root.GUARDED_COMMAND)]
+        self.assertEqual([[bool(t.fullmatch(c)) for t in hookset_root.TEMPLATES] for c in filled],
+                         [[True, False], [False, True]])
 
     @needs_trusted_lane3_policy
     def test_every_claude_lane_passes_the_set_exactly_once(self):

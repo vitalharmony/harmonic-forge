@@ -487,6 +487,22 @@ class ApplyTests(Base):
         self.assertEqual([c.args[0][-1] for c in git.call_args_list], [self.SHA, self.SHA])
         self.resolver.assert_called_once_with(repo, fetch=True)
 
+    def test_apply_syncs_the_session_hooks_and_names_any_refusal(self) -> None:
+        """harmonic-forge#2218: run from the registered root, for this repo only;
+        exit 3 (this checkout may not sync) is a failure here."""
+        repo = self.make_repo("hooked")
+        for code, status, detail in ((0, fo.OK, "synced"), (3, fo.FAIL, "why not")):
+            def run(cmd, code=code):
+                return (code, "why not") if "sync_pieces.py" in str(cmd[1]) else (0, "")
+            with mock.patch.object(fo, "_run", side_effect=run) as calls:
+                checks = fo.apply(self.project(repo))
+            [check] = [c for c in checks if c.name == "session hooks"]
+            self.assertEqual((check.status, check.detail), (status, detail))
+            self.assertEqual([c.args[0][1:] for c in calls.call_args_list
+                              if "sync_pieces.py" in str(c.args[0][1])],
+                             [[str(fo.platform_source() / "tools/onboard/sync_pieces.py"),
+                               "--project", str(repo)]])
+
     def test_apply_skips_a_repo_with_no_checkout(self) -> None:
         checks = fo.apply(self.project(None, repo=None))
         self.assertEqual([c.status for c in checks], [fo.SKIP])
@@ -1617,8 +1633,10 @@ class RemoteMainShaTests(Base):
 
     @staticmethod
     def no_sync(real_run):
-        """`_run`, except `sync_rules.py`, which is not under test here."""
-        return lambda cmd: (0, "") if any("sync_rules.py" in str(c) for c in cmd) else real_run(cmd)
+        """`_run`, except the two sync commands, which are not under test here."""
+        return lambda cmd: ((0, "") if any(name in str(c) for c in cmd
+                                           for name in ("sync_rules.py", "sync_pieces.py"))
+                            else real_run(cmd))
 
     def apply(self, **kw) -> list:
         with mock.patch.object(fo, "_run", side_effect=self.no_sync(fo._run)):

@@ -12,4 +12,13 @@ fi
 python3 "$FORGE/sync_rules.py" --project . >/dev/null 2>&1
 python3 "$FORGE/sync_rules.py" --verify --project . >/dev/null 2>&1 \
   || echo "[sync_rules] platform links are incomplete or undeclared here — run: mise run hooks-install" >&2
+# harmonic-forge#2218: an updated forge brings each registered repo's hook lines
+# up to date. Exit 3 means this checkout may not sync, as in any worktree.
+if [ -f ./sync_rules.py ]; then
+  python3 "$FORGE/tools/onboard/sync_pieces.py" --all >/dev/null 2>&1
+  case $? in
+    0|3) ;;
+    *) echo "[sync_pieces] some repos did not get forge's hook lines — run: python3 $FORGE/tools/onboard/sync_pieces.py --all" >&2 ;;
+  esac
+fi
 exit 0

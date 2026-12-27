@@ -44,6 +44,9 @@ _SCRIPT = r"(?P<p>tools/hooks/[A-Za-z0-9_]+\.py|tools/gh/block_closing_keywords\
 TEMPLATES = tuple(re.compile(t) for t in (
     rf'python3 "@FORGE_ROOT@/{_SCRIPT}"',
     rf'f="@FORGE_ROOT@/{_SCRIPT}"; \[ -f "\$f" \] && python3 "\$f" \|\| true'))
+# The same two shapes as text to fill in: replace `{script}`, then render.
+PLAIN_COMMAND = 'python3 "@FORGE_ROOT@/{script}"'
+GUARDED_COMMAND = 'f="@FORGE_ROOT@/{script}"; [ -f "$f" ] && python3 "$f" || true'
 HOME_NAME_RE = re.compile(r"[A-Za-z0-9._@+-]+")
 ABSOLUTE_RE = re.compile(r"/[A-Za-z0-9._/@+-]+")
 # A command recorded before #1526 named its script under a `$HOME` child.
