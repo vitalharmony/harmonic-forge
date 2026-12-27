@@ -8,10 +8,9 @@
 Readers call `gh_read.thread(repo, number, max_age=...)`. A gate, a grant check and the
 read just before a post give no `max_age`, and never reach this module.
 
-A copy that is young enough costs nothing. An older one first gets the free check: a
-conditional REST read, when `_etag_cache` holds an answer for this lane's token. Then
-one GraphQL query asks for the state, update time, labels, milestone, count and comment
-ids of every watched thread that is due, and only those that differ are read in full.
+A copy that is young enough costs nothing. An older one is refreshed: one GraphQL query
+asks for the state, update time, labels, milestone, count and comment ids of every
+watched thread that is due, and only those that differ are read in full.
 An edited comment is seen by its own edit time, so nothing here depends on whether an
 edit moves the issue's update time.
 
@@ -130,7 +129,7 @@ def _confirm(path: Path, started: float, found: dict | None = None) -> None:
     """Take an answer to a request that started at `started`, unless the thread was written
     since. With `found`, its issue and comments are replaced too."""
     with _writing(path) as record:
-        if record.get("written_at", 0) >= started:
+        if record.get("written_at", 0) >= started and record.get("issue") is not None:
             return
         record.update(found or {}, confirmed_at=started, not_found=False)
 
@@ -232,8 +231,8 @@ def thread(repo: str, number: int, max_age: float) -> Answer:
                 why = _refresh(account, repo, int(number), path, max_age, asked)
                 record = _load(path)
     if asked - record.get("asked_at", 0) > ASKED_STEP_SECONDS and record.get("issue") is not None:
-        with _writing(path) as record:
-            record["asked_at"] = asked
+        with contextlib.suppress(OSError), _writing(path) as kept:  # the answer is already in hand
+            kept["asked_at"] = asked
     if record.get("issue") is not None:
         return Answer(record["issue"], record["comments"], max(0.0, time.time() - record.get("confirmed_at", 0)),
                       not _fresh(record, max_age, asked), why == NOT_FOUND)
@@ -265,18 +264,13 @@ def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, a
     query. Returns why the asked thread could not be read, or ""."""
     _leave(path)
     try:
-        if _saved(account, repo, number):
-            with contextlib.suppress(graphql.Refused):
-                _read_whole(account, repo, number, path, rest=True)
-                if _load(path).get("issue") is not None:  # else written here meanwhile, as below
-                    return ""
         if _load(path).get("issue") is not None:
             with contextlib.suppress(Exception):  # the thread itself is still read below
                 _ask_what_changed(account, _due(path, max_age, asked))
             if _fresh(_load(path), max_age, asked):
                 return ""
         _read_whole(account, repo, number, path)
-        if _load(path).get("issue") is None:  # written here while the first answer was on its way
+        if not _fresh(_load(path), max_age, asked):  # written here while the answer was on its way
             _read_whole(account, repo, number, path)
         return ""
     except graphql.NotFound:
@@ -284,13 +278,6 @@ def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, a
         return NOT_FOUND
     except Exception as exc:  # noqa: BLE001 -- no answer: the caller marks the old one stale
         return f"{type(exc).__name__}: {exc}"
-
-
-def _saved(account: str, repo: str, number: int) -> bool:
-    """Whether REST's answers for this thread are saved for this lane's token."""
-    first = f"repos/{repo}/issues/{number}"
-    return (_etag_cache.saved(account, first)
-            and _etag_cache.saved(account, f"{first}/comments?per_page={graphql.PAGE_SIZE}&page=1"))
 
 
 def _read_whole(account: str, repo: str, number: int, path: Path, rest: bool = False) -> None:
@@ -302,7 +289,7 @@ def _read_whole(account: str, repo: str, number: int, path: Path, rest: bool = F
         comments = gh_read._rest_comments(account, repo, number)
     else:
         issue, comments = gh_read.issue(repo, number), gh_read.comments(repo, number)
-    _confirm(path, started, {"issue": issue, "comments": comments})
+    _confirm(path, started, {"issue": {**issue, "comments": len(comments)}, "comments": comments})
 
 
 def _due(path: Path, max_age: float, asked: float) -> list[tuple[str, int, Path]]:

@@ -494,8 +494,7 @@ def _post_comment(repo: str, issue: str, body: str) -> subprocess.CompletedProce
                        "-X", "POST", "-f", f"body={body}"], check=False)
     except OSError as exc:
         return subprocess.CompletedProcess([], 1, "", f"could not start gh: {exc}")
-    if result.returncode == 0:
-        gh_copy.posted(repo, int(issue), result.stdout or "")
+    gh_copy.posted(repo, int(issue), result.stdout or "")  # after a failure too: it may have landed
     return result
 
 

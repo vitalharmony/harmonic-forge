@@ -281,7 +281,7 @@ def post_and_confirm(repo: str, issue: int, body: str, runner=subprocess.run) ->
     finally:
         Path(body_file).unlink(missing_ok=True)
     said = posted.stdout or ""
-    url = gh_copy.posted(repo, issue, said) if posted.returncode == 0 else said.strip()
+    url = gh_copy.posted(repo, issue, said)  # after a failure too: it may have landed
     if posted.returncode != 0 or "#issuecomment-" not in url:
         raise SystemExit(f"imc-waiver: posting the waiver comment failed: "
                          f"{(posted.stderr or '').strip() or url or 'no URL returned'}")

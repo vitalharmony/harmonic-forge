@@ -3547,9 +3547,9 @@ def comment_body(repo: str, issue: int, body: str) -> tuple[str, int]:
                      "-F", f"body=@{filename}", "--jq", gh_copy.COMMENT_JQ)
     finally:
         Path(filename).unlink(missing_ok=True)
+    url = gh_copy.posted(repo, issue, posted.stdout)  # after a failure too: it may have landed
     if posted.returncode:
         fail("GitHub comment failed: " + posted.stderr.strip())
-    url = gh_copy.posted(repo, issue, posted.stdout)
     comment_id = validate_comment_target(url, repo, issue)
     fetched = run("gh", "api", f"repos/{repo}/issues/comments/{comment_id}", "--jq", ".body")
     if fetched.returncode or fetched.stdout.rstrip("\n") != body.rstrip("\n"):

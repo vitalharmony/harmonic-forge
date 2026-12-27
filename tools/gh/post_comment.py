@@ -62,11 +62,11 @@ def post_comment(repo: str, issue: int, body_file: Path, source_content: str) ->
         capture_output=True,
         text=True,
     )
+    comment_url = gh_copy.posted(repo, issue, result.stdout)  # after a failure too: it may have landed
     if result.returncode != 0:
         print(f"[POST-COMMENT] gh api POST failed:\n{result.stderr}", file=sys.stderr)
         return 1
 
-    comment_url = gh_copy.posted(repo, issue, result.stdout)
     print(f"[POST-COMMENT] Posted: {comment_url}")
 
     # The URL ends with #issuecomment-<id> — fetch that exact comment back,

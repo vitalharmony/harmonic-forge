@@ -418,10 +418,10 @@ def _record_attrib(repo: str, issue: int, kind: str, lane: str, comment_url=None
 def post(repo: str, issue: int, body: str) -> dict:
     result = _gh_api("--method", "POST", f"repos/{repo}/issues/{issue}/comments",
                       "-f", f"body={body}")
+    gh_copy.posted(repo, issue, result.stdout)  # after a failure too: it may have landed
     if result.returncode != 0:
         raise SystemExit(f"post failed: {result.stderr}")
     posted = json.loads(result.stdout)
-    gh_copy.posted(repo, issue, result.stdout)
     comment_id = posted["id"]
     refetch = _gh_api(f"repos/{repo}/issues/comments/{comment_id}")
     if refetch.returncode != 0:

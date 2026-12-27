@@ -29,7 +29,6 @@ import gh_read_graphql as G  # noqa: E402
 ME, REPO = "vitalharmony", "vitalharmony/harmonic-forge"
 T0 = "2026-12-01T00:00:00Z"
 FIVE_MINUTES = 300
-REAL_SAVED, REAL_GET = _etag_cache.saved, _etag_cache.conditional_get
 
 
 class Case(unittest.TestCase):
@@ -41,7 +40,6 @@ class Case(unittest.TestCase):
         for patcher in (mock.patch.dict(os.environ, {"HOME": tmp.name}),
                         mock.patch.object(_etag_cache, "conditional_get", self.rest),
                         mock.patch.object(_etag_cache, "gh_as_raw", self.query),
-                        mock.patch.object(_etag_cache, "saved", self.saved),
                         mock.patch.object(R, "order", return_value=("core", "graphql")),
                         mock.patch.object(R, "_account", return_value=ME)):
             patcher.start()
@@ -77,9 +75,6 @@ class Case(unittest.TestCase):
         found = self.log.read_text().split("\n")[:-1] if self.log.exists() else []
         self.log.unlink(missing_ok=True)
         return found
-
-    def saved(self, account, path):
-        return path in self.free
 
     def rest(self, account, path, counter=None):
         match = re.fullmatch(rf"repos/{re.escape(REPO)}/issues/(\d+)(/comments\?per_page=100&page=(\d+))?", path, re.I)
@@ -257,6 +252,20 @@ class ReadTests(Case):
         self.get(5)
         self.assertEqual(self.reads(), [])
 
+    def test_the_query_asks_every_compared_field_of_each_thread_in_its_own_repo(self):
+        fields = ("number closed updatedAt labels(first: 100) { nodes { name } } "
+                  "milestone { number title state dueOn } "
+                  "comments(last: 100) { totalCount nodes { databaseId updatedAt } }")
+        either = (f"t5: issueOrPullRequest(number: 5) {{ ... on Issue {{  {fields} }} "
+                  f"... on PullRequest {{ {fields} }} }}")
+        answer = _etag_cache.RawResponse(200, "", '{"data": {"r0": {"t5": {"a": 1}}, "r1": {"t5": {"b": 2}}}}', "", 0)
+        with mock.patch.object(_etag_cache, "gh_as_raw", return_value=answer) as sent:
+            found = C._query(ME, [("o/one", 5), ("o/two", 5)])
+        self.assertEqual(sent.call_args.args[1][3], (
+            f'query=query {{ r0: repository(owner: "o", name: "one") {{ {either} }} '
+            f'r1: repository(owner: "o", name: "two") {{ {either} }} }}'))
+        self.assertEqual(found, {("o/one", 5): {"a": 1}, ("o/two", 5): {"b": 2}})
+
     def test_a_refresh_asks_for_at_most_a_hundred_at_a_time(self):
         self.hold(*range(1, 103))
         self.get(102)
@@ -328,59 +337,42 @@ class ReadTests(Case):
         found = self.get(5)
         self.assertEqual((found.stale, found.issue["body"]), (True, "b"))
 
+    def test_an_answer_in_hand_is_given_when_the_disk_is_full(self):
+        self.add(5)
+        self.get(5)
+        record = json.loads(self.path(5).read_text())
+        record["asked_at"] -= C.ASKED_STEP_SECONDS + 1
+        self.path(5).write_text(json.dumps(record))
+        with mock.patch.object(C.tempfile, "mkstemp", side_effect=OSError("disk full")):
+            found = self.get(5)
+        self.assertEqual((found.issue["body"], found.stale), ("b", False))
+
+    def test_a_comment_deleted_between_the_two_reads_leaves_a_true_count(self):
+        self.add(5, comments=2)
+
+        def delete():
+            self.during = lambda: None
+            self.issues[5]["comments"].pop()
+        self.during = delete
+        found = self.get(5)
+        self.assertEqual((found.issue["comments"], len(found.comments)), (1, 1))
+
     def test_a_damaged_copy_is_read_again(self):
         self.hold(5)
         self.path(5).write_text("{")
         self.assertEqual(self.get(5).issue, self.issues[5]["issue"])
 
 
-class FreeCheckTests(Case):
-    def test_the_free_check_comes_before_any_paid_read(self):
+class SavedAnswerTests(Case):
+    def test_a_read_after_a_failed_query_is_free_when_its_answers_are_saved(self):
         self.add(5)
         self.free = {f"repos/{REPO}/issues/5", f"repos/{REPO}/issues/5/comments?per_page=100&page=1"}
         self.get(5)
         self.age(5)
         self.reads()
-        found = self.get(5)
-        self.assertEqual(self.reads(), ["free 5", "free 5/comments"])
-        self.assertFalse(found.stale)
-
-    def test_a_failed_free_check_goes_on_to_the_query(self):
-        self.hold(5)
-        self.free = {f"repos/{REPO}/issues/5", f"repos/{REPO}/issues/5/comments?per_page=100&page=1"}
-        self.rest_down = True
+        self.query_answer = _etag_cache.RawResponse(502, "", "", "down", 1)
         self.assertFalse(self.get(5).stale)
-        self.assertEqual(self.reads(), ["rest 5", "query 5"])
-
-
-    def test_a_first_free_read_overtaken_by_a_write_is_read_again(self):
-        self.add(5)
-        self.free = {f"repos/{REPO}/issues/5", f"repos/{REPO}/issues/5/comments?per_page=100&page=1"}
-
-        def close():
-            self.during = lambda: None
-            C.mark_stale(REPO, 5)
-            self.issues[5]["issue"]["state"] = "closed"
-        self.during = close
-        self.assertEqual(self.get(5).issue["state"], "closed")
-
-    def test_the_answers_that_a_real_read_saves_are_found(self):
-        """`saved` and `conditional_get` are the real ones here; only `gh` is stood in for."""
-        self.add(5)
-
-        def gh(_account, argv, **_kwargs):
-            body = self.issues[5]["comments"] if "/comments" in argv[-1] else self.issues[5]["issue"]
-            return _etag_cache.RawResponse(200, 'HTTP/2.0 200\nETag: "x"', json.dumps(body), "", 0)
-        with mock.patch.object(_etag_cache, "saved", REAL_SAVED), \
-                mock.patch.object(_etag_cache, "conditional_get", REAL_GET), \
-                mock.patch.object(_etag_cache, "gh_as_raw", gh), mock.patch.dict(os.environ, {"LANE": "1"}):
-            self.assertFalse(C._saved(ME, REPO, 5))
-            R._rest_issue(ME, REPO, 5)
-            self.assertFalse(C._saved(ME, REPO, 5))  # its comments are not saved yet
-            R._rest_comments(ME, REPO, 5)
-            self.assertTrue(C._saved(ME, REPO, 5))
-            os.environ["LANE"] = "2"
-            self.assertFalse(C._saved(ME, REPO, 5))  # another lane's token
+        self.assertEqual(self.reads(), ["query 5", "free 5", "free 5/comments"])
 
 
 class FailureTests(Case):
@@ -513,6 +505,25 @@ class WriteTests(Case):
         self.assertEqual(self.reads(), ["query 5", *["rest 5", "rest 5/comments"] * 2])  # read again
         self.assertEqual((found.comments[-1], found.stale), (new, False))
 
+    def test_a_first_read_overtaken_by_a_write_is_read_again_once(self):
+        for writes in (1, 2):
+            with self.subTest(writes=writes):
+                self.add(5)
+                self.path(5).unlink(missing_ok=True)
+                self.reads()
+
+                def post(writes=writes):
+                    seen = self.log.read_text().count("rest 5/comments")
+                    if self.log.read_text().endswith("rest 5/comments\n") and seen <= writes:
+                        new = self.comment(5, 5900 + seen)
+                        self.issues[5]["comments"].append(new)
+                        C.posted(REPO, 5, json.dumps(new))
+                self.during = post
+                self.assertEqual(self.get(5).stale, writes == 2)  # twice: what it read, marked stale
+                self.during = lambda: None
+                found = self.get(5)
+                self.assertEqual((found.stale, found.comments), (False, self.issues[5]["comments"]))
+
     def test_a_filed_issue_is_in_the_copy(self):
         raw = {**self.issues.get(8, {}), "number": 8, "title": "t", "state": "open", "state_reason": None,
                "body": None, "user": {"login": "me"}, "labels": [{"name": "b", "id": 1}, {"name": "a"}],
@@ -573,15 +584,45 @@ class WiredTests(Case):
         self.reads()
         self.new = self.comment(5, 5999, "posted", "2026-12-02T00:00:00Z")
 
-    def gh(self, *_args, **_kwargs):
-        """The POST answers with the comment, the read-back with its body."""
+    def gh(self, *args, **_kwargs):
+        """The POST answers with what its `--jq` keeps of the comment, the read-back with its body."""
         self.calls = getattr(self, "calls", 0) + 1
-        said = json.dumps(self.new) if self.calls == 1 else self.back
-        return subprocess.CompletedProcess([], 0, said, "")
+        if self.lost:
+            return subprocess.CompletedProcess([], 1, "", "HTTP 502")
+        argv = args[0] if isinstance(args[0], list) else list(args)
+        kept = argv[argv.index("--jq") + 1] if "--jq" in argv else C.COMMENT_JQ
+        said = json.dumps(self.new) if kept == C.COMMENT_JQ else self.new["html_url"]
+        return subprocess.CompletedProcess([], 0, said if self.calls == 1 else self.back, "")
+
+    lost = False
 
     def in_the_copy(self):
         self.assertEqual(self.get(5).comments[-1], self.new)
         self.assertEqual(self.reads(), [])
+
+    def test_a_post_whose_answer_is_lost_marks_the_thread_stale(self):
+        import gh_issue
+        import imc_waiver
+        import l1_post
+        import l2_post
+        import post_comment
+        self.lost = True
+        for name, post in {
+                "post_comment": lambda: post_comment.post_comment(REPO, 5, Path("x"), "posted"),
+                "l1_post": lambda: l1_post.comment_body(REPO, 5, "posted"),
+                "l2_post": lambda: l2_post.post(REPO, 5, "posted"),
+                "imc_waiver": lambda: imc_waiver.post_and_confirm(REPO, 5, "posted", self.gh),
+                "gh_issue": lambda: gh_issue._post_comment(REPO, "5", "posted")}.items():
+            with self.subTest(tool=name):
+                self.get(5)
+                self.reads()
+                with mock.patch.object(post_comment.subprocess, "run", self.gh), \
+                        mock.patch.object(l1_post, "run", self.gh), mock.patch.object(l2_post, "_gh_api", self.gh), \
+                        mock.patch.object(gh_issue, "_run", self.gh), \
+                        contextlib.suppress(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    post()
+                self.get(5)
+                self.assertEqual(self.reads(), ["query 5"])
 
     def test_post_comment(self):
         import post_comment
@@ -659,8 +700,8 @@ class WiredTests(Case):
             return len(argv) > 2 and argv[1] not in ("view", "list", "status", "checks", "diff")
         if not any(re.search(r"^/?repos/[^/]+/[^/]+/(issues|pulls)\b", part) for part in argv):
             return False
-        method = [argv[n + 1] for n, part in enumerate(argv[:-1]) if part in ("-X", "--method")]
-        return method[-1] != "GET" if method else any(part in ("-f", "-F", "--input") for part in argv)
+        method = re.findall(r"^(?:-X=?|--method[=\n])\n?(\w+)$", "\n".join(argv), re.M)
+        return method[-1] != "GET" if method else any(re.match(r"-[fF]|--(raw-)?field|--input", p) for p in argv)
 
     def test_what_counts_as_a_write(self):
         for argv, expected in (
@@ -669,6 +710,12 @@ class WiredTests(Case):
                 (["api", "repos/o/r/issues/5/comments", "-f", "body=x"], True),
                 (["api", "-X", "PATCH", "repos/o/r/issues/5"], True), (["api", "repos/o/r/issues/5"], False),
                 (["api", "-X", "GET", "repos/o/r/issues", "-f", "state=open"], False),
+                (["api", "repos/o/r/issues/5/comments", "--field", "body=x"], True),
+                (["api", "repos/o/r/issues/5/comments", "--raw-field=body=x"], True),
+                (["api", "repos/o/r/issues/5/comments", "-fbody=x"], True),
+                (["api", "--method=PATCH", "repos/o/r/issues/5"], True),
+                (["api", "-XPATCH", "repos/o/r/issues/5"], True),
+                (["api", "--method=GET", "repos/o/r/issues", "-f", "state=open"], False),
                 (["api", "-X", "PATCH", "repos/o/r/milestones/5"], False)):
             with self.subTest(argv=argv):
                 self.assertEqual(self.writes_a_thread(argv), expected)
@@ -725,11 +772,14 @@ class LiveTests(Case):
 
     def test_no_gate_reads_the_copy(self):
         root = HERE.parents[1]
-        for path in sorted((root / "tools").rglob("*.py")):
-            name = str(path.relative_to(root))
-            if path.name.startswith("test_") or name in self.MAY_USE_THE_COPY:
+        listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True,
+                                text=True)
+        for name in listed.stdout.split("\0")[:-1]:  # every tracked file but prose, the effects table and tests
+            path = root / name
+            if (path.suffix == ".md" or name == "tools/registry/effects.toml" or path.name.startswith("test_")
+                    or name in self.MAY_USE_THE_COPY or not path.is_file()):
                 continue
-            text = path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8", errors="replace")
             with self.subTest(file=name):
                 if re.search(r"\bgh_read\b", text):
                     self.assertNotRegex(text, r"\bmax_age\b|--max-age")  # it can only be given by name
