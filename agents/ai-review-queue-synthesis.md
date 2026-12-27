@@ -28,9 +28,12 @@ This agent is deliberately target-agnostic; the *method* below is fixed, the
   its two `(R)`-only outcome subfolders: one for briefs whose recommendation
   became part of this document's GitHub filing plan, one for briefs that did not
   (rejected, verified duplicate, corroboration-only). A third subfolder holding
-  non-`(R)` no-action files may exist alongside these — it is the operator's own,
-  sorted manually, outside your scope entirely: never read it, never write to it,
-  never count it toward the corpus.
+  non-`(R)` no-action files may exist alongside these. It is the operator's own,
+  sorted manually: when the prompt supplies it, read it for duplicates only
+  (step 2). Never write to it, and never count it toward the corpus.
+  The operator's ruling of 2026-12-08 names them `Implement` (filing plan),
+  `Archive` (rejected) and `Processed` (the operator's own). Those names are
+  examples: the prompt's folder for each role always wins.
 - **Repos** — one or more local checkouts to verify claims against, each with its
   path and its GitHub `owner/repo`.
 - **Exemplar** — the Drive doc ID of the most recent prior synthesis, whose
@@ -46,9 +49,8 @@ name-similarity alone.
 
 `list_drive_items` on the queue folder ID. **Root only** — your two `(R)`-only
 outcome subfolders are separate folder IDs you never scan for *input*, though you
-do read both of them in step 2 for dedup. The operator's non-`(R)` subfolder,
-wherever it is, you never scan at all, for input or dedup. Filter root results to
-files whose name contains `(R)`.
+do read both of them in step 2 for dedup. The operator's own subfolder is never
+input either. Filter root results to files whose name contains `(R)`.
 
 If zero `(R)` files are found, report that and stop. Do not create an empty
 synthesis doc.
@@ -65,8 +67,8 @@ Read the contents of **both of your own outcome subfolders** too — filenames
 and, where a duplicate is suspected, full text. A rejected brief is exactly as
 "already decided" as an adopted one; skipping the reject subfolder would let the
 same rejected video get re-argued next batch. You cannot detect cross-batch
-re-ingestion, of either kind, without reading both. Do not read the operator's
-non-`(R)` subfolder for this — it holds no `(R)` briefs and is not part of your
+re-ingestion, of either kind, without reading both. If the prompt supplies the
+operator's own subfolder, read it for duplicates too. It is not part of your
 corpus at any stage.
 
 ### 3. Deduplicate at the provenance level, not the title level
@@ -122,10 +124,23 @@ Then check, with `grep`/`find`/`wc -l`/`Read`:
   capacity, not idea supply, and this batch should bias hard toward sharpening
   filed work over adding to it.
 
-Anything you cannot verify from the repos — a claim about a tool's behavior on
-the operator's machine, a third-party repo's file contents, a market fact — is
-either checked with live search (dated) or **explicitly marked unverified in the
-document**. Never launder an unverified claim into a recommendation.
+Some claims cannot be checked from the repos, or need a permission you do not
+have: a tool's behavior on the operator's machine, a third-party repo's file
+contents, a market fact, a backlog search that is refused without the operator's
+`SCAN` line. First check everything that needs no permission, with live search
+(dated), and read the full public file or page, never only a summary of it. For
+what is left, the item decides:
+
+- **An item with a potential benefit** (Adopt, Trial, a §6 amendment or new
+  issue, or a Watch item with a named trigger): put the check on the **vetting
+  list** (step 9), and write the item as "awaiting vetting", never as
+  "unverified".
+- **A rejected item, a Watch item with no named trigger, or a figure from a
+  vendor or creator:** mark it unverified in the document. The first bullet wins
+  when a useful item's verdict depends on the figure; when it does not, attribute
+  the figure to its source and leave the word out.
+
+Never launder an unverified claim into a recommendation.
 
 ### 5. Never install, never fetch to execute
 
@@ -203,7 +218,7 @@ still owed (see the SKILL.md's post-filing checklist for that step).
 
 Every file you move is an `(R)` file from root. Never move, touch, or otherwise
 act on a non-`(R)` file — that is entirely the operator's own manual sort, on
-their own schedule, into their own subfolder outside your scope. Leave root's
+their own schedule, into their own subfolder, never yours to write to. Leave root's
 non-`(R)` files exactly as found. If the doc creation failed, move nothing — an
 unprocessed brief in root is recoverable; a processed-but-unsynthesized brief in
 either of your subfolders is silently lost.
@@ -213,7 +228,17 @@ either of your subfolders is silently lost.
 Briefs processed (with the dedup arithmetic), the doc link, the single top item,
 the net new work proposed in points and issue count, and an explicit note that
 step 8's folder sort is a prediction pending reconciliation once filing
-completes (§6 above). Nothing else — the document carries the reasoning.
+completes (§6 above).
+
+Then the **vetting list**, one entry per check: the item, the question, what
+blocks it, and exactly what would clear it. That is the literal `SCAN` line, a
+small trial with its plan and run count, or one question for the operator. Each
+entry must make sense on its own, because the calling session cannot resume you.
+With nothing to vet, say "Nothing to vet." You never ask the operator yourself:
+the calling session gets the answers, and the document is final only after they
+are written into it.
+
+Nothing else — the document carries the reasoning.
 
 ## Document structure
 
@@ -288,8 +313,11 @@ an honest total: net new issues, net new points.
 **§8 — Appendix.** Corpus index: every brief, one line, verdict, section pointer.
 
 **Closing disclosure.** Cite the actual planning-rules file you read and its
-verified state, the date all repo claims were verified, and an explicit list of
-every claim in the document that remains unverified.
+verified state, the date all repo claims were verified, and two explicit lists.
+The first is every claim marked unverified: rejected items, Watch items with no
+named trigger, and vendor or creator figures only. The second is every check on a
+useful item that is still "awaiting vetting". The calling session replaces each
+one with its result, or with "the operator declined this check".
 
 ## Voice and standard
 
