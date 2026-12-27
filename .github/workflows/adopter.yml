@@ -1,0 +1,75 @@
+# harmonic-forge#1534: install forge from the README alone, on each platform it names.
+#
+# It runs only when something an adopter installs changes, and every release changes
+# `release-notes/`. It is not a required check, but the merge gate judges every check it
+# sees, so a red job here stops the merge. The same test runs on the host in `ci-check`.
+name: Adopter install
+
+on:
+  pull_request:
+    paths: &install
+      - README.md
+      - sync_rules.py
+      - projects.toml
+      - rules/**
+      - agents/**
+      - skills/verification-gate/**
+      - schemas/**
+      - release-notes/**
+      - tools/onboard/**
+      - tools/lane/**
+      - tools/settings/**
+      - tools/hooks/**
+      - tools/gh/**
+      # The hooks import these four.
+      - tools/precheck/**
+      - tools/registry/**
+      - tools/routing/**
+      - tools/telemetry/**
+      - .github/workflows/adopter.yml
+  push:
+    branches: [main]
+    paths: *install
+
+permissions:
+  contents: read
+
+jobs:
+  plain:
+    name: adopter (Ubuntu 24.04)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo podman build -t adopter --target plain -f tools/onboard/adopter.Containerfile tools/onboard
+      - run: >-
+          sudo podman run --rm -v "$PWD:/src:ro" adopter
+          python3 -B /src/tools/onboard/adopter_test.py --inhibitor missing
+
+  systemd:
+    name: adopter (Ubuntu 24.04, systemd)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo podman build -t adopter --target systemd -f tools/onboard/adopter.Containerfile tools/onboard
+      - run: sudo podman run -d --name adopter --systemd=always -v "$PWD:/src:ro" adopter
+      # "degraded" is fine: a container has units that cannot start.
+      - run: sudo podman exec adopter timeout 60 systemctl is-system-running --wait || true
+      - run: sudo podman exec adopter python3 -B /src/tools/onboard/adopter_test.py --inhibitor works
+
+  macos:
+    name: adopter (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: brew install bash coreutils
+      - run: command -v bash timeout python3 git gh
+      - run: python3 -B tools/onboard/adopter_test.py --inhibitor works

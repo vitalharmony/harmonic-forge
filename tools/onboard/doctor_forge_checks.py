@@ -29,7 +29,7 @@ from manifest_protocol import ManifestError  # noqa: E402
 from manifest_validate import parse_version  # noqa: E402
 
 Rows = Iterator[tuple[str, str, str]]
-MIN_BASH = (4, 3)
+MIN_BASH = (4, 4)
 q = shlex.quote
 
 

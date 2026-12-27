@@ -101,13 +101,14 @@ _lane_cleanup() {
 # once before the launch, setting the array `lane_inhibit` (the prefix
 # `lane_run_with_cleanup` runs the CLI under). `systemd-inhibit` only when a
 # no-op probe through it succeeds -- present is not working (WSL with systemd
-# off) -- with the launch's own `--what` and `--no-ask-password`, so a polkit
-# prompt cannot stall it; else `caffeinate -i` (macOS); else no prefix and one
-# warning. `HF_INHIBIT_PROBE` tells baseline_capture's stub not to record it.
+# off) -- with the launch's own `--what`, and under `setsid` so that it has no
+# terminal: systemd 257 and later ask for a password there, and older ones do
+# not know the flag that stops it (harmonic-forge#1534); else `caffeinate -i`
+# (macOS); else no prefix and one warning. `HF_INHIBIT_PROBE` tells baseline_capture's stub not to record it.
 lane_inhibitor() {
   local who="$1" why="$2"
   if command -v systemd-inhibit >/dev/null 2>&1 \
-     && HF_INHIBIT_PROBE=1 timeout 5 systemd-inhibit --no-ask-password --what=sleep:idle \
+     && HF_INHIBIT_PROBE=1 setsid -w timeout 5 systemd-inhibit --what=sleep:idle \
           --mode=block true >/dev/null 2>&1; then
     lane_inhibit=(systemd-inhibit --what=sleep:idle --who="$who" --why="$why" --mode=block)
   elif command -v caffeinate >/dev/null 2>&1; then

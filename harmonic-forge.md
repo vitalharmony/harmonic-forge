@@ -244,8 +244,8 @@ python3 ~/harmonic-forge/sync_rules.py --pull
 python3 ~/harmonic-forge/sync_rules.py --project .
 ```
 
-**Platform:** macOS and Linux. Symlinks work natively on both. Windows is
-not currently supported — use WSL if needed.
+**Platform:** Linux, macOS and WSL2. The README's Quickstart lists what macOS
+and WSL2 need. Windows without WSL2 is not supported.
 
 **Branch protection (required, not automated by the bootstrapper):** this
 repo has a `.githooks/pre-commit` hook (added via harmonic-forge#52) that

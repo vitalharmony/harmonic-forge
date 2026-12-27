@@ -2,6 +2,7 @@
 """The Quickstart an adopter can follow, and the page it leads to (harmonic-forge#2143)."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -11,8 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "onboard"))
+import adopter_test  # noqa: E402
 import app_install  # noqa: E402
 
+README = ROOT / "README.md"
 PAGE = ROOT / "docs" / "first-ticket.md"
 NAMES = "[ -f .claude/platform-skills.toml ] || echo 'skills = [\"verification-gate\"]' > .claude/platform-skills.toml"
 SETTINGS = ("mkdir -p ~/.config/harmonic-forge",
@@ -23,11 +26,7 @@ LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 
 def quickstart() -> str:
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    section = re.search(r"^## Quickstart\n(.*?)^\*\*Onboarding a repo for Lane 3", text, re.M | re.S)
-    if section is None:
-        raise AssertionError("README has no Quickstart section")
-    return section.group(1)
+    return adopter_test.quickstart(README.read_text(encoding="utf-8"))
 
 
 def anchors(path: Path) -> set[str]:
@@ -39,16 +38,26 @@ def anchors(path: Path) -> set[str]:
 
 class Quickstart(unittest.TestCase):
     def test_the_steps_declare_link_and_verify(self) -> None:
-        steps = re.search(r"^```bash\n(.*?)^```", quickstart(), re.M | re.S).group(1)
+        steps = adopter_test.steps(README.read_text(encoding="utf-8"))
         commands = [line for line in steps.splitlines() if line and not line.startswith("#")]
         sync = "python3 ~/harmonic-forge/sync_rules.py"
         self.assertEqual(commands, [
             CLONE, "cd /path/to/your-project", f"{sync} --project .", *SETTINGS,
+            'export PATH="$HOME/.local/bin:$PATH"',
             "python3 ~/harmonic-forge/tools/onboard/app_install.py --prefix PREFIX",
             "python3 ~/harmonic-forge/tools/onboard/doctor.py",
             NAMES,
             f"{sync} --project .", f"{sync} --project . --verify",
             f"{sync} --pull", f"{sync} --project ."])
+
+    def test_a_comment_cannot_swallow_the_commands_after_it(self) -> None:
+        """Pasted into an interactive zsh, the macOS default, a comment line is read as a command."""
+        steps = adopter_test.steps(README.read_text(encoding="utf-8"))
+        comments = [line for line in steps.splitlines() if line.startswith("#")]
+        self.assertGreater(len(comments), 5)
+        for line in comments:
+            with self.subTest(line):
+                self.assertNotRegex(line, r"['\"`\\$<>|&{}]")
 
     def test_no_flag_that_a_clone_loses_and_no_operators_folder(self) -> None:
         text = quickstart()
@@ -67,28 +76,37 @@ class Quickstart(unittest.TestCase):
             if not path.name.startswith("test_"):
                 minimums.update(re.findall(r"^MIN_(\w+) = \((\d+, \d+)\)", path.read_text(encoding="utf-8"), re.M))
         self.assertEqual(set(minimums), {"PYTHON", "BASH", "GIT"})
-        for name, row in (("PYTHON", "`python3`, first on `PATH`"), ("GIT", "`git`")):
+        for name, row in (("PYTHON", "`python3`, first on `PATH`"), ("GIT", "`git`"),
+                          ("BASH", "`bash`, first on `PATH`")):
             self.assertIn(f"| {row} | {minimums[name].replace(', ', '.')} or later |", text)
-        # The launchers' `mapfile -d` needs bash 4.4; harmonic-forge#1534 corrects MIN_BASH.
+        # The launchers' `mapfile -d` is what needs bash 4.4.
+        self.assertEqual(minimums["BASH"], "4, 4")
         self.assertIn("mapfile -d", (ROOT / "tools/lane/_lane_forge_root.sh").read_text(encoding="utf-8"))
-        self.assertIn("| `bash`, first on `PATH` | 4.4 or later |", text)
         self.assertIn(f"Claude Code {floors['claude']} or later, Codex {floors['codex']} or later", text)
+
+    def test_every_page_names_the_platforms_the_test_covers(self) -> None:
+        for page in (README, ROOT / "harmonic-forge.md"):
+            with self.subTest(page.name):
+                text = page.read_text(encoding="utf-8")
+                self.assertIn("Linux, macOS and WSL2.", text)
+                self.assertNotIn("macOS and Linux", text)
+        self.assertIn("brew install bash coreutils", quickstart())
 
     def test_every_tool_has_a_row(self) -> None:
         rows = re.findall(r"^\| (.+?) \| .+? \| .+? \|$", quickstart(), re.M)[1:]
         self.assertEqual([re.sub(r"[`\[\]]|\(http\S+\)|,.*| \(.*", "", row).split(":")[0] for row in rows],
                          ["git", "python3", "mise", "bash", "GNU coreutils", "GitHub CLI", "An agent CLI"])
 
-    def test_an_existing_list_of_skills_is_kept(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / ".claude" / "platform-skills.toml"
-            target.parent.mkdir()
-            for before, after in ((None, 'skills = ["verification-gate"]\n'), ("skills = []\n", "skills = []\n")):
-                target.unlink(missing_ok=True)
-                if before:
-                    target.write_text(before, encoding="utf-8")
-                subprocess.run(["bash", "-ec", NAMES], cwd=tmp, check=True)
-                self.assertEqual(target.read_text(encoding="utf-8"), after)
+    def test_a_file_that_is_already_there_is_kept(self) -> None:
+        for line in (NAMES, SETTINGS[1]):
+            with self.subTest(line), tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / line.split()[2].removeprefix("~/")
+                target.parent.mkdir(parents=True)
+                for before in (None, "kept = 1\n"):
+                    if before:
+                        target.write_text(before, encoding="utf-8")
+                    subprocess.run(["bash", "-ec", line], cwd=tmp, env={**os.environ, "HOME": tmp}, check=True)
+                    self.assertEqual(target.read_text(encoding="utf-8"), before or line.split("'")[1] + "\n")
 
     def test_only_the_list_and_the_installers_files_are_committed(self) -> None:
         text = " ".join(quickstart().split())
