@@ -261,6 +261,17 @@ run = """
 python3 -B tools/onboard/doctor.py --repo "${usage_repo:-$MISE_ORIGINAL_CWD}" ${usage_json:+--json}
 """
 
+[tasks.upgrade]
+description = "Move this forge checkout from one release tag to another, relink the lane launchers and run doctor (tools/onboard/upgrade.py, harmonic-forge#1536). Refuses a branch, an untagged commit or tracked changes. Exit 1 on a git, installer or doctor failure, 2 on a refusal."
+usage = '''
+arg "[tag]" help="The release to go to, vX.Y.Z (default: the newest one on origin)."
+flag "--verify-only" help="Say what would change; write nothing."
+flag "--repo <repo>" help="Your app repo (default: the caller's cwd)."
+'''
+run = """
+python3 -B tools/onboard/upgrade.py ${usage_tag:+"$usage_tag"} ${usage_verify_only:+--verify-only} --repo "${usage_repo:-$MISE_ORIGINAL_CWD}"
+"""
+
 [tasks.manifest-test]
 description = "Unit tests for projects.toml's single accessor and forge-onboard consumers (harmonic-forge#705)."
 run = "python3 -m unittest tools.onboard.test_manifest tools.onboard.test_forge_onboard -v"

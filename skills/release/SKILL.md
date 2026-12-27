@@ -18,8 +18,8 @@ another repo's profile. If it exits 0, read the whole file and follow it.
 **To subscribe a repo:** list `release` in its `.claude/platform-skills.toml`, and
 add `.claude/release.config.json`, checked against
 `schema/release.config.schema.json`. A step only that repo needs is a file its
-profile's `steps` names, at one of five points: `before-gate`, `before-push`,
-`after-tag`, `after-milestone-close`, `at-end`. A profile can add steps and
+profile's `steps` names, at one of six points: `before-gate`, `before-push`,
+`before-tag`, `after-tag`, `after-milestone-close`, `at-end`. A profile can add steps and
 cannot remove or replace a shared one.
 
 <!-- release-template -->
@@ -186,7 +186,7 @@ typing the line again renews it.
    `timeout 2400 gh pr checks <pr> --repo {{repo}} --watch --interval 30`
    (a bare polling loop is refused). Then read the PR's runs on its full
    40-character head SHA (the endpoint does not match an abbreviated one),
-   `gh api "repos/{{repo}}/actions/runs?head_sha=<sha>" --jq '.workflow_runs[] | {name,status,conclusion}'`.
+   `gh api "repos/{{repo}}/actions/runs?head_sha=<sha>" --jq '.workflow_runs[] | {id,name,status,conclusion}'`.
    Require at least one run, and every run `status` `completed` with
    `conclusion` `success`. An empty run list counts as pending: a commit with
    no check runs is not a pass (`~/harmonic-forge/rules/testing-gate.md:412-413`). Never merge
@@ -206,6 +206,7 @@ typing the line again renews it.
    Then read the merge commit:
    `gh pr view <pr> -R {{repo}} --json mergeCommit --jq .mergeCommit.oid`.
    A batch-merge authorization is the operator's to mint.
+<!-- at: before-tag -->
 1. **Tag.** The merge happened on GitHub, so
    `git fetch origin` first. Then
    `git merge-base --is-ancestor <merge sha>^ <40-hex sha>`, on the head
