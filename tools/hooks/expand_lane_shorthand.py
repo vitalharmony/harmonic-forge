@@ -504,7 +504,8 @@ def _provenance_refusal(prompt: str, line_index: int) -> str | None:
 
 
 GRANT_DIRECTIVES: tuple[str, ...] = (
-    "BATCH", "FORCE", "PARK", "SCAN", "UI", "RESUME", "ALLOW LOOP", "ALLOW EDIT")
+    "BATCH", "FORCE", "PARK", "SCAN", "UI", "RESUME", "ALLOW LOOP", "ALLOW EDIT",
+    "/release")
 """Every directive whose line mints an operator grant (harmonic-forge#1960, Q8).
 `auto_ae_toggle.guard` refuses a scheduled prompt carrying any of them, and a
 completeness test fails when a `_provenance_refusal` caller's token is missing."""
@@ -1659,6 +1660,14 @@ def main() -> None:
         scan_receipt = ""
     if scan_receipt:
         batch_receipt = " ".join(p for p in (batch_receipt, scan_receipt) if p)
+    # harmonic-forge#2150: a typed `/release X.Y` approves that release's own merge.
+    try:
+        import release_grant  # noqa: PLC0415
+        release_receipt = release_grant.authorize(prompt, payload.get("cwd"), payload.get("session_id"))
+    except Exception:
+        release_receipt = ""
+    if release_receipt:
+        batch_receipt = " ".join(p for p in (batch_receipt, release_receipt) if p)
     # harmonic-forge#1188 AC8: attribution and attention ride on this hook and
     # never fail it; each sits in its own try.
     try:

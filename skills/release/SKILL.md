@@ -64,6 +64,8 @@ record says that the release started again, only the steps it lists since then a
 finished: a {{workspace}} or a PR that is there proves nothing.
 A check or CI result counts only for the head SHA it ran on. Ask again only for a
 `SCAN` or `BATCH` line that has lapsed, or for a `SCAN` line typed in another session.
+Where the hook recorded a merge approval for `/release {{version}}`, it lasts twelve hours:
+typing the line again renews it.
 
 ## Steps
 
@@ -98,10 +100,11 @@ A check or CI result counts only for the head SHA it ran on. Ask again only for 
    Then ask the operator for everything at once, in one message, each line in its
    own block because each counts only as the first line of its own message:
    - `SCAN {{prefix}} milestone=<n>:closed: <reason>`{{variant:each_scan_line}}
-   - `BATCH {{prefix}}<r>`, filled in with the checked issue
+   - `BATCH {{prefix}}<r>`, filled in with the checked issue, unless the hook's line for
+     this `/release` says that it recorded the merge approval
    - any line that an added step below says to ask for here
 
-   The merge gate does not read chat: without the `BATCH` line the merge waits on
+   The merge gate does not read chat: without that approval or the `BATCH` line the merge waits on
    a prompt. If the operator names another issue, check it the same way before
    showing its `BATCH` line. A `SCAN` line lasts two hours and only in the session
    it was typed in; a `BATCH` line lasts twelve hours. Ask again only for one that
@@ -174,9 +177,11 @@ A check or CI result counts only for the head SHA it ran on. Ask again only for 
    (harmonic-forge#2134), but it has no line about `BATCH`. Right after the PR opens,
    and again after CI, run
    `python3 ~/harmonic-forge/tools/hooks/batch_preflight.py --key {{prefix}}<r>`, and clear anything it
-   names before the merge. If it says `no live BATCH` or `no live authorization`,
-   tell the operator at once, with the filled-in `BATCH {{prefix}}<r>` line; never wait for
-   the merge.
+   names before the merge. Read who approved the merge there, never from the hook's
+   line. If it says `nothing covers this merge`,
+   tell the operator at once, with the line that fixes it: `/release {{version}}` when
+   the row says that typing it again renews it, otherwise the filled-in
+   `BATCH {{prefix}}<r>`. Never wait for the merge. If it could not check, run it again.
 1. **CI:** wait in the background with
    `timeout 2400 gh pr checks <pr> --repo {{repo}} --watch --interval 30`
    (a bare polling loop is refused). Then read the PR's runs on its full
@@ -195,7 +200,7 @@ A check or CI result counts only for the head SHA it ran on. Ask again only for 
    PR. Otherwise squash merge, pinning the head so a moved branch cannot
    slip in, alone in its own Bash call:
    `gh pr merge <pr> --repo {{repo}} --squash --match-head-commit <40-hex sha>`.
-   Keep `--repo`: the merge gate does not accept `-R` under a `BATCH` line. If the
+   Keep `--repo`: the merge gate does not accept `-R` under either approval. If the
    gate still prompts, the operator approves within 60 minutes of the prompt;
    after that, run the same line again.
    Then read the merge commit:

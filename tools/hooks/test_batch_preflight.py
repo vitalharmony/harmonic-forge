@@ -267,6 +267,7 @@ class PullRequestTests(unittest.TestCase):
                 (self.guard, "_stale_receipt_message", lambda *a, **k: "no receipt covers this head"),
                 (phase, "issues_closed_by_pr", lambda *a: {"2134"}),
                 (phase, "_decide", lambda *a: self.phase_reason),
+                (batch_auth, "STATE_PATH", Path("/nonexistent/batch.json")),  # never the operator's own approvals
                 (batch_auth, "merge_ci_state", lambda *a, **k: self.ci)):
             patch = mock.patch.object(target, name, value)
             patch.start()
@@ -410,6 +411,26 @@ class PullRequestTests(unittest.TestCase):
                 self.assertTrue(row.startswith("[ note ]") and says in row, row)
                 self.assertIn("a free merge slot on the BATCH grant", text)
                 self.assertNotIn("Nothing known will halt", text)
+
+    def test_the_report_asks_the_release_approval(self) -> None:
+        """harmonic-forge#2150: through the report itself, not only the helper."""
+        import release_grant as rg
+        for state, says in ((rg.COVERED, "covered by the operator's `/release 0.5`"), (rg.NONE, rg.NOT_COVERED_PHRASE)):
+            with self.subTest(state), mock.patch.object(
+                    rg, "report_row", return_value=rg.Outcome(state, "", "0.5")) as asked:
+                text, _code = self.report(["77"])
+                self.assertIn(says, next(l for l in text.splitlines() if "batch authorization" in l))
+                self.assertEqual(asked.call_args.args[:2], (FORGE, "77"))
+
+    def test_without_one_open_pr_the_release_approval_is_not_checked(self) -> None:
+        """harmonic-forge#2150: a failed list, or two PRs, never reads as "nothing is approved"."""
+        import release_grant as rg
+        for prs, says in ((None, "could not be checked"), (["77", "78"], "could not be checked"),
+                          ([], "no live authorization")):
+            with self.subTest(prs):
+                text, _code = self.report(prs)
+                self.assertIn(says, next(l for l in text.splitlines() if "batch authorization" in l))
+                self.assertNotIn(rg.NOT_COVERED_PHRASE, text)
 
     def test_the_report_has_no_line_and_exits_one_while_ci_runs(self) -> None:
         self.ci = ("pending", "x", HEAD)

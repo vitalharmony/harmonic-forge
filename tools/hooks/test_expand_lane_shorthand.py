@@ -1358,7 +1358,7 @@ class GrantDirectiveCompleteness(unittest.TestCase):
     # Callers outside expand_lane_shorthand.py, and the directive each gates.
     EXTERNAL = {"grant_loop_override.py": "ALLOW LOOP", "grant_ci_plan_override.py": "ALLOW EDIT"}
     # The directives expand_lane_shorthand.py itself mints a grant for.
-    INTERNAL = ("BATCH", "FORCE", "PARK", "SCAN", "UI", "RESUME")
+    INTERNAL = ("BATCH", "FORCE", "PARK", "SCAN", "UI", "RESUME", "/release")
 
     def callers(self) -> list[str]:
         hooks = Path(m.__file__).resolve().parent

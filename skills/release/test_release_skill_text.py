@@ -88,7 +88,8 @@ REQUIRED = {
                                         "for everything at once, in one message, each line in its "
                                         "own block",
                                         "- `SCAN F milestone=<n>:closed: <reason>` "
-                                                                                "- `BATCH F<r>`, filled in with the checked issue "
+                                                                                "- `BATCH F<r>`, filled in with the checked issue, unless the hook's line for this "
+                                        "`/release` says that it recorded the merge approval "
                                         "- any line that an added step below says to ask for here",
                                         "The merge gate does not read chat",
                                         "check it the same way before showing its `BATCH` line.",
@@ -176,9 +177,12 @@ REQUIRED = {
                    "--body-file <file>",
                    "`<pr>`", "it has no line about `BATCH`. Right after the PR opens, and "
                    "again after CI, run `python3 ~/harmonic-forge/tools/hooks/batch_preflight.py "
-                   "--key F<r>`, and clear anything it names before the merge. If it says "
-                   "`no live BATCH` or `no live authorization`, tell the operator at once, "
-                   "with the filled-in `BATCH F<r>` line; never wait for the merge."],
+                   "--key F<r>`, and clear anything it names before the merge. Read who approved "
+                   "the merge there, never from the hook's line. If it says "
+                   "`nothing covers this merge`, tell the operator at "
+                   "once, with the line that fixes it: `/release 0.y` when the row says that typing "
+                   "it again renews it, otherwise the filled-in `BATCH F<r>`. Never wait for the "
+                   "merge. If it could not check, run it again."],
     "CI": ['gh api "repos/vitalharmony/harmonic-forge/actions/runs?head_sha=<sha>"',
            "wait in the background with `timeout 2400 gh pr checks <pr> --repo "
            "vitalharmony/harmonic-forge --watch --interval 30`",
@@ -187,7 +191,7 @@ REQUIRED = {
            "`success`.",
            "An empty run list counts as pending", "Never merge on red or pending"],
     "Merge": [
-                    "Keep `--repo`: the merge gate does not accept `-R` under a `BATCH` line.",
+                    "Keep `--repo`: the merge gate does not accept `-R` under either approval.",
                     "approves within 60 minutes of the prompt; after that, run the same line "
                     "again.",
                     "gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit "

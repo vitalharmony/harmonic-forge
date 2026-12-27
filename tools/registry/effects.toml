@@ -1431,7 +1431,7 @@ match = {adjacent = ["pr", "merge"], recognizer = "classify_pr_merge"}
 class = "irreversible"
 read_shape = "none"
 guard_kind = "hook"
-guard = "batch_gate.py:50 (batch_auth.decide: allow on a live BATCH grant, else ask)"
+guard = "batch_gate.py:50 (batch_auth.decide: allow on a live BATCH or release grant, else ask)"
 replay_tool = "gh-pr-merge"
 provenance = "no-body"
 validates = [

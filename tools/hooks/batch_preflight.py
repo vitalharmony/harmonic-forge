@@ -190,6 +190,8 @@ def check_authorization(key: str) -> Finding:
 
 #: Seconds the CI judge may take, from the call (its own default counts from import).
 CI_SECONDS = 20
+#: The same for the release approval's two reads.
+RELEASE_SECONDS = 20
 #: The PostToolUse report answers within this; its hook entry's timeout is 60.
 REPORT_SECONDS = 50
 RERUN = f"python3 {Path(__file__).resolve()} --key "
@@ -330,6 +332,32 @@ def check_pr(name: str, repo: str, pr: str) -> tuple[list[Finding], str | None, 
     return found, " ".join(merge_command(repo, pr, head)) if ready else None, issues
 
 
+def check_release(key: str, repo: str, pr: str, authorization: Finding) -> Finding:
+    """The authorization row, once the operator's `/release X.Y` approval is asked too
+    (harmonic-forge#2150). A row that covers nothing says so in the words the release
+    skill looks for; a failed read is never reported as "does not cover"."""
+    import release_grant as rg  # noqa: PLC0415
+    try:
+        found = rg.report_row(repo, pr, RELEASE_SECONDS)
+    except Exception as exc:  # noqa: BLE001
+        found = rg.Outcome(rg.UNCHECKED, str(exc))
+    line = f"`/release {found.version}`"
+    if found.state == rg.COVERED:
+        return Finding(key, "batch authorization", NOTE, f"covered by the operator's {line}: one merge")
+    if authorization.status == OK:
+        authorization.status = NOTE
+    if authorization.status != UNMET:
+        return authorization
+    if found.state == rg.UNCHECKED:
+        return Finding(key, "batch authorization", UNKNOWN,
+                       f"could not check the release approval ({found.detail}): run this again")
+    detail = {
+        rg.LAPSED: f"{line} approved this merge, but {found.detail}; typing it again renews it",
+        rg.NOT_COVERED: f"no live BATCH, and {line} does not cover PR #{pr}: {found.detail}",
+    }.get(found.state, "no live BATCH, so it needs the operator's `close` or their approval")
+    return Finding(key, "batch authorization", NOTE, f"{rg.NOT_COVERED_PHRASE}: {detail}")
+
+
 def check_key(key: str) -> tuple[list[Finding], str | None]:
     """The batch checks for one key, with its open PR's in place of the
     issue-only preclose row, so the receipt is asked about once."""
@@ -337,6 +365,9 @@ def check_key(key: str) -> tuple[list[Finding], str | None]:
     target = resolve_repo(key)
     prs = _open_prs(*target) if target else []
     if prs is None or len(prs) != 1:
+        if authorization.status == UNMET and prs != []:  # harmonic-forge#2150
+            authorization = Finding(key, "batch authorization", UNKNOWN,
+                                    "no live BATCH; a release approval could not be checked without one open PR")
         found = [authorization, check_preclose(key)]
         if prs is None:
             found.append(Finding(key, "pull request", UNKNOWN, "could not list the open PRs"))
@@ -347,11 +378,7 @@ def check_key(key: str) -> tuple[list[Finding], str | None]:
             found.append(Finding(key, "pull request", NOTE,
                                  "no open PR names this issue in its branch or title"))
         return found, None
-    if authorization.status == UNMET:
-        authorization = Finding(key, "batch authorization", NOTE,
-                                "no live BATCH: the merge needs the operator's `close` or their approval")
-    elif authorization.status == OK:
-        authorization.status = NOTE
+    authorization = check_release(key, target[0], prs[0], authorization)
     found, line, issues = check_pr(key, target[0], prs[0])
     if issues and target[1] not in issues:
         checked = ", ".join(f"#{n}" for n in issues)
