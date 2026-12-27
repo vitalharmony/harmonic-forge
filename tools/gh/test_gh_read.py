@@ -273,15 +273,16 @@ class Failure(Case):
         """REST answers for an issue that now lives in another repo, under another number."""
         there = "https://github.com/example/other/issues/5"
         moved = {**recorded("issue")["rest"][f"repos/{REPO}/issues/2166"], "html_url": there}
-        thread = [{**raw, "html_url": f"{there}#issuecomment-1"} for raw in
-                  next(iter(recorded("comments")["rest"].values()))]
-        for read, number, comments in ((R._rest_issue, 2166, None), (R._rest_comments, 2166, thread),
-                                       (R._rest_comments, 2166, [])):
-            with self.subTest(read=read.__name__, comments=comments and len(comments)):
+        # The recorded thread is issue 2216's: the same repo, and another number than 2166.
+        same_repo = next(iter(recorded("comments")["rest"].values()))
+        thread = [{**raw, "html_url": f"{there}#issuecomment-1"} for raw in same_repo]
+        for name, read, comments in (("issue", R._rest_issue, None), ("thread", R._rest_comments, thread),
+                                     ("same repo", R._rest_comments, same_repo), ("empty", R._rest_comments, [])):
+            with self.subTest(name):
                 self.rest = {f"repos/{REPO}/issues/2166": moved,
                              f"repos/{REPO}/issues/2166/comments?per_page=100&page=1": comments}
                 with self.assertRaisesRegex(G.Refused, "REST answered with"):
-                    read(ME, REPO, number)
+                    read(ME, REPO, 2166)
         self.serve(recorded("issue"))
         for url in (there, f"https://github.com/{REPO}/issues/21660", f"https://github.com/{REPO}/issues/5"):
             with self.subTest(url):

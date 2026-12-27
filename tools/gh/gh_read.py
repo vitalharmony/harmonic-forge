@@ -133,14 +133,15 @@ def _rest_issue(account: str, repo: str, number: int) -> dict:
 
 
 def _rest_comments(account: str, repo: str, number: int) -> list[dict]:
-    """The whole thread, and of this repo's issue (see `_rest_issue`). The count of a long one must
-    be the issue's own. An empty list names no repo, so the issue is read for it too."""
+    """The whole thread, and of the issue asked for (see `_rest_issue`). The count of a long one must
+    be the issue's own. An empty list names no issue, so the issue is read for it too."""
     found = _rest_list(account, f"repos/{repo}/issues/{int(number)}/comments?")
     out = {raw["id"]: {"id": raw["id"], "user": _user(raw["user"]), "created_at": raw["created_at"],
                        "updated_at": raw["updated_at"], "body": raw["body"] or "", "html_url": raw["html_url"]}
            for raw in found}
-    if any(not c["html_url"].lower().startswith(f"https://github.com/{repo}/".lower()) for c in out.values()):
-        raise Refused(f"{repo}#{number}: REST answered with the thread of another repo")
+    asked = re.compile(rf"https://github\.com/{re.escape(repo)}/(issues|pull)/{int(number)}#.*", re.I)
+    if not all(asked.fullmatch(c["html_url"]) for c in out.values()):
+        raise Refused(f"{repo}#{number}: REST answered with the thread of another issue")
     if not found or len(found) >= PAGE_SIZE:
         total = _rest_issue(account, repo, number)["comments"]
         if len(out) != total:
