@@ -234,6 +234,18 @@ python3 ~/harmonic-forge/sync_rules.py --pull
 python3 ~/harmonic-forge/sync_rules.py --project .
 ```
 
+Step 4 follows `main`. To stay on releases instead, name one once, with its number for `vX.Y.Z`:
+
+```bash
+git -C ~/harmonic-forge fetch --tags origin
+git -C ~/harmonic-forge switch --detach vX.Y.Z
+```
+
+From then on, in your project's directory, `python3 ~/harmonic-forge/tools/onboard/upgrade.py` moves
+the platform to the newest release, says what changed, and ends with the command that goes back.
+Add `--verify-only` to look first. It works from the first release after v0.4.0. After each move, run
+the second command of step 4, because a release can add rules to link.
+
 Of the files these steps create or change, commit only `.claude/platform-skills.toml`,
 `.claude/forge.toml`, `.claude/gate-adapter.json` and each `CLAUDE.md` or `AGENTS.md` that the
 installer added a section to (if yours is a link to another file, that file). Push them to

@@ -42,7 +42,7 @@ STEP_HEAD = re.compile(r"^\s*(\d+)\.\s+\*\*(.+?)\*\*", re.M)
 ORDER = ["Clean and current", "Milestone empty, read by number", "Branch",
          "Notes source", "Consumer changes", "IDE retest", "Draft", "README and ROADMAP", "Gate",
          "Consumer check", "Commit",
-         "Push", "CI", "Merge", "Tag",
+         "Push", "CI", "Merge", "Adopter test green", "Tag",
          "Verify installed", "Next milestone, then close", "Refinement pass",
          "Open the next release", "Back to main"]
 
@@ -205,6 +205,15 @@ REQUIRED = {
                     "open PR. Otherwise squash merge, pinning the head so a moved branch "
                     f"cannot slip in, alone in its own Bash call: `{MERGE_LINE}`.",
                     "A batch-merge authorization is the operator's to mint."],
+    "Adopter test green": ["`git rev-parse origin/main` must print the merge SHA. If it does not, do not tag: stop "
+                           "and ask the operator.",
+                           "read the merge commit's runs with the command in the CI step, on the full merge SHA, "
+                           "and find `Adopter install`. No such run counts as pending: read them again. Until it "
+                           "has finished, wait in the background with `timeout 2400 gh run watch <run id> --repo "
+                           "vitalharmony/harmonic-forge --interval 30 --exit-status`, then read the runs again.",
+                           "Tag only if its `status` is `completed` and its `conclusion` is `success`.",
+                           "On any other conclusion do not tag: stop and ask the operator, saying what failed. "
+                           "Never tag an older commit instead."],
     "Tag": ["The merge happened on GitHub, so `git fetch origin` "
                   "first. Then `git merge-base --is-ancestor <merge sha>^ <40-hex sha>`, on "
                   "the head the Merge step merged, must exit 0. If it does not, something merged "
@@ -318,6 +327,7 @@ GH_ALLOWED = [
     re.compile(r"gh pr merge <pr> --repo vitalharmony/harmonic-forge --squash "
                r"--match-head-commit <40-hex sha>`"),
     re.compile(r"gh pr view <pr> -R vitalharmony/harmonic-forge --json mergeCommit "),
+    re.compile(r"gh run watch <run id> --repo vitalharmony/harmonic-forge --interval 30 --exit-status`"),
     re.compile(r"gh run list -R vitalharmony/hrse --workflow board-dashboard\.yml -L 3 "
                r"--json createdAt,status,conclusion`"),
 ]

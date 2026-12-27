@@ -43,7 +43,7 @@
         "additionalProperties": false,
         "required": ["at", "title", "file"],
         "properties": {
-          "at": {"type": "string", "enum": ["before-gate", "before-push", "after-tag", "after-milestone-close", "at-end"]},
+          "at": {"type": "string", "enum": ["before-gate", "before-push", "before-tag", "after-tag", "after-milestone-close", "at-end"]},
           "title": {"type": "string", "pattern": "^[A-Za-z][\\w ]*([,(].*)?$"},
           "file": {"type": "string", "pattern": "\\S"}
         }

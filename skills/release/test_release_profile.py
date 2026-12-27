@@ -221,7 +221,7 @@ class Joined(Case):
 
     def test_an_added_step_lands_at_its_point(self):
         for at, before, after in (("before-gate", "Notes source", "Draft"), ("before-push", "Gate", "Commit"),
-                                  ("after-tag", "Tag", "Next milestone"),
+                                  ("before-tag", "Merge", "Tag"), ("after-tag", "Tag", "Next milestone"),
                                   ("after-milestone-close", "Next milestone", "Back to main"),
                                   ("at-end", "Back to main", None)):
             with self.subTest(at=at):
@@ -252,8 +252,8 @@ class Joined(Case):
         self.assertEqual(code, 0, err)
         self.assertEqual(titles(out), [
             "Clean and current", "Milestone empty", "Branch", "Notes source", "Consumer changes",
-            "IDE retest", "Draft", "README and ROADMAP", "Gate", "Consumer check", "Commit", "Push", "CI", "Merge", "Tag",
-            "Verify installed", "Next milestone", "Refinement pass", "Open the next release", "Back to main"])
+            "IDE retest", "Draft", "README and ROADMAP", "Gate", "Consumer check", "Commit", "Push", "CI", "Merge",
+            "Adopter test green", "Tag", "Verify installed", "Next milestone", "Refinement pass", "Open the next release", "Back to main"])
 
     def test_the_schema_is_what_is_checked(self):
         """A profile error comes from the schema file, not from a second list in the script."""
