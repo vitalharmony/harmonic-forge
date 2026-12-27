@@ -207,7 +207,10 @@ def _issue_get(status: int):
     `status`, and 404 for any other path, so a swapped argument reads as missing.
     Patched below `issue_thread.labels`, so each caller's real label read runs."""
     import _etag_cache
-    body = json.dumps({"state": "open", "labels": [{"name": "tooling-exception"}]})
+    body = json.dumps({"number": 7, "title": "t", "state": "open", "state_reason": None, "body": "b",
+                       "user": {"login": "u"}, "labels": [{"name": "tooling-exception"}], "milestone": None,
+                       "comments": 0, "created_at": "t", "updated_at": "t", "closed_at": None,
+                       "html_url": "https://github.com/o/r/issues/7"})
 
     def get(account, path, counter=None):
         if account == "acct" and path == "repos/o/r/issues/7":
@@ -225,6 +228,7 @@ def lane1_rebase_issue_labels() -> object:
     out = []
     for status in (200, 500):
         with mock.patch("_etag_cache.conditional_get", side_effect=_issue_get(status)), \
+                mock.patch("_etag_cache.gh_as_raw", side_effect=OSError("GraphQL is not read here")), \
                 mock.patch("manifest_identity.account_for", return_value="acct"), \
                 mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r"):
             try:
@@ -243,6 +247,7 @@ def carry_forward_validate_reads_labels() -> object:
     out = []
     for status in (200, 500):
         with mock.patch("_etag_cache.conditional_get", side_effect=_issue_get(status)), \
+                mock.patch("_etag_cache.gh_as_raw", side_effect=OSError("GraphQL is not read here")), \
                 mock.patch("manifest_identity.account_for", return_value="acct"), \
                 mock.patch.multiple(_carry_forward, check_pass_comment=lambda *a: [],
                                     check_no_newer_gate_report=lambda *a: [],

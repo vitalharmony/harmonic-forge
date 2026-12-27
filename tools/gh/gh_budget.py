@@ -9,6 +9,9 @@ nothing here asks it.
     account(default)       -> the account this process's `gh` calls spend
     note(account, headers) -> store one response's figure; never raises
     read(account)          -> {"core": figure | None, "graphql": figure | None}
+    last_used(account)     -> the budget the newest response spent, or None
+    mark_unavailable(account, resource, seconds), unavailable(account, resource)
+                           -> a refusal that the headers do not show (harmonic-forge#2166)
 
 The newest response wins, whatever its figures say. The belts' logs hold one
 stray response with a later reset time and a far lower use than the ones around
@@ -30,6 +33,8 @@ import time
 from pathlib import Path
 
 RESOURCES = ("core", "graphql")
+#: A mark further ahead than this is not one this module wrote (the clock moved back).
+MAX_UNAVAILABLE_SECONDS = 3600
 _HEADER = re.compile(r"(?im)^X-Ratelimit-(Remaining|Limit|Reset|Resource):[ \t]*(\S+)[ \t]*\r?$")
 _LANE_SLOT = re.compile(r"-lane\d+$")
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -77,15 +82,42 @@ def note(name: str, headers: str) -> None:
     reader one request, never the call in hand."""
     try:
         parsed = parse(headers)
-        if parsed is None:
-            return
+    except Exception:  # noqa: BLE001 -- as in _store
+        return
+    if parsed is not None:
         resource, figure = parsed
+        _store(name, resource, {**figure, "seen_at": time.time()})
+
+
+def mark_unavailable(name: str, resource: str, seconds: float) -> None:
+    """Keep `resource` out of use for `seconds`. GitHub's secondary limits, and a rate-limit
+    error in an HTTP 200, refuse calls while the headers still show a full budget. The mark
+    has its own key, so a later good header does not clear it."""
+    _store(name, f"{resource}_unavailable_until", time.time() + seconds)
+
+
+def unavailable(name: str, resource: str) -> bool:
+    until = _load(record_path(name)).get(f"{resource}_unavailable_until")
+    return isinstance(until, (int, float)) and time.time() < until <= time.time() + MAX_UNAVAILABLE_SECONDS
+
+
+def last_used(name: str) -> str | None:
+    """The budget with the newest figure, also when that figure's window has ended."""
+    data = _load(record_path(name))
+    seen = {resource: data[resource].get("seen_at") for resource in RESOURCES
+            if isinstance(data.get(resource), dict)}
+    seen = {resource: at for resource, at in seen.items() if isinstance(at, (int, float))}
+    return max(seen, key=seen.get) if seen else None
+
+
+def _store(name: str, key: str, value: object) -> None:
+    try:
         path = record_path(name)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with open(path.with_suffix(".lock"), "a", encoding="utf-8") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            data = _load(path)  # the other budget's figure stays
-            data[resource] = {**figure, "seen_at": time.time()}
+            data = _load(path)  # every other key stays
+            data[key] = value
             fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
