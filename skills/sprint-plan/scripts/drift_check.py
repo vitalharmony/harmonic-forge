@@ -661,7 +661,13 @@ def open_issues(repo: str) -> list[dict]:
          "blocked: .issue_dependencies_summary.blocked_by} | tojson"],
         capture_output=True, text=True, check=True,
     )
-    return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+    return _json_lines(result.stdout)
+
+
+def _json_lines(text: str) -> list[dict]:
+    """One JSON object per line. Only a newline ends a line: a title may hold U+2028,
+    which `splitlines` also splits at."""
+    return [json.loads(line) for line in text.split("\n") if line.strip()]
 
 
 def closed_issues(repo: str) -> set[int]:
@@ -669,18 +675,18 @@ def closed_issues(repo: str) -> set[int]:
 
 
 def epics_in_later(rows: list[dict]) -> list[tuple[dict, str]]:
-    """Open issues in `Later` that are an epic, or the child of an open one
-    (R-0485). An epic carries the `epic` label or has sub-issues; a title is never
-    read. `rows` covers every scanned repo, since a parent may be in another."""
-    open_urls = {row["url"].lower() for row in rows}
+    """Open issues in `Later` that are an epic, or the child of one (R-0485). An epic
+    carries the `epic` label or has sub-issues; a title is never read. A parent has a
+    sub-issue, so any parent is an epic, also one that is closed or in another repo."""
     found = []
     for row in rows:
         if row["milestone"] != "Later":
             continue
         if "epic" in (label.lower() for label in row["labels"]) or row["children"] > 0:
             found.append((row, "an epic"))
-        elif (row["parent"] or "").lower() in open_urls:
-            found.append((row, f"a child of the open epic #{row['parent'].rsplit('/', 1)[1]}"))
+        elif row["parent"]:
+            epic = row["parent"].split("/repos/")[1].replace("/issues/", "#")
+            found.append((row, f"a child of the epic {epic}"))
     return found
 
 
@@ -688,7 +694,8 @@ def placed_before_blocker(repo: str, rows: list[dict]) -> tuple[list[tuple[dict,
     """(issue, blocker, the blocker's milestone) for each issue in a numbered
     release that is lower than its open blocker's, or whose open blocker is in
     `Later` (R-0485); and how many open blockers could not be compared, being in
-    another repo or in no release. One read per blocked issue; a failed read raises."""
+    another repo, in no release, or counted by GitHub and not listed. One read per
+    blocked issue; a failed read raises."""
     found, skipped = [], 0
     for row in rows:
         if not is_release_title(row["milestone"] or "") or row["blocked"] == 0:
@@ -700,8 +707,9 @@ def placed_before_blocker(repo: str, rows: list[dict]) -> tuple[list[tuple[dict,
              '{number, url, milestone: .milestone.title} | tojson'],
             capture_output=True, text=True, check=True,
         )
-        for line in result.stdout.splitlines():
-            blocker = json.loads(line)
+        blockers = _json_lines(result.stdout)
+        skipped += max(0, (row["blocked"] or 0) - len(blockers))
+        for blocker in blockers:
             title = blocker["milestone"] or ""
             if (f"/repos/{repo}/issues/".lower() not in blocker["url"].lower()
                     or not (title == "Later" or is_release_title(title))):
@@ -1091,7 +1099,7 @@ def main() -> int:
             print(f"No {repo} issue is placed before its blocker.")
         if skipped:
             print(f"(report-only) {repo}: {skipped} open blocker(s) not compared, being in "
-                  "another repo or in no numbered release.")
+                  "another repo, in no numbered release, or not listed by GitHub.")
 
     stranded_open, stranded_closed = stranded_work(open_by_repo, closed_by_repo)
     if stranded_open:

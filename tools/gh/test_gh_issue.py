@@ -962,6 +962,16 @@ class TestLaterIsAnIntakeTray(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(created.call_args.args[4], 2)
 
+    def test_parent_none_is_read_in_any_case(self):
+        code, created, err = self._main("--milestone", "Later", "--parent", " None ", *DEFER)
+        self.assertEqual(code, 0, err)
+        created.assert_called_once()
+
+    def test_parent_is_ignored_in_a_repo_with_no_milestones(self):
+        code, created, err = self._main("--milestone", "0.3", "--parent", "none", milestones={})
+        self.assertEqual(code, 0, err)
+        created.assert_called_once()
+
     def test_parent_has_no_use_in_a_numbered_release(self):
         code, created, err = self._main("--milestone", "0.3", "--parent", "2153")
         self.assertEqual(code, 2, err)

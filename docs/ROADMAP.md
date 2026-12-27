@@ -30,8 +30,7 @@ before its issues are filed (R-0485), and it gets one row here.
 The first tagged release (`v0.3.0`, above the hand-kept "Draft v0.2"). Thesis:
 a gated step is prechecked mechanically before it runs, never tried and
 failed (R-0419). Its first content is the precheck-enforcement issues
-(F1291, F1292, F1293 and their follow-ups); everything else waits in `Later`
-until the operator moves it.
+(F1291, F1292, F1293 and their follow-ups).
 
 **Shipped 2026-12-14** as `v0.3.0` ([release notes](../release-notes/v0.3.0.md)):
 59 issues closed in milestone 0.3, 0 moved out at close.

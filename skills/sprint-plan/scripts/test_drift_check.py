@@ -12,6 +12,7 @@ Regression coverage for two things found live during the REST migration:
 import contextlib
 import importlib.util
 import io
+import shutil
 import subprocess
 import tempfile
 import json
@@ -55,10 +56,20 @@ class PlacementTests(unittest.TestCase):
             row(1, "Later", labels=["Epic"]), row(2, "Later", children=3),
             row(3, "Later"), row(4, "0.5", labels=["epic"], children=2)]), [1, 2])
 
-    def test_a_child_of_an_open_epic_in_later_is_found(self):
-        self.assertEqual(self._numbers([
+    def test_a_child_of_an_epic_in_later_is_found(self):
+        """Also when the epic was not read: it is closed (99), or in a repo that is not scanned."""
+        other = {**row(14, "Later"), "parent": "https://api.github.com/repos/vitalharmony/hrse/issues/7"}
+        found = drift_check.epics_in_later([
             row(10, "0.9", children=1), row(11, "Later", parent=10),
-            row(12, "Later", parent=99), row(13, "0.9", parent=10)]), [11])
+            row(12, "Later", parent=99), row(13, "0.9", parent=10), other, row(15, "Later")])
+        self.assertEqual([(r["number"], why) for r, why in found], [
+            (11, "a child of the epic vitalharmony/harmonic-forge#10"),
+            (12, "a child of the epic vitalharmony/harmonic-forge#99"),
+            (14, "a child of the epic vitalharmony/hrse#7")])
+
+    def test_a_missing_sub_issue_count_is_an_error(self):
+        with self.assertRaises(TypeError):
+            drift_check.epics_in_later([row(1, "Later", children=None)])
 
     def _blockers(self, rows, *blockers, returncode=0):
         """Run the report with `blockers` as (number, state, milestone, repo) rows,
@@ -103,6 +114,15 @@ class PlacementTests(unittest.TestCase):
             (3, "open", None, self.REPO), (4, "open", "Platform", self.REPO))
         self.assertEqual((found, skipped), ([], 3))
 
+    def test_a_blocker_that_github_counts_and_does_not_list_is_counted(self):
+        self.assertEqual(self._blockers([row(1, "0.5", blocked=1)])[:2], ([], 1))
+        found, skipped, _ = self._blockers([row(1, "0.5", blocked=3)], (2, "open", "0.9", self.REPO))
+        self.assertEqual((found, skipped), ([(1, 2, "0.9")], 2))
+
+    def test_a_missing_blocker_count_is_read_not_skipped(self):
+        found, skipped, reads = self._blockers([row(1, "0.5", blocked=None)], (2, "open", "0.9", self.REPO))
+        self.assertEqual((found, skipped, reads), ([(1, 2, "0.9")], 0, 1))
+
     def test_only_a_blocked_issue_in_a_release_is_read(self):
         _, _, reads = self._blockers([row(1, "0.5"), row(2, "Later", blocked=1),
                                       row(3, "Platform", blocked=1), row(4, None, blocked=1)])
@@ -112,13 +132,14 @@ class PlacementTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self._blockers([row(1, "0.5", blocked=1)], returncode=1)
 
-    def test_main_reports_both_and_exits_one(self):
-        rows = [row(1, "Later", children=2), row(2, "0.5", blocked=1)]
+    def test_main_reports_each_and_exits_one(self):
+        """One problem at a time: together, each would hide the loss of the other's exit code."""
+        epic, blocked = row(1, "Later", children=2), row(2, "0.5", blocked=1)
         quiet = {"closed_issues": set(), "load_baseline": [], "stale_closed_mentions": [],
                  "milestone_roadmap_drift": ([], []), "stranded_work": ([], []),
                  "stale_open_prs": [], "validate_baseline": []}
-        for found, code in ((rows, 1), ([row(3, "0.5")], 0)):
-            with self.subTest(code=code), contextlib.ExitStack() as stack:
+        for found, code in (([epic], 1), ([blocked], 1), ([row(3, "0.5")], 0)):
+            with self.subTest(found=found), contextlib.ExitStack() as stack:
                 for name, value in quiet.items():
                     stack.enter_context(patch.object(drift_check, name, return_value=value))
                 stack.enter_context(patch.object(drift_check._home, "repo_names",
@@ -130,8 +151,50 @@ class PlacementTests(unittest.TestCase):
                 out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 self.assertEqual(drift_check.main(), code)
             text = out.getvalue()
-            self.assertEqual("EPIC IN LATER: 1" in text, code == 1, text)
-            self.assertEqual("#2 is in 0.5, but its open blocker #9 is in 0.9" in text, code == 1, text)
+            self.assertEqual("EPIC IN LATER: 1" in text, found == [epic], text)
+            self.assertEqual("#2 is in 0.5, but its open blocker #9 is in 0.9" in text, found == [blocked], text)
+
+
+@unittest.skipUnless(shutil.which("jq"), "needs jq")
+class ProjectionTests(unittest.TestCase):
+    """The jq programs themselves, on GitHub's own field names."""
+
+    REPO = "vitalharmony/harmonic-forge"
+    API = f"https://api.github.com/repos/{REPO}/issues/"
+
+    def _issue(self, number, milestone, title="t", **fields):
+        return {"number": number, "title": title, "url": f"{self.API}{number}", "state": "open",
+                "milestone": milestone and {"title": milestone}, "labels": [], "parent_issue_url": None,
+                "sub_issues_summary": {"total": 0, "completed": 0},
+                "issue_dependencies_summary": {"blocked_by": 0, "blocking": 5, "total_blocked_by": 7}, **fields}
+
+    def _run(self, answers):
+        real = subprocess.run
+
+        def run(cmd, **kwargs):
+            path = cmd[2].removeprefix(f"repos/{self.REPO}/")
+            return real(["jq", "-r", cmd[-1]], input=json.dumps(answers[path]), text=True,
+                        capture_output=True, check=True)
+        return patch("subprocess.run", side_effect=run)
+
+    def test_the_issue_program(self):
+        with self._run({"issues": [
+                self._issue(1, "Later", title="a\u2028b\x85c", labels=[{"name": "epic"}]),
+                self._issue(2, "0.5", sub_issues_summary={"total": 3, "completed": 1},
+                            issue_dependencies_summary={"blocked_by": 2, "blocking": 0, "total_blocked_by": 4}),
+                self._issue(3, None, parent_issue_url=f"{self.API}2"),
+                self._issue(4, "0.5", pull_request={})]}):
+            rows = drift_check.open_issues(self.REPO)
+        self.assertEqual(rows, [
+            {**row(1, "Later", labels=["epic"]), "title": "a\u2028b\x85c"},
+            {**row(2, "0.5", children=3, blocked=2), "title": "t"},
+            {**row(3, None, parent=2), "title": "t"}])
+
+    def test_the_blocker_program(self):
+        with self._run({"issues/1/dependencies/blocked_by": [
+                self._issue(8, "0.9"), self._issue(9, "0.9", state="closed")]}):
+            found, skipped = drift_check.placed_before_blocker(self.REPO, [row(1, "0.5", blocked=1)])
+        self.assertEqual(([(n, title) for _, n, title in found], skipped), ([(8, "0.9")], 0))
 
 
 class IssueFetchTests(unittest.TestCase):
@@ -145,6 +208,14 @@ class IssueFetchTests(unittest.TestCase):
         # already done its job -- hence pre-filtering here.
         lines = "\n".join(json.dumps(row(n)) for n, is_pr in numbers_and_pr_flags if not is_pr)
         return MagicMock(returncode=0, stdout=lines + "\n" if lines else "", stderr="")
+
+    def test_a_failed_issue_read_raises(self):
+        def run(cmd, check=False, **_):
+            if check:
+                raise subprocess.CalledProcessError(1, cmd)
+            return MagicMock(returncode=1, stdout="")
+        with patch("subprocess.run", side_effect=run), self.assertRaises(subprocess.CalledProcessError):
+            drift_check.open_issues("vitalharmony/hrse")
 
     def test_uses_paginate_not_limited_default(self):
         with patch("subprocess.run", return_value=self._mock_result([(1, False)])) as mock_run:
