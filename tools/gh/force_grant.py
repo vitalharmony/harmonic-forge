@@ -104,7 +104,9 @@ def reviewed_heads(repo: str, issue: int) -> set[str]:
     is not read (R-0381: it is a best-effort audit trail, not an authorization
     input). No receipt: no heads, so a reforge line is granted. A receipt that
     exists and cannot be read raises `UnreadableReceipt` naming its path, so the
-    caller refuses instead of granting on a record it could not see.
+    caller refuses instead of granting on a record it could not see. The receipt
+    is `find_receipt`'s, so the record on GitHub counts and an unreadable one
+    raises (harmonic-forge#1869).
     Residuals: a head only an earlier, overwritten post-verdict check reviewed
     is not refused; it costs one retyped FORCE line (the F1419 incident). A
     pass recorded between this read and the grant's write is not seen (a
@@ -117,8 +119,11 @@ def reviewed_heads(repo: str, issue: int) -> set[str]:
         receipt = preclose_check.read_receipt(path)
         if receipt is None or not preclose_passes.reviewed_fields_well_formed(receipt):
             raise UnreadableReceipt(path)
-        return preclose_passes.reviewed_heads_of(receipt)
-    return set()
+        break
+    receipt = preclose_check.find_receipt(repo, issue)
+    if receipt is not None and not preclose_passes.reviewed_fields_well_formed(receipt):
+        raise UnreadableReceipt(f"record on {repo}#{issue}")
+    return preclose_passes.reviewed_heads_of(receipt)
 
 
 class UnreadableReceipt(Exception):

@@ -702,7 +702,9 @@ def _pr_head_sha(repo: str, pr: str) -> str | None:
 
 
 def _receipt(repo: str, issue: str) -> dict | None:
-    """The issue's preclose receipt, or None on any failure (fail closed)."""
+    """The issue's preclose receipt, or None on any failure (fail closed). It
+    is read from GitHub once per process and issue, within
+    `preclose_record.READ_SECONDS` (harmonic-forge#1869)."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
         from preclose_check import find_receipt  # noqa: PLC0415

@@ -80,6 +80,7 @@
       "Edit(./**/tools/gh/gate_ci.py)",
       "Edit(./**/tools/gh/preclose_check.py)",
       "Edit(./**/tools/gh/preclose_passes.py)",
+      "Edit(./**/tools/gh/preclose_record.py)",
       "Edit(./**/tools/gh/preclose_enrollment.py)",
       "Edit(./**/tools/gh/_auto_ae.py)",
       "Edit(./**/tools/gh/_standing_grant.py)",

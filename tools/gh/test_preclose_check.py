@@ -580,7 +580,8 @@ class PanelSizingTests(unittest.TestCase):
         """harmonic-forge#1176: R-0371's surfaces and the text the gates enforce."""
         for path in ("tools/gh/_auto_ae.py", "tools/gh/_carry_forward.py", "tools/gh/_standing_grant.py",
                      "tools/gh/imc_waiver.py", "tools/gh/force_grant.py", "tools/gh/preclose_check.py",
-                     "tools/gh/preclose_passes.py", "tools/gh/preclose_enrollment.py",
+                     "tools/gh/preclose_passes.py", "tools/gh/preclose_record.py",
+                     "tools/gh/preclose_enrollment.py",
                      "tools/gh/kill_check.py", "tools/gh/pitch_receipt.py", "tools/gh/sticky_receipt.py",
                      "tools/gh/check_lane3_ready.py", "tools/gh/_prod_run.py",
                      "tools/gh/_exempt_conflict.py", "tools/gh/gate_ci.py", "tools/runner/verdict.py", "tools/runner/te_queue.py",

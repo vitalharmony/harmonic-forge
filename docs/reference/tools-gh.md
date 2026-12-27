@@ -65,6 +65,7 @@ Tests excluded.
 | [`preclose_enrollment.py`](../../tools/gh/preclose_enrollment.py) | Preclose panel-arm enrollment (harmonic-forge#890, reforged). |
 | [`preclose_pass_report.py`](../../tools/gh/preclose_pass_report.py) | Preclose passes per Tooling Exception issue (harmonic-forge#838 AC6). |
 | [`preclose_passes.py`](../../tools/gh/preclose_passes.py) | Per-issue preclose pass accounting (harmonic-forge#834). |
+| [`preclose_record.py`](../../tools/gh/preclose_record.py) | The preclose receipt, kept on the issue it is about (harmonic-forge#1869). |
 | [`projects_token.py`](../../tools/gh/projects_token.py) | The Projects-board credential for lane sessions (harmonic-forge#1396). |
 | [`receipt_runner.py`](../../tools/gh/receipt_runner.py) | Issue-scoped command receipts for Lane 2 (harmonic-forge#371). |
 | [`record_deferral.py`](../../tools/gh/record_deferral.py) | Backfill recorded R-0352 deferrals for Lane 1's belt (harmonic-forge#1564). |

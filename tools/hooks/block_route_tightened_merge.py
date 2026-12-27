@@ -57,6 +57,7 @@ This hook inherits both residuals and does not lower either.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sys
@@ -231,6 +232,11 @@ def clearers(deadline: Deadline, repo: str, issue: str, pr_repo: str, pr: str, h
         missing = f"{pre.PRECLOSE_LABEL!r} with a pre-close receipt covering head {head[:12]}"
         if pre.PRECLOSE_LABEL not in labels:
             return False, missing
+        # harmonic-forge#1869: the receipt's record is read first, and kept for the
+        # check below. Its one repeat of a quick failure is why the limit counts twice.
+        deadline.need(2 * _record_seconds(), "reading the pre-close record")
+        with contextlib.suppress(Exception):  # the check below refuses on it
+            pre._receipt(repo, issue)
         deadline.need(pre.FETCH_BUDGET_SECONDS, "checking the pre-close receipt")
         # The receipt lives under the issue's repo; the PR, and the main its
         # recorded merge base must be on, are the PR repo's (harmonic-forge#1757,
@@ -239,6 +245,12 @@ def clearers(deadline: Deadline, repo: str, issue: str, pr_repo: str, pr: str, h
             return True, "a pre-close receipt covers the head"
         return False, missing
     return False, f"a clearer for path {diff.path} (none is defined)"
+
+
+def _record_seconds() -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
+    import preclose_record  # noqa: PLC0415
+    return preclose_record.READ_SECONDS
 
 
 def _force_grant():

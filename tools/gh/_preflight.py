@@ -54,11 +54,11 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `post_comment.py` | post | external-publish | precheck: `--dry-run` |
 | `post_lane1_issue.py` | fill or amend | external-publish | gap: validates before the PATCH, no dry run |
 | `post_lane_discussion.py` | post (every --kind) | external-publish | precheck: `--dry-run` |
-| `preclose_check.py` | --post-verdict | shared-state | gap: writes the pass receipt |
-| `preclose_check.py` | --cluster-verdict --force | shared-state | guard (operator grant): FORCE <key> cluster line (force_grant.require) |
-| `preclose_check.py` | --cluster-verdict | shared-state | gap: writes the cluster verdict into the receipt |
-| `preclose_check.py` | --complete --force | shared-state | guard (operator grant): FORCE line (force_grant.require) |
-| `preclose_check.py` | --complete | shared-state | precheck: `--complete --dry-run` |
+| `preclose_check.py` | --post-verdict | external-publish | gap: writes the pass receipt and posts it on the issue (harmonic-forge#1869) |
+| `preclose_check.py` | --cluster-verdict --force | external-publish | guard (operator grant): FORCE <key> cluster line (force_grant.require) |
+| `preclose_check.py` | --cluster-verdict | external-publish | gap: writes the cluster verdict into the receipt and posts it on the issue (harmonic-forge#1869) |
+| `preclose_check.py` | --complete --force | external-publish | guard (operator grant): FORCE line (force_grant.require) |
+| `preclose_check.py` | --complete | external-publish | precheck: `--complete --dry-run` |
 | `preclose_check.py` | plan --force [--reforge] | shared-state | guard (operator grant): FORCE line, plain or reforge (force_grant.require) |
 | `preclose_check.py` | plan | shared-state | gap: writes the planned receipt |
 | `preclose_enrollment.py` | --enroll | shared-state | gap: writes the experiment file every preclose plan reads |

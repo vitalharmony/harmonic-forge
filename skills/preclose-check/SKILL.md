@@ -47,6 +47,13 @@ not proof against a session that can write files.
    prunable registration), a plain copy with `rm -rf`
    (harmonic-forge#1654).
 
+   **Where the receipt lives** (harmonic-forge#1869). On a home repo each recorded
+   step posts the whole receipt on the issue as `## Preclose record — <KEY>`. That
+   comment is the record and the local file is its cache, so a lost state folder
+   changes nothing. If a step exits 3, it is recorded but its record was not posted:
+   do not run it again, the next recorded step posts it. A step that cannot read
+   GitHub refuses and records nothing.
+
 2. **Plan the panel**, run from the repo under review (the receipt is written
    to a user-level store, `~/.claude/state/preclose/`, shared across
    checkouts the way `BATCH_STATE_PATH` already is — harmonic-forge#778 —

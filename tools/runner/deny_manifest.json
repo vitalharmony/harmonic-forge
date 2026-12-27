@@ -145,6 +145,7 @@
         "./**/tools/gh/gate_ci.py",
         "./**/tools/gh/preclose_check.py",
         "./**/tools/gh/preclose_passes.py",
+        "./**/tools/gh/preclose_record.py",
         "./**/tools/gh/preclose_enrollment.py",
         "./**/tools/gh/_auto_ae.py",
         "./**/tools/gh/_standing_grant.py",
@@ -158,7 +159,7 @@
         "./**/docs/decisions/**"
       ],
       "regexes": [
-        "(^|/)tools/gh/(_auto_ae|_carry_forward|_standing_grant|imc_waiver|force_grant|preclose_check|preclose_passes|preclose_enrollment|kill_check|pitch_receipt|sticky_receipt|check_lane3_ready|_prod_run|_exempt_conflict|gate_ci)\\.py$",
+        "(^|/)tools/gh/(_auto_ae|_carry_forward|_standing_grant|imc_waiver|force_grant|preclose_check|preclose_passes|preclose_record|preclose_enrollment|kill_check|pitch_receipt|sticky_receipt|check_lane3_ready|_prod_run|_exempt_conflict|gate_ci)\\.py$",
         "(^|/)tools/runner/",
         "(^|/)tools/gate/",
         "(^|/)(rules|docs/decisions)/"

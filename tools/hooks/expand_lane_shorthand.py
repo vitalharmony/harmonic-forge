@@ -1125,7 +1125,7 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
         except Exception as exc:  # noqa: BLE001 - an unread receipt may hold the head
             # harmonic-forge#1422 sticky-wicket: one read, one file, its path named.
             return (f"FORCE REFUSED for {key}: {exc}, so {sha_prefix} cannot be shown "
-                    "unreviewed. Repair or remove that file, then retype the line. No grant written.")
+                    "unreviewed. Repair what it names, then retype the line. No grant written.")
         if reviewed:
             binds = ("a reforge binds the new head the reforged code lands on" if mode == "reforge"
                      else "a rebase binds the hand-resolved head --rebase-verdict has not recorded")
@@ -1135,7 +1135,10 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
     if mode not in ("reforge", "route", "ci-outage", "gate", "rebase"):
         # A reforge, route or ci-outage grant binds the head the operator typed;
         # that head may have no receipt (harmonic-forge#1174, #1244, #1565).
-        head = grants.covered_head(repo, number)
+        try:
+            head = grants.covered_head(repo, number)
+        except Exception as exc:  # noqa: BLE001 - harmonic-forge#1869: an unreadable record
+            return f"FORCE REFUSED for {key}: {exc} Then retype the line. No grant written."
         if not head:
             return (f"FORCE REFUSED for {key}: {repo}#{number} has no preclose receipt, so there is "
                     "no head to bind the force to. No grant written.")

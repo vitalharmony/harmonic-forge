@@ -100,6 +100,14 @@ class ForceTrigger(unittest.TestCase):
             self.assertIn("no preclose receipt", self.force("FORCE F1166: reason"))
         self.assertIsNone(self.grant())
 
+    def test_an_unreadable_record_writes_nothing_and_says_why(self) -> None:
+        """harmonic-forge#1869: the hook refuses; it never fails with no answer."""
+        def unreadable(_repo, _issue):
+            raise RuntimeError("the preclose record could not be read.")
+        with mock.patch.object(force_grant, "covered_head", unreadable):
+            self.assertIn("could not be read", self.force("FORCE F1166: reason"))
+        self.assertIsNone(self.grant())
+
     def test_the_grant_binds_to_the_post_verdict_head_through_the_real_lookup(self) -> None:
         """Preclose pass 1, finding 4: covered_head and force_head are not stubbed;
         only the receipt read is, holding a pass at A and a post-verdict check at B."""
