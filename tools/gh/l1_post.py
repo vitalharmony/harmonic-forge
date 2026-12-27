@@ -108,6 +108,7 @@ except ImportError:
 # harmonic-forge#838: a sibling module, imported by path so the check works
 # however this file is loaded (tests load it by file location).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_copy  # noqa: E402  (harmonic-forge#2167: never raises)
 import pitch_receipt  # noqa: E402
 import sticky_receipt  # noqa: E402
 import orphan_report  # noqa: E402  (hrse#2218: report-only, never changes a post)
@@ -3543,12 +3544,12 @@ def comment_body(repo: str, issue: int, body: str) -> tuple[str, int]:
         filename = handle.name
     try:
         posted = run("gh", "api", f"repos/{repo}/issues/{issue}/comments",
-                     "-F", f"body=@{filename}", "--jq", ".html_url")
+                     "-F", f"body=@{filename}", "--jq", gh_copy.COMMENT_JQ)
     finally:
         Path(filename).unlink(missing_ok=True)
+    url = gh_copy.posted(repo, issue, posted.stdout)  # after a failure too: it may have landed
     if posted.returncode:
         fail("GitHub comment failed: " + posted.stderr.strip())
-    url = posted.stdout.strip()
     comment_id = validate_comment_target(url, repo, issue)
     fetched = run("gh", "api", f"repos/{repo}/issues/comments/{comment_id}", "--jq", ".body")
     if fetched.returncode or fetched.stdout.rstrip("\n") != body.rstrip("\n"):

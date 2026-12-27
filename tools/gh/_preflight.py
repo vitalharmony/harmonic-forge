@@ -39,7 +39,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `gh_issue.py` | handoff-file | external-publish | precheck: `--dry-run` |
 | `gh_issue.py` | create | external-publish | gap: a dry run exists and is not required (harmonic-forge#1879) |
 | `gh_shim` | wrapper | shared-state | gap: spends the operator's one-shot scan override on the next call |
-| `imc_waiver.py` | record | external-publish | guard (operator grant): IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:303-306) |
+| `imc_waiver.py` | record | external-publish | guard (operator grant): IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:307-310) |
 | `imc_waiver.py` | end | external-publish | gap: posts the end comment and archives the receipt with no dry run |
 | `imc_waiver.py` | retire --all-closed | shared-state | gap: archives every closed issue's waiver receipt |
 | `imc_waiver.py` | retire --key | shared-state | gap: archives one waiver receipt |

@@ -124,6 +124,22 @@ It names every issue, never searches, and exits 1 with no JSON when both sides f
 repo must be one that forge knows. Python callers import the functions of the same names.
 Closes, merges and posts keep their own commands.
 
+### One copy of each thread, shared by every lane (harmonic-forge#2167)
+
+```bash
+python3 ~/harmonic-forge/tools/gh/gh_read.py thread --repo OWNER/REPO 123 --max-age 300
+```
+
+`thread` gives the issue, its comments and how old the answer is. With `--max-age` it may
+answer from the copy in `~/.claude/state/gh_copy/`, which every lane shares; a copy
+that is too old is refreshed first. Without it the read is live. `"stale": true` means this is
+the last known answer and it could not be confirmed as current.
+
+- A gate, a grant check and the read just before a post never give a `max_age`.
+- Our posting, filing and body-edit tools update the copy themselves. A close, a merge or a
+  label change made with `gh` arrives at the next refresh, as a browser's change does.
+- The folder can be deleted at any time. The next read fills it again.
+
 ## GraphQL vs REST quota (harmonic-forge#203)
 
 `gh`'s API access splits across **two separate 5000/hr quotas**. Draining

@@ -201,7 +201,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "any filing: every pre-create check, one line per defect, files nothing (harmonic-forge#1879); with --handoff-file a clean run writes its preflight receipt (rule step 3) and its origin/main fetch is a cache (step 2) (harmonic-forge#1751)"
-  cite = ["tools/gh/gh_issue.py:2272"]
+  cite = ["tools/gh/gh_issue.py:2274"]
   [[tool.mode]]
   name = "handoff-file"
   match = ["--handoff-file"]
@@ -210,15 +210,15 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   precheck = "--dry-run"
   examples = {match = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false"]], precheck = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false", "--dry-run"]], not_match = [["--repo", "o/r", "--title", "t"], ["--help"]]}
   binds = ["body_content", "args"]
-  binds_cite = "tools/gh/gh_issue.py:2023"
+  binds_cite = "tools/gh/gh_issue.py:2025"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {body_content = ["--body-file", "--handoff-file"]}
   receipt_writer = true
   backstop = "tools/gh/gh_issue.py"
   prefix = true
-  cite = ["tools/gh/gh_issue.py:2023", "tools/gh/gh_issue.py:2280"]
+  cite = ["tools/gh/gh_issue.py:2025", "tools/gh/gh_issue.py:2282"]
   validates = [
-    {class = "receipt", cite = "tools/gh/gh_issue.py:2023"},
+    {class = "receipt", cite = "tools/gh/gh_issue.py:2025"},
   ]
   provenance = {body = ["--handoff-file", "--body-file", "--body", "--title"]}
   [[tool.mode]]
@@ -227,7 +227,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   class = "external-publish"
   gap = "a dry run exists and is not required (harmonic-forge#1879)"
   guard_note = "deny_advisory_subagent_gh_writes.py:89 covers subagents only"
-  cite = ["tools/gh/gh_issue.py:827"]
+  cite = ["tools/gh/gh_issue.py:831"]
   provenance = {body = ["--body-file", "--body", "--title"]}
 
 [[tool]]
@@ -280,28 +280,28 @@ replay_tool = "imc_waiver"
   match = ["record"]
   class = "external-publish"
   guard_kind = "operator-grant"
-  guard = "IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:303-306)"
-  cite = ["tools/gh/imc_waiver.py:303-306", "tools/gh/imc_waiver.py:325"]
+  guard = "IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:307-310)"
+  cite = ["tools/gh/imc_waiver.py:307-310", "tools/gh/imc_waiver.py:329"]
   provenance = "minted"
   [[tool.mode]]
   name = "end"
   match = ["end"]
   class = "external-publish"
   gap = "posts the end comment and archives the receipt with no dry run"
-  cite = ["tools/gh/imc_waiver.py:563"]
+  cite = ["tools/gh/imc_waiver.py:567"]
   provenance = "minted"
   [[tool.mode]]
   name = "retire --all-closed"
   match = ["retire", "--all-closed"]
   class = "shared-state"
   gap = "archives every closed issue's waiver receipt"
-  cite = ["tools/gh/imc_waiver.py:724", "tools/gh/imc_waiver.py:655", "tools/gh/imc_waiver.py:663"]
+  cite = ["tools/gh/imc_waiver.py:728", "tools/gh/imc_waiver.py:659", "tools/gh/imc_waiver.py:667"]
   [[tool.mode]]
   name = "retire --key"
   match = ["retire"]
   class = "shared-state"
   gap = "archives one waiver receipt"
-  cite = ["tools/gh/imc_waiver.py:731", "tools/gh/imc_waiver.py:655", "tools/gh/imc_waiver.py:663"]
+  cite = ["tools/gh/imc_waiver.py:735", "tools/gh/imc_waiver.py:659", "tools/gh/imc_waiver.py:667"]
 
 [[tool]]
 path = "tools/gh/install_gh_shim.sh"
@@ -366,7 +366,7 @@ mise_tasks = [{task = "l1-post", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "preflight receipt (rule step 3); refresh_main's fetch is a cache (step 2)"
-  cite = ["tools/gh/l1_post.py:4375-4380", "tools/gh/l1_post.py:3187"]
+  cite = ["tools/gh/l1_post.py:4376-4381", "tools/gh/l1_post.py:3188"]
   [[tool.mode]]
   name = "post (every --kind)"
   match = []
@@ -397,16 +397,16 @@ the sweep half of ae-and-sweep once the AE has posted (the second post of a pair
   receipt_writer = true
   backstop = "tools/gh/l1_post.py"
   prefix = true
-  cite = ["tools/gh/l1_post.py:3481", "tools/gh/l1_post.py:4923", "tools/gh/l1_post.py:5059"]
+  cite = ["tools/gh/l1_post.py:3482", "tools/gh/l1_post.py:4924", "tools/gh/l1_post.py:5060"]
   validates = [
-    {class = "receipt", cite = "tools/gh/l1_post.py:4865-4867"},
+    {class = "receipt", cite = "tools/gh/l1_post.py:4866-4868"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:361-396"},
     {class = "freshness", cite = "tools/precheck/gate_receipt.py:655-660"},
-    {class = "args", cite = "tools/gh/l1_post.py:4168-4227"},
-    {class = "body", cite = "tools/gh/l1_post.py:551-557"},
-    {class = "body", cite = "tools/gh/l1_post.py:4886-4916"},
-    {class = "body", cite = "tools/gh/l1_post.py:4978-5048"},
-    {class = "target-state", cite = "tools/gh/l1_post.py:4340-4372"},
+    {class = "args", cite = "tools/gh/l1_post.py:4169-4228"},
+    {class = "body", cite = "tools/gh/l1_post.py:552-558"},
+    {class = "body", cite = "tools/gh/l1_post.py:4887-4917"},
+    {class = "body", cite = "tools/gh/l1_post.py:4979-5049"},
+    {class = "target-state", cite = "tools/gh/l1_post.py:4341-4373"},
   ]
   provenance = {body = ["--file", "--ae-file", "--sweep-file"]}
 
@@ -419,19 +419,19 @@ mise_tasks = [{task = "l2-post", prefix = ["post"]}]
   match = ["snapshot"]
   class = "shared-state"
   gap = "writes a snapshot receipt a later post reads"
-  cite = ["tools/gh/l2_post.py:509", "tools/gh/l2_post.py:103"]
+  cite = ["tools/gh/l2_post.py:511", "tools/gh/l2_post.py:104"]
   [[tool.mode]]
   name = "resolve-lock"
   match = ["resolve-lock"]
   class = "shared-state"
   gap = "clears the issue's failure lock"
-  cite = ["tools/gh/l2_post.py:513", "tools/gh/l2_post.py:459"]
+  cite = ["tools/gh/l2_post.py:515", "tools/gh/l2_post.py:461"]
   [[tool.mode]]
   name = "post"
   match = ["post"]
   class = "external-publish"
   gap = "no dry run"
-  cite = ["tools/gh/l2_post.py:554"]
+  cite = ["tools/gh/l2_post.py:556"]
   provenance = {body = ["--narrative-file", "--real-run", "--status", "--change", "--next"]}
 
 [[tool]]
@@ -479,7 +479,7 @@ mise_tasks = [{task = "post-comment", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "runs every pre-POST refusal, posts nothing, writes its preflight receipt (harmonic-forge#1905)"
-  cite = ["tools/gh/post_comment.py:167", "tools/gh/post_comment.py:209-212"]
+  cite = ["tools/gh/post_comment.py:168", "tools/gh/post_comment.py:210-213"]
   [[tool.mode]]
   name = "post"
   match = []
@@ -487,16 +487,16 @@ mise_tasks = [{task = "post-comment", prefix = []}]
   precheck = "--dry-run"
   examples = {match = [["--repo", "o/r", "--issue", "1", "--file", "f.md"], ["--issue", "1", "--file", "f.md"]], precheck = [["--issue", "1", "--file", "f.md", "--dry-run"]], not_match = [["--help"]]}
   binds = ["body_content", "args"]
-  binds_cite = "tools/gh/post_comment.py:207-214"
+  binds_cite = "tools/gh/post_comment.py:208-215"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {body_content = ["--file"]}
   receipt_writer = true
   backstop = "tools/gh/post_comment.py"
   prefix = true
-  cite = ["tools/gh/post_comment.py:56", "tools/gh/post_comment.py:214"]
+  cite = ["tools/gh/post_comment.py:57", "tools/gh/post_comment.py:215"]
   validates = [
-    {class = "receipt", cite = "tools/gh/post_comment.py:214"},
-    {class = "policy", cite = "tools/gh/post_comment.py:186"},
+    {class = "receipt", cite = "tools/gh/post_comment.py:215"},
+    {class = "policy", cite = "tools/gh/post_comment.py:187"},
   ]
   provenance = {body = ["--file", "--body"]}
 
@@ -508,7 +508,7 @@ mise_tasks = [{task = "l1-issue", prefix = []}]
   match = []
   class = "external-publish"
   gap = "validates before the PATCH, no dry run"
-  cite = ["tools/gh/post_lane1_issue.py:154", "tools/gh/post_lane1_issue.py:209"]
+  cite = ["tools/gh/post_lane1_issue.py:155", "tools/gh/post_lane1_issue.py:211"]
   provenance = {body = ["--body-file"]}
 
 [[tool]]
@@ -793,8 +793,8 @@ path = "tools/gh/gh_read.py"
   name = "default"
   match = []
   class = "local-write"
-  note = "reads GitHub; writes the ETag cache and the budget record, which a reader rederives (rule step 2)"
-  cite = ["tools/gh/gh_read.py:79", "tools/gh/gh_budget.py:113"]
+  note = "reads GitHub; writes the ETag cache, the budget record and, for `thread --max-age`, the shared copy, which a reader rederives (rule step 2)"
+  cite = ["tools/gh/gh_read.py:90", "tools/gh/gh_budget.py:113"]
 
 [[tool]]
 path = "tools/gh/bounded_scan.py"
@@ -1328,6 +1328,8 @@ path = "tools/gh/deferral_store.py"
 path = "tools/gh/footer_digest.py"
 [[library]]
 path = "tools/gh/gh_budget.py"
+[[library]]
+path = "tools/gh/gh_copy.py"
 [[library]]
 path = "tools/gh/gh_read_graphql.py"
 [[library]]

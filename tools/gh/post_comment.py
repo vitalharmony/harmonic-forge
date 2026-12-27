@@ -39,6 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _preflight  # noqa: E402  (harmonic-forge#1905)
+import gh_copy  # noqa: E402  (harmonic-forge#2167: never raises)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 from manifest_identity import apply_project_identity  # noqa: E402
@@ -56,16 +57,16 @@ def post_comment(repo: str, issue: int, body_file: Path, source_content: str) ->
             "gh", "api", "--method", "POST",
             f"repos/{repo}/issues/{issue}/comments",
             "-F", f"body=@{body_file}",
-            "--jq", ".html_url",
+            "--jq", gh_copy.COMMENT_JQ,
         ],
         capture_output=True,
         text=True,
     )
+    comment_url = gh_copy.posted(repo, issue, result.stdout)  # after a failure too: it may have landed
     if result.returncode != 0:
         print(f"[POST-COMMENT] gh api POST failed:\n{result.stderr}", file=sys.stderr)
         return 1
 
-    comment_url = result.stdout.strip()
     print(f"[POST-COMMENT] Posted: {comment_url}")
 
     # The URL ends with #issuecomment-<id> — fetch that exact comment back,

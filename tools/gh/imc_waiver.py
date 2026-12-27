@@ -64,6 +64,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
 sys.path.insert(0, str(HERE.parent / "onboard"))
 sys.path.insert(0, str(HERE.parent / "settings"))
@@ -267,17 +268,21 @@ def comment_body(key: str, repo: str, issue: int, record: dict, branch: str) -> 
 
 def post_and_confirm(repo: str, issue: int, body: str, runner=subprocess.run) -> str:
     """POST the comment over REST, then refetch that exact comment. Returns its
-    URL; raises SystemExit if it did not land as written."""
+    URL; raises SystemExit if it did not land as written. The grants and the preclose
+    records post through here too, so this one call keeps the shared copy current."""
+    import gh_copy  # noqa: PLC0415  (harmonic-forge#2167: never raises; hooks import this module)
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as handle:
         handle.write(body)
         body_file = handle.name
+    said = ""
     try:
         posted = runner(["gh", "api", "--method", "POST", f"repos/{repo}/issues/{issue}/comments",
-                         "-F", f"body=@{body_file}", "--jq", ".html_url"],
+                         "-F", f"body=@{body_file}", "--jq", gh_copy.COMMENT_JQ],
                         capture_output=True, text=True, check=False)
+        said = posted.stdout or ""
     finally:
         Path(body_file).unlink(missing_ok=True)
-    url = (posted.stdout or "").strip()
+        url = gh_copy.posted(repo, issue, said)  # after a failure or a timeout too: it may have landed
     if posted.returncode != 0 or "#issuecomment-" not in url:
         raise SystemExit(f"imc-waiver: posting the waiver comment failed: "
                          f"{(posted.stderr or '').strip() or url or 'no URL returned'}")
