@@ -137,6 +137,7 @@ class WriteTests(Fixture):
         with mock.patch.object(ba, "STATE_PATH", self.state), \
                 mock.patch.object(sys, "stdin", io.StringIO(payload)), \
                 mock.patch.object(sys, "stdout", io.StringIO()) as out, \
+                mock.patch.object(shorthand.manifest_overlay, "_REFUSED", None), \
                 mock.patch.object(shorthand, "record_attribution"), \
                 mock.patch.object(shorthand, "record_attention"):
             shorthand.main()
