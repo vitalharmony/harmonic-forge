@@ -162,11 +162,11 @@ def _git_dir(checkout: Path) -> Path:
     top = _git_lines("-C", str(folder if folder.exists() else checkout),
                      "rev-parse", "--show-toplevel", "--absolute-git-dir")
     if top is None or len(top) != 2 or Path(top[0]).resolve() != checkout.resolve():
-        raise Skip("the file is not in a git checkout of this folder")
+        raise Skip("the file is not in a git checkout of this folder, or git failed")
     if _git_lines("-C", str(checkout), "ls-files", "--", SETTINGS) != []:
-        raise Skip("git tracks it")
+        raise Skip("git tracks it, or git failed")
     if _git_lines("-C", str(checkout), "check-ignore", "-q", "--", SETTINGS) is None:
-        raise Skip("git does not ignore it")
+        raise Skip("git does not ignore it, or git failed")
     return Path(top[1])
 
 
@@ -228,13 +228,22 @@ def sync(projects: list[manifest.Project], blocks: dict[str, list[dict]],
     for project in projects:
         if project.checkout is None:
             continue
-        for checkout in (project.checkout, *project.worktrees):
+        try:
+            checkouts = [project.checkout, *project.worktrees]
+        except Exception as exc:  # noqa: BLE001 -- a `worktree_dir` that names no folder
+            code = 1
+            print(f"sync_pieces: {project.name}: skipped, {exc}", file=sys.stderr)
+            continue
+        for checkout in checkouts:
             try:
-                if checkout.exists():  # raises when a folder above it cannot be entered
-                    print(f"sync_pieces: {checkout / SETTINGS}: {sync_checkout(checkout, blocks, own)}")
-                elif checkout == project.checkout:
-                    print(f"sync_pieces: {project.name}: no checkout on this machine")
-                    break
+                try:
+                    checkout.stat()  # `exists()` can hide a folder that cannot be entered
+                except (FileNotFoundError, NotADirectoryError):
+                    if checkout == project.checkout:
+                        print(f"sync_pieces: {project.name}: no checkout on this machine")
+                        break
+                    continue
+                print(f"sync_pieces: {checkout / SETTINGS}: {sync_checkout(checkout, blocks, own)}")
             except Exception as exc:  # noqa: BLE001 -- whatever it is, the next checkout still runs
                 code = 1
                 print(f"sync_pieces: {checkout / SETTINGS}: skipped, {exc}", file=sys.stderr)
@@ -248,14 +257,14 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--project", type=Path, help="the main checkout of one registered repo")
     args = parser.parse_args(argv)
     try:
-        if reason := may_sync():
-            print(f"sync_pieces: nothing written: {reason}", file=sys.stderr)
-            return 3
         with _lock() as held:
             if not held:
                 print("sync_pieces: nothing written: another sync is running", file=sys.stderr)
                 return 1
-            # Read under the lock, so a sync that waited never writes older lines.
+            # Asked and read under the lock, so a sync that waited acts on what is current.
+            if reason := may_sync():
+                print(f"sync_pieces: nothing written: {reason}", file=sys.stderr)
+                return 3
             blocks, own = wanted()
             projects = manifest.load()
             if args.project:

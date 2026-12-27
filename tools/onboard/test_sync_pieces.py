@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -65,7 +66,8 @@ class Base(unittest.TestCase):
         rows = ([("forge", "F", forge)] if forge else []) + [
             ("one", "A", str(self.one)), ("two", "B", str(self.two)), ("absent", "C", "~/nowhere")]
         self.registry.write_text("".join(
-            f'[[project]]\nname = "{n}"\nprefix = "{p}"\npath = "{path}"\n' for n, p, path in rows))
+            f'[[project]]\nname = "{n}"\nprefix = "{p}"\npath = "{path}"\n' for n, p, path in rows)
+            + '[[project]]\nname = "pathless"\nprefix = "E"\n')
 
     def make_repo(self, name: str) -> Path:
         repo = self.home / name
@@ -154,6 +156,7 @@ class WhatIsKept(Base):
                         "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/deny_bare_cd.py"'}]},
             {"hooks": [{"type": "command", "command": DIGEST + " && ./mine.sh"}]},
             {"hooks": [{"type": "command", "command": "./mine.sh && " + DIGEST}]},
+            {"hooks": [{"type": "command", "command": DIGEST.replace('"', '"./wrap.py" "', 1)}]},
             {"hooks": []}]
         path = self.put(self.one, {**SAVED, "hooks": {"SessionStart": others, "Stop": []}})
         path.chmod(0o600)
@@ -232,6 +235,19 @@ class WhatIsRefused(Base):
         (self.forge / "tools/hooks/role_digest.py").unlink()
         self.assert_nothing_written(2, "role_digest.py")
 
+    def test_a_hook_no_manifest_declares_writes_nothing(self) -> None:
+        with mock.patch.object(S, "SYNCED", (*S.SYNCED, "nope")):
+            self.assert_nothing_written(2, "no manifest declares nope")
+
+    def test_a_worktree_dir_that_names_no_folder_stops_only_its_repo(self) -> None:
+        row = f'path = "{self.one}"\n'
+        self.registry.write_text(self.registry.read_text().replace(
+            row, row + 'worktree_dir = "~no-such-user/w"\n'))
+        code, text = self.run_sync()
+        self.assertEqual(code, 1, text)
+        self.assertIn("one: skipped", text)
+        self.assertEqual(len(commands(self.got(self.two))), 3)
+
     def test_a_broken_registry_writes_nothing(self) -> None:
         self.registry.write_text("[[project]]\nname = 1\n")
         self.assert_nothing_written(2, "nothing written")
@@ -299,6 +315,8 @@ class WhatIsRefused(Base):
             shut.chmod(0)
             try:
                 self.assert_skipped("")
+                with mock.patch.object(Path, "exists", os.path.exists):  # as in Python 3.14
+                    self.assert_skipped("")
             finally:
                 shut.chmod(mode)
         self.assertEqual(self.got(self.one), SAVED)
@@ -359,15 +377,30 @@ class Interrupted(Base):
         self.assertFalse((self.one / ".git" / S.TEMP_NAME).exists())
 
     def test_a_held_lock_ends_the_run(self) -> None:
+        """Held as shared, so a sync that asked for a shared lock would get it."""
         state = self.home / ".claude/state"
         state.mkdir(parents=True)
         with open(state / "forge-sync.lock", "w") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
+            fcntl.flock(held, fcntl.LOCK_SH)
             done = self.child("S.LOCK_WAIT_S = 0.2")
         self.assertEqual(done.returncode, 1)
         self.assertIn("another sync is running", done.stderr)
         self.assertFalse((self.one / S.SETTINGS).exists())
         self.assertEqual(S.LOCK_WAIT_S, 5.0)  # under the belt's 15 s limit for a pull
+
+    def test_the_lock_is_held_while_files_are_written(self) -> None:
+        real, seen = S.sync_checkout, []
+
+        def look(*args):
+            with open(self.home / ".claude/state/forge-sync.lock") as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except OSError:
+                    seen.append("held")
+            return real(*args)
+        with mock.patch.object(S, "sync_checkout", look):
+            self.assertEqual(self.run_sync()[0], 0)
+        self.assertEqual(seen, ["held"] * 3)
 
     def test_a_sync_that_waited_reads_what_is_current(self) -> None:
         """What it read before the wait could be older than what another sync wrote."""
@@ -382,8 +415,12 @@ class Interrupted(Base):
             self.assertEqual(self.run_sync()[0], 0)
         self.assertTrue((self.one / S.SETTINGS).exists())
         self.assertFalse((self.two / S.SETTINGS).exists())
+        (self.one / S.SETTINGS).unlink()
         with lock_after((self.forge / "tools/hooks/role_digest.py").unlink):
             self.assertEqual(self.run_sync()[0], 2)
+        with lock_after(lambda: git("checkout", "-q", "-b", "feature", cwd=self.forge)):
+            self.assertEqual(self.run_sync()[0], 3)
+        self.assertFalse((self.one / S.SETTINGS).exists())
 
     def test_a_lock_freed_during_the_wait_is_taken(self) -> None:
         state = self.home / ".claude/state"
@@ -401,11 +438,28 @@ class PostMerge(Base):
         script = self.forge / "tools/onboard/sync_pieces.py"
         script.parent.mkdir()
         for code, lines in ((0, 0), (3, 0), (1, 1), (2, 1)):
-            script.write_text(f"import sys; print('noise'); sys.exit({code} if '--all' in sys.argv else 9)")
+            script.write_text(f"import sys; print('noise'); print('noise', file=sys.stderr); sys.exit({code} if '--all' in sys.argv else 9)")
             done = subprocess.run([str(REAL / ".githooks/post-merge")], cwd=self.forge,
                                   capture_output=True, text=True, timeout=20)
             self.assertEqual((done.returncode, done.stdout), (0, ""))
             self.assertEqual(done.stderr.count("[sync_pieces]"), lines, (code, done.stderr))
+            self.assertNotIn("noise", done.stderr)
+
+    def test_a_sync_that_hangs_ends_inside_the_belts_limit(self) -> None:
+        """The belt gives its whole fast-forward 15 s. `timeout` is a stand-in that
+        checks the limit it is given, then keeps to a shorter one."""
+        script = self.forge / "tools/onboard/sync_pieces.py"
+        script.parent.mkdir()
+        script.write_text("import time; time.sleep(15)")
+        real = shutil.which("timeout")
+        stub = self.home / "bin/timeout"
+        stub.parent.mkdir()
+        stub.write_text(f'#!/bin/sh\n[ "$1" -le 10 ] || exit 0\nshift\nexec {real} 0.5 "$@"\n')
+        stub.chmod(0o755)
+        done = subprocess.run([str(REAL / ".githooks/post-merge")], cwd=self.forge, timeout=10,
+                              env={**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}"},
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr.count("[sync_pieces]")), (0, 1), done.stderr)
 
     def test_a_consuming_repo_never_runs_the_sync(self) -> None:
         script = self.forge / "tools/onboard/sync_pieces.py"
