@@ -167,20 +167,26 @@ class TestAMalformedRefIsReportedNotDropped(unittest.TestCase):
         self.assertIn("unparseable log line", out)
 
 
-class TestTheGraphqlDefectNamesItsTick(unittest.TestCase):
-    """AC4. A count tells you it happened; the tick tells you where to look."""
+class TestBothBudgetsAreShown(unittest.TestCase):
+    """harmonic-forge#2168: the belt reads through the shared copy, which spends either budget."""
 
-    def test_the_offending_tick_timestamp_is_printed(self):
+    RECORD = {"ts": "2026-09-09T05:00:00Z", "lane": "1", "trigger": "monitor", "matched": [], "emitted": [],
+              "owed_found": [], "actions_taken": [], "repos_polled": [], "calls_rest": 2, "calls_graphql": 3,
+              "http_requests": 5, "from_copy": 41, "lock": "acquired",
+              "ratelimit": {"vitalharmony": {"used": 1000, "reset": 0}},
+              "ratelimit_graphql": {"vitalharmony": {"used": 500, "reset": 0}}}
+
+    def test_a_graphql_call_is_a_figure_and_no_finding(self):
         with tempfile.TemporaryDirectory() as d:
-            path = write_log(d, [{
-                "ts": "2026-09-09T05:00:00Z", "lane": "1", "trigger": "monitor",
-                "matched": [], "emitted": [], "owed_found": [], "actions_taken": [],
-                "repos_polled": [], "calls_rest": 0, "calls_graphql": 3,
-                "lock": "acquired",
-            }])
-            out = run_report(path)
-        self.assertIn("GraphQL call(s) from a scheduled path", out)
-        self.assertIn("2026-09-09T05:00:00Z", out)
+            out = run_report(write_log(d, [self.RECORD]))
+        self.assertIn("rest=2  graphql=3  threads answered from the copy=41", out)
+        self.assertNotIn("scheduled path", out)
+
+    def test_the_hourly_table_shows_the_peak_of_each_budget(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            belt_report.hourly_report([self.RECORD, {**self.RECORD, "ratelimit_graphql": {}}])
+        self.assertIn("vitalharmony 1000 (20%); GraphQL vitalharmony 500 (10%)", buf.getvalue())
 
 
 class TestTheWindowIsAParameterAndSaysItIsAGuess(unittest.TestCase):
@@ -371,10 +377,12 @@ class HourlyReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             log = TickLog(Path(d) / "t.jsonl", lane="l1", trigger="loop")
             log.counter = CallCounter(http_requests=3,
-                                      ratelimit={"vh": {"used": 1, "reset": 2}})
+                                      ratelimit={"vh": {"used": 1, "reset": 2}},
+                                      ratelimit_graphql={"vh": {"used": 3, "reset": 4}}, from_copy=5)
             rec = log.write()
         self.assertEqual(rec["http_requests"], 3)
         self.assertEqual(rec["ratelimit"], {"vh": {"used": 1, "reset": 2}})
+        self.assertEqual((rec["ratelimit_graphql"], rec["from_copy"]), ({"vh": {"used": 3, "reset": 4}}, 5))
         self.assertIn("gh-as probe", rec["excludes"])
 
 

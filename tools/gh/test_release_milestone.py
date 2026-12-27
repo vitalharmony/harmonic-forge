@@ -2,7 +2,6 @@
 release. R-0404 (`l1_post.current_release_milestone`), the parking test in
 `gh_issue` and the belt's `@current-release` resolver must agree on every title
 list, across a turnover and on patch milestones."""
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -27,11 +26,10 @@ ROWS = (
 
 
 def _belt(titles):
-    body = json.dumps([{"title": t} for t in titles])
-    resp = mock.Mock(status=200, body=body)
+    found = [{"title": t, "state": "open"} for t in titles]
     watch_lane_posts._TICK_RELEASE.clear()
     try:
-        with mock.patch.object(watch_lane_posts._etag_cache, "conditional_get", return_value=resp):
+        with mock.patch.object(watch_lane_posts.gh_read, "milestones", return_value=found):
             return watch_lane_posts._current_release("o/r")
     finally:
         watch_lane_posts._TICK_RELEASE.clear()

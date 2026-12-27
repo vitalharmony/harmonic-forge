@@ -236,7 +236,7 @@ import sys
 import time
 from time import monotonic as _monotonic
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -246,7 +246,9 @@ from manifest_identity import workspace_for  # noqa: E402
 from manifest_identity import workspaces as manifest_workspaces  # noqa: E402
 
 import belt_batch_view  # noqa: E402
-import _etag_cache  # noqa: E402  (harmonic-forge#1393: conditional issue and thread reads)
+import _etag_cache  # noqa: E402  (harmonic-forge#1393: conditional reads, and the call counter)
+import gh_copy  # noqa: E402
+import gh_read  # noqa: E402  (harmonic-forge#2168: every thread, from the lanes' shared copy)
 import release_milestone  # noqa: E402  (harmonic-forge#1382 C1: the one current-release definition)
 import belt_candidates  # noqa: E402
 import deferral_store  # noqa: E402  (harmonic-forge#1564: core, so filing never imports the belt)
@@ -383,13 +385,9 @@ def _current_release(repo: str) -> object:
         return _TICK_RELEASE[key]
     result: object = _RELEASE_READ_FAILED
     try:
-        resp = _etag_cache.conditional_get(_account_of(repo), f"repos/{repo}/milestones?state=open&per_page=100",
-                                           _COUNTER)
-        if resp.status in (200, 304) and resp.body:
-            body = json.loads(resp.body)
-            if isinstance(body, list):  # any other shape is a failed read (pass 1)
-                titles = [str(m.get("title") or "") for m in body if isinstance(m, dict)]
-                result = release_milestone.current_release(titles)
+        # `gh_read` gives closed milestones too, and the lowest title wins (harmonic-forge#2168).
+        result = release_milestone.current_release(
+            [m["title"] for m in gh_read.milestones(repo) if m["state"] == "open"])
     except Exception as exc:  # noqa: BLE001 -- reported; the caller fails closed
         print(f"[watch_lane_posts] {repo} milestones unreadable: {exc}", file=sys.stderr)
     if result is _RELEASE_READ_FAILED:
@@ -435,22 +433,29 @@ def _active_milestones(repo: str) -> frozenset[str] | None:
     return frozenset()
 _COUNTER = CallCounter()
 
-#: harmonic-forge#958 AC5: one `issues/{n}` read and one full-thread read per
-#: issue per tick, whichever readers ask. Cleared at the start of every tick
-#: (`_reset_tick_reads`), so nothing is served across ticks. Only successful
-#: reads are kept: a failure is re-attempted by the next caller exactly as
-#: before, so the error semantics (AC6) are unchanged.
-_TICK_META: dict[tuple[str, int], tuple[str | None, set[str] | None, str | None]] = {}
-_TICK_THREADS: dict[tuple[str, int], list[dict]] = {}
-#: harmonic-forge#1830 AC4 (pass 1 survivor 1): the issues whose short read was
-#: already reported this tick. Two readers (the queue and the comment watch) can
-#: each reach the same short thread in one tick; the read is still retried by
-#: each, but the stderr note is printed once.
-_TICK_SHORT_NOTED: set[tuple[str, int]] = set()
-#: harmonic-forge#1831: consecutive ticks each issue's thread read was held short,
-#: and the issues whose current hold episode already printed its stdout line. A
-#: complete read of the issue's thread ends the episode (pops both). Deliberately
-#: NOT cleared by `_reset_tick_reads`/`_end_tick_reads`: they count across ticks.
+class _Read(NamedTuple):
+    """One thread as this tick saw it. `state` is None when it could not be read, and
+    "missing" when the issue is gone; both carry no comments."""
+
+    state: str | None = None
+    labels: set[str] | None = None
+    milestone: str | None = None
+    comments: list[dict] | None = None
+
+
+#: harmonic-forge#958 AC5: one read per issue per tick, whichever readers ask. Cleared at
+#: the start of every tick (`_reset_tick_reads`), so nothing is served across ticks. A
+#: failed read is kept too (harmonic-forge#2168): asking again for each caller would
+#: multiply the waits.
+_TICK_THREADS: dict[tuple[str, int], _Read] = {}
+#: When this tick's reads began: an answer from the shared copy must be newer.
+_TICK_BEGAN = 0.0
+#: Set once the copy's lock could not be had this tick. The rest of the tick reads live.
+_TICK_COPY_BUSY = False
+#: harmonic-forge#1831: consecutive ticks each issue's thread could not be read, and the
+#: issues whose current hold episode already printed its stdout line. A read of the
+#: issue's thread ends the episode (pops both). Deliberately NOT cleared by
+#: `_reset_tick_reads`/`_end_tick_reads`: they count across ticks.
 _SHORT_STREAK: dict[tuple[str, int], int] = {}
 _SHORT_ANNOUNCED: set[tuple[str, int]] = set()
 _SHORT_STREAK_N = 3
@@ -466,21 +471,52 @@ _TICK_READS_ON = False
 
 
 def _reset_tick_reads() -> None:
-    global _TICK_READS_ON
-    _TICK_META.clear()
+    global _TICK_READS_ON, _TICK_BEGAN, _TICK_COPY_BUSY
     _TICK_THREADS.clear()
     _TICK_RELEASE.clear()
-    _TICK_SHORT_NOTED.clear()
+    _TICK_BEGAN = time.time()
+    _TICK_COPY_BUSY = False
     _TICK_READS_ON = True
 
 
 def _end_tick_reads() -> None:
     global _TICK_READS_ON
     _TICK_READS_ON = False
-    _TICK_META.clear()
     _TICK_THREADS.clear()
     _TICK_RELEASE.clear()
-    _TICK_SHORT_NOTED.clear()
+
+
+def _announce_held_threads() -> None:
+    """harmonic-forge#1831: at the end of a tick, one stdout line for a thread that could not
+    be read on `_SHORT_STREAK_N` ticks in a row. A tick counts when another thread of the same
+    account was read in it, or no other was tried, so an outage of everything prints no line
+    per thread (harmonic-forge#2168). A tick that does not count breaks the row."""
+    for key, read in _TICK_THREADS.items():
+        repo, issue = key
+        if read.state is not None:  # it was read, which ends any hold episode
+            _SHORT_STREAK.pop(key, None)
+            if key in _SHORT_ANNOUNCED:
+                _SHORT_ANNOUNCED.discard(key)
+                _save_held_announced()
+            continue
+        others = [other.state for (other_repo, number), other in _TICK_THREADS.items()
+                  if (other_repo, number) != key and _account_of(other_repo) == _account_of(repo)]
+        if others and not any(others):
+            _SHORT_STREAK.pop(key, None)
+            continue
+        streak = _SHORT_STREAK[key] = _SHORT_STREAK.get(key, 0) + 1
+        if streak < _SHORT_STREAK_N or key in _SHORT_ANNOUNCED:
+            continue
+        try:
+            print(f"operator-owed: belt-thread-held {repo}#{issue} thread could not be read on "
+                  f"{streak} consecutive ticks; its posts are not emitted until it is read "
+                  "(harmonic-forge#1831)", flush=True)
+        except (OSError, ValueError):
+            continue  # not delivered, so not announced: the next held tick prints it (#1831 pass 1)
+        # Recorded only once delivered, as deliver_comment_lines does (#697); line first, then
+        # the store, so a crash between them can only repeat the line from the next process.
+        _SHORT_ANNOUNCED.add(key)
+        _save_held_announced()
 
 
 def _load_held_announced(path: Path) -> None:
@@ -961,8 +997,7 @@ def _fetch_comments(repo: str, issue: int, since: str) -> list[dict] | None:
     own: GitHub's `since` filters on a comment's last update, so filtering the
     shared thread on `updated_at` delivers new and edited comments exactly as the old
     `comments?since=` read did, without a URL that slides with the clock. Outside the
-    tick loop no per-tick cache exists, so the thread (an issue read, then its pages,
-    all conditional) is read here; it never falls back to page 1 only. A duplicate
+    tick loop no per-tick cache exists, so the whole thread is read here, live. A duplicate
     delivery is absorbed by the watermark plus the overlap window, as before.
     `None` on any failed read, never `[]`."""
     thread = _fetch_all_comments(repo, issue)
@@ -1346,11 +1381,9 @@ def split_live_discussion_candidates(
 #: same call simply continued under `--queue-for`, which is how it survived.
 
 def _issue_meta(repo: str, issue: int) -> tuple[str | None, set[str] | None, str | None]:
-    """`(state, label names, milestone title)` for `issue` from ONE issue
-    read, or `(None, None, None)` if the fetch failed (harmonic-forge#952:
-    the milestone rides in the same read) (harmonic-forge#854: the state comes
-    from the same call that already read the labels, so retiring a closed
-    issue costs no extra REST call).
+    """`(state, label names, milestone title)` for `issue`, or `(None, None, None)` if the
+    read failed. The state is "missing" for an issue that is gone. They come from the same
+    read as the thread, so retiring a closed issue costs nothing (harmonic-forge#854, #952).
 
     A per-issue, bounded lookup — enrichment on a number `discover_queue`'s
     caller already holds, never a search. Restores the `queue_qualifiers`
@@ -1360,19 +1393,90 @@ def _issue_meta(repo: str, issue: int) -> tuple[str | None, set[str] | None, str
     filter defined and correct but never called, and an epic or a
     Lane-1-owned Tooling Exception issue free to land on Lane 2/3's queue the
     moment its worktree exists."""
-    cached = _TICK_META.get((repo, issue)) if _TICK_READS_ON else None
-    if cached is not None:
-        return cached
-    result = _read_issue_meta(repo, issue)
-    if _TICK_READS_ON and result[0] is not None:  # a read (or a confirmed-missing) is kept; a failure is not
-        _TICK_META[(repo, issue)] = result
-    return result
+    read = _read_thread(repo, issue)
+    return read.state, read.labels, read.milestone
 
 
-#: `(repo, issue)` -> the `comments` count of the issue's most recent read. The page
-#: count of the thread comes from it (harmonic-forge#1393): a page's ETag changes only
-#: when that page does, so a comment that opens page 2 is found only through the count.
-_ISSUE_COMMENTS: dict[tuple[str, int], int] = {}
+def _read_thread(repo: str, issue: int) -> _Read:
+    """The one read behind `_issue_meta` and `_fetch_all_comments` (harmonic-forge#2168).
+    Never raises: any failure is a `_Read` with no state, which every caller holds on."""
+    key = (repo, issue)
+    if _TICK_READS_ON and key in _TICK_THREADS:
+        return _TICK_THREADS[key]
+    calls, read = _COUNTER.http_requests, _Read()
+    try:
+        read = _as_read(_ask_thread(repo, issue))
+        if _COUNTER.http_requests == calls:
+            _COUNTER.from_copy += 1
+    except gh_read.NotFound:
+        read = _after_not_found(repo, issue)
+    except Exception as exc:  # noqa: BLE001 — reported, not swallowed
+        print(f"[watch_lane_posts] {repo}#{issue}: thread read failed; holding this tick: {exc}",
+              file=sys.stderr)
+    if _TICK_READS_ON:
+        _TICK_THREADS[key] = read
+    return read
+
+
+def _as_read(answer: "gh_copy.Answer") -> _Read:
+    issue = answer.issue
+    milestone = issue["milestone"]
+    return _Read(issue["state"], {label["name"] for label in issue["labels"]},
+                 milestone["title"] if milestone else None, answer.comments)
+
+
+def _ask_thread(repo: str, issue: int) -> "gh_copy.Answer":
+    """The thread as of this tick, or an exception. A stale answer is a failed read, never "no
+    work" (harmonic-forge#579). An answer that is stale because the issue is gone carries both
+    marks, so "not found" is tested first. Outside a tick the read is live."""
+    global _TICK_COPY_BUSY
+    if not _TICK_READS_ON or _TICK_COPY_BUSY:
+        return gh_read.thread(repo, issue)
+    asked = time.monotonic()
+    try:
+        answer = gh_read.thread(repo, issue, max_age=time.time() - _TICK_BEGAN)
+        if answer.not_found:
+            raise gh_read.NotFound(f"{repo}#{issue}")
+        if answer.stale:
+            raise gh_read.ReadFailed("the shared copy could not be refreshed")
+        return answer
+    except gh_read.NotFound:
+        raise
+    except Exception:
+        # The copy waits this long for its lock. Another such wait per thread would add up.
+        _TICK_COPY_BUSY = time.monotonic() - asked >= gh_copy.WAIT_SECONDS
+        raise
+
+
+#: The address of an issue or a pull request, as `gh_read` compares it.
+_ADDRESS = re.compile(r"https://github\.com/([^/]+/[^/]+)/(?:issues|pull)/(\d+)", re.I)
+
+
+def _after_not_found(repo: str, issue: int) -> _Read:
+    """The copy found no issue under this number, so REST is asked, live. A confirmed 404 or
+    410 is "missing". REST follows an issue that moved to another repo, and the belt keeps
+    offering it under the number it holds, with the thread from its new place."""
+    account = _account_of(repo)
+    try:
+        resp = _etag_cache.conditional_get(account, f"repos/{repo}/issues/{issue}", _COUNTER)
+        # harmonic-forge#866: a 404 means the issue is gone only when this
+        # account can see the repo itself; a private repo read with the wrong
+        # account 404s too, and must stay unreadable, never retire a real issue.
+        # harmonic-forge#1564 preclose #4: a deleted issue answers 410 Gone.
+        if resp.status in _GONE_STATUSES and _confirmed_missing(repo, issue):
+            print(f"[watch_lane_posts] {repo}#{issue} not found (repo readable as {account}): "
+                  "retiring its candidate", file=sys.stderr)
+            return _Read("missing")
+        found = _ADDRESS.fullmatch(json.loads(resp.body)["html_url"]) if resp.body else None
+        if found and (found[1].lower(), int(found[2])) != (repo.lower(), issue):
+            return _as_read(_ask_thread(found[1], int(found[2])))
+        why = f"not found in the shared copy, then HTTP {resp.status}"
+    except Exception as exc:  # noqa: BLE001 — reported, not swallowed
+        why = str(exc)
+    print(f"[watch_lane_posts] issue read failed for {repo}#{issue} as {account}: {why}", file=sys.stderr)
+    return _Read()
+
+
 #: `(repo, issue)` -> the state `_fetch_all_comments`' own issue read reported
 #: (harmonic-forge#1564 final post-verdict #5). `discover_queue` clears it before
 #: an issue's first read and consults it after the thread read, so a closed
@@ -1391,33 +1495,6 @@ def _note_read_state(repo: str, issue: int, state: str | None) -> None:
     if state is None or _READ_STATE.get((repo, issue)) in _TERMINAL_STATES:
         return
     _READ_STATE[(repo, issue)] = state
-
-
-def _read_issue_meta(repo: str, issue: int) -> tuple[str | None, set[str] | None, str | None]:
-    account = _account_of(repo)
-    try:
-        resp = _etag_cache.conditional_get(account, f"repos/{repo}/issues/{issue}", _COUNTER)
-        if resp.status in (200, 304) and resp.body:
-            meta = json.loads(resp.body)
-            _ISSUE_COMMENTS[(repo, issue)] = int(meta.get("comments") or 0)
-            milestone = (meta.get("milestone") or {}).get("title")
-            return (str(meta["state"]), {str(label["name"]) for label in meta["labels"]},
-                    str(milestone) if milestone else None)
-        # harmonic-forge#866: a 404 means the issue is gone only when this
-        # account can see the repo itself; a private repo read with the wrong
-        # account 404s too, and must stay unreadable, never retire a real issue.
-        # harmonic-forge#1564 preclose #4: a deleted issue answers 410 Gone.
-        if resp.status in _GONE_STATUSES and _confirmed_missing(repo, issue):
-            print(f"[watch_lane_posts] {repo}#{issue} not found (repo readable as {account}): "
-                  "retiring its candidate", file=sys.stderr)
-            return "missing", None, None
-        print(f"[watch_lane_posts] issue read failed for {repo}#{issue} as {account}: "
-              f"HTTP {resp.status}", file=sys.stderr)
-        return None, None, None
-    except Exception as exc:  # noqa: BLE001 — reported, not swallowed
-        print(f"[watch_lane_posts] issue read failed for #{issue}: {exc}",
-              file=sys.stderr)
-        return None, None, None
 
 
 def _fail_may_reach(repo: str, issue: int, lane: str) -> bool:
@@ -1472,12 +1549,9 @@ def _http_status(repo: str, path: str) -> int | None:
 
 
 def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
-    """Every comment on `issue`, or `None` if the fetch itself failed --
-    every page is required, not optional (harmonic-forge#570 preclose
-    finding; harmonic-forge#1393 reads them as explicit conditional pages in
-    place of `--paginate`): a caller deciding "newest classified comment" off page
-    1 of a 50+-comment thread silently picks the wrong one. Two real
-    harmonic-forge issues already exceed 30 comments.
+    """Every comment on `issue`, or `None` if the read failed or the issue is gone. A
+    caller deciding "newest classified comment" needs the whole thread, and `gh_read`
+    refuses one that is short or that moved while it was read (harmonic-forge#1830, #1833).
 
     `None` (harmonic-forge#579 preclose finding) is distinct from `[]`
     for the same reason `discover_queue`'s own fetch-failure return
@@ -1490,146 +1564,10 @@ def _fetch_all_comments(repo: str, issue: int) -> list[dict] | None:
     correctly kept a rate-limited issue as a candidate, but this function
     still silently returned `[]` for it, so it was excluded from `queued`
     anyway and reported as `left-queue-for-l1` -- indistinguishable from
-    the issue actually having been resolved.
-
-    `None` also covers a thread that could not be read whole this tick
-    (harmonic-forge#1830): its length still differs from the issue's
-    comment count after the one refreshed re-read. A partial thread is
-    never returned, because no caller can tell it from a complete one.
-    It also covers a multi-page thread whose second pass returns a
-    different comment-id sequence (harmonic-forge#1833)."""
-    cached = _TICK_THREADS.get((repo, issue)) if _TICK_READS_ON else None
-    if cached is not None:
-        return cached  # harmonic-forge#958 AC5: one full-thread read per issue per tick
-    # harmonic-forge#1393: the page count comes from this tick's issue read (one
-    # conditional `issues/{n}` read, shared with `_issue_meta`), then every page is
-    # read conditionally. An edited comment does not change the issue's ETag but does
-    # change its page's, so the pages are read even when the issue read was a 304.
-    state, *_ = _issue_meta(repo, issue)
-    _note_read_state(repo, issue, state)
-    if state is None or state == "missing":
-        return None  # no readable issue, so no readable thread (never `[]`: that reads as no work)
-    comments = _read_thread_pages(repo, issue, _ISSUE_COMMENTS.get((repo, issue)))
-    if comments is not None:
-        count = _ISSUE_COMMENTS.get((repo, issue))
-        if count is not None and len(comments) != count:
-            # The thread moved while its pages were read (a comment deleted or added
-            # between two page reads shifts every boundary): refresh the count once and
-            # read the pages again (harmonic-forge#1393 AC3). A thread still off after
-            # that is not a complete read, so it is a failed one (harmonic-forge#1830):
-            # `None`, which every caller already holds on, never the short list, which a
-            # caller would take as the whole thread (the comment watch then advanced its
-            # watermark past the missing comment for good). Nothing is memoized, so the
-            # next tick re-reads it.
-            _note_read_state(repo, issue, _read_issue_meta(repo, issue)[0])
-            count = _ISSUE_COMMENTS.get((repo, issue))
-            comments = _read_thread_pages(repo, issue, count)
-            if comments is not None and len(comments) != count:
-                if not (_TICK_READS_ON and (repo, issue) in _TICK_SHORT_NOTED):
-                    print(f"[watch_lane_posts] {repo}#{issue}: thread read short after retry "
-                          f"({len(comments)} of {count}); holding this tick", file=sys.stderr)
-                if _TICK_READS_ON:
-                    if (repo, issue) not in _TICK_SHORT_NOTED:
-                        # harmonic-forge#1831: the first held read of this issue this
-                        # tick advances its streak; at N, one stdout line per episode.
-                        streak = _SHORT_STREAK.get((repo, issue), 0) + 1
-                        _SHORT_STREAK[(repo, issue)] = streak
-                        if streak >= _SHORT_STREAK_N and (repo, issue) not in _SHORT_ANNOUNCED:
-                            try:
-                                print(f"operator-owed: belt-thread-held {repo}#{issue} thread read "
-                                      f"short on {streak} consecutive ticks ({len(comments)} of "
-                                      f"{count}); its posts are not emitted until a complete read "
-                                      "(harmonic-forge#1831)", flush=True)
-                            except (OSError, ValueError):
-                                # Not delivered, so not announced: the next held tick (this
-                                # process or a restarted belt) prints it again (#1831 pass 1).
-                                pass
-                            else:
-                                # Recorded only once delivered, as deliver_comment_lines does
-                                # (#697); line first, then the store, so a crash between them
-                                # can only repeat the line from the next process.
-                                _SHORT_ANNOUNCED.add((repo, issue))
-                                _save_held_announced()
-                    _TICK_SHORT_NOTED.add((repo, issue))
-                return None
-    if comments is not None and not _same_thread_again(repo, issue, comments):
-        # harmonic-forge#1833: the pages moved during the read (a second pass differs), so
-        # the right length is not a whole thread. The #1830 failed read: None, nothing
-        # memoized, the next tick re-reads.
-        print(f"[watch_lane_posts] {repo}#{issue}: thread moved during its read "
-              f"({len(comments)} comments, second pass differs); holding this tick", file=sys.stderr)
-        return None
-    if comments is not None:
-        # harmonic-forge#1831: a complete read ends any hold episode.
-        _SHORT_STREAK.pop((repo, issue), None)
-        if (repo, issue) in _SHORT_ANNOUNCED:
-            _SHORT_ANNOUNCED.discard((repo, issue))
-            _save_held_announced()
-    if comments is not None and _TICK_READS_ON:
-        _TICK_THREADS[(repo, issue)] = comments
-    return comments
-
-
-def _read_thread_pages(repo: str, issue: int, count: int | None) -> list[dict] | None:
-    """The thread's pages, read conditionally, deduplicated by comment id, or `None` if
-    any page fails. `count` is the issue's `comments` field, or None when unknown."""
-    pages = -(-count // _PAGE_SIZE) if count is not None else _MAX_PAGES  # 0 comments: no page to read
-    comments: list[dict] = []
-    seen: set = set()
-    account = _account_of(repo)
-    for page in range(1, min(pages, _MAX_PAGES) + 1):
-        try:
-            resp = _etag_cache.conditional_get(
-                account, f"repos/{repo}/issues/{issue}/comments?per_page={_PAGE_SIZE}&page={page}",
-                _COUNTER)
-        except Exception as exc:  # noqa: BLE001 — reported, not swallowed
-            print(f"[watch_lane_posts] comment fetch failed for #{issue}: {exc}", file=sys.stderr)
-            return None
-        if resp.status not in (200, 304) or resp.body is None:
-            # reported, not swallowed (this used to swallow silently; a quota
-            # exhaustion here previously read as "every issue has no comments,"
-            # i.e. no work, which is exactly the failure this protocol refuses
-            # everywhere else)
-            print(f"[watch_lane_posts] comment fetch failed for #{issue}: "
-                  f"page {page} HTTP {resp.status}", file=sys.stderr)
-            return None
-        try:
-            items = json.loads(resp.body)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(items, list):
-            return None
-        for item in items:
-            # a comment added or deleted between two page reads shifts the page
-            # boundary; the id keeps it from being delivered twice
-            key = item.get("id") if isinstance(item, dict) else None
-            if key is not None and key in seen:
-                continue
-            seen.add(key)
-            comments.append(item)
-        if count is None and len(items) < _PAGE_SIZE:
-            break  # no count to bound the loop: stop at the first short page
-    return comments
-
-
-def _same_thread_again(repo: str, issue: int, comments: list[dict]) -> bool:
-    """harmonic-forge#1833: whether a second pass of the thread's pages returns the same
-    comment-id sequence. A deletion plus an insertion between two page reads keeps the
-    length equal to the count while a comment moves onto a page already read, so length
-    alone cannot accept a multi-page read. One page is one GET and cannot shift across a
-    boundary, so a thread of at most `_PAGE_SIZE` comments (or an unknown count, which the
-    length check also skips) is accepted as read. Unchanged pages come back 304."""
-    count = _ISSUE_COMMENTS.get((repo, issue))
-    if count is None or count <= _PAGE_SIZE:
-        return True
-    again = _read_thread_pages(repo, issue, count)
-    return again is not None and [c.get("id") for c in again] == [c.get("id") for c in comments]
-
-
-#: Comments per thread page, and a ceiling on pages read for one issue (a 5,000-comment
-#: thread is not a thing; the cap only bounds a bad count).
-_PAGE_SIZE = 100
-_MAX_PAGES = 50
+    the issue actually having been resolved."""
+    read = _read_thread(repo, issue)
+    _note_read_state(repo, issue, read.state)
+    return read.comments
 
 
 def _issue_is_open(repo: str, issue: int) -> bool:
@@ -1639,7 +1577,7 @@ def _issue_is_open(repo: str, issue: int) -> bool:
     keeping it queued), unless it is confirmed missing (harmonic-forge#866).
 
     harmonic-forge#958 AC5: it reads through `_issue_meta`, so one
-    `issues/{n}` read per tick serves both. `_issue_meta` already returns
+    read per tick serves both. `_issue_meta` already returns
     "missing" only after `_confirmed_missing`, and `None` on any other failure."""
     state, *_ = _issue_meta(repo, issue)
     if state == "missing":
@@ -1821,13 +1759,11 @@ def discover_queue(repo: str, lane: str,
         comments = _fetch_all_comments(repo, issue)
         if (later := _READ_STATE.get((repo, issue))) in _TERMINAL_STATES:
             # harmonic-forge#1564 terminal-state patch: a closed or missing state
-            # from ANY read of this issue this tick (the read above, the thread
-            # read's own issue read, its retry, the count-mismatch re-read) is
-            # terminal, and is checked before the fetch failure below: a thread
-            # that failed to read never carries a closed issue forward. The issue
-            # is retired exactly as an early closed state is, never classified,
-            # queued or offered (`_note_read_state` keeps a later open read from
-            # replacing it).
+            # from ANY read of this issue this tick is terminal, and is checked before
+            # the fetch failure below: a thread that failed to read never carries a
+            # closed issue forward. The issue is retired exactly as an early closed
+            # state is, never classified, queued or offered (`_note_read_state` keeps
+            # a later open read from replacing it).
             retire(issue, later)
             continue
         if comments is None:
@@ -4441,6 +4377,7 @@ def _main() -> int:
     #: harmonic-forge#1890: the watched lanes' digits, whose same-machine posts
     #: wake the inter-poll sleep early.
     nudge_digits = sorted(lane[1:] for lane in watch)
+    _etag_cache.default_counter = _COUNTER  # harmonic-forge#2168: the shared readers pass none
     while True:
         # harmonic-forge#1890: this poll's start and each watched lane's
         # last_action signature then; a change after it wakes the sleep early.
@@ -4466,12 +4403,14 @@ def _main() -> int:
         #: reads it as a real measurement.
         _calls_at_start = (_COUNTER.calls_rest, _COUNTER.calls_graphql,
                            _COUNTER.http_requests, _COUNTER.calls_304,
-                           _COUNTER.calls_conditional, _COUNTER.calls_403_secondary)
+                           _COUNTER.calls_conditional, _COUNTER.calls_403_secondary,
+                           _COUNTER.from_copy)
         try:
             _etag_cache.prune()  # harmonic-forge#1393: entries unused for 24 hours go
         except Exception as exc:  # noqa: BLE001 - a cache sweep must never stop the belt
             print(f"[watch_lane_posts] etag cache prune failed: {exc}", file=sys.stderr)
         _COUNTER.ratelimit.clear()  # harmonic-forge#959: a per-tick snapshot
+        _COUNTER.ratelimit_graphql.clear()
         _reset_tick_reads()  # harmonic-forge#958 AC5: the memo never spans two ticks
         #: harmonic-forge#638 AC1: whether THIS cycle emitted any stdout
         #: line at all, across every source below (queue-for,
@@ -4651,6 +4590,8 @@ def _main() -> int:
             calls_conditional=_COUNTER.calls_conditional - _calls_at_start[4],
             calls_403_secondary=_COUNTER.calls_403_secondary - _calls_at_start[5],
             ratelimit=dict(_COUNTER.ratelimit),
+            ratelimit_graphql=dict(_COUNTER.ratelimit_graphql),
+            from_copy=_COUNTER.from_copy - _calls_at_start[6],
         )
         if comment_fetch_failed:
             tick.actions_taken.append("comment-fetch-failed")
@@ -4674,6 +4615,7 @@ def _main() -> int:
                              args.scope_repo)
         announce_afk_idle_cutoff(serving_lane, heartbeat_scope(args.repo, args.scope_repo),
                                  args.workspace)
+        _announce_held_threads()  # harmonic-forge#1831: before the tick's reads are dropped
         _end_tick_reads()  # harmonic-forge#958: nothing cached outlives its tick
         quiet_streak = 0 if not quiet else quiet_streak + 1
         polls_this_window += 1

@@ -48,6 +48,9 @@ import gh_budget
 
 
 PRUNE_AFTER_SECONDS = 24 * 3600
+#: Counts a call whose caller passes no counter: the readers behind the shared copy take
+#: none. Only the belt sets it, in its own process (harmonic-forge#2168).
+default_counter: Optional[object] = None
 _ETAG = re.compile(r"(?im)^etag:\s*(.+?)\s*$")
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -121,6 +124,7 @@ def gh_as_raw(
     sent `If-None-Match`) and `calls_403_secondary`. A 403 or 429 naming a secondary
     rate limit is counted and named on stderr, never retried here. `argv` is the
     `gh` argument list starting with `api`; `--include` is added."""
+    counter = default_counter if counter is None else counter
     if counter is not None:
         counter.record(argv)
         if conditional:

@@ -774,7 +774,8 @@ class PrivacyTests(Case):
 
 class LiveTests(Case):
     #: The only production files that may name the copy or a `max_age`. A gate is never one.
-    MAY_USE_THE_COPY = {"tools/gh/gh_copy.py", "tools/gh/gh_read.py"}
+    #: The belt only finds work (harmonic-forge#2168).
+    MAY_USE_THE_COPY = {"tools/gh/gh_copy.py", "tools/gh/gh_read.py", "tools/gh/watch_lane_posts.py"}
     MAY_WRITE_IT = {"tools/gh/post_comment.py", "tools/gh/l1_post.py", "tools/gh/l2_post.py", "tools/gh/gh_issue.py",
                     "tools/gh/imc_waiver.py", "tools/gh/post_lane1_issue.py"}
 
