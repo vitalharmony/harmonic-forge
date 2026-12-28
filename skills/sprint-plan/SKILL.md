@@ -270,8 +270,8 @@ python3 .claude/skills/sprint-plan/scripts/milestone_summary.py --no-summary
    milestone is *current* is reasoning the board structurally cannot hold, so
    reading it from the doc is legitimate under the no-duplication rule.
 2. If it has 0 open issues, reconcile deterministically to the
-   lowest-numbered numeric milestone with open work — `Later` and `Platform`
-   are excluded, neither is a release.
+   lowest-numbered numeric milestone with open work — `Later` is excluded, it is
+   not a release.
 3. If that does not resolve to exactly one candidate, or the doc names a
    milestone that does not exist, **fail loudly**. Never guess forward, never
    emit an empty summary.

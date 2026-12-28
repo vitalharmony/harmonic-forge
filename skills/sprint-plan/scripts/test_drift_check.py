@@ -43,6 +43,24 @@ def row(number, milestone=None, labels=(), children=0, parent=None, blocked=0,
             "parent": f"{api}{parent}" if parent else None, "blocked": blocked}
 
 
+class RoadmapSectionTests(unittest.TestCase):
+    """harmonic-forge#2254: only a numbered milestone needs a ROADMAP section."""
+
+    def _missing(self, *titles):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "ROADMAP.md"
+            doc.write_text("## 3.3 \u2014 a thesis\n\n## Keeping this honest\n", encoding="utf-8")
+            with patch.object(drift_check, "milestone_titles", return_value=list(titles)):
+                return drift_check.milestone_roadmap_drift("vitalharmony/hrse", doc)[0]
+
+    def test_a_title_that_is_no_release_needs_no_section(self):
+        """`milestone_titles` reads closed milestones too, so a retired one stays listed."""
+        self.assertEqual(self._missing("3.3", "Later", "Platform"), [])
+
+    def test_a_release_with_no_section_is_reported(self):
+        self.assertEqual(self._missing("3.3", "3.4", "Platform"), ["3.4"])
+
+
 class PlacementTests(unittest.TestCase):
     """harmonic-forge#2151 (R-0485): epics in `Later`, and inverted releases."""
 

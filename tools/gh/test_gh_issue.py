@@ -876,13 +876,18 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
         discharge.assert_not_called()
         self.assertEqual(self._comments(posts), [])
 
-    def test_hrse_platform_is_exempt_not_parking(self):
-        code, created, record, discharge, posts, _ = self._main(
-            ["--repo", "vitalharmony/hrse", "--milestone", "Platform"],
-            {"3.2": 1, "Platform": 3, "Later": 4})
-        self.assertEqual(code, 0)
-        record.assert_called_once()
-        discharge.assert_not_called()
+    def test_a_title_that_is_no_release_is_refused(self):
+        """harmonic-forge#2254: hrse's Platform took filings until 2026-12-27. The
+        deferral pair does not open it either."""
+        for extra in ([], ["--deferral-trigger", "t", "--deferral-owner", "o"]):
+            with self.subTest(extra=extra):
+                code, created, *_rest, out = self._main(
+                    ["--repo", "vitalharmony/hrse", "--milestone", "Platform", *extra],
+                    {"3.2": 1, "Platform": 3, "Later": 4})
+                self.assertNotEqual(code, 0)
+                created.assert_not_called()
+                self.assertIn("it is not a numbered release", out)
+                self.assertIn("or into 'Later'", out)
 
     def test_hrse_later_needs_a_deferral_too(self):
         """Operator ruling: the rule applies to every milestone-carrying repo."""
@@ -3014,11 +3019,11 @@ class TestParkedWithHandoff(unittest.TestCase):
         out = self._refused(["--title", "t", "--milestone", "0.3", "--parked-with-handoff", "r"])
         self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
 
-    def test_c_an_exempt_milestone_is_refused(self):
+    def test_c_hrse_platform_is_refused(self):
         out = self._refused(["--title", "t", "--milestone", "Platform",
                              "--parked-with-handoff", "r"],
                             milestones=HRSE_MILESTONES, repo=HRSE)
-        self.assertIn("--parked-with-handoff applies only to a parking milestone", out)
+        self.assertIn("--milestone 'Platform': it is not a numbered release", out)
 
     def test_c_later_is_refused(self):
         out = self._refused(["--title", "t", *TO_LATER, "--parked-with-handoff", "r"])
@@ -3029,7 +3034,7 @@ class TestParkedWithHandoff(unittest.TestCase):
         out = self._refused(["--title", "t", "--milestone", "Icebox",
                              "--parked-with-handoff", "r"],
                             milestones={**PARKING_MILESTONES, "Icebox": 99})
-        self.assertIn("refuses 'Icebox': it is not a numbered release", out)
+        self.assertIn("--milestone 'Icebox': it is not a numbered release", out)
 
     def test_c_a_repo_with_no_milestones_is_refused(self):
         # F1749 preclose pass 1: AC4's no-milestones refusal had no test.

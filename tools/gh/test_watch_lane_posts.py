@@ -3923,7 +3923,7 @@ class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
         watch_lane_posts._TICK_RELEASE.clear()
         with patch.object(watch_lane_posts, "_current_release", _REAL_CURRENT_RELEASE), \
              patch("watch_lane_posts._etag_cache.conditional_get", _fake_milestones(["Later", "Platform", "3.3"])):
-            self.assertEqual(watch_lane_posts._active_milestones("vitalharmony/hrse"), frozenset({"3.3", "Platform"}))
+            self.assertEqual(watch_lane_posts._active_milestones("vitalharmony/hrse"), frozenset({"3.3"}))
         watch_lane_posts._TICK_RELEASE.clear()
 
     def _forge_tick(self, milestones):

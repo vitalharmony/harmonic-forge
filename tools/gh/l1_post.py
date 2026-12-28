@@ -2096,12 +2096,6 @@ def validate_milestone_set(repo: str, issue: int) -> None:
     )
 
 
-#: harmonic-forge#1033 (operator ruling 2026-10-16): per repo, milestones R-0404
-#: never refuses, like a repo with no milestones. hrse's `Platform` holds
-#: tooling work that is never in a product release. Keyed by repo: the ruling
-#: names hrse's Platform, not any repo's milestone of that title.
-EXEMPT_MILESTONES = {"vitalharmony/hrse": frozenset({"Platform"})}
-
 import release_milestone  # noqa: E402  (harmonic-forge#1382 C1: the one definition)
 _RELEASE_TITLE = release_milestone.RELEASE_TITLE
 
@@ -2123,8 +2117,8 @@ def validate_milestone_current(repo: str, issue: int, kind: str, ack: str | None
     and holds one outside them where it does; a parked filing
     (`gh_issue.py --parked-with-handoff`, harmonic-forge#1749) carries the ack.
 
-    A repo with no open milestones is exempt, as is an `EXEMPT_MILESTONES`
-    title. `--milestone-ack` overrides; `_post_kind` writes the reason into
+    Only a repo with no open milestones is exempt (harmonic-forge#2254).
+    `--milestone-ack` overrides; `_post_kind` writes the reason into
     the posted body. An unset milestone on a handoff is also
     `validate_milestone_set`'s refusal; on a rework only this one reports it."""
     titles = repo_milestone_titles(repo)
@@ -2133,8 +2127,6 @@ def validate_milestone_current(repo: str, issue: int, kind: str, ack: str | None
     if ack:
         return
     milestone = issue_milestone_title(repo, issue)
-    if milestone in EXEMPT_MILESTONES.get(repo.lower(), frozenset()):
-        return
     current = current_release_milestone(titles)
     if milestone is not None and milestone == current:
         return
@@ -4679,8 +4671,6 @@ def _pre_milestone_current(body: str, pre: PreIssue, ack) -> None:
     once, and the parked routes are separate filings."""
     titles = list(pre.milestone_titles)
     if not titles or pre.milestone is None:
-        return
-    if pre.milestone in EXEMPT_MILESTONES.get(pre.repo.lower(), frozenset()):
         return
     current = current_release_milestone(titles)
     if pre.milestone == current:

@@ -851,12 +851,6 @@ count = 1
 [[finding]]
 rule = "org"
 path = "tools/gh/l1_post.py"
-text = "EXEMPT_MILESTONES = {\"vitalharmony/hrse\": frozenset({\"Platform\"})}"
-count = 1
-
-[[finding]]
-rule = "org"
-path = "tools/gh/l1_post.py"
 text = "return bool(re.search(r\"github\\.com[:/]vitalharmony/hrse$\", normalized))"
 count = 1
 
@@ -1122,12 +1116,6 @@ count = 1
 rule = "project-name"
 path = "tools/gh/l1_post.py"
 text = "\"vitalharmony/openclaw-projects\": \"O\","
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/gh/l1_post.py"
-text = "EXEMPT_MILESTONES = {\"vitalharmony/hrse\": frozenset({\"Platform\"})}"
 count = 1
 
 [[finding]]
