@@ -65,18 +65,32 @@ def payload_data(account: str, payload: object) -> dict:
     return payload["data"]
 
 
+def paired(issue: dict, comments: list[dict]) -> list[dict]:
+    """The comments of an issue that was read just before them. Fewer than it counts is not the
+    whole thread (harmonic-forge#1830); more is a comment posted between the two reads."""
+    if len(comments) < issue["comments"]:
+        raise Refused(f"{len(comments)} of {issue['comments']} comments of {issue['html_url']}")
+    return comments
+
+
+def ask(account: str, query: str) -> dict:
+    """The answer to one query, its errors included. No answer at all, or a refusal for the
+    rate limit, keeps reads off GraphQL for a while."""
+    resp = _etag_cache.gh_as_raw(account, ["api", "graphql", "-f", f"query=query {{ {query} }}"])
+    if resp.status != 200:
+        if resp.status is None or resp.status in (403, 429) and _RATE_LIMIT.search(f"{resp.body}\n{resp.stderr}"):
+            gh_budget.mark_unavailable(account, "graphql", UNAVAILABLE_SECONDS)
+        raise Refused(f"GraphQL: HTTP {resp.status}: {resp.stderr.strip()[:300]}")
+    return json.loads(resp.body)
+
+
 def _repository(account: str, repo: str, fields: str) -> dict:
     match = _REPO.fullmatch(repo)
     if match is None:
         raise ValueError(f"not an OWNER/REPO name: {repo!r}")
     owner, name = match.groups()
-    query = f"query {{ repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ {fields} }} }}"
-    resp = _etag_cache.gh_as_raw(account, ["api", "graphql", "-f", f"query={query}"])
-    if resp.status != 200:
-        if resp.status in (403, 429) and _RATE_LIMIT.search(f"{resp.body}\n{resp.stderr}"):
-            gh_budget.mark_unavailable(account, "graphql", UNAVAILABLE_SECONDS)
-        raise Refused(f"GraphQL: HTTP {resp.status}: {resp.stderr.strip()[:300]}")
-    return payload_data(account, json.loads(resp.body))["repository"]
+    query = f"repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ {fields} }}"
+    return payload_data(account, ask(account, query))["repository"]
 
 
 def _either(number: int, fields: str, issue_only: str = "") -> str:

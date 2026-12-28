@@ -104,8 +104,7 @@ class CallCounter:
     A grep over the skill catches a literal `gh search` and misses a GraphQL
     call reached through a helper. Counting at the single wrapper every call
     passes through cannot be bypassed that way, and AC17 surfaces the count per
-    tick, where a non-zero `calls_graphql` from a scheduled path is a defect
-    rather than a statistic.
+    tick. The belt spends both budgets since harmonic-forge#2168, so both are shown.
     """
 
     calls_rest: int = 0
@@ -124,6 +123,10 @@ class CallCounter:
     #: `{account: {"used", "reset"}}` from the REST `core` bucket's response
     #: headers, the last value seen wins. Cleared per tick by the caller.
     ratelimit: dict[str, dict[str, int]] = field(default_factory=dict)
+    #: The same figures for the GraphQL budget (harmonic-forge#2168).
+    ratelimit_graphql: dict[str, dict[str, int]] = field(default_factory=dict)
+    #: Threads answered with no GitHub call (harmonic-forge#2168).
+    from_copy: int = 0
 
     def record(self, argv: list[str]) -> None:
         self.http_requests += 1
@@ -141,9 +144,11 @@ class CallCounter:
         resource = _RATELIMIT_RESOURCE.search(headers)
         if not used or not reset:
             return
-        if resource and resource.group(1).lower() != "core":
+        name = resource.group(1).lower() if resource else "core"
+        if name not in ("core", "graphql"):
             return
-        self.ratelimit[account] = {"used": int(used.group(1)), "reset": int(reset.group(1))}
+        figures = self.ratelimit if name == "core" else self.ratelimit_graphql
+        figures[account] = {"used": int(used.group(1)), "reset": int(reset.group(1))}
 
 
 # Same form as gh_scan_patterns.py's `_RATELIMIT_*` (multiline, any case; the
@@ -669,6 +674,9 @@ class TickLog:
             "calls_conditional": self.counter.calls_conditional,
             "calls_403_secondary": self.counter.calls_403_secondary,
             "ratelimit": dict(self.counter.ratelimit),
+            # harmonic-forge#2168: the other budget, and the threads that cost no call.
+            "ratelimit_graphql": dict(self.counter.ratelimit_graphql),
+            "from_copy": self.counter.from_copy,
             "excludes": ["gh-as probe", "--paginate extra pages"],
             # Normalised at write time, not at append time: a caller that does
             # `log.matched.append("hrse#1725")` still produces a well-formed

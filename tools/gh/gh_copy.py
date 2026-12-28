@@ -45,7 +45,6 @@ from pathlib import Path
 from typing import Iterator, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _etag_cache  # noqa: E402
 import gh_budget  # noqa: E402
 import gh_read  # noqa: E402
 import gh_read_graphql as graphql  # noqa: E402
@@ -140,11 +139,10 @@ def _missing(path: Path) -> None:
 
 
 def _fresh(record: dict, max_age: float, asked: float) -> bool:
-    """Confirmed within `max_age`, or since the caller asked, and not written over since."""
+    """Confirmed no more than `max_age` before the caller asked, and not written over since."""
     confirmed, now = record.get("confirmed_at", 0), time.time()
     return (record.get("issue") is not None and not record.get("not_found")
-            and record.get("stale_at", 0) < confirmed <= now
-            and (now - confirmed <= max_age or confirmed >= asked))
+            and record.get("stale_at", 0) < confirmed <= now and confirmed >= asked - max_age)
 
 
 # ------------------------------------------------------------------ the write side
@@ -264,15 +262,16 @@ def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, a
     query. Returns why the asked thread could not be read, or ""."""
     _leave(path)
     try:
-        if _load(path).get("issue") is not None:
+        if _load(path).get("issue") is not None and not gh_budget.unavailable(account, "graphql"):
             with contextlib.suppress(Exception):  # the thread itself is still read below
                 _ask_what_changed(account, _due(path, max_age, asked))
             if _fresh(_load(path), max_age, asked):
                 return ""
-        _read_whole(account, repo, number, path)
-        if not _fresh(_load(path), max_age, asked):  # written here while the answer was on its way
+        for _ in range(2):  # again when it came back short, or was written here meanwhile
             _read_whole(account, repo, number, path)
-        return ""
+            if _fresh(_load(path), max_age, asked):
+                return ""
+        return "two reads gave no whole thread"
     except graphql.NotFound:
         _missing(path)
         return NOT_FOUND
@@ -282,14 +281,15 @@ def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, a
 
 def _read_whole(account: str, repo: str, number: int, path: Path, rest: bool = False) -> None:
     """The issue first, then its comments: a change between the two pairs a new thread with an
-    old update time, and the next refresh sees it."""
+    old update time, and the next refresh sees it. A short thread is not taken."""
     started = time.time()
     if rest:
         issue = gh_read._rest_issue(account, repo, number)
         comments = gh_read._rest_comments(account, repo, number)
     else:
         issue, comments = gh_read.issue(repo, number), gh_read.comments(repo, number)
-    _confirm(path, started, {"issue": {**issue, "comments": len(comments)}, "comments": comments})
+    if len(comments) >= issue["comments"]:  # as in `graphql.paired`
+        _confirm(path, started, {"issue": {**issue, "comments": len(comments)}, "comments": comments})
 
 
 def _due(path: Path, max_age: float, asked: float) -> list[tuple[str, int, Path]]:
@@ -329,10 +329,7 @@ def _query(account: str, threads: list[tuple[str, int]]) -> dict[tuple[str, int]
         owner, name = repo.split("/")
         inner = " ".join(f"t{number}: {graphql._either(number, _FIELDS)}" for of, number in threads if of == repo)
         parts.append(f"r{index}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ {inner} }}")
-    resp = _etag_cache.gh_as_raw(account, ["api", "graphql", "-f", f"query=query {{ {' '.join(parts)} }}"])
-    if resp.status != 200:
-        raise graphql.Refused(f"GraphQL: HTTP {resp.status}: {resp.stderr.strip()[:300]}")
-    payload = json.loads(resp.body)
+    payload = graphql.ask(account, " ".join(parts))
     errors = [e for e in payload.get("errors") or [] if e.get("type") != "NOT_FOUND"]
     data = graphql.payload_data(account, {**payload, "errors": errors})
     return {(repo, number): (data[f"r{repos.index(repo)}"] or {}).get(f"t{number}") for repo, number in threads}

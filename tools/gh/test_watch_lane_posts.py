@@ -22,6 +22,8 @@ from unittest.mock import MagicMock, patch
 import belt_candidates
 import candidate_store  # harmonic-forge#1593: the writer
 import deferral_store  # harmonic-forge#1564
+import gh_copy
+import gh_read
 import watch_lane_posts
 from belt_mechanics import SeenSet, Watermarks, query_since
 from watch_lane_posts import (
@@ -398,32 +400,19 @@ class ReportResolutionTests(unittest.TestCase):
         self.assertEqual(buf.getvalue(), "")
 
 
-def _fake_conditional(*, count=0, pages=None, state="open", labels=()):
-    """A `_etag_cache.conditional_get` fake (harmonic-forge#1393): the issue read answers
-    with `count` comments, a thread page answers with `pages[page - 1]` (a list of
-    comment dicts, default none)."""
-    Response = watch_lane_posts._etag_cache.Response
-    pages = pages or []
-
-    def conditional_get(account, path, counter=None):
-        if "/comments" in path:
-            page = int(path.rsplit("page=", 1)[1])
-            return Response(200, json.dumps(pages[page - 1] if page <= len(pages) else []), False)
-        return Response(200, json.dumps({"state": state, "comments": count, "milestone": None,
-                                         "labels": [{"name": n} for n in labels]}), False)
-    return conditional_get
+def _answer(comments=(), *, state="open", labels=(), milestone=None):
+    """What `gh_read.thread` gives (harmonic-forge#2168)."""
+    return gh_copy.Answer({"state": state, "labels": [{"name": n} for n in labels],
+                           "milestone": milestone and {"title": milestone}}, list(comments), 0.0, False)
 
 
-def _fake_milestones(titles, raise_=None):
-    """A `conditional_get` fake for the open-milestones read (harmonic-forge#1489)."""
-    Response = watch_lane_posts._etag_cache.Response
-
-    def conditional_get(account, path, counter=None):
+def _fake_milestones(titles, raise_=None, closed=()):
+    """A `gh_read.milestones` fake (harmonic-forge#1489): open and closed ones, as it gives them."""
+    def milestones(repo):
         if raise_ is not None:
             raise raise_
-        assert "milestones" in path, path
-        return Response(200, json.dumps([{"title": t} for t in titles]), False)
-    return conditional_get
+        return [{"title": t, "state": "closed" if t in closed else "open"} for t in titles]
+    return milestones
 
 
 def _fake_completed(stdout, returncode=0):
@@ -441,56 +430,21 @@ class DiscoverQueueTests(unittest.TestCase):
     def _l1(self, kind):
         return f"## Some post\n\n<!-- l1-post v1; kind={kind}; posted-by=LANE1 -->"
 
-    def _mock_gh(self, comments: dict):
-        """`comments`: {issue: [comment bodies, in order]}.
+    def setUp(self):
+        # harmonic-forge#686: no belt path may issue an issue-number-free account-wide scan, so
+        # with the shared reader stood in for, no `gh` call is left.
+        patcher = patch("belt_mechanics.subprocess.run", side_effect=AssertionError("no gh call expected"))
+        self.gh = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: self.gh.assert_not_called())
 
-        harmonic-forge#518: every call now goes through
-        `belt_mechanics.gh_as`, so the argv shape is
-        `["gh-as", <account>, "gh", ...]`.
-
-        harmonic-forge#686: there is no longer a `search_results` half. The
-        candidate set is an argument to `discover_queue`, supplied by the
-        caller from what the belt already holds, so a `search/issues` call
-        reaching this mock is itself the regression — it fails loudly below
-        rather than being served, which is what makes these tests evidence
-        for AC1 and not merely compatible with it.
-        """
-        def run(argv, **kwargs):
-            self.assertEqual(argv[0], "gh-as",
-                             f"every call must be account-scoped: {argv}")
-            gh_argv = argv[3:]  # strip ["gh-as", <account>, "gh"]
-            self.assertNotIn(
-                "search/issues", gh_argv,
-                "harmonic-forge#686: no belt path may issue an "
-                f"issue-number-free account-wide scan: {argv}")
-            if "api" in gh_argv and any("/comments" in a for a in gh_argv):
-                # harmonic-forge#570 preclose finding: the comments fetch
-                # must be an explicit GET and must read every page -- assert both
-                # rather than just tolerating whichever shape shows up, so a
-                # regression back to an implicit POST or a single page fails
-                # this test instead of silently passing. (harmonic-forge#1393: the
-                # pages are explicit `page=` reads, not `--paginate`.)
-                self.assertIn("-X", gh_argv, f"comments fetch must be explicit GET: {gh_argv}")
-                self.assertEqual(gh_argv[gh_argv.index("-X") + 1], "GET")
-                self.assertNotIn("--paginate", gh_argv)
-                path = next(a for a in gh_argv if a.startswith("repos/") and "/comments" in a)
-                self.assertIn("per_page=100&page=1", path, f"comments fetch must read page 1: {path}")
-                issue = int(path.split("/comments", 1)[0].rsplit("/", 1)[-1])
-                bodies = comments.get(issue, [])
-                return _fake_completed('HTTP/2.0 200 OK\r\nEtag: W/"t"\r\n\r\n'
-                                       + json.dumps([{"body": b} for b in bodies]))
-            if "api" in gh_argv and "--jq" in gh_argv and any(
-                    "labels" in a for a in gh_argv):
-                # harmonic-forge#686/#854: `_issue_meta`'s single-issue read
-                # (state + labels, one call). Bounded -- distinct from the
-                # comments fetch above, which lists an unbounded collection.
-                return _fake_completed('{"state": "open", "labels": []}')
-            raise AssertionError(f"unexpected gh call: {argv}")
-        return run
+    def _threads(self, comments: dict):
+        """A `gh_read.thread` fake. `comments`: {issue: [comment bodies, in order]}."""
+        return lambda repo, issue, max_age=None: _answer([{"body": b} for b in comments.get(issue, [])])
 
     def test_issue_with_matching_marker_as_latest_comment_is_queued(self):
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={1530: [self._l1("handoff"), self._l1("ready-for-l3")]},
                   )):
             self.assertEqual(
@@ -500,8 +454,8 @@ class DiscoverQueueTests(unittest.TestCase):
     def test_issue_superseded_by_a_later_comment_is_not_queued(self):
         """The self-clearing property: once Lane 3 (or anyone) posts after
         the marker, the issue drops out with no separate bookkeeping."""
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={1530: [self._l1("ready-for-l3"),
                                        "## Lane 3 Gate Results — PASS"]},
                   )):
@@ -512,8 +466,8 @@ class DiscoverQueueTests(unittest.TestCase):
         """harmonic-forge#686: an empty candidate set (nothing the caller
         already holds names this repo) short-circuits with no `gh` call at
         all -- there is no search fallback to fall back to."""
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(comments={})):
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(comments={})):
             self.assertEqual(
                 discover_queue("vitalharmony/hrse", "l3", set())[0], {})
 
@@ -522,8 +476,8 @@ class DiscoverQueueTests(unittest.TestCase):
         the kind. An issue that could match two kinds (e.g. it once carried
         an `ae` marker, later superseded by `ready-for-l3`) must appear
         once, with whichever kind is actually latest."""
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={1530: [self._l1("ae"), self._l1("ready-for-l3")]},
                   )):
             queue, _ok = discover_queue("vitalharmony/hrse", "l3", {1530})
@@ -532,8 +486,8 @@ class DiscoverQueueTests(unittest.TestCase):
     def test_two_real_currently_queued_issues_hrse1058_and_1531(self):
         """Live shape observed 2026-09-03: two separate issues, each with
         its own ready-for-l3 comment, no cross-contamination."""
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={
                           1058: [self._l1("handoff"), "## L2P", "## L2D",
                                  self._l1("ready-for-l3")],
@@ -550,8 +504,8 @@ class DiscoverQueueTests(unittest.TestCase):
         vitalharmony/hrse. Before that fix, `QUEUE_KINDS["l3"]` did not
         contain the string at all, so `discover_queue` printed nothing for a
         real, actionable AE."""
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={1725: [self._l1("ae-and-sweep")]},
                   )):
             queue, _ok = discover_queue("vitalharmony/hrse", "l3", {1725})
@@ -563,8 +517,8 @@ class DiscoverQueueTests(unittest.TestCase):
         Lane 3 queue membership. Before the fix, the finding became
         `last_kind`, failed the `last_kind[0] == 'l1'` check, and silently
         dropped a genuinely queued issue out of the belt."""
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={571: [
                           self._l1("ready-for-l3"),
                           "## L2 Finding — receipt-backed finding (harmonic-forge#571)",
@@ -579,8 +533,8 @@ class DiscoverQueueTests(unittest.TestCase):
         finding) must still drop, finding present or not. Uses an `l3`-
         classified superseding comment, which never reaches the `l2`-only
         skip predicate at all -- a coarser check than the one below."""
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={571: [
                           self._l1("ready-for-l3"),
                           "## L2 Finding — receipt-backed finding (harmonic-forge#571)",
@@ -603,8 +557,8 @@ class DiscoverQueueTests(unittest.TestCase):
         of Lane 2's own queue. Reproduced live: mutating the skip predicate
         from `_L2_FINDING_RE` to the broader `_L2_HEADING_RE` makes this
         test fail while leaving every other test in this file green."""
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={571: [
                           self._l1("handoff"),
                           "## L2D — receipt-backed status (harmonic-forge#371)",
@@ -624,8 +578,8 @@ class DiscoverQueueTests(unittest.TestCase):
         regex and forgot the marker-kind branch would be caught here."""
         import l2_post as lp
         finding_body = lp.compose_body("finding", [], "diagnosed a defect")
-        with patch("belt_mechanics.subprocess.run",
-                  side_effect=self._mock_gh(
+        with patch("watch_lane_posts.gh_read.thread",
+                  side_effect=self._threads(
                       comments={571: [self._l1("ready-for-l3"), finding_body]},
                   )):
             queue, _ok = discover_queue("vitalharmony/hrse", "l3", {571})
@@ -1597,102 +1551,38 @@ class CommentWatchCycleTests(unittest.TestCase):
         self.assertEqual(self.wm.get("vitalharmony", self.key), before,
                          "a failed fetch must hold the watermark")
 
-    def test_a_thread_short_after_its_retry_holds_the_watermark_and_is_emitted_later(self):
-        """harmonic-forge#1830 AC2: the thread read stays one comment short after its
-        refreshed re-read (count 2, one comment listed twice). The real
-        `_fetch_all_comments` runs under a faked `conditional_get`. The cycle must
-        report fetch_failed and hold the watermark, so the handoff missing from the
-        short read is announced on the next cycle well past the overlap window, once
-        the thread reads whole."""
-        _etag_cache = watch_lane_posts._etag_cache
+    def test_a_thread_that_cannot_be_read_holds_the_watermark_and_is_emitted_later(self):
+        """harmonic-forge#1830 AC2, #1833 AC4: a thread that reads short, or that moved while it
+        was read, is a failed read. The cycle must report fetch_failed and hold the watermark, so
+        the handoff is announced on a later cycle, well past the overlap window."""
         old = {"id": 90, "body": "note", "created_at": "2026-09-10T09:00:00Z",
                "updated_at": "2026-09-10T09:00:00Z"}
         handoff = {"id": 91, "body": self.HANDOFF, "created_at": "2026-09-10T11:59:00Z",
                    "updated_at": "2026-09-10T11:59:00Z"}
-        thread = {"comments": [old]}
 
-        def cond(account, path, counter=None):
-            if "/comments" in path:
-                return _etag_cache.Response(200, json.dumps(thread["comments"]), False)
-            return _etag_cache.Response(200, json.dumps(
-                {"state": "open", "labels": [], "milestone": None, "comments": 2}), False)
-
-        def cycle(now):
+        def cycle(now, read):
             deferred = []
             watch_lane_posts._reset_tick_reads()
-            # The module stubs `_issue_meta` (no count); the real issue read is what
-            # records the comment count this test is about.
-            with patch.object(_etag_cache, "conditional_get", side_effect=cond), \
-                    patch.object(watch_lane_posts, "_issue_meta", watch_lane_posts._read_issue_meta), \
+            with patch.object(gh_read, "thread", side_effect=read), \
+                    patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502")), \
+                    patch.object(watch_lane_posts, "_issue_meta", _REAL_ISSUE_META), \
                     contextlib.redirect_stderr(io.StringIO()):
                 lines, failed = watch_lane_posts.comment_watch_cycle(
                     self.target, {"l1"}, now, self.wm, self.seen, self.primed,
                     deferred_advances=deferred)
+            watch_lane_posts._end_tick_reads()
             watch_lane_posts.deliver_comment_lines(
                 lines, self.seen, self.wm, deferred, out=io.StringIO())
             return lines, failed
 
         held = watch_lane_posts._parse_iso("2026-09-10T10:00:00Z")
         self.wm.advance("vitalharmony", self.key, held)
-        lines, failed = cycle(self.NOW)
+        lines, failed = cycle(self.NOW, gh_read.ReadFailed("1 of 2 comments"))
         self.assertTrue(failed, "a short thread is a failed read")
         self.assertEqual(lines, [])
         self.assertEqual(self.wm.get("vitalharmony", self.key), held,
-                         "a short thread must hold the watermark")
-        thread["comments"] = [old, handoff]
-        later, failed = cycle("2026-09-10T18:00:00Z")
-        self.assertFalse(failed)
-        self.assertTrue(any("handoff" in ln for ln in self._announced(later)), later)
-
-    def test_a_page_shift_holds_the_watermark_and_the_settled_read_emits_the_handoff(self):
-        """harmonic-forge#1833 AC4: a 101-comment thread whose handoff is c101. While
-        cycle 1 reads it, c5 is deleted and c102 added after page 1, so pass 1 is the
-        right length (101) with the handoff missing. The cycle must fail and hold the
-        watermark; cycle 2 reads the settled thread and announces the handoff."""
-        _etag_cache = watch_lane_posts._etag_cache
-
-        def note(i, at="2026-09-10T09:00:00Z"):
-            return {"id": i, "body": f"note {i}", "created_at": at, "updated_at": at}
-        handoff = {"id": 101, "body": self.HANDOFF, "created_at": "2026-09-10T11:59:00Z",
-                   "updated_at": "2026-09-10T11:59:00Z"}
-        before = [note(i) for i in range(1, 101)] + [handoff]
-        settled = ([note(i) for i in range(1, 5)] + [note(i) for i in range(6, 101)]
-                   + [handoff, note(102, "2026-09-10T12:00:00Z")])
-        state = {"reads": 0, "shift": True}
-
-        def cond(account, path, counter=None):
-            if "/comments" in path:
-                n = int(path.rsplit("page=", 1)[1])
-                state["reads"] += 1
-                thread = before if state["shift"] and state["reads"] == 1 else settled
-                return _etag_cache.Response(
-                    200, json.dumps(thread[(n - 1) * 100:n * 100]), False)
-            return _etag_cache.Response(200, json.dumps(
-                {"state": "open", "labels": [], "milestone": None, "comments": 101}), False)
-
-        def cycle(now):
-            deferred = []
-            state["reads"] = 0
-            watch_lane_posts._reset_tick_reads()
-            with patch.object(_etag_cache, "conditional_get", side_effect=cond), \
-                    patch.object(watch_lane_posts, "_issue_meta", watch_lane_posts._read_issue_meta), \
-                    contextlib.redirect_stderr(io.StringIO()):
-                lines, failed = watch_lane_posts.comment_watch_cycle(
-                    self.target, {"l1"}, now, self.wm, self.seen, self.primed,
-                    deferred_advances=deferred)
-            watch_lane_posts.deliver_comment_lines(
-                lines, self.seen, self.wm, deferred, out=io.StringIO())
-            return lines, failed
-
-        held = watch_lane_posts._parse_iso("2026-09-10T10:00:00Z")
-        self.wm.advance("vitalharmony", self.key, held)
-        lines, failed = cycle(self.NOW)
-        self.assertTrue(failed, "a thread that moved during its read is a failed read")
-        self.assertEqual(lines, [])
-        self.assertEqual(self.wm.get("vitalharmony", self.key), held,
-                         "a moved thread must hold the watermark")
-        state["shift"] = False
-        later, failed = cycle("2026-09-10T18:00:00Z")
+                         "a failed read must hold the watermark")
+        later, failed = cycle("2026-09-10T18:00:00Z", lambda *_, **__: _answer([old, handoff]))
         self.assertFalse(failed)
         self.assertTrue(any("handoff" in ln for ln in self._announced(later)), later)
 
@@ -2475,20 +2365,19 @@ class BeltDedupMechanicTests(unittest.TestCase):
     def test_fetch_comments_returns_none_on_failure_not_empty(self):
         """`[]` means zero comments; failure must be distinguishable, or the
         caller cannot know whether to hold its watermark."""
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get",
-                          side_effect=RuntimeError("rate limit")):
+        with patch.object(gh_read, "thread", side_effect=RuntimeError("rate limit")), \
+                patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502")), \
+                contextlib.redirect_stderr(io.StringIO()):
             self.assertIsNone(watch_lane_posts._fetch_comments("r", 1, "s"))
 
-    def test_fetch_comments_returns_none_on_unparseable_body(self):
-        def page_is_not_json(account, path, counter=None):
-            return _fake_conditional(count=1)(account, path) if "/comments" not in path \
-                else watch_lane_posts._etag_cache.Response(200, "not json", False)
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=page_is_not_json):
+    def test_fetch_comments_returns_none_on_an_answer_of_another_shape(self):
+        with patch.object(gh_read, "thread", return_value=gh_copy.Answer({}, [], 0.0, False)), \
+                patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502")), \
+                contextlib.redirect_stderr(io.StringIO()):
             self.assertIsNone(watch_lane_posts._fetch_comments("r", 1, "s"))
 
     def test_a_genuinely_empty_result_is_still_a_list(self):
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get",
-                          side_effect=_fake_conditional(count=0)):
+        with patch.object(gh_read, "thread", return_value=_answer()):
             self.assertEqual(watch_lane_posts._fetch_comments("r", 1, "s"), [])
 
     def test_overlap_reads_from_before_the_watermark(self):
@@ -3241,12 +3130,18 @@ class PerRepoAccountTests(unittest.TestCase):
 
     def test_each_call_is_scoped_to_its_repos_account(self) -> None:
         seen = []
-        base = _fake_conditional(count=0)
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get",
-                          side_effect=lambda account, path, counter=None: seen.append(account) or base(account, path)):
+
+        def refused(account, *_, **__):
+            seen.append(account)
+            raise RuntimeError("no network in a test")
+        etag = watch_lane_posts._etag_cache
+        with patch.object(etag, "conditional_get", side_effect=refused), \
+                patch.object(etag, "gh_as_raw", side_effect=refused), \
+                contextlib.redirect_stderr(io.StringIO()):
             watch_lane_posts._fetch_comments("kenekted/kenekted-platform", 59, "2026-01-01T00:00:00Z")
             watch_lane_posts._fetch_comments("vitalharmony/hrse", 1, "2026-01-01T00:00:00Z")
-        self.assertEqual(seen, ["harmonicarchitect", "vitalharmony"])
+        # each side of each, then the belt's own REST read
+        self.assertEqual(seen, ["harmonicarchitect"] * 3 + ["vitalharmony"] * 3)
 
     def test_a_dead_extra_account_is_left_out_not_fatal(self) -> None:
         def assert_identity(account):
@@ -3619,6 +3514,18 @@ class TickRateLimitSnapshotTests(unittest.TestCase):
         start = src.index("_calls_at_start = (")
         self.assertIn("_COUNTER.ratelimit.clear()", src[start:start + 900])
         self.assertIn("ratelimit=dict(_COUNTER.ratelimit)", src)
+        self.assertIn("_COUNTER.ratelimit_graphql.clear()", src[start:start + 900])
+        self.assertIn("ratelimit_graphql=dict(_COUNTER.ratelimit_graphql)", src)
+        self.assertIn("from_copy=_COUNTER.from_copy - _calls_at_start[6]", src)
+
+    def test_the_loop_starts_the_reads_after_the_nudge_baseline_and_ends_them_after_the_held_line(self):
+        """harmonic-forge#2168: a post between the two would be in neither, were the clock first."""
+        import inspect
+        src = inspect.getsource(watch_lane_posts._main)
+        order = [src.index(text) for text in (
+            "_etag_cache.default_counter = _COUNTER", "nudge_baseline = _nudge_signatures(",
+            "_reset_tick_reads()", "_announce_held_threads()", "_end_tick_reads()")]
+        self.assertEqual(order, sorted(order))
 
 
 class QueueNoiseFilterTests(unittest.TestCase):
@@ -3917,12 +3824,12 @@ class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
         # turnover from 0.3 to 0.4 moves the belt with R-0404 and the filing gate.
         watch_lane_posts._TICK_RELEASE.clear()
         with patch.object(watch_lane_posts, "_current_release", _REAL_CURRENT_RELEASE), \
-             patch("watch_lane_posts._etag_cache.conditional_get", _fake_milestones(["0.4", "Later"])):
+             patch("watch_lane_posts.gh_read.milestones", _fake_milestones(["0.4", "Later"])):
             self.assertEqual(watch_lane_posts._active_milestones("vitalharmony/harmonic-forge"),
                              frozenset({"0.4"}))
         watch_lane_posts._TICK_RELEASE.clear()
         with patch.object(watch_lane_posts, "_current_release", _REAL_CURRENT_RELEASE), \
-             patch("watch_lane_posts._etag_cache.conditional_get", _fake_milestones(["Later", "Platform", "3.3"])):
+             patch("watch_lane_posts.gh_read.milestones", _fake_milestones(["Later", "Platform", "3.3"])):
             self.assertEqual(watch_lane_posts._active_milestones("vitalharmony/hrse"), frozenset({"3.3"}))
         watch_lane_posts._TICK_RELEASE.clear()
 
@@ -3934,12 +3841,12 @@ class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
                                   "active_milestones": ("@current-release",)})()]
         fake, calls = _fake_milestones([]), []
 
-        def counting(account, path, counter=None):
-            calls.append(path)
-            return fake(account, path, counter)
+        def counting(repo):
+            calls.append(repo)
+            return fake(repo)
         with patch("watch_lane_posts.onboard_manifest.load", return_value=project), \
              patch.object(watch_lane_posts, "_current_release", _REAL_CURRENT_RELEASE), \
-             patch("watch_lane_posts._etag_cache.conditional_get", counting), \
+             patch("watch_lane_posts.gh_read.milestones", counting), \
              patch("watch_lane_posts._issue_meta", side_effect=lambda r, n: ("open", set(), milestones[n])), \
              patch("watch_lane_posts._fetch_all_comments", return_value=[{"body": self.HANDOFF}]), \
              patch("watch_lane_posts.belt_candidates.retire_candidate"), \
@@ -3947,7 +3854,7 @@ class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
             queue, ok = discover_queue("vitalharmony/harmonic-forge", "l2", set(milestones))
         watch_lane_posts._TICK_RELEASE.clear()
         self.assertTrue(ok)
-        return queue, [c for c in calls if "milestones" in c]
+        return queue, calls
 
     def test_unmilestoned_candidates_make_no_milestones_read(self):
         queue, reads = self._forge_tick({1: None, 2: None})
@@ -3967,13 +3874,13 @@ class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
         fake = _fake_milestones(titles or [], raise_=raise_)
         calls = []
 
-        def counting(account, path, counter=None):
-            calls.append(path)
-            return fake(account, path, counter)
+        def counting(repo):
+            calls.append(repo)
+            return fake(repo)
         err = io.StringIO()
         with patch("watch_lane_posts.onboard_manifest.load", return_value=project), \
              patch.object(watch_lane_posts, "_current_release", _REAL_CURRENT_RELEASE), \
-             patch("watch_lane_posts._etag_cache.conditional_get", counting), patch("sys.stderr", err):
+             patch("watch_lane_posts.gh_read.milestones", counting), patch("sys.stderr", err):
             first = watch_lane_posts._active_milestones("vitalharmony/hrse")
             second = watch_lane_posts._active_milestones("vitalharmony/hrse")
         watch_lane_posts._TICK_RELEASE.clear()
@@ -3986,6 +3893,13 @@ class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
     def test_token_follows_the_next_release_when_one_closes(self):
         first, _, _, _ = self._token(["3.10"])  # 3.9 closed, no file edit
         self.assertEqual(first, frozenset({"3.10", "Platform"}))
+
+    def test_a_closed_release_with_a_lower_title_is_never_the_current_one(self):
+        """harmonic-forge#2168: `gh_read` gives closed milestones too."""
+        watch_lane_posts._TICK_RELEASE.clear()
+        with patch("watch_lane_posts.gh_read.milestones", _fake_milestones(["3.3", "3.4"], closed=("3.3",))):
+            self.assertEqual(_REAL_CURRENT_RELEASE("vitalharmony/hrse"), "3.4")
+        watch_lane_posts._TICK_RELEASE.clear()
 
     def test_two_open_releases_scope_only_the_lower(self):
         first, _, _, _ = self._token(["3.4", "3.3"])
@@ -4009,16 +3923,15 @@ class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
         project = [type("P", (), {"repo": "vitalharmony/hrse", "active_milestones": ("@current-release",)})()]
         with patch("watch_lane_posts.onboard_manifest.load", return_value=project), \
              patch.object(watch_lane_posts, "_current_release", _REAL_CURRENT_RELEASE), \
-             patch("watch_lane_posts._etag_cache.conditional_get", _fake_milestones(["Later"])), \
+             patch("watch_lane_posts.gh_read.milestones", _fake_milestones(["Later"])), \
              patch("sys.stderr", io.StringIO()):
             self.assertIsNone(watch_lane_posts._active_milestones("vitalharmony/hrse"))
         watch_lane_posts._TICK_RELEASE.clear()
 
-    def test_a_non_list_body_is_a_failed_read(self):
+    def test_an_answer_of_another_shape_is_a_failed_read(self):
         watch_lane_posts._TICK_RELEASE.clear()
-        Response = watch_lane_posts._etag_cache.Response
         with patch.object(watch_lane_posts, "_current_release", _REAL_CURRENT_RELEASE), \
-             patch("watch_lane_posts._etag_cache.conditional_get", lambda a, p, c=None: Response(200, "{}", False)), \
+             patch("watch_lane_posts.gh_read.milestones", lambda repo: [{}]), \
              patch("sys.stderr", io.StringIO()):
             self.assertIs(watch_lane_posts._current_release("vitalharmony/hrse"),
                           watch_lane_posts._RELEASE_READ_FAILED)
@@ -4029,11 +3942,11 @@ class DiscoverQueueActiveMilestoneTests(unittest.TestCase):
         calls = []
         fake = _fake_milestones(["3.3"])
 
-        def counting(account, path, counter=None):
-            calls.append(path)
-            return fake(account, path, counter)
+        def counting(repo):
+            calls.append(repo)
+            return fake(repo)
         with patch.object(watch_lane_posts, "_current_release", _REAL_CURRENT_RELEASE), \
-             patch("watch_lane_posts._etag_cache.conditional_get", counting), patch("sys.stderr", io.StringIO()):
+             patch("watch_lane_posts.gh_read.milestones", counting), patch("sys.stderr", io.StringIO()):
             watch_lane_posts._current_release("vitalharmony/hrse")
             watch_lane_posts._current_release("VitalHarmony/HRSE")
         self.assertEqual(len(calls), 1)
@@ -4480,28 +4393,18 @@ class IssueMetaReadTests(unittest.TestCase):
     against the real function, with only the gh transport faked."""
 
     def test_one_read_returns_state_and_labels(self):
-        body = ('{"state": "closed", "labels": [{"name": "epic"}, {"name": "bug"}], '
-                '"milestone": {"title": "3.2"}, "comments": 4}')
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get",
-                          return_value=watch_lane_posts._etag_cache.Response(200, body, False)) as g:
+        with patch.object(gh_read, "thread", return_value=_answer(
+                state="closed", labels=("epic", "bug"), milestone="3.2")) as g:
             got = _REAL_ISSUE_META("vitalharmony/hrse", 7)
         # harmonic-forge#952: the milestone rides in the same single read.
         self.assertEqual(got, ("closed", {"epic", "bug"}, "3.2"))
-        g.assert_called_once()
-        # harmonic-forge#1393: the full issue object through the conditional reader (no
-        # `--jq`), and its comment count kept for the thread's page count.
-        self.assertEqual(g.call_args.args[1], "repos/vitalharmony/hrse/issues/7")
-        self.assertEqual(watch_lane_posts._ISSUE_COMMENTS[("vitalharmony/hrse", 7)], 4)
-
-    def test_a_304_serves_the_cached_body(self):
-        body = '{"state": "open", "labels": [], "milestone": null, "comments": 0}'
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get",
-                          return_value=watch_lane_posts._etag_cache.Response(304, body, True)):
-            self.assertEqual(_REAL_ISSUE_META("vitalharmony/hrse", 7), ("open", set(), None))
+        g.assert_called_once_with("vitalharmony/hrse", 7, max_age=None)
 
     def test_a_read_without_state_fails_open(self):
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get",
-                          return_value=watch_lane_posts._etag_cache.Response(200, '["epic"]', False)):
+        no_state = watch_lane_posts._etag_cache.Response(200, "{}", False)
+        with patch.object(gh_read, "thread", return_value=gh_copy.Answer({"labels": []}, [], 0.0, False)), \
+                patch.object(watch_lane_posts._etag_cache, "conditional_get", return_value=no_state), \
+                contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(_REAL_ISSUE_META("vitalharmony/hrse", 7), (None, None, None))
 
 
@@ -4897,19 +4800,25 @@ class MissingIssueRetiresTests(unittest.TestCase):
             patcher = patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        # harmonic-forge#1393: the issue read goes through `_etag_cache.conditional_get`;
-        # `fake_gh` sets the status it answers with, and `_http_status` (the
-        # confirmed-missing probe) still runs through the faked `gh_as`.
+        # harmonic-forge#2168: `fake_gh` sets what the shared reader and the live check of a
+        # "not found" answer with; `_http_status` (the confirmed-missing probe) still runs
+        # through the faked `gh_as`.
         self._issue_status = 200
-        cond = patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=self._cond)
-        cond.start()
-        self.addCleanup(cond.stop)
+        for owner, name, fake in ((gh_read, "thread", self._thread),
+                                  (watch_lane_posts._etag_cache, "conditional_get", self._cond)):
+            patcher = patch.object(owner, name, side_effect=fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _thread(self, repo, issue, max_age=None):
+        if self._issue_status in (404, 410):
+            raise gh_read.NotFound(f"{repo}#{issue}")
+        if self._issue_status != 200:
+            raise gh_read.ReadFailed(f"HTTP {self._issue_status}")
+        return _answer()
 
     def _cond(self, account, path, counter=None):
-        Response = watch_lane_posts._etag_cache.Response
-        if self._issue_status == 200:
-            return Response(200, '{"state": "open", "labels": [], "milestone": null, "comments": 0}', False)
-        return Response(self._issue_status, None, False)
+        return watch_lane_posts._etag_cache.Response(self._issue_status, None, False)
 
     def fake_gh(self, issue_status: int | None, repo_status: int | None, *, raise_on=None):
         from belt_mechanics import GhAsError
@@ -5099,93 +5008,73 @@ class WorkspaceRepoSetTests(unittest.TestCase):
 
 
 class OneReadPerTickTests(unittest.TestCase):
-    """harmonic-forge#958 AC5 (rescoped): within a tick, one `issues/{n}` read
-    serves `_issue_meta` and `_issue_is_open`, and one full-thread read serves
-    every `_fetch_all_comments` caller; outside a tick nothing is cached."""
+    """harmonic-forge#958 AC5, #2168: within a tick, one thread read serves `_issue_meta`,
+    `_issue_is_open` and every `_fetch_all_comments` caller; outside a tick nothing is cached."""
+
+    HRSE = "vitalharmony/hrse"
 
     def setUp(self):
-        self.calls = []
         self.addCleanup(watch_lane_posts._end_tick_reads)
         # The module-wide stub hides `_issue_meta` (setUpModule); these tests
-        # need the real one, with only the gh transport faked.
-        real = patch.object(watch_lane_posts, "_issue_meta", _REAL_ISSUE_META)
-        real.start()
-        self.addCleanup(real.stop)
+        # need the real one, with only the shared reader faked.
+        for patcher in (patch.object(watch_lane_posts, "_issue_meta", _REAL_ISSUE_META),
+                        patch.object(sys, "stderr", io.StringIO())):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(gh_read, "thread", return_value=_answer([{"id": 1, "body": "x"}]))
+        self.thread = patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502"))
+        self.rest = patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def fake_gh_as(self, account, path, counter=None):
-        """The `_etag_cache.conditional_get` seam (harmonic-forge#1393): the issue read
-        and each thread page are separate reads, so a thread costs the issue read plus
-        one page here."""
-        self.calls.append(path)
-        if "/comments" in path:
-            return watch_lane_posts._etag_cache.Response(200, '[{"id": 1, "body": "x"}]', False)
-        return watch_lane_posts._etag_cache.Response(
-            200, '{"state": "open", "labels": [], "milestone": null, "comments": 1}', False)
-
-    def test_meta_and_is_open_share_one_issue_read_within_a_tick(self):
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=self.fake_gh_as):
-            watch_lane_posts._reset_tick_reads()
-            watch_lane_posts._issue_meta("vitalharmony/hrse", 5)
-            self.assertTrue(watch_lane_posts._issue_is_open("vitalharmony/hrse", 5))
-            watch_lane_posts._issue_meta("vitalharmony/hrse", 5)
-        self.assertEqual(len(self.calls), 1, self.calls)
-
-    def test_the_full_thread_is_read_once_per_tick(self):
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=self.fake_gh_as):
-            watch_lane_posts._reset_tick_reads()
-            first = watch_lane_posts._fetch_all_comments("vitalharmony/hrse", 5)
-            second = watch_lane_posts._fetch_all_comments("vitalharmony/hrse", 5)
-        self.assertEqual(first, second)
-        # the issue read (for the page count) plus one page, once; the second call is cached
-        self.assertEqual(len(self.calls), 2, self.calls)
+    def test_every_caller_shares_one_read_within_a_tick(self):
+        watch_lane_posts._reset_tick_reads()
+        watch_lane_posts._issue_meta(self.HRSE, 5)
+        self.assertTrue(watch_lane_posts._issue_is_open(self.HRSE, 5))
+        first = watch_lane_posts._fetch_all_comments(self.HRSE, 5)
+        self.assertEqual(first, watch_lane_posts._fetch_all_comments(self.HRSE, 5))
+        self.assertEqual(first, [{"id": 1, "body": "x"}])
+        self.assertEqual(self.thread.call_count, 1)
 
     def test_a_new_tick_reads_again(self):
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=self.fake_gh_as):
+        for _ in range(2):
             watch_lane_posts._reset_tick_reads()
-            watch_lane_posts._issue_meta("vitalharmony/hrse", 5)
-            watch_lane_posts._reset_tick_reads()
-            watch_lane_posts._issue_meta("vitalharmony/hrse", 5)
-        self.assertEqual(len(self.calls), 2)
+            watch_lane_posts._issue_meta(self.HRSE, 5)
+        self.assertEqual(self.thread.call_count, 2)
 
     def test_nothing_is_cached_outside_a_tick(self):
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=self.fake_gh_as):
-            watch_lane_posts._reset_tick_reads()  # a tick opens...
-            watch_lane_posts._end_tick_reads()    # ...and ends: the cache is off again
-            watch_lane_posts._fetch_all_comments("vitalharmony/hrse", 5)
-            watch_lane_posts._fetch_all_comments("vitalharmony/hrse", 5)
-        self.assertEqual(len(self.calls), 4)  # nothing cached: issue read + page, twice
+        watch_lane_posts._reset_tick_reads()  # a tick opens...
+        watch_lane_posts._end_tick_reads()    # ...and ends: the cache is off again
+        for _ in range(2):
+            watch_lane_posts._fetch_all_comments(self.HRSE, 5)
+        self.assertEqual([c.kwargs for c in self.thread.call_args_list], [{"max_age": None}] * 2)  # both live
 
-    def test_a_failed_read_is_not_cached_and_still_fails_open(self):
-        def failing(account, path, counter=None):
-            self.calls.append(path)
-            return watch_lane_posts._etag_cache.Response(403, None, False)
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=failing), \
-                patch.object(watch_lane_posts, "_confirmed_missing", return_value=False):
-            watch_lane_posts._reset_tick_reads()
-            self.assertTrue(watch_lane_posts._issue_is_open("vitalharmony/hrse", 5))  # AC6: fail open
-            self.assertIsNone(watch_lane_posts._fetch_all_comments("vitalharmony/hrse", 5))  # None, never []
-            self.assertTrue(watch_lane_posts._issue_is_open("vitalharmony/hrse", 5))
-        self.assertEqual(len(self.calls), 3)  # each failure re-attempted, none served from cache
+    def test_a_failed_read_is_not_asked_again_and_still_fails_open(self):
+        self.thread.side_effect = gh_read.ReadFailed("HTTP 403")
+        watch_lane_posts._reset_tick_reads()
+        self.assertTrue(watch_lane_posts._issue_is_open(self.HRSE, 5))  # AC6: fail open
+        self.assertIsNone(watch_lane_posts._fetch_all_comments(self.HRSE, 5))  # None, never []
+        self.assertTrue(watch_lane_posts._issue_is_open(self.HRSE, 5))
+        self.assertEqual((self.thread.call_count, self.rest.call_count), (1, 1))
+        watch_lane_posts._reset_tick_reads()
+        self.thread.side_effect = None
+        self.assertEqual(len(watch_lane_posts._fetch_all_comments(self.HRSE, 5)), 1)  # the next tick asks
 
     def test_a_closed_issue_is_not_open_and_an_open_one_is(self):
         # harmonic-forge#958 preclose pass 2 (sticky-wicket PATCH): the closed branch.
-        def state(value):
-            return lambda account, path, counter=None: watch_lane_posts._etag_cache.Response(
-                200, '{"state": "%s", "labels": [], "milestone": null, "comments": 0}' % value, False)
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=state("closed")):
+        for state in ("closed", "open"):
+            self.thread.return_value = _answer(state=state)
             watch_lane_posts._reset_tick_reads()
-            self.assertFalse(watch_lane_posts._issue_is_open("vitalharmony/hrse", 5))
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=state("open")):
-            watch_lane_posts._reset_tick_reads()
-            self.assertTrue(watch_lane_posts._issue_is_open("vitalharmony/hrse", 5))
+            self.assertEqual(watch_lane_posts._issue_is_open(self.HRSE, 5), state == "open")
 
     def test_a_missing_issue_is_not_open(self):
-        def gone(account, path, counter=None):
-            return watch_lane_posts._etag_cache.Response(404, None, False)
-        with patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=gone), \
+        self.thread.side_effect = gh_read.NotFound("gone")
+        gone = watch_lane_posts._etag_cache.Response(404, None, False)
+        with patch.object(watch_lane_posts._etag_cache, "conditional_get", return_value=gone), \
                 patch.object(watch_lane_posts, "_confirmed_missing", return_value=True):
             watch_lane_posts._reset_tick_reads()
-            self.assertFalse(watch_lane_posts._issue_is_open("vitalharmony/hrse", 5))
+            self.assertFalse(watch_lane_posts._issue_is_open(self.HRSE, 5))
 
 
 class OfferStateTest(unittest.TestCase):

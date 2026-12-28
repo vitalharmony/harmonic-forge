@@ -108,7 +108,7 @@ class Findings:
         print("\nFINDINGS")
         if not self.items:
             print("  none — every repo polled produced at least one event, no")
-            print("  malformed entries, no GraphQL from a scheduled path.")
+            print("  malformed entries.")
             return
         for what, do in self.items:
             print(f"  ** {what}")
@@ -217,7 +217,7 @@ def latency_report(records: list[dict], f: Findings) -> None:
         )
 
 
-#: The REST `core` bucket per account per hour (harmonic-forge#959).
+#: Each budget, per account per hour (harmonic-forge#959).
 BUCKET = 5000
 PHASE1_THRESHOLD = BUCKET // 2
 PHASE1_WINDOW_HOURS = 72
@@ -237,7 +237,7 @@ def hourly_report(records: list[dict]) -> None:
             continue
         key = ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H")
         h = hours.setdefault(key, {"ticks": 0, "requests": 0, "legacy": 0, "peak": {},
-                                   "limited": 0})
+                                   "peak_graphql": {}, "limited": 0})
         h["ticks"] += 1
         try:  # harmonic-forge#1393 AC5: rate-limited REST calls = calls_rest - calls_304
             h["limited"] += int(r.get("calls_rest", 0) or 0) - int(r.get("calls_304", 0) or 0)
@@ -251,6 +251,7 @@ def hourly_report(records: list[dict]) -> None:
         try:
             requests = int(r["http_requests"])
             peaks = {str(a): int(rl["used"]) for a, rl in (r.get("ratelimit") or {}).items()}
+            graphql = {str(a): int(rl["used"]) for a, rl in (r.get("ratelimit_graphql") or {}).items()}
         except (TypeError, ValueError, KeyError, AttributeError):
             # Marked like a legacy record, so its hour never prints a bare
             # count it does not hold (pass-2 survivor 1).
@@ -260,9 +261,11 @@ def hourly_report(records: list[dict]) -> None:
         h["requests"] += requests
         for account, used in peaks.items():
             h["peak"][account] = max(used, h["peak"].get(account, -1))
+        for account, used in graphql.items():
+            h["peak_graphql"][account] = max(used, h["peak_graphql"].get(account, -1))
     if not hours:
         return
-    print("\nhourly (UTC):  hour           ticks  requests  peak used / 5,000")
+    print("\nhourly (UTC):  hour           ticks  requests  peak REST used / 5,000; GraphQL used / 5,000")
     for key in sorted(hours):
         h = hours[key]
         if h["legacy"] == h["ticks"]:
@@ -274,6 +277,9 @@ def hourly_report(records: list[dict]) -> None:
         peak = ", ".join(f"{a} {u} ({u * 100 // BUCKET}%)"
                          for a, u in sorted(h["peak"].items())) or (
             "legacy" if h["legacy"] == h["ticks"] else "no headers")
+        if h["peak_graphql"]:
+            peak += "; GraphQL " + ", ".join(f"{a} {u} ({u * 100 // BUCKET}%)"
+                                             for a, u in sorted(h["peak_graphql"].items()))
         print(f"  {key}:00  {h['ticks']:>5}  {requests:>8}  {peak}")
     if unreadable:
         print(f"  {unreadable} record(s) with unreadable request fields skipped")
@@ -333,7 +339,8 @@ def report(records: list[dict], malformed_lines: list[str], last: int,
           f"first {records[0].get('ts')}   last {records[-1].get('ts')}")
     print(f"  triggers: {dict(Counter(r.get('trigger', '?') for r in records))}")
     print(f"  lock:     {dict(Counter(r.get('lock', '?') for r in records))}")
-    print(f"  calls:    rest={rest}  graphql={graphql}")
+    from_copy = sum(int(r.get("from_copy", 0) or 0) for r in records)
+    print(f"  calls:    rest={rest}  graphql={graphql}  threads answered from the copy={from_copy}")
     # harmonic-forge#1393 AC4: the conditional-read counters. A 304 does not spend the
     # primary rate limit, so the rate-limited REST calls are `calls_rest - calls_304`.
     n304 = sum(int(r.get("calls_304", 0) or 0) for r in records)
@@ -342,14 +349,6 @@ def report(records: list[dict], malformed_lines: list[str], last: int,
     print(f"  conditional: reads={conditional}  304={n304}  "
           f"rate_limited_rest={rest - n304}  secondary_403={secondary}")
     hourly_report(records)
-
-    # AC4 — name the tick, so the defect is findable rather than merely counted.
-    offenders = [r.get("ts") for r in records if r.get("calls_graphql", 0)]
-    if offenders:
-        f.add(f"{graphql} GraphQL call(s) from a scheduled path, in tick(s) "
-              f"{offenders[:5]}{' ...' if len(offenders) > 5 else ''}",
-              "R-0019/AC16: scheduled paths use REST. Find the call in that tick's "
-              "code path and convert it; the 5000/hr complexity quota is shared.")
 
     per_repo = validate_refs(records, f)
 

@@ -160,6 +160,13 @@ class ReadTests(Case):
         self.assertFalse(found.stale)
         self.assertLess(found.age, 5)
 
+    def test_a_clock_set_back_during_the_call_makes_no_old_answer_new(self):
+        """harmonic-forge#2168: the caller asked at 1010 for nothing from before 1005."""
+        record = {"issue": {}, "confirmed_at": 1000}
+        with mock.patch.object(time, "time", return_value=1003):
+            self.assertFalse(C._fresh(record, 5, 1010))
+            self.assertTrue(C._fresh(record, 10, 1010))
+
     def test_an_answer_is_as_old_as_its_request(self):
         self.hold(5)
         self.during = lambda: time.sleep(0.3)
@@ -353,9 +360,20 @@ class ReadTests(Case):
         def delete():
             self.during = lambda: None
             self.issues[5]["comments"].pop()
+            self.issues[5]["issue"]["comments"] = 1
         self.during = delete
         found = self.get(5)
-        self.assertEqual((found.issue["comments"], len(found.comments)), (1, 1))
+        self.assertEqual((found.issue["comments"], len(found.comments), found.stale), (1, 1, False))
+
+    def test_a_thread_that_stays_short_is_read_twice_and_never_given_as_whole(self):
+        """GitHub's count and its list can be out of step for a while."""
+        self.add(5, comments=2)
+        late = self.issues[5]["comments"].pop()
+        with self.assertRaisesRegex(R.ReadFailed, "no whole thread"):
+            self.get(5)
+        self.assertEqual(self.reads(), ["rest 5", "rest 5/comments"] * 2)
+        self.issues[5]["comments"].append(late)
+        self.assertEqual([c["id"] for c in self.get(5).comments], [5000, 5001])
 
     def test_a_damaged_copy_is_read_again(self):
         self.hold(5)
@@ -774,7 +792,8 @@ class PrivacyTests(Case):
 
 class LiveTests(Case):
     #: The only production files that may name the copy or a `max_age`. A gate is never one.
-    MAY_USE_THE_COPY = {"tools/gh/gh_copy.py", "tools/gh/gh_read.py"}
+    #: The belt only finds work (harmonic-forge#2168).
+    MAY_USE_THE_COPY = {"tools/gh/gh_copy.py", "tools/gh/gh_read.py", "tools/gh/watch_lane_posts.py"}
     MAY_WRITE_IT = {"tools/gh/post_comment.py", "tools/gh/l1_post.py", "tools/gh/l2_post.py", "tools/gh/gh_issue.py",
                     "tools/gh/imc_waiver.py", "tools/gh/post_lane1_issue.py"}
 
