@@ -177,9 +177,9 @@ class Included(onboard.Base):
         self.assertIn("mise trust", check.detail)
 
     def test_a_repos_file_tasks_stay_and_win(self) -> None:
-        for folder in FOLDERS:
+        for n, folder in enumerate(FOLDERS):
             with self.subTest(folder):
-                name = "in-" + folder.replace("/", "-").replace(".", "dot-")
+                name = f"in-{n}"
                 self.file_task(f"{folder}/{name}")
                 proc = self.mise("run", "-q", name)
                 self.assertEqual(proc.stdout, f"file {name}\n", proc.stderr)
