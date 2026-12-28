@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -778,6 +779,46 @@ class Unpiped2241(unittest.TestCase):
             with self.subTest(why=why):
                 self.assertIsNone(hook.unpiped(command))
                 self.assert_refused(command, CLAUDECODE="1")
+
+    CUTS = (" | tail -5", "|tail -5", " |& head\n")
+    #: Preclose pass 1: in each, the last command is not the whole command's exit status,
+    #: or more than the named gate runs. Each is given a final cut by the test.
+    NOT_LONE = (
+        "for f in a b; do pytest $f; done", "if pytest a; then pytest b; fi", "(pytest a; pytest b)",
+        "{ pytest a; pytest b; }", "f() { pytest -q; }", "pytest a; pytest b", "pytest a && pytest b",
+        "pytest a | pytest b", "pytest a || true # && pytest", "{ pytest -q & }", "pytest -q a.py &",
+        "!(pytest -q)", "!>/dev/null pytest a", "mise run check ::: check-full", "sudo -b pytest -q",
+        "pytest -q\n", 'pytest "$(pytest a)"', "pytest $X", "pytest -q > f", "pytest a\\",
+        "A\u00e9=1 pytest", "timeout \u0665 pytest", "env -u X pytest")
+    #: Text in a plain shape that this hook refuses for another reason too.
+    OTHER_REASON = ("pytest eval 'pytest; git push' | tail -5", "pytest eval cross_family_call.sh | tail -5",
+                    "pytest eval 'pytest | tail -3' | tail -5")
+
+    def test_only_a_lone_gate_is_accepted(self):
+        for shorter in self.NOT_LONE:
+            with self.subTest(shorter=shorter):
+                self.assertIsNone(hook.unpiped(shorter + self.CUTS[0]))
+
+    def test_a_command_refused_for_another_reason_keeps_that_refusal(self):
+        for command in self.OTHER_REASON:
+            with self.subTest(command=command):
+                self.assertIsNotNone(hook._LONE_GATE.fullmatch(command.rsplit(" | ", 1)[0]))
+                self.assertIsNone(hook.unpiped(command))
+                self.assert_refused(command, CLAUDECODE="1")
+
+    def test_a_long_run_of_blanks_is_read_quickly(self):
+        started = time.monotonic()
+        self.assertIsNone(hook.unpiped("pytest a; git push" + " " * 125000 + "x"))
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_each_plain_shape_around_the_gate(self):
+        for shorter in ("cd '/w x' && pytest -q", "A=1 B= pytest -q", "timeout 600 pytest -q",
+                        "cd /w && A=1 timeout 5m .venv/bin/python3.12 -m pytest -q 't.py::x[a|b]' 2>&1",
+                        '.venv/bin/pytest -k "a or b" 2>/dev/null', "mise run check 2>&1"):
+            for cut in self.CUTS:
+                with self.subTest(shorter=shorter, cut=cut):
+                    self.assertEqual(hook.unpiped(shorter + cut)[0], shorter)
+                    self.assertIsNone(hook.decide(shorter))
 
     def test_a_codex_session_keeps_the_refusal(self):
         self.assert_refused(self.EXAMPLE, "--codex", CLAUDECODE="1")

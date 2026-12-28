@@ -78,15 +78,17 @@ The deny names the split form, the gate alone redirected to a `.claude/cache/`
 log and then a separate read, and says nothing in the call ran (harmonic-forge#1711).
 
 One case of that slip runs instead of being refused (harmonic-forge#2241): in Claude
-Code, a gate that only reads or tests (`_READ_GATES`), piped straight into a `tail` or
-`head` that ends the command, runs without that last step (`unpiped`). The hook returns
-the shorter command and a note, and no permission decision, so permissions judge the
-shorter command. Every other piped gate is refused as above. So is every one in Codex,
+Code, one gate that only reads or tests, in one of `_LONE_GATE`'s shapes, piped straight
+into a `tail` or `head` that ends the command, runs without that last step (`unpiped`).
+The hook returns the shorter command and a note, and no permission decision, so
+permissions judge the shorter command. Every other piped gate is refused as above. So is every one in Codex,
 where running a hook's changed command is not proven. The command lint's own refusal
 (its rule 5) is unchanged.
 Known residuals (#2241): `block_blind_repeat.py` matches exact text, so a failed command
 repeated with the pipe added runs once more; and another repo's Codex wiring that does
 not pass `--codex`, run from a Claude session's shell, gets the changed command.
+`tools/precheck/provenance.py` drops a call whose input a hook changed, so output of a
+changed `gh run view` is not credited as evidence there; that check only logs.
 
 An `l1-post` dry run gates every listed write, not only its own post:
 `l1-post … --dry-run | tail -2 && l1-post …` let a failed dry run through,
@@ -883,35 +885,39 @@ def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
     return None
 
 
-#: Gates that only read or test, so running one without its pipe costs nothing but
-#: output (harmonic-forge#2241). `gate_of`'s names.
-_READ_GATES = frozenset({"pytest", "mise run check", "gh pr checks", "gh run view",
-                         "npm test", "ruff check", "eslint"})
+#: One plain word: no expansion, operator, escape, comment or `!` outside quotes, and no
+#: expansion or escape inside double ones.
+_PLAIN = r"""(?:[\w./:=@%+,~*?\[\]-]|'[^'\n]*'|"[^"$`\\\n]*")+"""
+#: The only commands that run without their pipe (harmonic-forge#2241): an optional
+#: `cd <word> &&`, optional `NAME=value` words and `timeout <n>`, then one gate that only
+#: reads or tests, its plain words, and `2>&1` or `2>/dev/null`. The mise gate takes no
+#: words, since `:::` adds a task. With one gate and no other operator, the shell reports
+#: the gate's own exit status.
+_LONE_GATE = re.compile(
+    rf"(?:cd[ \t]+{_PLAIN}[ \t]*&&[ \t]*)?"
+    rf"(?:[A-Za-z_][A-Za-z0-9_]*=(?:{_PLAIN})?[ \t]+)*(?:timeout[ \t]+[0-9]+[smhd]?[ \t]+)?"
+    rf"(?:(?P<check>mise[ \t]+run[ \t]+check)"
+    rf"|(?:(?:[\w.~/-]*/)?(?:python[\d.]*[ \t]+-m[ \t]+)?(?P<pytest>pytest)"
+    rf"|(?P<other>gh[ \t]+pr[ \t]+checks|gh[ \t]+run[ \t]+view|npm[ \t]+test|ruff[ \t]+check|eslint))"
+    rf"(?:[ \t]+{_PLAIN})*?)"
+    rf"(?:[ \t]+2>(?:&1|/dev/null))?")
 #: A pipe into `tail`/`head` with at most one line or byte count, ending the command.
-_FINAL_CUT = re.compile(r"\|&?[ \t]*(?:tail|head)(?:[ \t]+(?:-\d+|-[nc][ \t]*\+?\d+))?\s*$")
+_FINAL_CUT = re.compile(r"\|&?[ \t]*(?:tail|head)(?:[ \t]+(?:-[0-9]+|-[nc][ \t]*\+?[0-9]+))?\s*$")
 
 
-def unpiped(command: str) -> Optional[tuple[str, str]]:
+def unpiped(command: str, cwd: Optional[str] = None) -> Optional[tuple[str, str]]:
     """(the command without its final `tail`/`head`, the gate), or None to refuse as
-    before (harmonic-forge#2241). Every doubt is None: a here-document, a `!` or a
-    `-c`/`eval` script (either can turn a failure into exit 0), any gate outside
-    `_READ_GATES`, a last command that is not the gate, or a shorter command that this
-    hook would refuse as typed."""
+    before (harmonic-forge#2241). It accepts one closed set of shapes, `_LONE_GATE`, and
+    lists no exclusions: text it does not match in full keeps the refusal. So does a
+    command this hook refuses for more than that gate's pipe: an argument can read as a
+    budget call or as a script that writes."""
     cut = _FINAL_CUT.search(command)
-    if cut is None or "<<" in command or re.search(r"!\s", command):
+    shorter = command[:cut.start()].rstrip(" \t") if cut else ""
+    lone = _LONE_GATE.fullmatch(shorter)
+    if lone is None:
         return None
-    shorter = command[:cut.start()].rstrip()
-    try:
-        last = [c for c in shell_parse.simple_commands(command)
-                if isinstance(c, shell_parse.SimpleCommand)][-1]
-        kept = [c for c in shell_parse.simple_commands(shorter)
-                if isinstance(c, shell_parse.SimpleCommand)][-1]
-        gates = {name for kind, name in _events(command) if kind == "gate"}
-    except (ValueError, IndexError, shell_parse.NotOrdinary):
-        return None
-    gate = gate_of(shell_parse.strip_invocation_prefix(kept.argv))
-    if (last.sep_before not in _PIPES or not gates <= _READ_GATES or gate not in _READ_GATES
-            or _script_arg(kept.argv) is not None or decide(shorter) is not None):
+    gate = " ".join((lone["check"] or lone["pytest"] or lone["other"]).split())
+    if masked_gate(command) != gate or decide(shorter, cwd) is not None:
         return None
     return shorter, gate
 
@@ -939,7 +945,7 @@ def main() -> None:
     if reason is None:
         print(json.dumps({}))
         return
-    shorter = unpiped(command) if _claude_code() else None
+    shorter = unpiped(command, data.get("cwd")) if _claude_code() else None
     if shorter:
         print(json.dumps({
             "hookSpecificOutput": {
