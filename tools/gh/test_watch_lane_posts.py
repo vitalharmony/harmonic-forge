@@ -1564,6 +1564,7 @@ class CommentWatchCycleTests(unittest.TestCase):
             deferred = []
             watch_lane_posts._reset_tick_reads()
             with patch.object(gh_read, "thread", side_effect=read), \
+                    patch.object(watch_lane_posts._etag_cache, "conditional_get", side_effect=RuntimeError("502")), \
                     patch.object(watch_lane_posts, "_issue_meta", _REAL_ISSUE_META), \
                     contextlib.redirect_stderr(io.StringIO()):
                 lines, failed = watch_lane_posts.comment_watch_cycle(
