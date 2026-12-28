@@ -77,6 +77,17 @@ is no `pipefail` exemption (REFORGE): a parse cannot tell whether it is on.
 The deny names the split form, the gate alone redirected to a `.claude/cache/`
 log and then a separate read, and says nothing in the call ran (harmonic-forge#1711).
 
+One case of that slip runs instead of being refused (harmonic-forge#2241): in Claude
+Code, a gate that only reads or tests (`_READ_GATES`), piped straight into a `tail` or
+`head` that ends the command, runs without that last step (`unpiped`). The hook returns
+the shorter command and a note, and no permission decision, so permissions judge the
+shorter command. Every other piped gate is refused as above. So is every one in Codex,
+where running a hook's changed command is not proven. The command lint's own refusal
+(its rule 5) is unchanged.
+Known residuals (#2241): `block_blind_repeat.py` matches exact text, so a failed command
+repeated with the pipe added runs once more; and another repo's Codex wiring that does
+not pass `--codex`, run from a Claude session's shell, gets the changed command.
+
 An `l1-post` dry run gates every listed write, not only its own post:
 `l1-post … --dry-run | tail -2 && l1-post …` let a failed dry run through,
 because the pipe returns `tail`'s exit status (harmonic-forge#1362). "Dry run"
@@ -872,6 +883,45 @@ def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
     return None
 
 
+#: Gates that only read or test, so running one without its pipe costs nothing but
+#: output (harmonic-forge#2241). `gate_of`'s names.
+_READ_GATES = frozenset({"pytest", "mise run check", "gh pr checks", "gh run view",
+                         "npm test", "ruff check", "eslint"})
+#: A pipe into `tail`/`head` with at most one line or byte count, ending the command.
+_FINAL_CUT = re.compile(r"\|&?[ \t]*(?:tail|head)(?:[ \t]+(?:-\d+|-[nc][ \t]*\+?\d+))?\s*$")
+
+
+def unpiped(command: str) -> Optional[tuple[str, str]]:
+    """(the command without its final `tail`/`head`, the gate), or None to refuse as
+    before (harmonic-forge#2241). Every doubt is None: a here-document, a `!` or a
+    `-c`/`eval` script (either can turn a failure into exit 0), any gate outside
+    `_READ_GATES`, a last command that is not the gate, or a shorter command that this
+    hook would refuse as typed."""
+    cut = _FINAL_CUT.search(command)
+    if cut is None or "<<" in command or re.search(r"!\s", command):
+        return None
+    shorter = command[:cut.start()].rstrip()
+    try:
+        last = [c for c in shell_parse.simple_commands(command)
+                if isinstance(c, shell_parse.SimpleCommand)][-1]
+        kept = [c for c in shell_parse.simple_commands(shorter)
+                if isinstance(c, shell_parse.SimpleCommand)][-1]
+        gates = {name for kind, name in _events(command) if kind == "gate"}
+    except (ValueError, IndexError, shell_parse.NotOrdinary):
+        return None
+    gate = gate_of(shell_parse.strip_invocation_prefix(kept.argv))
+    if (last.sep_before not in _PIPES or not gates <= _READ_GATES or gate not in _READ_GATES
+            or _script_arg(kept.argv) is not None or decide(shorter) is not None):
+        return None
+    return shorter, gate
+
+
+def _claude_code() -> bool:
+    """True only in a Claude Code session: a Codex one keeps the refusal."""
+    return (os.environ.get("CLAUDECODE") == "1" and "--codex" not in sys.argv[1:]
+            and os.environ.get("LANE_AGENT") != "codex")
+
+
 def main() -> None:
     try:
         data = json.load(sys.stdin)
@@ -888,6 +938,18 @@ def main() -> None:
     reason = decide(command, cwd=data.get("cwd"))
     if reason is None:
         print(json.dumps({}))
+        return
+    shorter = unpiped(command) if _claude_code() else None
+    if shorter:
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "updatedInput": {**data["tool_input"], "command": shorter[0]},
+                "additionalContext": (
+                    f"Ran `{shorter[1]}` without the final `tail`/`head`, so its exit code and "
+                    f"full output are kept (R-0425). Leave the pipe out next time."),
+            },
+        }))
         return
     print(f"block_gate_and_write_same_command: deny: {reason}", file=sys.stderr)
     print(json.dumps({
