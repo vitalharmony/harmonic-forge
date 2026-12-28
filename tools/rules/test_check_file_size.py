@@ -68,6 +68,11 @@ class AsksForAnalysis(Scratch):
         self.assertIn("What one responsibility does this file have?", out)
         self.assertIn("Why is it better kept together than split?", out)
 
+    def assert_grew(self, message: str) -> None:
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn(message, out)
+
     def assert_silent(self) -> None:
         self.assertEqual(self.run_check(), (0, ""))
 
@@ -83,8 +88,20 @@ class AsksForAnalysis(Scratch):
         self.write("tools/new.py", HEADER + lines(300))
         self.assert_silent()
 
-    def test_an_empty_answer_or_one_below_the_header_is_none(self):
-        for text in ("# Size analysis:\n" + lines(300), lines(300) + HEADER):
+    def test_an_answer_may_open_with_a_quote_or_other_mark(self):
+        for answer in ('"It belongs together because x"', "`run` is one parser", "** one parser", "- one parser"):
+            with self.subTest(answer=answer):
+                self.write("tools/new.py", f"# Size analysis: {answer}\n" + lines(300))
+                self.assert_silent()
+
+    def test_the_header_ends_at_its_fortieth_line(self):
+        self.write("tools/new.py", lines(39) + HEADER + lines(300, "y"))
+        self.assert_silent()
+        self.write("tools/new.py", lines(40) + HEADER + lines(300, "y"))
+        self.assert_asks("tools/new.py")
+
+    def test_an_empty_answer_is_none(self):
+        for text in ("# Size analysis:\n" + lines(300), "/* Size analysis: */\n" + lines(300)):
             with self.subTest(text=text[:20]):
                 self.write("tools/new.py", text)
                 self.assert_asks("tools/new.py")
@@ -93,11 +110,22 @@ class AsksForAnalysis(Scratch):
         self.write("tools/a.py", lines(310))
         self.assert_asks("tools/a.py is 310 lines")
 
+    def test_a_file_at_the_threshold_that_grows_by_one_line_fails(self):
+        self.write("tools/edge.py", lines(300))
+        self.commit()
+        self.commit()
+        self.write("tools/edge.py", lines(301))
+        self.assert_asks("tools/edge.py is 301 lines")
+
+    def test_every_source_type_is_counted(self):
+        for suffix in ("py", "ts", "tsx", "js", "mjs", "sh"):
+            with self.subTest(suffix=suffix):
+                self.write(f"tools/new.{suffix}", lines(301))
+                self.assert_asks(f"tools/new.{suffix} is 301 lines")
+
     def test_growth_past_the_threshold_is_reported_and_passes(self):
         self.write("tools/big.py", lines(420))
-        code, out = self.run_check()
-        self.assertEqual(code, 0)
-        self.assertIn("tools/big.py grew by 20 lines to 420", out)
+        self.assert_grew("tools/big.py grew by 20 lines to 420")
 
     def test_a_split_passes_with_no_message(self):
         self.write("tools/whole.py", lines(900))
@@ -111,6 +139,25 @@ class AsksForAnalysis(Scratch):
     def test_a_renamed_file_is_compared_with_its_old_path(self):
         self.git("mv", "tools/big.py", "tools/moved.py")
         self.assert_silent()
+
+    def test_a_file_moved_in_from_where_the_threshold_does_not_apply_is_new(self):
+        for old in ("scripts/1-fix.py", "tests/helper.py", "tools/runner"):
+            with self.subTest(old=old):
+                self.write(old, lines(500, "z"))
+                self.commit()
+                self.commit()
+                self.git("mv", old, "tools/live.py")
+                self.assert_asks("tools/live.py is 500 lines")
+                self.git("reset", "-q", "--hard")
+
+    def test_a_file_that_replaces_a_link_is_new(self):
+        (self.root / "tools/link.py").symlink_to("big.py")
+        self.git("add", "tools/link.py")
+        self.commit()
+        self.commit()
+        (self.root / "tools/link.py").unlink()
+        self.write("tools/link.py", lines(500))
+        self.assert_asks("tools/link.py is 500 lines")
 
     def test_a_deleted_file_is_no_change_to_size(self):
         self.git("rm", "-q", "tools/big.py")
@@ -156,7 +203,7 @@ class TheBase(Scratch):
         self.git("update-ref", "refs/remotes/origin/main", "main")
         self.git("checkout", "-q", "feat")
         self.assertEqual(size.base_commit(self.root), fork)
-        self.assertEqual(self.run_check()[0], 1)
+        self.assertIn("tools/new.py is 500 lines", self.run_check()[1])
 
     def test_on_main_it_is_the_first_parent(self):
         parent = self.commit()
@@ -173,14 +220,16 @@ class TheBase(Scratch):
         self.git("clone", "-q", "--depth", "2", f"file://{self.root}", str(clone), cwd=self.root.parent)
         self.git("update-ref", "-d", "refs/remotes/origin/main", cwd=clone)
         self.assertEqual(size.base_commit(clone), parent)
-        self.assertEqual(self.run_check(cwd=clone)[0], 1)
+        self.assertIn("tools/new.py is 500 lines", self.run_check(cwd=clone)[1])
 
     def test_two_named_commits_are_compared_without_the_working_tree(self):
         base = self.commit()
         self.write("tools/new.py", lines(500))
         head = self.commit()
         self.git("rm", "-q", "tools/new.py")
-        self.assertEqual(self.run_check("--base", base, "--head", head)[0], 1)
+        code, out = self.run_check("--base", base, "--head", head)
+        self.assertEqual(code, 1, out)
+        self.assertIn("tools/new.py is 500 lines", out)
 
 
 class OnePlace(unittest.TestCase):

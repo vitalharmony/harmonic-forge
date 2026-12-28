@@ -7,7 +7,8 @@ forbidden: it asks for a `Size analysis:` line in the file's header. This check
 tests only that the line is there; a reviewer judges what it says.
 
 The base is compared with the working tree, so nothing is stored. A new file is
-seen only once it is added to git. No tracked source file is generated today;
+seen only once it is added to git. Source files are known by their extension, so
+a script with none is not counted. No tracked source file is generated today;
 when the first appears, leave it out in `counts`.
 
 Exit codes: 0 nothing is missing, 1 a file needs an analysis, 2 there is no base
@@ -27,7 +28,7 @@ HEADER_LINES = 40
 
 _SOURCE = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".sh"})
 _LEFT_OUT = frozenset({"tests", "testdata", "fixtures"})
-_ANALYSIS = re.compile(r"Size analysis:[ \t]*\w")
+_ANALYSIS = re.compile(r"Size analysis:.*\w")
 _REGULAR = frozenset({"100644", "100755"})
 
 ASK = """\
@@ -87,7 +88,8 @@ def base_commit(root: Path) -> str:
 
 def changes(root: Path, base: str, head: str | None = None) -> list[Change]:
     """Every source file that differs, with its old and new line counts. A
-    renamed file is compared with its old path; a new file's old count is 0."""
+    renamed file is compared with its old path. The old count is 0 for a new file
+    and for one the threshold did not apply to before."""
     ends = [base, head] if head else [base]
     fields = output(root, "diff", "--raw", "-M", "-z", "--no-abbrev", "--no-relative", *ends, "--")
     rows = iter(fields.decode("utf-8", "surrogateescape").split("\0"))
@@ -95,14 +97,15 @@ def changes(root: Path, base: str, head: str | None = None) -> list[Change]:
     for row in rows:
         if not row:
             continue
-        _old_mode, new_mode, old_blob, new_blob, status = row.split(" ")
-        path = next(rows)
+        old_mode, new_mode, old_blob, new_blob, status = row[1:].split(" ")
+        was = path = next(rows)
         if status[0] == "R":
             path = next(rows)
         if new_mode not in _REGULAR or not counts(path):
             continue
         text = output(root, "cat-file", "blob", new_blob) if head else (root / path).read_bytes()
-        old = 0 if not old_blob.strip("0") else output(root, "cat-file", "blob", old_blob).count(b"\n")
+        applied = old_mode in _REGULAR and counts(was)
+        old = output(root, "cat-file", "blob", old_blob).count(b"\n") if applied else 0
         header = text.decode("utf-8", "replace").split("\n")[:HEADER_LINES]
         found.append(Change(path, old, text.count(b"\n"), any(_ANALYSIS.search(line) for line in header)))
     return found
