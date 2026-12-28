@@ -77,6 +77,19 @@ is no `pipefail` exemption (REFORGE): a parse cannot tell whether it is on.
 The deny names the split form, the gate alone redirected to a `.claude/cache/`
 log and then a separate read, and says nothing in the call ran (harmonic-forge#1711).
 
+One case of that slip runs instead of being refused (harmonic-forge#2241): in Claude
+Code, one gate that only reads or tests, in one of `_LONE_GATE`'s shapes, piped straight
+into a `tail` or `head` that ends the command, runs without that last step (`unpiped`).
+The hook returns the shorter command and a note, and no permission decision, so
+permissions judge the shorter command. Every other piped gate is refused as above. So is every one in Codex,
+where running a hook's changed command is not proven. The command lint's own refusal
+(its rule 5) is unchanged.
+Known residuals (#2241): `block_blind_repeat.py` matches exact text, so a failed command
+repeated with the pipe added runs once more; and another repo's Codex wiring that does
+not pass `--codex`, run from a Claude session's shell, gets the changed command.
+`tools/precheck/provenance.py` drops a call whose input a hook changed, so output of a
+changed `gh run view` is not credited as evidence there; that check only logs.
+
 An `l1-post` dry run gates every listed write, not only its own post:
 `l1-post … --dry-run | tail -2 && l1-post …` let a failed dry run through,
 because the pipe returns `tail`'s exit status (harmonic-forge#1362). "Dry run"
@@ -872,6 +885,49 @@ def decide(command: str, cwd: Optional[str] = None) -> Optional[str]:
     return None
 
 
+#: One plain word: no expansion, operator, escape, comment or `!` outside quotes, and no
+#: expansion or escape inside double ones.
+_PLAIN = r"""(?:[\w./:=@%+,~*?\[\]-]|'[^'\n]*'|"[^"$`\\\n]*")+"""
+#: The only commands that run without their pipe (harmonic-forge#2241): an optional
+#: `cd <word> &&`, optional `NAME=value` words and `timeout <n>`, then one gate that only
+#: reads or tests, its plain words, and `2>&1` or `2>/dev/null`. The mise gate takes no
+#: words, since `:::` adds a task. With one gate and no other operator, the shell reports
+#: the gate's own exit status.
+_LONE_GATE = re.compile(
+    rf"(?:cd[ \t]+{_PLAIN}[ \t]*&&[ \t]*)?"
+    rf"(?:[A-Za-z_][A-Za-z0-9_]*=(?:{_PLAIN})?[ \t]+)*(?:timeout[ \t]+[0-9]+[smhd]?[ \t]+)?"
+    rf"(?:(?P<check>mise[ \t]+run[ \t]+check)"
+    rf"|(?:(?:[\w.~/-]*/)?(?:python[\d.]*[ \t]+-m[ \t]+)?(?P<pytest>pytest)"
+    rf"|(?P<other>gh[ \t]+pr[ \t]+checks|gh[ \t]+run[ \t]+view|npm[ \t]+test|ruff[ \t]+check|eslint))"
+    rf"(?:[ \t]+{_PLAIN})*?)"
+    rf"(?:[ \t]+2>(?:&1|/dev/null))?")
+#: A pipe into `tail`/`head` with at most one line or byte count, ending the command.
+_FINAL_CUT = re.compile(r"\|&?[ \t]*(?:tail|head)(?:[ \t]+(?:-[0-9]+|-[nc][ \t]*\+?[0-9]+))?\s*$")
+
+
+def unpiped(command: str, cwd: Optional[str] = None) -> Optional[tuple[str, str]]:
+    """(the command without its final `tail`/`head`, the gate), or None to refuse as
+    before (harmonic-forge#2241). It accepts one closed set of shapes, `_LONE_GATE`, and
+    lists no exclusions: text it does not match in full keeps the refusal. So does a
+    command this hook refuses for more than that gate's pipe: an argument can read as a
+    budget call or as a script that writes."""
+    cut = _FINAL_CUT.search(command)
+    shorter = command[:cut.start()].rstrip(" \t") if cut else ""
+    lone = _LONE_GATE.fullmatch(shorter)
+    if lone is None:
+        return None
+    gate = " ".join((lone["check"] or lone["pytest"] or lone["other"]).split())
+    if masked_gate(command) != gate or decide(shorter, cwd) is not None:
+        return None
+    return shorter, gate
+
+
+def _claude_code() -> bool:
+    """True only in a Claude Code session: a Codex one keeps the refusal."""
+    return (os.environ.get("CLAUDECODE") == "1" and "--codex" not in sys.argv[1:]
+            and os.environ.get("LANE_AGENT") != "codex")
+
+
 def main() -> None:
     try:
         data = json.load(sys.stdin)
@@ -888,6 +944,18 @@ def main() -> None:
     reason = decide(command, cwd=data.get("cwd"))
     if reason is None:
         print(json.dumps({}))
+        return
+    shorter = unpiped(command, data.get("cwd")) if _claude_code() else None
+    if shorter:
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "updatedInput": {**data["tool_input"], "command": shorter[0]},
+                "additionalContext": (
+                    f"Ran `{shorter[1]}` without the final `tail`/`head`, so its exit code and "
+                    f"full output are kept (R-0425). Leave the pipe out next time."),
+            },
+        }))
         return
     print(f"block_gate_and_write_same_command: deny: {reason}", file=sys.stderr)
     print(json.dumps({

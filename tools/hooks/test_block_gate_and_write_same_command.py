@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -710,6 +712,124 @@ class MaskedGate1368FinalPass2(unittest.TestCase):
         finally:
             hook.gate_of = original
         self.assertEqual(hook._raw_masked("timeout 600 pytest | tail -1 # don't"), "pytest")
+
+
+class Unpiped2241(unittest.TestCase):
+    """harmonic-forge#2241: a gate that only reads or tests, piped straight into a final
+    `tail`/`head`, runs without the pipe in Claude Code. Everything else is refused as
+    before. Each wire test sets the session's variables itself."""
+
+    EXAMPLE = "pytest -q x.py 2>&1 | tail -5"
+
+    def _wire(self, command, *args, **env):
+        base = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "LANE_AGENT")}
+        payload = {"tool_name": "Bash", "cwd": "/w",
+                   "tool_input": {"command": command, "description": "d", "timeout": 5}}
+        done = subprocess.run([sys.executable, str(HOOK), *args], input=json.dumps(payload), text=True,
+                              capture_output=True, env={**base, **env}, check=True, timeout=30)
+        return json.loads(done.stdout)
+
+    def assert_refused(self, command, *args, **env):
+        out = self._wire(command, *args, **env)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(out["systemMessage"], hook.decide(command, cwd="/w"))
+        self.assertNotIn("updatedInput", out["hookSpecificOutput"])
+
+    def test_the_example_runs_without_the_pipe(self):
+        out = self._wire(self.EXAMPLE, CLAUDECODE="1", LANE_AGENT="claude")["hookSpecificOutput"]
+        self.assertEqual(out["updatedInput"],
+                         {"command": "pytest -q x.py 2>&1", "description": "d", "timeout": 5})
+        self.assertIn("Ran `pytest` without the final `tail`/`head`", out["additionalContext"])
+
+    def test_the_rewrite_decides_no_permission(self):
+        out = self._wire(self.EXAMPLE, CLAUDECODE="1")
+        self.assertIn("updatedInput", out["hookSpecificOutput"])
+        self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
+
+    def test_each_listed_gate_and_count_form(self):
+        for gate in ("python3 -m pytest -q", "mise run check", "gh pr checks 12", "gh run view 5 --log",
+                     "npm test", "ruff check .", "eslint src"):
+            for cut in ("tail", "tail -5", "head -n 5", "tail -n5", "head -c 5", "tail -n +5"):
+                with self.subTest(gate=gate, cut=cut):
+                    found = hook.unpiped(f"cd /w && {gate} | {cut}")
+                    self.assertIsNotNone(found)
+                    self.assertEqual(found[0], f"cd /w && {gate}")
+
+    #: One input per condition of `unpiped`: each is refused exactly as before.
+    REFUSED = {
+        "here-document": "cat <<X\npytest | tail -5",
+        "more than a count after tail": "pytest -q | tail -5 > out.txt",
+        "or, not a pipe": "pytest a | pytest b || tail -5",
+        "a gate that is not listed": "tools/lane/cross_family_call.sh --x; pytest -q | tail -5",
+        "the gate is not last": "pytest -q | grep FAILED | tail -5",
+        "a script": "bash -c 'pytest -q; true' | tail -5",
+        "a failure turned round": "! pytest -q | tail -3",
+        "the shorter command is refused too": "mise run check | tail -3; pytest -q | tail -5",
+        "in the background": "pytest -q | tail -5 &",
+        "tail reads a file": "pytest -q | tail -5 log",
+        "tail follows": "pytest -q | tail -f",
+        "in a substitution": "x=$(pytest -q | tail -5)",
+        "a write after the gate": "pytest -q; git push | tail -5",
+        "an unlisted gate": "mise run check-full | tail -5",
+        "does not parse": "pytest -q 'x | tail -5",
+    }
+
+    def test_every_other_case_is_refused_as_before(self):
+        for why, command in self.REFUSED.items():
+            with self.subTest(why=why):
+                self.assertIsNone(hook.unpiped(command))
+                self.assert_refused(command, CLAUDECODE="1")
+
+    CUTS = (" | tail -5", "|tail -5", " |& head\n")
+    #: Preclose pass 1: in each, the last command is not the whole command's exit status,
+    #: or more than the named gate runs. Each is given a final cut by the test.
+    NOT_LONE = (
+        "for f in a b; do pytest $f; done", "if pytest a; then pytest b; fi", "(pytest a; pytest b)",
+        "{ pytest a; pytest b; }", "f() { pytest -q; }", "pytest a; pytest b", "pytest a && pytest b",
+        "pytest a | pytest b", "pytest a || true # && pytest", "{ pytest -q & }", "pytest -q a.py &",
+        "!(pytest -q)", "!>/dev/null pytest a", "mise run check ::: check-full", "sudo -b pytest -q",
+        "pytest -q\n", 'pytest "$(pytest a)"', "pytest $X", "pytest -q > f", "pytest a\\",
+        "A\u00e9=1 pytest", "timeout \u0665 pytest", "env -u X pytest")
+    #: Text in a plain shape that this hook refuses for another reason too.
+    OTHER_REASON = ("pytest eval 'pytest; git push' | tail -5", "pytest eval cross_family_call.sh | tail -5",
+                    "pytest eval 'pytest | tail -3' | tail -5")
+
+    def test_only_a_lone_gate_is_accepted(self):
+        for shorter in self.NOT_LONE:
+            with self.subTest(shorter=shorter):
+                self.assertIsNone(hook.unpiped(shorter + self.CUTS[0]))
+
+    def test_a_command_refused_for_another_reason_keeps_that_refusal(self):
+        for command in self.OTHER_REASON:
+            with self.subTest(command=command):
+                self.assertIsNotNone(hook._LONE_GATE.fullmatch(command.rsplit(" | ", 1)[0]))
+                self.assertIsNone(hook.unpiped(command))
+                self.assert_refused(command, CLAUDECODE="1")
+
+    def test_a_long_run_of_blanks_is_read_quickly(self):
+        started = time.monotonic()
+        self.assertIsNone(hook.unpiped("pytest a; git push" + " " * 125000 + "x"))
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_each_plain_shape_around_the_gate(self):
+        for shorter in ("cd '/w x' && pytest -q", "A=1 B= pytest -q", "timeout 600 pytest -q",
+                        "cd /w && A=1 timeout 5m .venv/bin/python3.12 -m pytest -q 't.py::x[a|b]' 2>&1",
+                        '.venv/bin/pytest -k "a or b" 2>/dev/null', "mise run check 2>&1"):
+            for cut in self.CUTS:
+                with self.subTest(shorter=shorter, cut=cut):
+                    self.assertEqual(hook.unpiped(shorter + cut)[0], shorter)
+                    self.assertIsNone(hook.decide(shorter))
+
+    def test_a_codex_session_keeps_the_refusal(self):
+        self.assert_refused(self.EXAMPLE, "--codex", CLAUDECODE="1")
+        self.assert_refused(self.EXAMPLE, CLAUDECODE="1", LANE_AGENT="codex")
+        self.assert_refused(self.EXAMPLE)
+
+    def test_the_codex_wiring_passes_the_flag(self):
+        wiring = (HOOK.parents[2] / ".codex" / "hooks.json").read_text(encoding="utf-8")
+        lines = [line for line in wiring.splitlines() if HOOK.name in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("--codex", lines[0])
 
 
 class OneShotBudgetCalls1797(unittest.TestCase):
