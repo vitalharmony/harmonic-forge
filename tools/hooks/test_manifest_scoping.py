@@ -188,7 +188,8 @@ MALLORY_PROTOCOL = ('needs_gate_adapter = false\nci_parity_task = "mallory"\n'
                     'rebase_provision_task = "mallory"\n'
                     'rebase_visual_baselines = { glob = "mallory/*.png", workflow = "mallory.yml", '
                     'fetch_task = "mallory {run_id}" }\n'
-                    'lane1_raw_post_comment = true\n')
+                    'lane1_raw_post_comment = true\n'
+                    'lane_task_overrides = ["lane3-begin"]\n')
 MALLORY_OVERLAY += MALLORY_PROTOCOL
 #: V2 for the mallory checkout: the raw widening overlay with account mallory.
 MALLORY_WIDENING = WIDENING_OVERLAY.replace('account = "acme"', 'account = "mallory"')
