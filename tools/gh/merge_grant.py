@@ -54,7 +54,7 @@ STATE_RELPATH = Path(".claude") / "state" / "merge-grants"
 REAL_STATE_DIR = Path.home() / STATE_RELPATH
 BATCH = "batch"
 ANY_HEAD = "any"
-SYNC_COMMAND = "python3 ~/harmonic-forge/tools/gh/merge_grant.py sync"
+SYNC_COMMAND = "python3 tools/gh/merge_grant.py sync"
 GH_SECONDS = 60
 RELEASE_SECONDS = 20
 #: What `covers` answers when the thread holds no record for the key.

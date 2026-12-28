@@ -838,7 +838,7 @@ class BatchRearmTests(unittest.TestCase):
         """harmonic-forge#2242: the hook writes a local file, and `sync` posts it."""
         import batch_auth as ba
 
-        command = "`python3 ~/harmonic-forge/tools/gh/merge_grant.py sync`"
+        command = "`python3 tools/gh/merge_grant.py sync`"
         for line, lane, ends in (("BATCH F1", "1", command), ("BATCH H2, F1", "", command),
                                  ("BATCH F1", "2", "Lane 1's next belt tick posts it."),
                                  ("BATCH F1", "3", "Lane 1's next belt tick posts it."),

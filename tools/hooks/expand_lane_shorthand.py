@@ -754,7 +754,7 @@ def _grant_record_note(keys: list[str]) -> str:
     if os.environ.get("LANE") in ("2", "3"):
         return " GitHub needs the grant on record too: Lane 1's next belt tick posts it."
     return (" GitHub needs the grant on record too, so run this now, in its own Bash call: "
-            "`python3 ~/harmonic-forge/tools/gh/merge_grant.py sync`")
+            "`python3 tools/gh/merge_grant.py sync`")
 
 
 #: `IMC` (harmonic-forge#895, R-0384): uppercase, a whole word. Lowercase is
