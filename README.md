@@ -265,7 +265,9 @@ VS Code or a JetBrains IDE, read [the IDE guide](docs/ide.md).
 **Plain sessions.** For each repo in [`projects.toml`](projects.toml),
 `python3 ~/harmonic-forge/tools/onboard/sync_pieces.py --all` writes the hooks behind
 `RESUME` and the start text into the repo's own `.claude/settings.local.json`, so a plain
-`claude` session there gets them too. Updating the forge checkout runs it by itself. It
+`claude` session there gets them too. That start text opens by saying that the pieces are
+loaded, not enforced, and a session with `LANE` set that the lane launcher did not start is
+told to use the launcher. Updating the forge checkout runs the sync by itself. It
 skips a repo where git does not ignore that file.
 
 **Onboarding a repo for Lane 3.** A repo's lane facts live in its
