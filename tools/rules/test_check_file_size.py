@@ -123,6 +123,17 @@ class AsksForAnalysis(Scratch):
                 self.write(f"tools/new.{suffix}", lines(301))
                 self.assert_asks(f"tools/new.{suffix} is 301 lines")
 
+    def test_an_edit_that_is_not_staged_is_seen(self):
+        (self.root / "tools/a.py").write_text(lines(310), encoding="utf-8")
+        self.assert_asks("tools/a.py is 310 lines")
+
+    def test_an_executable_script_is_counted(self):
+        self.write("tools/x.sh", lines(500))
+        (self.root / "tools/x.sh").chmod(0o755)
+        self.git("add", "tools/x.sh")
+        self.assertTrue(self.git("ls-files", "-s", "tools/x.sh").startswith("100755"))
+        self.assert_asks("tools/x.sh is 500 lines")
+
     def test_growth_past_the_threshold_is_reported_and_passes(self):
         self.write("tools/big.py", lines(420))
         self.assert_grew("tools/big.py grew by 20 lines to 420")
@@ -234,7 +245,7 @@ class TheBase(Scratch):
 
 class OnePlace(unittest.TestCase):
     def test_no_rule_states_the_number(self):
-        texts = [REPO / "3-lane-protocol.md", *sorted((REPO / "rules").glob("*.md"))]
+        texts = [REPO / "3-lane-protocol.md", REPO / "tools/rules/registry.toml", *sorted((REPO / "rules").glob("*.md"))]
         self.assertGreater(len(texts), 5)
         for path in texts:
             found = re.findall(r"300[- ]lines?|line[ \n]+cap", path.read_text(encoding="utf-8"), re.IGNORECASE)
