@@ -2288,6 +2288,14 @@ class LaneTaskApplyTests(Base):
         self.assertIn(lane_tasks.INCLUDE_PATH, done[0].detail)
         self.assertEqual(self.text(repo), before)
 
+    def test_a_task_config_with_no_includes_is_given_the_whole_list(self) -> None:
+        """Only the shared path would drop the repo's file tasks."""
+        repo = self.make_repo(lane_task_names=("check",))
+        mise = repo / "mise.toml"
+        mise.write_text(self.text(repo) + '[task_config]\ndir = "."\n', encoding="utf-8")
+        line = fo.apply_lane_tasks(self.project(repo))[0].detail.split("add to it: ")[1]
+        self.assertEqual(tomllib.loads(line), tomllib.loads(lane_tasks.INCLUDE)["task_config"])
+
     def test_a_file_that_does_not_parse_is_not_written(self) -> None:
         repo = self.make_repo(lane_task_names=("check",))
         (repo / "mise.toml").write_text("[tasks.check\n", encoding="utf-8")

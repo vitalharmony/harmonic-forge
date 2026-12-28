@@ -16,7 +16,9 @@ A repo that has a live service declares its own.
 ## The shared tasks are a floor, never a ceiling
 
 A repo may carry a richer version of any of these in its own `mise.toml`, and mise
-then uses that one. Such a repo lists the task in `lane_task_overrides` in
+then uses that one. A file task wins too, when its file has exactly the task's
+name: with `lane3-begin.sh`, `mise run lane3-begin` runs the shared one. Such a
+repo lists the task in `lane_task_overrides` in
 `projects.toml`, so that onboarding can tell it from a copy left behind.
 """
 from __future__ import annotations
@@ -40,9 +42,9 @@ _BELOW_ROOT = "/tools/onboard/lane-tasks.toml"
 INCLUDE_PATH = ("{% if env.HARMONIC_FORGE_ROOT %}{{ env.HARMONIC_FORGE_ROOT }}"
                 "{% else %}" + DEFAULT_ROOT + "{% endif %}" + _BELOW_ROOT)
 #: mise's own default task folders. `includes` replaces them, so the include names
-#: them too. A later entry wins: the shared file is first, and a repo's own file
-#: task replaces the shared one.
-DEFAULT_FOLDERS = ("mise-tasks", ".mise-tasks", "mise/tasks", ".mise/tasks", ".config/mise/tasks")
+#: them too, in mise's own order. A later entry wins: the shared file is first, and
+#: a repo's own file task replaces the shared one.
+DEFAULT_FOLDERS = ("mise-tasks", ".mise-tasks", ".mise/tasks", ".config/mise/tasks", "mise/tasks")
 INCLUDE = "[task_config]\nincludes = [\n" + "".join(
     f'  "{entry}",\n' for entry in (INCLUDE_PATH, *DEFAULT_FOLDERS)) + "]\n"
 

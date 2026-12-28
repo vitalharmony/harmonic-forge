@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
+import json
 import os
 import shutil
 import subprocess
@@ -19,6 +21,8 @@ import test_forge_onboard as onboard  # noqa: E402
 import test_lane_tasks_root as root_tests  # noqa: E402
 
 FIVE = ["gate-checkout", "l1-post", "lane-comment", "lane3-begin", "lane3-end"]
+#: mise's default task folders, written out: not read from the list under test.
+FOLDERS = ["mise-tasks", ".mise-tasks", ".mise/tasks", ".config/mise/tasks", "mise/tasks"]
 
 
 @unittest.skipUnless(shutil.which("mise"), "mise not installed")
@@ -57,7 +61,12 @@ class Included(onboard.Base):
         config = self.home / ".config" / "harmonic-forge" / "instance.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text(f'forge_root = "{forge}"\n', encoding="utf-8")
-        del os.environ["HARMONIC_FORGE_ROOT"]
+        os.environ.pop("HARMONIC_FORGE_ROOT", None)
+
+    def file_sources(self) -> dict[str, str]:
+        """Each file task mise finds, and the file it takes it from."""
+        listed = json.loads(self.mise("tasks", "ls", "--json").stdout)
+        return {t["name"]: t["source"] for t in listed if not t["source"].endswith(".toml")}
 
     def check(self, **protocol: object) -> fo.Check:
         project = self.project(self.repo)
@@ -94,11 +103,35 @@ class Included(onboard.Base):
         self.assertEqual(self.check().status, fo.OK)
 
     def test_an_empty_or_unset_root_finds_the_file_under_home(self) -> None:
+        """A symlink there, as on a machine that keeps its clones in one folder."""
+        clone = self.forge("clone", lane_tasks.SHARED_FILE.read_text(encoding="utf-8"))
+        self.home.mkdir(exist_ok=True)
+        link = self.home / "harmonic-forge"
+        link.symlink_to(clone)
+        for declared in (clone, link):
+            self.instance(declared)
+            for empty in (False, True):
+                with self.subTest(declared=declared.name, empty=empty):
+                    if empty:
+                        os.environ["HARMONIC_FORGE_ROOT"] = ""
+                    self.assertEqual(self.check().status, fo.OK, self.check().detail)
+
+    def test_no_forge_root_anywhere_fails_as_the_tasks_do(self) -> None:
         self.forge("home/harmonic-forge", lane_tasks.SHARED_FILE.read_text(encoding="utf-8"))
-        os.environ["HARMONIC_FORGE_ROOT"] = ""
-        self.assertEqual(self.check().status, fo.OK, self.check().detail)
         del os.environ["HARMONIC_FORGE_ROOT"]
-        self.assertEqual(self.check().status, fo.OK, self.check().detail)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        self.assertIn("no forge root", self.mise("run", "-q", "lane3-begin").stderr)
+        check = self.check()
+        self.assertEqual(check.status, fo.FAIL)
+        self.assertIn("no forge root is set", check.detail)
+
+    def test_a_root_in_the_repos_own_env_is_named_not_called_a_local_version(self) -> None:
+        forge = self.forge("other", lane_tasks.SHARED_FILE.read_text(encoding="utf-8"))
+        with (self.repo / "mise.toml").open("a", encoding="utf-8") as handle:
+            handle.write(f'\n[env]\nHARMONIC_FORGE_ROOT = "{forge}"\n')
+        check = self.check()
+        self.assertEqual(check.status, fo.WARN)
+        self.assertIn(f"lane3-end (from {forge.resolve()}/tools/onboard/lane-tasks.toml)", check.detail)
 
     def test_a_missing_shared_file_fails_and_is_named(self) -> None:
         forge = self.forge("no file", None)
@@ -144,7 +177,7 @@ class Included(onboard.Base):
         self.assertIn("mise trust", check.detail)
 
     def test_a_repos_file_tasks_stay_and_win(self) -> None:
-        for folder in lane_tasks.DEFAULT_FOLDERS:
+        for folder in FOLDERS:
             with self.subTest(folder):
                 name = "in-" + folder.replace("/", "-").replace(".", "dot-")
                 self.file_task(f"{folder}/{name}")
@@ -153,7 +186,29 @@ class Included(onboard.Base):
         self.file_task("mise-tasks/lane3-begin")
         proc = self.mise("run", "-q", "lane3-begin")
         self.assertEqual(proc.stdout, "file lane3-begin\n", proc.stderr)
-        self.assertIn("shared task: lane3-begin;", self.check().detail)
+        self.assertIn("shared file: lane3-begin (from ", self.check().detail)
+
+    def test_the_include_changes_no_file_task(self) -> None:
+        """One name in two folders: the include keeps mise's own choice."""
+        pairs = {f"pair-{n}": pair for n, pair in enumerate(itertools.combinations(FOLDERS, 2))}
+        for name, pair in pairs.items():
+            for folder in pair:
+                self.file_task(f"{folder}/{name}")
+        included = self.file_sources()
+        mise = self.repo / "mise.toml"
+        mise.write_text(mise.read_text(encoding="utf-8").replace(lane_tasks.INCLUDE, ""), encoding="utf-8")
+        self.assertEqual(set(included), set(pairs))
+        self.assertEqual(included, self.file_sources())
+
+    def test_apply_agrees_with_the_check_about_file_tasks(self) -> None:
+        (self.repo / "mise.toml").write_text(lane_tasks.INCLUDE, encoding="utf-8")
+        self.file_task("mise-tasks/check")
+        self.file_task("mise-tasks/session-close")
+        project = self.project(self.repo)
+        project = dataclasses.replace(project, protocol=dataclasses.replace(
+            project.protocol, lane3_end_task="session-close"))
+        self.assertEqual(fo.check_lane_tasks(project).status, fo.OK, fo.check_lane_tasks(project).detail)
+        self.assertEqual([c.status for c in fo.apply_lane_tasks(project)], [fo.OK])
 
     def test_a_shared_file_mise_cannot_read_fails_and_is_named(self) -> None:
         text = lane_tasks.SHARED_FILE.read_text(encoding="utf-8")
@@ -170,7 +225,7 @@ class Included(onboard.Base):
         self.assertEqual(proc.stdout, "own\n", proc.stderr)
         check = self.check()
         self.assertEqual(check.status, fo.WARN)
-        self.assertIn("replaces or changes the shared task: lane3-begin;", check.detail)
+        self.assertIn(f"shared file: lane3-begin (from {self.repo.resolve()}/mise.toml);", check.detail)
         self.assertEqual(self.check(lane_task_overrides=["lane3-begin"]).status, fo.OK)
 
     def test_a_local_table_with_no_run_is_a_local_version(self) -> None:
@@ -182,6 +237,17 @@ class Included(onboard.Base):
                 check = self.check(lane_task_overrides=listed)
                 self.assertEqual(check.status, fo.WARN)
                 self.assertIn("lane-comment", check.detail)
+
+    def test_such_a_table_counts_in_every_config_file_mise_merges(self) -> None:
+        for name in ("mise.local.toml", ".mise.toml"):
+            with self.subTest(name):
+                path = self.repo / name
+                path.write_text('[tasks.lane-comment]\nusage = \'arg "<file>"\'\n', encoding="utf-8")
+                self.assertEqual(self.mise("run", "-q", "lane-comment", "--", "--issue", "1").returncode, 1)
+                check = self.check()
+                self.assertEqual(check.status, fo.WARN)
+                self.assertIn(str(path.resolve()), check.detail)
+                path.unlink()
 
     def test_a_listed_lane_comment_must_still_pass_arguments_through(self) -> None:
         self.own("lane-comment")

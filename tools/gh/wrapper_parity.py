@@ -238,6 +238,8 @@ def script_flags(script: Path) -> set[str]:
 
 
 def _load_tasks(mise_toml: Path) -> dict:
+    """The tasks a repo's `mise.toml` gives it, the shared ones included. File tasks
+    are not read; forge-onboard warns about one that replaces a shared task."""
     try:
         data = tomllib.loads(mise_toml.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:

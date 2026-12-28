@@ -370,7 +370,7 @@ def check_lane_tasks(project: Project) -> Check:
     except tomllib.TOMLDecodeError as exc:
         return Check("lane tasks", FAIL, f"{mise} does not parse: {exc}")
     if lane_tasks.has_include(parsed):
-        return _check_included_tasks(project, declared, set(parsed.get("tasks", {})))
+        return _check_included_tasks(project, declared)
     present = lane_tasks.task_names(text)
     missing = {field: name for field, name in declared.items() if name not in present}
     if missing:
@@ -405,11 +405,11 @@ def _renamed_and_absent(project: Project, present: set[str]) -> str | None:
             if absent else None)
 
 
-def _check_included_tasks(project: Project, declared: dict[str, str], local: set[str]) -> Check:
+def _check_included_tasks(project: Project, declared: dict[str, str]) -> Check:
     """The check for a repo that includes the shared file: ask mise where each
     declared task comes from (harmonic-forge#2264). mise itself says nothing when
-    the shared file is not there. `local` is the tasks in the repo's `mise.toml`:
-    one with no `run` changes the shared task, and mise still names the shared file."""
+    the shared file is not there. `config_sources` names every file that shaped a
+    task: a local table with no `run` changes the shared one, and shows only there."""
     try:
         result = subprocess.run(["mise", "tasks", "ls", "--json", "--hidden"], cwd=project.checkout,
                                 capture_output=True, text=True, timeout=60)
@@ -417,15 +417,20 @@ def _check_included_tasks(project: Project, declared: dict[str, str], local: set
             # All of it: for an untrusted repo, only the later lines say so.
             return Check("lane tasks", FAIL, "mise cannot load this repo's tasks: "
                          + (" ".join(result.stderr.split()) or f"exit {result.returncode}"))
-        source = {str(t["name"]): Path(t["source"]).resolve() for t in json.loads(result.stdout)}
+        source = {str(t["name"]): {Path(s).resolve() for s in (t["source"], *t["config_sources"])}
+                  for t in json.loads(result.stdout)}
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
         return Check("lane tasks", FAIL, f"mise could not list this repo's tasks: {exc}")
 
     expected = lane_tasks.included_file()
     try:
-        forge = None if os.environ.get("HARMONIC_FORGE_ROOT") else instance.forge_root()
+        in_env = bool(os.environ.get("HARMONIC_FORGE_ROOT"))
+        forge = None if in_env else instance.forge_root()
     except (OSError, ValueError) as exc:
         return Check("lane tasks", FAIL, f"the forge root cannot be read: {exc}")
+    if not in_env and forge is None:
+        return Check("lane tasks", FAIL, "no forge root is set, so the tasks refuse to run; set "
+                     "HARMONIC_FORGE_ROOT, or forge_root in instance.toml")
     if forge and forge.resolve() != expected.parents[2].resolve():
         return Check("lane tasks", FAIL, f"the include reads {expected}, but forge_root in instance.toml "
                      f"is {forge}; set HARMONIC_FORGE_ROOT to it")
@@ -439,12 +444,13 @@ def _check_included_tasks(project: Project, declared: dict[str, str], local: set
         return Check("lane tasks", FAIL, f"declared but absent: {_named(missing)}")
 
     own = {name for shared, name in _shared_names(project).items()
-           if name == shared and (name in local or source[name] != expected.resolve())}
+           if name == shared and source[name] != {expected.resolve()}}
     unlisted = sorted(own - set(project.protocol.lane_task_overrides or ()))
     problems = []
     if unlisted:
-        problems.append(f"a local version replaces or changes the shared task: {', '.join(unlisted)}; "
-                        "remove it, or list it in lane_task_overrides in projects.toml")
+        named = ", ".join(f"{name} (from {' and '.join(sorted(map(str, source[name])))})" for name in unlisted)
+        problems.append(f"does not come only from the shared file: {named}; remove the repo's version, "
+                        "or list it in lane_task_overrides in projects.toml")
     comment = project.protocol.lane_comment_task
     if comment not in unlisted and (comment in own or comment != "lane-comment"):
         problems.append(lane_comment_problem(project.checkout / "mise.toml", comment))
@@ -1360,6 +1366,8 @@ def apply_lane_tasks(project: Project, dry_run: bool = False) -> list[Check]:
         parsed = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         return [Check("lane tasks", FAIL, f"{mise} does not parse, nothing written: {exc}")]
+    if lane_tasks.has_include(parsed):
+        return [Check("lane tasks", OK, "already present")]
     present = lane_tasks.task_names(text)
     checks: list[Check] = []
     # `check` is each repo's own, so there is no shared one to include
@@ -1373,13 +1381,14 @@ def apply_lane_tasks(project: Project, dry_run: bool = False) -> list[Check]:
     renamed = _renamed_and_absent(project, present)
     if renamed:
         return [*checks, Check("lane tasks", FAIL, renamed)]
-    included = lane_tasks.has_include(parsed)
-    if included or set(_shared_names(project).values()) <= present:
+    if set(_shared_names(project).values()) <= present:
         return checks or [Check("lane tasks", OK, "already present")]
     if "task_config" in parsed:
+        # A first `includes` drops mise's default folders, so it must name them too.
+        add = (f'to its includes, first: "{lane_tasks.INCLUDE_PATH}"' if "includes" in parsed["task_config"]
+               else f"to it: includes = {json.dumps([lane_tasks.INCLUDE_PATH, *lane_tasks.DEFAULT_FOLDERS])}")
         return [*checks, Check(
-            "lane tasks", FAIL, f"{mise} has its own [task_config], nothing written; add to its "
-            f'includes, first: "{lane_tasks.INCLUDE_PATH}"')]
+            "lane tasks", FAIL, f"{mise} has its own [task_config], nothing written; add {add}")]
     if dry_run:
         return [*checks, Check("lane tasks", OK, f"would include the shared lane tasks in {mise}")]
     mise.write_text(text.rstrip("\n") + "\n\n# The shared lane tasks (harmonic-forge#2264).\n"
