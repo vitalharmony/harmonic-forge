@@ -53,8 +53,8 @@ class OneDefinition(unittest.TestCase):
     def test_the_filing_gate_turns_over_with_the_belt(self):
         """After 0.3 closes, 0.4 owes a handoff (not parking) and Later parks."""
         titles = ["0.4", "Later"]
-        self.assertFalse(gh_issue.is_parking_milestone("vitalharmony/harmonic-forge", "0.4", titles))
-        self.assertTrue(gh_issue.is_parking_milestone("vitalharmony/harmonic-forge", "Later", titles))
+        self.assertFalse(gh_issue.is_parking_milestone("0.4", titles))
+        self.assertTrue(gh_issue.is_parking_milestone("Later", titles))
         self.assertEqual(_belt(titles), "0.4")
 
 

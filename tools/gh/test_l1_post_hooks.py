@@ -1131,15 +1131,16 @@ class MilestoneCurrentTests(unittest.TestCase):
     def test_refuses_unset_milestone(self):
         self._refused(None, kind="rework")
 
-    def test_platform_exempt(self):
-        # Operator ruling 2026-10-16: Platform is never refused.
-        self._check("Platform")
+    def test_hrse_platform_is_refused_like_any_other(self):
+        # harmonic-forge#2254 (operator ruling 2026-12-27) ended the 2026-10-16 exemption.
+        self._refused("Platform")
+        self._refused("Platform", kind="rework")
 
-    def test_platform_exempt_only_on_hrse(self):
-        with patch.object(post, "repo_milestone_titles", return_value=["3.0", "Platform"]), \
-             patch.object(post, "issue_milestone_title", return_value="Platform"):
-            with self.assertRaises(SystemExit):
-                post.validate_milestone_current("example/other", 1, "handoff", None)
+    def test_the_pre_filing_check_refuses_hrse_platform_too(self):
+        pre = SimpleNamespace(repo="vitalharmony/hrse", milestone="Platform", milestone_titles=self.HRSE)
+        with self.assertRaises(SystemExit) as caught:
+            post._pre_milestone_current("", pre, None)
+        self.assertIn("parking milestone", str(caught.exception))
 
     def test_ack_with_reserved_marker_refused(self):
         with patch.object(sys, "argv", ["l1_post.py", "--repo", "vitalharmony/hrse", "--issue", "7",

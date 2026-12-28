@@ -14,7 +14,6 @@
     "--body-file",
     "--cross-repo",
     "--defer-existing",
-    "--deferral-",
     "--deferral-owner",
     "--deferral-trigger",
     "--dry-run",

@@ -101,7 +101,7 @@ class ActiveMilestonesTests(unittest.TestCase):
         # cymagraph-infra has no release milestone (preclose pass 2), so no
         # list. The release entry is the @current-release token (harmonic-forge#1489).
         # harmonic-forge#1382: forge carries its own 0.y series.
-        self.assertEqual(scoped, {"hrse": ("@current-release", "Platform"),
+        self.assertEqual(scoped, {"hrse": ("@current-release",),
                                   "harmonic-forge": ("@current-release",)})
 
 

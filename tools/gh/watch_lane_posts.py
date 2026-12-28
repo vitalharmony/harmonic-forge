@@ -362,7 +362,7 @@ def _account_of(repo: str) -> str:
 #: harmonic-forge#1489: the release entry in `active_milestones`. It names no
 #: milestone: it resolves to the repo's open milestone with the lowest
 #: version-shaped title (3.10 after 3.9, 3.2.1 before 3.3), so a release needs no
-#: manifest edit. Literal titles (`Platform`) are kept as written.
+#: manifest edit. Any other title is kept as written.
 #: harmonic-forge#1382 C1: resolved by `release_milestone.current_release`, the
 #: definition R-0404 and the filing gate use, so the three never disagree.
 CURRENT_RELEASE = "@current-release"

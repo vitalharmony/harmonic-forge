@@ -554,16 +554,6 @@ ROADMAP_PATH = _DOCS / "ROADMAP.md"
 FORGE_REPO = "vitalharmony/harmonic-forge"
 FORGE_ROADMAP_PATH = Path(__file__).resolve().parents[3] / "docs" / "ROADMAP.md"
 
-# harmonic-forge#283: milestones that deliberately describe no release, so
-# they are exempt from needing a ROADMAP section. `Later` is the intake tray for
-# an issue whose release cannot be told at filing (R-0485) in every milestone-carrying
-# repo, forge included (harmonic-forge#1382); `Platform` is cross-project
-# tooling that never ships in a CymaGraph release.
-# Required, not optional: ROADMAP's headings are exactly 2.7/2.8/2.9/3.0/
-# "Beyond 3.0"/"Keeping this honest", so without this both would FAIL on a
-# clean repo.
-NON_RELEASE_MILESTONES = frozenset({"Later", "Platform"})
-
 _ROADMAP_HEADING = re.compile(r"^##\s+(.+)$", re.MULTILINE)
 
 # A release section's first token is a version ("2.7", "3.0"), never prose.
@@ -602,7 +592,9 @@ def milestone_roadmap_drift(repo: str, doc_path: Path) -> tuple[list[str], list[
 
     **milestone with no section FAILS.** A release the team actually opened
     that the doc never explains is doc dishonesty, and ROADMAP.md itself
-    claims to explain every release.
+    claims to explain every release. Only a numbered title is a release:
+    `Later` is not one, nor is hrse's closed `Platform`, which `milestone_titles`
+    still returns (harmonic-forge#2254).
 
     **section with no milestone is REPORT-ONLY.** 2.8/2.9/3.0 have sections
     and no milestones today *by design* — they are future. Failing there would
@@ -617,7 +609,7 @@ def milestone_roadmap_drift(repo: str, doc_path: Path) -> tuple[list[str], list[
     sections = roadmap_section_tokens(doc_path)
     missing_sections = [
         title for title in milestone_titles(repo)
-        if title not in NON_RELEASE_MILESTONES and title.split()[0] not in sections
+        if is_release_title(title) and title not in sections
     ]
     titles = set(milestone_titles(repo))
     # Only version-shaped headings ("2.8", "3.0") are release sections. Prose
