@@ -325,10 +325,10 @@ def check_lane_tasks(project: Project) -> Check:
     call its lane-comment task something else; reading `protocol.<x>_task` is
     what makes this a check of the repo's own claim rather than of a convention.
 
-    **Verifies existence, never body.** hrse's `lane3-begin` stamps an owner
-    pid, runs a port preflight and takes a scheduler lease; harmonic-forge's
-    touches a file. Both are correct. A body-match check would fail hrse on the
-    day it shipped, which is why the generated block is documented as a floor.
+    **Verifies the source, never the body** (harmonic-forge#2264). In a repo that
+    includes the shared file, each of the five comes from there or from the repo's
+    own version, which the repo lists in `lane_task_overrides`. A repo with no
+    include is checked by name only, and warned when it still holds a pasted copy.
     """
     if project.protocol is None:
         return Check("lane tasks", SKIP, "no [project.protocol]")
@@ -364,34 +364,113 @@ def check_lane_tasks(project: Project) -> Check:
         # green" while no issue in it can ever reach Lane 3 (found live on
         # openclaw-projects#21).
         declared["check_task"] = "check"
-    present = lane_tasks.task_names(mise.read_text(encoding="utf-8"))
+    text = mise.read_text(encoding="utf-8")
+    if _includes_shared_tasks(text):
+        return _check_included_tasks(project, declared)
+    present = lane_tasks.task_names(text)
     missing = {field: name for field, name in declared.items() if name not in present}
     if missing:
-        detail = ", ".join(f"{name} ({field})" for field, name in sorted(missing.items()))
-        return Check("lane tasks", FAIL, f"declared but absent from mise.toml: {detail}")
-    stale = lane_comment_problem(mise, project.protocol.lane_comment_task)
-    if stale:
-        return Check("lane tasks", WARN, stale)
+        return Check("lane tasks", FAIL, f"declared but absent from mise.toml: {_named(missing)}")
+    problems = [lane_comment_problem(mise, project.protocol.lane_comment_task)]
+    if lane_tasks.has_block(text):
+        problems.append("mise.toml holds a pasted copy of the lane tasks, which no fix reaches; "
+                        "remove it and run forge-onboard --apply, which includes the shared ones")
+    problems = [p for p in problems if p]
+    if problems:
+        return Check("lane tasks", WARN, "; ".join(problems))
     return Check("lane tasks", OK, f"{len(declared)} declared task(s) resolve")
 
 
-def _task_entry(text: str, task: str) -> dict:
+def _named(fields: dict[str, str]) -> str:
+    return ", ".join(f"{name} ({field})" for field, name in sorted(fields.items()))
+
+
+def _includes_shared_tasks(text: str) -> bool:
+    try:
+        return lane_tasks.has_include(tomllib.loads(text))
+    except tomllib.TOMLDecodeError:
+        return False
+
+
+def _shared_names(project: Project) -> dict[str, str]:
+    """`{shared task name: the name this repo declares for it}`."""
+    p = project.protocol
+    return {"l1-post": p.l1_post_task, "lane-comment": p.lane_comment_task,
+            "gate-checkout": p.gate_checkout_task, "lane3-begin": p.lane3_begin_task,
+            "lane3-end": p.lane3_end_task}
+
+
+def _renamed_and_absent(project: Project, present: set[str]) -> str | None:
+    """Why the include cannot serve a repo that calls a shared task something else."""
+    absent = [f"{name} (shared as {shared})" for shared, name in _shared_names(project).items()
+              if name != shared and name not in present]
+    return (f"write by hand in mise.toml: {', '.join(absent)}; an include cannot rename a task"
+            if absent else None)
+
+
+def _check_included_tasks(project: Project, declared: dict[str, str]) -> Check:
+    """The check for a repo that includes the shared file: ask mise where each
+    declared task comes from (harmonic-forge#2264). mise itself says nothing when
+    the shared file is not there."""
+    try:
+        result = subprocess.run(["mise", "tasks", "ls", "--json", "--hidden"], cwd=project.checkout,
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            lines = [ln for ln in result.stderr.splitlines() if ln.strip()]
+            return Check("lane tasks", FAIL, "mise cannot load this repo's tasks: "
+                         + (lines[0] if lines else f"exit {result.returncode}"))
+        source = {str(t["name"]): Path(t["source"]).resolve() for t in json.loads(result.stdout)}
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+        return Check("lane tasks", FAIL, f"mise could not list this repo's tasks: {exc}")
+
+    renamed = _renamed_and_absent(project, set(source))
+    if renamed:
+        return Check("lane tasks", FAIL, renamed)
+    expected = lane_tasks.included_file()
+    missing = {field: name for field, name in declared.items() if name not in source}
+    if missing:
+        shared = set(missing.values()) & set(_shared_names(project))
+        where = ("" if not shared else f"; the shared tasks come from {expected}"
+                 + ("" if expected.is_file() else ", which is not there"))
+        return Check("lane tasks", FAIL, f"declared but absent: {_named(missing)}{where}")
+
+    own = {name for shared, name in _shared_names(project).items()
+           if name == shared and source[name] != expected.resolve()}
+    unlisted = sorted(own - set(project.protocol.lane_task_overrides or ()))
+    problems = []
+    if unlisted:
+        problems.append(f"a local copy hides the shared task: {', '.join(unlisted)}; remove it from "
+                        "mise.toml, or list it in lane_task_overrides in projects.toml")
+    comment = project.protocol.lane_comment_task
+    if comment not in unlisted and source[comment] != expected.resolve():
+        problems.append(lane_comment_problem(project.checkout / "mise.toml", comment))
+    problems = [p for p in problems if p]
+    if problems:
+        return Check("lane tasks", WARN, "; ".join(problems))
+    return Check("lane tasks", OK, f"{len(declared)} declared task(s) resolve")
+
+
+def _without_description(task: dict) -> dict:
     """One mise task's table without its `description`, which runs nothing."""
-    return {k: v for k, v in tomllib.loads(text)["tasks"][task].items() if k != "description"}
+    return {k: v for k, v in task.items() if k != "description"}
+
+
+def _task_entry(text: str, task: str) -> dict:
+    return _without_description(tomllib.loads(text)["tasks"][task])
 
 
 def lane_comment_problem(mise: Path, task: str) -> str | None:
     """Why this repo's lane-comment task cannot be vouched for, or None
     (harmonic-forge#1920). A post needs a dry run whose arguments match it, so
     a wrapper that refuses `--dry-run`, or adds, drops or splits an argument,
-    never posts. The task must equal harmonic-forge's own or the generated one;
+    never posts. The task must equal harmonic-forge's own or the shared one;
     nothing about it is inferred. The caller warns and does not fail, as a repo
     may own another form. Limit: it reads this task's text only, not a file-level
     `[env]` or another mise file."""
     try:
         if _task_entry(mise.read_text(encoding="utf-8"), task) in (
                 _task_entry((_THIS_CHECKOUT / "mise.toml").read_text(encoding="utf-8"), "lane-comment"),
-                _task_entry(lane_tasks.LANE_TASKS["lane-comment"], "lane-comment")):
+                _without_description(lane_tasks.shared_tasks()["lane-comment"])):
             return None
     except (tomllib.TOMLDecodeError, KeyError, AttributeError, TypeError):
         pass
@@ -1260,15 +1339,11 @@ def advance_stale_worktrees(project: Project, dry_run: bool = False,
 
 
 def apply_lane_tasks(project: Project, dry_run: bool = False) -> list[Check]:
-    """Append the generated lane-task block to a repo that lacks the tasks.
+    """Add the include of the shared lane tasks to a repo that lacks any of the
+    five, once, and never a copy of a task (harmonic-forge#2264).
 
-    Idempotent in the way that matters: the *generated block marker* is not the
-    test -- a repo's own already-present task is. A repo that hand-wrote its
-    `gate-checkout` before this existed (cymagraph-infra did) gets only the
-    tasks it is actually missing, and a second run adds nothing because by then
-    nothing is missing. Keying off the marker alone would re-append the whole
-    block to any repo that had removed it, and keying off nothing would append
-    on every run.
+    The repo's own version of a task stays, and mise prefers it. Text is appended,
+    so the rest of the file keeps its comments and layout.
     """
     if project.protocol is None or project.checkout is None:
         return []
@@ -1277,47 +1352,35 @@ def apply_lane_tasks(project: Project, dry_run: bool = False) -> list[Check]:
         return [Check("lane tasks", FAIL, f"no mise.toml in {project.checkout}")]
 
     text = mise.read_text(encoding="utf-8")
+    try:
+        parsed = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        return [Check("lane tasks", FAIL, f"{mise} does not parse, nothing written: {exc}")]
     present = lane_tasks.task_names(text)
-    declared = {
-        "l1-post": project.protocol.l1_post_task,
-        "lane-comment": project.protocol.lane_comment_task,
-        "gate-checkout": project.protocol.gate_checkout_task,
-        "lane3-begin": project.protocol.lane3_begin_task,
-        "lane3-end": project.protocol.lane3_end_task,
-    }
-    missing = {canon: name for canon, name in declared.items() if name not in present}
-
-    # `check` has no generic body to render (unlike the five above, it is
-    # inherently repo-specific -- a Flutter repo's `check` is not a Python
-    # repo's), so it can never be added here. Without this, `apply` reported
-    # "ok"/"already present" while `check_lane_tasks`'s verify pass -- which
-    # now also requires `check` for a runs_lane3 project -- stayed FAIL
-    # forever, with no tool-emitted guidance on what to do about it
-    # (harmonic-forge#800 preclose finding).
-    needs_hand_written_check = (
-        project.protocol.runs_lane3 and "check" not in present)
-
     checks: list[Check] = []
-    if needs_hand_written_check:
+    # `check` is each repo's own, so there is no shared one to include
+    # (harmonic-forge#800 preclose finding: say so, never "already present").
+    if project.protocol.runs_lane3 and "check" not in present:
         checks.append(Check(
             "lane tasks", FAIL,
-            f"runs_lane3=true but no `check` task in {mise} -- this one has no "
-            "generic body to generate; author it by hand (see another onboarded "
-            "repo's mise.toml for the shape)"))
+            f"runs_lane3=true but no `check` task in {mise} -- there is no shared one; author it "
+            "by hand (see another onboarded repo's mise.toml for the shape)"))
 
-    if not missing:
-        if not checks:
-            checks.append(Check("lane tasks", OK, "already present"))
-        return checks
+    renamed = _renamed_and_absent(project, present)
+    if renamed:
+        return [*checks, Check("lane tasks", FAIL, renamed)]
+    included = lane_tasks.has_include(parsed)
+    if included or set(_shared_names(project).values()) <= present:
+        return checks or [Check("lane tasks", OK, "already present")]
+    if "task_config" in parsed:
+        return [*checks, Check(
+            "lane tasks", FAIL, f"{mise} has its own [task_config], nothing written; add to its "
+            f'includes: "{lane_tasks.INCLUDE_PATH}"')]
     if dry_run:
-        checks.append(Check("lane tasks", OK,
-                      f"would add {', '.join(sorted(missing.values()))} to {mise}"))
-        return checks
-
-    block = lane_tasks.render_subset(missing)
-    mise.write_text(text.rstrip("\n") + "\n\n" + block, encoding="utf-8")
-    checks.append(Check("lane tasks", OK, f"added {', '.join(sorted(missing.values()))}"))
-    return checks
+        return [*checks, Check("lane tasks", OK, f"would include the shared lane tasks in {mise}")]
+    mise.write_text(text.rstrip("\n") + "\n\n# The shared lane tasks (harmonic-forge#2264).\n"
+                    + lane_tasks.INCLUDE, encoding="utf-8")
+    return [*checks, Check("lane tasks", OK, "included the shared lane tasks")]
 
 
 def apply(project: Project, dry_run: bool = False) -> list[Check]:

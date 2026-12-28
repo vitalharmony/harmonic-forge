@@ -85,6 +85,10 @@ class Protocol:
     #: harmonic-forge#1597. True: Lane 1's raw `mise run post-comment` and
     #: `post_comment.py` are refused for this repo.
     lane1_raw_post_comment: bool = False
+    #: harmonic-forge#2264. The shared lane tasks this repo replaces on purpose with
+    #: its own version, in a repo that includes the shared file. Any other local
+    #: version is reported as a copy that hides the shared task.
+    lane_task_overrides: list[str] | None = None
 
     def worktree_names(self, checkout: str) -> list[str]:
         lanes = (2, 3) if self.runs_lane3 else (2,)
@@ -160,6 +164,13 @@ def load_protocol(raw: object, target: Path, project: str) -> Protocol | None:
     if not isinstance(protocol.lane1_raw_post_comment, bool):
         raise ManifestError(
             f"{target}: {project} protocol.lane1_raw_post_comment must be boolean")
+    overrides = protocol.lane_task_overrides
+    shared = [getattr(protocol, field) for field in task_fields if field != "gate_task"]
+    if overrides is not None and (not isinstance(overrides, list)
+                                  or any(name not in shared for name in overrides)):
+        raise ManifestError(
+            f"{target}: {project} protocol.lane_task_overrides must be a list of names from: "
+            f"{', '.join(shared)}")
     names = protocol.worktree_names("checkout")
     if len(names) != len(set(names)) or any("/" in name or not name for name in names):
         raise ManifestError(

@@ -287,8 +287,13 @@ documents every key. The Lane 3 keys, and one for Lane 1:
 | `lane3_env_task` | no | Lane 3's worktree owns its own env files instead of linking the main checkout's |
 | `lane3_preflight_task` | no | `lane3_begin_task` refuses on state checkable without side effects (pins, leases, ports); the gate-readiness sweep runs it and refuses if Lane 3's worktree lacks it (R-0434) |
 | `lane1_raw_post_comment` | no | Lane 1 must post through its wrappers, so raw `post-comment` calls are refused |
+| `lane_task_overrides` | no | the repo replaces a shared lane task with its own version |
 
-`forge-onboard` reports any declared task missing from the repo's `mise.toml`.
+The five lane tasks every repo needs are in one file,
+[`lane-tasks.toml`](tools/onboard/lane-tasks.toml), so a fix there reaches every repo that
+includes it. `forge-onboard --apply` adds the include to the repo's `mise.toml`, never a copy of
+a task. Without `--apply` it reports a declared task that is missing, a shared file that is not
+there or does not load, and a local copy that hides a shared task.
 
 **Working on this repo itself:**
 ```bash

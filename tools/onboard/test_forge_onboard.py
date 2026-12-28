@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 import textwrap
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,6 +28,11 @@ sys.path.insert(0, str(HERE))
 import forge_onboard as fo  # noqa: E402
 import lane_tasks  # noqa: E402
 import manifest as mf  # noqa: E402
+
+#: The shared `lane-comment` as a repo's own task: a stub is not pass-through
+#: (harmonic-forge#1920).
+LANE_COMMENT = "[tasks.lane-comment]\nusage = '''\n{usage}'''\nrun = '''\n{run}'''\n".format(
+    **lane_tasks.shared_tasks()["lane-comment"])
 
 #: The real step, kept before any fixture stubs it, for the isolation test below.
 _REAL_APPLY_GLOBAL_HELPER = fo.forge_onboard_identity.apply_global_helper
@@ -131,8 +137,7 @@ class Base(unittest.TestCase):
         names = (("l1-post", "lane-comment", "gate-checkout", "lane3-begin", "lane3-end", "check")
                  if lane_task_names is None else lane_task_names)
         (repo / "mise.toml").write_text(
-            # The real generated body: a stub is not pass-through (harmonic-forge#1920).
-            "".join(lane_tasks.LANE_TASKS[n] + "\n" if n == "lane-comment"
+            "".join(LANE_COMMENT + "\n" if n == "lane-comment"
                     else f'[tasks.{n}]\nrun = "true"\n\n' for n in names), encoding="utf-8")
         if claude_md:
             (repo / "CLAUDE.md").write_text("x", encoding="utf-8")
@@ -1936,7 +1941,7 @@ class LaneTaskCheckTests(Base):
     def lane_comment_check(self, repo: Path, usage: str, run: str) -> fo.Check:
         mise = repo / "mise.toml"
         text = mise.read_text(encoding="utf-8")
-        generated = lane_tasks.LANE_TASKS["lane-comment"]
+        generated = LANE_COMMENT
         self.assertIn(generated, text)
         mise.write_text(text.replace(
             generated, f"[tasks.lane-comment]\nusage = '''\n{usage}'''\nrun = '''\n{run}'''\n"),
@@ -1988,6 +1993,17 @@ class LaneTaskCheckTests(Base):
                 check = self.lane_comment_check(repo, usage, run)
                 self.assertEqual(check.status, fo.WARN, check.detail)
                 self.assertIn("lane-comment: not the standard task text", check.detail)
+
+    def test_a_pasted_copy_warns_and_a_repos_own_tasks_do_not(self) -> None:
+        """harmonic-forge#2264: only the markers tell an old copy from hrse's own."""
+        repo = self.make_repo()
+        self.assertEqual(fo.check_lane_tasks(self.project(repo)).status, fo.OK)
+        mise = repo / "mise.toml"
+        mise.write_text(f"{lane_tasks.BEGIN_MARKER}\n{mise.read_text(encoding='utf-8')}"
+                        f"{lane_tasks.END_MARKER}\n", encoding="utf-8")
+        check = fo.check_lane_tasks(self.project(repo))
+        self.assertEqual(check.status, fo.WARN)
+        self.assertIn("pasted copy", check.detail)
 
     def test_no_mise_toml_at_all_fails(self) -> None:
         repo = self.make_repo()
@@ -2218,82 +2234,91 @@ class BranchProtectionCheckTests(Base):
         self.assertIn("verify", check.detail)
 
 
-class LaneTaskGeneratorTests(Base):
-    """The generator writes a FLOOR, and writing it twice changes nothing."""
+class LaneTaskApplyTests(Base):
+    """harmonic-forge#2264: onboarding adds the include, once, and never a task."""
 
-    def test_apply_adds_only_what_is_missing(self) -> None:
+    def text(self, repo: Path) -> str:
+        return (repo / "mise.toml").read_text(encoding="utf-8")
+
+    def not_lane3(self, repo: Path, **names: str) -> mf.Project:
+        import dataclasses  # noqa: PLC0415
+        base = self.project(repo)
+        return dataclasses.replace(base, protocol=dataclasses.replace(
+            base.protocol, runs_lane3=False, **names))
+
+    def test_apply_adds_the_include_and_keeps_the_rest_of_the_file(self) -> None:
         repo = self.make_repo(lane_task_names=("gate-checkout", "check"))
-        before = (repo / "mise.toml").read_text(encoding="utf-8")
+        before = self.text(repo)
         done = fo.apply_lane_tasks(self.project(repo))
-        after = (repo / "mise.toml").read_text(encoding="utf-8")
-        self.assertEqual(done[0].status, fo.OK)
-        # The repo's own gate-checkout is untouched: exactly one remains.
-        self.assertEqual(after.count("[tasks.gate-checkout]"), 1)
-        self.assertIn('run = "true"', after)      # ...and it is still theirs
-        for name in ("l1-post", "lane-comment", "lane3-begin", "lane3-end"):
-            self.assertIn(f"[tasks.{name}]", after)
-        self.assertNotEqual(before, after)
+        after = self.text(repo)
+        self.assertEqual([c.status for c in done], [fo.OK])
+        self.assertTrue(after.startswith(before.rstrip("\n")))
+        self.assertTrue(after.endswith(lane_tasks.INCLUDE))
+        self.assertEqual(lane_tasks.task_names(after), {"gate-checkout", "check"})
+        self.assertTrue(lane_tasks.has_include(tomllib.loads(after)))
 
     def test_apply_is_idempotent(self) -> None:
         repo = self.make_repo(lane_task_names=("check",))
         fo.apply_lane_tasks(self.project(repo))
-        once = (repo / "mise.toml").read_text(encoding="utf-8")
+        once = self.text(repo)
         second = fo.apply_lane_tasks(self.project(repo))
-        twice = (repo / "mise.toml").read_text(encoding="utf-8")
-        self.assertEqual(once, twice, "a second --apply changed the file")
+        self.assertEqual(once, self.text(repo), "a second --apply changed the file")
         self.assertEqual(second[0].detail, "already present")
 
-    def test_the_generated_text_is_identical_across_repos(self) -> None:
-        """AC1: sourced from the shared mechanism, not copy-pasted per repo."""
-        first, second = (self.make_repo("one", lane_task_names=("check",)),
-                        self.make_repo("two", lane_task_names=("check",)))
-        for repo in (first, second):
-            fo.apply_lane_tasks(self.project(repo))
-        a = (first / "mise.toml").read_text(encoding="utf-8")
-        b = (second / "mise.toml").read_text(encoding="utf-8")
-        self.assertEqual(a, b)
-
-    def test_the_generated_block_is_valid_toml(self) -> None:
-        import tomllib  # noqa: PLC0415
+    def test_a_dry_run_writes_nothing(self) -> None:
         repo = self.make_repo(lane_task_names=("check",))
-        fo.apply_lane_tasks(self.project(repo))
-        parsed = tomllib.loads((repo / "mise.toml").read_text(encoding="utf-8"))
-        self.assertEqual(sorted(parsed["tasks"]),
-                         ["check", "gate-checkout", "l1-post", "lane-comment",
-                          "lane3-begin", "lane3-end"])
+        before = self.text(repo)
+        done = fo.apply_lane_tasks(self.project(repo), dry_run=True)
+        self.assertIn("would include", done[0].detail)
+        self.assertEqual(self.text(repo), before)
+
+    def test_a_repo_with_its_own_five_is_left_alone(self) -> None:
+        repo = self.make_repo()
+        before = self.text(repo)
+        self.assertEqual(fo.apply_lane_tasks(self.project(repo))[0].detail, "already present")
+        self.assertEqual(self.text(repo), before)
+
+    def test_an_existing_task_config_is_never_doubled(self) -> None:
+        repo = self.make_repo(lane_task_names=("check",))
+        mise = repo / "mise.toml"
+        mise.write_text(self.text(repo) + '[task_config]\nincludes = ["mine"]\n', encoding="utf-8")
+        before = self.text(repo)
+        done = fo.apply_lane_tasks(self.project(repo))
+        self.assertEqual([c.status for c in done], [fo.FAIL])
+        self.assertIn(lane_tasks.INCLUDE_PATH, done[0].detail)
+        self.assertEqual(self.text(repo), before)
+
+    def test_a_file_that_does_not_parse_is_not_written(self) -> None:
+        repo = self.make_repo(lane_task_names=("check",))
+        (repo / "mise.toml").write_text("[tasks.check\n", encoding="utf-8")
+        done = fo.apply_lane_tasks(self.project(repo))
+        self.assertEqual([c.status for c in done], [fo.FAIL])
+        self.assertEqual(self.text(repo), "[tasks.check\n")
+
+    def test_a_renamed_task_is_named_and_nothing_is_written(self) -> None:
+        repo = self.make_repo(lane_task_names=("check",))
+        before = self.text(repo)
+        done = fo.apply_lane_tasks(self.not_lane3(repo, lane3_end_task="session-close"))
+        self.assertEqual([c.status for c in done], [fo.FAIL])
+        self.assertIn("session-close (shared as lane3-end)", done[0].detail)
+        self.assertEqual(self.text(repo), before)
+
+    def test_a_renamed_task_the_repo_already_has_does_not_stop_the_include(self) -> None:
+        repo = self.make_repo(lane_task_names=("check", "session-close"))
+        done = fo.apply_lane_tasks(self.not_lane3(repo, lane3_end_task="session-close"))
+        self.assertEqual([c.status for c in done], [fo.OK])
+        self.assertTrue(self.text(repo).endswith(lane_tasks.INCLUDE))
 
     def test_apply_surfaces_the_missing_check_task_rather_than_reporting_ok(self) -> None:
-        """harmonic-forge#800 preclose finding: `check` has no generic body
-        to render (unlike the five above, it's inherently repo-specific), so
-        `apply` used to report OK/"already present" while `check_lane_tasks`'s
-        verify pass stayed FAIL forever for a runs_lane3 repo missing it --
-        with no tool-emitted guidance that anything needed doing."""
-        repo = self.make_repo(lane_task_names=(
-            "l1-post", "lane-comment", "gate-checkout", "lane3-begin", "lane3-end"))
+        """harmonic-forge#800 preclose finding: `check` is each repo's own, so
+        `apply` must say it is missing, never report "already present"."""
+        five = ("l1-post", "lane-comment", "gate-checkout", "lane3-begin", "lane3-end")
+        repo = self.make_repo(lane_task_names=five)
         done = fo.apply_lane_tasks(self.project(repo))
-        statuses = {c.status for c in done}
-        self.assertIn(fo.FAIL, statuses)
-        fail = next(c for c in done if c.status == fo.FAIL)
-        self.assertIn("check", fail.detail)
-
-    def test_apply_does_not_flag_missing_check_for_a_non_lane3_repo(self) -> None:
-        repo = self.make_repo(lane_task_names=(
-            "l1-post", "lane-comment", "gate-checkout", "lane3-begin", "lane3-end"))
-        not_lane3 = self.project(repo, protocol=mf.Protocol(
-            worktree_name="{checkout}-lane{lane}", l1_post_task="l1-post",
-            lane_comment_task="lane-comment", gate_checkout_task="gate-checkout",
-            lane3_begin_task="lane3-begin", lane3_end_task="lane3-end", gate_task="check",
-            runs_lane3=False))
-        done = fo.apply_lane_tasks(not_lane3)
-        self.assertTrue(all(c.status == fo.OK for c in done))
-
-    def test_no_generated_task_carries_a_repo_relative_platform_path(self) -> None:
-        """The one non-portable line this issue found: a repo-relative
-        `tools/worktree/check_worktree_busy.py` resolves only in the platform."""
-        import lane_tasks as lt  # noqa: PLC0415
-        block = lt.render()
-        self.assertIn("HARMONIC_FORGE_ROOT", block)
-        self.assertNotIn('python3 tools/worktree/', block)
+        self.assertEqual([c.status for c in done], [fo.FAIL])
+        self.assertIn("no `check` task", done[0].detail)
+        done = fo.apply_lane_tasks(self.not_lane3(repo))
+        self.assertEqual([c.status for c in done], [fo.OK])
 
 
 if __name__ == "__main__":

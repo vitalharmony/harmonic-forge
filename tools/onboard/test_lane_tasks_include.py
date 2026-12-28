@@ -1,0 +1,157 @@
+"""harmonic-forge#2264: the shared lane tasks, loaded and run through the real mise."""
+from __future__ import annotations
+
+import dataclasses
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import forge_onboard as fo  # noqa: E402
+import lane_tasks  # noqa: E402
+import test_forge_onboard as onboard  # noqa: E402
+import test_lane_tasks_root as root_tests  # noqa: E402
+
+FIVE = ["gate-checkout", "l1-post", "lane-comment", "lane3-begin", "lane3-end"]
+
+
+@unittest.skipUnless(shutil.which("mise"), "mise not installed")
+class Included(onboard.Base):
+    """A repo whose `mise.toml` holds `check` and the include. `Base` points
+    HARMONIC_FORGE_ROOT at this checkout and HOME at a folder of its own."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # As under a plain shell: `mise run check` passes its own variables down.
+        for name in [n for n in os.environ if n.startswith(("MISE_", "__MISE"))]:
+            del os.environ[name]  # restored by Base's patch.dict
+        os.environ["MISE_TRUSTED_CONFIG_PATHS"] = str(self.root)
+        self.repo = self.make_repo(lane_task_names=("check",))
+        fo.apply_lane_tasks(self.project(self.repo))
+
+    def forge(self, name: str, text: str | None) -> Path:
+        """A folder holding `text` as its shared file, or none."""
+        shared = self.root / name / "tools" / "onboard" / "lane-tasks.toml"
+        shared.parent.mkdir(parents=True)
+        if text is not None:
+            shared.write_text(text, encoding="utf-8")
+        return self.root / name
+
+    def own(self, task: str) -> None:
+        with (self.repo / "mise.toml").open("a", encoding="utf-8") as handle:
+            handle.write(f'\n[tasks.{task}]\nrun = "echo own"\n')
+
+    def check(self, **protocol: object) -> fo.Check:
+        project = self.project(self.repo)
+        return fo.check_lane_tasks(dataclasses.replace(
+            project, protocol=dataclasses.replace(project.protocol, **protocol)))
+
+    def mise(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["mise", *args], cwd=self.repo, capture_output=True, text=True, timeout=60)
+
+    def test_mise_loads_the_shared_file_without_a_word(self) -> None:
+        """An error or an unknown field in it stops every mise command in every
+        repo that includes it, so this must fail before a merge."""
+        proc = self.mise("tasks", "ls", "--no-header")
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.assertEqual(sorted(line.split()[0] for line in proc.stdout.splitlines()), sorted([*FIVE, "check"]))
+        self.assertEqual(sorted(lane_tasks.shared_tasks()), FIVE)
+
+    def test_the_shared_file_needs_no_trust(self) -> None:
+        text = lane_tasks.SHARED_FILE.read_text(encoding="utf-8")
+        for opening in ("{{", "{%", "{#"):
+            self.assertNotIn(opening, text)
+
+    def test_a_repo_with_the_include_is_healthy(self) -> None:
+        check = self.check()
+        self.assertEqual((check.status, check.detail), (fo.OK, "6 declared task(s) resolve"))
+
+    def test_a_change_in_the_shared_file_reaches_the_repo(self) -> None:
+        text = lane_tasks.SHARED_FILE.read_text(encoding="utf-8")
+        os.environ["HARMONIC_FORGE_ROOT"] = str(
+            self.forge("changed", text.replace('echo "lane3-end: $(pwd) cleared"', "echo changed")))
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        proc = self.mise("run", "-q", "lane3-end")
+        self.assertEqual((proc.returncode, proc.stdout), (0, "changed\n"), proc.stderr)
+        self.assertEqual(self.check().status, fo.OK)
+
+    def test_an_empty_or_unset_root_finds_the_file_under_home(self) -> None:
+        self.forge("home/harmonic-forge", lane_tasks.SHARED_FILE.read_text(encoding="utf-8"))
+        os.environ["HARMONIC_FORGE_ROOT"] = ""
+        self.assertEqual(self.check().status, fo.OK, self.check().detail)
+        del os.environ["HARMONIC_FORGE_ROOT"]
+        self.assertEqual(self.check().status, fo.OK, self.check().detail)
+
+    def test_a_missing_shared_file_fails_and_is_named(self) -> None:
+        forge = self.forge("no file", None)
+        os.environ["HARMONIC_FORGE_ROOT"] = str(forge)
+        check = self.check()
+        self.assertEqual(check.status, fo.FAIL)
+        self.assertIn(f"{forge}/tools/onboard/lane-tasks.toml, which is not there", check.detail)
+        self.assertIn("lane3-begin (lane3_begin_task)", check.detail)
+
+    def test_a_shared_file_mise_cannot_read_fails_and_is_named(self) -> None:
+        text = lane_tasks.SHARED_FILE.read_text(encoding="utf-8")
+        for name, broken in (("syntax", text + "[oops\n"), ("field", text + 'nonsense = "x"\n')):
+            with self.subTest(name):
+                os.environ["HARMONIC_FORGE_ROOT"] = str(self.forge(name, broken))
+                check = self.check()
+                self.assertEqual(check.status, fo.FAIL)
+                self.assertIn("lane-tasks.toml", check.detail)
+
+    def test_an_unlisted_local_copy_warns_and_a_listed_one_does_not(self) -> None:
+        self.own("lane3-begin")
+        proc = self.mise("run", "-q", "lane3-begin")
+        self.assertEqual(proc.stdout, "own\n", proc.stderr)
+        check = self.check()
+        self.assertEqual(check.status, fo.WARN)
+        self.assertIn("hides the shared task: lane3-begin;", check.detail)
+        self.assertEqual(self.check(lane_task_overrides=["lane3-begin"]).status, fo.OK)
+
+    def test_a_listed_lane_comment_must_still_pass_arguments_through(self) -> None:
+        self.own("lane-comment")
+        check = self.check(lane_task_overrides=["lane-comment"])
+        self.assertEqual(check.status, fo.WARN)
+        self.assertIn("not the standard task text", check.detail)
+
+    def test_a_renamed_task_is_named_not_blamed_on_the_shared_file(self) -> None:
+        check = self.check(lane3_end_task="session-close")
+        self.assertEqual(check.status, fo.FAIL)
+        self.assertIn("session-close (shared as lane3-end)", check.detail)
+        self.own("session-close")
+        self.assertEqual(self.check(lane3_end_task="session-close").status, fo.OK)
+
+    def test_a_missing_check_task_does_not_blame_the_shared_file(self) -> None:
+        mise = self.repo / "mise.toml"
+        mise.write_text(lane_tasks.INCLUDE, encoding="utf-8")
+        check = self.check()
+        self.assertEqual((check.status, check.detail), (fo.FAIL, "declared but absent: check (check_task)"))
+
+    def test_mise_not_there_fails_rather_than_passing(self) -> None:
+        with mock.patch.object(fo.subprocess, "run", side_effect=FileNotFoundError("mise")):
+            check = self.check()
+        self.assertEqual(check.status, fo.FAIL)
+        self.assertIn("could not list", check.detail)
+
+    def test_every_argument_arrives_as_typed(self) -> None:
+        helper = root_tests.TC3RunTimeRoot()
+        forge = self.forge("stub", lane_tasks.SHARED_FILE.read_text(encoding="utf-8"))
+        helper.real_forge(forge)
+        os.environ["HARMONIC_FORGE_ROOT"] = str(forge)
+        (self.repo / "f1").write_text("", encoding="utf-8")
+        typed = ["--file", "it's", 'say "hi"', "*", "f?", "$HOME", "`id`", "$(id)", "a  b", "", "two\nlines",
+                 "back\\slash", "--dry-run"]
+        for task in ("l1-post", "lane-comment"):
+            with self.subTest(task):
+                proc = self.mise("run", "-q", task, "--", *typed)
+                self.assertIn(f"ARGS {typed}", proc.stdout.splitlines(), proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
