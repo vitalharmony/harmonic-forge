@@ -321,10 +321,10 @@ Each helper a case declares in the spec's `helpers` also gets its own line in th
    whether the violation is pre-existing or was introduced by the change
    just gated.** Implementing a fix (even a small one, even one that only
    compresses lines to get back under a cap) is Lane 2's job. If the
-   gated change itself introduced a violation (e.g. pushed a file over the
-   line cap), Lane 3 reports it as a gate finding for the Tech Lead to
-   route back to Lane 1/Lane 2 — it does not edit the file itself to
-   clear its own finding. See `rules/universal-agent.md`'s no-ad-hoc-fixes
+   gated change itself introduced a violation (e.g. a file passed the size
+   threshold with no size analysis), Lane 3 reports it as a gate finding for
+   the Tech Lead to route back to Lane 1/Lane 2 — it does not edit the file
+   itself to clear its own finding. See `rules/universal-agent.md`'s no-ad-hoc-fixes
    rule — this applies to Lane 3 exactly as it does to Lane 1.
 <!-- /R-0136 -->
 <!-- R-0137 -->

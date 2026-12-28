@@ -98,12 +98,15 @@ every variant, and the knock-on effects, so Lane 3 finds nothing new.
 An aggregate reported as evidence is confirmed by a second query that lists the rows; a Cypher count over two independent patterns from one anchor uses per-pattern `CALL` subqueries or `count(DISTINCT)`.
 <!-- /R-0453 -->
 
-## MODULARITY (SUB-300 LINES)
+## MODULARITY
 
 <!-- R-0006 -->
-If an edit would push any source file over 300 lines, halt and decompose into
-smaller modules before proceeding. Composition over monoliths. One-off/
-migration scripts in a project's designated scripts directory are exempt.
+When an edit takes a source file past the size threshold (`SIZE_THRESHOLD` in
+`~/harmonic-forge/tools/rules/check_file_size.py`), either split it along a real
+seam, or write a `Size analysis:` line in its header: the one responsibility the
+file has, and why it is better kept together than split. Never cut comments to
+stay under the threshold. One-off/migration scripts in a project's designated
+scripts directory are exempt.
 <!-- /R-0006 -->
 
 ## SECURITY
@@ -757,7 +760,7 @@ tracked issue, subject to R-0039's three tests. A gate comment closes with its
 parent issue and the finding is lost; Lane 1's filed issue is what persists
 and can be prioritized independently. This extends the existing report-only/no-self-fix discipline
 (the style-pass rule above, and the incidents that produced it) to *all*
-standing-rule categories, not just the 300-line cap.
+standing-rule categories, not just the size threshold.
 <!-- /R-0045 -->
 
 This is also the replacement for any project's periodic manual audit gate
@@ -924,9 +927,8 @@ feature — that is a separate task and a separate commit.
   introduce: leave them, unless the task is explicitly "clean up X."
 <!-- /R-0051 -->
 <!-- R-0052 -->
-- If decomposition is genuinely required to touch a file safely (it already
-  exceeds the 300-line cap), say so explicitly before doing it, then do only
-  that, then make the targeted change.
+- If decomposition is genuinely required to touch a file safely, say so
+  explicitly before doing it, then do only that, then make the targeted change.
 <!-- /R-0052 -->
 <!-- R-0053 -->
 - A comment that asserts a runtime fact (a measured cost, a live-confirmed

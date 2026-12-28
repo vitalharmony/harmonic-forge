@@ -217,8 +217,8 @@ triggered and scoped.*
 - Reads the cited file(s) and quotes the root-cause line before editing.
 <!-- /R-0158 -->
 <!-- R-0159 -->
-- Obeys `rules/universal-agent.md` + language-specific rule files (300-line
-  cap, no raw LLM/API calls outside the designated gateway, parameterized
+- Obeys `rules/universal-agent.md` + language-specific rule files (size
+  threshold, no raw LLM/API calls outside the designated gateway, parameterized
   queries).
 <!-- /R-0159 -->
 <!-- R-0160 -->

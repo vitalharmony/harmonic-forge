@@ -51,6 +51,8 @@ class PrecheckWiringTests(unittest.TestCase):
         # harmonic-forge#1950: the generated-docs gates.
         "test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check",
         "test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py",
+        # harmonic-forge#2251: the size-analysis gate.
+        "test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py",
     )
 
     def setUp(self):

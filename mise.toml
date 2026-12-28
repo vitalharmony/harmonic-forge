@@ -37,7 +37,7 @@ description = "Verify the installed lane1/lane2/lane3 commands all resolve to th
 run = "python3 tools/lane/check_installed_lane_sources.py --bin-dir \"$HOME/.local/bin\""
 
 [tasks.precheck]
-description = "The seconds-long static gates (harmonic-forge#1761): the effects-registry validate, the four rules scripts, the contract index, the piece manifests and the generated-docs gates (harmonic-forge#1950). ci-check and check both depend on it, so a failure here stops either one before its busy lock, heavy slot and test suite."
+description = "The seconds-long static gates (harmonic-forge#1761): the effects-registry validate, the rules scripts, the contract index, the piece manifests and the generated-docs gates (harmonic-forge#1950). ci-check and check both depend on it, so a failure here stops either one before its busy lock, heavy slot and test suite."
 run = """
 set -e
 # harmonic-forge#1761: every script under the declared roots has a registry entry.
@@ -58,6 +58,9 @@ test ! -f tools/registry/pieces.py || python3 tools/registry/pieces.py validate 
 # adopter docs name only rule IDs, paths, skills, agents, tasks and flags that exist.
 test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }
 test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }
+# harmonic-forge#2251: a source file that passes the size threshold carries a
+# written size analysis.
+test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py || { echo "[PRECHECK] FAILED: check_file_size.py; the full check did not run" >&2; exit 1; }
 echo "[PRECHECK] effects registry and rules scripts clean"
 """
 

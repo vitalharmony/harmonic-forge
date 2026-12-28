@@ -98,8 +98,8 @@ hooks = []
 id = "R-0006"
 file = "rules/universal-agent.md"
 anchor = "modularity"
-statement = "Halt and decompose before an edit pushes a source file over 300 lines; one-off/migration scripts in a designated scripts directory are exempt."
-text_sha = "de0ee1464236e548"
+statement = "When an edit takes a source file past the size threshold (SIZE_THRESHOLD in tools/rules/check_file_size.py), split it along a real seam or write a size analysis in its header; never cut comments to stay under it. One-off/migration scripts in a designated scripts directory are exempt."
+text_sha = "bce9acab90d47966"
 hooks = []
 
 [[rule]]
@@ -420,7 +420,7 @@ id = "R-0045"
 file = "rules/universal-agent.md"
 anchor = "standing-rule-violations"
 statement = "A standing-rule violation Lane 2 or Lane 3 finds in a file being touched is surfaced to Lane 1 in its status comment and not fixed inline; Lane 1 files it as a separate tracked issue, subject to R-0039."
-text_sha = "52ed656f0bda549e"
+text_sha = "915126d13672126b"
 hooks = []
 
 [[rule]]
@@ -476,7 +476,7 @@ id = "R-0052"
 file = "rules/universal-agent.md"
 anchor = "surgical-changes"
 statement = "If decomposition is genuinely required to touch a file safely, say so explicitly first, do only that, then make the targeted change."
-text_sha = "91ce05bb092b2a19"
+text_sha = "f32111f0cf3dc9b2"
 hooks = []
 
 [[rule]]
@@ -648,9 +648,9 @@ hooks = []
 [[rule]]
 id = "R-0073"
 file = "rules/frontend-typescript.md"
-anchor = "300-line-cap"
-statement = "Decompose a .ts/.tsx file before an edit pushes it over 300 lines."
-text_sha = "818fff341ddfdfac"
+anchor = "size-threshold"
+statement = "When an edit takes a .ts/.tsx file past the size threshold (SIZE_THRESHOLD in tools/rules/check_file_size.py), split it along a real seam or write a size analysis in its header; never cut comments to stay under it."
+text_sha = "1c3164b39a589fdb"
 hooks = []
 restates = "R-0006"
 
@@ -1183,7 +1183,7 @@ id = "R-0136"
 file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "Lane 3's style/refactor pass is report-only; it identifies violations and never fixes them, even trivial ones."
-text_sha = "fce03a4ee7fcf872"
+text_sha = "be25134dc096d7fb"
 hooks = []
 
 [[rule]]
@@ -1371,7 +1371,7 @@ id = "R-0159"
 file = "3-lane-protocol.md"
 anchor = "Lane 2 — Muscle"
 statement = "Lane 2 obeys universal-agent.md plus the language-specific rule files."
-text_sha = "4e50871e2ff66227"
+text_sha = "d448d853c2ef605e"
 hooks = []
 restates = "R-0001"
 
