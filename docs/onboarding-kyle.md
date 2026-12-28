@@ -54,7 +54,8 @@ surprised by them:
    symlinked from `harmonic-forge` because most other Vital Harmony projects
    don't use Neo4j. Parameterized-Cypher discipline still applies, it's just
    documented locally instead of centrally.
-3. **The 300-line cap and LLM-gateway pattern are real and enforced** —
+3. **The size threshold and LLM-gateway pattern are real** (a source file that
+   passes the threshold is split, or says in its header why it is not) —
    `app/services/llm_gateway.py` is the only place that talks to the model
    provider; `src/api/client.ts` (`apiClient`) is the only place the
    frontend talks to the backend. These match the platform's universal
@@ -112,7 +113,7 @@ the "no React Router" one:
    `useState(loading)` fetch, convert it to `useQuery`/`useMutation` as part
    of that same change — don't leave it, and don't go looking for other
    components to convert either. Same "fix it when you're already there"
-   discipline as the 300-line cap.
+   discipline as the size threshold.
 3. **Component layer — shadcn/ui, same policy.** See
    `ADR-013-shadcn-ui-Component-Layer.md`. If you touch a component with a
    hand-rolled modal, native `<select>`, dropdown, or toast, convert it to

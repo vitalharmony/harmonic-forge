@@ -67,9 +67,12 @@ Validate required fields before writing a response into component props or
 state; don't silently propagate `undefined`.
 <!-- /R-0072 -->
 
-## 300-Line Cap
+## Size Threshold
 
 <!-- R-0073 -->
-If an edit would push any `.ts`/`.tsx` file over 300 lines, decompose into
-smaller modules before proceeding.
+When an edit takes a `.ts`/`.tsx` file past the size threshold
+(`SIZE_THRESHOLD` in `~/harmonic-forge/tools/rules/check_file_size.py`), either
+split it along a real seam, or write a `Size analysis:` line in its header: the
+one responsibility the file has, and why it is better kept together than split.
+Never cut comments to stay under the threshold.
 <!-- /R-0073 -->

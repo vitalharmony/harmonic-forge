@@ -61,7 +61,7 @@ principle.
 - The universal rules (`../rules/universal-agent.md`,
   `../rules/universal-lane1.md`, `../rules/universal-claude.md`,
   `../rules/frontend-typescript.md`) apply the same way they do on
-  HRSE2 — same 300-line cap, same "no raw fetch(), one designated HTTP
+  HRSE2 — same size threshold, same "no raw fetch(), one designated HTTP
   client module" rule, same "no `any`" rule.
 
 ## What's Still Unknown — Fill In Before This Doc Is Complete
