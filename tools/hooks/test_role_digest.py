@@ -482,7 +482,8 @@ class NoLaneOpening(unittest.TestCase):
     pieces are loaded and not enforced, and one with `LANE` set to use the launcher."""
 
     LINE = "No-lane session: forge's pieces are loaded, not enforced."
-    WARNING = "WARNING: LANE is set, but the lane launcher did not start this session"
+    WARNING = ("WARNING: LANE is set, but the lane launcher did not start this session, so it is not a "
+               "lane session. Start one with lane1, lane2 or lane3.")
 
     def _stray(self, lane: str, cwd: str | None = None) -> str:
         return emitted(run(lane, {"source": "startup"}, cwd=cwd, launched=False))
@@ -502,7 +503,7 @@ class NoLaneOpening(unittest.TestCase):
             with self.subTest(lane=lane):
                 lines = self._stray(lane).splitlines()
                 self.assertEqual(lines[0], self.LINE)
-                self.assertTrue(lines[1].startswith(self.WARNING), lines[1])
+                self.assertEqual(lines[1], self.WARNING)
                 self.assertTrue(lines[2].startswith("# No-lane digest"))
         self.assertNotIn(self.WARNING, emitted(run(None, {"source": "startup"})))
 
