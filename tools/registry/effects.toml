@@ -50,6 +50,8 @@ data = [
   "tools/lane/baseline_launch_tuples.json",
   "tools/lane/cli_update.toml",
   "tools/lane/code_mode_acceptance/rows.toml",
+  "tools/lane/desktop/lanes-pause.desktop",
+  "tools/lane/desktop/lanes-resume.desktop",
   "tools/lane/heavy_slot.toml",
   "tools/lane/lane3_safety_additions.txt",
   "tools/lane/lane_hooks.json",
@@ -1209,6 +1211,22 @@ path = "tools/lane/lanes-claude"
   backstop = "tools/lane/lanes-claude"
   prefix = false
   cite = ["tools/lane/lanes-claude:647"]
+
+[[tool]]
+path = "tools/lane/lanes_pause.py"
+  [[tool.mode]]
+  name = "status"
+  match = ["status"]
+  exact = true
+  examples = {match = [["status"]], not_match = [["status", "--desktop"], ["pause"]]}
+  class = "read"
+  cite = ["tools/lane/lanes_pause.py:213", "tools/lane/lanes_pause.py:258-259"]
+  [[tool.mode]]
+  name = "pause, resume, --desktop"
+  match = []
+  class = "shared-state"
+  gap = "no dry run; freezes or thaws every lane's systemd scope and writes the pause record; --desktop also sends the operator one phone notice"
+  cite = ["tools/lane/lanes_pause.py:175", "tools/lane/lanes_pause.py:200", "tools/lane/lanes_pause.py:141", "tools/lane/lanes_pause.py:240"]
 
 [[tool]]
 path = "tools/lane/lanes_reap.py"
