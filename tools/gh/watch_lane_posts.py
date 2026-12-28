@@ -1415,7 +1415,7 @@ def _read_thread(repo: str, issue: int) -> _Read:
     read = None if late else _from_copy(repo, issue)
     if read is None:
         read = _read_live(repo, issue)
-        if late and read.held and not gh_budget.unavailable(_account_of(repo), "graphql"):
+        if late and read.state is None and not gh_budget.unavailable(_account_of(repo), "graphql"):
             read = _from_copy(repo, issue) or read
     if read.held:
         print(f"[watch_lane_posts] {repo}#{issue}: holding this tick", file=sys.stderr)

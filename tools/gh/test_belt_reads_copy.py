@@ -391,6 +391,15 @@ class ClosedTests(BeltCase):
         self.assertEqual(queued, {})
         self.assertIn("left-queue-for-l2", " ".join(lines))
 
+    def test_an_older_open_copy_does_not_replace_a_closed_state_that_rest_gave(self):
+        self.hold(5)
+        W._reset_tick_reads()
+        self.another_lane_reads(5)
+        self.issues[5]["issue"].update(state="closed", closed_at="2026-12-02T00:00:00Z")
+        self.no_comments = True
+        W._TICK_COPY_SECONDS = gh_copy.WAIT_SECONDS  # REST goes first, and the copy is the last resort
+        self.assertFalse(W._issue_is_open(REPO, 5))
+
     def test_a_handoff_posted_after_the_check_began_survives_a_closed_state_read_before_it(self):
         self.hold(5)
         self.issues[5]["issue"].update(milestone=None, state="closed", closed_at="2026-12-02T00:00:00Z",
