@@ -1,21 +1,30 @@
 #!/usr/bin/env python3
 """Pause and resume every lane for a video call (harmonic-forge#2136).
 
-    lanes_pause.py pause|resume|status [--desktop] [--session NAME]...
+    lanes_pause.py pause|resume|status [--desktop]
 
 Each lane is a tmux pane in its own `tmux-spawn-<uuid>.scope`, so
 `systemctl --user freeze` stops a lane and everything it started, and `thaw`
 lets it carry on where it was. Nothing is killed. GitHub drops a push that is
 uploading at the freeze, so the lane must push again.
 
-Pause takes one `--session` for each lane window, the name `lanes-claude
---session` was given. With none it pauses that launcher's default window.
+Pause takes every pane tmux lists, a lane or not, so no window has to be named
+and none can be missed.
 
 The record names what Pause froze. It is written before the freeze, so a pause
 killed partway can still be resumed. A missing or damaged record never stops
 Resume: it then thaws every tmux scope that is not running.
 
-Exit 0: done. 1: a lane is not in the state asked for. 2: refused.
+A question tmux or systemd did not answer is never read as an answer: it is
+reported as not known, and the exit is 1.
+
+Exit 0: done. 1: a lane is not in the state asked for, or not known to be.
+2: refused.
+
+Size analysis: one responsibility, the paused state of the lanes. It belongs
+together because pause, resume and status share the record, the scope lookup and
+the rule for unanswered questions, and a second copy of any of them could
+disagree about which lanes are frozen.
 """
 from __future__ import annotations
 
@@ -35,20 +44,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ntfy  # noqa: E402
 
 RECORD_RELPATH = Path(".local") / "state" / "harmonic-forge" / "lanes-paused.json"
-#: `lanes-claude`'s own default window, and the sessions it starts beside a window.
-DEFAULT_SESSION = "lanes"
-BESIDE = ("", "-advisor", "-lane1b")
 SCOPE = re.compile(r"tmux-spawn-[0-9a-f-]+\.scope")
 #: No call may hold the lock for ever: a frozen program can leave a caller waiting.
 CALL_SECONDS = 20
 DIALOG_SECONDS = 10
 CLOSED = ("inactive", "failed")
+UNKNOWN = "unknown"
 
 
-def run(argv: list[str], timeout: float | None = CALL_SECONDS) -> tuple[int, str, str]:
-    """(exit code, stdout, stderr). A call that cannot run or finish is 124."""
+def run(argv: list[str], timeout: float | None = CALL_SECONDS, keep: tuple[int, ...] = ()) -> tuple[int, str, str]:
+    """(exit code, stdout, stderr). A call that cannot run or finish is 124.
+    The child inherits the `keep` descriptors."""
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, pass_fds=keep)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 124, "", type(exc).__name__
     return done.returncode, done.stdout, done.stderr
@@ -60,44 +68,37 @@ def read_cgroup(pid: str) -> str:
 
 def scope_of(pid: str) -> str | None:
     """The tmux scope holding `pid`, or None when it is in no tmux scope."""
-    try:
-        text = read_cgroup(pid)
-    except OSError:
-        return None
-    last = text.strip().rsplit("/", 1)[-1]
+    last = read_cgroup(pid).strip().rsplit("/", 1)[-1]
     return last if SCOPE.fullmatch(last) else None
 
 
-def lane_scopes(windows: list[str]) -> tuple[dict[str, str], list[str], list[str]]:
-    """({scope: lane name}, lanes that cannot be paused, other tmux sessions)."""
+def lane_scopes() -> tuple[dict[str, str], list[str]]:
+    """({scope: lane name}, what cannot be paused)."""
     code, out, err = run(["tmux", "list-panes", "-a", "-F",
                           "#{session_name} #{pane_index} #{pane_pid}"])
     if code:
-        if "no server running" in err or "error connecting" in err:
-            return {}, [], []
-        return {}, [f"tmux did not list the lanes ({err.strip() or code})"], []
-    lane_sessions = {window + suffix for window in windows for suffix in BESIDE}
+        if "no server running" in err:
+            return {}, []
+        return {}, [f"tmux did not list the lanes ({err.strip() or code})"]
     scopes: dict[str, str] = {}
     unreadable: list[str] = []
-    others: set[str] = set()
     for line in out.splitlines():
         session, index, pid = line.rsplit(" ", 2)
-        if session not in lane_sessions:
-            others.add(session)
-            continue
         name = f"{session} pane {int(index) + 1}"
-        scope = scope_of(pid)
+        try:
+            scope = scope_of(pid)
+        except OSError:
+            scope = None
         if scope:
             scopes[scope] = name
         else:
-            unreadable.append(name)
-    return scopes, unreadable, sorted(others)
+            unreadable.append(f"NOT paused, still running: {name}")
+    return scopes, unreadable
 
 
 def states(scopes: list[str]) -> dict[str, str]:
-    """{scope: running | frozen | closed | ...}. One systemd did not describe is
-    "unknown", which counts as neither frozen nor running."""
-    found = dict.fromkeys(scopes, "unknown")
+    """{scope: running | frozen | closed | ...}, UNKNOWN where systemd did not say."""
+    found = dict.fromkeys(scopes, UNKNOWN)
     if not scopes:
         return found
     _, out, _ = run(["systemctl", "--user", "show", "-p", "Id,ActiveState,FreezerState", *scopes])
@@ -106,135 +107,184 @@ def states(scopes: list[str]) -> dict[str, str]:
         if fields.get("Id") in found:
             # A scope that is gone still reads FreezerState=running.
             closed = fields.get("ActiveState") in CLOSED
-            found[fields["Id"]] = "closed" if closed else fields.get("FreezerState", "unknown")
+            found[fields["Id"]] = "closed" if closed else fields.get("FreezerState", UNKNOWN)
     return found
 
 
-def stopped_scopes() -> tuple[list[str], bool]:
-    """(every tmux scope that is not running, whether systemd answered)."""
+def stopped_scopes() -> dict[str, str] | None:
+    """{scope: state} for every tmux scope not known to run, or None when
+    systemd did not list them."""
     code, out, _ = run(["systemctl", "--user", "list-units", "--type=scope", "--plain",
                         "--no-legend", "tmux-spawn-*.scope"])
     if code:
-        return [], False
+        return None
     names = [word for line in out.splitlines() for word in line.split()[:1] if SCOPE.fullmatch(word)]
-    return [name for name, state in states(names).items() if state not in ("running", "closed")], True
+    return {name: state for name, state in states(names).items() if state not in ("running", "closed")}
 
 
 def record_path() -> Path:
     return Path.home() / RECORD_RELPATH
 
 
+def usable(scope: str, entry: object) -> bool:
+    if not (SCOPE.fullmatch(scope) and isinstance(entry, dict) and isinstance(entry.get("lane"), str)):
+        return False
+    since = entry.get("since")
+    if since is None:
+        return "since" in entry
+    if type(since) not in (int, float):
+        return False
+    try:
+        clock(since)
+    except (ValueError, OverflowError, OSError):
+        return False
+    return True
+
+
 def load_record() -> tuple[dict[str, dict], str]:
-    """({scope: {"lane", "since"}}, why it could not be used or "")."""
+    """({scope: {"lane", "since"}}, why it could not be used or ""). A `since`
+    of None is a pause whose start is not known."""
     try:
         data = json.loads(record_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}, "missing"
     except (OSError, ValueError):
         return {}, "damaged"
-    ok = isinstance(data, dict) and all(
-        SCOPE.fullmatch(scope) and isinstance(entry, dict) and isinstance(entry.get("lane"), str)
-        and type(entry.get("since")) in (int, float) for scope, entry in data.items())
+    ok = isinstance(data, dict) and all(usable(scope, entry) for scope, entry in data.items())
     return (data, "") if ok else ({}, "damaged")
 
 
 def save_record(record: dict[str, dict]) -> None:
     path = record_path()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(record, handle, indent=1, sort_keys=True)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(record, handle, indent=1, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except OSError:
+        os.unlink(tmp)
+        raise
 
 
 def clock(when: float) -> str:
     return datetime.fromtimestamp(when).astimezone().strftime("%b %-d, %-I:%M %p %Z")
 
 
-def summary(paused: dict[str, dict]) -> str:
-    if not paused:
-        return "Lanes are not paused."
-    since = clock(min(entry["since"] for entry in paused.values()))
-    return f"{len(paused)} lane{'s' if len(paused) > 1 else ''} paused since {since}."
+def count(number: int) -> str:
+    return f"{number} lane{'' if number == 1 else 's'}"
 
 
-def pause(windows: list[str]) -> tuple[int, list[str]]:
-    lanes, unreadable, others = lane_scopes(windows)
-    if scope_of("self") in lanes:
-        return 2, ["Refused: this runs inside a lane, which would freeze itself. Nothing was paused."]
+def summary(paused: dict[str, dict], unsure: int = 0) -> str:
+    """The first line of every result, and the whole phone notice."""
+    said = []
+    if paused:
+        times = [entry["since"] for entry in paused.values()]
+        since = ", start time unknown" if None in times else f" since {clock(min(times))}"
+        said.append(f"{count(len(paused))} paused{since}.")
+    if unsure:
+        said.append(f"systemd did not say whether {count(unsure)} {'is' if unsure == 1 else 'are'} paused.")
+    return " ".join(said) or "Lanes are not paused."
+
+
+def by_lane(record: dict[str, dict]) -> list[tuple[str, dict]]:
+    return sorted(record.items(), key=lambda item: item[1]["lane"])
+
+
+def pause(keep: tuple[int, ...]) -> tuple[int, list[str]]:
+    if scope_of("self"):
+        return 2, ["Refused: this runs inside a tmux pane, which would freeze itself. Nothing was paused."]
+    lanes, problems = lane_scopes()
     record, problem = load_record()
-    now = time.time()
     if problem:
-        already, _ = stopped_scopes()
-        record = {scope: {"lane": lanes.get(scope, "unnamed lane"), "since": now} for scope in already}
+        already = stopped_scopes()
+        if already is None or UNKNOWN in already.values():
+            return 1, [f"Nothing was paused: the record of paused lanes is {problem}, and systemd did not say "
+                       "which lanes are already paused. Press Pause again."]
+        record = {scope: {"lane": lanes.get(scope, "unnamed lane"), "since": None} for scope in already}
+    now = time.time()
     before = states(sorted(lanes))
     for scope, lane in lanes.items():
         # A lane recorded by an earlier pause but running again starts a new pause.
-        if scope not in record or before[scope] != "frozen":
+        if scope not in record or before[scope] not in ("frozen", UNKNOWN):
             record[scope] = {"lane": lane, "since": now}
-    paused: dict[str, dict] = {}
-    lines: list[str] = []
-    running = [f"NOT paused, still running: {name}" for name in unreadable]
     if record:
         save_record(record)
     if lanes:
-        run(["systemctl", "--user", "freeze", *sorted(lanes)])
+        run(["systemctl", "--user", "freeze", *sorted(lanes)], keep=keep)
     after = states(sorted(record))
-    for scope, entry in sorted(record.items(), key=lambda item: item[1]["lane"]):
+    paused: dict[str, dict] = {}
+    unsure = 0
+    lines: list[str] = []
+    for scope, entry in by_lane(record):
         if after[scope] == "frozen":
             paused[scope] = entry
             lines.append(f"Paused: {entry['lane']}")
         elif after[scope] == "closed":
             lines.append(f"Closed, nothing to pause: {entry['lane']}")
+        elif after[scope] == UNKNOWN:
+            unsure += 1
+            problems.append(f"Not known to be paused, systemd did not say: {entry['lane']}")
         elif scope in lanes:
-            running.append(f"NOT paused, still running: {entry['lane']} ({after[scope]})")
-    lines += [f"Left running, not a lane: tmux session {name}" for name in others]
-    return (1 if running else 0), [summary(paused), *running, *lines]
+            problems.append(f"NOT paused, still running: {entry['lane']} ({after[scope]})")
+    return (1 if problems else 0), [summary(paused, unsure), *problems, *lines]
 
 
-def resume() -> tuple[int, list[str]]:
+def resume(keep: tuple[int, ...]) -> tuple[int, list[str]]:
     record, problem = load_record()
-    lines: list[str] = []
     if problem:
-        stopped, answered = stopped_scopes()
-        if not answered:
+        stopped = stopped_scopes()
+        if stopped is None:
             return 1, ["Resume could not ask systemd which lanes are paused. Press Resume again."]
-        record = {scope: {"lane": scope, "since": time.time()} for scope in stopped}
-        if record or problem == "damaged":
-            lines.append(f"The record of paused lanes is {problem}, so every paused tmux scope was resumed.")
+        record = {scope: {"lane": scope, "since": None} for scope in stopped}
     for scope in sorted(record):
-        run(["systemctl", "--user", "thaw", scope])
+        run(["systemctl", "--user", "thaw", scope], keep=keep)
     after = states(sorted(record))
     left = {scope: entry for scope, entry in record.items() if after[scope] not in ("running", "closed")}
     if record or problem == "damaged":
         save_record(left)
-    for scope, entry in sorted(record.items(), key=lambda item: item[1]["lane"]):
-        if scope in left:
-            lines.insert(0, f"STILL paused: {entry['lane']} ({after[scope]}). Press Resume again.")
-        else:
-            lines.append(f"{'Closed' if after[scope] == 'closed' else 'Running'}: {entry['lane']}")
-    return (1 if left else 0), [summary(left), *lines]
+    paused = {scope: entry for scope, entry in left.items() if after[scope] != UNKNOWN}
+    lines = [f"STILL paused: {entry['lane']} ({after[scope]}). Press Resume again." for scope, entry in by_lane(paused)]
+    lines += [f"Not known to be running, systemd did not say: {entry['lane']}. Press Resume again."
+              for scope, entry in by_lane(left) if scope not in paused]
+    if problem and (record or problem == "damaged"):
+        lines.append(f"The record of paused lanes was {problem}, so Resume looked at every tmux scope instead.")
+    lines += [f"{after[scope].capitalize()}: {entry['lane']}" for scope, entry in by_lane(record) if scope not in left]
+    return (1 if left else 0), [summary(paused, len(left) - len(paused)), *lines]
 
 
 def status() -> tuple[int, list[str]]:
     record, problem = load_record()
     lines: list[str] = []
     if problem:
-        stopped, answered = stopped_scopes()
-        if stopped or not answered or problem == "damaged":
+        now = stopped_scopes()
+        if now is None:
+            return 1, ["systemd did not say which lanes are paused."]
+        record = {scope: {"lane": scope, "since": None} for scope in now}
+        if record or problem == "damaged":
             lines.append(f"The record of paused lanes is {problem}; Resume still works.")
-        if not answered:
-            return 1, ["systemd did not say which lanes are paused.", *lines]
-        if stopped:
-            count = len(stopped)
-            return 0, [f"{count} tmux scope{'s' if count > 1 else ''} paused, start time unknown.", *lines]
-        return 0, [summary({}), *lines]
-    now = states(sorted(record))
-    paused = {scope: entry for scope, entry in record.items() if now[scope] not in ("running", "closed")}
-    for scope, entry in sorted(record.items(), key=lambda item: item[1]["lane"]):
-        lines.append(f"{now[scope].capitalize()}: {entry['lane']}")
-    return 0, [summary(paused), *lines]
+    else:
+        now = states(sorted(record))
+    paused = {scope: entry for scope, entry in record.items() if now[scope] not in ("running", "closed", UNKNOWN)}
+    unsure = sum(state == UNKNOWN for state in now.values())
+    lines += [f"{now[scope].capitalize()}: {entry['lane']}" for scope, entry in by_lane(record)]
+    return (1 if unsure else 0), [summary(paused, unsure), *lines]
+
+
+def press(verb: str) -> tuple[int, list[str]]:
+    if verb == "status":
+        return status()
+    try:
+        record_path().parent.mkdir(parents=True, exist_ok=True)
+        # One press at a time. Released before the notice and the dialog. Each
+        # freeze or thaw inherits the lock, so one that outlives a killed press
+        # still holds off the next press.
+        with record_path().with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            return (pause if verb == "pause" else resume)((lock.fileno(),))
+    except OSError as exc:
+        return 1, [f"{verb.capitalize()} could not finish: {exc.strerror or type(exc).__name__}."]
 
 
 def show(verb: str, code: int, lines: list[str]) -> None:
@@ -261,17 +311,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("verb", choices=("pause", "resume", "status"))
     parser.add_argument("--desktop", action="store_true", help="also send a phone notice and show a dialog")
-    parser.add_argument("--session", action="append", metavar="NAME",
-                        help=f"a lane window to pause; repeat for each (default: {DEFAULT_SESSION})")
     args = parser.parse_args(argv)
-    if args.verb == "status":
-        code, lines = status()
-    else:
-        record_path().parent.mkdir(parents=True, exist_ok=True)
-        # One press at a time. Released before the notice and the dialog.
-        with record_path().with_suffix(".lock").open("a") as lock:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            code, lines = pause(args.session or [DEFAULT_SESSION]) if args.verb == "pause" else resume()
+    code, lines = press(args.verb)
     print("\n".join(lines))
     if args.desktop:
         show(args.verb, code, lines)

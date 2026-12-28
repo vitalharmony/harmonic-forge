@@ -98,7 +98,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `lanes-claude` | --stop-second-lane1 | shared-state | gap: stops the second Lane 1's session and kills its tmux session |
 | `lanes-claude` | --record-lanes | shared-state | gap: writes the session-id state file teardown reads |
 | `lanes-claude` | launch | shared-state | precheck: `--dry-run` |
-| `lanes_pause.py` | pause, resume, --desktop, --session | shared-state | gap: no dry run; freezes or thaws every lane's systemd scope and writes the pause record; --desktop also sends the operator one phone notice |
+| `lanes_pause.py` | pause, resume, --desktop | external-publish | gap: no dry run; freezes or thaws the systemd scope of every tmux pane and writes the pause record; --desktop also sends the operator one phone notice |
 | `lanes_reap.py` | reap-belt-locks DIR | shared-state | gap: removes stale belt locks |
 | `lanes_reap.py` | reap-worktree-servers | shared-state | gap: stops orphaned worktree dev servers |
 | `ntfy.py` | push --key --text | external-publish | gap: no hook or grant: any session can push to the operator's phone, bounded only by the per-lane-plus-key hourly limit |

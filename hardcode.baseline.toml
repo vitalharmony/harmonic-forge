@@ -1955,13 +1955,13 @@ count = 1
 [[finding]]
 rule = "systemd"
 path = "tools/lane/lanes_pause.py"
-text = "run([\"systemctl\", \"--user\", \"freeze\", *sorted(lanes)])"
+text = "run([\"systemctl\", \"--user\", \"freeze\", *sorted(lanes)], keep=keep)"
 count = 1
 
 [[finding]]
 rule = "systemd"
 path = "tools/lane/lanes_pause.py"
-text = "run([\"systemctl\", \"--user\", \"thaw\", scope])"
+text = "run([\"systemctl\", \"--user\", \"thaw\", scope], keep=keep)"
 count = 1
 
 [[finding]]

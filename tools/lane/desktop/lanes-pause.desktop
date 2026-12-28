@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Pause lanes
-Comment=Freeze every lane for a video call. A push that is uploading fails and must be sent again.
+Comment=Freeze every tmux pane, lane or not, for a video call. A push that is uploading fails and must be sent again.
 Exec=bash -lc "python3 ~/harmonic-forge/tools/lane/lanes_pause.py pause --desktop"
 Icon=media-playback-pause
 Terminal=false
