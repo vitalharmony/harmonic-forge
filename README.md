@@ -271,8 +271,8 @@ skips a repo where git does not ignore that file.
 To be told when those hooks go missing, add the entry in
 [`user_pieces_notice.json`](tools/hooks/user_pieces_notice.json) to your user settings file; its
 comment says how. A plain session then starts with one line when a registered repo has lost its
-hooks, or when it runs in a second clone that is not registered, and the line gives the command
-that fixes it. It cannot speak when `disableAllHooks` is set.
+hooks, or when it runs in a second clone that is not registered, and the line says what to
+do about it. It cannot speak when `disableAllHooks` is set.
 
 **Onboarding a repo for Lane 3.** A repo's lane facts live in its
 [`projects.toml`](projects.toml) `[project.protocol]` table, whose header

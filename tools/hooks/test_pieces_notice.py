@@ -7,6 +7,8 @@ import contextlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -71,17 +73,35 @@ class Base(base.Base):
             base.git("remote", "add", "origin", origin, cwd=repo)
         return repo
 
+    def sync(self, repo: Path) -> str:
+        return f"run: python3 {self.forge}/tools/onboard/sync_pieces.py --project {repo}"
+
 
 class LostLines(Base):
     def test_a_registered_repo_without_its_lines_names_the_sync(self) -> None:  # AC1
-        command = f"sync_pieces.py --project {self.one}"
+        command = self.sync(self.one)
         self.put(self.one, base.SAVED)
         self.assertTrue(self.line(self.one).endswith(command))
         (self.one / S.SETTINGS).unlink()
         self.assertTrue(self.line(self.one).endswith(command))
         self.assertTrue(self.line(self.one, LANE="1").endswith(command))
+        self.assertTrue(self.line(self.one, LANE_AGENT="claude").endswith(command))
         self.assertNotEqual(self.start(self.one, "clear")[0], "")
         self.quiet(self.two)
+
+    def test_the_script_itself_speaks(self) -> None:
+        """Run as the settings entry runs it, with only the paths it finds itself."""
+        self.put(self.one, base.SAVED)
+        env = {k: v for k, v in os.environ.items() if k not in ("LANE", "LANE_AGENT", "PYTHONPATH")}
+        ran = subprocess.run([sys.executable, str(HERE / "pieces_notice.py")], env=env, text=True, timeout=60,
+                             input=json.dumps({"source": "startup", "cwd": str(self.one)}), capture_output=True)
+        self.assertEqual((ran.returncode, ran.stderr), (0, ""))
+        self.assertIn(f"missing or out of date in {self.one}", json.loads(ran.stdout)["systemMessage"])
+
+    def test_a_file_the_sync_skips_is_not_promised_a_fix(self) -> None:
+        self.put(self.one, '{"model": "a", "model": "b"}')
+        self.assertIn("or see why the sync skips this file", self.line(self.one))
+        self.assertEqual(self.run_sync("--project", str(self.one))[0], 1)
 
     def test_one_lost_event_is_enough(self) -> None:
         settings = self.got(self.one)
@@ -102,8 +122,24 @@ class UnregisteredClone(Base):
         clone = self.clone("work/again", "git@github.com:O/One.git")
         said = self.line(clone)
         self.assertIn(f"{clone} is a clone of o/one that is not registered", said)
-        self.assertIn(str(self.one), said)
-        self.assertTrue(said.endswith(f"sync_pieces.py --project {clone}"))
+        self.assertIn(f"Work in the registered checkout, {self.one}, or register this one", said)
+        self.assertTrue(said.endswith(self.sync(clone)))
+
+    def test_without_a_registered_folder_it_names_only_the_registration(self) -> None:  # AC2
+        clone = self.clone("work/again", "https://github.com/o/one.git")
+        shutil.rmtree(self.one)
+        gone = self.line(clone)
+        self.registry.write_text(self.registry.read_text().replace(f'path = "{self.one}"\n', ""))
+        for said in (gone, self.line(clone)):
+            self.assertNotIn("Work in", said)
+            self.assertIn(f". Register this one: set `path` for one in projects.toml to {clone}", said)
+            self.assertTrue(said.endswith(self.sync(clone)))
+
+    def test_it_does_not_say_what_is_loaded(self) -> None:
+        """A checkout that was registered before still holds forge's lines."""
+        clone = self.clone("work/again", "https://github.com/o/one.git")
+        self.registry.write_text(self.registry.read_text().replace(f'path = "{self.one}"', f'path = "{clone}"'))
+        self.assertIn("forge's sync does not keep its hook lines here", self.line(self.one))
 
     def test_a_second_clone_of_forge_is_not_told_to_sync(self) -> None:  # AC2
         said = self.line(self.clone("work/forge-again", "https://github.com/o/forge"))
@@ -177,9 +213,11 @@ class NeverBlocks(Base):
         self.assert_only_stderr(None)
 
     def test_no_payload(self) -> None:
-        err = io.StringIO()
-        with mock.patch.object(sys, "stdin", io.StringIO("")), contextlib.redirect_stderr(err):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO("")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             self.assertEqual(N.main(), 0)
+        self.assertEqual(out.getvalue(), "")
         self.assertEqual(len(err.getvalue().splitlines()), 1)
 
 

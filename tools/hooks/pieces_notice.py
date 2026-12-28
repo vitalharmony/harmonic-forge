@@ -8,11 +8,14 @@ so. This one lives in the user settings file, so it still runs. It prints one li
 when the session's checkout is
 
 - registered, and its hook lines are not what the sync would leave there, or
-- not registered, and has the git origin of a repo that is.
+- not registered, and has the git origin of a repo that is. An origin is read only
+  through `manifest_git.origin_of`: a GitHub URL in a form it refuses (a user name
+  in it, an SSH host alias) is not recognized, and the clone gets no line.
 
-"What the sync would leave" is the sync's own `merged`, so the two cannot
-disagree. The order of an event's blocks is ignored: `merged` moves forge's
-blocks last, which a hook the user added after them does not make missing.
+"What the sync would leave" is the sync's own `merged`, so the two agree on what a
+healthy file holds. The sync can still refuse to write a file, and says why. The
+order of an event's blocks is ignored: `merged` moves forge's blocks last, which a
+hook the user added after them does not make missing.
 
 It is silent in a session the lane launcher started (`LANE` and `LANE_AGENT` both
 set), which gets its hooks from the launcher, and on `resume`, `fork` and
@@ -57,19 +60,21 @@ def notice(cwd: str) -> str | None:
         if _shape(settings) == _shape(sync_pieces.merged(settings, *sync_pieces.wanted())):
             return None
         return (f"Forge's hook lines are missing or out of date in {checkout}. "
-                f"To restore them, run: {sync}{shlex.quote(str(main))}")
+                f"To restore them, or see why the sync skips this file, run: {sync}{shlex.quote(str(main))}")
     try:
         origin = manifest_git.origin_of(main)
     except manifest.ManifestError:
-        return None  # no origin, or one that is not a GitHub repo: not a clone of ours
-    twin = next((p for p in projects if p.repo == origin and p.checkout), None)
+        return None  # no origin, or one that forge's registry could not hold
+    twin = next((p for p in projects if p.repo == origin), None)
     if twin is None:
         return None
     line = (f"Forge: {main} is a clone of {origin} that is not registered, so forge's "
-            f"pieces are not loaded here. Work in the registered checkout, {twin.checkout}")
+            "sync does not keep its hook lines here.")
+    work = f" Work in the registered checkout, {twin.checkout}"
     if twin.checkout == sync_pieces.FORGE_ROOT:
-        return line + "."  # the sync runs only from the registered forge root
-    return (f"{line}, or register this one instead: set `path` for {twin.name} in projects.toml "
+        return f"{line}{work}."  # the sync runs only from the registered forge root
+    choice = f"{work}, or register" if twin.checkout and twin.checkout.is_dir() else " Register"
+    return (f"{line}{choice} this one: set `path` for {twin.name} in projects.toml "
             f"to {main}, then run: {sync}{shlex.quote(str(main))}")
 
 
